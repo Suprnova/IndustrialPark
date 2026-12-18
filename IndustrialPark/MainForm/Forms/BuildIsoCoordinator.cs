@@ -91,10 +91,9 @@ namespace IndustrialPark
 
         internal static string NormalizePath(string path)
         {
-            if (string.IsNullOrWhiteSpace(path))
-                return string.Empty;
-
-            return Path.GetFullPath(path);
+            return BuildIsoCoordinator.TryNormalizePath(path, out string normalizedPath, out _)
+                ? normalizedPath
+                : string.Empty;
         }
     }
 
@@ -188,6 +187,186 @@ namespace IndustrialPark
         public void RequestCancel()
         {
             progressCoordinator.Cancel();
+        }
+
+        private const int MaxSupportedPathLength = 32767;
+        private static readonly char[] AdditionalInvalidPathChars = ['<', '>', '"', '|', '*'];
+
+        public static bool TryNormalizePath(string path, out string normalizedPath, out string errorMessage) =>
+            TryNormalizePath(path, Path.GetFullPath, out normalizedPath, out errorMessage);
+
+        internal static bool TryNormalizePath(
+            string path,
+            Func<string, string> fullPathResolver,
+            out string normalizedPath,
+            out string errorMessage)
+        {
+            normalizedPath = null;
+            errorMessage = null;
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                errorMessage = "Path must be specified.";
+                return false;
+            }
+
+            if (path.Length > MaxSupportedPathLength)
+            {
+                errorMessage = $"Path exceeds maximum supported length of {MaxSupportedPathLength} characters.";
+                return false;
+            }
+
+            if (path.IndexOf('\0') >= 0 ||
+                path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 ||
+                path.IndexOfAny(AdditionalInvalidPathChars) >= 0)
+            {
+                errorMessage = "Path contains invalid characters.";
+                return false;
+            }
+
+            try
+            {
+                string resolved = (fullPathResolver ?? Path.GetFullPath)(path);
+                if (string.IsNullOrWhiteSpace(resolved))
+                {
+                    errorMessage = "Path could not be normalized.";
+                    return false;
+                }
+
+                normalizedPath = resolved;
+                return true;
+            }
+            catch (ArgumentException ex)
+            {
+                errorMessage = $"Path is invalid: {ex.Message}";
+                return false;
+            }
+            catch (NotSupportedException ex)
+            {
+                errorMessage = $"Path format is not supported: {ex.Message}";
+                return false;
+            }
+            catch (PathTooLongException ex)
+            {
+                errorMessage = $"Path is too long: {ex.Message}";
+                return false;
+            }
+        }
+
+        public static bool TryPrepareRequest(
+            string rootDirectory,
+            string outputPath,
+            IEnumerable<string> checkedRelativeKeys,
+            out BuildIsoRequest request,
+            out string errorMessage)
+        {
+            request = null;
+            errorMessage = null;
+
+            if (!TryNormalizePath(rootDirectory, out string normalizedRoot, out string rootError))
+            {
+                errorMessage = $"Invalid root directory: {rootError}";
+                return false;
+            }
+
+            if (!TryNormalizePath(outputPath, out string normalizedOutput, out string outputError))
+            {
+                errorMessage = $"Invalid output ISO path: {outputError}";
+                return false;
+            }
+
+            try
+            {
+                string volumeIdentifier = new DirectoryInfo(normalizedRoot).Name;
+                var entries = new List<BuildIsoEntry>();
+
+                if (checkedRelativeKeys != null)
+                {
+                    foreach (string rawKey in checkedRelativeKeys)
+                    {
+                        string normalizedKey = BuildISOHelper.NormalizeRelativePath(rawKey);
+                        if (string.IsNullOrEmpty(normalizedKey) || normalizedKey == ".")
+                            continue;
+
+                        string combinedPath = Path.Combine(normalizedRoot, normalizedKey);
+                        if (!TryNormalizePath(combinedPath, out string fullPath, out string entryError))
+                        {
+                            errorMessage = $"Invalid entry path \"{rawKey}\": {entryError}";
+                            return false;
+                        }
+
+                        if (TryComputeSafeRelativePath(normalizedRoot, fullPath, out string relativePath))
+                            entries.Add(new BuildIsoEntry(fullPath, relativePath));
+                    }
+                }
+
+                request = new BuildIsoRequest(normalizedRoot, normalizedOutput, volumeIdentifier, entries);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                errorMessage = $"Invalid build path configuration: {ex.Message}";
+                return false;
+            }
+        }
+
+        public static bool TryPrepareRequest(
+            string rootDirectory,
+            string outputPath,
+            IEnumerable<TreeNode> checkedNodes,
+            out BuildIsoRequest request,
+            out string errorMessage)
+        {
+            request = null;
+            errorMessage = null;
+
+            if (!TryNormalizePath(rootDirectory, out string normalizedRoot, out string rootError))
+            {
+                errorMessage = $"Invalid root directory: {rootError}";
+                return false;
+            }
+
+            if (!TryNormalizePath(outputPath, out string normalizedOutput, out string outputError))
+            {
+                errorMessage = $"Invalid output ISO path: {outputError}";
+                return false;
+            }
+
+            try
+            {
+                string volumeIdentifier = new DirectoryInfo(normalizedRoot).Name;
+                var entries = new List<BuildIsoEntry>();
+
+                if (checkedNodes != null)
+                {
+                    foreach (TreeNode node in checkedNodes)
+                    {
+                        if (node == null || node.Parent == null)
+                            continue;
+
+                        string fullPath = BuildISOHelper.ResolveNodeAbsolutePath(normalizedRoot, node);
+                        if (string.IsNullOrEmpty(fullPath))
+                            continue;
+
+                        if (!TryNormalizePath(fullPath, out string normalizedFullPath, out string entryError))
+                        {
+                            errorMessage = $"Invalid entry path \"{fullPath}\": {entryError}";
+                            return false;
+                        }
+
+                        if (TryComputeSafeRelativePath(normalizedRoot, normalizedFullPath, out string relativePath))
+                            entries.Add(new BuildIsoEntry(normalizedFullPath, relativePath));
+                    }
+                }
+
+                request = new BuildIsoRequest(normalizedRoot, normalizedOutput, volumeIdentifier, entries);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                errorMessage = $"Invalid build path configuration: {ex.Message}";
+                return false;
+            }
         }
 
         public static BuildIsoRequest PrepareRequest(
@@ -289,11 +468,11 @@ namespace IndustrialPark
                     cancellationToken: cancellationToken,
                     onProgress: onProgress);
 
+                if (progressResult.Canceled || (disposed && !progressResult.Executed))
+                    return new BuildIsoResult(BuildIsoOutcome.Canceled, normalizedOutputPath);
+
                 if (!progressResult.Executed)
                     return new BuildIsoResult(BuildIsoOutcome.Busy, normalizedOutputPath);
-
-                if (progressResult.Canceled)
-                    return new BuildIsoResult(BuildIsoOutcome.Canceled, normalizedOutputPath);
 
                 if (progressResult.Error != null)
                     return new BuildIsoResult(BuildIsoOutcome.Failed, normalizedOutputPath, progressResult.Error);

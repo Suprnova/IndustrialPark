@@ -1,6 +1,7 @@
 using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Diagnostics;
 using System.Drawing;
@@ -29,6 +30,7 @@ namespace IndustrialPark
         private CancellationTokenSource sizeRefreshCts;
         private int sizeRefreshRequestVersion;
         private bool closeAfterBuildCompletes;
+        private bool isUpdatingGameDirItems;
 
         public BuildISO()
         {
@@ -53,19 +55,38 @@ namespace IndustrialPark
 
             pcsx2PathTextBox.Text = PCSX2Path;
             if (recentGameDirPaths != null)
-                gameDirBox.Items.AddRange(recentGameDirPaths);
+            {
+                string[] initialRecentPaths = BuildISOHelper.UpdateRecentDirectories(recentGameDirPaths, null);
+                recentGameDirPaths = initialRecentPaths;
+                isUpdatingGameDirItems = true;
+                try
+                {
+                    gameDirBox.Items.AddRange(initialRecentPaths);
+                }
+                finally
+                {
+                    isUpdatingGameDirItems = false;
+                }
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (buildCoordinator.IsBuilding)
+            BuildIsoCloseAction closeAction = BuildISOHelper.EvaluateCloseAction(buildCoordinator.IsBuilding, e.CloseReason);
+            switch (closeAction)
             {
-                e.Cancel = true;
-                closeAfterBuildCompletes = true;
-                statusClearTimer.Stop();
-                toolStripStatusLabel1.Text = "Cancelling ISO build...";
-                buildCoordinator.RequestCancel();
-                return;
+                case BuildIsoCloseAction.CancelBuildAndDeferClose:
+                    e.Cancel = true;
+                    closeAfterBuildCompletes = true;
+                    statusClearTimer.Stop();
+                    toolStripStatusLabel1.Text = "Cancelling ISO build...";
+                    buildCoordinator.RequestCancel();
+                    break;
+
+                case BuildIsoCloseAction.CancelBuildAndAllowClose:
+                    closeAfterBuildCompletes = false;
+                    buildCoordinator.RequestCancel();
+                    break;
             }
 
             base.OnFormClosing(e);
@@ -116,20 +137,48 @@ namespace IndustrialPark
         {
             DisposeFileSystemWatcher();
 
-            fileSystemWatcher = new FileSystemWatcher(path)
+            FileSystemWatcher watcher = null;
+            try
             {
-                EnableRaisingEvents = true,
-                IncludeSubdirectories = true,
-                Filter = "*.*",
-                NotifyFilter = NotifyFilters.Attributes | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                SynchronizingObject = this
-            };
-            fileSystemWatcher.Renamed += OnFileRenamed;
-            fileSystemWatcher.Changed += OnFileChanged;
-            fileSystemWatcher.Deleted += OnFileDeleted;
-            fileSystemWatcher.Created += OnFileCreated;
-            fileSystemWatcher.Error += OnFileSystemError;
+                watcher = new FileSystemWatcher(path)
+                {
+                    IncludeSubdirectories = true,
+                    Filter = "*.*",
+                    NotifyFilter = NotifyFilters.Attributes | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
+                    SynchronizingObject = this
+                };
+                watcher.Renamed += OnFileRenamed;
+                watcher.Changed += OnFileChanged;
+                watcher.Deleted += OnFileDeleted;
+                watcher.Created += OnFileCreated;
+                watcher.Error += OnFileSystemError;
+                watcher.EnableRaisingEvents = true;
+                fileSystemWatcher = watcher;
+                watcher = null;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception)
+            {
+                if (watcher != null)
+                {
+                    watcher.Renamed -= OnFileRenamed;
+                    watcher.Changed -= OnFileChanged;
+                    watcher.Deleted -= OnFileDeleted;
+                    watcher.Created -= OnFileCreated;
+                    watcher.Error -= OnFileSystemError;
+                    watcher.Dispose();
+                }
 
+                if (!IsDisposed && !Disposing)
+                {
+                    statusClearTimer.Stop();
+                    toolStripStatusLabel1.Text = "File watching disabled for this directory.";
+                    MessageBox.Show(
+                        $"Failed to watch directory \"{path}\" for filesystem changes: {ex.Message}",
+                        "FileSystemWatcher Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
         }
 
         private void DisposeBackgroundOperations()
@@ -162,24 +211,48 @@ namespace IndustrialPark
             if (IsDisposed || Disposing)
                 return;
 
-            if (!Directory.Exists(path))
+            if (!BuildIsoCoordinator.TryNormalizePath(path, out string normalizedPath, out string pathError) || !Directory.Exists(normalizedPath))
             {
-                MessageBox.Show("Not a valid directory path!", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                string message = !string.IsNullOrEmpty(pathError)
+                    ? $"Not a valid directory path! {pathError}"
+                    : "Not a valid directory path!";
+                MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
-            string normalizedPath = Path.GetFullPath(path);
             bool sameDirectory = currentDirectory != null &&
-                string.Equals(Path.GetFullPath(currentDirectory.FullName), normalizedPath, StringComparison.OrdinalIgnoreCase);
+                BuildIsoCoordinator.TryNormalizePath(currentDirectory.FullName, out string currentNormalizedPath, out _) &&
+                string.Equals(currentNormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase);
 
             if (!sameDirectory || fileSystemWatcher == null)
                 InitializeFileSystemWatcher(normalizedPath);
 
-            if (!gameDirBox.Items.Contains(path))
-                gameDirBox.Items.Add(path);
-            while (gameDirBox.Items.Count > 5)
-                gameDirBox.Items.RemoveAt(0);
-            recentGameDirPaths = gameDirBox.Items.Cast<string>().ToArray();
+            string[] updatedRecentPaths = BuildISOHelper.UpdateRecentDirectories(
+                gameDirBox.Items.Cast<object>().Select(item => item?.ToString()),
+                path);
+            recentGameDirPaths = updatedRecentPaths;
+
+            isUpdatingGameDirItems = true;
+            try
+            {
+                gameDirBox.BeginUpdate();
+                try
+                {
+                    string currentText = gameDirBox.Text;
+                    gameDirBox.Items.Clear();
+                    gameDirBox.Items.AddRange(updatedRecentPaths);
+                    if (!string.Equals(gameDirBox.Text, currentText, StringComparison.Ordinal))
+                        gameDirBox.Text = currentText;
+                }
+                finally
+                {
+                    gameDirBox.EndUpdate();
+                }
+            }
+            finally
+            {
+                isUpdatingGameDirItems = false;
+            }
 
             if (sameDirectory)
             {
@@ -377,32 +450,43 @@ namespace IndustrialPark
 
         private async void buttonRunButton_Click(object sender, EventArgs e)
         {
-            if (!await BuildPS2ISOAsync(outputIsoPath.Text) || IsDisposed || Disposing)
-                return;
-            if (!File.Exists(pcsx2PathTextBox.Text))
-            {
-                MessageBox.Show("Invalid PCSX2 path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            ProcessStartInfo startInfo = new ProcessStartInfo()
-            {
-                FileName = pcsx2PathTextBox.Text,
-                Arguments = $"\"{outputIsoPath.Text}\" {pcsx2ArgumentsTextBox.Text}",
-                UseShellExecute = false,
-                RedirectStandardOutput = false,
-                RedirectStandardError = false,
-                CreateNoWindow = true,
-            };
-
             try
             {
-                using Process process = new Process() { StartInfo = startInfo };
-                process.Start();
+                if (!await BuildPS2ISOAsync(outputIsoPath.Text) || IsDisposed || Disposing)
+                    return;
+                if (!File.Exists(pcsx2PathTextBox.Text))
+                {
+                    MessageBox.Show("Invalid PCSX2 path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                ProcessStartInfo startInfo = new ProcessStartInfo()
+                {
+                    FileName = pcsx2PathTextBox.Text,
+                    Arguments = $"\"{outputIsoPath.Text}\" {pcsx2ArgumentsTextBox.Text}",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false,
+                    CreateNoWindow = true,
+                };
+
+                try
+                {
+                    using Process process = new Process() { StartInfo = startInfo };
+                    process.Start();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Failed to start PCSX2: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            catch (ObjectDisposedException) when (IsDisposed || Disposing)
+            {
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to start PCSX2: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show($"Unexpected error while building or running PS2 ISO: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -447,29 +531,38 @@ namespace IndustrialPark
 
         private async Task<bool> BuildPS2ISOAsync(string outputDir)
         {
-            if (buildCoordinator.IsBuilding)
+            if (IsDisposed || Disposing || buildCoordinator.IsBuilding)
                 return false;
-
-            string outputPath = outputDir;
-            string rootDirectory = currentDirectory?.FullName ?? gameDirBox.Text;
-
-            if (string.IsNullOrEmpty(outputPath) || !Directory.Exists(Path.GetDirectoryName(outputPath)) || string.IsNullOrEmpty(rootDirectory) || !Directory.Exists(rootDirectory))
-            {
-                MessageBox.Show($"\"{label4.Text}\" and/or \"{label3.Text}\" not specified or not a valid directory path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-
-            BuildIsoRequest request = BuildIsoCoordinator.PrepareRequest(
-                rootDirectory,
-                outputPath,
-                GetCheckedNodes(treeView1.Nodes));
-
-            statusClearTimer.Stop();
-            toolStripStatusLabel1.Text = "Build in progress...";
-            statusStrip1.Update();
 
             try
             {
+                string outputPath = outputDir;
+                string rootDirectory = currentDirectory?.FullName ?? gameDirBox.Text;
+
+                if (!BuildIsoCoordinator.TryPrepareRequest(
+                    rootDirectory,
+                    outputPath,
+                    GetCheckedNodes(treeView1.Nodes),
+                    out BuildIsoRequest request,
+                    out string validationError))
+                {
+                    if (!IsDisposed && !Disposing)
+                        MessageBox.Show(validationError, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return false;
+                }
+
+                string outputDirectory = Path.GetDirectoryName(request.OutputPath);
+                if (string.IsNullOrEmpty(outputDirectory) || !Directory.Exists(outputDirectory) || !Directory.Exists(request.RootDirectory))
+                {
+                    if (!IsDisposed && !Disposing)
+                        MessageBox.Show($"\"{label4.Text}\" and/or \"{label3.Text}\" not specified or not a valid directory path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return false;
+                }
+
+                statusClearTimer.Stop();
+                toolStripStatusLabel1.Text = "Build in progress...";
+                statusStrip1.Update();
+
                 BuildIsoResult result = await buildCoordinator.BuildAsync(
                     request,
                     onProgress: report =>
@@ -517,19 +610,53 @@ namespace IndustrialPark
                         return false;
                 }
             }
+            catch (ObjectDisposedException) when (IsDisposed || Disposing)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing)
+                {
+                    toolStripStatusLabel1.Text = "ISO building failed!";
+                    MessageBox.Show(
+                        $"Unexpected error while building PS2 ISO: {ex.Message}",
+                        "Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                return false;
+            }
             finally
             {
                 if (closeAfterBuildCompletes && !IsDisposed && !Disposing)
                 {
                     closeAfterBuildCompletes = false;
-                    Close();
+                    try
+                    {
+                        Close();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
                 }
             }
         }
 
         private async void button5_Click(object sender, EventArgs e)
         {
-            await BuildPS2ISOAsync(outputIsoPath.Text);
+            try
+            {
+                await BuildPS2ISOAsync(outputIsoPath.Text);
+            }
+            catch (ObjectDisposedException) when (IsDisposed || Disposing)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show($"Unexpected error while building PS2 ISO: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void pcsx2PathTextBox_TextChanged(object sender, EventArgs e)
@@ -550,6 +677,9 @@ namespace IndustrialPark
 
         private void gameDirBox_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (isUpdatingGameDirItems)
+                return;
+
             CreateDirectoryNodeTree(gameDirBox.Text);
         }
 

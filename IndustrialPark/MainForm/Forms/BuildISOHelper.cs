@@ -7,8 +7,60 @@ using System.Windows.Forms;
 
 namespace IndustrialPark
 {
+    public enum BuildIsoCloseAction
+    {
+        AllowClose,
+        CancelBuildAndDeferClose,
+        CancelBuildAndAllowClose,
+    }
+
     internal static class BuildISOHelper
     {
+        public const int MaxRecentDirectories = 5;
+
+        public static BuildIsoCloseAction EvaluateCloseAction(bool isBuilding, CloseReason closeReason)
+        {
+            if (!isBuilding)
+                return BuildIsoCloseAction.AllowClose;
+
+            if (closeReason == CloseReason.UserClosing)
+                return BuildIsoCloseAction.CancelBuildAndDeferClose;
+
+            return BuildIsoCloseAction.CancelBuildAndAllowClose;
+        }
+
+        public static string[] UpdateRecentDirectories(
+            IEnumerable<string> existingDirectories,
+            string selectedDirectory,
+            int maxItems = MaxRecentDirectories)
+        {
+            if (maxItems <= 0)
+                return Array.Empty<string>();
+
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (existingDirectories != null)
+            {
+                foreach (string dir in existingDirectories)
+                {
+                    if (string.IsNullOrWhiteSpace(dir))
+                        continue;
+
+                    if (seen.Add(dir))
+                        result.Add(dir);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(selectedDirectory) && seen.Add(selectedDirectory))
+                result.Add(selectedDirectory);
+
+            if (result.Count > maxItems)
+                result.RemoveRange(0, result.Count - maxItems);
+
+            return result.ToArray();
+        }
+
         public static string NormalizeRelativePath(string relativePath)
         {
             if (string.IsNullOrEmpty(relativePath))
