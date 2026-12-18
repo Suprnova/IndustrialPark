@@ -147,6 +147,10 @@ public class PickingMathAndPruningTests
             new Triangle(0, 1, 5, 6), new Triangle(0, 1, 6, 2), // +X
         ];
 
+        var pyramid = WidgetShapes.Pyramid();
+        renderer.pyramidVertices = pyramid.Vertices;
+        renderer.pyramidTriangles = pyramid.Triangles;
+
         // Wide frustum looking down -Z from z = +50 covering our test geometry
         Matrix view = Matrix.LookAtRH(new Vector3(0f, 0f, 50f), Vector3.Zero, Vector3.UnitY);
         Matrix proj = Matrix.PerspectiveFovRH(MathUtil.PiOverTwo, 1f, 0.1f, 500f);
