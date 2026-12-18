@@ -46,6 +46,24 @@ public class AutoDockAndEditorLifecycleTests
         }
     }
 
+    private sealed class CountingReversibleAction(Action onUndo = null, Action onRedo = null) : IReversibleAction
+    {
+        public int UndoCount { get; private set; }
+        public int RedoCount { get; private set; }
+
+        public void Undo()
+        {
+            UndoCount++;
+            onUndo?.Invoke();
+        }
+
+        public void Redo()
+        {
+            RedoCount++;
+            onRedo?.Invoke();
+        }
+    }
+
     #region Pure auto-dock selection planner tests
 
     [Fact]
@@ -175,6 +193,57 @@ public class AutoDockAndEditorLifecycleTests
         var flagType = setState.GetParameters()[0].ParameterType;
         if (flagType.IsEnum)
             Assert.NotNull(Enum.Parse(flagType, "Disposed"));
+    }
+
+    [Fact]
+    public void HandleEditorKeyDown_SkipsNullEventHandledEventAndNullUndoBuffer()
+    {
+        var action = new CountingReversibleAction();
+        var undoBuffer = new UndoBuffer();
+        undoBuffer.AddAction(new MultiAction(null, [action]));
+
+        // Null KeyEventArgs
+        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorKeyDown(null, null, undoBuffer)));
+        Assert.Equal(0, action.UndoCount);
+        Assert.Equal(0, action.RedoCount);
+
+        // Already handled KeyEventArgs
+        var handledArgs = new KeyEventArgs(Keys.Control | Keys.Z) { Handled = true };
+        AssetEditorManager.HandleEditorKeyDown(null, handledArgs, undoBuffer);
+        Assert.Equal(0, action.UndoCount);
+        Assert.False(handledArgs.SuppressKeyPress);
+
+        // Null UndoBuffer
+        var nullBufferArgs = new KeyEventArgs(Keys.Control | Keys.Z);
+        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorKeyDown(null, nullBufferArgs, null)));
+        Assert.False(nullBufferArgs.Handled);
+        Assert.False(nullBufferArgs.SuppressKeyPress);
+    }
+
+    [Fact]
+    public void OpenWithRollback_CleansUpAndDisposesOnFailure()
+    {
+        var registered = new List<object>();
+        var fakeEditor = new object();
+        bool disposed = false;
+        int cleanupCalls = 0;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            AssetEditorLifecycleHelper.OpenWithRollback(
+                fakeEditor,
+                dockAndShow: _ => throw new InvalidOperationException("Simulated show failure."),
+                register: ed => registered.Add(ed),
+                cleanupOnFailure: ed =>
+                {
+                    cleanupCalls++;
+                    registered.Remove(ed);
+                },
+                isDisposed: _ => disposed,
+                disposeEditor: _ => disposed = true));
+
+        Assert.Empty(registered);
+        Assert.Equal(1, cleanupCalls);
+        Assert.True(disposed);
     }
 
     #endregion
@@ -464,6 +533,226 @@ public class AutoDockAndEditorLifecycleTests
                 Program.MainForm = disposedMainForm;
                 Assert.Null(Record.Exception(() => editor.RaiseDeactivateForTest()));
                 Assert.Equal(1.0, editor.Opacity);
+            }
+            finally
+            {
+                Program.MainForm = previousMainForm;
+            }
+        });
+    }
+
+    [Fact]
+    public void HandleEditorKeyDown_SkipsTextInputsIncludingNestedContainers()
+    {
+        RunOnSta(() =>
+        {
+            var action = new CountingReversibleAction();
+            var undoBuffer = new UndoBuffer();
+            undoBuffer.AddAction(new MultiAction(null, [action]));
+
+            using var form = new Form();
+            using var topTextBox = new TextBox();
+            using var numericUpDown = new NumericUpDown();
+            using var editableCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
+            using var simpleCombo = new ComboBox { DropDownStyle = ComboBoxStyle.Simple };
+            using var nestedContainer = new UserControl();
+            using var nestedTextBox = new TextBox();
+            nestedContainer.Controls.Add(nestedTextBox);
+
+            form.Controls.Add(topTextBox);
+            form.Controls.Add(numericUpDown);
+            form.Controls.Add(editableCombo);
+            form.Controls.Add(simpleCombo);
+            form.Controls.Add(nestedContainer);
+            form.Show();
+
+            void AssertSkipped(Control target, Control expectedActive = null)
+            {
+                form.ActiveControl = target;
+                if (expectedActive != null && target is IContainerControl container)
+                    container.ActiveControl = expectedActive;
+
+                foreach (var keys in new[] { Keys.Control | Keys.Z, Keys.Control | Keys.Y, Keys.Control | Keys.Shift | Keys.Z })
+                {
+                    var args = new KeyEventArgs(keys);
+                    AssetEditorManager.HandleEditorKeyDown(form, args, undoBuffer);
+                    Assert.False(args.Handled);
+                    Assert.False(args.SuppressKeyPress);
+                }
+            }
+
+            AssertSkipped(topTextBox);
+            AssertSkipped(numericUpDown);
+            AssertSkipped(editableCombo);
+            AssertSkipped(simpleCombo);
+            AssertSkipped(nestedContainer, nestedTextBox);
+
+            // Also verify direct UpDownBase control without focusing its inner edit child.
+            using var standaloneUpDown = new NumericUpDown();
+            var directUpDownArgs = new KeyEventArgs(Keys.Control | Keys.Z);
+            AssetEditorManager.HandleEditorKeyDown(standaloneUpDown, directUpDownArgs, undoBuffer);
+            Assert.False(directUpDownArgs.Handled);
+            Assert.False(directUpDownArgs.SuppressKeyPress);
+
+            Assert.Equal(0, action.UndoCount);
+            Assert.Equal(0, action.RedoCount);
+        });
+    }
+
+    [Fact]
+    public void HandleEditorKeyDown_HandlesUndoAndRedoShortcutsOnNonTextControls()
+    {
+        RunOnSta(() =>
+        {
+            KeyEventArgs currentArgs = null;
+            bool handledBeforeUndo = false;
+            bool suppressBeforeUndo = false;
+            bool handledBeforeRedo = false;
+            bool suppressBeforeRedo = false;
+
+            var action = new CountingReversibleAction(
+                onUndo: () =>
+                {
+                    handledBeforeUndo = currentArgs.Handled;
+                    suppressBeforeUndo = currentArgs.SuppressKeyPress;
+                },
+                onRedo: () =>
+                {
+                    handledBeforeRedo = currentArgs.Handled;
+                    suppressBeforeRedo = currentArgs.SuppressKeyPress;
+                });
+
+            var undoBuffer = new UndoBuffer();
+            undoBuffer.AddAction(new MultiAction(null, [action]));
+
+            using var form = new Form();
+            using var button = new Button();
+            using var dropDownListCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            form.Controls.Add(button);
+            form.Controls.Add(dropDownListCombo);
+            form.Show();
+
+            form.ActiveControl = button;
+
+            // Ctrl+Z -> Undo
+            currentArgs = new KeyEventArgs(Keys.Control | Keys.Z);
+            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            Assert.True(currentArgs.Handled);
+            Assert.True(currentArgs.SuppressKeyPress);
+            Assert.True(handledBeforeUndo);
+            Assert.True(suppressBeforeUndo);
+            Assert.Equal(1, action.UndoCount);
+            Assert.Equal(0, action.RedoCount);
+
+            // Ctrl+Y -> Redo
+            currentArgs = new KeyEventArgs(Keys.Control | Keys.Y);
+            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            Assert.True(currentArgs.Handled);
+            Assert.True(currentArgs.SuppressKeyPress);
+            Assert.True(handledBeforeRedo);
+            Assert.True(suppressBeforeRedo);
+            Assert.Equal(1, action.UndoCount);
+            Assert.Equal(1, action.RedoCount);
+
+            // Undo again, then test Ctrl+Shift+Z -> Redo on non-editable DropDownList ComboBox
+            form.ActiveControl = dropDownListCombo;
+            currentArgs = new KeyEventArgs(Keys.Control | Keys.Z);
+            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            Assert.Equal(2, action.UndoCount);
+
+            handledBeforeRedo = false;
+            suppressBeforeRedo = false;
+            currentArgs = new KeyEventArgs(Keys.Control | Keys.Shift | Keys.Z);
+            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            Assert.True(currentArgs.Handled);
+            Assert.True(currentArgs.SuppressKeyPress);
+            Assert.True(handledBeforeRedo);
+            Assert.True(suppressBeforeRedo);
+            Assert.Equal(2, action.RedoCount);
+
+            // Unrelated shortcut must not be handled
+            var unrelatedArgs = new KeyEventArgs(Keys.Control | Keys.A);
+            AssetEditorManager.HandleEditorKeyDown(form, unrelatedArgs, undoBuffer);
+            Assert.False(unrelatedArgs.Handled);
+            Assert.False(unrelatedArgs.SuppressKeyPress);
+        });
+    }
+
+    [Fact]
+    public void OpenMultiAssetEditor_HandlesNullAndDisposedMainForm_AndUnregistersOnDirectDispose()
+    {
+        RunOnSta(() =>
+        {
+            var previousMainForm = Program.MainForm;
+            try
+            {
+                var manager = new AssetEditorManager();
+                var multiEditorsField = typeof(AssetEditorManager).GetField("multiInternalEditors", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(multiEditorsField);
+                var multiEditors = (List<InternalMultiAssetEditor>)multiEditorsField.GetValue(manager);
+                Assert.NotNull(multiEditors);
+
+                var host1 = CreateDockableTextHost(0x89000001u, "MULTI_TEXT_1");
+                var host2 = CreateDockableTextHost(0x89000002u, "MULTI_TEXT_2");
+
+                // 1. Null MainForm opens cleanly and direct Dispose() unregisters.
+                Program.MainForm = null;
+                manager.OpenMultiAssetEditor([host1, host2], null);
+                Assert.Single(multiEditors);
+                var editor1 = multiEditors[0];
+                Assert.Null(editor1.Owner);
+
+                editor1.Dispose();
+                Assert.Empty(multiEditors);
+                Assert.True(editor1.IsDisposed);
+
+                // 2. Disposed MainForm falls back to Show() without throwing, and direct Dispose() unregisters.
+                var disposedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+                MarkControlDisposed(disposedMainForm);
+                Assert.True(disposedMainForm.IsDisposed);
+
+                Program.MainForm = disposedMainForm;
+                manager.OpenMultiAssetEditor([host1, host2], null);
+                Assert.Single(multiEditors);
+                var editor2 = multiEditors[0];
+                Assert.Null(editor2.Owner);
+
+                editor2.Dispose();
+                Assert.Empty(multiEditors);
+                Assert.True(editor2.IsDisposed);
+            }
+            finally
+            {
+                Program.MainForm = previousMainForm;
+            }
+        });
+    }
+
+    [Fact]
+    public void OpenMultiAssetEditor_RollsBackRegistrationWhenShowFails()
+    {
+        RunOnSta(() =>
+        {
+            var previousMainForm = Program.MainForm;
+            try
+            {
+                var manager = new AssetEditorManager();
+                var multiEditorsField = typeof(AssetEditorManager).GetField("multiInternalEditors", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(multiEditorsField);
+                var multiEditors = (List<InternalMultiAssetEditor>)multiEditorsField.GetValue(manager);
+                Assert.NotNull(multiEditors);
+
+                // Uninitialized (non-disposed) MainForm causes Show(mainForm) to throw inside WinForms.
+                var brokenMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+                Assert.False(brokenMainForm.IsDisposed);
+                Assert.False(brokenMainForm.Disposing);
+                Program.MainForm = brokenMainForm;
+
+                var host1 = CreateDockableTextHost(0x89000003u, "MULTI_FAIL_1");
+                var host2 = CreateDockableTextHost(0x89000004u, "MULTI_FAIL_2");
+
+                Assert.ThrowsAny<Exception>(() => manager.OpenMultiAssetEditor([host1, host2], null));
+                Assert.Empty(multiEditors);
             }
             finally
             {
