@@ -313,3 +313,36 @@ internal sealed class EvilHopLodtSceneDescriptor : ISceneDescriptor
         renderer.SceneState.UnregisterLodEntries(this);
     }
 }
+
+internal sealed class EvilHopRingControlSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetHost host;
+    private readonly RingControlDynamicAsset ringControl;
+    private Action<bool> propertyChangedHandler;
+
+    public EvilHopRingControlSceneDescriptor(AssetHost host, RingControlDynamicAsset ringControl)
+    {
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.ringControl = ringControl ?? throw new ArgumentNullException(nameof(ringControl));
+    }
+
+    public uint AssetID => host.AssetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        renderer.SceneState.RegisterRingModel(this, ringControl.Physical.ModelForRings.Value);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterRingModel(this, ringControl.Physical.ModelForRings.Value);
+        host.AssetPropertyChanged += propertyChangedHandler;
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (propertyChangedHandler != null)
+        {
+            host.AssetPropertyChanged -= propertyChangedHandler;
+            propertyChangedHandler = null;
+        }
+
+        renderer.SceneState.UnregisterRingModel(this);
+    }
+}

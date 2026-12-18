@@ -342,7 +342,7 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
             Text = "Broken {i:MISSING_LEGACY_TAG}"
         };
         legacyText.SetGame(GameVersion.BFBB);
-        archive.AddNewAsset(legacyText, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyText, archive.Platform), layer);
 
         // EvilHop-backed asset referencing one existing asset and one missing asset
         var evilPortal = new PortalAsset

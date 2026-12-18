@@ -750,7 +750,7 @@ public class AssetRendererAndTextureBatchTests
 
         // 1. Render-only asset (AssetCAM): PropertyChanged recalculates transform once while active, zero after removal.
         var cam = new AssetCAM("SUB_CAM", Vector3.Zero, AssetTemplate.Camera) { assetID = 0x8101u };
-        archive.AddNewAsset(cam, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(cam, archive.Platform), layer);
         Assert.Single(renderContext.CalculatedTransformAdapters);
         Assert.True(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
 
@@ -775,7 +775,7 @@ public class AssetRendererAndTextureBatchTests
         renderContext.CalculatedTransformAdapters.Clear();
         int setupBefore = renderContext.SetupActionCallCount;
 
-        archive.AddNewAsset(wire, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(wire, archive.Platform), layer);
         Assert.Equal(setupBefore + 1, renderContext.SetupActionCallCount);
         Assert.Single(renderContext.CalculatedTransformAdapters);
         Assert.True(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));

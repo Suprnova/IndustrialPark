@@ -55,13 +55,13 @@ public class PasteAssetsTests
         archive.AddNewAsset(existing, layer);
 
         var clipboard = AssetService.AssetsToClipboard([source, group], Platform.GameCube, null);
-        var converted = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.BFBB, true,
+        var converted = AssetService.ClipboardToAssetHosts(Platform.GameCube, GameVersion.BFBB, true,
             replaceExisting, archive.ContainsAsset, false, clipboard);
-        var pasted = archive.AddMultipleAssets(converted, layer, replaceExisting);
+        var pasted = archive.AddMultipleAssetHosts(converted, layer, replaceExisting);
 
-        var pastedTarget = Assert.IsType<AssetGeneric>(pasted[0]);
-        var pastedGroup = Assert.IsType<AssetGRUP>(pasted[1]);
-        Assert.Equal(pastedTarget.assetID, (uint)pastedGroup.Items[0]);
+        var pastedTarget = Assert.IsType<AssetGeneric>(pasted[0].LegacyAsset);
+        var pastedGroup = Assert.IsType<EvilHop.Assets.GroupAsset>(pasted[1].EvilHopAsset);
+        Assert.Equal(pastedTarget.assetID, pastedGroup.Items[0].Value);
         Assert.Equal(replaceExisting, pastedTarget.assetID == existing.assetID);
         Assert.Equal(new byte[] { 2 }, pastedTarget.Data);
         Assert.Equal(replaceExisting ? 2 : 3, archive.AssetCount);
@@ -202,7 +202,7 @@ public class PasteAssetsTests
         Assert.Equal(GameVersion.BFBB, record.Game);
         Assert.Equal(AssetKind.FromDynamic(DynamicKind.Pointer), record.AssetKind);
 
-        var pasted = AssetService.ClipboardToAssets(
+        var pasted = AssetService.ClipboardToAssetHosts(
             Platform.GameCube,
             GameVersion.BFBB,
             updateRefs: false,
@@ -211,11 +211,12 @@ public class PasteAssetsTests
             isTemplate: false,
             clipboard: clipboard);
 
-        var pastedPointer = Assert.IsType<DynaPointer>(Assert.Single(pasted));
-        Assert.Equal(AssetKind.FromDynamic(DynamicKind.Pointer), pastedPointer.AssetKind);
-        Assert.Equal(GameVersion.BFBB, pastedPointer.game);
-        Assert.Equal(1f, (float)pastedPointer.PositionX);
-        Assert.Equal(2f, (float)pastedPointer.PositionY);
-        Assert.Equal(3f, (float)pastedPointer.PositionZ);
+        var pastedHost = Assert.Single(pasted);
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.Pointer), pastedHost.AssetKind);
+        Assert.Equal(GameVersion.BFBB, pastedHost.Game);
+        var pastedPointer = Assert.IsType<EvilHop.Assets.PointerDynamicAsset>(pastedHost.EvilHopAsset);
+        Assert.Equal(1f, pastedPointer.Position.X);
+        Assert.Equal(2f, pastedPointer.Position.Y);
+        Assert.Equal(3f, pastedPointer.Position.Z);
     }
 }

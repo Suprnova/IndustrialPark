@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -24,7 +24,11 @@ namespace IndustrialPark.Assets
 
         protected override short constVersion => 3;
 
-        public static uint RingModelAssetID = 0;
+        public static uint RingModelAssetID
+        {
+            get => SceneStateService.Default.RingModelAssetId;
+            set => SceneStateService.Default.RingModelAssetId = value;
+        }
 
         [Category(dynaCategoryName)]
         public DynaRingControlPlayerType PlayerType { get; set; }

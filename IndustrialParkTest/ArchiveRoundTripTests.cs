@@ -82,13 +82,13 @@ public class ArchiveRoundTripTests : IDisposable
 
         var counter = new AssetCNTR("RT_COUNTER") { Count = 42 };
         var timer = new AssetTIMR("RT_TIMER") { Time = 3.5f, RandomRange = 1.25f };
-        var text = new AssetTEXT("RT_TEXT") { Text = $"Hello {game} {platform}" };
-        var extraText = new AssetTEXT("RT_EXTRA_TEXT") { Text = $"Layer1 {game} {platform}" };
+        var text = new TextAsset { Id = new AssetId(new AssetID("RT_TEXT")), Name = "RT_TEXT", Text = $"Hello {game} {platform}" };
+        var extraText = new TextAsset { Id = new AssetId(new AssetID("RT_EXTRA_TEXT")), Name = "RT_EXTRA_TEXT", Text = $"Layer1 {game} {platform}" };
 
         archive.AddNewAsset(counter, defaultLayer);
         archive.AddNewAsset(timer, defaultLayer);
-        archive.AddNewAsset(text, defaultLayer);
-        archive.AddNewAsset(extraText, extraLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(text, game, platform), defaultLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(extraText, game, platform), extraLayer);
 
         var reloaded = SaveAndReload(archive, $"rt_{game}_{platform}.hip");
 
@@ -105,8 +105,8 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(4, reloaded.AssetCount);
         Assert.Equal(0, reloaded.GetLayerFromAssetID(counter.assetID));
         Assert.Equal(0, reloaded.GetLayerFromAssetID(timer.assetID));
-        Assert.Equal(0, reloaded.GetLayerFromAssetID(text.assetID));
-        Assert.Equal(1, reloaded.GetLayerFromAssetID(extraText.assetID));
+        Assert.Equal(0, reloaded.GetLayerFromAssetID(text.Id.Value));
+        Assert.Equal(1, reloaded.GetLayerFromAssetID(extraText.Id.Value));
 
         Assert.Equal(42, GetCounterCount(reloaded, counter.assetID));
 
@@ -115,11 +115,8 @@ public class ArchiveRoundTripTests : IDisposable
         if (game != GameVersion.N100F)
             Assert.Equal(1.25f, reloadedRandomRange);
 
-        var reloadedText = Assert.IsType<AssetTEXT>(reloaded.GetAsset(text.assetID));
-        Assert.Equal($"Hello {game} {platform}", reloadedText.Text);
-
-        var reloadedExtraText = Assert.IsType<AssetTEXT>(reloaded.GetAsset(extraText.assetID));
-        Assert.Equal($"Layer1 {game} {platform}", reloadedExtraText.Text);
+        Assert.Equal($"Hello {game} {platform}", GetTextValue(reloaded, text.Id.Value));
+        Assert.Equal($"Layer1 {game} {platform}", GetTextValue(reloaded, extraText.Id.Value));
     }
 
     [Theory]
@@ -241,7 +238,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(0, reloadedAuto.LayerCount);
         Assert.Equal(2, reloadedAuto.AssetCount);
         Assert.Equal(11, GetCounterCount(reloadedAuto, counter.assetID));
-        Assert.Equal("auto-layered", reloadedAuto.GetAsset<AssetTEXT>(text.assetID).Text);
+        Assert.Equal("auto-layered", GetTextValue(reloadedAuto, text.assetID));
 
         reloadedAuto.Transformer.SetAutoLayers(false);
         Assert.False(reloadedAuto.AutoLayers);
@@ -255,7 +252,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(reloadedAuto.LayerCount, reloadedManual.LayerCount);
         Assert.Equal(2, reloadedManual.AssetCount);
         Assert.Equal(11, GetCounterCount(reloadedManual, counter.assetID));
-        Assert.Equal("auto-layered", reloadedManual.GetAsset<AssetTEXT>(text.assetID).Text);
+        Assert.Equal("auto-layered", GetTextValue(reloadedManual, text.assetID));
     }
 
     [Fact]
@@ -418,8 +415,8 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(4, target.AssetCount);
         Assert.Equal(99, GetCounterCount(target, collidingUpdated.assetID));
         Assert.Equal(2, GetCounterCount(target, existingUnique.assetID));
-        Assert.Equal("sram-slot", target.GetAsset<AssetTEXT>(importedNewSram.assetID).Text);
-        Assert.Equal("tex-slot", target.GetAsset<AssetTEXT>(importedNewTex.assetID).Text);
+        Assert.Equal("sram-slot", GetTextValue(target, importedNewSram.assetID));
+        Assert.Equal("tex-slot", GetTextValue(target, importedNewTex.assetID));
 
         // Verify layers were sorted by LayerComparer: Texture < Default < SRAM
         var layerTypes = Enumerable.Range(0, target.LayerCount)
@@ -438,8 +435,8 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(4, reloaded.AssetCount);
         Assert.Equal(99, GetCounterCount(reloaded, collidingUpdated.assetID));
         Assert.Equal(2, GetCounterCount(reloaded, existingUnique.assetID));
-        Assert.Equal("sram-slot", reloaded.GetAsset<AssetTEXT>(importedNewSram.assetID).Text);
-        Assert.Equal("tex-slot", reloaded.GetAsset<AssetTEXT>(importedNewTex.assetID).Text);
+        Assert.Equal("sram-slot", GetTextValue(reloaded, importedNewSram.assetID));
+        Assert.Equal("tex-slot", GetTextValue(reloaded, importedNewTex.assetID));
     }
 
     [Theory]
@@ -485,7 +482,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(3, target.AssetCount);
         Assert.Equal(77, GetCounterCount(target, collidingUpdated.assetID));
         Assert.Equal(4, GetCounterCount(target, existingUnique.assetID));
-        Assert.Equal("imported-auto", target.GetAsset<AssetTEXT>(importedNew.assetID).Text);
+        Assert.Equal("imported-auto", GetTextValue(target, importedNew.assetID));
 
         var reloaded = SaveAndReload(target, $"merged_auto_{(useIni ? "ini" : "hip")}.hip");
         Assert.True(reloaded.AutoLayers);
@@ -493,7 +490,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(3, reloaded.AssetCount);
         Assert.Equal(77, GetCounterCount(reloaded, collidingUpdated.assetID));
         Assert.Equal(4, GetCounterCount(reloaded, existingUnique.assetID));
-        Assert.Equal("imported-auto", reloaded.GetAsset<AssetTEXT>(importedNew.assetID).Text);
+        Assert.Equal("imported-auto", GetTextValue(reloaded, importedNew.assetID));
     }
 
     private static short GetCounterCount(Archive archive, uint assetId)
@@ -511,5 +508,13 @@ public class ArchiveRoundTripTests : IDisposable
             return (evilTimer.Seconds, evilTimer.RandomRange);
         var legacyTimer = Assert.IsType<AssetTIMR>(host.LegacyAsset);
         return (legacyTimer.Time, legacyTimer.RandomRange);
+    }
+
+    private static string GetTextValue(Archive archive, uint assetId)
+    {
+        AssetHost host = archive.GetHost(assetId);
+        if (host.TryGetEvilHopAsset(out TextAsset evilText))
+            return evilText.Text;
+        return Assert.IsType<AssetTEXT>(host.LegacyAsset).Text;
     }
 }

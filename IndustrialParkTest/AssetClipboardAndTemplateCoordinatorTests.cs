@@ -43,7 +43,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
 
         // Prompt -> Cancel
         int promptCount = 0;
-        PastePreparationResult canceled = coordinator.PreparePaste(
+        PasteHostPreparationResult canceled = coordinator.PreparePasteHosts(
             autoLayers: true,
             selectedLayerIndex: -1,
             platform: Platform.GameCube,
@@ -61,7 +61,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
         Assert.Equal(1, promptCount);
 
         // Prompt -> Yes (overwrite = true)
-        PastePreparationResult overwriteYes = coordinator.PreparePaste(
+        PasteHostPreparationResult overwriteYes = coordinator.PreparePasteHosts(
             autoLayers: true,
             selectedLayerIndex: -1,
             platform: Platform.GameCube,
@@ -72,10 +72,10 @@ public class AssetClipboardAndTemplateCoordinatorTests
             promptOverwrite: () => OverwritePromptChoice.Yes);
         Assert.True(overwriteYes.Succeeded);
         Assert.True(overwriteYes.OverwriteExisting);
-        Assert.Single(overwriteYes.Assets);
+        Assert.Single(overwriteYes.Hosts);
 
         // Prompt -> No (overwrite = false)
-        PastePreparationResult overwriteNo = coordinator.PreparePaste(
+        PasteHostPreparationResult overwriteNo = coordinator.PreparePasteHosts(
             autoLayers: true,
             selectedLayerIndex: -1,
             platform: Platform.GameCube,
@@ -86,11 +86,11 @@ public class AssetClipboardAndTemplateCoordinatorTests
             promptOverwrite: () => OverwritePromptChoice.No);
         Assert.True(overwriteNo.Succeeded);
         Assert.False(overwriteNo.OverwriteExisting);
-        Assert.Single(overwriteNo.Assets);
+        Assert.Single(overwriteNo.Hosts);
 
         // Explicit setting bypasses prompt
         promptCount = 0;
-        PastePreparationResult explicitReplace = coordinator.PreparePaste(
+        PasteHostPreparationResult explicitReplace = coordinator.PreparePasteHosts(
             autoLayers: true,
             selectedLayerIndex: -1,
             platform: Platform.GameCube,
@@ -152,7 +152,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
 
         // Clipboard template placement
         var targetPos = new Vector3(10f, 20f, 30f);
-        TemplatePlacementResult fromClipboard = coordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult fromClipboard = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.Paste_Clipboard,
             targetPos,
             autoLayers: true,
@@ -161,14 +161,14 @@ public class AssetClipboardAndTemplateCoordinatorTests
             Platform.GameCube,
             _ => false);
         Assert.True(fromClipboard.Succeeded);
-        Assert.Single(fromClipboard.Assets);
-        var placedTrig = Assert.IsType<AssetTRIG>(fromClipboard.Assets[0]);
-        Assert.Equal(targetPos.X, placedTrig.PositionX, 3);
-        Assert.Equal(targetPos.Y, placedTrig.PositionY, 3);
-        Assert.Equal(targetPos.Z, placedTrig.PositionZ, 3);
+        Assert.Single(fromClipboard.Hosts);
+        var placedTrig = Assert.IsType<EvilHop.Assets.TriggerAsset>(fromClipboard.Hosts[0].EvilHopAsset);
+        Assert.Equal(targetPos.X, placedTrig.Position.X, 3);
+        Assert.Equal(targetPos.Y, placedTrig.Position.Y, 3);
+        Assert.Equal(targetPos.Z, placedTrig.Position.Z, 3);
 
         // User template placement
-        TemplatePlacementResult fromUserTemplate = coordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult fromUserTemplate = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.User_Template,
             targetPos,
             autoLayers: true,
@@ -177,12 +177,12 @@ public class AssetClipboardAndTemplateCoordinatorTests
             Platform.GameCube,
             _ => false);
         Assert.True(fromUserTemplate.Succeeded);
-        Assert.Single(fromUserTemplate.Assets);
+        Assert.Single(fromUserTemplate.Hosts);
         Assert.NotNull(readPath);
         Assert.EndsWith("my_template.json", readPath);
 
         // Built-in template placement
-        TemplatePlacementResult builtIn = coordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult builtIn = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.Box_Trigger,
             targetPos,
             autoLayers: true,
@@ -191,7 +191,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
             Platform.GameCube,
             _ => false);
         Assert.True(builtIn.Succeeded);
-        Assert.NotEmpty(builtIn.Assets);
+        Assert.NotEmpty(builtIn.Hosts);
     }
 
     [Fact]

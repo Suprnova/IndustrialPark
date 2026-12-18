@@ -248,4 +248,103 @@ public static class EvilHopHostLookups
 
         return false;
     }
+
+    public static IndustrialPark.Assets.Asset ResolveLegacyAttachAsset(AssetHost target)
+    {
+        if (target == null)
+            return null;
+
+        if (target.LegacyAsset != null)
+            return target.LegacyAsset;
+
+        if (target.IsEvilHopBacked && TryExtractWorldPosition(target, out Vector3 position))
+        {
+            return new AssetMRKR(target.AssetName ?? string.Empty, new SharpDX.Vector3(position.X, position.Y, position.Z))
+            {
+                assetID = target.AssetID
+            };
+        }
+
+        return null;
+    }
+
+    public static AssetSGRP ResolveLegacySoundGroup(AssetHost target)
+    {
+        if (target == null)
+            return null;
+
+        if (target.LegacyAsset is AssetSGRP legacySgrp)
+            return legacySgrp;
+
+        if (target.IsEvilHopBacked && TryExtractSoundGroupRadii(target, out float innerRadius, out float outerRadius))
+        {
+            return new AssetSGRP(target.AssetName ?? string.Empty)
+            {
+                assetID = target.AssetID,
+                InnerRadius = innerRadius,
+                OuterRadius = outerRadius
+            };
+        }
+
+        return null;
+    }
+
+    public static AssetMRKR ResolveLegacyMarker(AssetHost target)
+    {
+        if (target == null)
+            return null;
+
+        if (target.LegacyAsset is AssetMRKR legacyMarker)
+            return legacyMarker;
+
+        if (target.IsEvilHopBacked && TryExtractMarkerPosition(target, out Vector3 position))
+            return new EvilHopMarkerProxy(target, position);
+
+        return null;
+    }
+
+    private sealed class EvilHopMarkerProxy : AssetMRKR
+    {
+        private readonly AssetHost host;
+
+        public EvilHopMarkerProxy(AssetHost host, Vector3 initialPosition)
+            : base(host.AssetName ?? string.Empty, new SharpDX.Vector3(initialPosition.X, initialPosition.Y, initialPosition.Z))
+        {
+            this.host = host;
+            assetID = host.AssetID;
+        }
+
+        public override AssetSingle PositionX
+        {
+            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.X : base.PositionX;
+            set
+            {
+                base.PositionX = value;
+                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
+                TryWriteMarkerPosition(host, new Vector3(value, current.Y, current.Z));
+            }
+        }
+
+        public override AssetSingle PositionY
+        {
+            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.Y : base.PositionY;
+            set
+            {
+                base.PositionY = value;
+                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
+                TryWriteMarkerPosition(host, new Vector3(current.X, value, current.Z));
+            }
+        }
+
+        public override AssetSingle PositionZ
+        {
+            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.Z : base.PositionZ;
+            set
+            {
+                base.PositionZ = value;
+                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
+                TryWriteMarkerPosition(host, new Vector3(current.X, current.Y, value));
+            }
+        }
+    }
 }

@@ -424,8 +424,8 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
             GameVersion.Ratatouille
         ];
 
-        Assert.Equal(42, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(5, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(19, EvilHopStoragePolicy.OptInDynamicKinds.Count);
         Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.PickupTable, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.PickupTypes, EvilHopStoragePolicy.OptInAssetTypes);
@@ -488,7 +488,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "direct_mutation_test", false, false, false);
         int layer = archive.AddLayer();
         var legacy = new AssetTRIG("trig_old_name", Vector3.Zero, AssetTemplate.Box_Trigger);
-        archive.AddNewAsset(legacy, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacy, archive.Platform), layer);
 
         AssetHost legacyHost = archive.GetHost(legacy.assetID);
         Assert.Equal("trig_old_name", legacyHost.AssetName);

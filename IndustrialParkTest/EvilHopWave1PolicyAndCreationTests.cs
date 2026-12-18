@@ -109,8 +109,8 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
     [Fact]
     public void Policy_DynamicKinds_EvaluatesTypedSupportAndExcludesJspInfoAndNonLogicDynamics()
     {
-        Assert.Equal(42, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(5, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(19, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (var assetType in Wave1AssetTypes)
         {
@@ -146,11 +146,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(record with { Game = unsupportedGame }, unsupportedGame, Platform.GameCube));
         }
 
-        // Non-opted-in dynamics remain excluded even when EvilHop has Typed support.
-        var pointerFixture = EvilHopCodecParityFixtures.CreateDynamicAsset(DynamicKind.Pointer, GameVersion.BFBB, 1, Platform.GameCube);
-        var pointerBytes = AssetCodec.Write(pointerFixture, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
-        var pointerRecord = new AssetRecord("EXCLUDED_POINTER", AssetKind.FromDynamic(DynamicKind.Pointer), AssetFlags.SourceVirtual, pointerBytes, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(pointerRecord, GameVersion.BFBB, Platform.GameCube));
+        // Non-opted-in dynamics remain excluded.
+        var excludedDynaRecord = new AssetRecord("EXCLUDED_WATERBODY", AssetKind.FromDynamic(DynamicKind.EffectWaterBody), AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+        Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(excludedDynaRecord, GameVersion.BFBB, Platform.GameCube));
 
         // JSPInfo remains excluded.
         var jspInfoRecord = new AssetRecord("EXCLUDED_JSPINFO", AssetKind.JspInfo, AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
@@ -383,8 +381,8 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             }
         }
 
-        // Non-opted-in template falls back cleanly to legacy storage.
-        TemplateHostPlacementResult nonOptInPlacement = coordinator.PrepareTemplatePlacementHosts(
+        // Wave 2 opted-in rendered template (Box_Trigger) routes to EvilHop storage.
+        TemplateHostPlacementResult triggerPlacement = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.Box_Trigger,
             Vector3.Zero,
             autoLayers: false,
@@ -392,10 +390,10 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             archive.ContainsAsset);
-        Assert.True(nonOptInPlacement.Succeeded);
-        AssetHost triggerHost = Assert.Single(archive.AddMultipleAssetHosts(nonOptInPlacement.Hosts, layer, overwrite: false));
-        Assert.False(triggerHost.IsEvilHopBacked);
-        Assert.NotNull(triggerHost.LegacyAsset);
+        Assert.True(triggerPlacement.Succeeded);
+        AssetHost triggerHost = Assert.Single(archive.AddMultipleAssetHosts(triggerPlacement.Hosts, layer, overwrite: false));
+        Assert.True(triggerHost.IsEvilHopBacked);
+        Assert.Null(triggerHost.LegacyAsset);
 
         // Passing legacy-wrapped opted-in assets directly to Archive.AddMultipleAssetHosts also upgrades them to EvilHop.
         var legacyCounter = new AssetCNTR("UPGRADED_LEGACY_CNTR") { Count = 12 };
@@ -416,13 +414,8 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             KnownGame = GameVersion.BFBB,
             KnownPlatform = Platform.GameCube
         });
-        // AssetTemplate.Flythrough also creates a non-opted-in legacy AssetFLY companion initialized with
-        // 0 frames (0 serialized bytes), which legitimately emits ErrorReason.NoData on reopen.
-        // Every EvilHop-backed asset and all other assets must round-trip with zero errors.
-        AssetError expectedLegacyFlyError = Assert.Single(reopened.Errors);
-        Assert.Equal(ErrorReason.NoData, expectedLegacyFlyError.reason);
-        Assert.Equal(new AssetKind(AssetType.Fly), expectedLegacyFlyError.assetType);
-        Assert.False(reopened.Archive.GetHost(expectedLegacyFlyError.assetID).IsEvilHopBacked);
+        // All templates (including AssetTemplate.Flythrough's opted-in FlyAsset companion) round-trip with zero errors.
+        Assert.Empty(reopened.Errors);
         Assert.Equal(archive.AssetCount, reopened.Archive.AssetCount);
     }
 
@@ -509,9 +502,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         // 3. Non-opted-in types and dynamics fall back cleanly to legacy storage when Data is empty.
         AssetKind[] excludedKinds =
         [
-            new AssetKind(AssetType.SimpleObject),
             new AssetKind(AssetType.Cutscene),
-            AssetKind.FromDynamic(DynamicKind.Pointer),
+            new AssetKind(AssetType.RawImage),
+            AssetKind.FromDynamic(DynamicKind.EffectWaterBody),
             AssetKind.JspInfo
         ];
 

@@ -9,10 +9,10 @@ namespace IndustrialPark.Archives;
 /// Explicit opt-in policy governing which asset types and dynamic kinds are stored natively as
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
-/// Only non-rendered, parity-verified EvilHop v0.8.0 <see cref="SupportState.Typed"/> types
-/// and logic <see cref="DynamicKind"/> values are opted in. Types with known layout divergences,
-/// serialization limitations (such as <see cref="AssetType.Cutscene"/>), renderer hooks, or
-/// WinForms/subscriber dependencies remain hosted on transitional legacy
+/// Covers all parity-verified EvilHop v0.8.0 <see cref="SupportState.Typed"/> asset types (82)
+/// and <see cref="DynamicKind"/> values (19). Types with known serialization limitations
+/// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
+/// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
 /// </summary>
 public static class EvilHopStoragePolicy
@@ -71,16 +71,81 @@ public static class EvilHopStoragePolicy
         AssetType.PickupTypes,
         AssetType.Environment,
         AssetType.LightKit,
-        AssetType.PickupTable
+        AssetType.PickupTable,
+
+        // Wave 2a parity-verified non-rendered / editor-backed types (11):
+        AssetType.Animation,
+        AssetType.AnimationList,
+        AssetType.Fly,
+        AssetType.Fog,
+        AssetType.Group,
+        AssetType.ModelInfo,
+        AssetType.NPCSettings,
+        AssetType.ProgressScript,
+        AssetType.Script,
+        AssetType.SoundGroup,
+        AssetType.Text,
+
+        // Wave 2b parity-verified rendered entity types (15):
+        AssetType.Boulder,
+        AssetType.Button,
+        AssetType.DestructibleObject,
+        AssetType.ElectricArcGenerator,
+        AssetType.Hangable,
+        AssetType.NPC,
+        AssetType.Pendulum,
+        AssetType.Pickup,
+        AssetType.Platform,
+        AssetType.Player,
+        AssetType.SimpleObject,
+        AssetType.Trigger,
+        AssetType.UI,
+        AssetType.UIFont,
+        AssetType.Villain,
+
+        // Wave 2b parity-verified rendered non-entity types (14):
+        AssetType.Camera,
+        AssetType.DashTrack,
+        AssetType.Duplicator,
+        AssetType.GrassMesh,
+        AssetType.Light,
+        AssetType.Marker,
+        AssetType.MovePoint,
+        AssetType.NavigationMesh,
+        AssetType.SoundEffect,
+        AssetType.SoundFX,
+        AssetType.Spline,
+        AssetType.Volume,
+        AssetType.Wireframe,
+        AssetType.ZipLine
     ];
 
     private static readonly HashSet<DynamicKind> optInDynamicKinds =
     [
+        // Wave 1 logic dynamics (5):
         DynamicKind.BusStop,
         DynamicKind.Flythrough,
         DynamicKind.RaceTimer,
         DynamicKind.TalkBox,
-        DynamicKind.TaskBox
+        DynamicKind.TaskBox,
+
+        // Wave 2a non-rendered dynamic (1):
+        DynamicKind.RingControl,
+
+        // Wave 2b rendered dynamics (13):
+        DynamicKind.EnemySBBucketOTron,
+        DynamicKind.EnemySBCastNCrew,
+        DynamicKind.EnemySBCritter,
+        DynamicKind.EnemySBDennis,
+        DynamicKind.EnemySBFrogFish,
+        DynamicKind.EnemySBMindy,
+        DynamicKind.EnemySBNeptune,
+        DynamicKind.EnemySBStandard,
+        DynamicKind.EnemySBSupplyCrate,
+        DynamicKind.EnemySBTurret,
+        DynamicKind.Pointer,
+        DynamicKind.Ring,
+        DynamicKind.Teleport
     ];
 
     public static IReadOnlySet<AssetType> OptInAssetTypes => optInAssetTypes;
@@ -259,8 +324,70 @@ public static class EvilHopStoragePolicy
         AssetType.Environment => new EnvironmentAsset(),
         AssetType.LightKit => new LightKitAsset(),
         AssetType.PickupTable => new PickupTableAsset(),
+
+        // Wave 2a non-rendered / editor-backed types (11):
+        AssetType.Animation => new AnimationAsset(),
+        AssetType.AnimationList => new AnimationListAsset(),
+        AssetType.Fly => CreateDefaultFlyAsset(),
+        AssetType.Fog => new FogAsset(),
+        AssetType.Group => new GroupAsset(),
+        AssetType.ModelInfo => new ModelInfoAsset(),
+        AssetType.NPCSettings => new NPCSettingsAsset(),
+        AssetType.ProgressScript => new ProgressScriptAsset(),
+        AssetType.Script => new ScriptAsset(),
+        AssetType.SoundGroup => new SoundGroupAsset(),
+        AssetType.Text => new TextAsset(),
+
+        // Wave 2b rendered EntityAsset types (15):
+        AssetType.Boulder => new BoulderAsset(),
+        AssetType.Button => new ButtonAsset(),
+        AssetType.DestructibleObject => new DestructibleObjectAsset(),
+        AssetType.ElectricArcGenerator => new ElectricArcGeneratorAsset(),
+        AssetType.Hangable => new HangableAsset(),
+        AssetType.NPC => new NPCAsset(),
+        AssetType.Pendulum => new PendulumAsset(),
+        AssetType.Pickup => new PickupAsset(),
+        AssetType.Platform => new PlatformAsset(),
+        AssetType.Player => new PlayerAsset(),
+        AssetType.SimpleObject => new SimpleObjectAsset(),
+        AssetType.Trigger => new TriggerAsset(),
+        AssetType.UI => new UIAsset(),
+        AssetType.UIFont => new UIFontAsset(),
+        AssetType.Villain => new VillainAsset(),
+
+        // Wave 2b non-entity rendered types (14):
+        AssetType.Camera => new FollowCameraAsset(),
+        AssetType.DashTrack => new DashTrackAsset(),
+        AssetType.Duplicator => new DuplicatorAsset(),
+        AssetType.GrassMesh => new GrassMeshAsset(),
+        AssetType.Light => new LightAsset(),
+        AssetType.Marker => new MarkerAsset(),
+        AssetType.MovePoint => new MovePointAsset(),
+        AssetType.NavigationMesh => new NavigationMeshAsset(),
+        AssetType.SoundEffect => new SoundEffectAsset(),
+        AssetType.SoundFX => new SoundFXAsset(),
+        AssetType.Spline => new SplineAsset(),
+        AssetType.Volume => new VolumeAsset(),
+        AssetType.Wireframe => new WireframeAsset(),
+        AssetType.ZipLine => new ZipLineAsset(),
         _ => null
     };
+
+    private static FlyAsset CreateDefaultFlyAsset()
+    {
+        var fly = new FlyAsset();
+        fly.Keys.Add(new FlyAsset.Key
+        {
+            Frame = 0,
+            Right = new System.Numerics.Vector3(1f, 0f, 0f),
+            Up = new System.Numerics.Vector3(0f, 1f, 0f),
+            At = new System.Numerics.Vector3(0f, 0f, 1f),
+            Position = System.Numerics.Vector3.Zero,
+            Aperture = new System.Numerics.Vector2(1f, 1f),
+            FocalLength = 1f
+        });
+        return fly;
+    }
 
     private static DynamicAsset CreateDefaultDynamicAsset(DynamicKind dynamicKind) => dynamicKind switch
     {
@@ -269,6 +396,20 @@ public static class EvilHopStoragePolicy
         DynamicKind.RaceTimer => new RaceTimerDynamicAsset(),
         DynamicKind.TalkBox => new TalkBoxDynamicAsset(),
         DynamicKind.TaskBox => new TaskBoxDynamicAsset(),
+        DynamicKind.RingControl => new RingControlDynamicAsset(),
+        DynamicKind.EnemySBBucketOTron => new EnemySBBucketOTronDynamicAsset(),
+        DynamicKind.EnemySBCastNCrew => new EnemySBCastNCrewDynamicAsset(),
+        DynamicKind.EnemySBCritter => new EnemySBCritterDynamicAsset(),
+        DynamicKind.EnemySBDennis => new EnemySBDennisDynamicAsset(),
+        DynamicKind.EnemySBFrogFish => new EnemySBFrogFishDynamicAsset(),
+        DynamicKind.EnemySBMindy => new EnemySBMindyDynamicAsset(),
+        DynamicKind.EnemySBNeptune => new EnemySBNeptuneDynamicAsset(),
+        DynamicKind.EnemySBStandard => new EnemySBStandardDynamicAsset(),
+        DynamicKind.EnemySBSupplyCrate => new EnemySBSupplyCrateDynamicAsset(),
+        DynamicKind.EnemySBTurret => new EnemySBTurretDynamicAsset(),
+        DynamicKind.Pointer => new PointerDynamicAsset(),
+        DynamicKind.Ring => new RingDynamicAsset(),
+        DynamicKind.Teleport => new TeleportDynamicAsset(),
         _ => null
     };
 }

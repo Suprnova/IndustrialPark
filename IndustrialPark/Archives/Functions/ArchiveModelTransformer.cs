@@ -27,6 +27,7 @@ public static class ArchiveModelTransformer
             var evil = host.EvilHopAsset;
             if (evil is VolumeAsset or TriggerAsset or MovePointAsset or SoundFXAsset or SoundEffectAsset
                 or BoulderAsset or SoundGroupAsset or PickupAsset or EvilEntityAsset
+                or DuplicatorAsset or LightAsset or ZipLineAsset or RingDynamicAsset
                 or EnemySBDynamicAsset or CameraAsset or MarkerAsset or PointerDynamicAsset
                 or LODTableAsset or FlyAsset)
                 return true;
@@ -198,9 +199,12 @@ public static class ArchiveModelTransformer
             return true;
         }
 
-        if (evil is EvilEntityAsset placeable && placeable is not (PlayerAsset or UIAsset or UIFontAsset))
+        if (evil is EvilEntityAsset placeable)
         {
             placeable.Position *= numFactor;
+
+            if (placeable is PlayerAsset or UIAsset or UIFontAsset)
+                return true;
 
             if (placeable is NPCAsset or VillainAsset)
             {
@@ -216,6 +220,33 @@ public static class ArchiveModelTransformer
             {
                 placeable.Scale *= numFactor;
             }
+            return true;
+        }
+
+        if (evil is DuplicatorAsset dupc)
+        {
+            if (dupc.Template == null)
+                return false;
+
+            dupc.Template.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is LightAsset light)
+        {
+            light.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is ZipLineAsset zlin)
+        {
+            zlin.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is RingDynamicAsset ring)
+        {
+            ring.Physical.Location *= numFactor;
             return true;
         }
 

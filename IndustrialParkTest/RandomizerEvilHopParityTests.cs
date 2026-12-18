@@ -184,9 +184,10 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.Equal(new Vector3(6f, 12f, 18f), savedSimp.Position);
         Assert.Equal(new Vector3(2f, 2f, 2f), savedSimp.Scale);
 
-        // PlayerAsset is excluded from EntityAsset scaling.
+        // PlayerAsset receives position-only scaling (matching legacy AssetPLYR).
         var savedPlyr = saved.OfType<PlayerAsset>().Single(a => a.Id.Value == plyr.assetID);
-        Assert.Equal(new Vector3(7f, 8f, 9f), savedPlyr.Position);
+        Assert.Equal(new Vector3(14f, 16f, 18f), savedPlyr.Position);
+        Assert.Equal(Vector3.One, savedPlyr.Scale);
 
         var savedCam = saved.OfType<CameraAsset>().Single(a => a.Id.Value == cam.assetID);
         Assert.Equal(new Vector3(20f, 40f, 60f), savedCam.Position);
@@ -200,7 +201,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var savedFly = saved.OfType<FlyAsset>().Single(a => a.Id.Value == fly.assetID);
         Assert.Equal(new Vector3(2f, 4f, 6f), savedFly.Keys[0].Position);
 
-        // Verify legacy-backed Volume and SoundGroup scaled and round-tripped too.
+        // Verify Volume and SoundGroup (both Untyped in BFBB -> legacy) scaled and round-tripped too.
         var reopened = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 101);
         var savedVolu = Assert.IsType<AssetVOLU>(reopened.GetHost(volu.assetID).LegacyAsset);
         Assert.Equal(20f, (float)savedVolu.PositionX);
@@ -306,7 +307,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var simpAnimRef = new AssetSIMP("SIMP_ANIM_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Animation = targetId };
         var busStop = new DynaGObjectBusStop("BUS_REF", 0, targetId, 0);
         var grp = new AssetGRUP("GRP_REF") { Items = [targetId] };
-        var untouchedLegacy = new AssetSIMP("UNTOUCHED_LEGACY", new SharpVector3(), AssetTemplate.Simple_Object);
+        var untouchedLegacy = new AssetGeneric("UNTOUCHED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
 
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube,
             [simpModelRef, simpSurfRef, simpAnimRef, busStop, grp, untouchedLegacy]);
@@ -361,8 +362,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
                 }
             ]
         };
-        var unrelatedSimp = new AssetSIMP("UNRELATED_SIMP", new SharpVector3(50f, 50f, 50f), AssetTemplate.Simple_Object);
-        WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [plat1, plat2, drivenSimp, unrelatedSimp]);
+        var unrelatedLegacy = new AssetGeneric("UNRELATED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
+        WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [plat1, plat2, drivenSimp, unrelatedLegacy]);
 
         var tssmArchive = OpenRandomizable(tssmPath, GameVersion.TSSM, Platform.GameCube, 42);
         var settings = new RandomizerSettings();
@@ -371,8 +372,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         Assert.True(tssmArchive.Randomize(settings));
 
-        // Unrelated SIMP was never promoted to EvilHop by SetDeltaToDriven.
-        Assert.False(tssmArchive.GetHost(unrelatedSimp.assetID).IsEvilHopBacked);
+        // Unrelated legacy asset was never promoted to EvilHop by SetDeltaToDriven.
+        Assert.False(tssmArchive.GetHost(unrelatedLegacy.assetID).IsEvilHopBacked);
     }
 
     [Theory]

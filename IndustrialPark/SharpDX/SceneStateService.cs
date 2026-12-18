@@ -77,6 +77,9 @@ public sealed class SceneStateService
     private readonly PickupTableSceneStore pickupTables = new();
     private readonly LodTableSceneStore lodTables = new();
     private readonly PiptDiffSceneStore piptDiffs = new();
+    private readonly object ringModelLock = new();
+    private readonly List<(object Source, uint ModelAssetId)> ringModelSources = new();
+    private uint? directRingModelAssetId;
 
     public AssetLKIT SceneLightKit
     {
@@ -104,6 +107,86 @@ public sealed class SceneStateService
 
     public bool RenderBasedOnLodt { get; set; }
     public bool RenderBasedOnPipt { get; set; } = true;
+
+    public uint RingModelAssetId
+    {
+        get
+        {
+            lock (ringModelLock)
+            {
+                if (directRingModelAssetId.HasValue)
+                    return directRingModelAssetId.Value;
+
+                return ringModelSources.Count > 0 ? ringModelSources[^1].ModelAssetId : 0u;
+            }
+        }
+        set
+        {
+            lock (ringModelLock)
+            {
+                directRingModelAssetId = value;
+            }
+        }
+    }
+
+    internal bool HasRingModelState
+    {
+        get
+        {
+            lock (ringModelLock)
+            {
+                return directRingModelAssetId.HasValue || ringModelSources.Count > 0;
+            }
+        }
+    }
+
+    public void RegisterRingModel(object source, uint modelAssetId)
+    {
+        if (source == null)
+        {
+            RingModelAssetId = modelAssetId;
+            return;
+        }
+
+        lock (ringModelLock)
+        {
+            directRingModelAssetId = null;
+            for (int i = 0; i < ringModelSources.Count; i++)
+            {
+                if (ReferenceEquals(ringModelSources[i].Source, source))
+                {
+                    ringModelSources[i] = (source, modelAssetId);
+                    return;
+                }
+            }
+
+            ringModelSources.Add((source, modelAssetId));
+        }
+    }
+
+    public void UnregisterRingModel(object source)
+    {
+        if (source == null)
+            return;
+
+        lock (ringModelLock)
+        {
+            for (int i = ringModelSources.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(ringModelSources[i].Source, source))
+                    ringModelSources.RemoveAt(i);
+            }
+        }
+    }
+
+    public void ClearRingModel()
+    {
+        lock (ringModelLock)
+        {
+            ringModelSources.Clear();
+            directRingModelAssetId = null;
+        }
+    }
 
     internal Dictionary<uint, uint> PickEntriesBacking => pickupTables.PickEntriesBacking;
 

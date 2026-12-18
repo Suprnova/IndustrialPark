@@ -214,14 +214,14 @@ public class ArchiveHostInjectionTests
         var importedDeclined = targetArchive.Transformer.ImportHip(container, forceOverwrite: false).ToList();
         Assert.Empty(importedDeclined);
         Assert.Single(prompts.Confirmations);
-        Assert.Equal(1f, (float)((AssetMVPT)targetArchive.GetAsset(existing.assetID)).PositionX);
+        Assert.Equal(1f, Assert.IsType<EvilHop.Assets.MovePointAsset>(targetArchive.GetHost(existing.assetID).EvilHopAsset).Position.X);
 
         // Accepting overwrite replaces the asset.
         prompts.ConfirmResult = true;
         container.Layers[0].AssetIds.Add(incomingRecord.AssetID);
         var importedAccepted = targetArchive.Transformer.ImportHip(container, forceOverwrite: false).ToList();
         Assert.Single(importedAccepted);
-        Assert.Equal(9f, (float)((AssetMVPT)targetArchive.GetAsset(existing.assetID)).PositionX);
+        Assert.Equal(9f, Assert.IsType<EvilHop.Assets.MovePointAsset>(targetArchive.GetHost(existing.assetID).EvilHopAsset).Position.X);
     }
 
     [Fact]

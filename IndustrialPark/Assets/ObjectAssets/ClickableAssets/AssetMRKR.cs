@@ -11,19 +11,19 @@ namespace IndustrialPark.Assets
 
         private Vector3 _position;
         [Category(categoryName)]
-        public AssetSingle PositionX
+        public virtual AssetSingle PositionX
         {
             get => _position.X;
             set => _position.X = value;
         }
         [Category(categoryName)]
-        public AssetSingle PositionY
+        public virtual AssetSingle PositionY
         {
             get => _position.Y;
             set => _position.Y = value;
         }
         [Category(categoryName)]
-        public AssetSingle PositionZ
+        public virtual AssetSingle PositionZ
         {
             get => _position.Z;
             set => _position.Z = value;

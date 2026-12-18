@@ -109,13 +109,19 @@ public class ArchiveSubscriber
                     TextureConverter.EnableTextureForDisplay(rwtx, host.Display, host.Prompts);
                     break;
                 case AssetSFX sfx:
-                    sfx.GetAttach = attachID => archive.TryGetAsset(attachID, out Asset asset) ? asset : null;
+                    sfx.GetAttach = attachID => archive.TryGetHost(attachID, out AssetHost target)
+                        ? EvilHopHostLookups.ResolveLegacyAttachAsset(target)
+                        : null;
                     break;
                 case AssetSDFX sdfx:
-                    sdfx.GetSGRP = sgrp => archive.TryGetAsset(sgrp, out AssetSGRP SGRP) ? SGRP : null;
+                    sdfx.GetSGRP = sgrp => archive.TryGetHost(sgrp, out AssetHost target)
+                        ? EvilHopHostLookups.ResolveLegacySoundGroup(target)
+                        : null;
                     break;
                 case DynaGObjectTeleport teleport:
-                    teleport.GetMRKR = mrkr => archive.TryGetAsset(mrkr, out AssetMRKR MRKR) ? MRKR : null;
+                    teleport.GetMRKR = mrkr => archive.TryGetHost(mrkr, out AssetHost target)
+                        ? EvilHopHostLookups.ResolveLegacyMarker(target)
+                        : null;
                     break;
                 case AssetPICK pick:
                     pick.RegisterGlobalEntries();
@@ -171,6 +177,9 @@ public class ArchiveSubscriber
                 case LODTableAsset lodt:
                     RegisterEvilHopLodtGlobalEntries(addedHost, lodt);
                     break;
+                case RingControlDynamicAsset ringControl:
+                    RegisterEvilHopRingModelGlobalEntry(addedHost, ringControl);
+                    break;
             }
         });
 
@@ -194,6 +203,9 @@ public class ArchiveSubscriber
                     break;
                 case LODTableAsset:
                     SceneStateService.Default.UnregisterLodEntries(removedHost);
+                    break;
+                case RingControlDynamicAsset:
+                    SceneStateService.Default.UnregisterRingModel(removedHost);
                     break;
             }
         });
@@ -284,6 +296,17 @@ public class ArchiveSubscriber
 
         SceneStateService.Default.RegisterLodEntries(addedHost, ToLodTableEntries(lodt));
         Action<bool> handler = _ => SceneStateService.Default.RegisterLodEntries(addedHost, ToLodTableEntries(lodt));
+        globalTablePropertyHandlers[addedHost.AssetID] = handler;
+        addedHost.AssetPropertyChanged += handler;
+    }
+
+    private void RegisterEvilHopRingModelGlobalEntry(AssetHost addedHost, RingControlDynamicAsset ringControl)
+    {
+        if (globalTablePropertyHandlers.Remove(addedHost.AssetID, out Action<bool> previousHandler))
+            addedHost.AssetPropertyChanged -= previousHandler;
+
+        SceneStateService.Default.RegisterRingModel(addedHost, ringControl.Physical.ModelForRings.Value);
+        Action<bool> handler = _ => SceneStateService.Default.RegisterRingModel(addedHost, ringControl.Physical.ModelForRings.Value);
         globalTablePropertyHandlers[addedHost.AssetID] = handler;
         addedHost.AssetPropertyChanged += handler;
     }

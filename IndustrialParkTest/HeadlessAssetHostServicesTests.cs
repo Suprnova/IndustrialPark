@@ -240,7 +240,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
 
         archive.AddNewAssetHost(targetHost, layer);
         archive.AddNewAssetHost(evilRefHost, layer);
-        archive.AddNewAsset(legacyGrup, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyGrup, archive.Platform), layer);
 
         // HasWhoTargets detects EvilHop-native referencer; FindWhoTargetsHosts returns it; FindWhoTargets preserves legacy view.
         Assert.True(archive.HasWhoTargets(targetHost.AssetID));

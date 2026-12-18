@@ -1,7 +1,9 @@
 using EvilHop.Assets;
 using IndustrialPark.Assets;
 using System;
+using System.Linq;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.Archives;
@@ -60,6 +62,49 @@ public static class AssetHostDisplayMetadata
             BusStopDynamicAsset bus => formatId(bus.MarkerId.Value),
             FlythroughDynamicAsset fly => formatId(fly.FlyId.Value),
             TaskBoxDynamicAsset task => formatId(task.TalkBoxId.Value),
+
+            // Wave 2a non-rendered / editor-backed EvilHop types:
+            AnimationAsset anim => FormatAnimationInfo(anim, host.Game),
+            AnimationListAsset => string.Empty,
+            FlyAsset flyAsset => $"{flyAsset.Keys.Count} frames",
+            FogAsset => string.Empty,
+            GroupAsset grup => $"{grup.Items.Count} items",
+            ModelInfoAsset minf => string.Join(", ", minf.ModelInstances.Select(r => formatId(r.ModelId.Value))),
+            NPCSettingsAsset npcs => $"{npcs.Parameters.Count} parameters",
+            ProgressScriptAsset pgrs => FormatItems(pgrs.Events.Count, "progress link"),
+            ScriptAsset scrp => FormatItems(scrp.Events.Count, "timed link"),
+            SoundGroupAsset sgrp => $"{sgrp.Entries.Count} entries",
+            TextAsset text => text.Text ?? string.Empty,
+            RingControlDynamicAsset ringControl => $"{ringControl.Rings.Count} rings",
+
+            // Wave 2b rendered EntityAsset types:
+            PlatformAsset plat => $"{FormatPlatformSubtype(plat.Physical.PlatformType)} {formatId(plat.Physical.ModelId.Value)}",
+            TriggerAsset trig => trig.Kind.ToString(),
+            PickupAsset pkup => FormatPickupInfo(pkup, formatId),
+            UIFontAsset uift => formatId(uift.TextureId.Value),
+            UIAsset ui => formatId(ui.TextureId.Value == 0 ? ui.Physical.ModelId.Value : ui.TextureId.Value),
+            EvilEntityAsset entity => formatId(entity.Physical.ModelId.Value),
+
+            // Wave 2b non-entity rendered types:
+            DuplicatorAsset dupc => formatId(dupc.Template?.Physical.ModelId.Value ?? 0u),
+            SoundFXAsset sfx => formatId(sfx.SoundId.Value),
+            SoundEffectAsset sdfx => formatId(sdfx.SoundGroupId.Value),
+            ZipLineAsset zlin => formatId(zlin.SplineId.Value),
+            CameraAsset or DashTrackAsset or GrassMeshAsset or LightAsset or MarkerAsset or MovePointAsset or NavigationMeshAsset or SplineAsset or VolumeAsset or WireframeAsset => string.Empty,
+
+            // Wave 2b rendered DynamicKind types:
+            EnemySBBucketOTronDynamicAsset e => ((EnemyBucketOTronType)e.Physical.ModelId.Value).ToString(),
+            EnemySBCastNCrewDynamicAsset e => ((EnemyCastNCrewType)e.Physical.ModelId.Value).ToString(),
+            EnemySBCritterDynamicAsset e => ((EnemyCritterType)e.Physical.ModelId.Value).ToString(),
+            EnemySBDennisDynamicAsset e => ((EnemyDennisType)e.Physical.ModelId.Value).ToString(),
+            EnemySBFrogFishDynamicAsset e => ((EnemyFrogFishType)e.Physical.ModelId.Value).ToString(),
+            EnemySBMindyDynamicAsset e => ((EnemyMindyType)e.Physical.ModelId.Value).ToString(),
+            EnemySBNeptuneDynamicAsset e => ((EnemyNeptuneType)e.Physical.ModelId.Value).ToString(),
+            EnemySBStandardDynamicAsset e => ((EnemyStandardType)e.Physical.ModelId.Value).ToString(),
+            EnemySBSupplyCrateDynamicAsset e => ((EnemySupplyCrateType)e.Physical.ModelId.Value).ToString(),
+            EnemySBTurretDynamicAsset e => ((EnemyTurretType)e.Physical.ModelId.Value).ToString(),
+            TeleportDynamicAsset teleport => $"{formatId(teleport.MarkerId.Value)} {formatId(teleport.TargetId.Value)}",
+            PointerDynamicAsset or RingDynamicAsset => string.Empty,
 
             _ => string.Empty
         };
@@ -162,6 +207,29 @@ public static class AssetHostDisplayMetadata
 
     private static string FormatItems(int count, string name) =>
         count == 1 ? $"1 {name}" : $"{count} {name}s";
+
+    private static string FormatAnimationInfo(AnimationAsset anim, GameVersion game)
+    {
+        if (anim.Times == null || anim.Times.Count == 0)
+            return string.Empty;
+
+        float lastTime = anim.Times[^1];
+        return game >= GameVersion.ROTU
+            ? $"{lastTime / 30f:F3} seconds"
+            : $"{lastTime:F3} seconds";
+    }
+
+    private static string FormatPickupInfo(PickupAsset pkup, Func<uint, string> formatId)
+    {
+        uint pickupHash = pkup.PickupHash;
+        if (Enum.IsDefined((PickupReference)pickupHash))
+            return ((PickupReference)pickupHash).ToString().Replace('_', ' ');
+
+        uint resolvedModel = SceneStateService.Default.TryGetPickupModel(pickupHash, out uint modelId) && modelId != 0
+            ? modelId
+            : pickupHash;
+        return formatId(resolvedModel);
+    }
 
     private static string FormatPlatformSubtype(PlatformType platformType) => platformType switch
     {
