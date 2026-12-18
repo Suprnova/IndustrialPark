@@ -81,22 +81,7 @@ public static class EvilHopCodecParityAllowlist
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
     [
-        // 49 of 51 EvilHop v0.9.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
-        new(
-            DynamicKind.EnemyRATSSwarmBug,
-            Game: GameVersion.Ratatouille,
-            Version: 1,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "Legacy DynaEnemyRATSSwarm.SerializeDyna writes base Flags instead of Flags_Swarm."),
-
-        new(
-            DynamicKind.EnemyRATSSwarmOwl,
-            Game: GameVersion.Ratatouille,
-            Version: 1,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "Legacy DynaEnemyRATSSwarm.SerializeDyna writes base Flags instead of Flags_Swarm.")
+        // All 51 EvilHop v0.9.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>
