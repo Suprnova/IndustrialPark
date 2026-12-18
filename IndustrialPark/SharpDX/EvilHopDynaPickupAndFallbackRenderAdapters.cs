@@ -165,6 +165,12 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
             pulseModel = ResolveModel(renderer, tpikEntry.PulseModel);
         }
 
+        if (primaryModel == null && pulseModel == null)
+        {
+            boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.cubeVertices, world, 0.5f);
+            return;
+        }
+
         bool hasBounds = false;
         BoundingBox merged = new BoundingBox();
 
@@ -180,9 +186,7 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
             hasBounds = true;
         }
 
-        boundingBox = hasBounds
-            ? merged
-            : RenderGeometryMath.CreateBoundingBox(renderer?.cubeVertices, world, 0.5f);
+        boundingBox = hasBounds ? merged : default;
     }
 
     public override bool ShouldDraw(SharpRenderer renderer)
