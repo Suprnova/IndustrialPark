@@ -1077,4 +1077,209 @@ public class GizmoTests
         Assert.Equal((float)expectedCamB.NormalizedForwardZ, (float)camB.NormalizedForwardZ, 3);
         rotManager.FinishGizmoMovement();
     }
+
+    [Fact]
+    public void PositionMode_BoxAssets_GridSnapPreservesThicknessAndMidpointAlignment()
+    {
+        var trigThin = new AssetTRIG("trig_snap_thin", new Vector3(0.1f, 0f, 0f), AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -0.1f, MinimumY = -0.2f, MinimumZ = -0.2f,
+            MaximumX = 0.3f, MaximumY = 0.2f, MaximumZ = 0.2f
+        };
+        var trigOffset = new AssetTRIG("trig_snap_offset", new Vector3(0.3f, 0f, 0f), AssetTemplate.Box_Trigger)
+        {
+            MinimumX = 0f, MinimumY = -0.5f, MinimumZ = -0.5f,
+            MaximumX = 1.0f, MaximumY = 0.5f, MaximumZ = 0.5f
+        };
+        var voluThin = new AssetVOLU("volu_snap_thin", new Vector3(5.2f, 0f, 0f), AssetTemplate.Volume_Box);
+        var vbox = (VolumeBox)voluThin.VolumeShape;
+        vbox.SetPositions(5.0f, -0.2f, -0.2f, 5.4f, 0.2f, 0.2f);
+
+        const float trigThinWidth = 0.4f;
+        const float trigOffsetWidth = 1.0f;
+        const float trigOffsetMidpointDelta = 0.2f; // midpoint (0.5) - position (0.3)
+        const float voluThinWidth = 0.4f;
+
+        var selected = new List<Asset> { trigThin, trigOffset, voluThin };
+        var manager = new GizmoManager(() => selected, new Vector3(2f, 2f, 2f))
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(2f, 0f, -16f), out _);
+        Assert.NotNull(gizmos);
+        var xGizmo = gizmos[0];
+        Assert.Equal(GizmoType.X, xGizmo.Type);
+
+        manager.TrySelectGizmo(new Ray(xGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Move 1 (grid: true): deltaX = 10 => +1.0
+        // trigThin: 0.1 + 1.0 = 1.1 -> snaps to 2.0 (delta +1.9) => [1.8, 2.2]
+        // trigOffset: 0.3 + 1.0 = 1.3 -> snaps to 2.0 (delta +1.7) => [1.7, 2.7]
+        // voluThin: 5.2 + 1.0 = 6.2 -> snaps to 6.0 (delta +0.8) => [5.8, 6.2]
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: true);
+
+        Assert.Equal(2.0f, (float)trigThin.PositionX, 3);
+        Assert.Equal(1.8f, (float)trigThin.MinimumX, 3);
+        Assert.Equal(2.2f, (float)trigThin.MaximumX, 3);
+        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
+        Assert.Equal((float)trigThin.PositionX, ((float)trigThin.MinimumX + (float)trigThin.MaximumX) * 0.5f, 3);
+
+        Assert.Equal(2.0f, (float)trigOffset.PositionX, 3);
+        Assert.Equal(1.7f, (float)trigOffset.MinimumX, 3);
+        Assert.Equal(2.7f, (float)trigOffset.MaximumX, 3);
+        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
+        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+
+        Assert.Equal(6.0f, (float)voluThin.PositionX, 3);
+        Assert.Equal(5.8f, (float)vbox.MinimumX, 3);
+        Assert.Equal(6.2f, (float)vbox.MaximumX, 3);
+        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
+        Assert.Equal((float)voluThin.PositionX, ((float)vbox.MinimumX + (float)vbox.MaximumX) * 0.5f, 3);
+
+        // Move 2 (repeated move, grid: true): deltaX = 20 => total +3.0
+        // trigThin: 0.1 + 3.0 = 3.1 -> snaps to 4.0 (delta +3.9) => [3.8, 4.2]
+        // trigOffset: 0.3 + 3.0 = 3.3 -> snaps to 4.0 (delta +3.7) => [3.7, 4.7]
+        // voluThin: 5.2 + 3.0 = 8.2 -> snaps to 8.0 (delta +2.8) => [7.8, 8.2]
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 20, deltaY: 0, grid: true);
+
+        Assert.Equal(4.0f, (float)trigThin.PositionX, 3);
+        Assert.Equal(3.8f, (float)trigThin.MinimumX, 3);
+        Assert.Equal(4.2f, (float)trigThin.MaximumX, 3);
+        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
+        Assert.Equal((float)trigThin.PositionX, ((float)trigThin.MinimumX + (float)trigThin.MaximumX) * 0.5f, 3);
+
+        Assert.Equal(4.0f, (float)trigOffset.PositionX, 3);
+        Assert.Equal(3.7f, (float)trigOffset.MinimumX, 3);
+        Assert.Equal(4.7f, (float)trigOffset.MaximumX, 3);
+        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
+        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+
+        Assert.Equal(8.0f, (float)voluThin.PositionX, 3);
+        Assert.Equal(7.8f, (float)vbox.MinimumX, 3);
+        Assert.Equal(8.2f, (float)vbox.MaximumX, 3);
+        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
+        Assert.Equal((float)voluThin.PositionX, ((float)vbox.MinimumX + (float)vbox.MaximumX) * 0.5f, 3);
+
+        // Move 3 (mid-drag toggle grid off): evaluates exact unsnapped +3.0 offset from originals
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: false);
+
+        Assert.Equal(3.1f, (float)trigThin.PositionX, 3);
+        Assert.Equal(2.9f, (float)trigThin.MinimumX, 3);
+        Assert.Equal(3.3f, (float)trigThin.MaximumX, 3);
+        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
+
+        Assert.Equal(3.3f, (float)trigOffset.PositionX, 3);
+        Assert.Equal(3.0f, (float)trigOffset.MinimumX, 3);
+        Assert.Equal(4.0f, (float)trigOffset.MaximumX, 3);
+        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
+        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+
+        Assert.Equal(8.2f, (float)voluThin.PositionX, 3);
+        Assert.Equal(8.0f, (float)vbox.MinimumX, 3);
+        Assert.Equal(8.4f, (float)vbox.MaximumX, 3);
+        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
+
+        // Move 4 (mid-drag toggle grid back on): returns to exact snapped bounds without drift
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
+
+        Assert.Equal(4.0f, (float)trigThin.PositionX, 3);
+        Assert.Equal(3.8f, (float)trigThin.MinimumX, 3);
+        Assert.Equal(4.2f, (float)trigThin.MaximumX, 3);
+        Assert.Equal(4.0f, (float)trigOffset.PositionX, 3);
+        Assert.Equal(3.7f, (float)trigOffset.MinimumX, 3);
+        Assert.Equal(4.7f, (float)trigOffset.MaximumX, 3);
+        Assert.Equal(8.0f, (float)voluThin.PositionX, 3);
+        Assert.Equal(7.8f, (float)vbox.MinimumX, 3);
+        Assert.Equal(8.2f, (float)vbox.MaximumX, 3);
+
+        manager.FinishGizmoMovement();
+    }
+
+    [Fact]
+    public void PositionLocalMode_AssetUI_InvertsYDisplacementAcrossFreeGridAndRotatedCases()
+    {
+        // Case 1 & 2: Unrotated AssetUI in PositionLocal mode for both grid: false and grid: true
+        var uiFree = new AssetUI("ui_local_y_free", new Vector3(10f, 100f, 0f));
+        var uiSnapped = new AssetUI("ui_local_y_snapped", new Vector3(10f, 100f, 0f));
+
+        var freeManager = new GizmoManager(() => [uiFree], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+        var snappedManager = new GizmoManager(() => [uiSnapped], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var freeGizmos = freeManager.UpdateActiveGizmos(new Vector3(10f, 100f, -12f), out _);
+        var snappedGizmos = snappedManager.UpdateActiveGizmos(new Vector3(10f, 100f, -12f), out _);
+        Assert.NotNull(freeGizmos);
+        Assert.NotNull(snappedGizmos);
+
+        var freeYGizmo = freeGizmos[1];
+        var snappedYGizmo = snappedGizmos[1];
+        Assert.Equal(GizmoType.Y, freeYGizmo.Type);
+        Assert.Equal(GizmoType.Y, snappedYGizmo.Type);
+
+        freeManager.TrySelectGizmo(new Ray(freeYGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        snappedManager.TrySelectGizmo(new Ray(snappedYGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(freeManager.IsMovingGizmo);
+        Assert.True(snappedManager.IsMovingGizmo);
+
+        // Identity viewProjection maps +Y to +NDC Y => deltaY = -10 gives positive projection (+10 * 0.1 = +1.0)
+        // AssetUI inverts Y so both free and snapped must move from 100 -> 99 while X and Z stay unchanged
+        freeManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: false);
+        snappedManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: true);
+
+        Assert.Equal(10f, (float)uiFree.PositionX, 3);
+        Assert.Equal(99f, (float)uiFree.PositionY, 3);
+        Assert.Equal(0f, (float)uiFree.PositionZ, 3);
+        Assert.Equal(10f, (float)uiSnapped.PositionX, 3);
+        Assert.Equal(99f, (float)uiSnapped.PositionY, 3);
+        Assert.Equal(0f, (float)uiSnapped.PositionZ, 3);
+
+        freeManager.FinishGizmoMovement();
+        snappedManager.FinishGizmoMovement();
+
+        // Case 3: Rotated AssetUI (Roll = 45 deg) so local Y has both X and Y world components
+        var uiRotated = new AssetUI("ui_local_y_rotated", new Vector3(10f, 100f, 5f))
+        {
+            Roll = 45f
+        };
+        var rotatedManager = new GizmoManager(() => [uiRotated], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var rotatedGizmos = rotatedManager.UpdateActiveGizmos(new Vector3(10f, 100f, -7f), out _);
+        Assert.NotNull(rotatedGizmos);
+        var rotatedYGizmo = rotatedGizmos[1];
+        Assert.Equal(GizmoType.Y, rotatedYGizmo.Type);
+
+        rotatedManager.TrySelectGizmo(new Ray(rotatedYGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(rotatedManager.IsMovingGizmo);
+
+        Vector3 localYAxis = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, rotatedYGizmo.Rotation));
+        Assert.True(localYAxis.Y > 0.5f);
+        Assert.True(MathF.Abs(localYAxis.X) > 0.5f);
+
+        // Transpose of orthonormal gizmo rotation maps localYAxis directly to +screenY (-deltaY)
+        Matrix rotatedViewProjection = Matrix.Transpose(rotatedYGizmo.Rotation);
+
+        // Free move: offset = +1.0 => X and Z follow +localYAxis, Y moves opposite to world +Y (-localYAxis.Y)
+        rotatedManager.MouseMoveGizmos(rotatedViewProjection, deltaX: 0, deltaY: -10, grid: false);
+        Assert.Equal(10f + localYAxis.X, (float)uiRotated.PositionX, 3);
+        Assert.Equal(100f - localYAxis.Y, (float)uiRotated.PositionY, 3);
+        Assert.Equal(5f + localYAxis.Z, (float)uiRotated.PositionZ, 3);
+
+        // Snapped move: additional deltaY = -10 => total offset = +2.0 (snapped)
+        rotatedManager.MouseMoveGizmos(rotatedViewProjection, deltaX: 0, deltaY: -10, grid: true);
+        Assert.Equal(10f + localYAxis.X * 2f, (float)uiRotated.PositionX, 3);
+        Assert.Equal(100f - localYAxis.Y * 2f, (float)uiRotated.PositionY, 3);
+        Assert.Equal(5f + localYAxis.Z * 2f, (float)uiRotated.PositionZ, 3);
+
+        rotatedManager.FinishGizmoMovement();
+    }
 }

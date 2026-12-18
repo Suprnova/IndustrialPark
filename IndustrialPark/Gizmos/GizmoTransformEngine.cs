@@ -144,9 +144,11 @@ public sealed class GizmoTransformEngine
             {
                 var (originalMax, originalMin) = originalBounds;
                 var (curMin, curMax) = target.BoxBounds;
-                float newPos = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMin = EvaluateAxisValue(GetVectorComponent(originalMin, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMax = EvaluateAxisValue(GetVectorComponent(originalMax, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
+                float originalPosAxis = GetVectorComponent(originalPosition, gizmo.Type);
+                float newPos = EvaluateAxisValue(originalPosAxis, targetTotalMovement, gizmo.Type, grid, gridSize);
+                float appliedDelta = newPos - originalPosAxis;
+                float newMin = GetVectorComponent(originalMin, gizmo.Type) + appliedDelta;
+                float newMax = GetVectorComponent(originalMax, gizmo.Type) + appliedDelta;
 
                 float normMin = MathF.Min(newMin, newMax);
                 float normMax = MathF.Max(newMin, newMax);
@@ -302,11 +304,15 @@ public sealed class GizmoTransformEngine
             return false;
 
         session.LastAppliedLocalOffset = offset;
-        Vector3 displacement = movementDirection * offset;
+        Vector3 baseDisplacement = movementDirection * offset;
 
         for (int i = 0; i < session.CurrentlyMoving.Count; i++)
         {
             var target = session.CurrentlyMoving[i];
+            Vector3 displacement = baseDisplacement;
+            if (target.IsUiAsset)
+                displacement.Y = -displacement.Y;
+
             Vector3 originalPosition = session.OriginalPositions[target.Host];
             Vector3 newPosition = originalPosition + displacement;
             target.Position = newPosition;
