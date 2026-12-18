@@ -157,8 +157,13 @@ public class SceneDomainStoreTests
         Assert.Same(envLegacyKit, store.SceneLightKit);
         Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
 
-        // Removing ENV falls back to the standalone stack (latest added is anotherStateKit).
+        // Removing ENV falls back to the standalone stack (envLegacyKit was most recently added).
         store.RemoveEnvironmentLightKit(envSource);
+        Assert.Same(envLegacyKit, store.SceneLightKit);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // Removing envLegacyKit falls back to the previous standalone light kit (anotherStateKit).
+        store.RemoveLightKit(envLegacyKit);
         Assert.Equal(anotherStateKit.AssetID, store.ActiveLightKitState.AssetID);
         Assert.Null(store.SceneLightKit);
     }
