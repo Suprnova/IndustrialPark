@@ -2,8 +2,8 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
-using System.Linq;
 
 namespace IndustrialPark.Models;
 
@@ -72,7 +72,18 @@ public static class BSP_IO
                     GetPlaneTriangleList(objWriter, (PlaneSector_000A)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
                 }
 
-                for (int i = 0; i < w.materialList.materialList.Length; i++)
+                int materialCount = w.materialList.materialList.Length;
+                List<Triangle>[] trianglesByMaterial = new List<Triangle>[materialCount];
+                foreach (Triangle j in triangleList)
+                {
+                    if ((uint)j.materialIndex < (uint)materialCount)
+                    {
+                        trianglesByMaterial[j.materialIndex] ??= new List<Triangle>();
+                        trianglesByMaterial[j.materialIndex].Add(j);
+                    }
+                }
+
+                for (int i = 0; i < materialCount; i++)
                 {
                     string materialName = "default";
                     if (w.materialList.materialList[i].materialStruct.isTextured != 0)
@@ -81,12 +92,20 @@ public static class BSP_IO
                     objWriter.WriteLine("g " + objectName + "_" + materialName);
                     objWriter.WriteLine("usemtl " + materialName + "_m");
 
-                    foreach (Triangle j in triangleList)
-                        if (j.materialIndex == i)
+                    List<Triangle> materialTriangles = trianglesByMaterial[i];
+                    if (materialTriangles != null)
+                    {
+                        foreach (Triangle j in materialTriangles)
+                        {
+                            string v1 = j.vertex1.ToString(CultureInfo.InvariantCulture);
+                            string v2 = j.vertex2.ToString(CultureInfo.InvariantCulture);
+                            string v3 = j.vertex3.ToString(CultureInfo.InvariantCulture);
                             objWriter.WriteLine("f "
-                                + j.vertex1.ToString() + "/" + j.vertex1.ToString() + "/" + j.vertex1.ToString() + " "
-                                + j.vertex2.ToString() + "/" + j.vertex2.ToString() + "/" + j.vertex2.ToString() + " "
-                                + j.vertex3.ToString() + "/" + j.vertex3.ToString() + "/" + j.vertex3.ToString());
+                                + v1 + "/" + v1 + "/" + v1 + " "
+                                + v2 + "/" + v2 + "/" + v2 + " "
+                                + v3 + "/" + v3 + "/" + v3);
+                        }
+                    }
 
                     objWriter.WriteLine();
                 }
@@ -128,7 +147,10 @@ public static class BSP_IO
         //Write vertex list to obj
         if (AtomicSector.atomicSectorStruct.vertexArray != null)
             foreach (Vertex3 i in AtomicSector.atomicSectorStruct.vertexArray)
-                objWriter.WriteLine("v " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
+                objWriter.WriteLine("v "
+                    + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                    + i.Y.ToString(CultureInfo.InvariantCulture) + " "
+                    + i.Z.ToString(CultureInfo.InvariantCulture));
 
         objWriter.WriteLine();
 
@@ -137,17 +159,25 @@ public static class BSP_IO
         {
             if (flipUVs)
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    objWriter.WriteLine("vt " + i.X.ToString() + " " + (-i.Y).ToString());
+                    objWriter.WriteLine("vt "
+                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                        + (-i.Y).ToString(CultureInfo.InvariantCulture));
             else
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    objWriter.WriteLine("vt " + i.X.ToString() + " " + i.Y.ToString());
+                    objWriter.WriteLine("vt "
+                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                        + i.Y.ToString(CultureInfo.InvariantCulture));
         }
         objWriter.WriteLine();
 
         // Write vcolors to obj
         if (AtomicSector.atomicSectorStruct.colorArray != null)
             foreach (Color i in AtomicSector.atomicSectorStruct.colorArray)
-                objWriter.WriteLine("vc " + i.R.ToString() + " " + i.G.ToString() + " " + i.B.ToString() + " " + i.A.ToString());
+                objWriter.WriteLine("vc "
+                    + i.R.ToString(CultureInfo.InvariantCulture) + " "
+                    + i.G.ToString(CultureInfo.InvariantCulture) + " "
+                    + i.B.ToString(CultureInfo.InvariantCulture) + " "
+                    + i.A.ToString(CultureInfo.InvariantCulture));
 
         objWriter.WriteLine();
 
@@ -166,7 +196,7 @@ public static class BSP_IO
         }
 
         if (AtomicSector.atomicSectorStruct.vertexArray != null)
-            totalVertexIndices += AtomicSector.atomicSectorStruct.vertexArray.Count();
+            totalVertexIndices += AtomicSector.atomicSectorStruct.vertexArray.Length;
     }
 
     private static void GetNativeTriangleList(TextWriter objWriter, Extension_0003 extension, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
@@ -236,7 +266,7 @@ public static class BSP_IO
 
                 foreach (ushort[] objectList in tl.indices)
                 {
-                    for (int j = 0; j < objectList.Count(); j++)
+                    for (int j = 0; j < objectList.Length; j++)
                     {
                         if (n.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_POS)
                         {
@@ -259,7 +289,7 @@ public static class BSP_IO
 
                 bool control = true;
 
-                for (int i = 2; i < vertexList_final.Count(); i++)
+                for (int i = 2; i < vertexList_final.Count; i++)
                 {
                     if (control)
                     {
@@ -286,36 +316,50 @@ public static class BSP_IO
 
                 //Write vertex list to obj
                 foreach (Vertex3 i in vertexList_final)
-                    objWriter.WriteLine("v " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
+                    objWriter.WriteLine("v "
+                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                        + i.Y.ToString(CultureInfo.InvariantCulture) + " "
+                        + i.Z.ToString(CultureInfo.InvariantCulture));
 
                 objWriter.WriteLine();
 
                 //Write normal list to obj
                 foreach (Vertex3 i in normalList_final)
-                    objWriter.WriteLine("vn " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
+                    objWriter.WriteLine("vn "
+                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                        + i.Y.ToString(CultureInfo.InvariantCulture) + " "
+                        + i.Z.ToString(CultureInfo.InvariantCulture));
 
                 objWriter.WriteLine();
 
                 //Write uv list to obj
-                if (textCoordList_final.Count() > 0)
+                if (textCoordList_final.Count > 0)
                 {
                     if (flipUVs)
                         foreach (Vertex2 i in textCoordList_final)
-                            objWriter.WriteLine("vt " + i.X.ToString() + " " + (-i.Y).ToString());
+                            objWriter.WriteLine("vt "
+                                + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                                + (-i.Y).ToString(CultureInfo.InvariantCulture));
                     else
                         foreach (Vertex2 i in textCoordList_final)
-                            objWriter.WriteLine("vt " + i.X.ToString() + " " + i.Y.ToString());
+                            objWriter.WriteLine("vt "
+                                + i.X.ToString(CultureInfo.InvariantCulture) + " "
+                                + i.Y.ToString(CultureInfo.InvariantCulture));
                 }
                 objWriter.WriteLine();
 
                 // Write vcolors to obj
-                if (colorList_final.Count() > 0)
+                if (colorList_final.Count > 0)
                     foreach (Color i in colorList_final)
-                        objWriter.WriteLine("vc " + i.R.ToString() + " " + i.G.ToString() + " " + i.B.ToString() + " " + i.A.ToString());
+                        objWriter.WriteLine("vc "
+                            + i.R.ToString(CultureInfo.InvariantCulture) + " "
+                            + i.G.ToString(CultureInfo.InvariantCulture) + " "
+                            + i.B.ToString(CultureInfo.InvariantCulture) + " "
+                            + i.A.ToString(CultureInfo.InvariantCulture));
 
                 objWriter.WriteLine();
 
-                totalVertexIndices += vertexList_final.Count();
+                totalVertexIndices += vertexList_final.Count;
             }
         }
     }

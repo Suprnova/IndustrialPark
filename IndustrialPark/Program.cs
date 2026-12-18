@@ -51,7 +51,9 @@ public static class Program
     [STAThread]
     static void Main()
     {
-        System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("en-us");
+        var culture = new System.Globalization.CultureInfo("en-us");
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
+        System.Threading.Thread.CurrentThread.CurrentCulture = culture;
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
