@@ -549,7 +549,7 @@ public class ModelExportAndCollisionCoordinatorTests
         Assert.Equal(2f, scaledVerts[0].X, 3);
         Assert.Equal(6f, scaledVerts[1].Y, 3);
         Assert.Equal(12f, scaledVerts[2].Z, 3);
-        Assert.True(scaledClump.geometryList.geometryList[0].geometryStruct.sphereRadius > 0f);
+        Assert.True(scaledClump.geometryList.geometryList[0].geometryStruct.morphTargets[0].radius > 3f);
 
         // 4. ApplyRotationData (90 deg yaw around Y: (1, 0, 0) -> (0, 0, -1))
         var (rotatedBytes, rotatedVer) = AssetRenderWareModel.ApplyRotationData(original, MathF.PI / 2f, 0f, 0f, ct);
