@@ -135,22 +135,22 @@ public class UiResponsivenessAndIoGuardTests
 
     #endregion
 
-    #region InternalTextureEditor deferred SHA-256 hashing and cache-hit gating
+    #region TextureEditorCoordinator deferred SHA-256 hashing and cache-hit gating
 
     [Fact]
-    public void InternalTextureEditor_ShouldSchedulePreviewRefresh_SkipsMetadataOnlyEditsAndTriggersOnDirty()
+    public void TextureEditorCoordinator_ShouldSchedulePreviewRefresh_SkipsMetadataOnlyEditsAndTriggersOnDirty()
     {
         var tex = CreateTestPcRgbaTexture("tex_a", 2, 2, new byte[16]);
-        byte[] fp = InternalTextureEditor.ComputeTexturePixelFingerprint(tex);
-        var quickKey1 = InternalTextureEditor.CapturePreviewQuickKey(tex);
+        byte[] fp = TextureEditorCoordinator.ComputeTexturePixelFingerprint(tex);
+        var quickKey1 = TextureEditorCoordinator.CapturePreviewQuickKey(tex);
 
         // Clean state: metadata-only changes keep the exact same quick key -> skip refresh.
         tex.textureNativeStruct.textureName = "tex_b";
         tex.textureNativeStruct.filterMode = TextureFilterMode.FILTERLINEAR;
         tex.textureNativeStruct.addressModeU = TextureAddressMode.TEXTUREADDRESSCLAMP;
-        var quickKey2 = InternalTextureEditor.CapturePreviewQuickKey(tex);
+        var quickKey2 = TextureEditorCoordinator.CapturePreviewQuickKey(tex);
 
-        Assert.False(InternalTextureEditor.ShouldSchedulePreviewRefresh(
+        Assert.False(TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
             hasPreviewBitmap: true,
             lastDecodedFingerprint: fp,
             lastQuickKey: quickKey1,
@@ -158,7 +158,7 @@ public class UiResponsivenessAndIoGuardTests
             forceRefresh: false));
 
         // Forced refresh (e.g., after import/replace) triggers refresh.
-        Assert.True(InternalTextureEditor.ShouldSchedulePreviewRefresh(
+        Assert.True(TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
             hasPreviewBitmap: true,
             lastDecodedFingerprint: fp,
             lastQuickKey: quickKey1,
@@ -166,13 +166,13 @@ public class UiResponsivenessAndIoGuardTests
             forceRefresh: true));
 
         // Missing bitmap or fingerprint triggers refresh.
-        Assert.True(InternalTextureEditor.ShouldSchedulePreviewRefresh(
+        Assert.True(TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
             hasPreviewBitmap: false,
             lastDecodedFingerprint: fp,
             lastQuickKey: quickKey1,
             currentQuickKey: quickKey2,
             forceRefresh: false));
-        Assert.True(InternalTextureEditor.ShouldSchedulePreviewRefresh(
+        Assert.True(TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
             hasPreviewBitmap: true,
             lastDecodedFingerprint: null,
             lastQuickKey: quickKey1,
@@ -181,8 +181,8 @@ public class UiResponsivenessAndIoGuardTests
 
         // Replaced TextureNative_0015 instance triggers background fingerprint check.
         var replaced = CreateTestPcRgbaTexture("tex_c", 2, 2, new byte[16]);
-        var quickKeyReplaced = InternalTextureEditor.CapturePreviewQuickKey(replaced);
-        Assert.True(InternalTextureEditor.ShouldSchedulePreviewRefresh(
+        var quickKeyReplaced = TextureEditorCoordinator.CapturePreviewQuickKey(replaced);
+        Assert.True(TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
             hasPreviewBitmap: true,
             lastDecodedFingerprint: fp,
             lastQuickKey: quickKey1,
@@ -191,20 +191,20 @@ public class UiResponsivenessAndIoGuardTests
     }
 
     [Fact]
-    public async Task InternalTextureEditor_EvaluateAndDecodePreviewAsync_SkipsDecodeOnFingerprintCacheHit()
+    public async Task TextureEditorCoordinator_EvaluateAndDecodePreviewAsync_SkipsDecodeOnFingerprintCacheHit()
     {
         var texOriginal = CreateTestPcRgbaTexture("tex_a", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         var texSamePixels = CreateTestPcRgbaTexture("tex_b", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         var texDifferentPixels = CreateTestPcRgbaTexture("tex_c", 2, 2, [99, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
-        byte[] previousFingerprint = InternalTextureEditor.ComputeTexturePixelFingerprint(texOriginal);
+        byte[] previousFingerprint = TextureEditorCoordinator.ComputeTexturePixelFingerprint(texOriginal);
         int decodeCalls = 0;
 
         using var runner = new AsyncOperationRunner();
 
         // Cache hit: identical pixels on a different TextureNative_0015 skip decode.
         var hitResult = await runner.RunAsync(
-            (_, ct) => InternalTextureEditor.EvaluateAndDecodePreviewAsync(
+            (_, ct) => TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
                 texSamePixels,
                 hasExistingBitmap: true,
                 previousFingerprint: previousFingerprint,
@@ -222,7 +222,7 @@ public class UiResponsivenessAndIoGuardTests
 
         // Cache miss: changed pixels invoke decode.
         var missResult = await runner.RunAsync(
-            (_, ct) => InternalTextureEditor.EvaluateAndDecodePreviewAsync(
+            (_, ct) => TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
                 texDifferentPixels,
                 hasExistingBitmap: true,
                 previousFingerprint: previousFingerprint,

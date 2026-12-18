@@ -299,14 +299,14 @@ public class AsyncMediaExportSnapshotTests
     }
 
     [Fact]
-    public void InternalTextureEditor_CaptureTextureExportPayload_IsolatesTxdAndRwtexFromMutation()
+    public void TextureEditorCoordinator_CaptureTextureExportPayload_IsolatesTxdAndRwtexFromMutation()
     {
         var texture = CreatePcTextureAsset("panel_ui.RW3", r: 99, g: 150, b: 210);
         byte[] expectedTxd = texture.Serialize(Endianness.Little);
         byte[] expectedRwtex = texture.Native.GetBytes(texture.Native.renderWareVersion);
 
-        byte[] capturedTxd = InternalTextureEditor.CaptureTextureExportPayload(texture, ".txd", Endianness.Little);
-        byte[] capturedRwtex = InternalTextureEditor.CaptureTextureExportPayload(texture, ".rwtex", Endianness.Little);
+        byte[] capturedTxd = TextureEditorCoordinator.CaptureTextureExportPayload(texture, ".txd", Endianness.Little);
+        byte[] capturedRwtex = TextureEditorCoordinator.CaptureTextureExportPayload(texture, ".rwtex", Endianness.Little);
 
         // Mutate live texture after UI-thread capture
         Array.Fill(texture.Native.textureNativeStruct.mipMaps[0].data, (byte)0x00);
@@ -317,7 +317,7 @@ public class AsyncMediaExportSnapshotTests
     }
 
     [Fact]
-    public async Task InternalTextureEditor_RunTextureExportAsync_DisposesBitmapCopyOnEarlyExit()
+    public async Task TextureEditorCoordinator_RunTextureExportAsync_DisposesBitmapCopyOnEarlyExit()
     {
         string tempFile = Path.Combine(Path.GetTempPath(), "ip_bitmap_dispose_" + Guid.NewGuid().ToString("N") + ".png");
 
@@ -326,7 +326,7 @@ public class AsyncMediaExportSnapshotTests
         using (var coordinator = new AsyncProgressCoordinator(disposedHost))
         {
             var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
-            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
                 coordinator,
                 "disposed_tex",
                 tempFile,
@@ -345,7 +345,7 @@ public class AsyncMediaExportSnapshotTests
         using (var busyCoordinator = new AsyncProgressCoordinator(activeHost, isExternalBusy: () => true))
         {
             var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
-            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
                 busyCoordinator,
                 "busy_tex",
                 tempFile,
@@ -364,7 +364,7 @@ public class AsyncMediaExportSnapshotTests
         {
             using var coordinator = new AsyncProgressCoordinator(activeHost);
             var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
-            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
                 coordinator,
                 "ok_tex",
                 tempFile,
