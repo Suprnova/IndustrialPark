@@ -242,8 +242,15 @@ public class RenderWareModelFile : IDisposable
         }
     }
 
-    public void RenderJsp(SharpRenderer renderer, Matrix world, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
-        int? atomicIndex = null)
+    internal struct JspPassState
+    {
+        internal bool DepthStateApplied;
+        internal bool DisableDepthWrite;
+        internal bool CullStateApplied;
+        internal bool DisableBackFaceCulling;
+    }
+
+    internal static JspPassState BeginJspPass(SharpRenderer renderer, Matrix world)
     {
         var objectData = new JspObjectRenderData
         {
@@ -252,6 +259,7 @@ public class RenderWareModelFile : IDisposable
         renderer.UpdateJspObjectBuffer(in objectData);
 
         renderer.device.SetBlendStateAlphaBlend();
+        renderer.device.ApplyBlendState();
 
         renderer.device.SetVertexShaderConstantBuffer(0, renderer.frameBuffer.Buffer);
         renderer.device.SetPixelShaderConstantBuffer(0, renderer.frameBuffer.Buffer);
@@ -260,11 +268,31 @@ public class RenderWareModelFile : IDisposable
         renderer.device.SetPixelShaderConstantBuffer(2, renderer.jspSubsetBuffer.Buffer);
         renderer.jspShader.Apply();
 
+        return default;
+    }
+
+    public void RenderJsp(SharpRenderer renderer, Matrix world, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
+        int? atomicIndex = null)
+    {
+        JspPassState passState = BeginJspPass(renderer, world);
+
 #if DEBUG
         if (atomicIndex == null)
             SharpRenderer.TotalObjectsDrawn++;
 #endif
 
+        RenderJspAtomics(renderer, isSelected, atomicFlags, nodeinfos, atomicIndex, ref passState);
+    }
+
+    internal void RenderJspAtomicInPass(SharpRenderer renderer, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
+        int atomicIndex, ref JspPassState passState)
+    {
+        RenderJspAtomics(renderer, isSelected, atomicFlags, nodeinfos, atomicIndex, ref passState);
+    }
+
+    private void RenderJspAtomics(SharpRenderer renderer, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
+        int? atomicIndex, ref JspPassState passState)
+    {
         for (int i = atomicIndex ?? meshList.Count - 1; i >= (atomicIndex ?? 0); i--)
         {
             if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
@@ -272,19 +300,38 @@ public class RenderWareModelFile : IDisposable
             if (atomicIndex == null && !SharpRenderer.ShouldDrawAtomic(ref renderer.frustum, atomicBounds, i, isSelected))
                 continue;
 
-            renderer.device.SetDefaultDepthState();
-            renderer.device.SetCullModeDefault();
+            bool disableDepthWrite = false;
+            bool disableBackFaceCulling = false;
             float alphaDiscard = 0f;
 
             if (nodeinfos != null && nodeinfos.Length == meshList.Count)
             {
-                if (nodeinfos[i].DisableZBufferWrite)
-                    renderer.device.DisableDepthBufferWrite();
-                if (nodeinfos[i].DisableBackFaceCulling)
-                    renderer.device.SetCullModeNone();
+                disableDepthWrite = nodeinfos[i].DisableZBufferWrite;
+                disableBackFaceCulling = nodeinfos[i].DisableBackFaceCulling;
                 alphaDiscard = nodeinfos[i].AlphaDiscard / 255f;
             }
-            renderer.device.ApplyRasterState();
+
+            if (!passState.DepthStateApplied || passState.DisableDepthWrite != disableDepthWrite)
+            {
+                if (disableDepthWrite)
+                    renderer.device.DisableDepthBufferWrite();
+                else
+                    renderer.device.SetDefaultDepthState();
+                renderer.device.ApplyDepthState();
+                passState.DisableDepthWrite = disableDepthWrite;
+                passState.DepthStateApplied = true;
+            }
+
+            if (!passState.CullStateApplied || passState.DisableBackFaceCulling != disableBackFaceCulling)
+            {
+                if (disableBackFaceCulling)
+                    renderer.device.SetCullModeNone();
+                else
+                    renderer.device.SetCullModeDefault();
+                renderer.device.ApplyRasterState();
+                passState.DisableBackFaceCulling = disableBackFaceCulling;
+                passState.CullStateApplied = true;
+            }
 
             meshList[i].Begin(renderer.device);
             for (int j = 0; j < meshList[i].SubSets.Count; j++)
@@ -301,7 +348,7 @@ public class RenderWareModelFile : IDisposable
                 };
 
                 renderer.UpdateJspSubsetBuffer(in subsetData);
-                renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
+                renderer.device.SetSamplerState(0, subset.DiffuseSamplerSettings);
                 if (lightmapEnable)
                 {
                     var lightmap = subset.Lightmap ?? renderer.whiteDefault;
@@ -311,7 +358,6 @@ public class RenderWareModelFile : IDisposable
                     renderer.device.SetPixelShaderResource(1, lightmap);
                     renderer.device.SetSamplerState(1, lightmapSamplerSettings);
                 }
-                renderer.device.UpdateAllStates();
 
                 meshList[i].Draw(renderer.device, j);
                 if (!lightmapEnable && subsetData.SelectedObjectColor == Vector4.Zero)

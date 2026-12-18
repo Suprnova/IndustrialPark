@@ -151,11 +151,17 @@ public partial class SharpDevice
     {
         bool anisotropic = AnisotropicFiltering > 1;
         var sampler = GetOrCreateSamplerState(settings, anisotropic, anisotropic ? AnisotropicFiltering : 1);
+        if (slot == 0)
+            _samplerState = sampler;
         SetPixelSampler(slot, sampler);
     }
 
     private SamplerState GetOrCreateSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy) =>
         _d3d11StateCache.GetOrCreateSamplerState(Device, settings, anisotropic, maximumAnisotropy);
+
+    internal void ApplyBlendState() => SetBlendState(_blendState);
+
+    internal void ApplyDepthState() => SetDepthStencilState(_depthState);
 
     /// <summary>
     /// Set current states inside context

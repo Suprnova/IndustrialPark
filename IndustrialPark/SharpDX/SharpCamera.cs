@@ -22,11 +22,62 @@ public class SharpCamera
 
     public const float MAX_PITCH = 89.99f;
 
-    public Vector3 Position { get; private set; } = Vector3.Zero;
-    public Vector3 Forward { get; private set; } = Vector3.ForwardRH;
+    private Vector3 _position = Vector3.Zero;
+    private Vector3 _forward = Vector3.ForwardRH;
+    private Vector3 _up = Vector3.Up;
+
+    public Vector3 Position
+    {
+        get => _position;
+        private set
+        {
+            if (_position != value)
+            {
+                _position = value;
+                _viewMatrixDirty = true;
+            }
+        }
+    }
+
+    public Vector3 Forward
+    {
+        get => _forward;
+        private set
+        {
+            if (_forward != value)
+            {
+                _forward = value;
+                _viewMatrixDirty = true;
+            }
+        }
+    }
+
     public Vector3 Right { get; private set; } = Vector3.Right;
-    public Vector3 Up { get; private set; } = Vector3.Up;
+
+    public Vector3 Up
+    {
+        get => _up;
+        private set
+        {
+            if (_up != value)
+            {
+                _up = value;
+                _viewMatrixDirty = true;
+            }
+        }
+    }
+
     private bool _rotationDirty = false;
+    private Matrix _cachedViewMatrix;
+    private bool _viewMatrixDirty = true;
+    private Matrix _cachedProjectionMatrix;
+    private bool _projectionMatrixDirty = true;
+    private Matrix _cachedBiggerFovProjectionMatrix;
+    private bool _biggerFovProjectionMatrixDirty = true;
+
+    internal int ViewMatrixComputeCount { get; private set; }
+    internal int ProjectionMatrixComputeCount { get; private set; }
+    internal int BiggerFovProjectionMatrixComputeCount { get; private set; }
     private static readonly float MinFovRadians = MathUtil.DegreesToRadians(1f);
     private static readonly float MaxFovRadians = MathUtil.DegreesToRadians(179f);
 
@@ -111,10 +162,61 @@ public class SharpCamera
     public const float DEFAULT_SPEED_ROT_INCREMENT = 1f;
     public const float DEFAULT_MOUSE_SPEED_MULT = 1f / 6f;
 
-    public float FieldOfView;
-    public float AspectRatio;
-    public float NearPlane;
-    public float FarPlane;
+    private float _fieldOfView;
+    public float FieldOfView
+    {
+        get => _fieldOfView;
+        set
+        {
+            if (BitConverter.SingleToInt32Bits(_fieldOfView) == BitConverter.SingleToInt32Bits(value))
+                return;
+            _fieldOfView = value;
+            _projectionMatrixDirty = true;
+            _biggerFovProjectionMatrixDirty = true;
+        }
+    }
+
+    private float _aspectRatio;
+    public float AspectRatio
+    {
+        get => _aspectRatio;
+        set
+        {
+            if (BitConverter.SingleToInt32Bits(_aspectRatio) == BitConverter.SingleToInt32Bits(value))
+                return;
+            _aspectRatio = value;
+            _projectionMatrixDirty = true;
+            _biggerFovProjectionMatrixDirty = true;
+        }
+    }
+
+    private float _nearPlane;
+    public float NearPlane
+    {
+        get => _nearPlane;
+        set
+        {
+            if (BitConverter.SingleToInt32Bits(_nearPlane) == BitConverter.SingleToInt32Bits(value))
+                return;
+            _nearPlane = value;
+            _projectionMatrixDirty = true;
+            _biggerFovProjectionMatrixDirty = true;
+        }
+    }
+
+    private float _farPlane;
+    public float FarPlane
+    {
+        get => _farPlane;
+        set
+        {
+            if (BitConverter.SingleToInt32Bits(_farPlane) == BitConverter.SingleToInt32Bits(value))
+                return;
+            _farPlane = value;
+            _projectionMatrixDirty = true;
+            _biggerFovProjectionMatrixDirty = true;
+        }
+    }
 
     public event CameraChangedDelegate CameraChangedEvent;
     public delegate void CameraChangedDelegate(SharpCamera camera);
@@ -245,32 +347,68 @@ public class SharpCamera
         RaiseCameraChangedEvent();
     }
 
-    public Matrix ViewMatrix => Matrix.LookAtRH(Position, Position + Forward, Up);
+    public Matrix ViewMatrix
+    {
+        get
+        {
+            if (_viewMatrixDirty)
+            {
+                _cachedViewMatrix = Matrix.LookAtRH(_position, _position + _forward, _up);
+                _viewMatrixDirty = false;
+                ViewMatrixComputeCount++;
+            }
+            return _cachedViewMatrix;
+        }
+    }
 
     private Matrix CreatePerspectiveProjection(float fovRadians)
     {
         float safeFov = float.IsFinite(fovRadians) && fovRadians > 0f
             ? Math.Clamp(fovRadians, MinFovRadians, MaxFovRadians)
             : MathUtil.DegreesToRadians(DEFAULT_FOV);
-        float safeAspect = float.IsFinite(AspectRatio) && AspectRatio > 0f
-            ? AspectRatio
+        float safeAspect = float.IsFinite(_aspectRatio) && _aspectRatio > 0f
+            ? _aspectRatio
             : 1f;
-        float safeNear = float.IsFinite(NearPlane) && NearPlane > 0f
-            ? NearPlane
+        float safeNear = float.IsFinite(_nearPlane) && _nearPlane > 0f
+            ? _nearPlane
             : DEFAULT_NEAR_PLANE;
-        float safeFar = float.IsFinite(FarPlane) && FarPlane > safeNear
-            ? FarPlane
+        float safeFar = float.IsFinite(_farPlane) && _farPlane > safeNear
+            ? _farPlane
             : MathF.Max(DEFAULT_FAR_PLANE, safeNear + 1f);
 
         return Matrix.PerspectiveFovRH(safeFov, safeAspect, safeNear, safeFar);
     }
 
-    public Matrix ProjectionMatrix => CreatePerspectiveProjection(FieldOfView);
+    public Matrix ProjectionMatrix
+    {
+        get
+        {
+            if (_projectionMatrixDirty)
+            {
+                _cachedProjectionMatrix = CreatePerspectiveProjection(_fieldOfView);
+                _projectionMatrixDirty = false;
+                ProjectionMatrixComputeCount++;
+            }
+            return _cachedProjectionMatrix;
+        }
+    }
 
-    public Matrix BiggerFovProjectionMatrix => CreatePerspectiveProjection(
-        float.IsFinite(FieldOfView) && FieldOfView > 0f
-            ? MathF.Min(1.3f * FieldOfView, MaxFovRadians)
-            : MathUtil.DegreesToRadians(DEFAULT_FOV));
+    public Matrix BiggerFovProjectionMatrix
+    {
+        get
+        {
+            if (_biggerFovProjectionMatrixDirty)
+            {
+                _cachedBiggerFovProjectionMatrix = CreatePerspectiveProjection(
+                    float.IsFinite(_fieldOfView) && _fieldOfView > 0f
+                        ? MathF.Min(1.3f * _fieldOfView, MaxFovRadians)
+                        : MathUtil.DegreesToRadians(DEFAULT_FOV));
+                _biggerFovProjectionMatrixDirty = false;
+                BiggerFovProjectionMatrixComputeCount++;
+            }
+            return _cachedBiggerFovProjectionMatrix;
+        }
+    }
 
     public override string ToString() => string.Format("Position: [{0:0.0000}, {1:0.0000}, {2:0.0000}] Rotation: [{3:0.0000}, {4:0.0000}, {5:0.0000}]",
             Position.X, Position.Y, Position.Z, Yaw, Pitch, Roll);

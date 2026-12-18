@@ -106,6 +106,8 @@ public partial class SharpDevice
         _samplerState = null;
         SelectionMaskMode = false;
         WhiteDefault = null;
+        _viewportWidth = 0;
+        _viewportHeight = 0;
         InvalidatePipelineStateCache();
 
         Utilities.Dispose(ref _backbufferView);
@@ -303,6 +305,8 @@ public partial class SharpDevice
 
     private void DisposeResizeViews()
     {
+        _viewportWidth = 0;
+        _viewportHeight = 0;
         Utilities.Dispose(ref _backbufferView);
         Utilities.Dispose(ref _zbufferView);
         Utilities.Dispose(ref _selectionMaskView);
@@ -379,6 +383,8 @@ public partial class SharpDevice
             _zbufferView = views.DepthView;
             _selectionMaskView = views.SelectionMaskView;
             _selectionMaskResourceView = views.SelectionMaskResourceView;
+            _viewportWidth = width;
+            _viewportHeight = height;
 
             SetDefaultTargers();
             if (_rasterState != null)
@@ -405,12 +411,29 @@ public partial class SharpDevice
         }
     }
 
+    internal void SetCachedViewportDimensions(int width, int height)
+    {
+        _viewportWidth = width;
+        _viewportHeight = height;
+    }
+
+    internal (int Width, int Height) ResolveDefaultViewportDimensions(Func<System.Drawing.Size> fallbackClientSizeProvider = null)
+    {
+        if (_viewportWidth > 0 && _viewportHeight > 0)
+            return (_viewportWidth, _viewportHeight);
+
+        System.Drawing.Size clientSize = fallbackClientSizeProvider != null
+            ? fallbackClientSizeProvider()
+            : Control.ClientSize;
+        return ResolveClientDimensions(clientSize);
+    }
+
     /// <summary>
     /// Set default render and depth buffer inside device context
     /// </summary>
     public void SetDefaultTargers()
     {
-        (int width, int height) = ResolveClientDimensions(Control.ClientSize);
+        (int width, int height) = ResolveDefaultViewportDimensions();
         // Setup targets and viewport for rendering
         DeviceContext.Rasterizer.SetViewport(0, 0, width, height);
         DeviceContext.OutputMerger.SetTargets(_zbufferView, _backbufferView);

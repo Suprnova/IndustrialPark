@@ -242,13 +242,7 @@ public partial class SharpRenderer
                 }
 
                 SortJspNodes(_jspNodes);
-                for (int i = 0; i < _jspNodes.Count; i++)
-                {
-                    var node = _jspNodes[i];
-                    if (node.NodeInfos[node.AtomicIndex].sortOrder < 2)
-                        node.Adapter.DrawNode(this, node.Model, node.AtomicIndex, node.NodeInfos);
-                }
-                device.SetPixelShaderResource(1, null);
+                DrawJspSortPass(_jspNodes, secondPass: false);
 
                 _visibleAssets.Clear();
                 foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
@@ -273,13 +267,7 @@ public partial class SharpRenderer
                         a.Draw(this);
                 }
 
-                for (int i = 0; i < _jspNodes.Count; i++)
-                {
-                    var node = _jspNodes[i];
-                    if (node.NodeInfos[node.AtomicIndex].sortOrder >= 2)
-                        node.Adapter.DrawNode(this, node.Model, node.AtomicIndex, node.NodeInfos);
-                }
-                device.SetPixelShaderResource(1, null);
+                DrawJspSortPass(_jspNodes, secondPass: true);
 
                 _transparentAssets.Sort(TransparentAdapterDepthComparer);
                 for (int i = 0; i < _transparentAssets.Count; i++)
@@ -327,10 +315,49 @@ public partial class SharpRenderer
         device.SetBlendStateAlphaBlend();
         device.UpdateAllStates();
 
-        viewportHost?.RenderOverlays(this);
-        device.InvalidatePipelineStateCache();
+        RenderViewportOverlays();
 
         return device.Present();
+    }
+
+    internal void DrawJspSortPass(IReadOnlyList<JspRenderNode> nodes, bool secondPass)
+    {
+        if (nodes == null || nodes.Count == 0)
+            return;
+
+        bool passStarted = false;
+        RenderWareModelFile.JspPassState passState = default;
+
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            bool matchesPass = secondPass
+                ? node.NodeInfos[node.AtomicIndex].sortOrder >= 2
+                : node.NodeInfos[node.AtomicIndex].sortOrder < 2;
+            if (!matchesPass || node.Adapter == null || node.Model == null)
+                continue;
+
+            if (!passStarted)
+            {
+                passState = RenderWareModelFile.BeginJspPass(this, Matrix.Identity);
+                passStarted = true;
+            }
+
+            node.Adapter.DrawNodeInPass(this, node.Model, node.AtomicIndex, node.NodeInfos, ref passState);
+        }
+
+        if (passStarted)
+            device.SetPixelShaderResource(1, null);
+    }
+
+    internal void RenderViewportOverlays()
+    {
+        if (viewportHost == null)
+            return;
+
+        viewportHost.RenderOverlays(this);
+        if (viewportHost.OverlaysMutateUntrackedPipelineState)
+            device?.InvalidatePipelineStateCache();
     }
 
     internal void DrawWidgetAssets(List<TransparentAdapterEntry> widgetAssets)

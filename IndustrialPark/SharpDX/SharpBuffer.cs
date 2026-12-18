@@ -39,6 +39,12 @@ public class ConstantBuffer<T> : IDisposable where T : unmanaged
         _buffer = new Buffer(device, CreateBufferDescription(_dataSize));
     }
 
+    internal ConstantBuffer(Buffer buffer)
+    {
+        _buffer = buffer;
+        _dataSize = Unsafe.SizeOf<T>();
+    }
+
     public void UpdateValue(in T value)
     {
         ObjectDisposedException.ThrowIf(_buffer == null, this);

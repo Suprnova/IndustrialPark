@@ -69,7 +69,6 @@ public sealed class SelectionOutlinePass
                 Settings = new Vector4(thickness, 0, 0, 0)
             });
 
-            device.InvalidatePipelineStateCache();
             context.InputAssembler.InputLayout = null;
             context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
             context.VertexShader.Set(renderer.outlineVertexShader);
@@ -130,6 +129,7 @@ public sealed class SelectionOutlinePass
         if (assets == null || assets.Count == 0)
             return;
 
+        bool defaultTargetsRestored = false;
         try
         {
             backend.SetSelectionMaskTarget();
@@ -157,6 +157,7 @@ public sealed class SelectionOutlinePass
             backend.SelectionMaskMode = false;
 
             backend.SetDefaultTargets();
+            defaultTargetsRestored = true;
 
             backend.SetCullModeNone();
             backend.SetFillModeSolid();
@@ -173,7 +174,8 @@ public sealed class SelectionOutlinePass
             backend.SelectionMaskMode = false;
             backend.InvalidatePipelineStateCache();
             backend.ClearOutlineShaderResource();
-            backend.SetDefaultTargets();
+            if (!defaultTargetsRestored)
+                backend.SetDefaultTargets();
             backend.SetCullModeNone();
             backend.SetFillModeDefault();
             backend.ApplyRasterState();
