@@ -16,9 +16,14 @@ internal readonly record struct ArchiveEditorMenuStateInput(
     bool HasTextures,
     bool HasSounds,
     bool HasModels,
-    GameVersion Game);
+    GameVersion Game,
+    bool HasArchive = true);
 
 internal readonly record struct ArchiveEditorMenuState(
+    bool HasArchive,
+    bool CanCreateNewArchive,
+    bool CanOpenArchive,
+    bool CanCloseArchive,
     bool CanImportAssetsToLayer,
     bool CanExportTextures,
     bool CanExportSounds,
@@ -33,27 +38,54 @@ internal readonly record struct ArchiveEditorMenuState(
 
 internal static class ArchiveEditorMenuStateCoordinator
 {
-    internal static ArchiveEditorMenuState ComputeMenuState(ArchiveEditorMenuStateInput input)
+    internal static ArchiveEditorMenuState EmptyMenuState { get; } = new(
+        HasArchive: false,
+        CanCreateNewArchive: true,
+        CanOpenArchive: true,
+        CanCloseArchive: true,
+        CanImportAssetsToLayer: false,
+        CanExportTextures: false,
+        CanExportSounds: false,
+        CanRemoveLayer: false,
+        CanMoveLayerUp: false,
+        CanMoveLayerDown: false,
+        CanEditAsset: false,
+        CanViewSelectedAsset: false,
+        CanEditSingleAsset: false,
+        CanBuildCollisionTree: false,
+        CanUseColl36: false);
+
+    internal static ArchiveEditorMenuState ComputeEmptyMenuState() => EmptyMenuState;
+
+    internal static ArchiveEditorMenuState ComputeMenuState(ArchiveEditorMenuStateInput? input)
     {
-        bool canImportAssetsToLayer = input.AutoLayers || input.SelectedLayerIndex != -1;
-        bool canRemoveLayer = !input.AutoLayers && input.SelectedLayerIndex != -1;
-        bool canMoveLayerUp = !input.AutoLayers && input.LayerCount > 1 && input.SelectedLayerIndex > 0;
-        bool canMoveLayerDown = !input.AutoLayers && input.LayerCount > 1 && input.SelectedLayerIndex != -1 && input.SelectedLayerIndex < input.LayerCount - 1;
-        bool canEditAsset = input.SelectedItemCount != 0;
-        bool canEditSingleAsset = input.SelectedItemCount == 1;
-        bool canUseColl36 = input.Game >= GameVersion.Incredibles;
+        if (!input.HasValue || !input.Value.HasArchive)
+            return EmptyMenuState;
+
+        var value = input.Value;
+        bool canImportAssetsToLayer = value.AutoLayers || value.SelectedLayerIndex != -1;
+        bool canRemoveLayer = !value.AutoLayers && value.SelectedLayerIndex != -1;
+        bool canMoveLayerUp = !value.AutoLayers && value.LayerCount > 1 && value.SelectedLayerIndex > 0;
+        bool canMoveLayerDown = !value.AutoLayers && value.LayerCount > 1 && value.SelectedLayerIndex != -1 && value.SelectedLayerIndex < value.LayerCount - 1;
+        bool canEditAsset = value.SelectedItemCount != 0;
+        bool canEditSingleAsset = value.SelectedItemCount == 1;
+        bool canUseColl36 = value.Game >= GameVersion.Incredibles;
 
         return new ArchiveEditorMenuState(
+            HasArchive: true,
+            CanCreateNewArchive: true,
+            CanOpenArchive: true,
+            CanCloseArchive: true,
             CanImportAssetsToLayer: canImportAssetsToLayer,
-            CanExportTextures: input.HasTextures,
-            CanExportSounds: input.HasSounds,
+            CanExportTextures: value.HasTextures,
+            CanExportSounds: value.HasSounds,
             CanRemoveLayer: canRemoveLayer,
             CanMoveLayerUp: canMoveLayerUp,
             CanMoveLayerDown: canMoveLayerDown,
             CanEditAsset: canEditAsset,
-            CanViewSelectedAsset: canEditAsset && input.HasPositionableSelection,
+            CanViewSelectedAsset: canEditAsset && value.HasPositionableSelection,
             CanEditSingleAsset: canEditSingleAsset,
-            CanBuildCollisionTree: input.HasModels,
+            CanBuildCollisionTree: value.HasModels,
             CanUseColl36: canUseColl36);
     }
 

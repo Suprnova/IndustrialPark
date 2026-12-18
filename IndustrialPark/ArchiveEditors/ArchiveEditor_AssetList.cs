@@ -472,7 +472,7 @@ public partial class ArchiveEditor
 
     private void listViewAssets_ItemCheck(object sender, ItemCheckEventArgs e)
     {
-        if (programIsChangingStuff)
+        if (programIsChangingStuff || archive == null)
             return;
 
         if (archive.TryGetHost((uint)listViewAssets.Items[e.Index].Tag, out AssetHost host))

@@ -433,40 +433,55 @@ public partial class ArchiveEditor
 
     internal void SetMenuItemsEnabled()
     {
-        if (archive == null)
+        if (IsDisposed || Disposing)
             return;
 
-        legacySaveToolStripMenuItem.Enabled = true;
-        saveToolStripMenuItem.Enabled = true;
-        saveAsToolStripMenuItem.Enabled = true;
-        convertArchiveToolStripMenuItem.Enabled = true;
-        layersToolStripMenuItem.Enabled = true;
-        autoLayersToolStripMenuItem.Enabled = true;
-        buildLayersToolStripMenuItem.Enabled = true;
-        buildLegacyToolStripMenuItem.Enabled = true;
-        mergeSimilarAssetsToolStripMenuItem.Enabled = true;
-        applyScaleToolStripMenuItem.Enabled = true;
-        verifyArchiveToolStripMenuItem.Enabled = true;
-        hipHopFileToolStripMenuItem.Enabled = true;
-        importHipArchiveToolStripMenuItem.Enabled = true;
-        exportAssetsIniToolStripMenuItem.Enabled = true;
-        texturesToolStripMenuItem.Enabled = true;
-        soundsToolStripMenuItem.Enabled = true;
-        addLayerToolStripMenuItem.Enabled = buttonAddLayer.Enabled = true;
-        importSoundsToolStripMenuItem.Enabled = true;
-        importRawSoundsToolStripMenuItem.Enabled = true;
-        checkBoxTemplateFocus.Enabled = true;
+        var state = archive == null
+            ? ArchiveEditorMenuStateCoordinator.ComputeEmptyMenuState()
+            : ArchiveEditorMenuStateCoordinator.ComputeMenuState(new ArchiveEditorMenuStateInput(
+                AutoLayers: archive.AutoLayers,
+                SelectedLayerIndex: SelectedLayerIndex,
+                LayerCount: archive.LayerCount,
+                SelectedItemCount: listViewAssets.SelectedItems.Count,
+                HasPositionableSelection: selectionManager.SelectedHosts.Any(IsViewablePositionableHost),
+                HasTextures: archive.ContainsAssetWithType(AssetType.Texture),
+                HasSounds: archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound),
+                HasModels: archive.ContainsAssetWithType(AssetType.Model),
+                Game: archive.Game,
+                HasArchive: true));
 
-        var state = ArchiveEditorMenuStateCoordinator.ComputeMenuState(new ArchiveEditorMenuStateInput(
-            AutoLayers: archive.AutoLayers,
-            SelectedLayerIndex: SelectedLayerIndex,
-            LayerCount: archive.LayerCount,
-            SelectedItemCount: listViewAssets.SelectedItems.Count,
-            HasPositionableSelection: selectionManager.SelectedHosts.Any(IsViewablePositionableHost),
-            HasTextures: archive.ContainsAssetWithType(AssetType.Texture),
-            HasSounds: archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound),
-            HasModels: archive.ContainsAssetWithType(AssetType.Model),
-            Game: archive.Game));
+        newToolStripMenuItem.Enabled = state.CanCreateNewArchive;
+        openToolStripMenuItem.Enabled = state.CanOpenArchive;
+        closeToolStripMenuItem.Enabled = state.CanCloseArchive;
+
+        bool hasArchive = state.HasArchive;
+        legacySaveToolStripMenuItem.Enabled = hasArchive;
+        saveToolStripMenuItem.Enabled = hasArchive;
+        saveAsToolStripMenuItem.Enabled = hasArchive;
+        convertArchiveToolStripMenuItem.Enabled = hasArchive;
+        layersToolStripMenuItem.Enabled = hasArchive;
+        autoLayersToolStripMenuItem.Enabled = hasArchive;
+        buildLayersToolStripMenuItem.Enabled = hasArchive;
+        buildLegacyToolStripMenuItem.Enabled = hasArchive;
+        mergeSimilarAssetsToolStripMenuItem.Enabled = hasArchive;
+        applyScaleToolStripMenuItem.Enabled = hasArchive;
+        verifyArchiveToolStripMenuItem.Enabled = hasArchive;
+        hipHopFileToolStripMenuItem.Enabled = hasArchive;
+        importHipArchiveToolStripMenuItem.Enabled = hasArchive;
+        exportAssetsIniToolStripMenuItem.Enabled = hasArchive;
+        texturesToolStripMenuItem.Enabled = hasArchive;
+        soundsToolStripMenuItem.Enabled = hasArchive;
+        addLayerToolStripMenuItem.Enabled = buttonAddLayer.Enabled = hasArchive;
+        importSoundsToolStripMenuItem.Enabled = hasArchive;
+        importRawSoundsToolStripMenuItem.Enabled = hasArchive;
+        checkBoxTemplateFocus.Enabled = hasArchive;
+
+        if (!hasArchive)
+        {
+            renameLayerToolStripMenuItem.Enabled = false;
+            legacySaveToolStripMenuItem.Checked = false;
+            autoLayersToolStripMenuItem.Checked = false;
+        }
 
         importTexturesToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
         importTxdToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
@@ -503,5 +518,5 @@ public partial class ArchiveEditor
         coll36sortTrianglesToolStripMenuItem.Enabled = state.CanUseColl36;
     }
 
-    private void SetupAssetVisibilityButtons() => Program.MainForm.SetupAssetVisibilityButtons();
+    private void SetupAssetVisibilityButtons() => Program.MainForm?.SetupAssetVisibilityButtons();
 }

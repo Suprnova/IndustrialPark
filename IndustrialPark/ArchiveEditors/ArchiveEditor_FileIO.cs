@@ -58,7 +58,7 @@ public partial class ArchiveEditor
             ArchiveSubscriptions();
             SetMenuItemsEnabled();
             SetAutoLayers();
-            SetupAssetVisibilityButtons();
+            ResetEditorMetadata();
         }
     }
 
@@ -485,12 +485,85 @@ public partial class ArchiveEditor
                 historyManager?.Dispose();
                 historyManager = null;
                 if (!IsDisposed && !Disposing)
-                {
-                    UpdateFilePathStatus();
-                    toolStripStatusLabelFileSize.Text = string.Empty;
-                }
+                    ResetUiToEmptyState();
                 Program.ArchiveManager?.NotifyAssetReferencesChanged();
             }
+        });
+    }
+
+    private ArchiveEditorMetadataResetContext CreateMetadataResetContext() =>
+        new()
+        {
+            IsUiDisposed = IsDisposed || Disposing,
+            SetTitle = title => Text = title,
+            SetMainFormToolStripItemName = title => Program.MainForm?.SetToolStripItemName(this, title),
+            SetUnsavedChanges = unsaved => UnsavedChanges = unsaved,
+            UpdateFilePathStatus = UpdateFilePathStatus,
+            SetFileSizeStatus = text => toolStripStatusLabelFileSize.Text = text,
+            RefreshToolbarState = () => ToolbarStateChanged?.Invoke(this),
+            RefreshVisibilityButtons = SetupAssetVisibilityButtons
+        };
+
+    private void ResetEditorMetadata() =>
+        ArchiveEditorEmptyStateCoordinator.ApplyMetadataReset(CreateMetadataResetContext());
+
+    private void ResetUiToEmptyState()
+    {
+        ArchiveEditorEmptyStateCoordinator.ResetToEmptyState(new ArchiveEditorEmptyStateResetContext
+        {
+            IsUiDisposed = IsDisposed || Disposing,
+            CancelPendingSelectionUpdate = CancelPendingSelectionUpdate,
+            RunInUiMutation = action =>
+            {
+                using (BeginUiMutation())
+                    action();
+            },
+            ClearAssetList = () =>
+            {
+                listViewAssets.BeginUpdate();
+                try
+                {
+                    listViewAssets.ListViewItemSorter = null;
+                    listViewAssets.Items.Clear();
+                }
+                finally
+                {
+                    listViewAssets.EndUpdate();
+                }
+
+                listViewItemsByAssetId.Clear();
+            },
+            ClearLayerControls = () =>
+            {
+                comboBoxLayers.Items.Clear();
+                comboBoxLayers.SelectedIndex = -1;
+                comboBoxLayers.Text = string.Empty;
+
+                comboBoxLayerTypes.Items.Clear();
+                comboBoxLayerTypes.SelectedIndex = -1;
+                comboBoxLayerTypes.Text = string.Empty;
+            },
+            ClearAssetTypeFilter = () =>
+            {
+                comboBoxAssetTypes.Items.Clear();
+                comboBoxAssetTypes.SelectedIndex = -1;
+                comboBoxAssetTypes.Text = string.Empty;
+                curSelectedType = null;
+            },
+            ClearSelection = () => selectionManager.UnselectAll(),
+            ClearSearchState = () =>
+            {
+                assetListController.SwitchLayerManually(-1);
+                isSearchFilterActive = false;
+                if (textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
+                {
+                    textBoxFindAsset.Text = string.Empty;
+                    textBoxFindAsset.BackColor = defaultColor;
+                }
+            },
+            SetSelectionCountStatus = label => toolStripStatusLabelSelectionCount.Text = label,
+            DisableMenuItems = SetMenuItemsEnabled,
+            MetadataReset = CreateMetadataResetContext()
         });
     }
 
