@@ -1,4 +1,4 @@
-﻿using RenderWareFile.Sections;
+using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Linq;
@@ -36,7 +36,7 @@ public sealed class Collis_31 : Collis_Shared
 
         triangleMap = new ushort[geometry.geometryStruct.triangles.Length];
         for (int iTri = 0; iTri < geometry.geometryStruct.triangles.Length; iTri++)
-            triangleMap[iTri] = (ushort)Array.IndexOf(geometry.geometryStruct.triangles, data.polygons[iTri].poly);
+            triangleMap[iTri] = (ushort)data.polygons[iTri].origIndex;
 
         return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, [.. triangleMap.Select(t => (int)t)]);
     }
@@ -62,7 +62,7 @@ public sealed class Collis_31 : Collis_Shared
 
         triangleMap = new ushort[atomic.atomicSectorStruct.triangleArray.Length];
         for (int iTri = 0; iTri < atomic.atomicSectorStruct.triangleArray.Length; iTri++)
-            triangleMap[iTri] = (ushort)Array.IndexOf(atomic.atomicSectorStruct.triangleArray, data.polygons[iTri].poly);
+            triangleMap[iTri] = (ushort)data.polygons[iTri].origIndex;
 
         return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, [.. triangleMap.Select(t => (int)t)]);
     }
