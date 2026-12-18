@@ -23,6 +23,7 @@ namespace IndustrialPark.ArchiveEditors
                 throw new ArgumentException("InternalFlyEditor requires a FlyAsset or AssetFLY host.", nameof(assetHost));
 
             InitializeComponent();
+            Lifecycle.OnConfirmedClose(() => Program.Renderer?.StopFly(this));
             UpdateListbox();
         }
 
@@ -201,7 +202,7 @@ namespace IndustrialPark.ArchiveEditors
                     Stop();
                     break;
                 default:
-                    Program.Renderer?.StopFly();
+                    Program.Renderer?.StopFly(this);
                     break;
             }
         }
@@ -370,28 +371,87 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private static bool IsControlAlive(Control control) =>
+            control != null && !control.IsDisposed && !control.Disposing;
+
+        private void RestoreIdleButtonStates(bool wasPlaying, bool wasRecording)
+        {
+            if (wasPlaying && IsControlAlive(buttonPlay))
+                buttonPlay.Text = "Preview";
+
+            if (wasRecording && IsControlAlive(buttonRecord))
+                buttonRecord.Text = "Start Recording";
+
+            if (IsControlAlive(buttonAdd))
+                buttonAdd.Enabled = true;
+            if (IsControlAlive(buttonRemove))
+                buttonRemove.Enabled = true;
+            if (IsControlAlive(buttonGetPos))
+                buttonGetPos.Enabled = true;
+            if (IsControlAlive(buttonPlay))
+                buttonPlay.Enabled = true;
+            if (IsControlAlive(buttonRecord))
+                buttonRecord.Enabled = true;
+            if (IsControlAlive(buttonView))
+                buttonView.Enabled = true;
+        }
+
+        internal void StopFromRenderer()
+        {
+            bool wasPlaying = playing;
+            bool wasRecording = recording;
+
+            playing = false;
+            recording = false;
+            playbackController.Reset();
+
+            if (IsDisposed || Disposing)
+                return;
+
+            if (IsControlAlive(labelFrame))
+                labelFrame.Text = "";
+
+            if (wasRecording && IsControlAlive(listBoxFlyEntries))
+                UpdateAssetEntries();
+
+            if (wasPlaying || wasRecording)
+                RestoreIdleButtonStates(wasPlaying, wasRecording);
+        }
+
         private void Stop()
         {
             playing = false;
             recording = false;
 
             playbackController.Reset();
-            if (labelFrame != null && !labelFrame.IsDisposed && !labelFrame.Disposing)
+            if (IsControlAlive(labelFrame))
                 labelFrame.Text = "";
-            Program.Renderer?.StopFly();
+            Program.Renderer?.StopFly(this);
         }
 
         public void Play()
         {
+            if (IsDisposed || Disposing || !IsControlAlive(labelFrame))
+            {
+                Program.Renderer?.StopFly(this);
+                return;
+            }
+
             if (playbackController.StepPlayback(out FlyFrame entry, out int displayedFrame, out bool frameAdvanced))
                 Program.Renderer?.Camera?.SetPositionFlyEntry(entry);
 
-            if (frameAdvanced)
+            if (frameAdvanced && IsControlAlive(labelFrame))
                 labelFrame.Text = "Frame: " + displayedFrame;
         }
 
         public void Record()
         {
+            if (IsDisposed || Disposing || !IsControlAlive(listBoxFlyEntries) || !IsControlAlive(labelFrame))
+            {
+                Program.Renderer?.StopFly(this);
+                return;
+            }
+
             var newFly = new FlyFrame
             {
                 FrameNumber = listBoxFlyEntries.Items.Count,

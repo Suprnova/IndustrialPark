@@ -200,10 +200,7 @@ public partial class SharpRenderer
             }
             else
             {
-                if (recordingFly)
-                    flyToPlay.Record();
-                else if (playingFly)
-                    flyToPlay.Play();
+                StepFlySession();
 
                 Matrix view = Camera.ViewMatrix;
                 viewProjection = view * Camera.GetProjectionMatrix(effectiveFarPlane);
@@ -577,5 +574,24 @@ public partial class SharpRenderer
 
         IsOccluded = false;
         return 0;
+    }
+
+    internal void StepFlySession()
+    {
+        var mode = flySessionMode;
+        if (mode == FlySessionMode.None)
+            return;
+
+        var editor = flyToPlay;
+        if (!IsFlyEditorAlive(editor))
+        {
+            StopFly();
+            return;
+        }
+
+        if (mode == FlySessionMode.Recording)
+            editor.Record();
+        else if (mode == FlySessionMode.Playing)
+            editor.Play();
     }
 }
