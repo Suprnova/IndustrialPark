@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -39,44 +39,97 @@ namespace IndustrialPark
         public const string DEFAULT_FILE_EXTENSION = ".bnr";
 
         /// <summary>
+        /// The exact byte length of a BNR1 file.
+        /// </summary>
+        public const int FILE_SIZE = 0x1960;
+        /// <summary>
+        /// The byte offset of the RGB5A1 image data.
+        /// </summary>
+        public const int IMAGE_DATA_OFFSET = 0x20;
+        /// <summary>
+        /// The byte length of the RGB5A1 image data.
+        /// </summary>
+        public const int IMAGE_DATA_LENGTH = IMAGE_WIDTH * IMAGE_HEIGHT * 2;
+        /// <summary>
+        /// The byte offset of the short title slot.
+        /// </summary>
+        public const int TITLE_OFFSET = 0x1820;
+        /// <summary>
+        /// The byte length of the short title slot.
+        /// </summary>
+        public const int TITLE_LENGTH = 0x20;
+        /// <summary>
+        /// The byte offset of the short creator slot.
+        /// </summary>
+        public const int CREATOR_OFFSET = 0x1840;
+        /// <summary>
+        /// The byte length of the short creator slot.
+        /// </summary>
+        public const int CREATOR_LENGTH = 0x20;
+        /// <summary>
+        /// The byte offset of the full title slot.
+        /// </summary>
+        public const int TITLE_FULL_OFFSET = 0x1860;
+        /// <summary>
+        /// The byte length of the full title slot.
+        /// </summary>
+        public const int TITLE_FULL_LENGTH = 0x40;
+        /// <summary>
+        /// The byte offset of the full creator slot.
+        /// </summary>
+        public const int CREATOR_FULL_OFFSET = 0x18A0;
+        /// <summary>
+        /// The byte length of the full creator slot.
+        /// </summary>
+        public const int CREATOR_FULL_LENGTH = 0x40;
+        /// <summary>
+        /// The byte offset of the description slot.
+        /// </summary>
+        public const int DESCRIPTION_OFFSET = 0x18E0;
+        /// <summary>
+        /// The byte length of the description slot.
+        /// </summary>
+        public const int DESCRIPTION_LENGTH = 0x80;
+
+        /// <summary>
         /// The 96x32 bitmap image to use on the banner.
         /// </summary>
         public Bitmap Image { get; set; }
         /// <summary>
-        /// The game's short title. Limited to 20 bytes.
+        /// The game's short title. Limited to 0x20 bytes.
         /// </summary>
         public string Title { get; set; }
         /// <summary>
-        /// The game's short creator. Limited to 20 bytes.
+        /// The game's short creator. Limited to 0x20 bytes.
         /// </summary>
         public string Creator { get; set; }
         /// <summary>
-        /// The game's full title. Limited to 40 bytes.
+        /// The game's full title. Limited to 0x40 bytes.
         /// </summary>
         public string TitleFull { get; set; }
         /// <summary>
-        /// The game's full creator. Limited to 40 bytes.
+        /// The game's full creator. Limited to 0x40 bytes.
         /// </summary>
-        public string CreatorFull { get; set; } 
+        public string CreatorFull { get; set; }
         /// <summary>
-        /// The game's description. Limited to 80 bytes.
+        /// The game's description. Limited to 0x80 bytes.
         /// </summary>
         public string Description { get; set; }
-        
-        
+
+
         /// <summary>
         /// Initializes a new instance of the <see cref="GameCubeBanner"/> class.
         /// </summary>
         public GameCubeBanner()
         {
-            Image = new Bitmap(IMAGE_WIDTH, IMAGE_HEIGHT);
+            Image = null;
             Title = "";
             Creator = "";
             TitleFull = "";
             CreatorFull = "";
             Description = "";
         }
-        
+
         /// <summary>
         /// Initializes a new instance of the <see cref="GameCubeBanner"/> class.
         /// </summary>
@@ -97,56 +150,74 @@ namespace IndustrialPark
         }
 
         /// <summary>
+        /// Imports a GameCube banner from a stream.
+        /// </summary>
+        /// <param name="stream">The stream containing BNR1 banner data.</param>
+        /// <returns>The GameCube banner, or null if the stream does not contain a complete BNR1 banner.</returns>
+        public static GameCubeBanner ImportFromStream(Stream stream)
+        {
+            if (stream == null)
+                throw new ArgumentNullException(nameof(stream));
+
+            using (var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true))
+            {
+                // Read magic "BNR1"
+                var magic = reader.ReadBytes(4);
+
+                // If magic is not "BNR1", return null
+                if (magic.Length != 4 || Encoding.ASCII.GetString(magic) != MAGIC)
+                    return null;
+
+                // Skip padding zeroes from 0x04 to 0x1f
+                var padding = reader.ReadBytes(IMAGE_DATA_OFFSET - 4);
+                if (padding.Length != IMAGE_DATA_OFFSET - 4)
+                    return null;
+
+                // Read image data
+                var imageData = reader.ReadBytes(IMAGE_DATA_LENGTH);
+
+                // Read game name
+                var title = reader.ReadBytes(TITLE_LENGTH);
+
+                // Read creator name
+                var creator = reader.ReadBytes(CREATOR_LENGTH);
+
+                // Read full game name
+                var titleFull = reader.ReadBytes(TITLE_FULL_LENGTH);
+
+                // Read full creator name
+                var creatorFull = reader.ReadBytes(CREATOR_FULL_LENGTH);
+
+                // Read description
+                var description = reader.ReadBytes(DESCRIPTION_LENGTH);
+
+                if (imageData.Length != IMAGE_DATA_LENGTH ||
+                    title.Length != TITLE_LENGTH || creator.Length != CREATOR_LENGTH ||
+                    titleFull.Length != TITLE_FULL_LENGTH || creatorFull.Length != CREATOR_FULL_LENGTH ||
+                    description.Length != DESCRIPTION_LENGTH)
+                    return null;
+
+                return new GameCubeBanner(
+                    ConvertRGB5A1ToBitmap(imageData),
+                    Encoding.ASCII.GetString(title).TrimEnd('\0'),
+                    Encoding.ASCII.GetString(creator).TrimEnd('\0'),
+                    Encoding.ASCII.GetString(titleFull).TrimEnd('\0'),
+                    Encoding.ASCII.GetString(creatorFull).TrimEnd('\0'),
+                    Encoding.ASCII.GetString(description).TrimEnd('\0').Replace("\n", "\r\n"));
+            }
+        }
+
+        /// <summary>
         /// Imports a GameCube banner from a file.
         /// </summary>
         /// <param name="filePath">The filepath to a .bnr file</param>
         /// <returns>The GameCube banner, or null if the file is not a complete BNR1 banner.</returns>
         public static GameCubeBanner ImportFromFile(string filePath)
         {
-            using var reader = new BinaryReader(new FileStream(filePath, FileMode.Open, FileAccess.Read));
-            
-            // Read magic "BNR1"
-            var magic = reader.ReadBytes(4);
-            
-            // If magic is not "BNR1", return null
-            if (Encoding.ASCII.GetString(magic) != MAGIC)
-                return null;
-
-            // Skip padding zeroes from 0x04 to 0x1f
-            reader.BaseStream.Seek(0x20, SeekOrigin.Begin);
-            
-            // Read image data
-            var imageData = reader.ReadBytes(IMAGE_WIDTH * IMAGE_HEIGHT * 2);
-
-            // Read game name
-            Debug.WriteLine("Position of metadata: " + reader.BaseStream.Position);
-            var title = reader.ReadBytes(0x20);
-            
-            // Read creator name
-            var creator = reader.ReadBytes(0x20);
-            
-            // Read full game name
-            var titleFull = reader.ReadBytes(0x40);
-            
-            // Read full creator name
-            var creatorFull = reader.ReadBytes(0x40);
-            
-            // Read description
-            var description = reader.ReadBytes(0x80);
-
-            if (imageData.Length != IMAGE_WIDTH * IMAGE_HEIGHT * 2 ||
-                title.Length != 0x20 || creator.Length != 0x20 ||
-                titleFull.Length != 0x40 || creatorFull.Length != 0x40 ||
-                description.Length != 0x80)
-                return null;
-
-            return new GameCubeBanner(
-                ConvertRGB5A1ToBitmap(imageData),
-                Encoding.ASCII.GetString(title).TrimEnd('\0'),
-                Encoding.ASCII.GetString(creator).TrimEnd('\0'),
-                Encoding.ASCII.GetString(titleFull).TrimEnd('\0'),
-                Encoding.ASCII.GetString(creatorFull).TrimEnd('\0'),
-                Encoding.ASCII.GetString(description).TrimEnd('\0').Replace("\n", "\r\n"));
+            using (var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read))
+            {
+                return ImportFromStream(fileStream);
+            }
         }
 
         /// <summary>
@@ -218,10 +289,15 @@ namespace IndustrialPark
         /// <returns>The RGB5A1 image as a byte array</returns>
         private static byte[] ConvertBitmapToRGB5A1(Bitmap image)
         {
+            if (image == null)
+                throw new ArgumentNullException(nameof(image));
+            if (image.Width != IMAGE_WIDTH || image.Height != IMAGE_HEIGHT)
+                throw new ArgumentException($"Banner image must be {IMAGE_WIDTH}x{IMAGE_HEIGHT} pixels (actual: {image.Width}x{image.Height}).", nameof(image));
+
             // Convert image to RGB5A1 format
             // Each pixel is 2 bytes (5 bits for R, 5 bits for G, 5 bits for B, 1 bit for A)
-            
-            byte[] rgb5a1Bytes = new byte[IMAGE_WIDTH * IMAGE_HEIGHT * 2];
+
+            byte[] rgb5a1Bytes = new byte[IMAGE_DATA_LENGTH];
             
             int gridSize = 4;
             int gridWidth = IMAGE_WIDTH / gridSize;
@@ -265,6 +341,57 @@ namespace IndustrialPark
             return rgb5a1Bytes;
         }
         
+        private static void WriteFixedAsciiField(byte[] buffer, int offset, int maxLength, string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return;
+
+            byte[] encoded = Encoding.ASCII.GetBytes(value);
+            int copyLength = Math.Min(encoded.Length, maxLength);
+            Buffer.BlockCopy(encoded, 0, buffer, offset, copyLength);
+        }
+
+        /// <summary>
+        /// Serializes the banner into an exact 0x1960-byte BNR1 buffer.
+        /// </summary>
+        /// <returns>The serialized BNR1 byte array.</returns>
+        public byte[] Serialize()
+        {
+            // Validate and convert image to RGB5A1 format
+            byte[] imageData = ConvertBitmapToRGB5A1(Image);
+
+            byte[] buffer = new byte[FILE_SIZE];
+
+            // Write magic "BNR1" (0x00..0x03); 0x04..0x1F remain zero-padded
+            byte[] magic = Encoding.ASCII.GetBytes(MAGIC);
+            Buffer.BlockCopy(magic, 0, buffer, 0, magic.Length);
+
+            // Write image data (0x20..0x181F)
+            Buffer.BlockCopy(imageData, 0, buffer, IMAGE_DATA_OFFSET, IMAGE_DATA_LENGTH);
+
+            // Write fixed-length, zero-padded ASCII metadata slots
+            WriteFixedAsciiField(buffer, TITLE_OFFSET, TITLE_LENGTH, Title);
+            WriteFixedAsciiField(buffer, CREATOR_OFFSET, CREATOR_LENGTH, Creator);
+            WriteFixedAsciiField(buffer, TITLE_FULL_OFFSET, TITLE_FULL_LENGTH, TitleFull);
+            WriteFixedAsciiField(buffer, CREATOR_FULL_OFFSET, CREATOR_FULL_LENGTH, CreatorFull);
+            WriteFixedAsciiField(buffer, DESCRIPTION_OFFSET, DESCRIPTION_LENGTH, Description?.Replace("\r\n", "\n"));
+
+            return buffer;
+        }
+
+        /// <summary>
+        /// Serializes and writes the banner to a stream.
+        /// </summary>
+        /// <param name="stream">The destination stream.</param>
+        public void WriteToStream(Stream stream)
+        {
+            if (stream == null)
+                throw new ArgumentNullException(nameof(stream));
+
+            byte[] data = Serialize();
+            stream.Write(data, 0, data.Length);
+        }
+
         /// <summary>
         /// Saves the banner to a file.
         /// </summary>
@@ -272,60 +399,20 @@ namespace IndustrialPark
         /// <returns>true if the file was saved, otherwise false</returns>
         public bool SaveToFile(string filepath)
         {
-            // Save this banner to a file
-            
+            if (string.IsNullOrWhiteSpace(filepath))
+                return false;
+
             try
             {
-                // Convert image to RGB5A1 format
-                // Each pixel is 2 bytes (5 bits for R, 5 bits for G, 5 bits for B, 1 bit for A)
-                byte[] imageData = ConvertBitmapToRGB5A1(Image);
-             
-                // Write byte stream to file
-                var fileStream = new FileStream(filepath, FileMode.Create, FileAccess.Write);
-            
-                // Write magic "BNR1"
-                var magic = Encoding.ASCII.GetBytes(MAGIC);
-                fileStream.Write(magic, 0, magic.Length);
-            
-                // Write padding zeroes from 0x04 to 0x1f
-                fileStream.Write(new byte[0x1f - 0x04 + 1], 0, 0x1f - 0x04 + 1);
-            
-                // Write image data
-                fileStream.Write(imageData, 0, imageData.Length);
-                
-                // Write game name
-                var title = Encoding.ASCII.GetBytes(Title);
-                fileStream.Write(title, 0, title.Length);
+                byte[] data = Serialize();
 
-                // Write the creator name
-                fileStream.Position = 0x1840;
-                var creator = Encoding.ASCII.GetBytes(Creator);
-                fileStream.Write(creator, 0, creator.Length);
-                
-                fileStream.Position = 0x1860;
-                // Write the full game name
-                var titleFull = Encoding.ASCII.GetBytes(TitleFull);
-                fileStream.Write(titleFull, 0, titleFull.Length);
-                
-                // Write the full creator name
-                fileStream.Position = 0x18A0;
-                var creatorFull = Encoding.ASCII.GetBytes(CreatorFull);
-                fileStream.Write(creatorFull, 0, creatorFull.Length);
-                
-                // Write the description
-                fileStream.Position = 0x18E0;
-                var description = Encoding.ASCII.GetBytes(Description.Replace("\r\n", "\n"));
-                fileStream.Write(description, 0, description.Length);
-
-                // Ensure file length is 0x195F
-                fileStream.Position = 0x195F;
-                fileStream.WriteByte(0);
-                
-                // Close file
-                fileStream.Close();
+                using (var fileStream = new FileStream(filepath, FileMode.Create, FileAccess.Write))
+                {
+                    fileStream.Write(data, 0, data.Length);
+                }
 
                 return true;
-            } 
+            }
             catch (Exception)
             {
                 return false;

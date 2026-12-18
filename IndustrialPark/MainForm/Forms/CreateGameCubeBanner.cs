@@ -38,21 +38,7 @@ namespace IndustrialPark
 
         private void saveButton_Click(object sender, EventArgs e)
         {
-            using Bitmap image = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT);
-            bannerPictureBox.DrawToBitmap(image, bannerPictureBox.ClientRectangle);
-
-            GameCubeBanner banner = new GameCubeBanner
-            {
-                Image = image,
-                Creator = creatorTextBox.Text,
-                CreatorFull = creatorFullTextBox.Text,
-                Description = descriptionTextBox.Text,
-                Title = titleTextBox.Text,
-                TitleFull = titleFullTextBox.Text
-            };
-            
             // Get save location from dialog
-            
             using SaveFileDialog dialog = new SaveFileDialog
             {
                 Filter = "GameCube Banner (*.bnr)|*.bnr",
@@ -61,9 +47,20 @@ namespace IndustrialPark
                 AddExtension = true,
                 DefaultExt = "bnr"
             };
-            
+
             if (dialog.ShowDialog() == DialogResult.OK)
             {
+                using Bitmap image = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT);
+                bannerPictureBox.DrawToBitmap(image, bannerPictureBox.ClientRectangle);
+
+                GameCubeBanner banner = new GameCubeBanner(
+                    image,
+                    titleTextBox.Text,
+                    creatorTextBox.Text,
+                    titleFullTextBox.Text,
+                    creatorFullTextBox.Text,
+                    descriptionTextBox.Text);
+
                 // Save banner to file
                 if (banner.SaveToFile(dialog.FileName))
                 {
@@ -106,8 +103,17 @@ namespace IndustrialPark
         private void UpdateFieldsFromBanner(string filepath)
         {
             // Import banner from file
-            GameCubeBanner banner = GameCubeBanner.ImportFromFile(filepath);
-                
+            GameCubeBanner banner;
+            try
+            {
+                banner = GameCubeBanner.ImportFromFile(filepath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                MessageBox.Show($"Failed to import banner: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
             if (banner != null)
             {
                 // Set metadata fields
@@ -116,10 +122,10 @@ namespace IndustrialPark
                 titleFullTextBox.Text = banner.TitleFull;
                 creatorFullTextBox.Text = banner.CreatorFull;
                 descriptionTextBox.Text = banner.Description;
-                    
+
                 // Convert image to PictureBox
                 SetBannerImage(banner.Image);
-                    
+
                 // Update image path text box
                 imagePathTextBox.Text = filepath;
             }
