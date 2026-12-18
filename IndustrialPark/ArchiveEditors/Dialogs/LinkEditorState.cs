@@ -104,13 +104,32 @@ public sealed class LinkEditorState
         return GetParameterFloat(link, parameterIndex).ToString("0.0000");
     }
 
+    private static bool IsEnteredAsAssetName(string text)
+    {
+        if (HexUIntTypeConverter.Legacy || string.IsNullOrWhiteSpace(text))
+            return false;
+
+        return !text.Trim().StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsKnownAssetDefault(AssetID assetId)
+    {
+        var archiveContext = AssetServices.ArchiveContext;
+        if (archiveContext == null)
+            return false;
+
+        uint id = (uint)assetId;
+        return archiveContext.ContainsAssetInOpenArchives(id) || archiveContext.AssetExists(id);
+    }
+
     public LinkParameterEditResult ApplyParameterText(
         int parameterIndex,
         string text,
         bool isHexMode,
         IEnumerable<int> selectedIndices,
         Func<string, AssetID> parseAssetId = null,
-        Func<string, float> parseFloat = null)
+        Func<string, float> parseFloat = null,
+        Func<AssetID, bool> isKnownAsset = null)
     {
         if (parameterIndex < 0 || parameterIndex >= ParameterCount)
             throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3.");
@@ -125,8 +144,16 @@ public sealed class LinkEditorState
                     ? parseAssetId(text)
                     : LinkEditor.ParseAssetID(text);
 
+                bool recordAssetId = (uint)value != 0 &&
+                    (IsEnteredAsAssetName(text) || (isKnownAsset != null ? isKnownAsset(value) : IsKnownAssetDefault(value)));
+
                 foreach (int index in validIndices)
-                    SetParameterAssetId(links[index], parameterIndex, value);
+                {
+                    Link link = links[index];
+                    SetParameterAssetId(link, parameterIndex, value);
+                    if (recordAssetId && link.GetParameterKind(parameterIndex) == LinkParameterKind.Unknown)
+                        link.SetParameterKind(parameterIndex, LinkParameterKind.AssetId);
+                }
 
                 return new LinkParameterEditResult(Succeeded: true, IsHexMode: true, ParsedAssetId: value, ParsedFloat: 0f);
             }
@@ -137,7 +164,12 @@ public sealed class LinkEditorState
                     : LinkEditor.ParseLinkFloatParameter(text);
 
                 foreach (int index in validIndices)
-                    SetParameterFloat(links[index], parameterIndex, value);
+                {
+                    Link link = links[index];
+                    SetParameterFloat(link, parameterIndex, value);
+                    if (link.GetParameterKind(parameterIndex) == LinkParameterKind.Unknown)
+                        link.SetParameterKind(parameterIndex, LinkParameterKind.Float);
+                }
 
                 return new LinkParameterEditResult(Succeeded: true, IsHexMode: false, ParsedAssetId: default, ParsedFloat: value);
             }

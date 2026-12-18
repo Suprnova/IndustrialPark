@@ -86,6 +86,12 @@ namespace IndustrialPark.ArchiveEditors
             ArgumentNullException.ThrowIfNull(link);
             ArgumentNullException.ThrowIfNull(formatAssetName);
 
+            if (link.ParameterKind1 == LinkParameterKind.AssetId ||
+                link.ParameterKind2 == LinkParameterKind.AssetId ||
+                link.ParameterKind3 == LinkParameterKind.AssetId ||
+                link.ParameterKind4 == LinkParameterKind.AssetId)
+                return true;
+
             return !(formatAssetName(link.Parameter1).StartsWith("0x", StringComparison.Ordinal) &&
                      formatAssetName(link.Parameter2).StartsWith("0x", StringComparison.Ordinal) &&
                      formatAssetName(link.Parameter3).StartsWith("0x", StringComparison.Ordinal) &&
