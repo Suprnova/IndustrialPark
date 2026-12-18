@@ -168,15 +168,15 @@ public class LinkEventTests
         const string legacyJson = """
         [
           {
-            "TargetAsset": 305419896,
+            "TargetAsset": { "value": 305419896 },
             "EventReceiveID": 87,
             "EventSendID": 306,
-            "Parameter1": 0,
-            "Parameter2": 0,
-            "Parameter3": 0,
-            "Parameter4": 0,
-            "ArgumentAsset": 0,
-            "SourceCheckAsset": 0,
+            "Parameter1": { "value": 0 },
+            "Parameter2": { "value": 0 },
+            "Parameter3": { "value": 0 },
+            "Parameter4": { "value": 0 },
+            "ArgumentAsset": { "value": 0 },
+            "SourceCheckAsset": { "value": 0 },
             "Time": 0.0,
             "Flags": 0,
             "Enabled": true,
@@ -192,7 +192,7 @@ public class LinkEventTests
             "EventSendRatProto": 306
           },
           {
-            "TargetAsset": 305419896,
+            "TargetAsset": { "value": 305419896 },
             "EventReceiveID": 87,
             "EventSendID": 307,
             "EventReceiveBFBB": "ScenePrepare",
@@ -202,23 +202,25 @@ public class LinkEventTests
         ]
         """;
 
-        Link[] links = JsonConvert.DeserializeObject<Link[]>(legacyJson);
+        var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, LinkType.Normal);
 
         Assert.NotNull(links);
-        Assert.Equal(2, links.Length);
+        Assert.Equal(2, links.Count);
+        Assert.Equal((uint)305419896, (uint)links[0].TargetAsset);
         Assert.Equal((ushort)87, links[0].EventReceiveID);
         Assert.Equal((ushort)306, links[0].EventSendID);
         Assert.Equal(BFBBEvent.SceneBegin, links[0].EventReceiveBFBB);
         Assert.Equal(BFBBEvent.SetSkyDome, links[0].EventSendBFBB);
 
+        Assert.Equal((uint)305419896, (uint)links[1].TargetAsset);
         Assert.Equal((ushort)87, links[1].EventReceiveID);
         Assert.Equal((ushort)307, links[1].EventSendID);
         Assert.Equal(BFBBEvent.ConnectToChild, links[1].EventSendBFBB);
 
         // Re-serializing should omit [JsonIgnore] wrapper properties while keeping EventReceiveID/EventSendID
-        string reserialized = JsonConvert.SerializeObject(links[0]);
-        Assert.Contains("\"EventReceiveID\":87", reserialized);
-        Assert.Contains("\"EventSendID\":306", reserialized);
+        string reserialized = LinkEditorCoordinator.SerializeLinks([links[0]]);
+        Assert.Contains("\"EventReceiveID\": 87", reserialized);
+        Assert.Contains("\"EventSendID\": 306", reserialized);
         Assert.DoesNotContain("EventReceiveBFBB", reserialized);
         Assert.DoesNotContain("EventSendTSSM", reserialized);
         Assert.DoesNotContain("EventReceiveIncredibles", reserialized);
