@@ -796,12 +796,12 @@ public sealed class AssetHost : INotifyPropertyChanged
                 return true;
         }
 
-        foreach (PropertyInfo prop in EvilHopReferenceTraversal.GetPropertiesForView(viewType ?? runtimeType))
+        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
+            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
                 continue;
 
-            object propValue = prop.GetValue(instance);
+            object propValue = plan.Property.GetValue(instance);
             if (propValue == null)
                 continue;
 
@@ -817,7 +817,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             if (propValue is IEnumerable enumerable)
             {
-                if (IsSkippedByteCollection(prop.PropertyType))
+                if (plan.IsSkippedByteCollection)
                     continue;
 
                 foreach (object item in enumerable)
@@ -837,7 +837,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            if (HasReferenceInObject(propValue, targetAssetId, visited, EvilHopReferenceTraversal.ResolveNestedViewType(prop)))
+            if (HasReferenceInObject(propValue, targetAssetId, visited, plan.NestedViewType))
                 return true;
         }
 
@@ -878,12 +878,12 @@ public sealed class AssetHost : INotifyPropertyChanged
                 hierarchy.Add(hasAnimList.AnimListId.Value);
         }
 
-        foreach (PropertyInfo prop in EvilHopReferenceTraversal.GetPropertiesForView(viewType ?? runtimeType))
+        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
+            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
                 continue;
 
-            object propValue = prop.GetValue(instance);
+            object propValue = plan.Property.GetValue(instance);
             if (propValue == null)
                 continue;
 
@@ -899,7 +899,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             if (propValue is IEnumerable enumerable)
             {
-                if (IsSkippedByteCollection(prop.PropertyType))
+                if (plan.IsSkippedByteCollection)
                     continue;
 
                 foreach (object item in enumerable)
@@ -919,7 +919,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited, EvilHopReferenceTraversal.ResolveNestedViewType(prop));
+            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited, plan.NestedViewType);
         }
     }
 
@@ -961,21 +961,19 @@ public sealed class AssetHost : INotifyPropertyChanged
             }
         }
 
-        foreach (PropertyInfo prop in EvilHopReferenceTraversal.GetPropertiesForView(viewType ?? runtimeType))
+        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
+            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
                 continue;
 
+            PropertyInfo prop = plan.Property;
             object propValue = prop.GetValue(instance);
             if (propValue == null)
                 continue;
 
-            Type propType = prop.PropertyType;
-            Type unwrappedPropType = Nullable.GetUnderlyingType(propType) ?? propType;
-
-            if (unwrappedPropType == typeof(AssetId))
+            if (plan.IsAssetId)
             {
-                if (propValue is AssetId assetId && assetId.Value == oldAssetId && prop.CanWrite)
+                if (propValue is AssetId assetId && assetId.Value == oldAssetId && plan.CanWrite)
                 {
                     prop.SetValue(instance, new AssetId(newAssetId));
                     replaced = true;
@@ -1003,7 +1001,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                     }
                 }
 
-                if (arrayChanged && prop.CanWrite)
+                if (arrayChanged && plan.CanWrite)
                 {
                     prop.SetValue(instance, builder.MoveToImmutable());
                     replaced = true;
@@ -1011,8 +1009,9 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            if (IsImmutableArrayType(propType, out Type immutableElementType))
+            if (plan.IsImmutableArray)
             {
+                Type immutableElementType = plan.ImmutableArrayElementType;
                 if (IsSkippedReferenceTraversalType(immutableElementType))
                     continue;
 
@@ -1023,7 +1022,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             if (propValue is IList list)
             {
-                if (IsSkippedByteCollection(propType))
+                if (plan.IsSkippedByteCollection)
                     continue;
 
                 for (int i = 0; i < list.Count; i++)
@@ -1052,7 +1051,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             if (propValue is IEnumerable enumerable)
             {
-                if (IsSkippedByteCollection(propType))
+                if (plan.IsSkippedByteCollection)
                     continue;
 
                 foreach (object item in enumerable)
@@ -1063,10 +1062,10 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited, EvilHopReferenceTraversal.ResolveNestedViewType(prop)))
+            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited, plan.NestedViewType))
             {
                 replaced = true;
-                if (propValue.GetType().IsValueType && prop.CanWrite)
+                if (propValue.GetType().IsValueType && plan.CanWrite)
                     prop.SetValue(instance, propValue);
             }
         }
@@ -1117,52 +1116,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         return anyChanged;
     }
 
-    private static bool IsSkippedReferenceTraversalType(Type type)
-    {
-        Type unwrapped = Nullable.GetUnderlyingType(type) ?? type;
-        if (unwrapped == typeof(AssetId))
-            return false;
-
-        if (unwrapped.IsPrimitive
-            || unwrapped.IsEnum
-            || unwrapped == typeof(string)
-            || unwrapped == typeof(decimal)
-            || unwrapped == typeof(DateTime)
-            || unwrapped == typeof(DateTimeOffset)
-            || unwrapped == typeof(TimeSpan)
-            || unwrapped == typeof(Guid)
-            || unwrapped == typeof(Type)
-            || unwrapped == typeof(EvilHop.Assets.Layer)
-            || unwrapped == typeof(EvilHop.Primitives.Rgba))
-            return true;
-
-        string ns = unwrapped.Namespace;
-        if (ns != null && (ns.StartsWith("System.Numerics", StringComparison.Ordinal) || ns == "System.Memory"))
-            return true;
-
-        if (unwrapped == typeof(ReadOnlyMemory<byte>) || unwrapped == typeof(Memory<byte>))
-            return true;
-
-        return false;
-    }
-
-    private static bool IsSkippedByteCollection(Type type) =>
-        type == typeof(byte[])
-        || type == typeof(ImmutableArray<byte>)
-        || type == typeof(System.Collections.ObjectModel.Collection<byte>)
-        || type == typeof(List<byte>);
-
-    private static bool IsImmutableArrayType(Type type, out Type elementType)
-    {
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        elementType = null;
-        return false;
-    }
+    private static bool IsSkippedReferenceTraversalType(Type type) =>
+        EvilHopReferenceTraversal.IsSkippedReferenceTraversalType(type);
 
     private static FormatProfile ResolveProfile(FormatProfile formatProfile, GameVersion game, Platform platform) =>
         formatProfile != null && formatProfile.Game == game

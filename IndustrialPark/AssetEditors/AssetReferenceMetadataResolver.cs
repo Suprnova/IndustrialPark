@@ -1,5 +1,6 @@
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Reflection;
 
@@ -7,6 +8,43 @@ namespace IndustrialPark;
 
 internal static class AssetReferenceMetadataResolver
 {
+    private static readonly ConcurrentDictionary<PropertyInfo, AssetMetadataRegistry.ResolvedEffectiveReferenceFlags> FallbackPropertyAttributeFlagsCache = new();
+    private static readonly ConcurrentDictionary<(Type LookupType, string PropertyName), PropertyInfo> LookupPropertyCache = new();
+
+    internal static AssetMetadataRegistry.ResolvedEffectiveReferenceFlags ResolveEffectiveFlags(
+        Type targetType,
+        Type viewType,
+        PropertyInfo property,
+        AssetMetadataRegistry registry = null)
+    {
+        if (property == null)
+            return default;
+
+        AssetMetadataRegistry effectiveRegistry = registry ?? AssetMetadataRegistry.Default;
+        AssetMetadataRegistry.ProviderCache cache = effectiveRegistry.GetProviderCache();
+        return cache.ResolvedEffectivePropertyInfoFlags.GetOrAdd(
+            (targetType, viewType, property),
+            static (key, reg) => ComputeEffectiveFlags(key.TargetType, key.ViewType, key.Property.Name, key.Property, reg),
+            effectiveRegistry);
+    }
+
+    internal static AssetMetadataRegistry.ResolvedEffectiveReferenceFlags ResolveEffectiveFlags(
+        Type targetType,
+        Type viewType,
+        string propertyName,
+        AssetMetadataRegistry registry = null)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+            return default;
+
+        AssetMetadataRegistry effectiveRegistry = registry ?? AssetMetadataRegistry.Default;
+        AssetMetadataRegistry.ProviderCache cache = effectiveRegistry.GetProviderCache();
+        return cache.ResolvedEffectiveNamedPropertyFlags.GetOrAdd(
+            (targetType, viewType, propertyName),
+            static (key, reg) => ComputeEffectiveFlags(key.TargetType, key.ViewType, key.PropertyName, property: null, reg),
+            effectiveRegistry);
+    }
+
     public static bool IsValidReferenceRequired(
         Type targetType,
         Type viewType,
@@ -16,7 +54,7 @@ internal static class AssetReferenceMetadataResolver
         if (property == null)
             return false;
 
-        return IsValidReferenceRequired(targetType, viewType, property.Name, property, registry);
+        return ResolveEffectiveFlags(targetType, viewType, property, registry).IsValidReferenceRequired;
     }
 
     public static bool IsValidReferenceRequired(
@@ -29,21 +67,18 @@ internal static class AssetReferenceMetadataResolver
         if (string.IsNullOrEmpty(propertyName))
             return false;
 
-        bool? registered = ResolveFlag(
+        if (property == null)
+            return ResolveEffectiveFlags(targetType, viewType, propertyName, registry).IsValidReferenceRequired;
+
+        if (string.Equals(propertyName, property.Name, StringComparison.Ordinal))
+            return ResolveEffectiveFlags(targetType, viewType, property, registry).IsValidReferenceRequired;
+
+        AssetMetadataRegistry.ResolvedPropertyReferenceFlags registered = ResolveRegisteredFlags(
             targetType,
             viewType,
             propertyName,
-            registry ?? AssetMetadataRegistry.Default,
-            static o => o.IsValidReferenceRequired);
-        if (registered.HasValue)
-            return registered.Value;
-
-        if (property != null)
-            return property.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false);
-
-        Type lookupType = targetType ?? viewType;
-        return lookupType?.GetProperty(propertyName) is PropertyInfo declaration
-            && declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false);
+            registry ?? AssetMetadataRegistry.Default);
+        return registered.IsValidReferenceRequired ?? GetFallbackPropertyAttributeFlags(property).IsValidReferenceRequired;
     }
 
     public static bool IsValidReferenceRequired(
@@ -55,12 +90,11 @@ internal static class AssetReferenceMetadataResolver
             return false;
 
         Type targetType = AssetTypeDescriptionProvider.GetOverlayTargetType(property) ?? property.ComponentType;
-        bool? registered = ResolveFlag(
+        bool? registered = ResolveRegisteredFlags(
             targetType,
             property.ComponentType,
             property.Name,
-            registry ?? AssetMetadataRegistry.Default,
-            static o => o.IsValidReferenceRequired);
+            registry ?? AssetMetadataRegistry.Default).IsValidReferenceRequired;
         if (registered.HasValue)
             return registered.Value;
 
@@ -70,8 +104,8 @@ internal static class AssetReferenceMetadataResolver
 
         // TypeDescriptor merges base property attributes even when AttributeUsage.Inherited is false.
         // Preserves legacy AssetTRIG.Model so it never inherits EntityAsset.Model's [ValidReferenceRequired].
-        return property.ComponentType?.GetProperty(property.Name) is not PropertyInfo declaration
-            || declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false);
+        PropertyInfo declaration = GetCachedProperty(property.ComponentType, property.Name);
+        return declaration == null || GetFallbackPropertyAttributeFlags(declaration).IsValidReferenceRequired;
     }
 
     public static bool IgnoreVerification(
@@ -83,7 +117,7 @@ internal static class AssetReferenceMetadataResolver
         if (property == null)
             return false;
 
-        return IgnoreVerification(targetType, viewType, property.Name, property, registry);
+        return ResolveEffectiveFlags(targetType, viewType, property, registry).IgnoreVerification;
     }
 
     public static bool IgnoreVerification(
@@ -96,20 +130,18 @@ internal static class AssetReferenceMetadataResolver
         if (string.IsNullOrEmpty(propertyName))
             return false;
 
-        bool? registered = ResolveFlag(
+        if (property == null)
+            return ResolveEffectiveFlags(targetType, viewType, propertyName, registry).IgnoreVerification;
+
+        if (string.Equals(propertyName, property.Name, StringComparison.Ordinal))
+            return ResolveEffectiveFlags(targetType, viewType, property, registry).IgnoreVerification;
+
+        AssetMetadataRegistry.ResolvedPropertyReferenceFlags registered = ResolveRegisteredFlags(
             targetType,
             viewType,
             propertyName,
-            registry ?? AssetMetadataRegistry.Default,
-            static o => o.IgnoreVerification);
-        if (registered.HasValue)
-            return registered.Value;
-
-        if (property != null)
-            return property.GetCustomAttribute<IgnoreVerificationAttribute>() != null;
-
-        Type lookupType = targetType ?? viewType;
-        return lookupType?.GetProperty(propertyName)?.GetCustomAttribute<IgnoreVerificationAttribute>() != null;
+            registry ?? AssetMetadataRegistry.Default);
+        return registered.IgnoreVerification ?? GetFallbackPropertyAttributeFlags(property).IgnoreVerification;
     }
 
     public static bool IgnoreReferenceDisplay(
@@ -121,16 +153,7 @@ internal static class AssetReferenceMetadataResolver
         if (property == null)
             return false;
 
-        bool? registered = ResolveFlag(
-            targetType,
-            viewType,
-            property.Name,
-            registry ?? AssetMetadataRegistry.Default,
-            static o => o.IgnoreReferenceDisplay);
-        if (registered.HasValue)
-            return registered.Value;
-
-        return property.GetCustomAttribute<IgnoreReferenceDisplayAttribute>() != null;
+        return ResolveEffectiveFlags(targetType, viewType, property, registry).IgnoreReferenceDisplay;
     }
 
     public static bool IgnoreReferenceDisplay(
@@ -142,12 +165,11 @@ internal static class AssetReferenceMetadataResolver
             return false;
 
         Type targetType = AssetTypeDescriptionProvider.GetOverlayTargetType(property) ?? property.ComponentType;
-        bool? registered = ResolveFlag(
+        bool? registered = ResolveRegisteredFlags(
             targetType,
             property.ComponentType,
             property.Name,
-            registry ?? AssetMetadataRegistry.Default,
-            static o => o.IgnoreReferenceDisplay);
+            registry ?? AssetMetadataRegistry.Default).IgnoreReferenceDisplay;
         if (registered.HasValue)
             return registered.Value;
 
@@ -155,27 +177,80 @@ internal static class AssetReferenceMetadataResolver
         return effectiveAttributes?[typeof(IgnoreReferenceDisplayAttribute)] != null;
     }
 
-    private static bool? ResolveFlag(
+    private static AssetMetadataRegistry.ResolvedEffectiveReferenceFlags ComputeEffectiveFlags(
         Type targetType,
         Type viewType,
         string propertyName,
-        AssetMetadataRegistry registry,
-        Func<PropertyMetadataOverride, bool?> selector)
+        PropertyInfo property,
+        AssetMetadataRegistry registry)
     {
-        if (targetType != null)
+        AssetMetadataRegistry.ResolvedPropertyReferenceFlags registered = ResolveRegisteredFlags(
+            targetType,
+            viewType,
+            propertyName,
+            registry);
+
+        if (registered.IsValidReferenceRequired.HasValue
+            && registered.IgnoreVerification.HasValue
+            && registered.IgnoreReferenceDisplay.HasValue)
         {
-            bool? targetDecision = registry.ResolvePropertyFlag(targetType, propertyName, selector);
-            if (targetDecision.HasValue)
-                return targetDecision.Value;
+            return new AssetMetadataRegistry.ResolvedEffectiveReferenceFlags(
+                registered.IsValidReferenceRequired.Value,
+                registered.IgnoreVerification.Value,
+                registered.IgnoreReferenceDisplay.Value);
         }
 
-        if (viewType != null && viewType != targetType)
-        {
-            bool? viewDecision = registry.ResolvePropertyFlag(viewType, propertyName, selector);
-            if (viewDecision.HasValue)
-                return viewDecision.Value;
-        }
+        PropertyInfo effectiveProperty = property ?? GetCachedProperty(targetType ?? viewType, propertyName);
+        AssetMetadataRegistry.ResolvedEffectiveReferenceFlags fallback = effectiveProperty != null
+            ? GetFallbackPropertyAttributeFlags(effectiveProperty)
+            : default;
 
-        return null;
+        return new AssetMetadataRegistry.ResolvedEffectiveReferenceFlags(
+            registered.IsValidReferenceRequired ?? fallback.IsValidReferenceRequired,
+            registered.IgnoreVerification ?? fallback.IgnoreVerification,
+            registered.IgnoreReferenceDisplay ?? fallback.IgnoreReferenceDisplay);
     }
+
+    private static AssetMetadataRegistry.ResolvedPropertyReferenceFlags ResolveRegisteredFlags(
+        Type targetType,
+        Type viewType,
+        string propertyName,
+        AssetMetadataRegistry registry)
+    {
+        AssetMetadataRegistry.ResolvedPropertyReferenceFlags targetFlags = targetType != null
+            ? registry.ResolvePropertyReferenceFlags(targetType, propertyName)
+            : default;
+
+        if (viewType == null || viewType == targetType)
+            return targetFlags;
+
+        if (targetFlags.IsValidReferenceRequired.HasValue
+            && targetFlags.IgnoreVerification.HasValue
+            && targetFlags.IgnoreReferenceDisplay.HasValue)
+        {
+            return targetFlags;
+        }
+
+        AssetMetadataRegistry.ResolvedPropertyReferenceFlags viewFlags = registry.ResolvePropertyReferenceFlags(viewType, propertyName);
+        return new AssetMetadataRegistry.ResolvedPropertyReferenceFlags(
+            targetFlags.IsValidReferenceRequired ?? viewFlags.IsValidReferenceRequired,
+            targetFlags.IgnoreVerification ?? viewFlags.IgnoreVerification,
+            targetFlags.IgnoreReferenceDisplay ?? viewFlags.IgnoreReferenceDisplay);
+    }
+
+    private static PropertyInfo GetCachedProperty(Type lookupType, string propertyName)
+    {
+        if (lookupType == null || string.IsNullOrEmpty(propertyName))
+            return null;
+
+        return LookupPropertyCache.GetOrAdd(
+            (lookupType, propertyName),
+            static key => key.LookupType.GetProperty(key.PropertyName));
+    }
+
+    private static AssetMetadataRegistry.ResolvedEffectiveReferenceFlags GetFallbackPropertyAttributeFlags(PropertyInfo property) =>
+        FallbackPropertyAttributeFlagsCache.GetOrAdd(property, static prop => new AssetMetadataRegistry.ResolvedEffectiveReferenceFlags(
+            prop.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false),
+            prop.GetCustomAttribute<IgnoreVerificationAttribute>() != null,
+            prop.GetCustomAttribute<IgnoreReferenceDisplayAttribute>() != null));
 }
