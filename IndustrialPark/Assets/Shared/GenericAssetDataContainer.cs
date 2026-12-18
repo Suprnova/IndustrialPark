@@ -48,38 +48,45 @@ namespace IndustrialPark.Assets
 
             foreach (var prop in properties)
             {
-                var propValue = prop.GetValue(this);
-
-                if (propValue == null)
+                if (!prop.CanRead || prop.GetIndexParameters().Length != 0)
                     continue;
 
-                if (prop.PropertyType.Equals(typeof(AssetID)) && ((AssetID)propValue).Equals(assetID))
-                    return true;
+                var propType = prop.PropertyType;
 
-                if (typeof(GenericAssetDataContainer).IsAssignableFrom(prop.PropertyType))
+                if (propType == typeof(AssetID))
                 {
-                    if (((GenericAssetDataContainer)propValue).HasReference(assetID))
+                    var propValue = prop.GetValue(this);
+                    if (propValue != null && ((AssetID)propValue).Equals(assetID))
                         return true;
+                    continue;
                 }
 
-                var interfaces = prop.PropertyType.GetInterfaces();
-                foreach (var i in interfaces)
+                bool isContainer = typeof(GenericAssetDataContainer).IsAssignableFrom(propType);
+                bool isAssetIdEnumerable = typeof(IEnumerable<AssetID>).IsAssignableFrom(propType);
+                bool isContainerEnumerable = typeof(IEnumerable<GenericAssetDataContainer>).IsAssignableFrom(propType);
+
+                if (!isContainer && !isAssetIdEnumerable && !isContainerEnumerable)
+                    continue;
+
+                var value = prop.GetValue(this);
+                if (value == null)
+                    continue;
+
+                if (isContainer && ((GenericAssetDataContainer)value).HasReference(assetID))
+                    return true;
+
+                if (isAssetIdEnumerable)
                 {
-                    if (i.IsGenericType && i.GetGenericTypeDefinition().Equals(typeof(IEnumerable<>)))
-                    {
-                        if (i.GenericTypeArguments[0].Equals(typeof(AssetID)))
-                        {
-                            var enumerable = (IEnumerable<AssetID>)propValue;
-                            if (enumerable != null && enumerable.Any(a => a.Equals(assetID)))
-                                return true;
-                        }
-                        else if (typeof(GenericAssetDataContainer).IsAssignableFrom(i.GenericTypeArguments[0]))
-                        {
-                            var enumerable = (IEnumerable<GenericAssetDataContainer>)propValue;
-                            if (enumerable != null && enumerable.Any(a => a != null && a.HasReference(assetID)))
-                                return true;
-                        }
-                    }
+                    foreach (var id in (IEnumerable<AssetID>)value)
+                        if (id.Equals(assetID))
+                            return true;
+                }
+
+                if (isContainerEnumerable)
+                {
+                    foreach (var container in (IEnumerable<GenericAssetDataContainer>)value)
+                        if (container != null && container.HasReference(assetID))
+                            return true;
                 }
             }
 
@@ -93,36 +100,49 @@ namespace IndustrialPark.Assets
 
             foreach (var prop in properties)
             {
-                var propValue = prop.GetValue(this);
-
-                if (propValue == null)
+                if (!prop.CanRead || prop.GetIndexParameters().Length != 0)
                     continue;
 
-                if (prop.PropertyType.Equals(typeof(AssetID)) && !hierarchy.Contains((AssetID)propValue))
-                    hierarchy.Add((AssetID)propValue);
+                var propType = prop.PropertyType;
 
-                if (typeof(GenericAssetDataContainer).IsAssignableFrom(prop.PropertyType))
-                    hierarchy.AddRange(((GenericAssetDataContainer)propValue).GetHierarchy());
-
-                var interfaces = prop.PropertyType.GetInterfaces();
-                foreach (var i in interfaces)
+                if (propType == typeof(AssetID))
                 {
-                    if (i.IsGenericType && i.GetGenericTypeDefinition().Equals(typeof(IEnumerable<>)))
+                    var propValue = prop.GetValue(this);
+                    if (propValue != null)
                     {
-                        if (i.GenericTypeArguments[0].Equals(typeof(AssetID)))
-                        {
-                            var enumerable = (IEnumerable<AssetID>)propValue;
-                            foreach (var u in enumerable)
-                                if (!hierarchy.Contains(u))
-                                    hierarchy.Add(u);
-                        }
-                        else if (typeof(GenericAssetDataContainer).IsAssignableFrom(i.GenericTypeArguments[0]))
-                        {
-                            var enumerable = (IEnumerable<GenericAssetDataContainer>)propValue;
-                            foreach (var gadc in enumerable)
-                                hierarchy.AddRange(gadc.GetHierarchy());
-                        }
+                        uint id = (AssetID)propValue;
+                        if (!hierarchy.Contains(id))
+                            hierarchy.Add(id);
                     }
+                    continue;
+                }
+
+                bool isContainer = typeof(GenericAssetDataContainer).IsAssignableFrom(propType);
+                bool isAssetIdEnumerable = typeof(IEnumerable<AssetID>).IsAssignableFrom(propType);
+                bool isContainerEnumerable = typeof(IEnumerable<GenericAssetDataContainer>).IsAssignableFrom(propType);
+
+                if (!isContainer && !isAssetIdEnumerable && !isContainerEnumerable)
+                    continue;
+
+                var value = prop.GetValue(this);
+                if (value == null)
+                    continue;
+
+                if (isContainer)
+                    hierarchy.AddRange(((GenericAssetDataContainer)value).GetHierarchy());
+
+                if (isAssetIdEnumerable)
+                {
+                    foreach (var id in (IEnumerable<AssetID>)value)
+                        if (!hierarchy.Contains(id))
+                            hierarchy.Add(id);
+                }
+
+                if (isContainerEnumerable)
+                {
+                    foreach (var container in (IEnumerable<GenericAssetDataContainer>)value)
+                        if (container != null)
+                            hierarchy.AddRange(container.GetHierarchy());
                 }
             }
 

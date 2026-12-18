@@ -128,7 +128,8 @@ internal static class SceneExportService
                 string displayName = v.ToString();
                 try
                 {
-                    string[] textures = v.Textures != null ? v.Textures.ToArray() : [];
+                    string[] jspTextures = v.Textures;
+                    string[] textures = jspTextures != null ? jspTextures.ToArray() : [];
                     byte[] dataCopy = v.Data != null
                         ? v.Data.ToArray()
                         : throw new InvalidDataException("JSP asset data is null.");
@@ -155,7 +156,8 @@ internal static class SceneExportService
 
                     if (!modelPayloads.TryGetValue(modl.assetID, out SceneExportModelPayload payload))
                     {
-                        string[] textures = modl.Textures != null ? modl.Textures.ToArray() : [];
+                        string[] modlTextures = modl.Textures;
+                        string[] textures = modlTextures != null ? modlTextures.ToArray() : [];
                         byte[] dataCopy = modl.Data != null
                             ? modl.Data.ToArray()
                             : throw new InvalidDataException("Model asset data is null.");

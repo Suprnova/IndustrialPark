@@ -33,30 +33,39 @@ namespace IndustrialPark.Assets
         public bool IsNativeData => _isNativeData;
 
         [Browsable(false)]
-        public bool HasCollisionPLG
+        public bool HasCollisionPLG => GetCachedMetadata().HasCollisionPLG;
+
+        private static bool ExtractHasCollisionPLG(RWSection[] sections)
         {
-            get
-            {
-                foreach (RWSection rws in ModelAsRWSections)
-                    if (HasCollPlg(rws))
-                        return true;
-                   
+            if (sections == null || sections.Length == 0)
                 return false;
-            }
+
+            foreach (RWSection rws in sections)
+                if (HasCollPlg(rws))
+                    return true;
+
+            return false;
         }
 
         private static bool HasCollPlg(Clump_0010 clump)
         {
+            if (clump.geometryList?.geometryList == null)
+                return false;
+
             foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                foreach (var ext in geo.geometryExtension.extensionSectionList)
-                    if (ext.sectionIdentifier == RenderWareFile.Section.CollisionPLG)
-                        return true;
+                if (geo?.geometryExtension?.extensionSectionList != null)
+                    foreach (var ext in geo.geometryExtension.extensionSectionList)
+                        if (ext != null && ext.sectionIdentifier == RenderWareFile.Section.CollisionPLG)
+                            return true;
             return false;
         }
         private static bool HasCollPlg(AtomicSector_0009 atomic)
         {
+            if (atomic.atomicSectorExtension?.extensionSectionList == null)
+                return false;
+
             foreach (var ext in atomic.atomicSectorExtension.extensionSectionList)
-                if (ext.sectionIdentifier == RenderWareFile.Section.CollisionPLG)
+                if (ext != null && ext.sectionIdentifier == RenderWareFile.Section.CollisionPLG)
                     return true;
             return false;
         }
@@ -76,22 +85,35 @@ namespace IndustrialPark.Assets
         }
 
         [Browsable(false)]
-        public bool IsCollisionModel
+        public bool IsCollisionModel => GetCachedMetadata().IsCollisionModel;
+
+        private static bool ExtractIsCollisionModel(RWSection[] sections)
         {
-            get
-            {
-                foreach (RWSection rws in ModelAsRWSections)
-                    if (rws is Clump_0010 clump)
-                        foreach (RWSection section in clump.clumpExtension.extensionSectionList)
-                            if (section.sectionIdentifier == RenderWareFile.Section.String)
-                                if (Encoding.ASCII.GetString(((GenericSection)section).data, 0, 4).Contains("COLL"))
-                                    return true;
+            if (sections == null || sections.Length == 0)
                 return false;
-            }
+
+            foreach (RWSection rws in sections)
+                if (rws is Clump_0010 clump && clump.clumpExtension?.extensionSectionList != null)
+                    foreach (RWSection section in clump.clumpExtension.extensionSectionList)
+                        if (section != null &&
+                            section.sectionIdentifier == RenderWareFile.Section.String &&
+                            section is GenericSection genericSection &&
+                            genericSection.data != null &&
+                            genericSection.data.Length >= 4 &&
+                            Encoding.ASCII.GetString(genericSection.data, 0, 4).Contains("COLL"))
+                            return true;
+            return false;
         }
 
         [Browsable(false)]
-        public string[] Textures => ExtractTextureNames(ModelAsRWSections);
+        public string[] Textures
+        {
+            get
+            {
+                string[] cached = GetCachedMetadata().Textures;
+                return cached.Length == 0 ? Array.Empty<string>() : (string[])cached.Clone();
+            }
+        }
 
         public static string[] ExtractTextureNames(RWSection[] sections)
         {
@@ -99,31 +121,50 @@ namespace IndustrialPark.Assets
                 return Array.Empty<string>();
 
             List<string> names = new List<string>();
+            HashSet<string> seen = new HashSet<string>();
 
             foreach (RWSection rws in sections)
                 if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
                 {
                     foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                        if (geo.materialList != null)
-                            if (geo.materialList.materialList != null)
-                                foreach (Material_0007 mat in geo.materialList.materialList)
-                                    if (mat.texture != null)
-                                        if (mat.texture.diffuseTextureName != null)
-                                            if (!names.Contains(mat.texture.diffuseTextureName.stringString))
-                                                names.Add(mat.texture.diffuseTextureName.stringString);
+                        if (geo?.materialList?.materialList != null)
+                            foreach (Material_0007 mat in geo.materialList.materialList)
+                                if (mat?.texture?.diffuseTextureName != null)
+                                {
+                                    string textureName = mat.texture.diffuseTextureName.stringString;
+                                    if (seen.Add(textureName))
+                                        names.Add(textureName);
+                                }
                 }
                 else if (rws is World_000B world)
                 {
-                    if (world.materialList != null)
-                        if (world.materialList.materialList != null)
-                            foreach (Material_0007 mat in world.materialList.materialList)
-                                if (mat.texture != null)
-                                    if (mat.texture.diffuseTextureName != null)
-                                        if (!names.Contains(mat.texture.diffuseTextureName.stringString))
-                                            names.Add(mat.texture.diffuseTextureName.stringString);
+                    if (world.materialList?.materialList != null)
+                        foreach (Material_0007 mat in world.materialList.materialList)
+                            if (mat?.texture?.diffuseTextureName != null)
+                            {
+                                string textureName = mat.texture.diffuseTextureName.stringString;
+                                if (seen.Add(textureName))
+                                    names.Add(textureName);
+                            }
                 }
 
-            return names.ToArray();
+            return names.Count == 0 ? Array.Empty<string>() : names.ToArray();
+        }
+
+        private static uint[] BuildTextureHierarchyHashes(string[] textures)
+        {
+            if (textures == null || textures.Length == 0)
+                return Array.Empty<uint>();
+
+            int count = textures.Length;
+            uint[] hashes = new uint[count * 2];
+            for (int i = 0; i < count; i++)
+            {
+                string name = textures[i];
+                hashes[i] = BKDRHash.Calculate(name + ".RW3");
+                hashes[count + i] = BKDRHash.Calculate(name ?? "");
+            }
+            return hashes;
         }
 
         public static string[] ExtractTextureNames(byte[] data, CancellationToken cancellationToken = default)
@@ -150,18 +191,19 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) =>
-            Textures.Any(s => BKDRHash.Calculate(s + ".RW3") == assetID || BKDRHash.Calculate(s ?? "") == assetID) ||
+            Array.IndexOf(GetCachedMetadata().TextureHierarchyHashes, assetID) >= 0 ||
             base.HasReference(assetID);
 
         public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
             base.Verify(verificationService, result);
 
-            if (ModelAsRWSections.Length == 0)
+            CachedRenderWareMetadata metadata = GetCachedMetadata();
+            if (!metadata.HasValidSections)
                 result.Add("Library failed to read model asset.");
 
             var service = verificationService ?? AssetServices.VerificationService;
-            foreach (string s in Textures)
+            foreach (string s in metadata.Textures)
                 if (!(service.AssetExists(new AssetID(s)) || service.AssetExists(new AssetID(s + ".RW3"))))
                     result.Add($"Texture {s} referenced by model was not found.");
 
@@ -172,8 +214,9 @@ namespace IndustrialPark.Assets
         public override List<uint> GetHierarchy()
         {
             var result = base.GetHierarchy();
-            result.AddRange(Textures.Select(s => BKDRHash.Calculate(s + ".RW3")));
-            result.AddRange(Textures.Select(s => BKDRHash.Calculate(s ?? "")));
+            uint[] hashes = GetCachedMetadata().TextureHierarchyHashes;
+            if (hashes.Length > 0)
+                result.AddRange(hashes);
             return result;
         }
 
@@ -214,17 +257,21 @@ namespace IndustrialPark.Assets
 
         protected virtual RWSection[] ReadModelSections()
         {
+            byte[] data = Data;
+            if (data == null || data.Length == 0)
+                return Array.Empty<RWSection>();
+
             try
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
-                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
+                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
                 if (sections != null && sections.Length > 0)
                     renderWareVersion = sections[0].renderWareVersion;
                 return sections ?? Array.Empty<RWSection>();
             }
             catch
             {
-                return new RWSection[0];
+                return Array.Empty<RWSection>();
             }
         }
 
@@ -351,10 +398,19 @@ namespace IndustrialPark.Assets
             }
         }
 
+        private sealed record CachedRenderWareMetadata(
+            byte[] Data,
+            string[] Textures,
+            uint[] TextureHierarchyHashes,
+            bool HasCollisionPLG,
+            bool IsCollisionModel,
+            bool HasValidSections,
+            RWVersion RenderWareVersion,
+            AtomicFlags[] AtomicFlags);
+
         protected bool[] _dontDrawMeshNumber = new bool[0];
         internal bool[] DontDrawMeshNumber => _dontDrawMeshNumber;
-        private byte[] _cachedAtomicFlagsData;
-        private AtomicFlags[] _cachedAtomicFlags;
+        private CachedRenderWareMetadata _cachedMetadata;
 
         public static AtomicFlags[] ExtractAtomicFlags(RWSection[] sections)
         {
@@ -385,17 +441,47 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        private AtomicFlags[] GetCachedAtomicFlags()
+        private CachedRenderWareMetadata BuildCachedMetadata(byte[] dataSnapshot, RWSection[] sections)
+        {
+            bool hasValidSections = sections != null && sections.Length > 0;
+            RWVersion rwVersion = hasValidSections ? sections[0].renderWareVersion : renderWareVersion;
+            if (hasValidSections)
+                renderWareVersion = rwVersion;
+
+            string[] textures = ExtractTextureNames(sections);
+            uint[] textureHierarchyHashes = BuildTextureHierarchyHashes(textures);
+            bool hasCollisionPLG = ExtractHasCollisionPLG(sections);
+            bool isCollisionModel = ExtractIsCollisionModel(sections);
+            AtomicFlags[] atomicFlags = ExtractAtomicFlags(sections);
+
+            return new CachedRenderWareMetadata(
+                dataSnapshot,
+                textures,
+                textureHierarchyHashes,
+                hasCollisionPLG,
+                isCollisionModel,
+                hasValidSections,
+                rwVersion,
+                atomicFlags);
+        }
+
+        private CachedRenderWareMetadata GetCachedMetadata()
         {
             byte[] currentData = Data;
-            if (_cachedAtomicFlags != null && ReferenceEquals(_cachedAtomicFlagsData, currentData))
-                return _cachedAtomicFlags;
+            CachedRenderWareMetadata cached = Volatile.Read(ref _cachedMetadata);
+            if (cached != null && ReferenceEquals(cached.Data, currentData))
+                return cached;
 
-            AtomicFlags[] extracted = ExtractAtomicFlags(ModelAsRWSections);
-            _cachedAtomicFlagsData = currentData;
-            _cachedAtomicFlags = extracted;
-            return extracted;
+            RWSection[] sections = currentData == null || currentData.Length == 0
+                ? Array.Empty<RWSection>()
+                : ReadModelSections();
+
+            CachedRenderWareMetadata built = BuildCachedMetadata(currentData, sections);
+            Volatile.Write(ref _cachedMetadata, built);
+            return built;
         }
+
+        private AtomicFlags[] GetCachedAtomicFlags() => GetCachedMetadata().AtomicFlags;
 
         internal int AtomicCount => GetCachedAtomicFlags().Length;
 
@@ -458,10 +544,9 @@ namespace IndustrialPark.Assets
 
         internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot, int meshCount = 0)
         {
-            AtomicFlags[] flags = ExtractAtomicFlags(sections);
-            _cachedAtomicFlagsData = dataSnapshot;
-            _cachedAtomicFlags = flags;
-            _dontDrawMeshNumber = BuildDontDrawMeshFlags(flags, meshCount);
+            CachedRenderWareMetadata metadata = BuildCachedMetadata(dataSnapshot, sections);
+            Volatile.Write(ref _cachedMetadata, metadata);
+            _dontDrawMeshNumber = BuildDontDrawMeshFlags(metadata.AtomicFlags, meshCount);
         }
 
         public void ApplyVertexColors(Func<Vector4, Vector4> getColor)
