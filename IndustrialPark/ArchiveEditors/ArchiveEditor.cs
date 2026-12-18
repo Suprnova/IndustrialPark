@@ -170,7 +170,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             },
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
             sharedRunner: operationRunner,
-            isExternalBusy: () => teardownCoordinator.IsClosing);
+            isExternalBusy: () => teardownCoordinator.IsClosing,
+            onError: ReportAsyncOperationError);
         bulkTransformCoordinator = new ArchiveEditorBulkTransformCoordinator(
             asyncOperationHost: asyncOperationHost,
             isIoRunning: null,
@@ -436,6 +437,17 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private void DisposeManagedResources()
     {
         teardownCoordinator?.DisposeSynchronously();
+    }
+
+    private void ReportAsyncOperationError(string operationName, Exception error)
+    {
+        if (error == null || !CanContinueAsyncOperation())
+            return;
+
+        string message = string.IsNullOrWhiteSpace(operationName)
+            ? $"Operation failed: {error.Message}"
+            : $"Error during {operationName}: {error.Message}";
+        MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private void CancelAllAsyncOperations()

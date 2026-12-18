@@ -41,7 +41,9 @@ public class BulkTransformAndApplyScaleTests
         ArchiveEditorTeardownCoordinator Teardown,
         ArchiveIoCoordinator IoCoordinator,
         AsyncProgressOperationHost Host) CreateWiredCoordinators(
-        Action<bool> setHostUiEnabled = null)
+        Action<bool> setHostUiEnabled = null,
+        Func<string, bool, IAsyncProgressBar> createProgressBar = null,
+        Action<string, Exception> onError = null)
     {
         var runner = new AsyncOperationRunner();
         ArchiveEditorTeardownCoordinator teardown = null;
@@ -69,8 +71,10 @@ public class BulkTransformAndApplyScaleTests
 
         host = new AsyncProgressOperationHost(
             setUiEnabled: setHostUiEnabled,
+            createProgressBar: createProgressBar,
             sharedRunner: runner,
-            isExternalBusy: () => ioCoordinator.IsRunning || teardown.IsClosing);
+            isExternalBusy: () => ioCoordinator.IsRunning || teardown.IsClosing,
+            onError: onError);
 
         return (runner, teardown, ioCoordinator, host);
     }
@@ -664,6 +668,411 @@ public class BulkTransformAndApplyScaleTests
                 archiveEditor.archive = null;
             }
         });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ApplyScaleAsync_RunsTransformOffUiThreadAndKeepsPromptCommitRecalculateOnUiThread()
+    {
+        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        {
+            var archive = CreateHeadlessArchive();
+            try
+            {
+                archive.AddNewAsset(new AssetMVPT("MVPT_BG", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint), 0);
+
+                var stepThreads = new List<(string Step, int ThreadId)>();
+                FakeBulkProgressBar createdBar = null;
+                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                    createProgressBar: (title, cancellable) =>
+                    {
+                        createdBar = new FakeBulkProgressBar(title, cancellable);
+                        return createdBar;
+                    });
+
+                using (runner)
+                using (ioCoordinator)
+                using (host)
+                {
+                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                        asyncOperationHost: host,
+                        isIoRunning: () => ioCoordinator.IsRunning,
+                        isDisposed: () => false,
+                        isDisposing: () => false,
+                        isClosing: () => teardown.IsClosing,
+                        getCurrentArchive: () => archive,
+                        beginTransactionScope: () =>
+                        {
+                            stepThreads.Add(("begin-tx", Environment.CurrentManagedThreadId));
+                            return new ActionDisposable(() => stepThreads.Add(("end-tx", Environment.CurrentManagedThreadId)));
+                        });
+
+                    AsyncOperationOutcome<bool> outcome = await coordinator.ApplyScaleAsync(
+                        promptScale: _ =>
+                        {
+                            stepThreads.Add(("prompt", Environment.CurrentManagedThreadId));
+                            return new ApplyScaleRequest(new Vector3(2f, 2f, 2f), [AssetType.MovePoint], true, false);
+                        },
+                        applyScale: (targetArchive, request) =>
+                        {
+                            stepThreads.Add(("apply-scale", Environment.CurrentManagedThreadId));
+                            return ArchiveModelTransformer.ApplyScale(
+                                targetArchive,
+                                request.Scale,
+                                request.AssetTypes,
+                                host: HeadlessArchiveHost.Instance,
+                                notifyPerHost: false);
+                        },
+                        commitAssetPropertyChanges: mutatedHosts => stepThreads.Add(($"commit:{mutatedHosts.Count}", Environment.CurrentManagedThreadId)),
+                        recalculateAllMatrices: () => stepThreads.Add(("recalculate", Environment.CurrentManagedThreadId)));
+
+                    Assert.True(outcome.Succeeded);
+                    Assert.True(outcome.Result);
+                    Assert.Equal(["prompt", "begin-tx", "apply-scale", "commit:1", "end-tx", "recalculate"], stepThreads.Select(s => s.Step).ToArray());
+
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "prompt").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "begin-tx").ThreadId);
+                    Assert.NotEqual(uiThreadId, stepThreads.Single(s => s.Step == "apply-scale").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "commit:1").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "end-tx").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "recalculate").ThreadId);
+
+                    Assert.NotNull(createdBar);
+                    Assert.Equal("Apply Scale", createdBar.Title);
+                    Assert.False(createdBar.Cancellable);
+                    Assert.True(createdBar.Shown);
+                    Assert.True(createdBar.Closed);
+                    Assert.True(createdBar.Disposed);
+                    Assert.Contains(createdBar.Reported, p => p.IsIndeterminate);
+                }
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ConvertArchiveAndMergeSimilarAssets_RunTransformsOffUiThreadAndKeepCallbacksOnUiThread()
+    {
+        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        {
+            var archive = CreateHeadlessArchive();
+            try
+            {
+                var createdBars = new List<FakeBulkProgressBar>();
+                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                    createProgressBar: (title, cancellable) =>
+                    {
+                        var bar = new FakeBulkProgressBar(title, cancellable);
+                        createdBars.Add(bar);
+                        return bar;
+                    });
+
+                using (runner)
+                using (ioCoordinator)
+                using (host)
+                {
+                    var convertSteps = new List<(string Step, int ThreadId)>();
+                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                        asyncOperationHost: host,
+                        isIoRunning: () => ioCoordinator.IsRunning,
+                        isDisposed: () => false,
+                        isDisposing: () => false,
+                        isClosing: () => teardown.IsClosing,
+                        getCurrentArchive: () => archive,
+                        beginTransactionScope: () =>
+                        {
+                            convertSteps.Add(("begin-tx", Environment.CurrentManagedThreadId));
+                            return new ActionDisposable(() => convertSteps.Add(("end-tx", Environment.CurrentManagedThreadId)));
+                        });
+
+                    AsyncOperationOutcome<bool> convertOutcome = await coordinator.ConvertArchiveAsync(
+                        convertArchive: _ =>
+                        {
+                            convertSteps.Add(("convert", Environment.CurrentManagedThreadId));
+                            return (true, ["TEST_ASSET"]);
+                        },
+                        onConverted: (_, unconvertable) =>
+                        {
+                            Assert.Equal(["TEST_ASSET"], unconvertable.ToArray());
+                            convertSteps.Add(("on-converted", Environment.CurrentManagedThreadId));
+                        });
+
+                    Assert.True(convertOutcome.Succeeded);
+                    Assert.True(convertOutcome.Result);
+                    Assert.Equal(["begin-tx", "convert", "end-tx", "on-converted"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "begin-tx").ThreadId);
+                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "convert").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "end-tx").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "on-converted").ThreadId);
+
+                    convertSteps.Clear();
+                    AsyncOperationOutcome<bool> mergeOutcome = await coordinator.MergeSimilarAssetsAsync(
+                        mergeSimilarAssets: _ => convertSteps.Add(("merge", Environment.CurrentManagedThreadId)));
+
+                    Assert.True(mergeOutcome.Succeeded);
+                    Assert.True(mergeOutcome.Result);
+                    Assert.Equal(["begin-tx", "merge", "end-tx"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "begin-tx").ThreadId);
+                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "merge").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "end-tx").ThreadId);
+
+                    Assert.Equal(2, createdBars.Count);
+                    Assert.Equal("Convert Archive", createdBars[0].Title);
+                    Assert.False(createdBars[0].Cancellable);
+                    Assert.True(createdBars[0].Closed && createdBars[0].Disposed);
+                    Assert.Equal("Merge Similar Assets", createdBars[1].Title);
+                    Assert.False(createdBars[1].Cancellable);
+                    Assert.True(createdBars[1].Closed && createdBars[1].Disposed);
+                }
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_SurfacesErrorsThroughCentralizedHandlerForAllBulkTransforms()
+    {
+        var archive = CreateHeadlessArchive();
+        try
+        {
+            var reportedErrors = new List<(string Operation, string Message)>();
+            var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                onError: (operationName, ex) => reportedErrors.Add((operationName, ex.Message)));
+
+            using (runner)
+            using (ioCoordinator)
+            using (host)
+            {
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () => new ActionDisposable(() => { }));
+
+                AsyncOperationOutcome<bool> scaleError = await coordinator.ApplyScaleAsync(
+                    promptScale: _ => new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false),
+                    applyScale: (_, _) => throw new InvalidOperationException("scale boom"),
+                    commitAssetPropertyChanges: _ => Assert.Fail("Commit should not run after scale failure"));
+
+                Assert.True(scaleError.Executed);
+                Assert.False(scaleError.Succeeded);
+                Assert.Equal("scale boom", scaleError.Error?.Message);
+
+                AsyncOperationOutcome<bool> convertError = await coordinator.ConvertArchiveAsync(
+                    convertArchive: _ => throw new InvalidOperationException("convert boom"),
+                    onConverted: (_, _) => Assert.Fail("onConverted should not run after convert failure"));
+
+                Assert.True(convertError.Executed);
+                Assert.False(convertError.Succeeded);
+                Assert.Equal("convert boom", convertError.Error?.Message);
+
+                AsyncOperationOutcome<bool> mergeError = await coordinator.MergeSimilarAssetsAsync(
+                    mergeSimilarAssets: _ => throw new InvalidOperationException("merge boom"));
+
+                Assert.True(mergeError.Executed);
+                Assert.False(mergeError.Succeeded);
+                Assert.Equal("merge boom", mergeError.Error?.Message);
+
+                Assert.Equal(
+                    [
+                        ("Apply Scale", "scale boom"),
+                        ("Convert Archive", "convert boom"),
+                        ("Merge Similar Assets", "merge boom"),
+                    ],
+                    reportedErrors);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_SuppressesErrorReportingWhenClosingOrHostDisposedMidRun()
+    {
+        var archive = CreateHeadlessArchive();
+        try
+        {
+            // Case 1: Form begins closing mid-run before background transform throws.
+            var reportedWhileClosing = new List<(string Operation, Exception Error)>();
+            bool isClosing = false;
+            var (runner1, _, ioCoordinator1, host1) = CreateWiredCoordinators(
+                onError: (op, ex) => reportedWhileClosing.Add((op, ex)));
+
+            using (runner1)
+            using (ioCoordinator1)
+            using (host1)
+            {
+                var coordinator1 = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host1,
+                    isIoRunning: () => ioCoordinator1.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => isClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () => new ActionDisposable(() => { }));
+
+                AsyncOperationOutcome<bool> closingOutcome = await coordinator1.MergeSimilarAssetsAsync(_ =>
+                {
+                    isClosing = true;
+                    throw new InvalidOperationException("closing mid-run");
+                });
+
+                Assert.True(closingOutcome.Executed);
+                Assert.IsType<InvalidOperationException>(closingOutcome.Error);
+                Assert.Empty(reportedWhileClosing);
+            }
+
+            // Case 2: Host is disposed mid-run before background transform throws.
+            var reportedWhileDisposed = new List<(string Operation, Exception Error)>();
+            var (runner2, teardown2, ioCoordinator2, host2) = CreateWiredCoordinators(
+                onError: (op, ex) => reportedWhileDisposed.Add((op, ex)));
+
+            using (runner2)
+            using (ioCoordinator2)
+            {
+                var coordinator2 = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host2,
+                    isIoRunning: () => ioCoordinator2.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown2.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () => new ActionDisposable(() => { }));
+
+                AsyncOperationOutcome<bool> disposedOutcome = await coordinator2.ConvertArchiveAsync(_ =>
+                {
+                    host2.Dispose();
+                    throw new InvalidOperationException("host disposed mid-run");
+                });
+
+                Assert.True(disposedOutcome.Executed);
+                Assert.IsType<InvalidOperationException>(disposedOutcome.Error);
+                Assert.Empty(reportedWhileDisposed);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    private static Task RunOnSingleThreadSyncContextAsync(Func<int, Task> body)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            using var syncContext = new SingleThreadSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(syncContext);
+            int uiThreadId = Environment.CurrentManagedThreadId;
+
+            Task task;
+            try
+            {
+                task = body(uiThreadId);
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+                return;
+            }
+
+            task.ContinueWith(
+                t =>
+                {
+                    syncContext.Complete();
+                    if (t.IsFaulted)
+                        completion.TrySetException(t.Exception!.InnerExceptions);
+                    else if (t.IsCanceled)
+                        completion.TrySetCanceled();
+                    else
+                        completion.TrySetResult();
+                },
+                TaskScheduler.Default);
+
+            syncContext.RunMessageLoop();
+        })
+        {
+            IsBackground = true,
+            Name = "BulkTransformTestUiThread"
+        };
+
+        thread.Start();
+        return completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object State)> queue = new();
+
+        public override void Post(SendOrPostCallback d, object state)
+        {
+            try
+            {
+                queue.Add((d, state));
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        public void Complete() => queue.CompleteAdding();
+
+        public void RunMessageLoop()
+        {
+            foreach (var (callback, state) in queue.GetConsumingEnumerable())
+                callback(state);
+        }
+
+        public void Dispose() => queue.Dispose();
+    }
+
+    private sealed class FakeBulkProgressBar(string title, bool cancellable) : IAsyncProgressBar
+    {
+        private readonly List<OperationProgress> reported = [];
+
+        public string Title { get; } = title;
+        public bool Cancellable { get; } = cancellable;
+        public bool Shown { get; private set; }
+        public bool Closed { get; private set; }
+        public bool Disposed { get; private set; }
+        public IReadOnlyList<OperationProgress> Reported => reported;
+
+        public event EventHandler CancelRequested
+        {
+            add { }
+            remove { }
+        }
+
+        public IProgress<OperationProgress> CreateProgress() => new InlineProgress(reported);
+        public void SetProgressBar(int min, int max, int step) { }
+        public void PerformStep(string label = "") { }
+        public void ReportProgress(OperationProgress progress)
+        {
+            if (progress != null)
+                reported.Add(progress);
+        }
+        public void Show() => Shown = true;
+        public void Close() => Closed = true;
+        public void Dispose() => Disposed = true;
+
+        private sealed class InlineProgress(List<OperationProgress> target) : IProgress<OperationProgress>
+        {
+            public void Report(OperationProgress value)
+            {
+                if (value != null)
+                    target.Add(value);
+            }
+        }
     }
 
     private static void RunOnSta(Action action)

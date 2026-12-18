@@ -240,7 +240,7 @@ public partial class ArchiveEditor
             if (result.AssetType == AssetType.JSP)
                 updateKind |= EditorUpdateKind.WorkspaceUi | EditorUpdateKind.SceneMatrices;
             OnEditorUpdate(updateKind);
-        });
+        }, operationName: "Import Models");
     }
 
     private async void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -395,7 +395,8 @@ public partial class ArchiveEditor
 
     private async void applyScaleToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await bulkTransformCoordinator.ApplyScaleAsync(
+        var promptCollector = new CollectingPromptService();
+        AsyncOperationOutcome<bool> outcome = await bulkTransformCoordinator.ApplyScaleAsync(
             promptScale: targetArchive =>
             {
                 var assetTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(targetArchive)
@@ -418,9 +419,23 @@ public partial class ArchiveEditor
                 request.AssetTypes,
                 request.BakeEntityUnproportionalScales,
                 request.BakeNpcVilScales,
+                host: new PromptCollectingArchiveHost(targetArchive.Host, promptCollector),
                 notifyPerHost: false),
             commitAssetPropertyChanges: mutatedHosts => CommitAssetPropertyChanges(mutatedHosts, hard: false),
             recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer));
+
+        if (outcome.Succeeded && promptCollector.Messages.Count > 0 && CanContinueAsyncOperation())
+            MessageBox.Show(string.Join("\n", promptCollector.Messages));
+    }
+
+    private sealed class PromptCollectingArchiveHost(IArchiveHost inner, IArchivePromptService prompts) : IArchiveHost
+    {
+        public IArchivePromptService Prompts => prompts;
+        public IArchiveWorkspaceHost Workspace => inner.Workspace;
+        public IArchiveDisplaySink Display => inner.Display;
+        public IRaycastProvider Raycast => inner.Raycast;
+        public IUndoTransactionHost Undo => inner.Undo;
+        public IResourcePathProvider Resources => inner.Resources;
     }
 
     private async void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
