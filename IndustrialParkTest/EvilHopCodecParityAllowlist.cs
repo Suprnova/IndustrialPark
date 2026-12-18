@@ -55,21 +55,21 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertHeaderToAsset maps AssetType.MorphTarget to AssetGeneric (NotImplemented)."),
+            "AssetService.ConvertRecordToAsset maps AssetType.MorphTarget to AssetGeneric (NotImplemented)."),
 
         new(
             AssetType.SceneSettings,
             Game: null,
             Platform: null,
             ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertHeaderToAsset maps AssetType.SceneSettings to AssetGenericBase (NotImplemented)."),
+            "AssetService.ConvertRecordToAsset maps AssetType.SceneSettings to AssetGenericBase (NotImplemented)."),
 
         new(
             AssetType.SlideProperty,
             Game: null,
             Platform: null,
             ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertHeaderToAsset maps AssetType.SlideProperty to AssetGenericBase (NotImplemented)."),
+            "AssetService.ConvertRecordToAsset maps AssetType.SlideProperty to AssetGenericBase (NotImplemented)."),
 
         new(
             AssetType.Cutscene,

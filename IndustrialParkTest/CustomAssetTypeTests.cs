@@ -4,7 +4,6 @@ using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Xunit;
@@ -13,19 +12,19 @@ namespace IndustrialParkTest;
 
 public class CustomAssetTypeTests
 {
-    private static Section_AHDR RoundTripHeader(Section_AHDR header, Platform platform)
+    private static Section_AHDR RoundTripHeader(Section_AHDR header, HipHopFile.Platform platform)
     {
         header.fileOffset = 256;
         header.fileSize = header.data.Length;
         using var writer = new BigEndianBinaryWriter();
-        header.Write(HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB), HipHopFileEnumMapper.ToHipHop(platform), writer);
+        header.Write(HipHopFile.Game.BFBB, platform, writer);
         writer.BaseStream.Position = header.fileOffset;
         writer.Write(header.data);
         using var reader = new BigEndianBinaryReader(writer.ToArray());
-        var result = new Section_AHDR(reader, HipHopFileEnumMapper.ToHipHop(platform))
+        var result = new Section_AHDR(reader, platform)
         {
-            Game = HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB),
-            Platform = HipHopFileEnumMapper.ToHipHop(platform)
+            Game = HipHopFile.Game.BFBB,
+            Platform = platform
         };
         return result;
     }
@@ -34,26 +33,25 @@ public class CustomAssetTypeTests
     [InlineData("ABCD")]
     [InlineData("XYZ ")]
     [InlineData("\u00ffX\0 ")]
-    public void CustomAssetCodeSurvivesHeaderAssetAndClipboardRoundTrips(string code)
+    public void CustomAssetCodeSurvivesRecordAssetAndClipboardRoundTrips(string code)
     {
         byte[] data = [1, 2, 3, 4, 5];
         var customType = EvilHopExtensions.AssetTypeFromCode(code);
-        var header = HipHopFileEnumMapper.CreateAHDR("custom", customType, 0, data, GameVersion.BFBB, Platform.PlayStation2);
-        var read = RoundTripHeader(header, Platform.PlayStation2);
-        Assert.Equal(HipHopFile.AssetType.Custom, read.assetType);
-        Assert.Equal(code, read.customAssetTypeCode);
-        Assert.Equal(customType, HipHopFileEnumMapper.KindFromAHDR(read).AssetType);
-        Assert.Equal(data, read.data);
+        var record = new AssetRecord("custom", customType, AssetFlags.None, data, GameVersion.BFBB, Platform.PlayStation2);
+        Assert.Equal(code, record.GetAssetTypeCode());
+        Assert.Equal(customType, record.AssetType);
+        Assert.Equal(data, record.Data);
 
-        var asset = Assert.IsType<AssetGeneric>(AssetService.ConvertHeaderToAsset(read, true, out _));
+        var asset = Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(record, true, out _));
         Assert.Equal(code.TrimEnd(' '), asset.AssetInfo);
         var clipboard = AssetService.AssetsToClipboard([asset], Platform.PlayStation2, null);
         var json = JsonConvert.SerializeObject(clipboard);
         var restored = JsonConvert.DeserializeObject<List<AssetClipboard>>(json);
         var pasted = Assert.Single(AssetService.ClipboardToAssets(Platform.PlayStation2, GameVersion.BFBB, false, false, _ => false, false, restored));
-        var reread = RoundTripHeader(pasted.BuildAHDR(Platform.PlayStation2), Platform.PlayStation2);
-        Assert.Equal(code, reread.customAssetTypeCode);
-        Assert.Equal(data, reread.data);
+        var rebuilt = AssetService.BuildAssetRecord(pasted, Platform.PlayStation2);
+        Assert.Equal(customType, rebuilt.AssetType);
+        Assert.Equal(code, rebuilt.GetAssetTypeCode());
+        Assert.Equal(data, rebuilt.Data);
     }
 
     [Theory]
@@ -62,7 +60,7 @@ public class CustomAssetTypeTests
     public void UnknownDynaHashUsesGenericEditorAndSurvivesRoundTrip(Platform platform, Endianness endianness)
     {
         const uint hash = 0x12345678;
-        uint id = HipHopFile.Functions.BKDRHash("dynamic");
+        uint id = AssetRecord.BKDRHash("dynamic");
         using var writer = new EndianBinaryWriter(endianness);
         writer.Write(id);
         writer.Write((byte)0);
@@ -73,18 +71,17 @@ public class CustomAssetTypeTests
         writer.Write((short)7);
         writer.Write(0x10203040);
         byte[] data = writer.ToArray();
-        var header = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, data, GameVersion.BFBB, platform);
-        var read = RoundTripHeader(header, platform);
-        Assert.Equal(HipHopFile.AssetType.CustomDyna, read.assetType);
-        Assert.True(read.IsDyna);
-        var asset = Assert.IsType<DynaGeneric>(AssetService.ConvertHeaderToAsset(read, true, out _));
+        var record = new AssetRecord("dynamic", AssetKind.FromDynamic((DynamicKind)hash), AssetFlags.None, data, GameVersion.BFBB, platform);
+        Assert.True(record.IsDyna);
+        var asset = Assert.IsType<DynaGeneric>(AssetService.ConvertRecordToAsset(record, true, out _));
         Assert.Equal(hash, (uint)asset.Type);
         Assert.Equal("0x12345678", asset.AssetInfo);
         Assert.Equal("Custom Dyna", asset.TypeString);
         Assert.Equal(data, asset.Serialize(endianness));
-        var rebuilt = RoundTripHeader(asset.BuildAHDR(platform), platform);
-        Assert.Equal(HipHopFile.AssetType.CustomDyna, rebuilt.assetType);
-        Assert.Equal(data, rebuilt.data);
+        var rebuilt = AssetService.BuildAssetRecord(asset, platform);
+        Assert.Equal(AssetType.Dynamic, rebuilt.AssetType);
+        Assert.Equal((DynamicKind)hash, rebuilt.AssetKind.DynamicKind);
+        Assert.Equal(data, rebuilt.Data);
     }
 
     [Theory]
@@ -102,13 +99,13 @@ public class CustomAssetTypeTests
         writer.Write((short)7);
         writer.Write(0x10203040);
         byte[] source = writer.ToArray();
-        var header = HipHopFileEnumMapper.CreateAHDR("renamed", AssetType.Dynamic, 0, source, GameVersion.BFBB, platform);
+        var record = new AssetRecord("renamed", AssetKind.FromDynamic((DynamicKind)0x12345678u), AssetFlags.None, source, GameVersion.BFBB, platform);
 
-        var asset = Assert.IsType<DynaGeneric>(AssetService.ConvertHeaderToAsset(header, true, out _));
+        var asset = Assert.IsType<DynaGeneric>(AssetService.ConvertRecordToAsset(record, true, out _));
         Assert.Equal("0x12345678", asset.AssetInfo);
         byte[] built = asset.Serialize(endianness);
         using var reader = new EndianBinaryReader(built, endianness);
-        Assert.Equal(header.assetID, reader.ReadUInt32());
+        Assert.Equal(record.AssetID, reader.ReadUInt32());
         Assert.Equal(source[4..], built[4..]);
         Assert.Equal(0x87654321u, new EndianBinaryReader(source, endianness).ReadUInt32());
     }
@@ -125,7 +122,7 @@ public class CustomAssetTypeTests
             var customAsset = new AssetGeneric("custom", customType, customData);
 
             using var writer = new EndianBinaryWriter(Endianness.Little);
-            writer.Write(HipHopFile.Functions.BKDRHash("dynamic"));
+            writer.Write(AssetRecord.BKDRHash("dynamic"));
             writer.Write((byte)0);
             writer.Write((byte)0);
             writer.Write((ushort)0x1D);
@@ -133,8 +130,8 @@ public class CustomAssetTypeTests
             writer.Write((short)1);
             writer.Write((short)2);
             byte[] dynaData = writer.ToArray();
-            var dynaHeader = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, dynaData, GameVersion.BFBB, Platform.PlayStation2);
-            var dynaAsset = AssetService.ConvertHeaderToAsset(dynaHeader, true, out _);
+            var dynaRecord = new AssetRecord("dynamic", AssetKind.FromDynamic((DynamicKind)0x12345678u), AssetFlags.None, dynaData, GameVersion.BFBB, Platform.PlayStation2);
+            var dynaAsset = AssetService.ConvertRecordToAsset(dynaRecord, true, out _);
 
             var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", autoLayers: false, addDefaultAssets: false, subscriptions: false);
             int layer = archive.AddLayer(LayerType.Default);
@@ -183,15 +180,15 @@ public class CustomAssetTypeTests
         Assert.Equal("", ordinary.AssetInfo);
 
         using var writer = new EndianBinaryWriter(Endianness.Little);
-        writer.Write(HipHopFile.Functions.BKDRHash("dynamic"));
+        writer.Write(AssetRecord.BKDRHash("dynamic"));
         writer.Write((byte)0);
         writer.Write((byte)0);
         writer.Write((ushort)0x1D);
         writer.Write((uint)EvilHopExtensions.DynamicKindWaterHose);
         writer.Write((short)1);
         writer.Write((short)0);
-        var header = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, writer.ToArray(), GameVersion.BFBB, Platform.PlayStation2);
-        var dyna = Assert.IsType<DynaGeneric>(AssetService.ConvertHeaderToAsset(header, false, out _));
+        var record = new AssetRecord("dynamic", AssetKind.FromDynamic(EvilHopExtensions.DynamicKindWaterHose), AssetFlags.None, writer.ToArray(), GameVersion.BFBB, Platform.PlayStation2);
+        var dyna = Assert.IsType<DynaGeneric>(AssetService.ConvertRecordToAsset(record, false, out _));
         Assert.Equal("", dyna.AssetInfo);
         Assert.Equal("WaterHose", dyna.TypeString);
     }
@@ -201,8 +198,8 @@ public class CustomAssetTypeTests
     {
         Assert.True(DynamicKind.TextBox.IsKnownDynamicKind());
         Assert.False(((DynamicKind)0x12345678u).IsKnownDynamicKind());
-        var header = HipHopFileEnumMapper.CreateAHDR("known", AssetType.Text, 0, [1], GameVersion.BFBB, Platform.PlayStation2);
-        Assert.Equal(AssetType.Text, HipHopFileEnumMapper.KindFromAHDR(RoundTripHeader(header, Platform.PlayStation2)).AssetType);
+        var record = new AssetRecord("known", AssetType.Text, AssetFlags.None, [1], GameVersion.BFBB, Platform.PlayStation2);
+        Assert.Equal(AssetType.Text, record.AssetType);
     }
 
     [Theory]
@@ -218,11 +215,11 @@ public class CustomAssetTypeTests
             0,
             new Section_ADBG(0, "invalid", "", 0),
             [1],
-            HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB),
-            HipHopFileEnumMapper.ToHipHop(Platform.PlayStation2))
+            HipHopFile.Game.BFBB,
+            HipHopFile.Platform.PS2)
         {
             customAssetTypeCode = code
         };
-        Assert.Throws<System.IO.InvalidDataException>(() => RoundTripHeader(header, Platform.PlayStation2));
+        Assert.Throws<System.IO.InvalidDataException>(() => RoundTripHeader(header, HipHopFile.Platform.PS2));
     }
 }
