@@ -125,10 +125,10 @@ public partial class ArchiveEditor
         string assetInfo = AssetHostDisplayMetadata.FormatInfo(host, id => HexUIntTypeConverter.StringFromAssetID(id));
         string assetInfoLinks = AssetHostDisplayMetadata.FormatLinkCount(host);
 
-        return (AssetListController.TruncateInfo(assetInfo), assetInfoLinks);
+        return (AssetListSortHelper.TruncateInfo(assetInfo), assetInfoLinks);
     }
 
-    private string TreatInfo(string info) => AssetListController.TruncateInfo(info);
+    private string TreatInfo(string info) => AssetListSortHelper.TruncateInfo(info);
 
     public void ClearListItems(IEnumerable<uint> assetIDs)
     {
@@ -315,7 +315,7 @@ public partial class ArchiveEditor
         var currentlyListedIds = new ListedAssetIdSet(listViewItemsByAssetId);
         bool searchActive = IsActiveSearchFilter();
 
-        AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff diff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIDs,
             removedAssetIDs,
             currentlyListedIds,
@@ -348,7 +348,7 @@ public partial class ArchiveEditor
     }
 
     private bool IsAssetVisibleInCurrentList(AssetHost host) =>
-        AssetListController.IsAssetVisible(host, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
+        AssetListSelectionAndFilterPlanner.IsAssetVisible(host, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
 
     private bool RefreshAssetTypeComboBoxIfNeeded()
     {
@@ -363,7 +363,7 @@ public partial class ArchiveEditor
             .Where(type => type.HasValue)
             .Select(type => type.Value);
 
-        AssetTypeFilterRefreshResult refreshResult = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult refreshResult = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             curSelectedType,
             expectedTypes,
             currentTypes);
@@ -459,7 +459,7 @@ public partial class ArchiveEditor
     private void SyncAssetListColumnHeaders()
     {
         for (int i = 0; i < listViewAssets.Columns.Count; i++)
-            listViewAssets.Columns[i].Text = AssetListController.FormatColumnHeader(
+            listViewAssets.Columns[i].Text = AssetListSortHelper.FormatColumnHeader(
                 listViewAssets.Columns[i].Text,
                 assetListController.HasActiveSort && i == assetListController.SortColumn,
                 assetListController.ReverseSorting);

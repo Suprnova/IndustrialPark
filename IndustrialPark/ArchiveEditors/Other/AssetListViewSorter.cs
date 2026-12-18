@@ -17,7 +17,7 @@ internal sealed class AssetListViewSorter : System.Collections.IComparer
     {
         var left = new AssetRowSortKey((uint)x.Tag, x.SubItems[Column].Text);
         var right = new AssetRowSortKey((uint)y.Tag, y.SubItems[Column].Text);
-        return AssetListController.CompareRows(left, right, Column, reverseSorting);
+        return AssetListSortHelper.CompareRows(left, right, Column, reverseSorting);
     }
 
     public int Compare(object x, object y) => Compare((ListViewItem)x, (ListViewItem)y);
