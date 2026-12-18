@@ -10,8 +10,6 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class ApplyVertexColors : Form
     {
-        SolidBrush colorPreview;
-
         public ApplyVertexColors()
         {
             InitializeComponent();
@@ -30,32 +28,32 @@ namespace IndustrialPark.ArchiveEditors
 
             comboBoxOperation.SelectedIndex = 0;
 
-            colorPreview = new SolidBrush(System.Drawing.Color.FromArgb(
-                255,
-                ClampToByteRange((int)(numericUpDownX.Value * 255)),
-                ClampToByteRange((int)(numericUpDownY.Value * 255)),
-                ClampToByteRange((int)(numericUpDownZ.Value * 255))));
-
             UpdateColorPreview();
         }
 
-        private int ClampToByteRange(int num)
+        internal static System.Drawing.Color ComputePreviewColor(decimal x, decimal y, decimal z) =>
+            System.Drawing.Color.FromArgb(
+                255,
+                ClampChannelToByte(x),
+                ClampChannelToByte(y),
+                ClampChannelToByte(z));
+
+        private static int ClampChannelToByte(decimal value)
         {
-            return Math.Min(Math.Max(num, 0), 255);
+            if (value <= 0m)
+                return 0;
+            if (value >= 1m)
+                return 255;
+            return (int)(value * 255m);
         }
 
         private void UpdateColorPreview()
         {
-            // Get color from control values
-            colorPreview.Color = System.Drawing.Color.FromArgb(
-                255,
-                ClampToByteRange((int)(numericUpDownX.Value * 255)),
-                ClampToByteRange((int)(numericUpDownY.Value * 255)),
-                ClampToByteRange((int)(numericUpDownZ.Value * 255)));
-
             // TODO: Fix scaling on non-100% display scale for the color preview
-
-            pnlColorPreview.BackColor = colorPreview.Color;
+            pnlColorPreview.BackColor = ComputePreviewColor(
+                numericUpDownX.Value,
+                numericUpDownY.Value,
+                numericUpDownZ.Value);
         }
 
         public static (Vector4?, Operation) GetColor()
@@ -92,19 +90,12 @@ namespace IndustrialPark.ArchiveEditors
             UpdateColorPreview();
         }
 
-        private void ApplyVertexColors_FormClosing(object sender, FormClosingEventArgs e)
-        {
-            colorPreview.Dispose();
-        }
-
         private void colorPickerBtn_Click(object sender, EventArgs e)
         {
-            var (result, color) = AssetColorEditor.GetColorFromDialog(System.Drawing.Color.FromArgb(
-                255,
-                ClampToByteRange((int)(numericUpDownX.Value * 255)),
-                ClampToByteRange((int)(numericUpDownY.Value * 255)),
-                ClampToByteRange((int)(numericUpDownZ.Value * 255))
-            ));
+            var (result, color) = AssetColorEditor.GetColorFromDialog(ComputePreviewColor(
+                numericUpDownX.Value,
+                numericUpDownY.Value,
+                numericUpDownZ.Value));
 
             if (result == DialogResult.OK)
             {

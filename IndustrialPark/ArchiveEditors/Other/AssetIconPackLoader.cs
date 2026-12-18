@@ -20,6 +20,8 @@ public sealed class AssetIconPackLoader : IDisposable
     private Dictionary<(AssetKind, string), string> subtypeImageKeys = new();
     private readonly Dictionary<(AssetKind, string), string> resolvedKeyCache = new();
 
+    public event Action<ImageList> ImageListChanged;
+
     public ImageList ImageList => imageList;
     public IReadOnlyDictionary<AssetKind, string> CustomImageKeys => customImageKeys;
     public IReadOnlyDictionary<(AssetKind, string), string> SubtypeImageKeys => subtypeImageKeys;
@@ -30,38 +32,70 @@ public sealed class AssetIconPackLoader : IDisposable
         if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
             return false;
 
-        imageList?.Dispose();
-        hasImageKeyOverride = null;
-        resolvedKeyCache.Clear();
-        availableImageKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        imageList = new ImageList
+        var newAvailableImageKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newImageList = new ImageList
         {
             ImageSize = new Size(20, 20),
             ColorDepth = ColorDepth.Depth32Bit
         };
+        _ = newImageList.Handle;
+        var newCustomImageKeys = new Dictionary<AssetKind, string>();
+        var newSubtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+        string newIconPackTitle = IconPackTitle;
 
-        foreach (string file in Directory.GetFiles(directoryPath, "*.png"))
+        try
         {
-            string key = Path.GetFileNameWithoutExtension(file);
-            using var image = Image.FromFile(file);
-            if (invertForDarkMode)
+            foreach (string file in Directory.GetFiles(directoryPath, "*.png"))
             {
-                using var inverted = InvertImage(image);
-                imageList.Images.Add(key, inverted);
+                string key = Path.GetFileNameWithoutExtension(file);
+                using var image = Image.FromFile(file);
+                if (invertForDarkMode)
+                {
+                    using var inverted = InvertImage(image);
+                    newImageList.Images.Add(key, inverted);
+                }
+                else
+                {
+                    newImageList.Images.Add(key, image);
+                }
+                newAvailableImageKeys.Add(key);
             }
-            else
+
+            string keysConfig = Path.Combine(directoryPath, "Config.ini");
+            if (File.Exists(keysConfig))
             {
-                imageList.Images.Add(key, image);
+                var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(
+                    File.ReadAllLines(keysConfig),
+                    newAvailableImageKeys.Contains);
+                if (title != null)
+                    newIconPackTitle = title;
+                newCustomImageKeys = parsedCustom;
+                newSubtypeImageKeys = parsedSubtype;
             }
-            availableImageKeys.Add(key);
+        }
+        catch
+        {
+            newImageList.Dispose();
+            throw;
         }
 
-        customImageKeys = new Dictionary<AssetKind, string>();
-        subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+        ImageList previousImageList = imageList;
+        imageList = newImageList;
+        availableImageKeys = newAvailableImageKeys;
+        hasImageKeyOverride = null;
+        customImageKeys = newCustomImageKeys;
+        subtypeImageKeys = newSubtypeImageKeys;
+        IconPackTitle = newIconPackTitle;
+        resolvedKeyCache.Clear();
 
-        string keysConfig = Path.Combine(directoryPath, "Config.ini");
-        if (File.Exists(keysConfig))
-            ApplyCustomImageKeys(File.ReadAllLines(keysConfig));
+        try
+        {
+            ImageListChanged?.Invoke(newImageList);
+        }
+        finally
+        {
+            previousImageList?.Dispose();
+        }
 
         return true;
     }
@@ -300,12 +334,22 @@ public sealed class AssetIconPackLoader : IDisposable
 
     public void Dispose()
     {
-        imageList?.Dispose();
+        ImageList previousImageList = imageList;
         imageList = null;
         availableImageKeys = null;
         hasImageKeyOverride = null;
         customImageKeys.Clear();
         subtypeImageKeys.Clear();
         resolvedKeyCache.Clear();
+
+        try
+        {
+            if (previousImageList != null)
+                ImageListChanged?.Invoke(null);
+        }
+        finally
+        {
+            previousImageList?.Dispose();
+        }
     }
 }

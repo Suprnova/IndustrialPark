@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class ApplyVertexColors
     {
@@ -163,7 +163,6 @@
             Name = "ApplyVertexColors";
             ShowIcon = false;
             ShowInTaskbar = false;
-            FormClosing += ApplyVertexColors_FormClosing;
             Shown += ApplyVertexColors_Shown;
             groupBox1.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)numericUpDownW).EndInit();

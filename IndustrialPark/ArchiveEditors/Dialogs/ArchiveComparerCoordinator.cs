@@ -55,8 +55,15 @@ public static class ArchiveComparerCoordinator
         return new DeltaSaveDialogDefaults(defaultExt, $"{safeLevelName}_delta");
     }
 
+    public const string ClosedArchiveLabel = "[Closed]";
+
     public static string FormatArchiveLabel(string levelName, string currentFilePath) =>
         $"[{levelName}] {currentFilePath ?? ""}";
+
+    public static string FormatArchiveLabel(Archive archive) =>
+        archive == null
+            ? ClosedArchiveLabel
+            : FormatArchiveLabel(archive.LevelName, archive.CurrentFilePath);
 
     public static string FormatAsset(Asset asset)
     {

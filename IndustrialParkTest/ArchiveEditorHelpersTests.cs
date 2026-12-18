@@ -243,6 +243,177 @@ public class ArchiveEditorHelpersTests
     }
 
     [Fact]
+    public void AssetIconPackLoader_Reload_NotifiesSubscribersBeforeDisposingPreviousImageList()
+    {
+        RunOnSta(() =>
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "ip_icons_reload_" + Guid.NewGuid().ToString("N"));
+            string firstDir = Path.Combine(tempRoot, "pack1");
+            string secondDir = Path.Combine(tempRoot, "pack2");
+            Directory.CreateDirectory(firstDir);
+            Directory.CreateDirectory(secondDir);
+
+            try
+            {
+                using (var bmp = new Bitmap(20, 20, PixelFormat.Format32bppArgb))
+                {
+                    bmp.SetPixel(0, 0, Color.FromArgb(255, 10, 20, 30));
+                    bmp.Save(Path.Combine(firstDir, "Default.png"), ImageFormat.Png);
+                    bmp.Save(Path.Combine(secondDir, "Default.png"), ImageFormat.Png);
+                    bmp.Save(Path.Combine(secondDir, "Button.png"), ImageFormat.Png);
+                }
+
+                using var loader = new AssetIconPackLoader();
+                Assert.True(loader.LoadFromDirectory(firstDir, invertForDarkMode: false));
+
+                ImageList firstImageList = loader.ImageList;
+                Assert.NotNull(firstImageList);
+                Assert.NotEqual(IntPtr.Zero, firstImageList.Handle);
+                Assert.True(firstImageList.HandleCreated);
+                Assert.True(firstImageList.Images.ContainsKey("Default"));
+
+                using var listView = new ListView { SmallImageList = firstImageList };
+                int notificationCount = 0;
+                bool handleAliveDuringCallback = false;
+                ImageList notifiedImageList = null;
+
+                Action<ImageList> handler = updated =>
+                {
+                    notificationCount++;
+                    notifiedImageList = updated;
+                    handleAliveDuringCallback = firstImageList.HandleCreated;
+                    Assert.Same(loader.ImageList, updated);
+                    Assert.NotSame(firstImageList, updated);
+                    listView.SmallImageList = updated;
+                };
+
+                loader.ImageListChanged += handler;
+                try
+                {
+                    Assert.True(loader.LoadFromDirectory(secondDir, invertForDarkMode: false));
+                }
+                finally
+                {
+                    loader.ImageListChanged -= handler;
+                }
+
+                Assert.Equal(1, notificationCount);
+                Assert.True(handleAliveDuringCallback);
+                Assert.NotNull(notifiedImageList);
+                Assert.True(notifiedImageList.Images.ContainsKey("Default"));
+                Assert.True(notifiedImageList.Images.ContainsKey("Button"));
+                Assert.Same(notifiedImageList, listView.SmallImageList);
+                Assert.False(firstImageList.HandleCreated);
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public void AssetIconPackLoader_ReloadFailure_PreservesActiveImageListAndDoesNotNotify()
+    {
+        RunOnSta(() =>
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "ip_icons_fail_" + Guid.NewGuid().ToString("N"));
+            string validDir = Path.Combine(tempRoot, "valid");
+            string corruptDir = Path.Combine(tempRoot, "corrupt");
+            Directory.CreateDirectory(validDir);
+            Directory.CreateDirectory(corruptDir);
+
+            try
+            {
+                using (var bmp = new Bitmap(20, 20, PixelFormat.Format32bppArgb))
+                {
+                    bmp.SetPixel(0, 0, Color.FromArgb(255, 10, 20, 30));
+                    bmp.Save(Path.Combine(validDir, "Default.png"), ImageFormat.Png);
+                }
+
+                File.WriteAllBytes(Path.Combine(corruptDir, "Broken.png"), [0x01, 0x02, 0x03, 0x04]);
+
+                using var loader = new AssetIconPackLoader();
+                Assert.True(loader.LoadFromDirectory(validDir, invertForDarkMode: false));
+                ImageList activeImageList = loader.ImageList;
+                Assert.NotNull(activeImageList);
+                Assert.NotEqual(IntPtr.Zero, activeImageList.Handle);
+                Assert.True(activeImageList.HandleCreated);
+
+                int notificationCount = 0;
+                loader.ImageListChanged += _ => notificationCount++;
+
+                Assert.ThrowsAny<Exception>(() => loader.LoadFromDirectory(corruptDir, invertForDarkMode: false));
+
+                Assert.Equal(0, notificationCount);
+                Assert.Same(activeImageList, loader.ImageList);
+                Assert.True(activeImageList.HandleCreated);
+                Assert.True(activeImageList.Images.ContainsKey("Default"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public void AssetIconPackLoader_Dispose_NotifiesNullBeforeDisposingActiveImageList()
+    {
+        RunOnSta(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ip_icons_dispose_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                using (var bmp = new Bitmap(20, 20, PixelFormat.Format32bppArgb))
+                {
+                    bmp.SetPixel(0, 0, Color.FromArgb(255, 10, 20, 30));
+                    bmp.Save(Path.Combine(tempDir, "Default.png"), ImageFormat.Png);
+                }
+
+                var loader = new AssetIconPackLoader();
+                Assert.True(loader.LoadFromDirectory(tempDir, invertForDarkMode: false));
+                ImageList activeImageList = loader.ImageList;
+                Assert.NotNull(activeImageList);
+                Assert.NotEqual(IntPtr.Zero, activeImageList.Handle);
+                Assert.True(activeImageList.HandleCreated);
+
+                int notificationCount = 0;
+                bool handleAliveDuringCallback = false;
+                ImageList notified = activeImageList;
+
+                loader.ImageListChanged += updated =>
+                {
+                    notificationCount++;
+                    notified = updated;
+                    handleAliveDuringCallback = activeImageList.HandleCreated;
+                    Assert.Null(loader.ImageList);
+                };
+
+                loader.Dispose();
+
+                Assert.Equal(1, notificationCount);
+                Assert.Null(notified);
+                Assert.True(handleAliveDuringCallback);
+                Assert.False(activeImageList.HandleCreated);
+
+                // Second Dispose should not emit a redundant notification.
+                loader.Dispose();
+                Assert.Equal(1, notificationCount);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
     public void ArchiveRefreshCoordinator_CoalescesMultipleRequestsAndBatchesAssetMutations()
     {
         Action scheduledAction = null;
