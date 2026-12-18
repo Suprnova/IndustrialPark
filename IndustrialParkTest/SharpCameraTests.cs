@@ -1,6 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
 using Xunit;
 
 namespace IndustrialParkTest;
