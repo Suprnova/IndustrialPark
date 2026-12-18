@@ -16,12 +16,12 @@ public sealed class AssetReferenceGridPaintAndTraversalTests
     {
         private readonly HashSet<uint> present = [.. presentAssetIds];
 
-        public bool ContainsAsset(uint assetID) => present.Contains(assetID);
-        public bool ContainsAssetWithType(uint assetID, AssetType assetType) => present.Contains(assetID);
-        public string GetAssetNameFromID(uint assetID) => $"0x{assetID:X8}";
-        public AssetType GetAssetTypeFromID(uint assetID) => AssetType.Null;
-        public uint? GetAssetIDFromName(string name) => null;
-        public string GetAssetTypeName(uint assetID) => null;
+        public bool AssetExists(uint assetID) => present.Contains(assetID);
+        public string GetAssetName(uint assetID) => $"0x{assetID:X8}";
+        public bool TryGetHost(uint assetID, out IndustrialPark.Archives.AssetHost host) { host = null; return false; }
+        public bool TryGetAsset(uint assetID, out IndustrialPark.Assets.Asset asset) { asset = null; return false; }
+        public bool TryGetAsset<T>(uint assetID, out T asset) where T : IndustrialPark.Assets.Asset { asset = null; return false; }
+        public bool ContainsAssetInOpenArchives(uint assetID) => present.Contains(assetID);
     }
 
     private sealed class MixedReferencePoco
