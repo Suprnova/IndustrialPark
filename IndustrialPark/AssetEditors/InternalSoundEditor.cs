@@ -13,6 +13,7 @@ namespace IndustrialPark.ArchiveEditors
     {
         private readonly AsyncOperationRunner operationRunner = new();
         private readonly AsyncProgressCoordinator progressCoordinator;
+        private readonly SoundTableSyncCoordinator soundTableSyncCoordinator;
 
         public InternalSoundEditor(AssetSound asset, ArchiveEditor ae) : base(asset, ae)
         {
@@ -22,8 +23,11 @@ namespace IndustrialPark.ArchiveEditors
             Lifecycle.OnConfirmedClose(SoundUtility_vgmstream.StopSound);
             RefreshPropertyGrid();
 
-            var archive = ae.archive;
-            var capabilities = SoundEditorCoordinator.GetCapabilities(archive.Game, archive.Platform, asset.assetType);
+            if (archiveEditor?.archive != null)
+                soundTableSyncCoordinator = Lifecycle.Track(new SoundTableSyncCoordinator(archiveEditor.archive, OnSoundTableChanged));
+
+            var (game, platform) = SoundEditorCoordinator.ResolveGameAndPlatform(ae?.archive, assetHost);
+            var capabilities = SoundEditorCoordinator.GetCapabilities(game, platform, asset.assetType);
             if (capabilities.CompressEnabled)
                 compressCheckBox.Enabled = true;
             if (!capabilities.Ps2LoopingEnabled)
@@ -32,13 +36,30 @@ namespace IndustrialPark.ArchiveEditors
                 forceMonoCheckBox.Enabled = true;
         }
 
+        private void OnSoundTableChanged()
+        {
+            MarshalToUiThread(() =>
+            {
+                if (Lifecycle.IsClosed || IsDisposed)
+                    return;
+
+                RefreshPropertyGrid();
+            });
+        }
+
+        private IDisposable SuppressSoundTableSync() =>
+            soundTableSyncCoordinator?.SuppressNotifications();
+
         public override void RefreshPropertyGrid()
         {
             MarshalToUiThread(() =>
             {
+                if (Lifecycle.IsClosed || IsDisposed)
+                    return;
+
                 try
                 {
-                    var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
+                    var sndiHost = SoundEditorCoordinator.TryGetSndiHost(archiveEditor?.archive);
                     var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, asset);
                     soundSizeLabel.Text = snapshot.SizeText;
                     propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
@@ -52,26 +73,35 @@ namespace IndustrialPark.ArchiveEditors
                     SetSoundLengthLabel(null);
                     importSoundStatusLabel.Text = e.Message;
                 }
-                propertyGridSoundData.Refresh();
+                if (!propertyGridSoundData.IsDisposed && !propertyGridSoundData.Disposing)
+                    propertyGridSoundData.Refresh();
             });
         }
 
         private void propertyGridSoundData_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
-            if (propertyGridSoundData.SelectedObject == null)
+            if (Lifecycle.IsClosed || IsDisposed || propertyGridSoundData.SelectedObject == null)
                 return;
-            var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
+            if (archiveEditor?.archive is not Archive archive)
+                return;
+
+            using (SuppressSoundTableSync())
             using (archiveEditor.BeginTransactionScope())
             {
-                SoundEditorCoordinator.ApplySoundInfoEdit(sndiHost, asset, propertyGridSoundData.SelectedObject);
+                SoundEditorCoordinator.TryApplySoundInfoEdit(archive, asset, propertyGridSoundData.SelectedObject);
             }
             SoundUtility_vgmstream.ClearSound();
+            RefreshPropertyGrid();
         }
 
         private new AssetSound asset => (AssetSound)base.asset;
 
         internal void ApplyRawImport(byte[] file, bool sendToSndi, bool ps2Looping, Action<Exception> onSndiError = null)
         {
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive archive)
+                return;
+
+            using (SuppressSoundTableSync())
             using (archiveEditor.BeginTransactionScope())
             {
                 asset.Data = file;
@@ -80,7 +110,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     try
                     {
-                        archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
+                        archive.SoundManager.AddToSoundInfo(asset);
 
                         var data = asset.Data;
                         if (ps2Looping && data != null && data.Length >= 32)
@@ -99,7 +129,7 @@ namespace IndustrialPark.ArchiveEditors
                 }
 
                 asset.InvokePropertyChanged(false);
-                archiveEditor.archive.TableManager.GetSNDIHost()?.NotifyAssetChanged(false);
+                SoundEditorCoordinator.TryGetSndiHost(archive)?.NotifyAssetChanged(false);
             }
 
             SoundUtility_vgmstream.ClearSound();
@@ -108,7 +138,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportRaw_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -119,7 +149,7 @@ namespace IndustrialPark.ArchiveEditors
             if (openFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -137,10 +167,10 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExportRaw_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive is not Archive initialArchive)
                 return;
 
-            var platform = archiveEditor.archive.Platform;
+            var platform = initialArchive.Platform;
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = asset.assetName + SoundEditorCoordinator.GetRawExportExtension(asset.game, platform),
@@ -150,7 +180,7 @@ namespace IndustrialPark.ArchiveEditors
             if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string fileName = saveFileDialog.FileName;
@@ -159,7 +189,7 @@ namespace IndustrialPark.ArchiveEditors
                 MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             await SoundEditorCoordinator.ExportRawSoundAsync(
-                () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
                 async (soundData, _) => await progressCoordinator.RunAsync(
                     "Exporting Raw Audio",
                     async (_, ct) =>
@@ -175,7 +205,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
@@ -187,13 +217,13 @@ namespace IndustrialPark.ArchiveEditors
             if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string outputPath = saveFileDialog.FileName;
@@ -206,7 +236,7 @@ namespace IndustrialPark.ArchiveEditors
             };
 
             if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
-                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
                     out byte[] soundData,
                     out Exception snapshotError))
             {
@@ -224,13 +254,13 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonGenerateJawData_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread(includeFfmpeg: true))
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             Action<Exception> showJawError = ex =>
@@ -240,7 +270,7 @@ namespace IndustrialPark.ArchiveEditors
             };
 
             if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
-                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
                     out byte[] soundData,
                     out Exception snapshotError))
             {
@@ -265,7 +295,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportJawData_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -276,7 +306,7 @@ namespace IndustrialPark.ArchiveEditors
             if (openFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -292,33 +322,37 @@ namespace IndustrialPark.ArchiveEditors
 
         private void ApplyJawData(byte[] jawData)
         {
+            if (Lifecycle.IsClosed || IsDisposed || jawData == null || archiveEditor?.archive is not Archive archive)
+                return;
+
             try
             {
                 using (archiveEditor.BeginTransactionScope())
                 {
-                    SoundEditorCoordinator.ApplyJawData(archiveEditor.archive.TableManager, asset, jawData);
+                    SoundEditorCoordinator.TryApplyJawData(archive, asset, jawData);
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                if (!IsDisposed)
+                    MessageBox.Show(ex.Message);
             }
         }
 
         private async void buttonPlay_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             uint assetId = asset.assetID;
             if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
-                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
                     out byte[] soundData,
                     out Exception snapshotError))
             {
@@ -350,7 +384,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportSound_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -361,11 +395,11 @@ namespace IndustrialPark.ArchiveEditors
             if (openFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
                 return;
 
-            var game = archiveEditor.archive.Game;
-            var platform = archiveEditor.archive.Platform;
+            var game = importArchive.Game;
+            var platform = importArchive.Platform;
             string fileName = openFileDialog.FileName;
             bool ps2Looping = checkBoxPS2Looping.Checked;
             bool compress = compressCheckBox.Checked;
@@ -375,7 +409,7 @@ namespace IndustrialPark.ArchiveEditors
             if (!SoundService.ConfirmRequiredEncodeToolsOnUiThread(game, platform, compress))
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             importSoundStatusLabel.Text = "Import in progress...";
@@ -403,22 +437,30 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 onSuccess: data =>
                 {
-                    if (data != null)
-                    {
-                        using (archiveEditor.BeginTransactionScope())
-                        {
-                            asset.Data = data;
-                            archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
+                    if (data == null || Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive currentArchive)
+                        return;
 
-                            asset.InvokePropertyChanged(false);
-                            archiveEditor.archive.TableManager.GetSNDIHost()?.NotifyAssetChanged(false);
-                        }
-                        SoundUtility_vgmstream.ClearSound();
+                    using (SuppressSoundTableSync())
+                    using (archiveEditor.BeginTransactionScope())
+                    {
+                        asset.Data = data;
+                        currentArchive.SoundManager.AddToSoundInfo(asset);
+
+                        asset.InvokePropertyChanged(false);
+                        SoundEditorCoordinator.TryGetSndiHost(currentArchive)?.NotifyAssetChanged(false);
                     }
+                    SoundUtility_vgmstream.ClearSound();
                 },
-                onError: ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                onError: ex =>
+                {
+                    if (!IsDisposed)
+                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                },
                 onFinally: () =>
                 {
+                    if (Lifecycle.IsClosed || IsDisposed)
+                        return;
+
                     RefreshPropertyGrid();
                     importSoundStatusLabel.Text = "";
                     soundLengthLabel.Visible = true;
