@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System.ComponentModel;
@@ -34,12 +33,12 @@ namespace IndustrialPark.Assets
             _position = position;
         }
 
-        public AssetMRKR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetMRKR(AssetRecord record, EndianReader reader) : base(record)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(_position.X);
             writer.Write(_position.Y);

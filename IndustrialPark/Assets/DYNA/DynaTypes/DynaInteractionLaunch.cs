@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -26,7 +25,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask LaunchFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionLaunch(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionLaunch, reader)
+        public DynaInteractionLaunch(AssetRecord record, EndianReader reader) : base(record, DynamicKind.InteractionLaunch, reader)
         {
             LaunchType = reader.ReadInt32();
             LaunchObject = reader.ReadUInt32();
@@ -37,7 +36,7 @@ namespace IndustrialPark.Assets
             LaunchFlags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(LaunchType);

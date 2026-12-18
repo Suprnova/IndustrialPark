@@ -1,4 +1,3 @@
-using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
             this.index = index;
         }
 
-        public StructPARP(EndianBinaryReader reader, int index)
+        public StructPARP(EndianReader reader, int index)
         {
             Interp_0 = reader.ReadSingle();
             Interp_1 = reader.ReadSingle();
@@ -45,7 +44,7 @@ namespace IndustrialPark.Assets
             this.index = index;
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Interp_0);
             writer.Write(Interp_1);
@@ -132,7 +131,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public int Emit_limit_reset_time { get; set; }
 
-        public AssetPARP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPARP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             ParticleSystem = reader.ReadUInt32();
 
@@ -148,7 +147,7 @@ namespace IndustrialPark.Assets
             Emit_limit_reset_time = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(ParticleSystem);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
             Entries = new Shrapnel[0];
         }
 
-        public AssetSHRP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetSHRP(AssetRecord record, EndianReader reader) : base(record)
         {
             int count = reader.ReadInt32();
             ThisAssetID = reader.ReadUInt32();
@@ -75,7 +74,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Entries.Length);
             if (ThisAssetID == 0 || ThisAssetID == assetID)

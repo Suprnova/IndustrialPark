@@ -22,7 +22,7 @@
         public AssetSingle EndSpeed { get; set; }
 
         public CamSpecific_Follow() { }
-        public CamSpecific_Follow(EndianBinaryReader reader)
+        public CamSpecific_Follow(EndianReader reader)
         {
             Rotation = reader.ReadSingle();
             Distance = reader.ReadSingle();
@@ -32,7 +32,7 @@
             EndSpeed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Rotation);
             writer.Write(Distance);
@@ -53,7 +53,7 @@
         public AssetSingle Unknown2 { get; set; }
 
         public CamSpecific_Shoulder() { }
-        public CamSpecific_Shoulder(EndianBinaryReader reader)
+        public CamSpecific_Shoulder(EndianReader reader)
         {
             Distance = reader.ReadSingle();
             Height = reader.ReadSingle();
@@ -63,7 +63,7 @@
             Unknown2 = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Distance);
             writer.Write(Height);
@@ -79,12 +79,12 @@
         public int Unused { get; set; }
 
         public CamSpecific_Static() { }
-        public CamSpecific_Static(EndianBinaryReader reader)
+        public CamSpecific_Static(EndianReader reader)
         {
             Unused = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Unused);
         }
@@ -97,14 +97,14 @@
         public AssetSingle TimeDelay { get; set; }
 
         public CamSpecific_Path() { }
-        public CamSpecific_Path(EndianBinaryReader reader)
+        public CamSpecific_Path(EndianReader reader)
         {
             Unknown = reader.ReadUInt32();
             TimeEnd = reader.ReadSingle();
             TimeDelay = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Unknown);
             writer.Write(TimeEnd);
@@ -117,12 +117,12 @@
         public AssetSingle RubberBand { get; set; }
 
         public CamSpecific_StaticFollow() { }
-        public CamSpecific_StaticFollow(EndianBinaryReader reader)
+        public CamSpecific_StaticFollow(EndianReader reader)
         {
             RubberBand = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(RubberBand);
         }
@@ -138,7 +138,7 @@
         public AssetSingle Unknown6 { get; set; }
 
         public CamSpecific_Other() { }
-        public CamSpecific_Other(EndianBinaryReader reader)
+        public CamSpecific_Other(EndianReader reader)
         {
             Unknown1 = reader.ReadSingle();
             Unknown2 = reader.ReadSingle();
@@ -148,7 +148,7 @@
             Unknown6 = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Unknown1);
             writer.Write(Unknown2);

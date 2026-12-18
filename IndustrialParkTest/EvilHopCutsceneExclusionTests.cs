@@ -181,7 +181,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         {
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer)
         {
             SerializeCalled = true;
             throw new InvalidOperationException("CreateAssetHost should not serialize unknown custom asset types.");

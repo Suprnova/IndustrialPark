@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Animate { get; set; }
 
-        public DynaEffectGrass(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectGrass, reader)
+        public DynaEffectGrass(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectGrass, reader)
         {
             Orient = reader.ReadByte();
             reader.ReadByte();
@@ -46,7 +45,7 @@ namespace IndustrialPark.Assets
             Animate = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Orient);
             writer.Write((byte)0);

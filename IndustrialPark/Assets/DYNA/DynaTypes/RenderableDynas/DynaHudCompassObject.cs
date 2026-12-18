@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -22,7 +21,7 @@ public class DynaHudCompassObject : RenderableDynaBase
     public DynaHudCompassObject(string assetName, Vector3 position) : base(assetName, DynamicKind.HUDCompassObject, position)
     {
     }
-    public DynaHudCompassObject(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDCompassObject, reader)
+    public DynaHudCompassObject(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDCompassObject, reader)
     {
         ObjectId = reader.ReadUInt32();
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -30,7 +29,7 @@ public class DynaHudCompassObject : RenderableDynaBase
         CompassSystemID = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(ObjectId);
         writer.Write(_position.X);

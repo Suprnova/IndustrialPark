@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -32,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte CounterModeFlag { get; set; }
 
-        public DynaHudMeterFont(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDMeterFont, reader)
+        public DynaHudMeterFont(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDMeterFont, reader)
         {
             Font = (FontEnum)reader.ReadInt32();
             FontJustify = reader.ReadInt32();
@@ -53,7 +52,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaHudMeter(writer);
             writer.Write((int)Font);
@@ -63,8 +62,8 @@ namespace IndustrialPark.Assets
             writer.Write(FontSpace);
             writer.Write(ShadowXOffset);
             writer.Write(ShadowYOffset);
-            writer.Write(Color);
-            writer.Write(ShadowColor);
+            writer.WriteColor(Color);
+            writer.WriteColor(ShadowColor);
             if (Version == 3)
             {
                 writer.Write(CounterModeFlag);

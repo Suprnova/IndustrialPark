@@ -64,7 +64,7 @@ internal static class EvilHopParticleCommandAdapter
         if (commandData == null || commandData.Length == 0 || commandCount == 0)
             return [];
 
-        using var reader = new EndianBinaryReader(commandData, endianness);
+        using var reader = EndianIO.CreateReader(commandData, endianness);
         var commands = new List<ParticleCommand>(commandCount);
         for (int i = 0; i < commandCount && reader.BaseStream.Position + 4 <= reader.BaseStream.Length; i++)
         {
@@ -80,14 +80,14 @@ internal static class EvilHopParticleCommandAdapter
         if (commands == null || commands.Count == 0)
             return [];
 
-        using var writer = new EndianBinaryWriter(endianness);
+        using var writer = EndianIO.CreateWriter(endianness);
         foreach (var command in commands)
             command?.Serialize(writer);
 
         return writer.ToArray();
     }
 
-    private static ParticleCommand ReadCommand(ParticleCommandType parType, EndianBinaryReader reader, GameVersion game) =>
+    private static ParticleCommand ReadCommand(ParticleCommandType parType, EndianReader reader, GameVersion game) =>
         parType switch
         {
             ParticleCommandType.Move => new ParticleCommand_Move(reader),

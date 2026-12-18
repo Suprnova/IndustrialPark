@@ -1,4 +1,3 @@
-using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -370,7 +369,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public AssetCOND(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetCOND(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             EvaluationAmount = reader.ReadInt32();
             ConditionalVariable_Hash = reader.ReadUInt32();
@@ -379,7 +378,7 @@ namespace IndustrialPark.Assets
                 AssetUnderEvaluation = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(EvaluationAmount);

@@ -4,7 +4,7 @@
     {
         public PareSpecific_Generic() { }
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EndianWriter writer) { }
     }
 
     public class PareSpecific_xPECircle : PareSpecific_Generic
@@ -16,7 +16,7 @@
         public AssetSingle DirZ { get; set; }
 
         public PareSpecific_xPECircle() { }
-        public PareSpecific_xPECircle(EndianBinaryReader reader)
+        public PareSpecific_xPECircle(EndianReader reader)
         {
             Radius = reader.ReadSingle();
             Deflection = reader.ReadSingle();
@@ -25,7 +25,7 @@
             DirZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Radius);
             writer.Write(Deflection);
@@ -40,12 +40,12 @@
         public AssetSingle Radius { get; set; }
 
         public PareSpecific_tagEmitSphere() { }
-        public PareSpecific_tagEmitSphere(EndianBinaryReader reader)
+        public PareSpecific_tagEmitSphere(EndianReader reader)
         {
             Radius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Radius);
         }
@@ -57,13 +57,13 @@
         public AssetSingle Z_Len { get; set; }
 
         public PareSpecific_tagEmitRect() { }
-        public PareSpecific_tagEmitRect(EndianBinaryReader reader)
+        public PareSpecific_tagEmitRect(EndianReader reader)
         {
             X_Len = reader.ReadSingle();
             Z_Len = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(X_Len);
             writer.Write(Z_Len);
@@ -81,7 +81,7 @@
         public AssetSingle Radius { get; set; }
 
         public PareSpecific_tagEmitLine() { }
-        public PareSpecific_tagEmitLine(EndianBinaryReader reader)
+        public PareSpecific_tagEmitLine(EndianReader reader)
         {
             Position_0_X = reader.ReadSingle();
             Position_0_Y = reader.ReadSingle();
@@ -92,7 +92,7 @@
             Radius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Position_0_X);
             writer.Write(Position_0_Y);
@@ -114,12 +114,12 @@
             Volume = 0;
         }
 
-        public PareSpecific_tagEmitVolume(EndianBinaryReader reader)
+        public PareSpecific_tagEmitVolume(EndianReader reader)
         {
             Volume = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Volume);
         }
@@ -132,14 +132,14 @@
         public AssetSingle Position_Z { get; set; }
 
         public PareSpecific_tagEmitOffsetPoint() { }
-        public PareSpecific_tagEmitOffsetPoint(EndianBinaryReader reader)
+        public PareSpecific_tagEmitOffsetPoint(EndianReader reader)
         {
             Position_X = reader.ReadSingle();
             Position_Y = reader.ReadSingle();
             Position_Z = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Position_X);
             writer.Write(Position_Y);
@@ -154,14 +154,14 @@
         public AssetSingle Deflection { get; set; }
 
         public PareSpecific_xPEVCyl() { }
-        public PareSpecific_xPEVCyl(EndianBinaryReader reader)
+        public PareSpecific_xPEVCyl(EndianReader reader)
         {
             Height = reader.ReadSingle();
             Radius = reader.ReadSingle();
             Deflection = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Height);
             writer.Write(Radius);
@@ -181,7 +181,7 @@
         public AssetSingle Deflection { get; set; }
 
         public PareSpecific_xPEEntBone() { }
-        public PareSpecific_xPEEntBone(EndianBinaryReader reader)
+        public PareSpecific_xPEEntBone(EndianReader reader)
         {
             flags = reader.ReadByte();
             type = reader.ReadByte();
@@ -194,7 +194,7 @@
             Deflection = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(flags);
             writer.Write(type);
@@ -218,7 +218,7 @@
         public AssetSingle Deflection { get; set; }
 
         public PareSpecific_xPEEntBound() { }
-        public PareSpecific_xPEEntBound(EndianBinaryReader reader)
+        public PareSpecific_xPEEntBound(EndianReader reader)
         {
             flags = reader.ReadByte();
             type = reader.ReadByte();
@@ -228,7 +228,7 @@
             Deflection = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(flags);
             writer.Write(type);

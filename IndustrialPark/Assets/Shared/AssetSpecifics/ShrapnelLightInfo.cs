@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
 
         public ShrapnelLightInfo() { }
 
-        public ShrapnelLightInfo(EndianBinaryReader reader)
+        public ShrapnelLightInfo(EndianReader reader)
         {
             LightColorRed = reader.ReadSingle();
             LightColorGreen = reader.ReadSingle();
@@ -40,7 +40,7 @@ namespace IndustrialPark.Assets
             Duration = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(LightColorRed);
             writer.Write(LightColorGreen);

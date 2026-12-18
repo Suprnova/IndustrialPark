@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using System.ComponentModel;
 
@@ -82,7 +81,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectNPCSettings(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCSettings, reader)
+        public DynaGObjectNPCSettings(AssetRecord record, EndianReader reader) : base(record, DynamicKind.NPCSettings, reader)
         {
             BasisType = (NpcSettingsBasisType)reader.ReadInt32();
             AllowDetect = reader.ReadByteBool();
@@ -102,7 +101,7 @@ namespace IndustrialPark.Assets
             DuploSpawnLifeMax = reader.ReadInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write((int)BasisType);
             writer.Write(AllowDetect);

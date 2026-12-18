@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -32,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle DefaultValue { get; set; }
 
-        public DynaTwiddler(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Twiddler, reader)
+        public DynaTwiddler(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Twiddler, reader)
         {
             TwiddleeID = reader.ReadUInt32();
             TwiddlerType = reader.ReadUInt32();
@@ -44,7 +43,7 @@ namespace IndustrialPark.Assets
             DefaultValue = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(TwiddleeID);
             writer.Write(TwiddlerType);

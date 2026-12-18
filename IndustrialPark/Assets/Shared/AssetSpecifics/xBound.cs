@@ -13,7 +13,7 @@ namespace IndustrialPark.Assets
     public class BoundType_Generic : GenericAssetDataContainer
     {
         public BoundType_Generic() { }
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EndianWriter writer) { }
     }
 
     public class xSphere : BoundType_Generic
@@ -37,14 +37,14 @@ namespace IndustrialPark.Assets
         public AssetSingle Radius { get; set; }
         public xSphere() { }
 
-        public xSphere(EndianBinaryReader reader)
+        public xSphere(EndianReader reader)
         {
             _center = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             Radius = reader.ReadSingle();
             reader.ReadBytes(0x14);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(_center.X);
             writer.Write(_center.Y);
@@ -108,14 +108,14 @@ namespace IndustrialPark.Assets
 
         public xBBox() { }
 
-        public xBBox(EndianBinaryReader reader)
+        public xBBox(EndianReader reader)
         {
             _center = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _upper = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _lower = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(_center.X);
             writer.Write(_center.Y);
@@ -152,7 +152,7 @@ namespace IndustrialPark.Assets
 
         public xCylinder() { }
 
-        public xCylinder(EndianBinaryReader reader)
+        public xCylinder(EndianReader reader)
         {
             _center = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             Radius = reader.ReadSingle();
@@ -160,7 +160,7 @@ namespace IndustrialPark.Assets
             reader.ReadBytes(0x10);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(_center.X);
             writer.Write(_center.Y);
@@ -241,7 +241,7 @@ namespace IndustrialPark.Assets
             Bound = new BoundType_Generic();
         }
 
-        public xBound(EndianBinaryReader reader)
+        public xBound(EndianReader reader)
         {
             xmin = reader.ReadSByte();
             ymin = reader.ReadSByte();
@@ -271,7 +271,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(xmin);
             writer.Write(ymin);

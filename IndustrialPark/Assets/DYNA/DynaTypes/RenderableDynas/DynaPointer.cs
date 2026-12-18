@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -24,7 +23,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public DynaPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Pointer, reader)
+        public DynaPointer(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Pointer, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             Yaw = reader.ReadSingle();
@@ -32,7 +31,7 @@ namespace IndustrialPark.Assets
             Roll = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(_position.X);
             writer.Write(_position.Y);

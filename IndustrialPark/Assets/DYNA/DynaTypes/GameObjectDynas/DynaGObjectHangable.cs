@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -36,7 +35,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask HangFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaGObjectHangable(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Hangable, reader)
+        public DynaGObjectHangable(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Hangable, reader)
         {
             Object = reader.ReadUInt32();
             PivotX = reader.ReadSingle();
@@ -52,7 +51,7 @@ namespace IndustrialPark.Assets
             HangFlags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Object);

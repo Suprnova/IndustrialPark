@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -158,28 +158,28 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
         _game = game;
     }
 
-    public HI_Tags_BEEF01(EndianBinaryReader reader, GameVersion game) : this(game)
+    public HI_Tags_BEEF01(EndianReader reader, GameVersion game) : this(game)
     {
-        reader.endianness = Endianness.Little;
-        reader.ReadInt32();
-        reader.ReadInt32();
-        RenderWareVersion = reader.ReadInt32();
+        using var leReader = reader.WithEndianness(Endianness.Little);
+        leReader.ReadInt32();
+        leReader.ReadInt32();
+        RenderWareVersion = leReader.ReadInt32();
 
-        if (reader.ReadString(4) == "LOCC")
-            reader.endianness = Endianness.Big;
+        var dataEndian = leReader.ReadString(4) == "LOCC" ? Endianness.Big : Endianness.Little;
+        using var dataReader = reader.WithEndianness(dataEndian);
 
-        int numBranchNodes = reader.ReadInt32();
-        int numTriangles = reader.ReadInt32();
+        int numBranchNodes = dataReader.ReadInt32();
+        int numTriangles = dataReader.ReadInt32();
 
         branchNodes = new xClumpCollBSPBranchNode[numBranchNodes];
         for (int i = 0; i < numBranchNodes; i++)
         {
             branchNodes[i] = new xClumpCollBSPBranchNode()
             {
-                LeftInfo = reader.ReadInt32(),
-                RightInfo = reader.ReadInt32(),
-                LeftValue = reader.ReadSingle(),
-                RightValue = reader.ReadSingle()
+                LeftInfo = dataReader.ReadInt32(),
+                RightInfo = dataReader.ReadInt32(),
+                LeftValue = dataReader.ReadSingle(),
+                RightValue = dataReader.ReadSingle()
             };
         }
 
@@ -190,14 +190,14 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
 
             if (game == GameVersion.BFBB)
             {
-                triangles[i].atomIndex = reader.ReadUInt16();
-                triangles[i].meshVertIndex = reader.ReadUInt16();
+                triangles[i].atomIndex = dataReader.ReadUInt16();
+                triangles[i].meshVertIndex = dataReader.ReadUInt16();
             }
             else
-                triangles[i].rawIdx = reader.ReadInt32();
-            triangles[i].flags = (ClumpCollBSPTriangleFlags)reader.ReadByte();
-            triangles[i].platData = reader.ReadByte();
-            triangles[i].matIndex = reader.ReadInt16();
+                triangles[i].rawIdx = dataReader.ReadInt32();
+            triangles[i].flags = (ClumpCollBSPTriangleFlags)dataReader.ReadByte();
+            triangles[i].platData = dataReader.ReadByte();
+            triangles[i].matIndex = dataReader.ReadInt16();
         }
     }
 
@@ -210,7 +210,7 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
         }
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var fileStart = writer.BaseStream.Position;
         writer.Write(new byte[12]);
@@ -241,18 +241,15 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
             writer.Write(triangles[i].matIndex);
         }
 
-        var endian = writer.endianness;
-        writer.endianness = Endianness.Little;
-
         var fileEnd = writer.BaseStream.Position;
 
         writer.BaseStream.Position = fileStart;
+        using var leWriter = writer.WithEndianness(Endianness.Little);
 
-        writer.Write((int)RenderWareFile.Section.HI_TAGS_BEEF01);
-        writer.Write((uint)(fileEnd - fileStart - 0xC));
-        writer.Write(RenderWareVersion);
+        leWriter.Write((int)RenderWareFile.Section.HI_TAGS_BEEF01);
+        leWriter.Write((uint)(fileEnd - fileStart - 0xC));
+        leWriter.Write(RenderWareVersion);
 
         writer.BaseStream.Position = fileEnd;
-        writer.endianness = endian;
     }
 }

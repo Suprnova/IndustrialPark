@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -42,7 +41,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaLogicTask(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicTask, reader)
+        public DynaLogicTask(AssetRecord record, EndianReader reader) : base(record, DynamicKind.LogicTask, reader)
         {
             CheckpointID = reader.ReadUInt32();
             Required = reader.ReadByteBool();
@@ -53,7 +52,7 @@ namespace IndustrialPark.Assets
                 RequiredTask[i] = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(CheckpointID);
             writer.Write(Required);

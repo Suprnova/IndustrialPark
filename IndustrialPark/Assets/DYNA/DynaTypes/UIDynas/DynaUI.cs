@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -41,7 +40,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID customWidget { get; set; }
 
-        public DynaUI(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaUI(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();
@@ -64,7 +63,7 @@ namespace IndustrialPark.Assets
             customWidget = reader.ReadUInt32();
         }
 
-        protected void SerializeDynaUI(EndianBinaryWriter writer)
+        protected void SerializeDynaUI(EndianWriter writer)
         {
             writer.Write(PositionX);
             writer.Write(PositionY);
@@ -72,7 +71,7 @@ namespace IndustrialPark.Assets
             writer.Write(Width);
             writer.Write(Height);
             writer.Write(Flags.FlagValueInt);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(UIMotion_Selected);
             writer.Write(UIMotion_Unselected);
             writer.Write(Brightness);

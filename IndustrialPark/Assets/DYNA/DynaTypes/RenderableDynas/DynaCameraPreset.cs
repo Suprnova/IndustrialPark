@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -19,7 +18,7 @@ namespace IndustrialPark.Assets
         public AssetID Checkpoint { get; set; }
 
 
-        public DynaCameraPreset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraPreset, reader)
+        public DynaCameraPreset(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CameraPreset, reader)
         {
 
             CameraPresetFlags.FlagValueInt = reader.ReadUInt32();
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
             _roll = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(CameraPresetFlags.FlagValueInt);
             writer.Write(Checkpoint);

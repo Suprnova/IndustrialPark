@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 
 namespace IndustrialPark.Assets;
 
@@ -46,20 +46,19 @@ public class HI_Tags_BEEF04 : GenericAssetDataContainer
         set { BoundsLower.Z = value; }
     }
 
-    public HI_Tags_BEEF04(EndianBinaryReader reader, Endianness endianness)
+    public HI_Tags_BEEF04(EndianReader reader, Endianness endianness)
     {
-        reader.endianness = Endianness.Little;
-        reader.BaseStream.Position += 8;
-        RenderWareVersion = reader.ReadInt32();
-        reader.endianness = endianness;
+        using (var leReader = reader.WithEndianness(Endianness.Little))
+        {
+            leReader.BaseStream.Position += 8;
+            RenderWareVersion = leReader.ReadInt32();
+        }
 
-        reader.ReadChars(4);
+        using var dataReader = reader.WithEndianness(platform == Platform.GameCube ? Endianness.Big : endianness);
+        dataReader.ReadChars(4);
 
-        if (platform == Platform.GameCube)
-            reader.endianness = Endianness.Big;
-
-        BoundsUpper = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-        BoundsLower = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+        BoundsUpper = new Vector3(dataReader.ReadSingle(), dataReader.ReadSingle(), dataReader.ReadSingle());
+        BoundsLower = new Vector3(dataReader.ReadSingle(), dataReader.ReadSingle(), dataReader.ReadSingle());
     }
 
     public HI_Tags_BEEF04(Platform platform)
@@ -69,12 +68,12 @@ public class HI_Tags_BEEF04 : GenericAssetDataContainer
         BoundsLower = new Vector3(-431602080f);
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var filestart = writer.BaseStream.Position;
         writer.Write(new byte[12]);
 
-        writer.Write("JSPX");
+        writer.WriteRawString("JSPX");
         writer.Write(BoundsUpper.X);
         writer.Write(BoundsUpper.Y);
         writer.Write(BoundsUpper.Z);
@@ -85,14 +84,12 @@ public class HI_Tags_BEEF04 : GenericAssetDataContainer
         var fileEnd = writer.BaseStream.Position;
 
         writer.BaseStream.Position = filestart;
-        var endian = writer.endianness;
-        writer.endianness = Endianness.Little;
+        using var leWriter = writer.WithEndianness(Endianness.Little);
 
-        writer.Write((int)RenderWareFile.Section.HI_TAGS_BEEF04);
-        writer.Write(0x1C);
-        writer.Write(RenderWareVersion);
+        leWriter.Write((int)RenderWareFile.Section.HI_TAGS_BEEF04);
+        leWriter.Write(0x1C);
+        leWriter.Write(RenderWareVersion);
 
         writer.BaseStream.Position = fileEnd;
-        writer.endianness = endian;
     }
 }

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -75,7 +74,7 @@ namespace IndustrialPark.Assets
             lodFadeDistance = 4;
         }
 
-        public DynaSceneProperties(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Unknown1, reader)
+        public DynaSceneProperties(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Unknown1, reader)
         {
             idle03Extras = new AssetID[reader.ReadInt32()];
             var idle03ExtraOffset = reader.ReadInt32() + 0x10;
@@ -119,7 +118,7 @@ namespace IndustrialPark.Assets
                 idle04Extras[i] = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             var idlesStart = writer.BaseStream.Position;
 

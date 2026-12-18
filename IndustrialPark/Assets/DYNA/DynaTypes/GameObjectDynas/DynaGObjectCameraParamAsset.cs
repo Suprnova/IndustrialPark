@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle EndFov { get; set; }
 
-        public DynaGObjectCameraParamAsset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraParamAsset, reader)
+        public DynaGObjectCameraParamAsset(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CameraParamAsset, reader)
         {
             X = reader.ReadSingle();
             Y = reader.ReadSingle();
@@ -36,7 +35,7 @@ namespace IndustrialPark.Assets
             EndFov = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(X);

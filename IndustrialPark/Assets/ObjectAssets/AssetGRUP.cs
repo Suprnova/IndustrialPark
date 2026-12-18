@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -29,7 +28,7 @@ namespace IndustrialPark.Assets
             Items = new AssetID[0];
         }
 
-        public AssetGRUP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetGRUP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             var itemCount = reader.ReadUInt16();
             ReceiveEventDelegation = (Delegation)reader.ReadInt16();
@@ -39,7 +38,7 @@ namespace IndustrialPark.Assets
                 Items[i] = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             base.Serialize(writer);

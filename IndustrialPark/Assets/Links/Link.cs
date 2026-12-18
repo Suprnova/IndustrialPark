@@ -160,7 +160,7 @@ public class Link : GenericAssetDataContainer
         }
     }
 
-    public Link(EndianBinaryReader reader, LinkType type, GameVersion game)
+    public Link(EndianReader reader, LinkType type, GameVersion game)
     {
         _game = game;
         LinkType = type;
@@ -197,9 +197,9 @@ public class Link : GenericAssetDataContainer
         }
     }
 
-    public override void Serialize(EndianBinaryWriter writer) { }
+    public override void Serialize(EndianWriter writer) { }
 
-    public void Serialize(LinkType type, EndianBinaryWriter writer)
+    public void Serialize(LinkType type, EndianWriter writer)
     {
         if (type == LinkType.Normal)
         {

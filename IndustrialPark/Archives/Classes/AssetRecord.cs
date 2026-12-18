@@ -8,6 +8,7 @@ public sealed record AssetRecord
 {
     public uint AssetID { get; init; }
     public AssetKind AssetKind { get; init; }
+    public bool IsDyna => AssetKind.IsDynamic;
     public AssetType AssetType
     {
         get => AssetKind.AssetType;

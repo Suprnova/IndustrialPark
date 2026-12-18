@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -13,7 +12,7 @@ namespace IndustrialPark.Assets
         public AssetID DualMapTexture { get; set; }
 
         public zSurfMatFX() { }
-        public zSurfMatFX(EndianBinaryReader reader)
+        public zSurfMatFX(EndianReader reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             BumpMapTexture = reader.ReadUInt32();
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
             DualMapTexture = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             writer.Write(Flags.FlagValueInt);
@@ -43,14 +42,14 @@ namespace IndustrialPark.Assets
         public AssetSingle Speed { get; set; }
 
         public zSurfColorFX() { }
-        public zSurfColorFX(EndianBinaryReader reader)
+        public zSurfColorFX(EndianReader reader)
         {
             Flags.FlagValueShort = reader.ReadUInt16();
             Mode = reader.ReadInt16();
             Speed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Flags.FlagValueShort);
             writer.Write(Mode);
@@ -66,7 +65,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Speed { get; set; }
 
         public zSurfTextureAnim() { }
-        public zSurfTextureAnim(EndianBinaryReader reader)
+        public zSurfTextureAnim(EndianReader reader)
         {
             Padding = reader.ReadInt16();
             Mode = reader.ReadInt16();
@@ -74,7 +73,7 @@ namespace IndustrialPark.Assets
             Speed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             writer.Write(Padding);
@@ -117,7 +116,7 @@ namespace IndustrialPark.Assets
             _game = game;
         }
 
-        public zSurfUVFX(EndianBinaryReader reader, GameVersion game) : this(game)
+        public zSurfUVFX(EndianReader reader, GameVersion game) : this(game)
         {
             Mode = reader.ReadInt32();
             Rot = reader.ReadSingle();
@@ -149,7 +148,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Mode);
             writer.Write(Rot);
@@ -206,7 +205,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Duration;
 
         public zFootstepsData() { }
-        public zFootstepsData(EndianBinaryReader reader)
+        public zFootstepsData(EndianReader reader)
         {
             ParticleEmitter = reader.ReadUInt32();
             Sound = reader.ReadUInt32();
@@ -214,7 +213,7 @@ namespace IndustrialPark.Assets
             Duration = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(ParticleEmitter);
             writer.Write(Sound);
@@ -230,14 +229,14 @@ namespace IndustrialPark.Assets
         public AssetSingle SizeY;
 
         public zHitDecalData() { }
-        public zHitDecalData(EndianBinaryReader reader)
+        public zHitDecalData(EndianReader reader)
         {
             Texture = reader.ReadUInt32();
             SizeX = reader.ReadSingle();
             SizeY = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Texture);
             writer.Write(SizeX);
@@ -504,7 +503,7 @@ namespace IndustrialPark.Assets
             HitDecalData2 = new zHitDecalData();
         }
 
-        public AssetSURF(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetSURF(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             DamageType = reader.ReadByte();
             Sticky = reader.ReadByte();
@@ -578,7 +577,7 @@ namespace IndustrialPark.Assets
             HitDecalData2 ??= new zHitDecalData();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(DamageType);

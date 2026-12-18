@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.ComponentModel;
@@ -52,7 +51,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte GlowMax { get; set; }
 
-        public DynaEffectSpotlight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSpotlight, reader)
+        public DynaEffectSpotlight(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectSpotlight, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             OriginEntity = reader.ReadUInt32();
@@ -74,7 +73,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt16();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Flags.FlagValueInt);
             writer.Write(OriginEntity);
@@ -85,10 +84,10 @@ namespace IndustrialPark.Assets
             writer.Write(Radius);
             writer.Write(ViewAngle_Rad);
             writer.Write(MaxDist);
-            writer.Write(LightColor);
-            writer.Write(AuraColor);
+            writer.WriteColor(LightColor);
+            writer.WriteColor(AuraColor);
             writer.Write(FlareTexture);
-            writer.Write(FlareColor);
+            writer.WriteColor(FlareColor);
             writer.Write(SizeMin);
             writer.Write(SizeMax);
             writer.Write(GlowMin);

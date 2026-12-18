@@ -14,13 +14,13 @@ namespace IndustrialPark.Assets
             SoundRight = "";
         }
 
-        public CutsceneAudioTrackV1(EndianBinaryReader reader)
+        public CutsceneAudioTrackV1(EndianReader reader)
         {
             SoundLeft = new string(reader.ReadChars(16));
             SoundRight = new string(reader.ReadChars(16));
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.WritePaddedString(SoundLeft, 16);
             writer.WritePaddedString(SoundRight, 16);
@@ -34,7 +34,7 @@ namespace IndustrialPark.Assets
         public AssetID SoundLeftID { get; set; }
         public AssetID SoundRightID { get; set; }
 
-        public CutsceneAudioTrackV2(EndianBinaryReader reader, int soundStrLen)
+        public CutsceneAudioTrackV2(EndianReader reader, int soundStrLen)
         {
             this.soundStrLen = soundStrLen;
 
@@ -44,7 +44,7 @@ namespace IndustrialPark.Assets
             SoundRight = new string(reader.ReadChars(soundStrLen));
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(SoundLeftID);
             writer.Write(SoundRightID);
@@ -84,7 +84,7 @@ namespace IndustrialPark.Assets
 
         public CutsceneDataData Data { get; set; }
 
-        public CutsceneData(EndianBinaryReader reader, GameVersion game, bool inTimeChunk = false)
+        public CutsceneData(EndianReader reader, GameVersion game, bool inTimeChunk = false)
         {
             _game = game;
             this.inTimeChunk = inTimeChunk;
@@ -112,7 +112,7 @@ namespace IndustrialPark.Assets
             reader.BaseStream.Position = pos;
         }
 
-        private CutsceneDataData ReadCutsceneData(EndianBinaryReader reader, int chunkSize)
+        private CutsceneDataData ReadCutsceneData(EndianReader reader, int chunkSize)
         {
             switch (_dataType)
             {
@@ -129,7 +129,7 @@ namespace IndustrialPark.Assets
         public uint chunkSize;
         public uint fileOffset;
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((uint)DataType);
             writer.Write(AssetID);
@@ -180,12 +180,12 @@ namespace IndustrialPark.Assets
     {
         public byte[] Data { get; set; }
 
-        public CutsceneDataGeneric(EndianBinaryReader reader, int length)
+        public CutsceneDataGeneric(EndianReader reader, int length)
         {
             Data = reader.ReadBytes(length);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Data);
         }
@@ -205,9 +205,9 @@ namespace IndustrialPark.Assets
         public AssetANIM_V1 Animation { get; set; }
         public byte[] UnknownBytes { get; set; }
 
-        public CutsceneDataAnimation(EndianBinaryReader reader, int chunkSize)
+        public CutsceneDataAnimation(EndianReader reader, int chunkSize)
         {
-            endianness = reader.endianness;
+            endianness = reader.Endianness.ToIndustrialParkEndianness();
 
             var start = reader.BaseStream.Position;
             RootIndex = reader.ReadUInt32();
@@ -221,7 +221,7 @@ namespace IndustrialPark.Assets
             UnknownBytes = unkBytes.ToArray();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(RootIndex);
             writer.Write(TranslateX);
@@ -235,7 +235,7 @@ namespace IndustrialPark.Assets
 
         protected override byte[] GetData()
         {
-            using (var writer = new EndianBinaryWriter(endianness))
+            using (var writer = EndianIO.CreateWriter(endianness))
             {
                 Animation.Serialize(writer);
                 return writer.ToArray();
@@ -244,7 +244,7 @@ namespace IndustrialPark.Assets
 
         protected override void SetData(byte[] data)
         {
-            using (var reader = new EndianBinaryReader(data, endianness))
+            using (var reader = EndianIO.CreateReader(data, endianness))
                 Animation = new AssetANIM_V1(reader);
         }
     }
@@ -261,9 +261,9 @@ namespace IndustrialPark.Assets
         public AssetANIM_V1 Animation { get; set; }
         public byte[] UnknownBytes { get; set; }
 
-        public CutsceneDataCameraScooby(EndianBinaryReader reader, int chunkSize)
+        public CutsceneDataCameraScooby(EndianReader reader, int chunkSize)
         {
-            endianness = reader.endianness;
+            endianness = reader.Endianness.ToIndustrialParkEndianness();
 
             var start = reader.BaseStream.Position;
             Unknown = reader.ReadUInt32();
@@ -281,7 +281,7 @@ namespace IndustrialPark.Assets
             UnknownBytes = unkBytes.ToArray();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Unknown);
             writer.Write(PositionX);
@@ -301,7 +301,7 @@ namespace IndustrialPark.Assets
 
         protected override byte[] GetData()
         {
-            using (var writer = new EndianBinaryWriter(endianness))
+            using (var writer = EndianIO.CreateWriter(endianness))
             {
                 Animation.Serialize(writer);
                 return writer.ToArray();
@@ -310,7 +310,7 @@ namespace IndustrialPark.Assets
 
         protected override void SetData(byte[] data)
         {
-            using (var reader = new EndianBinaryReader(data, endianness))
+            using (var reader = EndianIO.CreateReader(data, endianness))
                 Animation = new AssetANIM_V1(reader);
         }
     }
@@ -321,9 +321,9 @@ namespace IndustrialPark.Assets
 
         public FlyFrame[] Frames { get; set; }
 
-        public CutsceneDataCamera(EndianBinaryReader reader)
+        public CutsceneDataCamera(EndianReader reader)
         {
-            endianness = reader.endianness;
+            endianness = reader.Endianness.ToIndustrialParkEndianness();
 
             uint numFrames = reader.ReadUInt32();
             Frames = new FlyFrame[numFrames];
@@ -331,7 +331,7 @@ namespace IndustrialPark.Assets
                 Frames[i] = new FlyFrame(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Frames.Length);
             foreach (var f in Frames)
@@ -340,7 +340,7 @@ namespace IndustrialPark.Assets
 
         protected override byte[] GetData()
         {
-            using (var writer = new EndianBinaryWriter(endianness))
+            using (var writer = EndianIO.CreateWriter(endianness))
             {
                 foreach (var f in Frames)
                     f.Serialize(writer);
@@ -350,10 +350,10 @@ namespace IndustrialPark.Assets
 
         protected override void SetData(byte[] data)
         {
-            using (var reader = new EndianBinaryReader(data, endianness))
+            using (var reader = EndianIO.CreateReader(data, endianness))
             {
                 var frames = new List<FlyFrame>();
-                while (!reader.EndOfStream)
+                while (!reader.IsEndOfStream())
                     frames.Add(new FlyFrame(reader));
                 Frames = frames.ToArray();
             }
@@ -365,13 +365,13 @@ namespace IndustrialPark.Assets
         public AssetSingle Time { get; set; }
         public int Index { get; set; }
 
-        public CutsceneBreak(EndianBinaryReader reader)
+        public CutsceneBreak(EndianReader reader)
         {
             Time = reader.ReadSingle();
             Index = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Time);
             writer.Write(Index);
@@ -386,7 +386,7 @@ namespace IndustrialPark.Assets
 
         public CutsceneData[] CutsceneData { get; set; }
 
-        public TimeChunk(EndianBinaryReader reader)
+        public TimeChunk(EndianReader reader)
         {
             StartTime = reader.ReadSingle();
             EndTime = reader.ReadSingle();
@@ -402,7 +402,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(StartTime);
             writer.Write(EndTime);

@@ -1,6 +1,4 @@
-using HipHopFile;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using System;
 using System.IO;
 
@@ -40,31 +38,25 @@ public abstract class Asset : GenericAssetDataContainer
         flags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType));
     }
 
-    public Asset(Section_AHDR AHDR)
+    public Asset(AssetRecord record)
     {
-        _game = HipHopFileEnumMapper.FromHipHop(AHDR.Game)
-            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
-        assetID = AHDR.assetID;
-        assetName = AHDR.ADBG.assetName;
-        assetFileName = AHDR.ADBG.assetFileName;
-        assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType, AHDR.customAssetTypeCode);
-        flags = HipHopFileEnumMapper.FromHipHop(AHDR.flags);
-        checksum = AHDR.ADBG.checksum;
-        alignment = AHDR.ADBG.alignment;
+        ArgumentNullException.ThrowIfNull(record);
+        _game = record.Game
+            ?? throw new InvalidDataException($"Asset '{record.AssetName}' [{record.AssetID:X8}] has an unknown game.");
+        assetID = record.AssetID;
+        assetName = record.AssetName ?? "";
+        assetFileName = record.AssetFileName ?? "";
+        assetType = record.AssetType;
+        flags = record.Flags;
+        checksum = record.Checksum;
+        alignment = record.Alignment;
     }
 
     // use with DUPC VIL only
     protected Asset() { }
 
-    public Section_AHDR BuildAHDR(Platform platform) =>
-        HipHopFileEnumMapper.CreateAHDR(
-            assetID,
-            AssetKind,
-            HipHopFileEnumMapper.ToHipHop(flags),
-            new Section_ADBG(alignment, assetName, assetFileName, checksum),
-            Serialize(platform.Endianness()),
-            game,
-            platform);
+    public AssetRecord BuildAssetRecord(Platform platform) =>
+        AssetService.BuildAssetRecord(this, platform);
 
     public override string ToString() => $"{assetName} [{assetID:X8}]";
 

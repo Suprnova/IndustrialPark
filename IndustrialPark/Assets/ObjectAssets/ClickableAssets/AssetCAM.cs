@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Gizmos;
 using SharpDX;
@@ -171,7 +170,7 @@ public class AssetCAM : BaseAsset, IPositionableAsset
         }
     }
 
-    public AssetCAM(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+    public AssetCAM(AssetRecord record, EndianReader reader) : base(record, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         NormalizedForwardX = reader.ReadSingle();
@@ -213,7 +212,7 @@ public class AssetCAM : BaseAsset, IPositionableAsset
         };
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         base.Serialize(writer);
 

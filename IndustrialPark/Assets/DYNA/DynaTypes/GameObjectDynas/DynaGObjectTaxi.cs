@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -28,7 +27,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle TeleportTimer { get; set; }
 
-        public DynaGObjectTaxi(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Taxi, reader)
+        public DynaGObjectTaxi(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Taxi, reader)
         {
             Marker = reader.ReadUInt32();
             Camera = reader.ReadUInt32();
@@ -40,7 +39,7 @@ namespace IndustrialPark.Assets
             TeleportTimer = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Marker);

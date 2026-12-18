@@ -25,8 +25,8 @@ namespace IndustrialPark.Assets
     public abstract class ParticleSystem_Generic : GenericAssetDataContainer
     {
         public ParticleSystem_Generic() { }
-        public ParticleSystem_Generic(EndianBinaryReader reader) { }
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public ParticleSystem_Generic(EndianReader reader) { }
+        public override void Serialize(EndianWriter writer) { }
     }
 
     public class ParticleSystem_Waterfall : ParticleSystem_Generic
@@ -52,7 +52,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Kill_Y_Offset { get; set; }
 
         public ParticleSystem_Waterfall() { }
-        public ParticleSystem_Waterfall(EndianBinaryReader reader)
+        public ParticleSystem_Waterfall(EndianReader reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             WidthMin = reader.ReadSingle();
@@ -75,7 +75,7 @@ namespace IndustrialPark.Assets
             Kill_Y_Offset = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Flags.FlagValueInt);
             writer.Write(WidthMin);
@@ -93,7 +93,7 @@ namespace IndustrialPark.Assets
             writer.Write(HeightMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(Gravity);
             writer.Write(Kill_Y_Offset);
         }
@@ -116,7 +116,7 @@ namespace IndustrialPark.Assets
         public AssetColor Color { get; set; }
 
         public ParticleSystem_WaterfallMist() { }
-        public ParticleSystem_WaterfallMist(EndianBinaryReader reader)
+        public ParticleSystem_WaterfallMist(EndianReader reader)
         {
             LifeMin = reader.ReadSingle();
             LifeMax = reader.ReadSingle();
@@ -133,7 +133,7 @@ namespace IndustrialPark.Assets
             Color = reader.ReadColor();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(LifeMin);
             writer.Write(LifeMax);
@@ -147,7 +147,7 @@ namespace IndustrialPark.Assets
             writer.Write(RotationVelocityMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(new byte[0x18]);
         }
     }
@@ -170,7 +170,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Kill_YOffset{ get; set; }
 
         public ParticleSystem_WaterfallSplash() { }
-        public ParticleSystem_WaterfallSplash(EndianBinaryReader reader)
+        public ParticleSystem_WaterfallSplash(EndianReader reader)
         {
             LifeMin = reader.ReadSingle();
             LifeMax = reader.ReadSingle();
@@ -188,7 +188,7 @@ namespace IndustrialPark.Assets
             Kill_YOffset = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(LifeMin);
             writer.Write(LifeMax);
@@ -201,7 +201,7 @@ namespace IndustrialPark.Assets
             writer.Write(VelocityPitchMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(Gravity);
             writer.Write(Kill_YOffset);
             writer.Write(new byte[0x14]);
@@ -219,7 +219,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxRotSpeed { get; set; }
 
         public ParticleSystem_Snow() { }
-        public ParticleSystem_Snow(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_Snow(EndianReader reader) : base(reader)
         {
             Gravity = reader.ReadSingle();
             DriftForce = reader.ReadSingle();
@@ -230,7 +230,7 @@ namespace IndustrialPark.Assets
             MaxRotSpeed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Gravity);
             writer.Write(DriftForce);
@@ -250,14 +250,14 @@ namespace IndustrialPark.Assets
         public AssetSingle DropLength { get; set; }
 
         public ParticleSystem_Rain() { }
-        public ParticleSystem_Rain(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_Rain(EndianReader reader) : base(reader)
         {
             Gravity = reader.ReadSingle();
             DropWidth = reader.ReadSingle();
             DropLength = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Gravity);
             writer.Write(DropWidth);
@@ -281,7 +281,7 @@ namespace IndustrialPark.Assets
         public AssetSingle RandVelocity { get; set; }
 
         public ParticleSystem_EarthDust() { }
-        public ParticleSystem_EarthDust(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_EarthDust(EndianReader reader) : base(reader)
         {
             Gravity = reader.ReadSingle();
             Drift = reader.ReadSingle();
@@ -296,7 +296,7 @@ namespace IndustrialPark.Assets
             RandVelocity = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Gravity);
             writer.Write(Drift);
@@ -324,7 +324,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxAlpha { get; set; }
 
         public ParticleSystem_Pop() { }
-        public ParticleSystem_Pop(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_Pop(EndianReader reader) : base(reader)
         {
             Gravity = reader.ReadSingle();
             Drift = reader.ReadSingle();
@@ -335,7 +335,7 @@ namespace IndustrialPark.Assets
             MaxAlpha = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Gravity);
             writer.Write(Drift);
@@ -363,7 +363,7 @@ namespace IndustrialPark.Assets
         public AssetSingle RandVelocity { get; set; }
 
         public ParticleSystem_BurrowKick() { }
-        public ParticleSystem_BurrowKick(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_BurrowKick(EndianReader reader) : base(reader)
         {
             Gravity = reader.ReadSingle();
             Size = reader.ReadSingle();
@@ -378,7 +378,7 @@ namespace IndustrialPark.Assets
             RandVelocity = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Gravity);
             writer.Write(Size);
@@ -414,7 +414,7 @@ namespace IndustrialPark.Assets
         public AssetSingle RandVelocity { get; set; }
 
         public ParticleSystem_Puffer() { }
-        public ParticleSystem_Puffer(EndianBinaryReader reader) : base(reader)
+        public ParticleSystem_Puffer(EndianReader reader) : base(reader)
         {
             MinTimeOn = reader.ReadSingle();
             MaxTimeOn = reader.ReadSingle();
@@ -433,7 +433,7 @@ namespace IndustrialPark.Assets
             RandVelocity = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(MinTimeOn);
             writer.Write(MaxTimeOn);

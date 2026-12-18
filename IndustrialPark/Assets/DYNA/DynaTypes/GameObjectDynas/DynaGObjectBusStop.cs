@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -37,7 +36,7 @@ namespace IndustrialPark.Assets
             Delay = 1.5f;
         }
 
-        public DynaGObjectBusStop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BusStop, reader)
+        public DynaGObjectBusStop(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BusStop, reader)
         {
             Marker = reader.ReadUInt32();
             Player = (PlayerEnum)reader.ReadInt32();
@@ -46,7 +45,7 @@ namespace IndustrialPark.Assets
             Delay = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Marker);
             writer.Write((int)Player);

@@ -32,12 +32,12 @@ namespace IndustrialPark.Assets
             value = id;
         }
 
-        public AssetIdWrapper(EndianBinaryReader reader)
+        public AssetIdWrapper(EndianReader reader)
         {
             value = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(value);
         }

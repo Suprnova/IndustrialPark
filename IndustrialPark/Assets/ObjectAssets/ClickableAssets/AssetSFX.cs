@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -146,7 +145,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetSFX(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetSFX(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Flags.FlagValueShort = reader.ReadUInt16();
             Frequency = reader.ReadInt16();
@@ -161,7 +160,7 @@ namespace IndustrialPark.Assets
             _radius = reader.ReadSingle();
             _radius2 = reader.ReadSingle();
         }
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Flags.FlagValueShort);

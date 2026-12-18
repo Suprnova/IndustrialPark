@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using SharpDX;
@@ -29,8 +28,8 @@ public class DynaEffectBossBrain : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetID Dome { get; set; }
 
-    public DynaEffectBossBrain(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynamicKind.Unknown5, reader)
+    public DynaEffectBossBrain(AssetRecord record, EndianReader reader)
+        : base(record, DynamicKind.Unknown5, reader)
     {
         Flags.FlagValueInt = reader.ReadUInt32();
         PositionX = reader.ReadSingle();
@@ -45,7 +44,7 @@ public class DynaEffectBossBrain : RenderableDynaBase
         Dome = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Flags.FlagValueInt);
         writer.Write(PositionX);

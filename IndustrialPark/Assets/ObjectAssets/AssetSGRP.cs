@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
             Sound = sound;
         }
 
-        public SoundGroupInfo(EndianBinaryReader reader)
+        public SoundGroupInfo(EndianReader reader)
         {
             Sound = reader.ReadUInt32();
             Volume = reader.ReadSingle();
@@ -33,7 +32,7 @@ namespace IndustrialPark.Assets
             MaxPitchMult = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Sound);
             writer.Write(Volume);
@@ -85,7 +84,7 @@ namespace IndustrialPark.Assets
             Entries = new SoundGroupInfo[] { new SoundGroupInfo() };
         }
 
-        public AssetSGRP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetSGRP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             uPlayedMask = reader.ReadInt32();
 
@@ -109,7 +108,7 @@ namespace IndustrialPark.Assets
                 Entries[i] = new SoundGroupInfo(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(uPlayedMask);

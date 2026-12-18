@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -41,7 +40,7 @@ namespace IndustrialPark.Assets
             EndDistance = 400;
         }
 
-        public AssetFOG(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetFOG(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             _backgroundColor = reader.ReadColor();
             FogColor = reader.ReadColor();
@@ -52,12 +51,12 @@ namespace IndustrialPark.Assets
             FogType = reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 
-            writer.Write(_backgroundColor);
-            writer.Write(FogColor);
+            writer.WriteColor(_backgroundColor);
+            writer.WriteColor(FogColor);
             writer.Write(FogDensity);
             writer.Write(StartDistance);
             writer.Write(EndDistance);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Enums;
@@ -19,9 +18,9 @@ namespace IndustrialPark.Assets
         private TextureDictionary_0016 dictionary;
         private byte[] trailingBytes = [];
 
-        public AssetRWTX(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetRWTX(AssetRecord record, EndianReader reader) : base(record)
         {
-            ReadDictionary(reader.BaseStream, AHDR.data.Length);
+            ReadDictionary(reader.BaseStream, record.Data.Length);
         }
 
         public AssetRWTX(string assetName, byte[] data) : base(assetName, AssetType.Texture)
@@ -95,7 +94,7 @@ namespace IndustrialPark.Assets
             trailingBytes = trailing;
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(dictionary.GetBytes(RenderWareVersion));
             if (trailingBytes.Length > 0)

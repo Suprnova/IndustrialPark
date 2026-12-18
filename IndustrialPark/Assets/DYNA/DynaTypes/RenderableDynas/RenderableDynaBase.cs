@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System.Collections.Generic;
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
             _position = position;
         }
 
-        public RenderableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
+        public RenderableDynaBase(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader) { }
 
         public virtual AssetTransformation GetTransformation() => new AssetTransformation()
         {

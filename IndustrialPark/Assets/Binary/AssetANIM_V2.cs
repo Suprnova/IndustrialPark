@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -16,7 +15,7 @@ namespace IndustrialPark.Assets
 
         public AssetANIM_KeyFrame_V2() { }
 
-        public AssetANIM_KeyFrame_V2(EndianBinaryReader reader)
+        public AssetANIM_KeyFrame_V2(EndianReader reader)
         {
             Frame = reader.ReadUInt16();
             TranIndex = reader.ReadUInt16();
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
             QuatZ = reader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Frame);
             writer.Write(TranIndex);
@@ -63,7 +62,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public short[][] Offsets { get; set; }
 
-        public AssetANIM_V2(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetANIM_V2(AssetRecord record, EndianReader reader) : base(record)
         {
             reader.ReadUInt64();
             BoneCount = reader.ReadUInt16();
@@ -114,7 +113,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) => false;
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.WriteMagic("SKB1");
             writer.Write(0);

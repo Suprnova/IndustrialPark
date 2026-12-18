@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -15,16 +14,16 @@ namespace IndustrialPark.Assets
             Text = "";
         }
 
-        public AssetTEXT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetTEXT(AssetRecord record, EndianReader reader) : base(record)
         {
             var length = reader.ReadInt32();
             Text = reader.ReadString(length);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Text.Length);
-            writer.Write(Text);
+            writer.WriteRawString(Text);
 
             if (Text.Length == 0 || writer.BaseStream.Length % 4 != 0 || (writer.BaseStream.Length % 4 == 0 && Text[Text.Length - 1] != '\0'))
                 do

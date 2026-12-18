@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -72,7 +71,7 @@ public class DynaEffectLight : RenderableDynaBase
         LightCardScale = 1f;
     }
 
-    public DynaEffectLight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLight, reader)
+    public DynaEffectLight(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLight, reader)
     {
         LightType = (eLightType)reader.ReadUInt32();
         LightEffectID = reader.ReadUInt32();
@@ -89,7 +88,7 @@ public class DynaEffectLight : RenderableDynaBase
         LightCardScale = reader.ReadSingle();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write((uint)LightType);
         writer.Write(LightEffectID);

@@ -29,7 +29,7 @@ namespace IndustrialPark.Assets
             _game = game;
         }
 
-        public ShrapnelLocation(EndianBinaryReader reader, GameVersion game) : this(game)
+        public ShrapnelLocation(EndianReader reader, GameVersion game) : this(game)
         {
             FragLocationType = (IShrapnelFragLocationType)reader.ReadInt32();
 
@@ -48,7 +48,7 @@ namespace IndustrialPark.Assets
                     throw new Exception("Error reading SHRP padding: non-padding byte found at " + (reader.BaseStream.Position - 1).ToString());
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((int)FragLocationType);
 
@@ -72,12 +72,12 @@ namespace IndustrialPark.Assets
 
         public ShrapnelLocation_TSSM(GameVersion game) : base(game) { }
 
-        public ShrapnelLocation_TSSM(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public ShrapnelLocation_TSSM(EndianReader reader, GameVersion game) : base(reader, game)
         {
             RandRadius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(RandRadius);

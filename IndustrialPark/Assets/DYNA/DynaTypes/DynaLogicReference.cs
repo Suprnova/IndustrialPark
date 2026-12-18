@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -14,12 +13,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Initial { get; set; }
 
-        public DynaLogicReference(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicReference, reader)
+        public DynaLogicReference(AssetRecord record, EndianReader reader) : base(record, DynamicKind.LogicReference, reader)
         {
             Initial = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Initial);
         }

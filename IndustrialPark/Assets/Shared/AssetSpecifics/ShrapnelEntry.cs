@@ -46,7 +46,7 @@ namespace IndustrialPark.Assets
             ShrapnelType = type;
         }
 
-        public Shrapnel(GameVersion game, IShrapnelType type, EndianBinaryReader reader) : this(game, type)
+        public Shrapnel(GameVersion game, IShrapnelType type, EndianReader reader) : this(game, type)
         {
             ID = reader.ReadUInt32();
             ParentID = reader.ReadUInt32();
@@ -55,7 +55,7 @@ namespace IndustrialPark.Assets
             Delay = reader.ReadSingle();
         }
 
-        public void SerializeEntryShrpBase(EndianBinaryWriter writer)
+        public void SerializeEntryShrpBase(EndianWriter writer)
         {
             writer.Write((int)ShrapnelType);
             writer.Write(ID);
@@ -67,14 +67,14 @@ namespace IndustrialPark.Assets
 
         private byte padB => (byte)((game >= GameVersion.ROTU) ? 0x00 : 0xCD);
 
-        protected void ReadPad(EndianBinaryReader reader, int count)
+        protected void ReadPad(EndianReader reader, int count)
         {
             for (int i = 0; i < count; i++)
                 if (reader.ReadByte() != padB)
                     throw new Exception("Error reading SHRP padding: non-padding byte found at " + (reader.BaseStream.Position - 1).ToString("x"));
         }
 
-        protected void WritePad(EndianBinaryWriter writer, int count)
+        protected void WritePad(EndianWriter writer, int count)
         {
             for (int i = 0; i < count; i++)
                 writer.Write(padB);
@@ -82,7 +82,7 @@ namespace IndustrialPark.Assets
 
         protected static ShrapnelLocation ShrapnelLocation(GameVersion game) =>
             game >= GameVersion.Incredibles ? new ShrapnelLocation_TSSM(game) : new ShrapnelLocation(game);
-        protected static ShrapnelLocation ShrapnelLocation(EndianBinaryReader reader, GameVersion game) =>
+        protected static ShrapnelLocation ShrapnelLocation(EndianReader reader, GameVersion game) =>
             game >= GameVersion.Incredibles ? new ShrapnelLocation_TSSM(reader, game) : new ShrapnelLocation(reader, game);
 
         public override string ToString()
@@ -118,7 +118,7 @@ namespace IndustrialPark.Assets
             Velocity = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Particle(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Particle, reader)
+        public ShrapnelEntry_Particle(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Particle, reader)
         {
             Source = ShrapnelLocation(reader, game);
             Velocity = ShrapnelLocation(reader, game);
@@ -141,7 +141,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -226,7 +226,7 @@ namespace IndustrialPark.Assets
             LightInfo = new ShrapnelLightInfo();
         }
 
-        public ShrapnelEntry_Projectile(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Projectile, reader)
+        public ShrapnelEntry_Projectile(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Projectile, reader)
         {
             Model = reader.ReadUInt32();
             reader.ReadInt32();
@@ -267,7 +267,7 @@ namespace IndustrialPark.Assets
                 LightInfo = new ShrapnelLightInfo();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -337,14 +337,14 @@ namespace IndustrialPark.Assets
             End = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Lightning(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Lightning, reader)
+        public ShrapnelEntry_Lightning(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Lightning, reader)
         {
             Start = ShrapnelLocation(reader, game);
             End = ShrapnelLocation(reader, game);
             ReadPad(reader, 0x8);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
             Start.Serialize(writer);
@@ -373,7 +373,7 @@ namespace IndustrialPark.Assets
             Source = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Sound(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Sound, reader)
+        public ShrapnelEntry_Sound(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Sound, reader)
         {
             Sound = reader.ReadUInt32();
             Source = ShrapnelLocation(reader, game);
@@ -385,7 +385,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -482,7 +482,7 @@ namespace IndustrialPark.Assets
 
         public ShrapnelEntry_Shockwave(GameVersion game) : base(game, IShrapnelType.Shockwave) { }
 
-        public ShrapnelEntry_Shockwave(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Shockwave, reader)
+        public ShrapnelEntry_Shockwave(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Shockwave, reader)
         {
             Model = reader.ReadUInt32();
             BirthRadius = reader.ReadSingle();
@@ -501,7 +501,7 @@ namespace IndustrialPark.Assets
             DeathColorAlpha = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -544,14 +544,14 @@ namespace IndustrialPark.Assets
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Explosion(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Explosion, reader)
+        public ShrapnelEntry_Explosion(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Explosion, reader)
         {
             ExplosionType = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
             Flags.FlagValueInt = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -587,7 +587,7 @@ namespace IndustrialPark.Assets
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Distortion(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Distortion, reader)
+        public ShrapnelEntry_Distortion(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Distortion, reader)
         {
             Type = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
@@ -599,7 +599,7 @@ namespace IndustrialPark.Assets
             RepeatDelay = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -647,7 +647,7 @@ namespace IndustrialPark.Assets
             Bound = new xBound();
         }
 
-        public ShrapnelEntry_Fire(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Fire, reader)
+        public ShrapnelEntry_Fire(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Fire, reader)
         {
             Location = ShrapnelLocation(reader, game);
             Flags.FlagValueInt = reader.ReadUInt32();
@@ -669,7 +669,7 @@ namespace IndustrialPark.Assets
                 Bound = new xBound();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -717,13 +717,13 @@ namespace IndustrialPark.Assets
             LightInfo = new ShrapnelLightInfo();
         }
 
-        public ShrapnelEntry_Light(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Light, reader)
+        public ShrapnelEntry_Light(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Light, reader)
         {
             Location = ShrapnelLocation(reader, game);
             LightInfo = new ShrapnelLightInfo(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
 
@@ -750,7 +750,7 @@ namespace IndustrialPark.Assets
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Smoke(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Smoke, reader)
+        public ShrapnelEntry_Smoke(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Smoke, reader)
         {
             ParticleEmitterID = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
@@ -758,7 +758,7 @@ namespace IndustrialPark.Assets
             Radius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
             writer.Write(ParticleEmitterID);
@@ -799,7 +799,7 @@ namespace IndustrialPark.Assets
             Velocity = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Goo(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Goo, reader)
+        public ShrapnelEntry_Goo(EndianReader reader, GameVersion game) : base(game, IShrapnelType.Goo, reader)
         {
             DropModelInfoID = reader.ReadUInt32();
             reader.ReadInt32();
@@ -813,7 +813,7 @@ namespace IndustrialPark.Assets
             MaxScale = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeEntryShrpBase(writer);
             writer.Write(DropModelInfoID);

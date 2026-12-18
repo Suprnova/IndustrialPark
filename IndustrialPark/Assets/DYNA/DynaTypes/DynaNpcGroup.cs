@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -13,12 +12,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int MaxAttackers { get; set; }
 
-        public DynaNPCGroup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCGroup, reader)
+        public DynaNPCGroup(AssetRecord record, EndianReader reader) : base(record, DynamicKind.NPCGroup, reader)
         {
             MaxAttackers = reader.ReadInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(MaxAttackers);
         }

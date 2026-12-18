@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -20,7 +19,7 @@ namespace IndustrialPark.Assets
             Motion = new Motion_Pendulum(game);
         }
 
-        public AssetPEND(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPEND(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Motion = new Motion_Pendulum(reader, game);
 
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
             Q3t = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             Motion.Serialize(writer);

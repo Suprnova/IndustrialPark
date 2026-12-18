@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
         public uint BeadOpacity { get; set; }
 
         public DynaHudCompassSystem(string assetName) : base(assetName, DynamicKind.HUDCompassSystem) { }
-        public DynaHudCompassSystem(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDCompassSystem, reader)
+        public DynaHudCompassSystem(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDCompassSystem, reader)
         {
             Radius = reader.ReadSingle();
             CenterY = reader.ReadSingle();
@@ -48,7 +47,7 @@ namespace IndustrialPark.Assets
             BeadOpacity = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Radius);
             writer.Write(CenterY);

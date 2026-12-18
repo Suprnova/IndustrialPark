@@ -1,4 +1,4 @@
-﻿using RenderWareFile;
+using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using System;
@@ -138,15 +138,18 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
     [Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
     public byte[] VertData { get; set; }
 
-    public HI_Tags_BEEF02(EndianBinaryReader reader, Endianness endianness)
+    public HI_Tags_BEEF02(EndianReader reader, Endianness endianness)
     {
-        reader.endianness = Endianness.Little;
-        reader.ReadInt32();
-        reader.ReadInt32();
-        RenderWareVersion = reader.ReadInt32();
-        reader.ReadChars(4);
+        using (var leReader = reader.WithEndianness(Endianness.Little))
+        {
+            leReader.ReadInt32();
+            leReader.ReadInt32();
+            RenderWareVersion = leReader.ReadInt32();
+            leReader.ReadChars(4);
+        }
 
-        reader.endianness = endianness;
+        using var dataReader = reader.WithEndianness(endianness);
+        reader = dataReader;
 
         Version = reader.ReadInt32();
         int jspNodeCount = reader.ReadInt32();
@@ -242,12 +245,12 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
         stripVecList = [];
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var fileStart = writer.BaseStream.Position;
         writer.Write(new byte[12]);
 
-        writer.Write("JSP\0");
+        writer.WriteRawString("JSP\0");
 
         writer.Write(Version);
         writer.Write(jspNodeList.Length);
@@ -316,19 +319,16 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
                 writer.Write(VertData);
         }
 
-        var endian = writer.endianness;
-        writer.endianness = Endianness.Little;
-
         var fileEnd = writer.BaseStream.Position;
 
         writer.BaseStream.Position = fileStart;
+        using var leWriter = writer.WithEndianness(Endianness.Little);
 
-        writer.Write((int)RenderWareFile.Section.HI_TAGS_BEEF02);
-        writer.Write((uint)(fileEnd - fileStart - 0xC));
-        writer.Write(RenderWareVersion);
+        leWriter.Write((int)RenderWareFile.Section.HI_TAGS_BEEF02);
+        leWriter.Write((uint)(fileEnd - fileStart - 0xC));
+        leWriter.Write(RenderWareVersion);
 
         writer.BaseStream.Position = fileEnd;
-        writer.endianness = endian;
     }
 
     #region JSPNodeTreeSplit

@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -159,7 +158,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryNameParSystem)]
         public ParticleSystem_Generic ParticleSystem { get; set; }
 
-        public DynaEffectParticleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectParticleGenerator, reader)
+        public DynaEffectParticleGenerator(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectParticleGenerator, reader)
         {
             ParticleGeneratorFlags.FlagValueByte = reader.ReadByte();
             AttachFlags.FlagValueByte = reader.ReadByte();
@@ -268,7 +267,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(ParticleGeneratorFlags.FlagValueByte);
             writer.Write(AttachFlags.FlagValueByte);

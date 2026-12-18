@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -16,13 +15,13 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Text { get; set; }
 
-        public DynaHudText(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDText, reader)
+        public DynaHudText(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDText, reader)
         {
             TextBox = reader.ReadUInt32();
             Text = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaHud(writer);
             writer.Write(TextBox);

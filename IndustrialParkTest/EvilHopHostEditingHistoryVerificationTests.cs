@@ -141,7 +141,7 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         Assert.Empty(exportPropInfo.GetCustomAttributes(typeof(EditorAttribute), inherit: false));
         Assert.Empty(importPropInfo.GetCustomAttributes(typeof(EditorAttribute), inherit: false));
 
-        using var reader = new EndianBinaryReader(new byte[] { 1, 2, 3, 4 }, Endianness.Little);
+        using var reader = EndianIO.CreateReader(new byte[] { 1, 2, 3, 4 }, Endianness.Little);
         var cutsceneData = new CutsceneDataGeneric(reader, 4);
         var descriptor = DynamicTypeDescriptor.Create(cutsceneData);
         var props = TypeDescriptor.GetProperties(descriptor);

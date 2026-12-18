@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -26,7 +25,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID DecrementSound { get; set; }
 
-        public DynaHudMeter(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaHudMeter(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             StartValue = reader.ReadSingle();
             MinValue = reader.ReadSingle();
@@ -39,7 +38,7 @@ namespace IndustrialPark.Assets
             DecrementSound = reader.ReadUInt32();
         }
 
-        protected void SerializeDynaHudMeter(EndianBinaryWriter writer)
+        protected void SerializeDynaHudMeter(EndianWriter writer)
         {
             SerializeDynaHud(writer);
             writer.Write(StartValue);

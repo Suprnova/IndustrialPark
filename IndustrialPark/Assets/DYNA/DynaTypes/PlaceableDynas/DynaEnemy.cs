@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System;
@@ -180,7 +179,7 @@ namespace IndustrialPark.Assets
             _color = new Vector4(1f);
         }
 
-        public DynaEnemy(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaEnemy(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             PseudoAssetID = reader.ReadUInt32();
             PseudoAssetType = reader.ReadByte();
@@ -202,7 +201,7 @@ namespace IndustrialPark.Assets
             Animation = reader.ReadUInt32();
         }
 
-        protected void SerializeEntityDyna(EndianBinaryWriter writer)
+        protected void SerializeEntityDyna(EndianWriter writer)
         {
             writer.Write(PseudoAssetID);
             writer.Write(PseudoAssetType);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -14,12 +13,12 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public AssetCNTR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetCNTR(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Count = reader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Count);

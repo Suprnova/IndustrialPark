@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -19,12 +18,12 @@ namespace IndustrialPark.Assets
             Flythrough = 0;
         }
 
-        public DynaGObjectFlythrough(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Flythrough, reader)
+        public DynaGObjectFlythrough(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Flythrough, reader)
         {
             Flythrough = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Flythrough);
         }

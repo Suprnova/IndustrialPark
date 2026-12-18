@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -73,7 +72,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle TargetTextureSizeY { get; set; }
 
-        public DynaGObjectTurret(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Turret, reader)
+        public DynaGObjectTurret(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Turret, reader)
         {
             BaseObject = reader.ReadUInt32();
             GunObject = reader.ReadUInt32();
@@ -107,7 +106,7 @@ namespace IndustrialPark.Assets
             TargetTextureSizeY = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(BaseObject);
             writer.Write(GunObject);
@@ -125,7 +124,7 @@ namespace IndustrialPark.Assets
             writer.Write(CameraOffsetY);
             writer.Write(CameraOffsetZ);
             writer.Write(FinalPointer);
-            writer.Write(LaserColor);
+            writer.WriteColor(LaserColor);
             writer.Write(Offset1X);
             writer.Write(Offset1Y);
             writer.Write(Offset1Z);

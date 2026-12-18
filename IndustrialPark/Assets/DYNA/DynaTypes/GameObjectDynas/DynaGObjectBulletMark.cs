@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -22,14 +21,14 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Lifetime { get; set; }
 
-        public DynaGObjectBulletMark(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BulletMark, reader)
+        public DynaGObjectBulletMark(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BulletMark, reader)
         {
             TextureID = reader.ReadUInt32();
             Size = reader.ReadSingle();
             Lifetime = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(TextureID);
             writer.Write(Size);

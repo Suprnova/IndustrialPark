@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
         public AssetSingle TesterDataSecondParam { get; set; }
 
         public OneLiner() { }
-        public OneLiner(EndianBinaryReader reader)
+        public OneLiner(EndianReader reader)
         {
             SoundGroupNameHash = reader.ReadUInt32();
             SoundStartDelay = reader.ReadSingle();
@@ -57,7 +56,7 @@ namespace IndustrialPark.Assets
             TesterDataSecondParam = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(SoundGroupNameHash);
             writer.Write(SoundStartDelay);
@@ -94,7 +93,7 @@ namespace IndustrialPark.Assets
             OneLiners = new OneLiner[0];
         }
 
-        public AssetONEL(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetONEL(AssetRecord record, EndianReader reader) : base(record)
         {
             int num = reader.ReadInt32();
             OneLiners = new OneLiner[num];
@@ -103,7 +102,7 @@ namespace IndustrialPark.Assets
             reader.ReadBytes(unkByteCount);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(OneLiners.Length);
             foreach (var state in OneLiners)

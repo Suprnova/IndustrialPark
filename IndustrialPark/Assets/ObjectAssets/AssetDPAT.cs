@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 
 namespace IndustrialPark.Assets
 {
@@ -6,9 +5,9 @@ namespace IndustrialPark.Assets
     {
         public AssetDPAT(string assetName) : base(assetName, AssetType.Dispatcher, BaseAssetType.Dispatcher) { }
 
-        public AssetDPAT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader) { }
+        public AssetDPAT(AssetRecord record, EndianReader reader) : base(record, reader) { }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             SerializeLinks(writer);

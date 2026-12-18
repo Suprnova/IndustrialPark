@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 
 namespace IndustrialPark.Assets;
@@ -9,9 +8,9 @@ public class DynaEnemyIN2Bomber : DynaEnemyIN2
     protected override short constVersion => 1;
 
     public DynaEnemyIN2Bomber(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyIN2Bomber, position) { }
-    public DynaEnemyIN2Bomber(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyIN2Bomber, reader) { }
+    public DynaEnemyIN2Bomber(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyIN2Bomber, reader) { }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         SerializeDynaEnemyIN2(writer);
     }

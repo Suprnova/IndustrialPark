@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -319,7 +318,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetNPC(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetNPC(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             ActivateRadius = reader.ReadSingle();
             ActivateFOV = reader.ReadSingle();
@@ -356,7 +355,7 @@ namespace IndustrialPark.Assets
             MinGameDifficulty = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(ActivateRadius);

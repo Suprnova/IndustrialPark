@@ -593,15 +593,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private static object CreatePastedInstance(Type type, GameVersion game, byte[] item)
         {
-            using (var reader = new EndianBinaryReader(item, Endianness.Little))
+            using (var reader = EndianIO.CreateReader(item, Endianness.Little))
             {
                 if (type == typeof(PipeInfo))
                     return PipeInfo.Read(reader, game);
-                ConstructorInfo constructor = type.GetConstructor([typeof(EndianBinaryReader), typeof(GameVersion)]);
+                ConstructorInfo constructor = type.GetConstructor([typeof(EndianReader), typeof(GameVersion)]);
                 if (constructor != null)
                     return constructor.Invoke([reader, game]);
 
-                constructor = type.GetConstructor([typeof(EndianBinaryReader)]);
+                constructor = type.GetConstructor([typeof(EndianReader)]);
                 if (constructor != null)
                     return constructor.Invoke([reader]);
             }

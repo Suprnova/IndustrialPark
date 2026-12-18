@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System;
@@ -54,7 +53,7 @@ public class AssetSDFX : BaseAsset, IPositionableAsset, IAssetCopyPasteTransform
         _position = position;
     }
 
-    public AssetSDFX(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+    public AssetSDFX(AssetRecord record, EndianReader reader) : base(record, reader)
     {
         _soundGroup = reader.ReadUInt32();
         Emitter = reader.ReadUInt32();
@@ -62,7 +61,7 @@ public class AssetSDFX : BaseAsset, IPositionableAsset, IAssetCopyPasteTransform
         SDFXFlags.FlagValueInt = reader.ReadUInt32();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         base.Serialize(writer);
         writer.Write(_soundGroup);

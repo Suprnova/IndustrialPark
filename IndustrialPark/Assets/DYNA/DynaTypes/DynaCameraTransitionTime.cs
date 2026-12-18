@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -30,7 +29,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle mDecel { get; set; }
 
-        public DynaCameraTransitionTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraTransitionTime, reader)
+        public DynaCameraTransitionTime(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CameraTransitionTime, reader)
         {
             mVersion = reader.ReadUInt32();
             mType = reader.ReadInt32();
@@ -41,7 +40,7 @@ namespace IndustrialPark.Assets
             mDecel = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(mVersion);
             writer.Write(mType);

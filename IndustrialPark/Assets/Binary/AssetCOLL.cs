@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -14,7 +13,7 @@ namespace IndustrialPark.Assets
         public AssetID CameraCollisionModel { get; set; }
 
         public EntryCOLL() { }
-        public EntryCOLL(EndianBinaryReader reader)
+        public EntryCOLL(EndianReader reader)
         {
             Model = reader.ReadUInt32();
             CollisionModel = reader.ReadUInt32();
@@ -40,7 +39,7 @@ namespace IndustrialPark.Assets
             return Model.GetHashCode();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Model);
             writer.Write(CollisionModel);
@@ -61,15 +60,15 @@ namespace IndustrialPark.Assets
             _entries = [];
         }
 
-        public AssetCOLL(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetCOLL(AssetRecord record, EndianReader reader) : base(record)
         {
             var len = reader.ReadInt32();
-            _entries = [with(len)];
+            _entries = new(len);
             for (int i = 0; i < len; i++)
                 _entries.Add(new EntryCOLL(reader));
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Entries.Length);
 

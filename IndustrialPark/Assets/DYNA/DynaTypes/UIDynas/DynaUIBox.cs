@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System;
 using System.ComponentModel;
@@ -26,7 +25,7 @@ namespace IndustrialPark.Assets
             Color = new AssetColor();
         }
 
-        public UIBoxPart(EndianBinaryReader reader)
+        public UIBoxPart(EndianReader reader)
         {
             Texture = reader.ReadUInt32();
             Color = reader.ReadColor();
@@ -45,10 +44,10 @@ namespace IndustrialPark.Assets
             reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Texture);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(uv1u);
             writer.Write(uv1v);
             writer.Write(uv2u);
@@ -107,7 +106,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public byte ForceAlphaWrite { get; set; }
 
-        public DynaUIBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIBox, reader)
+        public DynaUIBox(AssetRecord record, EndianReader reader) : base(record, DynamicKind.UIBox, reader)
         {
             _parts = new UIBoxPart[9];
             for (int i = 0; i < _parts.Length; i++)
@@ -129,7 +128,7 @@ namespace IndustrialPark.Assets
             reader.ReadByte();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaUI(writer);
 

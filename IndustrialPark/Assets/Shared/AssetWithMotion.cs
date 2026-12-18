@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 
 namespace IndustrialPark.Assets
@@ -7,7 +6,7 @@ namespace IndustrialPark.Assets
     {
         public AssetWithMotion(string assetName, AssetType assetType, BaseAssetType baseAssetType, Vector3 position) : base(assetName, assetType, baseAssetType, position) { }
 
-        public AssetWithMotion(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader) { }
+        public AssetWithMotion(AssetRecord record, EndianReader reader) : base(record, reader) { }
 
         private Motion _motion;
         private DynamicTypeDescriptor _motionDescriptor;

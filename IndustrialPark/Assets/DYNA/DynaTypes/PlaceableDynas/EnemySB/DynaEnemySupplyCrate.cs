@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -44,12 +43,12 @@ namespace IndustrialPark.Assets
             };
         }
 
-        public DynaEnemySupplyCrate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBSupplyCrate, reader)
+        public DynaEnemySupplyCrate(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemySBSupplyCrate, reader)
         {
             MovePoint = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeEntityDyna(writer);
             writer.Write(MovePoint);

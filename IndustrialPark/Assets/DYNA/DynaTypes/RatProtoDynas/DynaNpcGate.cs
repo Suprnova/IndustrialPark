@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
@@ -19,7 +18,7 @@ public class DynaNpcGate : AssetDYNA
     [Category(dynaCategoryName)]
     public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-    public DynaNpcGate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyNPCGate, reader)
+    public DynaNpcGate(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyNPCGate, reader)
     {
         NpcWallsGroup = reader.ReadUInt32();
         GateFacing = reader.ReadUInt32();
@@ -27,7 +26,7 @@ public class DynaNpcGate : AssetDYNA
         Flags.FlagValueInt = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(NpcWallsGroup);
         writer.Write(GateFacing);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -21,7 +20,7 @@ namespace IndustrialPark.Assets
             _progressLinks = new Link[0];
         }
 
-        public AssetPGRS(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPGRS(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             int progressLinkCount = reader.ReadInt32();
 
@@ -30,7 +29,7 @@ namespace IndustrialPark.Assets
                 _progressLinks[i] = new Link(reader, LinkType.Progress, game);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(_progressLinks.Length);

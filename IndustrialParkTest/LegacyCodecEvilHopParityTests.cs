@@ -336,7 +336,7 @@ public class LegacyCodecEvilHopParityTests
 
         byte[] initialBytes;
         uint assetId = BKDRHash.Calculate($"TEST_PARS_{game}_{platform}");
-        using (var writer = new EndianBinaryWriter(endianness))
+        using (var writer = EndianIO.CreateWriter(endianness))
         {
             writer.Write(assetId);
             writer.Write((byte)BaseAssetType.ParticleSystem);
@@ -395,7 +395,7 @@ public class LegacyCodecEvilHopParityTests
 
         byte[] initialBytes;
         uint assetId = BKDRHash.Calculate($"TEST_PARS_CMD_{game}_{platform}");
-        using (var writer = new EndianBinaryWriter(endianness))
+        using (var writer = EndianIO.CreateWriter(endianness))
         {
             writer.Write(assetId);
             writer.Write((byte)BaseAssetType.ParticleSystem);

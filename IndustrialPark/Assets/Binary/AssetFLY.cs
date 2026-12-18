@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -50,7 +49,7 @@ namespace IndustrialPark.Assets
                 CameraNormalizedBackward.NearEqual(other.CameraNormalizedBackward);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(FrameNumber);
             writer.Write(CameraNormalizedRight.X);
@@ -83,24 +82,24 @@ namespace IndustrialPark.Assets
             Frames = new FlyFrame[0];
         }
 
-        public AssetFLY(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetFLY(AssetRecord record, EndianReader reader) : base(record)
         {
             List<FlyFrame> entries = new List<FlyFrame>();
 
-            reader.endianness = Endianness.Little;
+            using var leReader = reader.WithEndianness(Endianness.Little);
 
-            while (reader.BaseStream.Position < reader.BaseStream.Length)
-                entries.Add(new FlyFrame(reader));
+            while (leReader.BaseStream.Position < leReader.BaseStream.Length)
+                entries.Add(new FlyFrame(leReader));
 
             Frames = entries.ToArray();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
-            writer.endianness = Endianness.Little;
+            using var leWriter = writer.WithEndianness(Endianness.Little);
 
             foreach (var f in Frames)
-                f.Serialize(writer);
+                f.Serialize(leWriter);
         }
     }
 }

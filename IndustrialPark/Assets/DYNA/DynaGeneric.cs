@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -14,11 +13,11 @@ public class DynaGeneric : AssetDYNA
     public override string AssetInfo => !Type.IsKnownDynamicKind() ? $"0x{(uint)Type:X8}" : base.AssetInfo;
     public override string TypeString => !Type.IsKnownDynamicKind() ? Archives.AssetTypeContainer.AssetTypeToString(AssetKind) : base.TypeString;
 
-    public DynaGeneric(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaGeneric(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
     {
-        int len = AHDR.data.Length > 0 ? AHDR.data.Length : (int)reader.BaseStream.Length;
+        int len = record.Data.Length > 0 ? record.Data.Length : (int)reader.BaseStream.Length;
         Data = reader.ReadBytes(len - 16 - _links.Length * Link.sizeOfStruct);
-        this.endianness = reader.endianness;
+        this.endianness = reader.Endianness.ToIndustrialParkEndianness();
     }
 
     [Category(dynaCategoryName)]
@@ -30,14 +29,14 @@ public class DynaGeneric : AssetDYNA
         get
         {
             var values = new List<AssetID>();
-            using var reader = new EndianBinaryReader(Data, endianness);
-            while (!reader.EndOfStream)
+            using var reader = EndianIO.CreateReader(Data, endianness);
+            while (!reader.IsEndOfStream())
                 values.Add(reader.ReadUInt32());
             return values.ToArray();
         }
         set
         {
-            using var writer = new EndianBinaryWriter(endianness);
+            using var writer = EndianIO.CreateWriter(endianness);
             foreach (var f in value)
                 writer.Write(f);
             Data = writer.ToArray();
@@ -50,21 +49,21 @@ public class DynaGeneric : AssetDYNA
         get
         {
             var values = new List<AssetSingle>();
-            using var reader = new EndianBinaryReader(Data, endianness);
-            while (!reader.EndOfStream)
+            using var reader = EndianIO.CreateReader(Data, endianness);
+            while (!reader.IsEndOfStream())
                 values.Add(reader.ReadSingle());
             return values.ToArray();
         }
         set
         {
-            using var writer = new EndianBinaryWriter(endianness);
+            using var writer = EndianIO.CreateWriter(endianness);
             foreach (var f in value)
                 writer.Write(f);
             Data = writer.ToArray();
         }
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Data);
     }

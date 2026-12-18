@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -96,7 +95,7 @@ namespace IndustrialPark.Assets
             LightColor = new AssetColor();
         }
 
-        public DynaEffectSparkEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSparkEmitter, reader)
+        public DynaEffectSparkEmitter(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectSparkEmitter, reader)
         {
             UpdateDistance = reader.ReadSingle();
             Texture = reader.ReadUInt32();
@@ -131,7 +130,7 @@ namespace IndustrialPark.Assets
             SoundAsset = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(UpdateDistance);
             writer.Write(Texture);

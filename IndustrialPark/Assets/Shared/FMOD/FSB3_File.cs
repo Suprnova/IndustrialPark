@@ -61,9 +61,9 @@ namespace IndustrialPark.Assets
 
         public int TotalFSBSize => 0x18 + Header.TotalHeadersSize + Header.TotalDataSize;
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
-            using (var fsbWriter = new EndianBinaryWriter(Endianness.Little))
+            using (var fsbWriter = EndianIO.CreateWriter(Endianness.Little))
             {
                 fsbWriter.BaseStream.Position = 0x18;
 

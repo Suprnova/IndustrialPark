@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -88,7 +87,7 @@ namespace IndustrialPark.Assets
 
         public static uint chainPointMVPTlast = 0;
 
-        public AssetMVPT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetMVPT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             Weight = reader.ReadUInt16();
@@ -110,7 +109,7 @@ namespace IndustrialPark.Assets
                 NextMovePoints[i] = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

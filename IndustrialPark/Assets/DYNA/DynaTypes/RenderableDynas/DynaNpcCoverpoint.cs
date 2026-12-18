@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -16,7 +15,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Obj_AssetID { get; set; }
 
-        public DynaNPCCoverpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCCoverPoint, reader)
+        public DynaNPCCoverpoint(AssetRecord record, EndianReader reader) : base(record, DynamicKind.NPCCoverPoint, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
             Obj_AssetID = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(_position.X);
             writer.Write(_position.Y);

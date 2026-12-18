@@ -92,7 +92,7 @@ public class ArchiveSaveTests : IDisposable
 
     private sealed class FailingSerializeAsset(string assetName) : Asset(assetName, AssetType.RawImage)
     {
-        public override void Serialize(EndianBinaryWriter writer) =>
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer) =>
             throw new InvalidOperationException("Simulated serialization failure");
     }
 

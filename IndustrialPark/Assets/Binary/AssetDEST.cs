@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
         {
             Animations = new AssetID[0];
         }
-        public DestState(EndianBinaryReader reader)
+        public DestState(EndianReader reader)
         {
             Percent = reader.ReadInt32();
             Model = reader.ReadUInt32();
@@ -46,7 +45,7 @@ namespace IndustrialPark.Assets
                 Animations[i] = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Percent);
             writer.Write(Model);
@@ -109,7 +108,7 @@ namespace IndustrialPark.Assets
             States = new DestState[0];
         }
 
-        public AssetDEST(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetDEST(AssetRecord record, EndianReader reader) : base(record)
         {
             ModelInfo = reader.ReadUInt32();
             int numStates = reader.ReadInt32();
@@ -136,7 +135,7 @@ namespace IndustrialPark.Assets
                 States[i] = new DestState(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             writer.Write(ModelInfo);

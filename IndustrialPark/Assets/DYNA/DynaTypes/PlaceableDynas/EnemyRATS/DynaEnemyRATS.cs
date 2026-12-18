@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -25,7 +24,7 @@ public abstract class DynaEnemyRATS : DynaEnemy
         Flags.FlagValueInt = 1;
     }
 
-    public DynaEnemyRATS(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaEnemyRATS(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
     {
         LightkitID = reader.ReadUInt32();
         npcWalls = reader.ReadUInt32();
@@ -34,7 +33,7 @@ public abstract class DynaEnemyRATS : DynaEnemy
         Flags.FlagValueInt = reader.ReadUInt32();
     }
 
-    protected void SerializeDynaEnemyRATS(EndianBinaryWriter writer)
+    protected void SerializeDynaEnemyRATS(EndianWriter writer)
     {
         SerializeEntityDyna(writer);
         writer.Write(LightkitID);

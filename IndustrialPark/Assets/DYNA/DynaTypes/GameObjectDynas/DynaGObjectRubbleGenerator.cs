@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -65,7 +64,7 @@ namespace IndustrialPark.Assets
             Models = new AssetID[0];
         }
 
-        public DynaGObjectRubbleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RubbleGenerator, reader)
+        public DynaGObjectRubbleGenerator(AssetRecord record, EndianReader reader) : base(record, DynamicKind.RubbleGenerator, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             SpawnFromMarker = reader.ReadUInt32();
@@ -97,7 +96,7 @@ namespace IndustrialPark.Assets
                 Models[i] = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Flags.FlagValueInt);

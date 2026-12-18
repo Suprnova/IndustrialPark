@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte EndEnabled { get; set; }
 
-        public DynaLogicFunctionGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicFunctionGenerator, reader)
+        public DynaLogicFunctionGenerator(AssetRecord record, EndianReader reader) : base(record, DynamicKind.LogicFunctionGenerator, reader)
         {
             StartCycleWidth = reader.ReadSingle();
             MiddleCycleWidth = reader.ReadSingle();
@@ -45,7 +44,7 @@ namespace IndustrialPark.Assets
             EndEnabled = reader.ReadByte();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(StartCycleWidth);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -37,7 +36,7 @@ public class DynaEffectScreenWarp : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetSingle TriggerDistance { get; set; }
 
-    public DynaEffectScreenWarp(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectScreenWarp, reader)
+    public DynaEffectScreenWarp(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectScreenWarp, reader)
     {
         EffectType = reader.ReadUInt32();
         Flags.FlagValueInt = reader.ReadUInt32();
@@ -50,7 +49,7 @@ public class DynaEffectScreenWarp : RenderableDynaBase
         TriggerDistance = reader.ReadSingle();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(EffectType);
         writer.Write(Flags.FlagValueInt);

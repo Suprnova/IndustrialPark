@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
@@ -204,7 +203,7 @@ namespace IndustrialPark.Assets
         public static PipeInfo Create(GameVersion game) => game >= GameVersion.Incredibles
             ? new PipeInfoMovie(game) : new PipeInfoBFBB(game);
 
-        public static PipeInfo Read(EndianBinaryReader reader, GameVersion game) => game >= GameVersion.Incredibles
+        public static PipeInfo Read(EndianReader reader, GameVersion game) => game >= GameVersion.Incredibles
             ? new PipeInfoMovie(reader, game) : new PipeInfoBFBB(reader, game);
 
         protected PipeInfo(GameVersion game)
@@ -268,7 +267,7 @@ namespace IndustrialPark.Assets
             return src ? BlendOption.Zero : BlendOption.One;
         }
 
-        protected PipeInfo(EndianBinaryReader reader, GameVersion game)
+        protected PipeInfo(EndianReader reader, GameVersion game)
         {
             _game = game;
 
@@ -277,7 +276,7 @@ namespace IndustrialPark.Assets
             PipeFlags = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Model);
             writer.Write(SubObjectBits.FlagValueInt);
@@ -286,7 +285,7 @@ namespace IndustrialPark.Assets
 
         public PipeInfo Clone()
         {
-            using var reader = new EndianBinaryReader(Serialize(Endianness.Little), Endianness.Little);
+            using var reader = EndianIO.CreateReader(Serialize(Endianness.Little), Endianness.Little);
             return Read(reader, game);
         }
 
@@ -354,7 +353,7 @@ namespace IndustrialPark.Assets
             PipeFlags_Preset = PiptPreset.Default;
         }
 
-        public PipeInfoBFBB(EndianBinaryReader reader, GameVersion game) : base(reader, game) { }
+        public PipeInfoBFBB(EndianReader reader, GameVersion game) : base(reader, game) { }
     }
 
     public class PipeInfoMovie : PipeInfo
@@ -441,14 +440,14 @@ namespace IndustrialPark.Assets
 
         public PipeInfoMovie(GameVersion game) : base(game) { }
 
-        public PipeInfoMovie(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public PipeInfoMovie(EndianReader reader, GameVersion game) : base(reader, game)
         {
             Layer = (PIPTLayerType)reader.ReadByte();
             AlphaDiscard = reader.ReadByte();
             PipePad = reader.ReadUInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write((byte)Layer);
@@ -491,15 +490,15 @@ namespace IndustrialPark.Assets
             _entries = [];
         }
 
-        public AssetPIPT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetPIPT(AssetRecord record, EndianReader reader) : base(record)
         {
             var len = reader.ReadInt32();
-            _entries = [with(len)];
+            _entries = new(len);
             for (int i = 0; i < len; i++)
                 _entries.Add(PipeInfo.Read(reader, game));
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             UpdateEntryFormats();
             writer.Write(_entries.Count);

@@ -69,7 +69,7 @@ namespace IndustrialPark.Assets
             CommandType = commandType;
         }
 
-        public ParticleCommand(EndianBinaryReader reader, ParticleCommandType type)
+        public ParticleCommand(EndianReader reader, ParticleCommandType type)
         {
             byte[] test = reader.ReadBytes(4);
             if (test[2] != 0 || test[3] != 0) // Custom particle system created in IP v2024.02.10 and below
@@ -83,7 +83,7 @@ namespace IndustrialPark.Assets
             Pad = BitConverter.ToInt16(test, 2);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((int)CommandType);
             writer.Write(Enabled);
@@ -104,14 +104,14 @@ namespace IndustrialPark.Assets
         public AssetSingle DirectionZ { get; set; }
 
         public ParticleCommand_Move() : base(ParticleCommandType.Move) { }
-        public ParticleCommand_Move(EndianBinaryReader reader) : base(reader, ParticleCommandType.Move)
+        public ParticleCommand_Move(EndianReader reader) : base(reader, ParticleCommandType.Move)
         {
             DirectionX = reader.ReadSingle();
             DirectionY = reader.ReadSingle();
             DirectionZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(DirectionX);
@@ -133,14 +133,14 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_MoveRandom() : base(ParticleCommandType.MoveRandom) { }
 
-        public ParticleCommand_MoveRandom(EndianBinaryReader reader) : base(reader, ParticleCommandType.MoveRandom)
+        public ParticleCommand_MoveRandom(EndianReader reader) : base(reader, ParticleCommandType.MoveRandom)
         {
             DimX = reader.ReadSingle();
             DimY = reader.ReadSingle();
             DimZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(DimX);
@@ -162,14 +162,14 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_MoveRandomPar() : base(ParticleCommandType.MoveRandomPar) { }
 
-        public ParticleCommand_MoveRandomPar(EndianBinaryReader reader) : base(reader, ParticleCommandType.MoveRandomPar)
+        public ParticleCommand_MoveRandomPar(EndianReader reader) : base(reader, ParticleCommandType.MoveRandomPar)
         {
             DimX = reader.ReadSingle();
             DimY = reader.ReadSingle();
             DimZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(DimX);
@@ -190,14 +190,14 @@ namespace IndustrialPark.Assets
         public AssetSingle AccelerateZ { get; set; }
 
         public ParticleCommand_Accelerate() : base(ParticleCommandType.Accelerate) { }
-        public ParticleCommand_Accelerate(EndianBinaryReader reader) : base(reader, ParticleCommandType.Accelerate)
+        public ParticleCommand_Accelerate(EndianReader reader) : base(reader, ParticleCommandType.Accelerate)
         {
             AccelerateX = reader.ReadSingle();
             AccelerateY = reader.ReadSingle();
             AccelerateZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(AccelerateX);
@@ -209,9 +209,9 @@ namespace IndustrialPark.Assets
     public class ParticleCommand_VelocityApply : ParticleCommand
     {
         public ParticleCommand_VelocityApply() : base(ParticleCommandType.VelocityApply) { }
-        public ParticleCommand_VelocityApply(EndianBinaryReader reader) : base(reader, ParticleCommandType.VelocityApply) { }
+        public ParticleCommand_VelocityApply(EndianReader reader) : base(reader, ParticleCommandType.VelocityApply) { }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
         }
@@ -241,7 +241,7 @@ namespace IndustrialPark.Assets
         public AssetSingle RadiusSquared { get; set; }
 
         public ParticleCommand_Jet() : base(ParticleCommandType.Jet) { }
-        public ParticleCommand_Jet(EndianBinaryReader reader) : base(reader, ParticleCommandType.Jet)
+        public ParticleCommand_Jet(EndianReader reader) : base(reader, ParticleCommandType.Jet)
         {
             CenterX = reader.ReadSingle();
             CenterY = reader.ReadSingle();
@@ -254,7 +254,7 @@ namespace IndustrialPark.Assets
             RadiusSquared = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(CenterX);
@@ -279,13 +279,13 @@ namespace IndustrialPark.Assets
         public uint KillLessThan { get; set; }
 
         public ParticleCommand_KillSlow() : base(ParticleCommandType.KillSlow) { }
-        public ParticleCommand_KillSlow(EndianBinaryReader reader) : base(reader, ParticleCommandType.KillSlow)
+        public ParticleCommand_KillSlow(EndianReader reader) : base(reader, ParticleCommandType.KillSlow)
         {
             SpeedLimitSquared = reader.ReadSingle();
             KillLessThan = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(SpeedLimitSquared);
@@ -303,13 +303,13 @@ namespace IndustrialPark.Assets
         public AssetSingle Epsilon { get; set; }
 
         public ParticleCommand_Follow() : base(ParticleCommandType.Follow) { }
-        public ParticleCommand_Follow(EndianBinaryReader reader) : base(reader, ParticleCommandType.Follow)
+        public ParticleCommand_Follow(EndianReader reader) : base(reader, ParticleCommandType.Follow)
         {
             Gravity = reader.ReadSingle();
             Epsilon = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Gravity);
@@ -335,7 +335,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxRadiusSquared { get; set; }
 
         public ParticleCommand_OrbitPoint() : base(ParticleCommandType.OrbitPoint) { }
-        public ParticleCommand_OrbitPoint(EndianBinaryReader reader) : base(reader, ParticleCommandType.OrbitPoint)
+        public ParticleCommand_OrbitPoint(EndianReader reader) : base(reader, ParticleCommandType.OrbitPoint)
         {
             CenterX = reader.ReadSingle();
             CenterY = reader.ReadSingle();
@@ -345,7 +345,7 @@ namespace IndustrialPark.Assets
             MaxRadiusSquared = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(CenterX);
@@ -382,7 +382,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxRadiusSquared { get; set; }
 
         public ParticleCommand_OrbitLine() : base(ParticleCommandType.OrbitLine) { }
-        public ParticleCommand_OrbitLine(EndianBinaryReader reader) : base(reader, ParticleCommandType.OrbitLine)
+        public ParticleCommand_OrbitLine(EndianReader reader) : base(reader, ParticleCommandType.OrbitLine)
         {
             PointX = reader.ReadSingle();
             PointY = reader.ReadSingle();
@@ -395,7 +395,7 @@ namespace IndustrialPark.Assets
             MaxRadiusSquared = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(PointX);
@@ -425,7 +425,7 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_Scale3rdPolyReg() : base(ParticleCommandType.Scale3rdPolyReg) { }
 
-        public ParticleCommand_Scale3rdPolyReg(EndianBinaryReader reader) : base(reader, ParticleCommandType.Scale3rdPolyReg)
+        public ParticleCommand_Scale3rdPolyReg(EndianReader reader) : base(reader, ParticleCommandType.Scale3rdPolyReg)
         {
             Constant = reader.ReadSingle();
             A = reader.ReadSingle();
@@ -433,7 +433,7 @@ namespace IndustrialPark.Assets
             A3 = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Constant);
@@ -458,7 +458,7 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_Alpha3rdPolyReg() : base(ParticleCommandType.Alpha3rdPolyReg) { }
 
-        public ParticleCommand_Alpha3rdPolyReg(EndianBinaryReader reader) : base(reader, ParticleCommandType.Alpha3rdPolyReg)
+        public ParticleCommand_Alpha3rdPolyReg(EndianReader reader) : base(reader, ParticleCommandType.Alpha3rdPolyReg)
         {
             Constant = reader.ReadSingle();
             A = reader.ReadSingle();
@@ -466,7 +466,7 @@ namespace IndustrialPark.Assets
             A3 = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Constant);
@@ -502,7 +502,7 @@ namespace IndustrialPark.Assets
         public AssetSingle UnitHeight { get; set; }
 
         public ParticleCommand_Tex() : base(ParticleCommandType.Tex) { }
-        public ParticleCommand_Tex(EndianBinaryReader reader) : base(reader, ParticleCommandType.Tex)
+        public ParticleCommand_Tex(EndianReader reader) : base(reader, ParticleCommandType.Tex)
         {
             X1 = reader.ReadSingle();
             Y1 = reader.ReadSingle();
@@ -516,7 +516,7 @@ namespace IndustrialPark.Assets
             UnitHeight = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(X1);
@@ -553,7 +553,7 @@ namespace IndustrialPark.Assets
         public AssetSingle ThrottleTimeElapsed { get; set; }
 
         public ParticleCommand_TexAnim() : base(ParticleCommandType.TexAnim) { }
-        public ParticleCommand_TexAnim(EndianBinaryReader reader) : base(reader, ParticleCommandType.TexAnim)
+        public ParticleCommand_TexAnim(EndianReader reader) : base(reader, ParticleCommandType.TexAnim)
         {
             AnimMode = reader.ReadByte();
             AnimWrapMode = reader.ReadByte();
@@ -564,7 +564,7 @@ namespace IndustrialPark.Assets
             ThrottleTimeElapsed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(AnimMode);
@@ -595,7 +595,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxZ { get; set; }
 
         public ParticleCommand_PlayerCollision() : base(ParticleCommandType.PlayerCollision) { }
-        public ParticleCommand_PlayerCollision(EndianBinaryReader reader) : base(reader, ParticleCommandType.PlayerCollision)
+        public ParticleCommand_PlayerCollision(EndianReader reader) : base(reader, ParticleCommandType.PlayerCollision)
         {
             MinX = reader.ReadSingle();
             MinY = reader.ReadSingle();
@@ -605,7 +605,7 @@ namespace IndustrialPark.Assets
             MaxZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(MinX);
@@ -636,7 +636,7 @@ namespace IndustrialPark.Assets
         public AssetSingle MaxZ { get; set; }
 
         public ParticleCommand_RotPar() : base(ParticleCommandType.RotPar) { }
-        public ParticleCommand_RotPar(EndianBinaryReader reader) : base(reader, ParticleCommandType.RotPar)
+        public ParticleCommand_RotPar(EndianReader reader) : base(reader, ParticleCommandType.RotPar)
         {
             MinX = reader.ReadSingle();
             MinY = reader.ReadSingle();
@@ -646,7 +646,7 @@ namespace IndustrialPark.Assets
             MaxZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(MinX);
@@ -671,14 +671,14 @@ namespace IndustrialPark.Assets
         public AssetSingle Z { get; set; }
 
         public ParticleCommand_RandomVelocityPar() : base(ParticleCommandType.RandomVelocityPar) { }
-        public ParticleCommand_RandomVelocityPar(EndianBinaryReader reader) : base(reader, ParticleCommandType.RandomVelocityPar)
+        public ParticleCommand_RandomVelocityPar(EndianReader reader) : base(reader, ParticleCommandType.RandomVelocityPar)
         {
             X = reader.ReadSingle();
             Y = reader.ReadSingle();
             Z = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(X);
@@ -703,7 +703,7 @@ namespace IndustrialPark.Assets
         public AssetSingle UserValue4 { get; set; }
 
         public ParticleCommand_Custom() : base(ParticleCommandType.Custom) { }
-        public ParticleCommand_Custom(EndianBinaryReader reader) : base(reader, ParticleCommandType.Custom)
+        public ParticleCommand_Custom(EndianReader reader) : base(reader, ParticleCommandType.Custom)
         {
             UserID = reader.ReadUInt32();
             UserValue1 = reader.ReadSingle();
@@ -712,7 +712,7 @@ namespace IndustrialPark.Assets
             UserValue4 = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(UserID);
@@ -733,13 +733,13 @@ namespace IndustrialPark.Assets
         public uint KillGreaterThan { get; set; }
 
         public ParticleCommand_KillDistance() : base(ParticleCommandType.KillDistance) { }
-        public ParticleCommand_KillDistance(EndianBinaryReader reader) : base(reader, ParticleCommandType.KillDistance)
+        public ParticleCommand_KillDistance(EndianReader reader) : base(reader, ParticleCommandType.KillDistance)
         {
             dSquared = reader.ReadSingle();
             KillGreaterThan = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(dSquared);
@@ -755,12 +755,12 @@ namespace IndustrialPark.Assets
         public AssetSingle AgeRate { get; set; }
 
         public ParticleCommand_Age() : base(ParticleCommandType.Age) { }
-        public ParticleCommand_Age(EndianBinaryReader reader) : base(reader, ParticleCommandType.Age)
+        public ParticleCommand_Age(EndianReader reader) : base(reader, ParticleCommandType.Age)
         {
             AgeRate = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(AgeRate);
@@ -775,12 +775,12 @@ namespace IndustrialPark.Assets
         public AssetSingle Strength { get; set; }
 
         public ParticleCommand_ApplyWind() : base(ParticleCommandType.ApplyWind) { }
-        public ParticleCommand_ApplyWind(EndianBinaryReader reader) : base(reader, ParticleCommandType.ApplyWind)
+        public ParticleCommand_ApplyWind(EndianReader reader) : base(reader, ParticleCommandType.ApplyWind)
         {
             Strength = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Strength);
@@ -799,14 +799,14 @@ namespace IndustrialPark.Assets
         public AssetSingle ApplyZ { get; set; }
 
         public ParticleCommand_ApplyCamMat() : base(ParticleCommandType.ApplyCamMat) { }
-        public ParticleCommand_ApplyCamMat(EndianBinaryReader reader) : base(reader, ParticleCommandType.ApplyCamMat)
+        public ParticleCommand_ApplyCamMat(EndianReader reader) : base(reader, ParticleCommandType.ApplyCamMat)
         {
             ApplyX = reader.ReadSingle();
             ApplyY = reader.ReadSingle();
             ApplyZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(ApplyX);
@@ -833,7 +833,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Yaw { get; set; }
 
         public ParticleCommand_RotateAround() : base(ParticleCommandType.RotateAround) { }
-        public ParticleCommand_RotateAround(EndianBinaryReader reader) : base(reader, ParticleCommandType.RotateAround)
+        public ParticleCommand_RotateAround(EndianReader reader) : base(reader, ParticleCommandType.RotateAround)
         {
             PosX = reader.ReadSingle();
             PosY = reader.ReadSingle();
@@ -843,7 +843,7 @@ namespace IndustrialPark.Assets
             Yaw = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(PosX);
@@ -864,12 +864,12 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_SmokeAlpha() : base(ParticleCommandType.SmokeAlpha) { }
 
-        public ParticleCommand_SmokeAlpha(EndianBinaryReader reader) : base(reader, ParticleCommandType.SmokeAlpha)
+        public ParticleCommand_SmokeAlpha(EndianReader reader) : base(reader, ParticleCommandType.SmokeAlpha)
         {
             Type = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Type);
@@ -885,12 +885,12 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_Scale() : base(ParticleCommandType.Scale) { }
 
-        public ParticleCommand_Scale(EndianBinaryReader reader) : base(reader, ParticleCommandType.Scale)
+        public ParticleCommand_Scale(EndianReader reader) : base(reader, ParticleCommandType.Scale)
         {
             Type = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Type);
@@ -905,12 +905,12 @@ namespace IndustrialPark.Assets
         public int Unused { get; set; }
 
         public ParticleCommand_ClipVolumes() : base(ParticleCommandType.ClipVolumes) { }
-        public ParticleCommand_ClipVolumes(EndianBinaryReader reader) : base(reader, ParticleCommandType.ClipVolumes)
+        public ParticleCommand_ClipVolumes(EndianReader reader) : base(reader, ParticleCommandType.ClipVolumes)
         {
             Unused = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Unused);
@@ -925,12 +925,12 @@ namespace IndustrialPark.Assets
         public AssetSingle Magnetism { get; set; }
 
         public ParticleCommand_AnimalMagentism() : base(ParticleCommandType.AnimalMagentism) { }
-        public ParticleCommand_AnimalMagentism(EndianBinaryReader reader) : base(reader, ParticleCommandType.AnimalMagentism)
+        public ParticleCommand_AnimalMagentism(EndianReader reader) : base(reader, ParticleCommandType.AnimalMagentism)
         {
             Magnetism = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Magnetism);
@@ -951,7 +951,7 @@ namespace IndustrialPark.Assets
             this._game = game;
         }
 
-        public ParticleCommand_DamagePlayer(EndianBinaryReader reader, GameVersion game) : base(reader, ParticleCommandType.DamagePlayer)
+        public ParticleCommand_DamagePlayer(EndianReader reader, GameVersion game) : base(reader, ParticleCommandType.DamagePlayer)
         {
             this._game = game;
             Damage = reader.ReadInt32();
@@ -959,7 +959,7 @@ namespace IndustrialPark.Assets
                 Granular = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Damage);
@@ -979,13 +979,13 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_CollideFall() : base(ParticleCommandType.CollideFall) { }
 
-        public ParticleCommand_CollideFall(EndianBinaryReader reader) : base(reader, ParticleCommandType.CollideFall)
+        public ParticleCommand_CollideFall(EndianReader reader) : base(reader, ParticleCommandType.CollideFall)
         {
             Y = reader.ReadSingle();
             Bounce = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Y);
@@ -1006,14 +1006,14 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_CollideFallSticky() : base(ParticleCommandType.FallSticky) { }
 
-        public ParticleCommand_CollideFallSticky(EndianBinaryReader reader) : base(reader, ParticleCommandType.FallSticky)
+        public ParticleCommand_CollideFallSticky(EndianReader reader) : base(reader, ParticleCommandType.FallSticky)
         {
             Y = reader.ReadSingle();
             Bounce = reader.ReadSingle();
             Sticky = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Y);
@@ -1040,7 +1040,7 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_Shaper() : base(ParticleCommandType.Shaper) { }
 
-        public ParticleCommand_Shaper(EndianBinaryReader reader) : base(reader, ParticleCommandType.Shaper)
+        public ParticleCommand_Shaper(EndianReader reader) : base(reader, ParticleCommandType.Shaper)
         {
             for (int i = 0; i < 4; i++)
                 CustAlpha[i] = reader.ReadSingle();
@@ -1052,7 +1052,7 @@ namespace IndustrialPark.Assets
             Gravity = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             for (int i = 0; i < 4; i++)
@@ -1073,14 +1073,14 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_AlphaInOut() : base(ParticleCommandType.AlphaInOut) { }
 
-        public ParticleCommand_AlphaInOut(EndianBinaryReader reader) : base(reader, ParticleCommandType.AlphaInOut)
+        public ParticleCommand_AlphaInOut(EndianReader reader) : base(reader, ParticleCommandType.AlphaInOut)
         {
             CustAlpha = new AssetSingle[4];
             for (int i = 0; i < 4; i++)
                 CustAlpha[i] = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             for (int i = 0; i < 4; i++)
@@ -1097,13 +1097,13 @@ namespace IndustrialPark.Assets
 
         public ParticleCommand_SizeInOut() : base(ParticleCommandType.SizeInOut) { }
 
-        public ParticleCommand_SizeInOut(EndianBinaryReader reader) : base(reader, ParticleCommandType.SizeInOut)
+        public ParticleCommand_SizeInOut(EndianReader reader) : base(reader, ParticleCommandType.SizeInOut)
         {
             for (int i = 0; i < 4; i++)
                 CustSize[i] = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             for (int i = 0; i < 4; i++)
@@ -1119,12 +1119,12 @@ namespace IndustrialPark.Assets
         public AssetSingle DampSpeed { get; set; }
 
         public ParticleCommand_DampenData() : base(ParticleCommandType.DampenSpeed) { }
-        public ParticleCommand_DampenData(EndianBinaryReader reader) : base(reader, ParticleCommandType.DampenSpeed)
+        public ParticleCommand_DampenData(EndianReader reader) : base(reader, ParticleCommandType.DampenSpeed)
         {
             DampSpeed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(DampSpeed);

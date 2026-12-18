@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
@@ -137,7 +136,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetLITE(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetLITE(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             LightType = (LightType)reader.ReadByte();
             LightEffect = (LightEffect)reader.ReadByte();
@@ -153,7 +152,7 @@ namespace IndustrialPark.Assets
             Attach = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

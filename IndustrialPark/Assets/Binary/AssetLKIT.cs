@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -55,7 +54,7 @@ namespace IndustrialPark.Assets
         }
 
         public LightKitLight() { }
-        public LightKitLight(EndianBinaryReader reader)
+        public LightKitLight(EndianReader reader)
         {
             Type = reader.ReadInt32();
             ColorRed = reader.ReadSingle();
@@ -83,7 +82,7 @@ namespace IndustrialPark.Assets
             PlatLight = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Type);
             writer.Write(ColorRed);
@@ -128,16 +127,16 @@ namespace IndustrialPark.Assets
 
         public AssetLKIT(string assetName, byte[] data, Endianness endianness) : base(assetName, AssetType.LightKit)
         {
-            using var reader = new EndianBinaryReader(data, endianness);
+            using var reader = EndianIO.CreateReader(data, endianness);
             Read(reader);
         }
 
-        public AssetLKIT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetLKIT(AssetRecord record, EndianReader reader) : base(record)
         {
             Read(reader);
         }
 
-        private void Read(EndianBinaryReader reader)
+        private void Read(EndianReader reader)
         {
             reader.BaseStream.Position = 0x04;
             Group = reader.ReadUInt32();
@@ -151,7 +150,7 @@ namespace IndustrialPark.Assets
                 Lights[i] = new LightKitLight(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             if (Lights == null)
                 return;

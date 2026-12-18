@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -28,7 +27,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public DynaCheckpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Checkpoint, reader)
+        public DynaCheckpoint(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Checkpoint, reader)
         {
             Number = reader.ReadUInt32();
             Trigger = reader.ReadUInt32();
@@ -38,7 +37,7 @@ namespace IndustrialPark.Assets
             PointerFrozone = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Number);
             writer.Write(Trigger);

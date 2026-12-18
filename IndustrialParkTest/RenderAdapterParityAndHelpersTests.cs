@@ -745,7 +745,7 @@ public class RenderAdapterParityAndHelpersTests
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+        protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
     }
 
     private sealed class TestRotatableDyna : RenderableRotatableDynaBase
@@ -755,7 +755,7 @@ public class RenderAdapterParityAndHelpersTests
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+        protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
     }
 
     private sealed class TestScaleDynaEnemy : DynaEnemy
@@ -765,7 +765,7 @@ public class RenderAdapterParityAndHelpersTests
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+        protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
     }
 
     [Fact]

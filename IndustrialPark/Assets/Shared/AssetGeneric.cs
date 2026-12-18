@@ -1,5 +1,3 @@
-using HipHopFile;
-using IndustrialPark.Archives.Mappers;
 using System.Collections.Generic;
 using System.ComponentModel;
 
@@ -21,13 +19,13 @@ public class AssetGeneric : Asset
         Data = data;
     }
 
-    public AssetGeneric(Section_AHDR AHDR) : base(AHDR)
+    public AssetGeneric(AssetRecord record) : base(record)
     {
-        Data = AHDR.data;
-        endianness = AHDR.Platform.Endianness();
+        Data = record.Data;
+        endianness = record.Platform.Endianness();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.Write(Data);
     }
@@ -40,8 +38,8 @@ public class AssetGeneric : Asset
             try
             {
                 var values = new List<AssetID>();
-                using var reader = new EndianBinaryReader(Data, endianness);
-                while (!reader.EndOfStream)
+                using var reader = EndianIO.CreateReader(Data, endianness);
+                while (!reader.IsEndOfStream())
                     values.Add(reader.ReadUInt32());
                 return values.ToArray();
             }
@@ -49,7 +47,7 @@ public class AssetGeneric : Asset
         }
         set
         {
-            using var writer = new EndianBinaryWriter(endianness);
+            using var writer = EndianIO.CreateWriter(endianness);
             foreach (var f in value)
                 writer.Write(f);
             Data = writer.ToArray();
@@ -64,8 +62,8 @@ public class AssetGeneric : Asset
             try
             {
                 var values = new List<AssetSingle>();
-                using var reader = new EndianBinaryReader(Data, endianness);
-                while (!reader.EndOfStream)
+                using var reader = EndianIO.CreateReader(Data, endianness);
+                while (!reader.IsEndOfStream())
                     values.Add(reader.ReadSingle());
                 return values.ToArray();
             }
@@ -73,7 +71,7 @@ public class AssetGeneric : Asset
         }
         set
         {
-            using var writer = new EndianBinaryWriter(endianness);
+            using var writer = EndianIO.CreateWriter(endianness);
             foreach (var f in value)
                 writer.Write(f);
             Data = writer.ToArray();

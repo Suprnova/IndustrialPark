@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using Newtonsoft.Json;
 using SharpDX;
@@ -56,7 +55,7 @@ namespace IndustrialPark.Assets
         }
 
         public RenderableRotatableDynaBase(string assetName, DynamicKind dynaType, Vector3 position) : base(assetName, dynaType, position) { }
-        public RenderableRotatableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
+        public RenderableRotatableDynaBase(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader) { }
 
         public override AssetTransformation GetTransformation() => new AssetTransformation()
         {

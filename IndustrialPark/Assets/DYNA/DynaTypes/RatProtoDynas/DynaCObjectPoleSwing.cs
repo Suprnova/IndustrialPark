@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -16,13 +15,13 @@ namespace IndustrialPark.Assets
         public AssetSingle Length { get; set; }
 
         public DynaCObjectPoleSwing(string assetName) : base(assetName, DynamicKind.ContextObjectPoleSwing) { }
-        public DynaCObjectPoleSwing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.ContextObjectPoleSwing, reader)
+        public DynaCObjectPoleSwing(AssetRecord record, EndianReader reader) : base(record, DynamicKind.ContextObjectPoleSwing, reader)
         {
             PoleID = reader.ReadUInt32();
             Length = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(PoleID);
             writer.Write(Length);

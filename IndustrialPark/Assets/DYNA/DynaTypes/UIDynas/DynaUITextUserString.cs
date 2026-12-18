@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -13,13 +12,13 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public byte softMaxChars { get; set; }
 
-        public DynaUITextUserString(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UITextUserString, reader)
+        public DynaUITextUserString(AssetRecord record, EndianReader reader) : base(record, DynamicKind.UITextUserString, reader)
         {
             hardMaxChars = reader.ReadByte();
             softMaxChars = reader.ReadByte();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             base.SerializeDyna(writer);
             writer.Write(hardMaxChars);

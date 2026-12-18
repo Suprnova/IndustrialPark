@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -83,7 +82,7 @@ public class AssetUI : EntityAsset
         TextCoordBottomLeftY = 1f;
     }
 
-    public AssetUI(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+    public AssetUI(AssetRecord record, EndianReader reader) : base(record, reader)
     {
         UIFlags.FlagValueInt = reader.ReadUInt32();
         _width = reader.ReadInt16();
@@ -100,13 +99,13 @@ public class AssetUI : EntityAsset
         TextCoordBottomLeftY = reader.ReadSingle();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         SerializeUI(writer);
         SerializeLinks(writer);
     }
 
-    protected void SerializeUI(EndianBinaryWriter writer)
+    protected void SerializeUI(EndianWriter writer)
     {
         base.Serialize(writer);
         writer.Write(UIFlags.FlagValueInt);

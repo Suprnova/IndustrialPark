@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -32,12 +31,12 @@ namespace IndustrialPark.Assets
         public static int StructSize = 0x2C;
 
         public EntrySoundInfo_XBOX() { }
-        public EntrySoundInfo_XBOX(EndianBinaryReader reader)
+        public EntrySoundInfo_XBOX(EndianReader reader)
         {
             Read(reader);
         }
 
-        private void Read(EndianBinaryReader reader)
+        private void Read(EndianReader reader)
         {
             wFormatTag = (XboxFormat)reader.ReadInt16();
             nChannels = reader.ReadInt16();
@@ -55,7 +54,7 @@ namespace IndustrialPark.Assets
             reader.BaseStream.Position += 8;
         }
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EndianWriter writer) { }
 
         public byte[] Serialize()
         {
@@ -81,7 +80,7 @@ namespace IndustrialPark.Assets
         public byte[] SoundHeader
         {
             get => Serialize();
-            set => Read(new EndianBinaryReader(value, Endianness.Little));
+            set => Read(EndianIO.CreateReader(value, Endianness.Little));
         }
 
         public override string ToString()
@@ -112,7 +111,7 @@ namespace IndustrialPark.Assets
             Entries_Sound_CIN = new EntrySoundInfo_XBOX[0];
         }
 
-        public AssetSNDI_XBOX(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetSNDI_XBOX(AssetRecord record, EndianReader reader) : base(record)
         {
             int entriesSndAmount = reader.ReadInt32();
             int entriesSndsAmount = reader.ReadInt32();
@@ -131,7 +130,7 @@ namespace IndustrialPark.Assets
                 Entries_Sound_CIN[i] = new EntrySoundInfo_XBOX(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Entries_SND.Length);
             writer.Write(Entries_SNDS.Length);
@@ -155,7 +154,7 @@ namespace IndustrialPark.Assets
             else
                 entries = Entries_SNDS.ToList();
 
-            using (var reader = new EndianBinaryReader(soundData, Endianness.Little))
+            using (var reader = EndianIO.CreateReader(soundData, Endianness.Little))
             {
                 reader.BaseStream.Position = 0x10;
 

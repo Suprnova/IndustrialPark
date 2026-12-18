@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -29,7 +28,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public AssetHANG(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetHANG(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             HangFlags.FlagValueInt = reader.ReadUInt32();
             PivotOffset = reader.ReadSingle();
@@ -41,7 +40,7 @@ namespace IndustrialPark.Assets
             StopDeceleration = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(HangFlags.FlagValueInt);

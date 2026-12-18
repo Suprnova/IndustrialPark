@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Linq;
@@ -35,19 +34,19 @@ namespace IndustrialPark.Assets
             DestinationLevel = "AA00";
         }
 
-        public AssetPORT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPORT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Camera = reader.ReadUInt32();
             DestinationMarker = reader.ReadUInt32();
             Rotation = reader.ReadSingle();
 
             var chars = reader.ReadBytes(4);
-            if (DestinationLevelIsBackwards(game, reader.endianness))
+            if (DestinationLevelIsBackwards(game, reader.Endianness.ToIndustrialParkEndianness()))
                 Array.Reverse(chars);
             DestinationLevel = Encoding.Latin1.GetString(chars);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Camera);
@@ -55,7 +54,7 @@ namespace IndustrialPark.Assets
             writer.Write(Rotation);
 
             var chars = Encoding.Latin1.GetBytes(DestinationLevel);
-            if (DestinationLevelIsBackwards(game, writer.endianness))
+            if (DestinationLevelIsBackwards(game, writer.Endianness.ToIndustrialParkEndianness()))
                 Array.Reverse(chars);
             writer.Write(chars);
 

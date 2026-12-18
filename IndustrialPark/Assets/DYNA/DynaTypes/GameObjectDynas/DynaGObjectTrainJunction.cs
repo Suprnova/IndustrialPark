@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte Out2IsForward { get; set; }
 
-        public DynaGObjectTrainJunction(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TrainJunction, reader)
+        public DynaGObjectTrainJunction(AssetRecord record, EndianReader reader) : base(record, DynamicKind.TrainJunction, reader)
         {
             InSpline = reader.ReadUInt32();
             IsInFromForward = reader.ReadByte();
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
             Out2IsForward = reader.ReadByte();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(InSpline);

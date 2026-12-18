@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -60,7 +59,7 @@ public class DynaEffectLightning : RenderableDynaBase
     [Category(dynaCategoryName)]
     public bool DamagePlayer { get; set; }
 
-    public DynaEffectLightning(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightning, reader)
+    public DynaEffectLightning(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLightning, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _positionEnd = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -79,7 +78,7 @@ public class DynaEffectLightning : RenderableDynaBase
         DamagePlayer = reader.ReadInt32Bool();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(_position.X);
         writer.Write(_position.Y);
@@ -87,7 +86,7 @@ public class DynaEffectLightning : RenderableDynaBase
         writer.Write(_positionEnd.X);
         writer.Write(_positionEnd.Y);
         writer.Write(_positionEnd.Z);
-        writer.Write(Color);
+        writer.WriteColor(Color);
         writer.Write(Width);
         writer.Write(BranchSpeed);
         writer.Write(LightningTexture);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -154,7 +153,7 @@ namespace IndustrialPark.Assets
                 Motion = new Motion_Mechanism(game);
         }
 
-        public AssetBUTN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetBUTN(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             if (game != GameVersion.N100F)
                 PressedModel = reader.ReadUInt32();
@@ -166,7 +165,7 @@ namespace IndustrialPark.Assets
             Motion = new Motion_Mechanism(reader, game);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

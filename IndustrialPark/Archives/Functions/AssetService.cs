@@ -32,8 +32,63 @@ public static class AssetService
         };
     }
 
-    public static Asset ConvertRecordToAsset(AssetRecord record, bool testBuild, out AssetError error) =>
-        ConvertHeaderToAsset(ToAHDR(record), testBuild, out error, record.Game);
+    public static Asset ConvertRecordToAsset(AssetRecord record, bool testBuild, out AssetError error, GameVersion? gameOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        var assetKind = record.AssetKind;
+        var resolvedGame = gameOverride ?? record.Game
+            ?? throw new InvalidDataException($"Asset '{record.AssetName}' [{record.AssetID:X8}] has an unknown game.");
+        var platform = record.Platform
+            ?? throw new InvalidDataException($"Asset '{record.AssetName}' [{record.AssetID:X8}] has an unknown platform.");
+        if (record.Game != resolvedGame || record.Data is null)
+            record = record with { Game = resolvedGame, Data = record.Data ?? [] };
+        error = new AssetError() { reason = ErrorReason.NoError, assetType = assetKind, assetID = record.AssetID, assetName = record.AssetName };
+
+        Asset newAsset;
+        try
+        {
+            newAsset = ConvertRecordToAsset(record, resolvedGame, platform, ref error);
+        }
+        catch (Exception ex)
+        {
+            error.reason = ErrorReason.ParseException;
+            error.exception = ex.Message;
+            newAsset = new AssetGeneric(record);
+        }
+        newAsset.SetGame(resolvedGame);
+
+        if ((!assetKind.IsDynamic && !assetKind.AssetType.IsKnownAssetType()) ||
+            (assetKind.IsDynamic && (!assetKind.DynamicKind.HasValue || !assetKind.DynamicKind.Value.IsKnownDynamicKind())))
+            testBuild = false;
+
+        // test if IP can build the same asset it read
+        if (testBuild && !newAsset.SkipBuildTesting && error.reason == ErrorReason.NoError)
+        {
+            var endianness = platform.Endianness();
+            var built = newAsset.Serialize(endianness);
+            var isSndiV2 = newAsset is AssetSNDI_GCN_V2;
+            if (!BuiltDataMatches(record.Data, built, isSndiV2))
+            {
+                error.reason = ErrorReason.CannotBuild;
+                newAsset = new AssetGeneric(record);
+                newAsset.SetGame(resolvedGame);
+#if DEBUG
+                string folder = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "build_test_out");
+                if (!Directory.Exists(folder))
+                    Directory.CreateDirectory(folder);
+                string assetName = $"[{record.AssetType}] {record.AssetName}";
+                File.WriteAllBytes(Path.Combine(folder, assetName + " correct"), record.Data);
+                File.WriteAllBytes(Path.Combine(folder, assetName + " incorct"), built);
+#endif
+            }
+        }
+
+        if ((newAsset is AssetGeneric or AssetGenericBase or DynaGeneric) && error.reason == ErrorReason.NoError)
+            error.reason = ErrorReason.NotImplemented;
+
+        return newAsset;
+    }
 
     internal static bool TryParseLegacyAssetTypeOrdinal(int raw, out AssetKind kind)
     {
@@ -88,59 +143,8 @@ public static class AssetService
             PlusValue = ahdr.plusValue
         };
 
-    public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error, GameVersion? gameOverride = null)
-    {
-        var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
-        var resolvedGame = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game)
-            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
-            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
-        error = new AssetError() { reason = ErrorReason.NoError, assetType = assetKind, assetID = AHDR.assetID, assetName = AHDR.ADBG.assetName };
-
-        Asset newAsset;
-        try
-        {
-            newAsset = ConvertHeaderToAsset(AHDR, resolvedGame, ref error);
-        }
-        catch (Exception ex)
-        {
-            error.reason = ErrorReason.ParseException;
-            error.exception = ex.Message;
-            newAsset = new AssetGeneric(AHDR);
-        }
-        newAsset.SetGame(resolvedGame);
-
-        if ((!assetKind.IsDynamic && !assetKind.AssetType.IsKnownAssetType()) ||
-            (assetKind.IsDynamic && (!assetKind.DynamicKind.HasValue || !assetKind.DynamicKind.Value.IsKnownDynamicKind())))
-            testBuild = false;
-
-        // test if IP can build the same asset it read
-        if (testBuild && !newAsset.SkipBuildTesting && error.reason == ErrorReason.NoError)
-        {
-            var endianness = platform.Endianness();
-            var built = newAsset.Serialize(endianness);
-            var isSndiV2 = newAsset is AssetSNDI_GCN_V2;
-            if (!BuiltDataMatches(AHDR.data, built, isSndiV2))
-            {
-                error.reason = ErrorReason.CannotBuild;
-                newAsset = new AssetGeneric(AHDR);
-                newAsset.SetGame(resolvedGame);
-#if DEBUG
-                string folder = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "build_test_out");
-                if (!Directory.Exists(folder))
-                    Directory.CreateDirectory(folder);
-                string assetName = $"[{AHDR.assetType}] {AHDR.ADBG.assetName}";
-                File.WriteAllBytes(Path.Combine(folder, assetName + " correct"), AHDR.data);
-                File.WriteAllBytes(Path.Combine(folder, assetName + " incorct"), built);
-#endif
-            }
-        }
-
-        if ((newAsset is AssetGeneric or AssetGenericBase or DynaGeneric) && error.reason == ErrorReason.NoError)
-            error.reason = ErrorReason.NotImplemented;
-
-        return newAsset;
-    }
+    public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error, GameVersion? gameOverride = null) =>
+        ConvertRecordToAsset(FromAHDR(AHDR, gameOverride), testBuild, out error, gameOverride);
 
     private static bool BuiltDataMatches(byte[] existingData, byte[] builtData, bool isSndiV2)
     {
@@ -154,116 +158,114 @@ public static class AssetService
         return Enumerable.SequenceEqual(existingData, builtData);
     }
 
-    private static Asset ConvertHeaderToAsset(Section_AHDR AHDR, GameVersion game, ref AssetError error)
+    private static Asset ConvertRecordToAsset(AssetRecord record, GameVersion game, Platform platform, ref AssetError error)
     {
-        var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
+        var assetKind = record.AssetKind;
         var assetType = assetKind.AssetType;
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
-            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
 
-        if (AHDR.data.Length == 0)
+        if (record.Data is null || record.Data.Length == 0)
         {
             if (platform == Platform.GameCube && game >= GameVersion.Incredibles && (assetType is AssetType.Sound or AssetType.StreamingSound))
-                return new AssetSound(AHDR);
+                return new AssetSound(record);
 
             error.reason = ErrorReason.NoData;
-            return new AssetGeneric(AHDR);
+            return new AssetGeneric(record);
         }
 
         // intention is to, eventually, be able to read asset data directly from the hip stream, avoiding copy of the data into a byte array
         // will require inspecting asset readers and serializers to make uses of BaseStream.Position and BaseStream.Length agnostic to this
-        using var reader = new EndianBinaryReader(AHDR.data, platform);
+        using var reader = EndianIO.CreateReader(record.Data, platform);
 
-        if (AHDR.IsDyna)
-            return ConvertHeaderToDYNA(AHDR, reader);
+        if (record.IsDyna)
+            return ConvertRecordToDYNA(record, reader);
 
         if (assetKind.IsJspInfo)
-            return new AssetJSP_INFO(AHDR, reader);
+            return new AssetJSP_INFO(record, reader);
 
         if (!assetType.IsKnownAssetType())
-            return new AssetGeneric(AHDR);
+            return new AssetGeneric(record);
 
         return assetType switch
         {
-            AssetType.Animation when game == GameVersion.N100F && AHDR.ADBG.assetName.EndsWith("mp") => new AssetGeneric(AHDR),
-            AssetType.Animation when game >= GameVersion.ROTU => new AssetANIM_V2(AHDR, reader),
-            AssetType.Animation => new AssetANIM_V1(AHDR, reader),
-            AssetType.BSP or AssetType.JSP => new AssetJSP(AHDR),
-            AssetType.Model => new AssetMODL(AHDR),
-            AssetType.Texture or AssetType.StreamingTexture => new AssetRWTX(AHDR, reader),
-            AssetType.SoundInfo when platform == Platform.GameCube && game < GameVersion.Incredibles => new AssetSNDI_GCN_V1(AHDR, reader),
-            AssetType.SoundInfo when platform == Platform.GameCube => new AssetSNDI_GCN_V2(AHDR, reader),
-            AssetType.SoundInfo when platform == Platform.Xbox => new AssetSNDI_XBOX(AHDR, reader),
-            AssetType.SoundInfo when platform == Platform.PlayStation2 => new AssetSNDI_PS2(AHDR, reader),
-            AssetType.AnimationList => new AssetALST(AHDR, reader),
-            AssetType.Boulder => new AssetBOUL(AHDR, reader),
-            AssetType.Button => new AssetBUTN(AHDR, reader),
-            AssetType.Camera => new AssetCAM(AHDR, reader),
-            AssetType.CameraCurve => new AssetCCRV(AHDR, reader),
-            AssetType.Counter => new AssetCNTR(AHDR, reader),
-            AssetType.CollisionTable => new AssetCOLL(AHDR, reader),
-            AssetType.Conditional => new AssetCOND(AHDR, reader),
-            AssetType.Credits => new AssetCRDT(AHDR, reader),
-            AssetType.Cutscene => new AssetCSN(AHDR, reader),
-            AssetType.DestructibleAsset => new AssetDEST(AHDR, reader),
-            AssetType.Dispatcher => new AssetDPAT(AHDR, reader),
-            AssetType.DiscoFloor => new AssetDSCO(AHDR, reader),
-            AssetType.DestructibleObject => new AssetDSTR(AHDR, reader),
-            AssetType.Duplicator => new AssetDUPC(AHDR, reader),
-            AssetType.ElectricArcGenerator => new AssetEGEN(AHDR, reader),
-            AssetType.Environment => new AssetENV(AHDR, reader),
-            AssetType.Fly => new AssetFLY(AHDR, reader),
-            AssetType.Fog => new AssetFOG(AHDR, reader),
-            AssetType.Group => new AssetGRUP(AHDR, reader),
-            AssetType.Gust => new AssetGUST(AHDR, reader),
-            AssetType.Hangable => new AssetHANG(AHDR, reader),
-            AssetType.JawDataTable => new AssetJAW(AHDR, reader),
-            AssetType.Light => new AssetLITE(AHDR, reader),
-            AssetType.LightKit => new AssetLKIT(AHDR, reader),
-            AssetType.LODTable => new AssetLODT(AHDR, reader),
-            AssetType.SurfaceMapper => new AssetMAPR(AHDR, reader),
-            AssetType.ModelInfo => new AssetMINF(AHDR, reader),
-            AssetType.Marker => new AssetMRKR(AHDR, reader),
-            AssetType.MovePoint => new AssetMVPT(AHDR, reader),
-            AssetType.NPC => new AssetNPC(AHDR, reader),
-            AssetType.OneLiner => new AssetONEL(AHDR, reader),
-            AssetType.ParticleEmitter => new AssetPARE(AHDR, reader),
-            AssetType.ParticleEmitterProperty => new AssetPARP(AHDR, reader),
-            AssetType.ParticleSystem => new AssetPARS(AHDR, reader, game),
-            AssetType.Pendulum => new AssetPEND(AHDR, reader),
-            AssetType.ProgressScript => new AssetPGRS(AHDR, reader),
-            AssetType.PipeInfoTable => new AssetPIPT(AHDR, reader),
-            AssetType.Pickup => new AssetPKUP(AHDR, reader),
-            AssetType.Platform => new AssetPLAT(AHDR, reader),
-            AssetType.Player => new AssetPLYR(AHDR, reader),
-            AssetType.Portal => new AssetPORT(AHDR, reader),
-            AssetType.Script => new AssetSCRP(AHDR, reader),
-            AssetType.SoundEffect => new AssetSDFX(AHDR, reader),
-            AssetType.SoundFX => new AssetSFX(AHDR, reader),
-            AssetType.SoundGroup => new AssetSGRP(AHDR, reader),
-            EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(AHDR, reader),
-            AssetType.SimpleShadowTable => new AssetSHDW(AHDR, reader),
-            AssetType.Shrapnel => new AssetSHRP(AHDR, reader),
-            AssetType.Surface => new AssetSURF(AHDR, reader),
-            AssetType.Text => new AssetTEXT(AHDR, reader),
-            AssetType.Trigger => new AssetTRIG(AHDR, reader),
-            AssetType.Timer => new AssetTIMR(AHDR, reader),
-            AssetType.ThrowableTable => new AssetTRWT(AHDR, reader),
-            AssetType.PickupTypes => new AssetTPIK(AHDR, reader),
-            AssetType.UI => new AssetUI(AHDR, reader),
-            AssetType.UIFont => new AssetUIFT(AHDR, reader),
-            AssetType.Villain => new AssetVIL(AHDR, reader),
-            AssetType.Volume => new AssetVOLU(AHDR, reader),
-            AssetType.ZipLine => new AssetZLIN(AHDR, reader),
+            AssetType.Animation when game == GameVersion.N100F && record.AssetName.EndsWith("mp") => new AssetGeneric(record),
+            AssetType.Animation when game >= GameVersion.ROTU => new AssetANIM_V2(record, reader),
+            AssetType.Animation => new AssetANIM_V1(record, reader),
+            AssetType.BSP or AssetType.JSP => new AssetJSP(record),
+            AssetType.Model => new AssetMODL(record),
+            AssetType.Texture or AssetType.StreamingTexture => new AssetRWTX(record, reader),
+            AssetType.SoundInfo when platform == Platform.GameCube && game < GameVersion.Incredibles => new AssetSNDI_GCN_V1(record, reader),
+            AssetType.SoundInfo when platform == Platform.GameCube => new AssetSNDI_GCN_V2(record, reader),
+            AssetType.SoundInfo when platform == Platform.Xbox => new AssetSNDI_XBOX(record, reader),
+            AssetType.SoundInfo when platform == Platform.PlayStation2 => new AssetSNDI_PS2(record, reader),
+            AssetType.AnimationList => new AssetALST(record, reader),
+            AssetType.Boulder => new AssetBOUL(record, reader),
+            AssetType.Button => new AssetBUTN(record, reader),
+            AssetType.Camera => new AssetCAM(record, reader),
+            AssetType.CameraCurve => new AssetCCRV(record, reader),
+            AssetType.Counter => new AssetCNTR(record, reader),
+            AssetType.CollisionTable => new AssetCOLL(record, reader),
+            AssetType.Conditional => new AssetCOND(record, reader),
+            AssetType.Credits => new AssetCRDT(record, reader),
+            AssetType.Cutscene => new AssetCSN(record, reader),
+            AssetType.DestructibleAsset => new AssetDEST(record, reader),
+            AssetType.Dispatcher => new AssetDPAT(record, reader),
+            AssetType.DiscoFloor => new AssetDSCO(record, reader),
+            AssetType.DestructibleObject => new AssetDSTR(record, reader),
+            AssetType.Duplicator => new AssetDUPC(record, reader),
+            AssetType.ElectricArcGenerator => new AssetEGEN(record, reader),
+            AssetType.Environment => new AssetENV(record, reader),
+            AssetType.Fly => new AssetFLY(record, reader),
+            AssetType.Fog => new AssetFOG(record, reader),
+            AssetType.Group => new AssetGRUP(record, reader),
+            AssetType.Gust => new AssetGUST(record, reader),
+            AssetType.Hangable => new AssetHANG(record, reader),
+            AssetType.JawDataTable => new AssetJAW(record, reader),
+            AssetType.Light => new AssetLITE(record, reader),
+            AssetType.LightKit => new AssetLKIT(record, reader),
+            AssetType.LODTable => new AssetLODT(record, reader),
+            AssetType.SurfaceMapper => new AssetMAPR(record, reader),
+            AssetType.ModelInfo => new AssetMINF(record, reader),
+            AssetType.Marker => new AssetMRKR(record, reader),
+            AssetType.MovePoint => new AssetMVPT(record, reader),
+            AssetType.NPC => new AssetNPC(record, reader),
+            AssetType.OneLiner => new AssetONEL(record, reader),
+            AssetType.ParticleEmitter => new AssetPARE(record, reader),
+            AssetType.ParticleEmitterProperty => new AssetPARP(record, reader),
+            AssetType.ParticleSystem => new AssetPARS(record, reader, game),
+            AssetType.Pendulum => new AssetPEND(record, reader),
+            AssetType.ProgressScript => new AssetPGRS(record, reader),
+            AssetType.PipeInfoTable => new AssetPIPT(record, reader),
+            AssetType.Pickup => new AssetPKUP(record, reader),
+            AssetType.Platform => new AssetPLAT(record, reader),
+            AssetType.Player => new AssetPLYR(record, reader),
+            AssetType.Portal => new AssetPORT(record, reader),
+            AssetType.Script => new AssetSCRP(record, reader),
+            AssetType.SoundEffect => new AssetSDFX(record, reader),
+            AssetType.SoundFX => new AssetSFX(record, reader),
+            AssetType.SoundGroup => new AssetSGRP(record, reader),
+            EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(record, reader),
+            AssetType.SimpleShadowTable => new AssetSHDW(record, reader),
+            AssetType.Shrapnel => new AssetSHRP(record, reader),
+            AssetType.Surface => new AssetSURF(record, reader),
+            AssetType.Text => new AssetTEXT(record, reader),
+            AssetType.Trigger => new AssetTRIG(record, reader),
+            AssetType.Timer => new AssetTIMR(record, reader),
+            AssetType.ThrowableTable => new AssetTRWT(record, reader),
+            AssetType.PickupTypes => new AssetTPIK(record, reader),
+            AssetType.UI => new AssetUI(record, reader),
+            AssetType.UIFont => new AssetUIFT(record, reader),
+            AssetType.Villain => new AssetVIL(record, reader),
+            AssetType.Volume => new AssetVOLU(record, reader),
+            AssetType.ZipLine => new AssetZLIN(record, reader),
 
-            AssetType.Sound or AssetType.StreamingSound => new AssetSound(AHDR),
-            AssetType.SlideProperty or AssetType.SceneSettings => new AssetGenericBase(AHDR, reader),
-            AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN => new AssetGeneric(AHDR),
-            _ => new AssetGeneric(AHDR),
+            AssetType.Sound or AssetType.StreamingSound => new AssetSound(record),
+            AssetType.SlideProperty or AssetType.SceneSettings => new AssetGenericBase(record, reader),
+            AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN => new AssetGeneric(record),
+            _ => new AssetGeneric(record),
         };
     }
 
-    private static AssetDYNA ConvertHeaderToDYNA(Section_AHDR AHDR, EndianBinaryReader reader)
+    private static AssetDYNA ConvertRecordToDYNA(AssetRecord record, EndianReader reader)
     {
         reader.BaseStream.Position += 8;
         DynamicKind type = (DynamicKind)reader.ReadUInt32();
@@ -271,130 +273,130 @@ public static class AssetService
 
         return type switch
         {
-            DynamicKind.AudioConversation => new DynaAudioConversation(AHDR, reader),
-            DynamicKind.Checkpoint => new DynaCheckpoint(AHDR, reader),
-            DynamicKind.CameraPreset => new DynaCameraPreset(AHDR, reader),
-            DynamicKind.EnemySBBucketOTron => new DynaEnemyBucketOTron(AHDR, reader),
-            DynamicKind.EnemySBCritter => new DynaEnemyCritter(AHDR, reader),
-            DynamicKind.EnemySBStandard => new DynaEnemyStandard(AHDR, reader),
-            DynamicKind.EnemySBSupplyCrate => new DynaEnemySupplyCrate(AHDR, reader),
-            DynamicKind.EnemySBTurret => new DynaEnemyTurret(AHDR, reader),
-            DynamicKind.IncrediblesIcon => new DynaIncrediblesIcon(AHDR, reader),
-            DynamicKind.JSPExtraData => new DynaJSPExtraData(AHDR, reader),
-            DynamicKind.Unknown1 => new DynaSceneProperties(AHDR, reader),
-            DynamicKind.EffectFlamethrower => new DynaEffectFlamethrower(AHDR, reader),
-            DynamicKind.EffectLensFlareElement => new DynaEffectLensFlare(AHDR, reader),
-            DynamicKind.EffectLensFlareSource => new DynaEffectLensFlareSource(AHDR, reader),
-            DynamicKind.EffectLightning => new DynaEffectLightning(AHDR, reader),
-            DynamicKind.EffectRumble => new DynaEffectRumble(AHDR, reader),
-            DynamicKind.EffectRumbleSphericalEmitter => new DynaEffectRumbleSphere(AHDR, reader),
-            DynamicKind.EffectScreenFade => new DynaEffectScreenFade(AHDR, reader),
-            DynamicKind.EffectSplash => new DynaEffectSplash(AHDR, reader),
-            DynamicKind.EffectGrass => new DynaEffectGrass(AHDR, reader),
-            DynamicKind.EffectSmokeEmitter => new DynaEffectSmokeEmitter(AHDR, reader),
-            DynamicKind.EffectSparkEmitter => new DynaEffectSparkEmitter(AHDR, reader),
-            DynamicKind.EffectSpotlight => new DynaEffectSpotlight(AHDR, reader),
-            DynamicKind.EffectUberLaser => new DynaEffectUberLaser(AHDR, reader),
-            DynamicKind.EffectWaterBody => new DynaEffectWaterBody(AHDR, reader),
-            DynamicKind.EffectParticleGenerator => new DynaEffectParticleGenerator(AHDR, reader),
-            DynamicKind.BoulderGenerator => new DynaGObjectBoulderGen(AHDR, reader),
-            DynamicKind.BusStop => new DynaGObjectBusStop(AHDR, reader),
-            DynamicKind.CameraTweak => new DynaGObjectCamTweak(AHDR, reader),
-            DynamicKind.Flythrough => new DynaGObjectFlythrough(AHDR, reader),
-            DynamicKind.Grapple => new DynaGObjectGrapple(AHDR, reader),
-            DynamicKind.Hangable => new DynaGObjectHangable(AHDR, reader),
-            DynamicKind.INPickup => new DynaGObjectInPickup(AHDR, reader),
-            DynamicKind.NPCSettings => new DynaGObjectNPCSettings(AHDR, reader),
-            DynamicKind.Ring => new DynaGObjectRing(AHDR, reader),
-            DynamicKind.RingControl => new DynaGObjectRingControl(AHDR, reader),
-            DynamicKind.RubbleGenerator => new DynaGObjectRubbleGenerator(AHDR, reader),
-            DynamicKind.Taxi => new DynaGObjectTaxi(AHDR, reader),
-            DynamicKind.Teleport => new DynaGObjectTeleport(AHDR, reader),
-            DynamicKind.Turret => new DynaGObjectTurret(AHDR, reader),
-            DynamicKind.Vent => new DynaGObjectVent(AHDR, reader),
-            DynamicKind.VentType => new DynaGObjectVentType(AHDR, reader),
-            DynamicKind.BungeeDrop => new DynaGObjectBungeeDrop(AHDR, reader),
-            DynamicKind.BungeeHook => new DynaGObjectBungeeHook(AHDR, reader),
-            DynamicKind.CameraParamAsset => new DynaGObjectCameraParamAsset(AHDR, reader),
-            DynamicKind.DashCameraSpline => new DynaGObjectDashCameraSpline(AHDR, reader),
-            DynamicKind.FlameEmitter => new DynaGObjectFlameEmitter(AHDR, reader),
-            DynamicKind.LaserBeam => new DynaGObjectLaserBeam(AHDR, reader),
-            DynamicKind.TalkBox => new DynaGObjectTalkBox(AHDR, reader),
-            DynamicKind.TextBox => new DynaGObjectTextBox(AHDR, reader),
-            DynamicKind.TrainCar => new DynaGObjectTrainCar(AHDR, reader),
-            DynamicKind.TrainJunction => new DynaGObjectTrainJunction(AHDR, reader),
-            DynamicKind.HUDImage => new DynaHudImage(AHDR, reader),
-            DynamicKind.HUDMeterFont => new DynaHudMeterFont(AHDR, reader),
-            DynamicKind.HUDMeterUnit => new DynaHudMeterUnit(AHDR, reader),
-            DynamicKind.HUDModel => new DynaHudModel(AHDR, reader),
-            DynamicKind.HUDText => new DynaHudText(AHDR, reader),
-            DynamicKind.InteractionLaunch => new DynaInteractionLaunch(AHDR, reader),
-            DynamicKind.InteractionLift => new DynaInteractionLift(AHDR, reader),
-            DynamicKind.InteractionTurn => new DynaInteractionTurn(AHDR, reader),
-            DynamicKind.LogicReference => new DynaLogicReference(AHDR, reader),
-            DynamicKind.LogicFunctionGenerator => new DynaLogicFunctionGenerator(AHDR, reader),
-            DynamicKind.NPCGroup => new DynaNPCGroup(AHDR, reader),
-            DynamicKind.Pointer => new DynaPointer(AHDR, reader),
-            DynamicKind.UIBox => new DynaUIBox(AHDR, reader),
-            DynamicKind.UIController => new DynaUIController(AHDR, reader),
-            DynamicKind.UIImage => new DynaUIImage(AHDR, reader),
-            DynamicKind.UIModel => new DynaUIModel(AHDR, reader),
-            DynamicKind.UIText => new DynaUIText(AHDR, reader),
-            DynamicKind.UITextUserString => new DynaUITextUserString(AHDR, reader),
-            DynamicKind.InterestPointer => new DynaInterestPointer(AHDR, reader),
-            DynamicKind.CameraBinaryPOI => new DynaCameraBinary(AHDR, reader),
-            DynamicKind.EffectLightEffectFlicker => new DynaEffectLightFlicker(AHDR, reader),
-            DynamicKind.EffectLightEffectStrobe => new DynaEffectLightStrobe(AHDR, reader),
-            DynamicKind.EffectScreenWarp => new DynaEffectScreenWarp(AHDR, reader),
-            DynamicKind.EffectLight => new DynaEffectLight(AHDR, reader),
-            DynamicKind.BulletMark => new DynaGObjectBulletMark(AHDR, reader),
-            DynamicKind.BulletTime => new DynaGObjectBulletTime(AHDR, reader),
-            DynamicKind.RbandCameraAsset => new DynaGObjectCameraRband(AHDR, reader),
-            DynamicKind.NPCCoverPoint => new DynaNPCCoverpoint(AHDR, reader),
-            DynamicKind.NPCNPCCustomAV => new DynaNPCCustomAV(AHDR, reader),
-            DynamicKind.AnalogDeflection => new DynaAnalogDeflection(AHDR, reader),
-            DynamicKind.AnalogDirection => new DynaAnalogDirection(AHDR, reader),
-            DynamicKind.CameraTransitionTime => new DynaCameraTransitionTime(AHDR, reader),
-            DynamicKind.CarryingCarryablePropertyGenericUseProperty => new DynaCarryablePropertyGeneric(AHDR, reader),
-            DynamicKind.CarryingCarryablePropertyUsePropertyAttract => new DynaCarryablePropertyAttract(AHDR, reader),
-            DynamicKind.CarryingCarryablePropertyUsePropertyRepel => new DynaCarryablePropertyRepel(AHDR, reader),
-            DynamicKind.CarryingCarryablePropertyUsePropertySwipe => new DynaCarryablePropertySwipe(AHDR, reader),
-            DynamicKind.ContextObjectPoleSwing => new DynaCObjectPoleSwing(AHDR, reader),
-            DynamicKind.ContextObjectSpringboard => new DynaCObjectSpringBoard(AHDR, reader),
-            DynamicKind.ContextObjectTightrope => new DynaCObjectTightrope(AHDR, reader),
-            DynamicKind.EnemyNPCGate => new DynaNpcGate(AHDR, reader),
-            DynamicKind.EnemyNPCWalls => new DynaNpcWalls(AHDR, reader),
-            DynamicKind.EnemyRATSLeftArm => new DynaEnemyRATSLeftArm(AHDR, reader),
-            DynamicKind.EnemyRATSRightArm => new DynaEnemyRATSRightArm(AHDR, reader),
-            DynamicKind.EnemyRATSSwarmBug => new DynaEnemyRATSSwarmBug(AHDR, reader),
-            DynamicKind.EnemyRATSSwarmOwl => new DynaEnemyRATSSwarmOwl(AHDR, reader),
-            DynamicKind.EnemyRATSThief => new DynaEnemyRATSThief(AHDR, reader),
-            DynamicKind.EnemyRATSWaiter => new DynaEnemyRATSWaiter(AHDR, reader),
-            DynamicKind.HUDCompassObject => new DynaHudCompassObject(AHDR, reader),
-            DynamicKind.HUDCompassSystem => new DynaHudCompassSystem(AHDR, reader),
-            DynamicKind.LogicMission => new DynaLogicMission(AHDR, reader),
-            DynamicKind.LogicTask => new DynaLogicTask(AHDR, reader),
-            DynamicKind.PourWidget => new DynaPourWidget(AHDR, reader),
-            DynamicKind.Twiddler => new DynaTwiddler(AHDR, reader),
-            DynamicKind.EnemyIN2Bomber => new DynaEnemyIN2Bomber(AHDR, reader),
-            DynamicKind.EnemyIN2BossUnderminerDrill => new DynaEnemyIN2BossUnderminerDrill(AHDR, reader),
-            DynamicKind.EnemyIN2BossUnderminerUM => new DynaEnemyIN2BossUnderminerUM(AHDR, reader),
-            DynamicKind.EnemyIN2Chicken => new DynaEnemyIN2Chicken(AHDR, reader),
-            DynamicKind.EnemyIN2Driller => new DynaEnemyIN2Driller(AHDR, reader),
-            DynamicKind.EnemyIN2Enforcer => new DynaEnemyIN2Enforcer(AHDR, reader),
-            DynamicKind.EnemyIN2Humanoid => new DynaEnemyIN2Humanoid(AHDR, reader),
-            DynamicKind.Unknown3 => new DynaEnemyIN2Rat(AHDR, reader),
-            DynamicKind.EnemyIN2RobotTank => new DynaEnemyIN2RobotTank(AHDR, reader),
-            DynamicKind.EnemyIN2Scientist => new DynaEnemyIN2Scientist(AHDR, reader),
-            DynamicKind.EnemyIN2Shooter => new DynaEnemyIN2Shooter(AHDR, reader),
+            DynamicKind.AudioConversation => new DynaAudioConversation(record, reader),
+            DynamicKind.Checkpoint => new DynaCheckpoint(record, reader),
+            DynamicKind.CameraPreset => new DynaCameraPreset(record, reader),
+            DynamicKind.EnemySBBucketOTron => new DynaEnemyBucketOTron(record, reader),
+            DynamicKind.EnemySBCritter => new DynaEnemyCritter(record, reader),
+            DynamicKind.EnemySBStandard => new DynaEnemyStandard(record, reader),
+            DynamicKind.EnemySBSupplyCrate => new DynaEnemySupplyCrate(record, reader),
+            DynamicKind.EnemySBTurret => new DynaEnemyTurret(record, reader),
+            DynamicKind.IncrediblesIcon => new DynaIncrediblesIcon(record, reader),
+            DynamicKind.JSPExtraData => new DynaJSPExtraData(record, reader),
+            DynamicKind.Unknown1 => new DynaSceneProperties(record, reader),
+            DynamicKind.EffectFlamethrower => new DynaEffectFlamethrower(record, reader),
+            DynamicKind.EffectLensFlareElement => new DynaEffectLensFlare(record, reader),
+            DynamicKind.EffectLensFlareSource => new DynaEffectLensFlareSource(record, reader),
+            DynamicKind.EffectLightning => new DynaEffectLightning(record, reader),
+            DynamicKind.EffectRumble => new DynaEffectRumble(record, reader),
+            DynamicKind.EffectRumbleSphericalEmitter => new DynaEffectRumbleSphere(record, reader),
+            DynamicKind.EffectScreenFade => new DynaEffectScreenFade(record, reader),
+            DynamicKind.EffectSplash => new DynaEffectSplash(record, reader),
+            DynamicKind.EffectGrass => new DynaEffectGrass(record, reader),
+            DynamicKind.EffectSmokeEmitter => new DynaEffectSmokeEmitter(record, reader),
+            DynamicKind.EffectSparkEmitter => new DynaEffectSparkEmitter(record, reader),
+            DynamicKind.EffectSpotlight => new DynaEffectSpotlight(record, reader),
+            DynamicKind.EffectUberLaser => new DynaEffectUberLaser(record, reader),
+            DynamicKind.EffectWaterBody => new DynaEffectWaterBody(record, reader),
+            DynamicKind.EffectParticleGenerator => new DynaEffectParticleGenerator(record, reader),
+            DynamicKind.BoulderGenerator => new DynaGObjectBoulderGen(record, reader),
+            DynamicKind.BusStop => new DynaGObjectBusStop(record, reader),
+            DynamicKind.CameraTweak => new DynaGObjectCamTweak(record, reader),
+            DynamicKind.Flythrough => new DynaGObjectFlythrough(record, reader),
+            DynamicKind.Grapple => new DynaGObjectGrapple(record, reader),
+            DynamicKind.Hangable => new DynaGObjectHangable(record, reader),
+            DynamicKind.INPickup => new DynaGObjectInPickup(record, reader),
+            DynamicKind.NPCSettings => new DynaGObjectNPCSettings(record, reader),
+            DynamicKind.Ring => new DynaGObjectRing(record, reader),
+            DynamicKind.RingControl => new DynaGObjectRingControl(record, reader),
+            DynamicKind.RubbleGenerator => new DynaGObjectRubbleGenerator(record, reader),
+            DynamicKind.Taxi => new DynaGObjectTaxi(record, reader),
+            DynamicKind.Teleport => new DynaGObjectTeleport(record, reader),
+            DynamicKind.Turret => new DynaGObjectTurret(record, reader),
+            DynamicKind.Vent => new DynaGObjectVent(record, reader),
+            DynamicKind.VentType => new DynaGObjectVentType(record, reader),
+            DynamicKind.BungeeDrop => new DynaGObjectBungeeDrop(record, reader),
+            DynamicKind.BungeeHook => new DynaGObjectBungeeHook(record, reader),
+            DynamicKind.CameraParamAsset => new DynaGObjectCameraParamAsset(record, reader),
+            DynamicKind.DashCameraSpline => new DynaGObjectDashCameraSpline(record, reader),
+            DynamicKind.FlameEmitter => new DynaGObjectFlameEmitter(record, reader),
+            DynamicKind.LaserBeam => new DynaGObjectLaserBeam(record, reader),
+            DynamicKind.TalkBox => new DynaGObjectTalkBox(record, reader),
+            DynamicKind.TextBox => new DynaGObjectTextBox(record, reader),
+            DynamicKind.TrainCar => new DynaGObjectTrainCar(record, reader),
+            DynamicKind.TrainJunction => new DynaGObjectTrainJunction(record, reader),
+            DynamicKind.HUDImage => new DynaHudImage(record, reader),
+            DynamicKind.HUDMeterFont => new DynaHudMeterFont(record, reader),
+            DynamicKind.HUDMeterUnit => new DynaHudMeterUnit(record, reader),
+            DynamicKind.HUDModel => new DynaHudModel(record, reader),
+            DynamicKind.HUDText => new DynaHudText(record, reader),
+            DynamicKind.InteractionLaunch => new DynaInteractionLaunch(record, reader),
+            DynamicKind.InteractionLift => new DynaInteractionLift(record, reader),
+            DynamicKind.InteractionTurn => new DynaInteractionTurn(record, reader),
+            DynamicKind.LogicReference => new DynaLogicReference(record, reader),
+            DynamicKind.LogicFunctionGenerator => new DynaLogicFunctionGenerator(record, reader),
+            DynamicKind.NPCGroup => new DynaNPCGroup(record, reader),
+            DynamicKind.Pointer => new DynaPointer(record, reader),
+            DynamicKind.UIBox => new DynaUIBox(record, reader),
+            DynamicKind.UIController => new DynaUIController(record, reader),
+            DynamicKind.UIImage => new DynaUIImage(record, reader),
+            DynamicKind.UIModel => new DynaUIModel(record, reader),
+            DynamicKind.UIText => new DynaUIText(record, reader),
+            DynamicKind.UITextUserString => new DynaUITextUserString(record, reader),
+            DynamicKind.InterestPointer => new DynaInterestPointer(record, reader),
+            DynamicKind.CameraBinaryPOI => new DynaCameraBinary(record, reader),
+            DynamicKind.EffectLightEffectFlicker => new DynaEffectLightFlicker(record, reader),
+            DynamicKind.EffectLightEffectStrobe => new DynaEffectLightStrobe(record, reader),
+            DynamicKind.EffectScreenWarp => new DynaEffectScreenWarp(record, reader),
+            DynamicKind.EffectLight => new DynaEffectLight(record, reader),
+            DynamicKind.BulletMark => new DynaGObjectBulletMark(record, reader),
+            DynamicKind.BulletTime => new DynaGObjectBulletTime(record, reader),
+            DynamicKind.RbandCameraAsset => new DynaGObjectCameraRband(record, reader),
+            DynamicKind.NPCCoverPoint => new DynaNPCCoverpoint(record, reader),
+            DynamicKind.NPCNPCCustomAV => new DynaNPCCustomAV(record, reader),
+            DynamicKind.AnalogDeflection => new DynaAnalogDeflection(record, reader),
+            DynamicKind.AnalogDirection => new DynaAnalogDirection(record, reader),
+            DynamicKind.CameraTransitionTime => new DynaCameraTransitionTime(record, reader),
+            DynamicKind.CarryingCarryablePropertyGenericUseProperty => new DynaCarryablePropertyGeneric(record, reader),
+            DynamicKind.CarryingCarryablePropertyUsePropertyAttract => new DynaCarryablePropertyAttract(record, reader),
+            DynamicKind.CarryingCarryablePropertyUsePropertyRepel => new DynaCarryablePropertyRepel(record, reader),
+            DynamicKind.CarryingCarryablePropertyUsePropertySwipe => new DynaCarryablePropertySwipe(record, reader),
+            DynamicKind.ContextObjectPoleSwing => new DynaCObjectPoleSwing(record, reader),
+            DynamicKind.ContextObjectSpringboard => new DynaCObjectSpringBoard(record, reader),
+            DynamicKind.ContextObjectTightrope => new DynaCObjectTightrope(record, reader),
+            DynamicKind.EnemyNPCGate => new DynaNpcGate(record, reader),
+            DynamicKind.EnemyNPCWalls => new DynaNpcWalls(record, reader),
+            DynamicKind.EnemyRATSLeftArm => new DynaEnemyRATSLeftArm(record, reader),
+            DynamicKind.EnemyRATSRightArm => new DynaEnemyRATSRightArm(record, reader),
+            DynamicKind.EnemyRATSSwarmBug => new DynaEnemyRATSSwarmBug(record, reader),
+            DynamicKind.EnemyRATSSwarmOwl => new DynaEnemyRATSSwarmOwl(record, reader),
+            DynamicKind.EnemyRATSThief => new DynaEnemyRATSThief(record, reader),
+            DynamicKind.EnemyRATSWaiter => new DynaEnemyRATSWaiter(record, reader),
+            DynamicKind.HUDCompassObject => new DynaHudCompassObject(record, reader),
+            DynamicKind.HUDCompassSystem => new DynaHudCompassSystem(record, reader),
+            DynamicKind.LogicMission => new DynaLogicMission(record, reader),
+            DynamicKind.LogicTask => new DynaLogicTask(record, reader),
+            DynamicKind.PourWidget => new DynaPourWidget(record, reader),
+            DynamicKind.Twiddler => new DynaTwiddler(record, reader),
+            DynamicKind.EnemyIN2Bomber => new DynaEnemyIN2Bomber(record, reader),
+            DynamicKind.EnemyIN2BossUnderminerDrill => new DynaEnemyIN2BossUnderminerDrill(record, reader),
+            DynamicKind.EnemyIN2BossUnderminerUM => new DynaEnemyIN2BossUnderminerUM(record, reader),
+            DynamicKind.EnemyIN2Chicken => new DynaEnemyIN2Chicken(record, reader),
+            DynamicKind.EnemyIN2Driller => new DynaEnemyIN2Driller(record, reader),
+            DynamicKind.EnemyIN2Enforcer => new DynaEnemyIN2Enforcer(record, reader),
+            DynamicKind.EnemyIN2Humanoid => new DynaEnemyIN2Humanoid(record, reader),
+            DynamicKind.Unknown3 => new DynaEnemyIN2Rat(record, reader),
+            DynamicKind.EnemyIN2RobotTank => new DynaEnemyIN2RobotTank(record, reader),
+            DynamicKind.EnemyIN2Scientist => new DynaEnemyIN2Scientist(record, reader),
+            DynamicKind.EnemyIN2Shooter => new DynaEnemyIN2Shooter(record, reader),
 
-            DynamicKind.Unknown5 => new DynaEffectBossBrain(AHDR, reader),
-            DynamicKind.FreezableObject => new DynaGObjectFreezableObject(AHDR, reader),
-            DynamicKind.Unknown4 => new DynaInteractionIceBridge(AHDR, reader),
-            DynamicKind.InteractionSwitchLever => new DynaInteractionSwitchLever(AHDR, reader),
+            DynamicKind.Unknown5 => new DynaEffectBossBrain(record, reader),
+            DynamicKind.FreezableObject => new DynaGObjectFreezableObject(record, reader),
+            DynamicKind.Unknown4 => new DynaInteractionIceBridge(record, reader),
+            DynamicKind.InteractionSwitchLever => new DynaInteractionSwitchLever(record, reader),
 
-            DynamicKind.EffectRumbleBoxEmitter or EvilHopExtensions.DynamicKindWaterHose or EvilHopExtensions.DynamicKindEnemySB or EvilHopExtensions.DynamicKindCameraTransitionPath or DynamicKind.CarryingCarryableObject or DynamicKind.Unknown2 => new DynaGeneric(AHDR, type, reader),
-            _ when !type.IsKnownDynamicKind() || EvilHopStoragePolicy.IsOptInDynamicKind(type) => new DynaGeneric(AHDR, type, reader),
+            DynamicKind.EffectRumbleBoxEmitter or EvilHopExtensions.DynamicKindWaterHose or EvilHopExtensions.DynamicKindEnemySB or EvilHopExtensions.DynamicKindCameraTransitionPath or DynamicKind.CarryingCarryableObject or DynamicKind.Unknown2 => new DynaGeneric(record, type, reader),
+            _ when !type.IsKnownDynamicKind() || EvilHopStoragePolicy.IsOptInDynamicKind(type) => new DynaGeneric(record, type, reader),
             _ => throw new Exception("Unknown DYNA type: " + type.ToString("X8")),
         };
     }

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -21,7 +20,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID SoundGroup { get; set; }
 
-        public DynaEffectSplash(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSplash, reader)
+        public DynaEffectSplash(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectSplash, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();
@@ -30,7 +29,7 @@ namespace IndustrialPark.Assets
             SoundGroup = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(PositionX);
             writer.Write(PositionY);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -20,7 +19,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle FadeUpTime { get; set; }
 
-        public DynaEffectScreenFade(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectScreenFade, reader)
+        public DynaEffectScreenFade(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectScreenFade, reader)
         {
             Color = reader.ReadColor();
             FadeDownTime = reader.ReadSingle();
@@ -28,9 +27,9 @@ namespace IndustrialPark.Assets
             FadeUpTime = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(FadeDownTime);
             writer.Write(WaitTime);
             writer.Write(FadeUpTime);

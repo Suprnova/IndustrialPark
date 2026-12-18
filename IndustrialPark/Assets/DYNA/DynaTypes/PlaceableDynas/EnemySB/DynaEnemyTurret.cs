@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -48,7 +47,7 @@ namespace IndustrialPark.Assets
             template == AssetTemplate.Turret_v3 ? EnemyTurretType.turret_v3_bind : 0;
         }
 
-        public DynaEnemyTurret(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBTurret, reader)
+        public DynaEnemyTurret(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemySBTurret, reader)
         {
             Rotation = reader.ReadSingle();
             Unknown54 = reader.ReadUInt32();
@@ -57,7 +56,7 @@ namespace IndustrialPark.Assets
             Unknown60 = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeEntityDyna(writer);
             writer.Write(Rotation);

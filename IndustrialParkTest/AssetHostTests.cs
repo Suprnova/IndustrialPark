@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;

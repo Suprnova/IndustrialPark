@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -20,14 +19,14 @@ namespace IndustrialPark.Assets
         public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
         public DynaCarryableProperty(string assetName, DynamicKind type) : base(assetName, type) { }
-        public DynaCarryableProperty(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaCarryableProperty(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             ShrapnelID = reader.ReadUInt32();
             AnimCode = reader.ReadUInt32();
             Flags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected void SerializeCarryableDyna(EndianBinaryWriter writer)
+        protected void SerializeCarryableDyna(EndianWriter writer)
         {
             writer.Write(ShrapnelID);
             writer.Write(AnimCode);
@@ -42,11 +41,11 @@ namespace IndustrialPark.Assets
         protected override short constVersion => 1;
 
         public DynaCarryablePropertyAttract(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyUsePropertyAttract) { }
-        public DynaCarryablePropertyAttract(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertyAttract, reader)
+        public DynaCarryablePropertyAttract(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CarryingCarryablePropertyUsePropertyAttract, reader)
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeCarryableDyna(writer);
         }
@@ -62,12 +61,12 @@ namespace IndustrialPark.Assets
         public AssetID useAnimCode { get; set; }
 
         public DynaCarryablePropertyGeneric(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyGenericUseProperty) { }
-        public DynaCarryablePropertyGeneric(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyGenericUseProperty, reader)
+        public DynaCarryablePropertyGeneric(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CarryingCarryablePropertyGenericUseProperty, reader)
         {
             useAnimCode = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeCarryableDyna(writer);
             writer.Write(useAnimCode);
@@ -81,11 +80,11 @@ namespace IndustrialPark.Assets
         protected override short constVersion => 1;
 
         public DynaCarryablePropertyRepel(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyGenericUseProperty) { }
-        public DynaCarryablePropertyRepel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertyRepel, reader)
+        public DynaCarryablePropertyRepel(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CarryingCarryablePropertyUsePropertyRepel, reader)
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeCarryableDyna(writer);
         }
@@ -101,12 +100,12 @@ namespace IndustrialPark.Assets
         public AssetID useAnimCode { get; set; }
 
         public DynaCarryablePropertySwipe(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyUsePropertySwipe) { }
-        public DynaCarryablePropertySwipe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertySwipe, reader)
+        public DynaCarryablePropertySwipe(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CarryingCarryablePropertyUsePropertySwipe, reader)
         {
             useAnimCode = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeCarryableDyna(writer);
             writer.Write(useAnimCode);

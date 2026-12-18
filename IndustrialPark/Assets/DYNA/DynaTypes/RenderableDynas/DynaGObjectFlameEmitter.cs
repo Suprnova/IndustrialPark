@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -43,7 +42,7 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
     [Category(dynaCategoryName)]
     public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-    public DynaGObjectFlameEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.FlameEmitter, reader)
+    public DynaGObjectFlameEmitter(AssetRecord record, EndianReader reader) : base(record, DynamicKind.FlameEmitter, reader)
     {
         Flags.FlagValueInt = reader.ReadUInt32();
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -64,14 +63,14 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
             SoundID = reader.ReadUInt32();
             DriverID = reader.ReadUInt32();
         }
-        else if (reader.BaseStream.Position != AHDR.data.Length)
+        else if (reader.BaseStream.Position != record.Data.Length)
         {
             AssetVersion = EVersionIncrediblesOthers.Incredibles;
             Unknown44 = reader.ReadUInt32();
         }
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Flags.FlagValueInt);
         writer.Write(_position.X);

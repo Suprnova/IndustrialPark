@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -102,7 +101,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetDSTR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetDSTR(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             AnimationSpeed = reader.ReadInt32();
             InitialAnimationState = reader.ReadInt32();
@@ -125,7 +124,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(AnimationSpeed);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -107,7 +106,7 @@ namespace IndustrialPark.Assets
             CollisionHitVelocity = 0.2f;
         }
 
-        public DynaGObjectBungeeHook(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BungeeHook, reader)
+        public DynaGObjectBungeeHook(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BungeeHook, reader)
         {
             Entity = reader.ReadUInt32();
             EnterX = reader.ReadInt32();
@@ -142,7 +141,7 @@ namespace IndustrialPark.Assets
             CollisionHitVelocity = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Entity);

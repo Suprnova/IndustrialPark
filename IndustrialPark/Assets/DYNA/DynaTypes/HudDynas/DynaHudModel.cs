@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -16,12 +15,12 @@ namespace IndustrialPark.Assets
             ValidReferenceRequired]
         public AssetID Model { get; set; }
 
-        public DynaHudModel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDModel, reader)
+        public DynaHudModel(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDModel, reader)
         {
             Model = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaHud(writer);
             writer.Write(Model);

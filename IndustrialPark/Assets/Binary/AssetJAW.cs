@@ -1,5 +1,3 @@
-using HipHopFile;
-using IndustrialPark.Archives.Mappers;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -53,7 +51,7 @@ namespace IndustrialPark.Assets
             return Sound.GetHashCode();
         }
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EndianWriter writer) { }
     }
 
     public class AssetJAW : Asset, ITableAsset<AssetJAW, EntryJAW>
@@ -69,16 +67,15 @@ namespace IndustrialPark.Assets
             _entries = [];
         }
 
-        public AssetJAW(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetJAW(AssetRecord record, EndianReader reader) : base(record)
         {
             var len = reader.ReadInt32();
-            _entries = [with(len)];
+            _entries = new(len);
 
             int startOfJawData = 4 + 12 * len;
 
             for (int i = 0; i < len; i++)
             {
-                reader.endianness = AHDR.Platform.Endianness();
                 uint soundAssetID = reader.ReadUInt32();
                 int offset = reader.ReadInt32();
                 reader.ReadInt32();
@@ -96,16 +93,16 @@ namespace IndustrialPark.Assets
                 }
                 else
                 {
-                    reader.endianness = Endianness.Little;
-                    int length = reader.ReadInt32();
-                    byte[] jawData = reader.ReadBytes(length);
+                    using var leReader = reader.WithEndianness(Endianness.Little);
+                    int length = leReader.ReadInt32();
+                    byte[] jawData = leReader.ReadBytes(length);
                     _entries.Add(new EntryJAW(soundAssetID, jawData));
                 }
                 reader.BaseStream.Position = returnPos;
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             List<byte> newJawData = new List<byte>();
 
@@ -118,10 +115,10 @@ namespace IndustrialPark.Assets
 
                 if (game >= GameVersion.ROTU)
                 {
-                    byte[] length = writer.endianness == Endianness.Little ? BitConverter.GetBytes(i.JawData.Length) : BitConverter.GetBytes(i.JawData.Length).Reverse().ToArray();
+                    byte[] length = writer.Endianness == EvilHop.Primitives.Endianness.Little ? BitConverter.GetBytes(i.JawData.Length) : BitConverter.GetBytes(i.JawData.Length).Reverse().ToArray();
                     writer.Write(i.JawData.Length + 8);
                     newJawData.AddRange(length);
-                    byte[] flags = writer.endianness == Endianness.Little ? BitConverter.GetBytes(i.Flags) : BitConverter.GetBytes(i.Flags).Reverse().ToArray();
+                    byte[] flags = writer.Endianness == EvilHop.Primitives.Endianness.Little ? BitConverter.GetBytes(i.Flags) : BitConverter.GetBytes(i.Flags).Reverse().ToArray();
                     newJawData.AddRange(flags);
                 }
                 else

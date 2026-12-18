@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -82,7 +81,7 @@ namespace IndustrialPark.Assets
         protected override int linkStartPosition(long streamLength, int linkCount) =>
             BaseHeaderSize + DscoHeaderSize;
 
-        public AssetDSCO(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetDSCO(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             var dscoDataStartPosition = reader.BaseStream.Position;
 
@@ -133,7 +132,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             const byte fillerByte = 0;
 
@@ -202,7 +201,7 @@ namespace IndustrialPark.Assets
             writer.BaseStream.Position = endPosition;
         }
 
-        private string ReadString(EndianBinaryReader reader)
+        private string ReadString(EndianReader reader)
         {
             var charList = new List<char>();
 
@@ -216,7 +215,7 @@ namespace IndustrialPark.Assets
             return new string(charList.ToArray());
         }
 
-        private void WriteString(string writeString, EndianBinaryWriter writer, byte fillerByte)
+        private void WriteString(string writeString, EndianWriter writer, byte fillerByte)
         {
             foreach (char i in writeString)
                 writer.Write(i);

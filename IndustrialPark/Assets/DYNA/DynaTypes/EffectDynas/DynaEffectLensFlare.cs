@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -34,7 +33,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int Unknown28 { get; set; }
 
-        public DynaEffectLensFlare(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLensFlareElement, reader)
+        public DynaEffectLensFlare(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLensFlareElement, reader)
         {
             Texture = reader.ReadUInt32();
             Unknown04 = reader.ReadUInt32();
@@ -49,7 +48,7 @@ namespace IndustrialPark.Assets
             Unknown28 = reader.ReadInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Texture);
             writer.Write(Unknown04);

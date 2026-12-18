@@ -1,5 +1,3 @@
-using HipHopFile;
-
 namespace IndustrialPark.Assets
 {
     public class AssetSound : AssetWithData
@@ -35,9 +33,9 @@ namespace IndustrialPark.Assets
             SetFileType(game, platform);
         }
 
-        public AssetSound(Section_AHDR AHDR) : base(AHDR)
+        public AssetSound(AssetRecord record) : base(record)
         {
-            SetFileType(game, Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform));
+            SetFileType(game, record.Platform);
         }
     }
 }

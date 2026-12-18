@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -24,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID OutputID2 { get; set; }
 
-        public DynaAnalogDeflection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AnalogDeflection, reader)
+        public DynaAnalogDeflection(AssetRecord record, EndianReader reader) : base(record, DynamicKind.AnalogDeflection, reader)
         {
             Stick = reader.ReadUInt32();
             Axis = reader.ReadUInt32();
@@ -32,7 +31,7 @@ namespace IndustrialPark.Assets
             OutputID2 = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Stick);
             writer.Write(Axis);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -53,7 +52,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-        public DynaUIImage(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIImage, reader)
+        public DynaUIImage(AssetRecord record, EndianReader reader) : base(record, DynamicKind.UIImage, reader)
         {
             Texture = reader.ReadUInt32();
             uv1u = reader.ReadSingle();
@@ -82,7 +81,7 @@ namespace IndustrialPark.Assets
                 AssetVersion = EVersionIncrediblesOthers.Others;
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaUI(writer);
             writer.Write(Texture);
@@ -98,10 +97,10 @@ namespace IndustrialPark.Assets
             writer.Write(UIImageFlags.FlagValueShort);
             writer.Write(addreasMoveU);
             writer.Write(addreasMoveV);
-            writer.Write(Color1);
-            writer.Write(Color2);
-            writer.Write(Color3);
-            writer.Write(Color4);
+            writer.WriteColor(Color1);
+            writer.WriteColor(Color2);
+            writer.WriteColor(Color3);
+            writer.WriteColor(Color4);
 
             if (AssetVersion == EVersionIncrediblesOthers.Incredibles)
                 writer.Write(Unknown);
