@@ -505,4 +505,249 @@ public class SaveFileSharedArchiveTests : IDisposable
         File.Delete(Path.Combine(directory, @"mn\mnu5.HIP"));
         Assert.Throws<FileNotFoundException>(() => SaveFileScene.ValidateGameFolder(directory));
     }
+
+    private static string CrossPlatformScenePath(string sceneId) =>
+        Path.Combine(sceneId.Substring(0, 2), sceneId + ".HIP");
+
+    [Fact]
+    public void StaticLookupTablesReuseSameInstances()
+    {
+        Assert.Same(SaveFileScene.EmptyFormat, SaveFileScene.EmptyFormat);
+        Assert.Same(SaveFileScene.BaseFormat, SaveFileScene.BaseFormat);
+        Assert.Same(SaveFileScene.TimerFormat, SaveFileScene.TimerFormat);
+        Assert.Same(SaveFileScene.CounterFormat, SaveFileScene.CounterFormat);
+        Assert.Same(SaveFileScene.EntFormat, SaveFileScene.EntFormat);
+        Assert.Same(SaveFileScene.PickupFormat, SaveFileScene.PickupFormat);
+        Assert.Same(SaveFileScene.ButtonFormat, SaveFileScene.ButtonFormat);
+        Assert.Same(SaveFileScene.DestructibleObjectFormat, SaveFileScene.DestructibleObjectFormat);
+        Assert.Same(SaveFileScene.TeleportBoxFormat, SaveFileScene.TeleportBoxFormat);
+        Assert.Same(SaveFileScene.TaskBoxFormat, SaveFileScene.TaskBoxFormat);
+        Assert.Same(SaveFileScene.AssetOrder, SaveFileScene.AssetOrder);
+        Assert.Equal(50, SaveFileScene.AssetOrder.Count);
+    }
+
+    [Fact]
+    public void MultiSceneWriteFileReusesCachedSharedArchivesAndReducesAllocations()
+    {
+        SaveArchive(@"mn\mnu4.HIP", Enumerable.Range(0, 20).Select(i => Counter("shared_" + i)).ToArray());
+        string[] sceneIds = { "HB01", "HB02", "JF01", "JF02", "BB01", "BB02" };
+        var blocks = new System.Collections.Generic.List<Block> { new Section_GDAT() };
+        foreach (string id in sceneIds)
+        {
+            SaveArchive(CrossPlatformScenePath(id), Enumerable.Range(0, 10).Select(i => Counter(id + "_c_" + i)).ToArray());
+            var room = new RoomData();
+            for (int i = 0; i < 30; i++)
+                room.Counter((short)(i + 1));
+            blocks.Add(new Section_Scene { SceneID = id, Data = room.Data, SavePlatform = Platform.GameCube });
+        }
+
+        // Add a .HOP archive for HB01 to verify HOP descriptors are also cached.
+        SaveArchive(Path.Combine("HB", "HB01.HOP"), Counter("hb01_hop_counter"));
+
+        var manager = new SaveFileManager { Blocks = blocks };
+        string coldOut = Path.Combine(directory, "cold_ps2.dat");
+        string warmOut = Path.Combine(directory, "warm_ps2.dat");
+
+        // Warm up JIT before measuring allocations.
+        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+
+        SaveFileScene.ClearReportArchiveCache();
+        long coldAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long coldAlloc = GC.GetAllocatedBytesForCurrentThread() - coldAllocBefore;
+        long coldOpens = SaveFileScene.ReportArchiveOpenCount;
+
+        // 5 shared HIPs + 6 scene HIPs + 1 HOP = 12 opens (instead of 6 * 5 + 6 + 1 = 37).
+        Assert.Equal(5 + sceneIds.Length + 1, coldOpens);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        long warmAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.WriteFile(warmOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long warmAlloc = GC.GetAllocatedBytesForCurrentThread() - warmAllocBefore;
+        long warmOpens = SaveFileScene.ReportArchiveOpenCount;
+
+        Assert.Equal(0L, warmOpens);
+        Assert.Equal(File.ReadAllBytes(coldOut), File.ReadAllBytes(warmOut));
+        Assert.True(warmAlloc < coldAlloc / 2,
+            $"Expected warm WriteFile allocations ({warmAlloc:N0} B) to be less than half of cold allocations ({coldAlloc:N0} B).");
+    }
+
+    [Fact]
+    public void RepeatedSceneWriteEditsUseCacheAndReduceAllocations()
+    {
+        SaveArchive(@"mn\mnu4.HIP", Enumerable.Range(0, 20).Select(i => Counter("shared_" + i)).ToArray());
+        SaveArchive(CrossPlatformScenePath("HB01"), Enumerable.Range(0, 15).Select(i => Counter("local_" + i)).ToArray());
+
+        var room = new RoomData();
+        for (int i = 0; i < 35; i++)
+            room.Counter((short)i);
+
+        var section = new Section_Scene { SceneID = "HB01", Data = room.Data, SavePlatform = Platform.GameCube };
+        var state = SaveFileScene.Read(section, directory);
+        var targetField = state.Assets.Single(a => a.Name == "local_0").Fields.Single(f => f.Name == "Count");
+
+        // Warm up JIT.
+        targetField.Value = (short)1;
+        byte[] warmupBytes = SaveFileScene.Write(state, directory);
+
+        // Measure uncached Write (cache cleared before write).
+        SaveFileScene.ClearReportArchiveCache();
+        targetField.Value = (short)42;
+        long uncachedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        byte[] uncachedBytes = SaveFileScene.Write(state, directory);
+        long uncachedAlloc = GC.GetAllocatedBytesForCurrentThread() - uncachedAllocBefore;
+        Assert.Equal(6L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Measure 10 cached sequential edits.
+        SaveFileScene.ResetReportArchiveOpenCount();
+        long cachedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        byte[] lastCachedBytes = null;
+        for (short i = 0; i < 10; i++)
+        {
+            targetField.Value = (short)(i == 9 ? 42 : i + 10);
+            lastCachedBytes = SaveFileScene.Write(state, directory);
+        }
+        long cachedAlloc = GC.GetAllocatedBytesForCurrentThread() - cachedAllocBefore;
+
+        Assert.Equal(0L, SaveFileScene.ReportArchiveOpenCount);
+        Assert.Equal(uncachedBytes, lastCachedBytes);
+        Assert.NotEqual(warmupBytes, lastCachedBytes);
+        Assert.True(cachedAlloc < uncachedAlloc,
+            $"Expected 10 cached Write edits ({cachedAlloc:N0} B) to allocate less than a single uncached Write ({uncachedAlloc:N0} B).");
+    }
+
+    [Fact]
+    public void CacheInvalidatesOnModifiedTimestampSizeAndSharedArchiveChanges()
+    {
+        string sceneRelative = CrossPlatformScenePath("HB01");
+        string sceneFullPath = Path.Combine(directory, sceneRelative);
+        SaveArchive(sceneRelative, Counter("alpha"));
+
+        var room = new RoomData();
+        room.Counter(1);
+        var section = new Section_Scene { SceneID = "HB01", Data = room.Data, SavePlatform = Platform.GameCube };
+
+        SaveFileScene.ClearReportArchiveCache();
+        var state = SaveFileScene.Read(section, directory);
+        Assert.Equal(6L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Overwrite with same-length asset name ("bravo") while preserving the exact same timestamp (racy-clean).
+        DateTime originalWriteUtc = File.GetLastWriteTimeUtc(sceneFullPath);
+        SaveArchive(sceneRelative, Counter("bravo"));
+        File.SetLastWriteTimeUtc(sceneFullPath, originalWriteUtc);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Write(state, directory));
+        Assert.Equal(1L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Re-read with updated archive, then overwrite with bumped timestamp (same length).
+        var afterSameTick = SaveFileScene.Read(section, directory);
+        SaveArchive(sceneRelative, Counter("delta"));
+        File.SetLastWriteTimeUtc(sceneFullPath, originalWriteUtc.AddSeconds(2));
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Write(afterSameTick, directory));
+        Assert.Equal(1L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Re-read with updated archive, then replace with a different-sized archive.
+        var refreshed = SaveFileScene.Read(section, directory);
+        SaveArchive(sceneRelative, Counter("bravo"), Counter("charlie_extra_asset"));
+        SaveFileScene.ResetReportArchiveOpenCount();
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Write(refreshed, directory));
+        Assert.Equal(1L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Modify a shared archive and confirm Write detects stale layout.
+        var afterSecond = SaveFileScene.Read(section, directory);
+        SaveArchive(@"mn\mnu4.HIP", Counter("new_shared_counter"));
+        SaveFileScene.ResetReportArchiveOpenCount();
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Write(afterSecond, directory));
+        Assert.Equal(1L, SaveFileScene.ReportArchiveOpenCount);
+    }
+
+    [Fact]
+    public void MissingAndCorruptArchivesThrowEveryTimeAndNeverLeaveStaleCacheEntries()
+    {
+        string sceneRelative = CrossPlatformScenePath("HB01");
+        string sceneFullPath = Path.Combine(directory, sceneRelative);
+        SaveArchive(sceneRelative, Counter("counter"));
+
+        var room = new RoomData();
+        room.Counter(5);
+        var section = new Section_Scene { SceneID = "HB01", Data = room.Data, SavePlatform = Platform.GameCube };
+
+        SaveFileScene.ClearReportArchiveCache();
+        var initial = SaveFileScene.Read(section, directory);
+        Assert.Single(initial.Assets);
+
+        // Delete scene archive: must throw FileNotFoundException every time and evict cached entry.
+        File.Delete(sceneFullPath);
+        Assert.Throws<FileNotFoundException>(() => SaveFileScene.Read(section, directory));
+        Assert.Throws<FileNotFoundException>(() => SaveFileScene.Read(section, directory));
+
+        // Write corrupt bytes to scene archive: must throw InvalidDataException every time without caching.
+        File.WriteAllBytes(sceneFullPath, new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01 });
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Read(section, directory));
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Read(section, directory));
+
+        // Restore valid scene archive, then corrupt a shared archive.
+        SaveArchive(sceneRelative, Counter("counter"));
+        var restored = SaveFileScene.Read(section, directory);
+        Assert.Single(restored.Assets);
+
+        string sharedPath = Path.Combine(directory, @"mn\mnu5.HIP");
+        File.WriteAllBytes(sharedPath, new byte[] { 0x01, 0x02, 0x03, 0x04 });
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Read(section, directory));
+        Assert.Throws<InvalidDataException>(() => SaveFileScene.Read(section, directory));
+
+        File.Delete(sharedPath);
+        Assert.Throws<FileNotFoundException>(() => SaveFileScene.Read(section, directory));
+    }
+
+    [Fact]
+    public void InMemoryArchiveReadUsesCallerEditsDirectlyWhileReusingCachedSharedArchives()
+    {
+        SaveArchive(@"mn\mnu4.HIP", Counter("shared_counter"));
+        string sceneRelative = CrossPlatformScenePath("HB01");
+        var inMemoryArchive = SaveArchive(sceneRelative, Counter("disk_counter"));
+
+        var room = new RoomData();
+        room.Counter(1);
+        room.Counter(2);
+        room.Counter(3);
+
+        // Prime cache for disk scene and shared archives.
+        SaveFileScene.ClearReportArchiveCache();
+        var fromDisk = SaveFileScene.Read(new Section_Scene { SceneID = "HB01", Data = room.Data, SavePlatform = Platform.GameCube }, directory);
+        Assert.Equal(new[] { "shared_counter", "disk_counter" }, fromDisk.Assets.Select(a => a.Name));
+        Assert.Equal(6L, SaveFileScene.ReportArchiveOpenCount);
+
+        // Mutate in-memory archive without saving to disk.
+        inMemoryArchive.AddNewAsset(Counter("unsaved_counter"), 0);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        var fromMemory = SaveFileScene.Read(inMemoryArchive, Platform.GameCube, room.Data);
+
+        // Must reflect unsaved in-memory asset while reusing the 5 cached shared archives (0 disk opens).
+        Assert.Equal(0L, SaveFileScene.ReportArchiveOpenCount);
+        Assert.Equal(new[] { "shared_counter", "disk_counter", "unsaved_counter" }, fromMemory.Assets.Select(a => a.Name));
+    }
+
+    [Fact]
+    public void ReportArchiveCacheIsBoundedAtMaxEntries()
+    {
+        SaveFileScene.ClearReportArchiveCache();
+        var room = new RoomData();
+        room.Counter(1);
+
+        for (int i = 0; i < 70; i++)
+        {
+            string sceneId = $"S{i / 10}{i % 10}A";
+            SaveArchive(CrossPlatformScenePath(sceneId), Counter("c_" + i));
+            var state = SaveFileScene.Read(new Section_Scene { SceneID = sceneId, Data = room.Data, SavePlatform = Platform.GameCube }, directory);
+            Assert.Single(state.Assets);
+        }
+
+        Assert.True(SaveFileScene.ReportArchiveCacheCount <= ReportArchiveCache.MaxCacheEntries,
+            $"Expected cache count ({SaveFileScene.ReportArchiveCacheCount}) to be <= {ReportArchiveCache.MaxCacheEntries}.");
+    }
 }

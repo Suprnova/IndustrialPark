@@ -10,10 +10,44 @@ namespace IndustrialPark.SaveFile;
 
 public static partial class SaveFileScene
 {
+    internal static long ReportArchiveOpenCount => ReportArchiveCache.OpenCount;
+    internal static int ReportArchiveCacheCount => ReportArchiveCache.Count;
+    internal static void ClearReportArchiveCache() => ReportArchiveCache.Clear();
+    internal static void ResetReportArchiveOpenCount() => ReportArchiveCache.ResetOpenCount();
+
     public static SceneState Read(Archive archive, Platform platform, byte[] data)
     {
         ArgumentNullException.ThrowIfNull(archive);
-        if (archive.Game != GameVersion.BFBB || (archive.Platform != Platform.GameCube && archive.Platform != Platform.PlayStation2) ||
+        return ReadCore(
+            archive.LevelName,
+            archive.Game,
+            archive.Platform,
+            platform,
+            data,
+            () => BuildReportArchiveDescriptor(archive));
+    }
+
+    private static SceneState Read(ReportArchiveDescriptor sceneArchive, Platform platform, byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(sceneArchive);
+        return ReadCore(
+            sceneArchive.LevelName,
+            sceneArchive.Game,
+            sceneArchive.Platform,
+            platform,
+            data,
+            () => sceneArchive);
+    }
+
+    private static SceneState ReadCore(
+        string levelName,
+        GameVersion archiveGame,
+        Platform archivePlatform,
+        Platform platform,
+        byte[] data,
+        Func<ReportArchiveDescriptor> getSceneDescriptor)
+    {
+        if (archiveGame != GameVersion.BFBB || (archivePlatform != Platform.GameCube && archivePlatform != Platform.PlayStation2) ||
             (platform != Platform.GameCube && platform != Platform.PlayStation2))
             throw new ArgumentException("Room bit reports support BFBB GameCube and PS2 saves and archives only.");
 
@@ -44,45 +78,63 @@ public static partial class SaveFileScene
             fields.Add(new SceneField(name, type, start, value, platform.Endianness()));
             return true;
         }
-        SceneState Result() => new SceneState(archive.LevelName, data, header, states, paths, complete, reader.BitPosition, error, platform);
+        SceneState Result() => new SceneState(levelName, data, header, states, paths, complete, reader.BitPosition, error, platform);
         if (!ReadField(header, "Scene saved", DataType.Bit1) || header[0].Bits == 0)
             return Result();
         if (!ReadField(header, "OffsetX", DataType.Float) || !ReadField(header, "OffsetY", DataType.Float))
             return Result();
 
-        var packages = GetRuntimeArchives(archive, out complete);
-        paths.AddRange(packages.Select(p => p.CurrentFilePath ?? "(unsaved scene HIP)"));
+        var sceneDescriptor = getSceneDescriptor();
+        var packages = GetRuntimeArchives(sceneDescriptor, out complete);
+        foreach (var package in packages)
+            paths.Add(package.FilePath ?? "(unsaved scene HIP)");
+
         var loadedIDs = new HashSet<uint>();
-        var orderedAssets = new List<(Archive Package, AssetHost Host)>();
+        var assetsByKind = new Dictionary<AssetKind, List<(string FilePath, ReportAssetEntry Asset)>>();
         foreach (var package in packages)
         {
-            var packageAssets = GetAssetsInLoadOrder(package).ToArray();
+            var packageAssets = package.Assets;
             // Match PKR_FRIEND_assetIsGameDup's two exempt IDs, preserving repeated references within one package.
-            orderedAssets.AddRange(packageAssets.Where(h => !loadedIDs.Contains(h.AssetID) || h.AssetID is 0x7AB6743A or 0x98A3F56C)
-                .Select(h => (package, h)));
-            loadedIDs.UnionWith(packageAssets.Select(h => h.AssetID));
-        }
-        var assets = orderedAssets.ToLookup(a => a.Host.AssetKind);
-        foreach (var entry in AssetOrder)
-        {
-            foreach (var (package, host) in assets[entry.Key])
+            for (int i = 0; i < packageAssets.Length; i++)
             {
-                if (!TryGetBaseAssetPersistence(host, out ushort baseFlags, out bool stateIsPersistent, out bool isPersistent))
+                var asset = packageAssets[i];
+                if (!loadedIDs.Contains(asset.AssetID) || asset.AssetID is 0x7AB6743A or 0x98A3F56C)
                 {
-                    error = $"INCOMPLETE: [{entry.Key}] 0x{host.AssetID:X8} {host.AssetName} is not decoded as a base asset. Persistence cannot be determined. Mapping stopped at bit {reader.BitPosition}.";
+                    if (!assetsByKind.TryGetValue(asset.AssetKind, out var list))
+                    {
+                        list = new List<(string, ReportAssetEntry)>();
+                        assetsByKind[asset.AssetKind] = list;
+                    }
+                    list.Add((package.FilePath, asset));
+                }
+            }
+            for (int i = 0; i < packageAssets.Length; i++)
+                loadedIDs.Add(packageAssets[i].AssetID);
+        }
+
+        foreach (var entry in assetOrder)
+        {
+            if (!assetsByKind.TryGetValue(entry.Key, out var kindAssets))
+                continue;
+
+            foreach (var (packagePath, asset) in kindAssets)
+            {
+                if (!asset.HasBaseAsset)
+                {
+                    error = $"INCOMPLETE: [{entry.Key}] 0x{asset.AssetID:X8} {asset.AssetName} is not decoded as a base asset. Persistence cannot be determined. Mapping stopped at bit {reader.BitPosition}.";
                     return Result();
                 }
-                if (!isPersistent)
+                if (!asset.IsPersistent)
                     continue;
-                var fields = new List<SceneField>();
+                var fields = new List<SceneField>(entry.Value.Length);
                 int start = reader.BitPosition;
                 foreach (var (name, type) in entry.Value)
                     if (!ReadField(fields, name, type))
                     {
-                        states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, host.AssetID, host.AssetName, baseFlags, !stateIsPersistent, start, fields));
+                        states.Add(new SceneAssetState(packagePath, entry.Key, asset.AssetID, asset.AssetName, asset.BaseFlags, !asset.StateIsPersistent, start, fields));
                         return Result();
                     }
-                states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, host.AssetID, host.AssetName, baseFlags, !stateIsPersistent, start, fields));
+                states.Add(new SceneAssetState(packagePath, entry.Key, asset.AssetID, asset.AssetName, asset.BaseFlags, !asset.StateIsPersistent, start, fields));
             }
         }
         return Result();
@@ -150,10 +202,10 @@ public static partial class SaveFileScene
         return report.ToString();
     }
 
-    private static List<Archive> GetRuntimeArchives(Archive sceneArchive, out bool sharedArchivesFound)
+    private static List<ReportArchiveDescriptor> GetRuntimeArchives(ReportArchiveDescriptor sceneArchive, out bool sharedArchivesFound)
     {
-        var packages = new List<Archive>();
-        var directory = string.IsNullOrEmpty(sceneArchive.CurrentFilePath) ? null : new FileInfo(sceneArchive.CurrentFilePath).Directory;
+        var packages = new List<ReportArchiveDescriptor>();
+        var directory = string.IsNullOrEmpty(sceneArchive.FilePath) ? null : new FileInfo(sceneArchive.FilePath).Directory;
         var root = directory;
         while (root != null && !File.Exists(Path.Combine(root.FullName, "boot.HIP")))
             root = root.Parent;
@@ -167,7 +219,7 @@ public static partial class SaveFileScene
 
         if (directory != null)
         {
-            string hopPath = Path.ChangeExtension(sceneArchive.CurrentFilePath, ".HOP");
+            string hopPath = Path.ChangeExtension(sceneArchive.FilePath, ".HOP");
             if (File.Exists(hopPath))
                 packages.Add(ReadReportArchive(hopPath));
         }
@@ -175,13 +227,15 @@ public static partial class SaveFileScene
         return packages;
     }
 
-    private static Archive ReadReportArchive(string path)
+    private static ReportArchiveDescriptor ReadReportArchive(string path) =>
+        ReportArchiveCache.GetOrLoad(path, LoadReportArchiveDescriptor);
+
+    private static ReportArchiveDescriptor LoadReportArchiveDescriptor(string path)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException("A game archive required for room reporting was not found.", path);
 
         // Only base-object types participate in zSceneSave.
-        var types = AssetOrder.Keys.ToHashSet();
         var openResult = Archive.Open(path, new ArchiveOpenOptions
         {
             ValidateMetadata = (game, platform) =>
@@ -189,13 +243,48 @@ public static partial class SaveFileScene
                 if (game != GameVersion.BFBB || (platform != Platform.GameCube && platform != Platform.PlayStation2))
                     throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
             },
-            AssetTypeFilter = types.Contains
+            AssetTypeFilter = reportAssetKinds.Contains
         });
 
-        if (openResult.Errors.Count != 0)
-            throw new InvalidDataException($"Unable to decode report assets in {path}: " +
-                string.Join("; ", openResult.Errors.Select(e => $"{e.assetName}: {e.reason} {e.exception}")));
-        return openResult.Archive;
+        try
+        {
+            if (openResult.Errors.Count != 0)
+                throw new InvalidDataException($"Unable to decode report assets in {path}: " +
+                    string.Join("; ", openResult.Errors.Select(e => $"{e.assetName}: {e.reason} {e.exception}")));
+
+            return BuildReportArchiveDescriptor(openResult.Archive);
+        }
+        finally
+        {
+            openResult.Archive?.Dispose();
+        }
+    }
+
+    private static ReportArchiveDescriptor BuildReportArchiveDescriptor(Archive archive)
+    {
+        var entries = new List<ReportAssetEntry>();
+        foreach (var host in GetAssetsInLoadOrder(archive))
+        {
+            if (host == null || !reportAssetKinds.Contains(host.AssetKind))
+                continue;
+
+            bool hasBaseAsset = TryGetBaseAssetPersistence(host, out ushort baseFlags, out bool stateIsPersistent, out bool isPersistent);
+            entries.Add(new ReportAssetEntry(
+                host.AssetID,
+                host.AssetKind,
+                host.AssetName,
+                hasBaseAsset,
+                baseFlags,
+                stateIsPersistent,
+                isPersistent));
+        }
+
+        return new ReportArchiveDescriptor(
+            archive.CurrentFilePath,
+            archive.LevelName,
+            archive.Game,
+            archive.Platform,
+            entries.ToArray());
     }
 
     private static IEnumerable<AssetHost> GetAssetsInLoadOrder(Archive archive)
@@ -243,68 +332,82 @@ public static partial class SaveFileScene
         _ => throw new ArgumentOutOfRangeException(nameof(dataType))
     };
 
-    public static (string, DataType)[] EmptyFormat => [];
-    public static (string, DataType)[] BaseFormat => [("Enabled", DataType.Bit1)];
-    public static (string, DataType)[] TimerFormat => BaseFormat.Concat([("State", DataType.U8), ("Seconds Left", DataType.Float)]).ToArray();
-    public static (string, DataType)[] CounterFormat => BaseFormat.Concat([("State", DataType.U8), ("Count", DataType.S16)]).ToArray();
-    public static (string, DataType)[] EntFormat => BaseFormat.Concat([("Visible", DataType.Bit1)]).ToArray();
-    public static (string, DataType)[] PickupFormat => EntFormat.Concat([("State", DataType.Bit7), ("Pickup flags bit 1", DataType.Bit1)]).ToArray();
-    public static (string, DataType)[] ButtonFormat => EntFormat.Concat([("State is 3 (pressed)", DataType.Bit1), ("State is 1 (pressing)", DataType.Bit1)]).ToArray();
-    public static (string, DataType)[] DestructibleObjectFormat => EntFormat.Concat([("State", DataType.U32)]).ToArray();
-    public static (string, DataType)[] TeleportBoxFormat => EntFormat.Concat([("Open", DataType.Bit1), ("Current Player State", DataType.U32)]).ToArray();
-    public static (string, DataType)[] TaskBoxFormat => [("State", DataType.U8)];
+    private static readonly (string, DataType)[] emptyFormat = [];
+    private static readonly (string, DataType)[] baseFormat = [("Enabled", DataType.Bit1)];
+    private static readonly (string, DataType)[] timerFormat = [.. baseFormat, ("State", DataType.U8), ("Seconds Left", DataType.Float)];
+    private static readonly (string, DataType)[] counterFormat = [.. baseFormat, ("State", DataType.U8), ("Count", DataType.S16)];
+    private static readonly (string, DataType)[] entFormat = [.. baseFormat, ("Visible", DataType.Bit1)];
+    private static readonly (string, DataType)[] pickupFormat = [.. entFormat, ("State", DataType.Bit7), ("Pickup flags bit 1", DataType.Bit1)];
+    private static readonly (string, DataType)[] buttonFormat = [.. entFormat, ("State is 3 (pressed)", DataType.Bit1), ("State is 1 (pressing)", DataType.Bit1)];
+    private static readonly (string, DataType)[] destructibleObjectFormat = [.. entFormat, ("State", DataType.U32)];
+    private static readonly (string, DataType)[] teleportBoxFormat = [.. entFormat, ("Open", DataType.Bit1), ("Current Player State", DataType.U32)];
+    private static readonly (string, DataType)[] taskBoxFormat = [("State", DataType.U8)];
 
-    public static Dictionary<AssetKind, (string, DataType)[]> AssetOrder => new Dictionary<AssetKind, (string, DataType)[]>
+    private static readonly Dictionary<AssetKind, (string, DataType)[]> assetOrder = new Dictionary<AssetKind, (string, DataType)[]>
     {
-        { AssetType.Trigger, EntFormat },
-        { AssetType.MovePoint, BaseFormat },
-        { AssetType.Pickup, PickupFormat },
-        { AssetType.SimpleObject, EntFormat },
-        { AssetType.ParticleSystem, EmptyFormat },
-        { AssetType.ParticleEmitter, EmptyFormat },
-        { EvilHopExtensions.AssetTypeTrack, EmptyFormat },
-        { AssetType.Platform, EntFormat },
-        { AssetType.Pendulum, EntFormat },
-        { AssetType.Hangable, EntFormat },
-        { AssetType.DestructibleObject, DestructibleObjectFormat },
-        { AssetType.Boulder, EmptyFormat },
-        { AssetType.Villain, EmptyFormat },
-        { AssetType.Button, ButtonFormat },
-        { AssetType.Player, EmptyFormat },
-        { AssetType.Timer, TimerFormat },
-        { AssetType.Counter, CounterFormat },
-        { AssetType.SoundFX, BaseFormat },
-        { AssetType.Group, BaseFormat },
-        { AssetType.Portal, BaseFormat },
-        { AssetType.Camera, BaseFormat },
-        { AssetType.Surface, BaseFormat },
-        { AssetType.Gust, BaseFormat },
-        { AssetType.Volume, BaseFormat },
-        { AssetType.Conditional, BaseFormat },
-        { AssetType.LobMaster, EmptyFormat },
-        { AssetType.Environment, BaseFormat },
-        { AssetType.Dispatcher, BaseFormat },
-        { AssetType.UI, EntFormat },
-        { AssetType.UIFont, EntFormat },
-        { AssetType.Fog, BaseFormat },
-        { AssetType.Light, BaseFormat },
-        { AssetType.CutsceneManager, EmptyFormat },
-        { AssetType.ElectricArcGenerator, EntFormat },
-        { AssetType.Script, BaseFormat },
-        { AssetType.DiscoFloor, EmptyFormat },
-        { DynamicKind.Teleport, TeleportBoxFormat },
-        { DynamicKind.BusStop, EmptyFormat },
-        { DynamicKind.TextBox, EmptyFormat },
-        { DynamicKind.TalkBox, EmptyFormat },
-        { DynamicKind.TaskBox, TaskBoxFormat },
-        { DynamicKind.BoulderGenerator, EmptyFormat },
-        { DynamicKind.Taxi, BaseFormat },
-        { DynamicKind.HUDModel, EmptyFormat },
-        { DynamicKind.HUDMeterFont, EmptyFormat },
-        { DynamicKind.HUDMeterUnit, EmptyFormat },
-        { DynamicKind.HUDText, EmptyFormat },
-        { DynamicKind.BungeeHook, EmptyFormat },
-        { DynamicKind.Flythrough, BaseFormat },
-        { DynamicKind.CameraTweak, BaseFormat },
+        { AssetType.Trigger, entFormat },
+        { AssetType.MovePoint, baseFormat },
+        { AssetType.Pickup, pickupFormat },
+        { AssetType.SimpleObject, entFormat },
+        { AssetType.ParticleSystem, emptyFormat },
+        { AssetType.ParticleEmitter, emptyFormat },
+        { EvilHopExtensions.AssetTypeTrack, emptyFormat },
+        { AssetType.Platform, entFormat },
+        { AssetType.Pendulum, entFormat },
+        { AssetType.Hangable, entFormat },
+        { AssetType.DestructibleObject, destructibleObjectFormat },
+        { AssetType.Boulder, emptyFormat },
+        { AssetType.Villain, emptyFormat },
+        { AssetType.Button, buttonFormat },
+        { AssetType.Player, emptyFormat },
+        { AssetType.Timer, timerFormat },
+        { AssetType.Counter, counterFormat },
+        { AssetType.SoundFX, baseFormat },
+        { AssetType.Group, baseFormat },
+        { AssetType.Portal, baseFormat },
+        { AssetType.Camera, baseFormat },
+        { AssetType.Surface, baseFormat },
+        { AssetType.Gust, baseFormat },
+        { AssetType.Volume, baseFormat },
+        { AssetType.Conditional, baseFormat },
+        { AssetType.LobMaster, emptyFormat },
+        { AssetType.Environment, baseFormat },
+        { AssetType.Dispatcher, baseFormat },
+        { AssetType.UI, entFormat },
+        { AssetType.UIFont, entFormat },
+        { AssetType.Fog, baseFormat },
+        { AssetType.Light, baseFormat },
+        { AssetType.CutsceneManager, emptyFormat },
+        { AssetType.ElectricArcGenerator, entFormat },
+        { AssetType.Script, baseFormat },
+        { AssetType.DiscoFloor, emptyFormat },
+        { DynamicKind.Teleport, teleportBoxFormat },
+        { DynamicKind.BusStop, emptyFormat },
+        { DynamicKind.TextBox, emptyFormat },
+        { DynamicKind.TalkBox, emptyFormat },
+        { DynamicKind.TaskBox, taskBoxFormat },
+        { DynamicKind.BoulderGenerator, emptyFormat },
+        { DynamicKind.Taxi, baseFormat },
+        { DynamicKind.HUDModel, emptyFormat },
+        { DynamicKind.HUDMeterFont, emptyFormat },
+        { DynamicKind.HUDMeterUnit, emptyFormat },
+        { DynamicKind.HUDText, emptyFormat },
+        { DynamicKind.BungeeHook, emptyFormat },
+        { DynamicKind.Flythrough, baseFormat },
+        { DynamicKind.CameraTweak, baseFormat },
     };
+
+    private static readonly HashSet<AssetKind> reportAssetKinds = new HashSet<AssetKind>(assetOrder.Keys);
+
+    public static (string, DataType)[] EmptyFormat => emptyFormat;
+    public static (string, DataType)[] BaseFormat => baseFormat;
+    public static (string, DataType)[] TimerFormat => timerFormat;
+    public static (string, DataType)[] CounterFormat => counterFormat;
+    public static (string, DataType)[] EntFormat => entFormat;
+    public static (string, DataType)[] PickupFormat => pickupFormat;
+    public static (string, DataType)[] ButtonFormat => buttonFormat;
+    public static (string, DataType)[] DestructibleObjectFormat => destructibleObjectFormat;
+    public static (string, DataType)[] TeleportBoxFormat => teleportBoxFormat;
+    public static (string, DataType)[] TaskBoxFormat => taskBoxFormat;
+    public static Dictionary<AssetKind, (string, DataType)[]> AssetOrder => assetOrder;
 }
