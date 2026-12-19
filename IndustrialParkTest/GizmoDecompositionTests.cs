@@ -874,6 +874,14 @@ public class GizmoDecompositionTests
         public (Vector3 Minimum, Vector3 Maximum) BoxBounds { get; set; }
         public BoundingBox FallbackBoundingBox { get; set; }
         public int FallbackBoundingBoxCalls { get; private set; }
+        public uint LinkedMarkerAssetId { get; set; }
+        public AssetHost LinkedMarkerHost { get; set; }
+
+        public bool TryGetLinkedMarkerHost(out AssetHost markerHost)
+        {
+            markerHost = LinkedMarkerHost;
+            return markerHost != null;
+        }
 
         public Vector3 GetScaleGizmoPosition() => UseCustomScaleGizmoPosition ? ScaleGizmoPosition : Position;
         public Matrix GetRotationMatrix() => CanRotate
@@ -1275,5 +1283,319 @@ public class GizmoDecompositionTests
         var selectable = manager.GetSelectableGizmos();
         Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(selectable, oldRay));
         Assert.Same(refreshedGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(selectable, CreatePickRay(refreshedGizmos[0])));
+    }
+
+    private sealed class HostTrackingArchiveSession : IArchiveSession
+    {
+        public bool HasArchive => true;
+        public string CurrentFilePath => "host_tracking.hip";
+        public string LevelName => "TEST";
+        public GameVersion Game => GameVersion.BFBB;
+        public Platform Platform => Platform.GameCube;
+        public bool AutoLayers => false;
+        public bool UnsavedChanges { get; set; }
+        public bool Targeted => true;
+        public bool HasSelectedAssets { get; set; } = true;
+        public int SelectedLayerIndex { get; set; }
+        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetType> AssetTypes => [];
+        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<uint> SelectedAssetIDs => [];
+
+        public List<AssetHost> DependentHostsToReturn { get; } = [];
+        public List<IEnumerable<AssetHost>> RetainedHostCommits { get; } = [];
+
+        public bool ContainsAsset(uint assetID) => false;
+        public bool ContainsAsset(Asset asset) => false;
+        public bool IsSameArchive(Archive other) => false;
+        public void BeginTransaction() { }
+        public void EndTransaction() { }
+        public IDisposable BeginTransactionScope() => new NoOpDisposable();
+        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
+
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
+        {
+            RetainedHostCommits.Add(hosts);
+            UnsavedChanges = true;
+        }
+
+        public void CollectReferencedTransformAssets(
+            IReadOnlySet<uint> movedAssetIDs,
+            IReadOnlySet<uint> movedMarkerIDs,
+            ICollection<Asset> destination)
+        { }
+
+        public void CollectReferencedTransformHosts(
+            IReadOnlySet<uint> movedAssetIDs,
+            IReadOnlySet<uint> movedMarkerIDs,
+            ICollection<AssetHost> destination)
+        {
+            for (int i = 0; i < DependentHostsToReturn.Count; i++)
+                destination.Add(DependentHostsToReturn[i]);
+        }
+
+        public void HideAssets(IEnumerable<uint> assetIDs) { }
+        public void CloseArchiveEditor() { }
+
+        private sealed class NoOpDisposable : IDisposable
+        {
+            public void Dispose() { }
+        }
+    }
+
+    [Fact]
+    public void GizmoDragSession_CollectMovedHosts_PreservesInsertionOrderAndDeduplicatesAcrossAllModes()
+    {
+        var camPos = new Vector3(0f, 0f, -15f);
+
+        // 1. GizmoMode.Position with duplicate target host, shared linked marker, and selected marker
+        var posHost1 = AssetHost.FromLegacy(new AssetSIMP("order_pos_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var posHost2 = AssetHost.FromLegacy(new AssetSIMP("order_pos_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var sharedMarker = AssetHost.FromLegacy(new AssetMRKR("order_shared_mrkr", new Vector3(4f, 0f, 0f)), Platform.GameCube);
+        var marker2 = AssetHost.FromLegacy(new AssetMRKR("order_mrkr_2", new Vector3(6f, 0f, 0f)), Platform.GameCube);
+
+        var posAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
+        {
+            [posHost1] = new MutableTransformAdapter
+            {
+                Host = posHost1, AssetID = posHost1.AssetID, CanMove = true,
+                LinkedMarkerAssetId = sharedMarker.AssetID, LinkedMarkerHost = sharedMarker
+            },
+            [posHost2] = new MutableTransformAdapter
+            {
+                Host = posHost2, AssetID = posHost2.AssetID, CanMove = true,
+                LinkedMarkerAssetId = sharedMarker.AssetID, LinkedMarkerHost = sharedMarker
+            },
+            [sharedMarker] = new MutableTransformAdapter
+            {
+                Host = sharedMarker, AssetID = sharedMarker.AssetID, CanMove = true, IsMarker = true,
+                LinkedMarkerAssetId = marker2.AssetID, LinkedMarkerHost = marker2
+            }
+        };
+
+        var posPlacement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(posAdapters));
+        posPlacement.RefreshSelectedHosts([posHost1, posHost2, posHost1, sharedMarker]);
+        var posGizmos = posPlacement.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
+        Assert.NotNull(posGizmos);
+
+        var posArchive = new HostTrackingArchiveSession();
+        var dragSession = new GizmoDragSession();
+        dragSession.Begin(GizmoMode.Position, posGizmos[0], posPlacement, null, () => [posArchive]);
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [posArchive]);
+
+        // Retained enumerable must remain intact even after ClearCaches() runs in Finish's finally block
+        Assert.Single(posArchive.RetainedHostCommits);
+        var posCommitted = posArchive.RetainedHostCommits[0].ToList();
+        Assert.Equal([posHost1, sharedMarker, posHost2, marker2], posCommitted);
+
+        // 2. GizmoMode.PositionLocal (entity with linked marker)
+        var localEntityPlacement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(posAdapters));
+        localEntityPlacement.RefreshSelectedHosts([posHost1]);
+        var localEntityGizmos = localEntityPlacement.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
+        Assert.NotNull(localEntityGizmos);
+
+        var localEntityArchive = new HostTrackingArchiveSession();
+        dragSession.Begin(GizmoMode.PositionLocal, localEntityGizmos[0], localEntityPlacement, null, () => [localEntityArchive]);
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [localEntityArchive]);
+        Assert.Equal([posHost1, sharedMarker], localEntityArchive.RetainedHostCommits[0].ToList());
+
+        // 3. GizmoMode.PositionLocal (BoxTrigPositionGizmo)
+        var boxHost = AssetHost.FromLegacy(new AssetTRIG("order_local_box", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var boxAdapter = new MutableTransformAdapter
+        {
+            Host = boxHost, AssetID = boxHost.AssetID, CanMove = true, HasBoxBounds = true,
+            BoxBounds = (new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f)),
+            FallbackBoundingBox = new BoundingBox(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f)),
+            LinkedMarkerAssetId = sharedMarker.AssetID, LinkedMarkerHost = sharedMarker
+        };
+        var localBoxPlacement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(
+            new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance) { [boxHost] = boxAdapter }));
+        localBoxPlacement.RefreshSelectedHosts([boxHost]);
+        var localBoxGizmos = localBoxPlacement.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
+        Assert.NotNull(localBoxGizmos);
+        Assert.IsType<BoxTrigPositionGizmo>(localBoxGizmos[0]);
+
+        var localBoxArchive = new HostTrackingArchiveSession();
+        dragSession.Begin(GizmoMode.PositionLocal, localBoxGizmos[0], localBoxPlacement, null, () => [localBoxArchive]);
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [localBoxArchive]);
+        Assert.Equal([boxHost], localBoxArchive.RetainedHostCommits[0].ToList());
+
+        // 4. GizmoMode.Rotation (rotatable entities followed by cameras, deduplicated)
+        var rotHost = AssetHost.FromLegacy(new AssetSIMP("order_rot_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var camHost = AssetHost.FromLegacy(new AssetCAM("order_rot_cam", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var rotAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
+        {
+            [rotHost] = new MutableTransformAdapter { Host = rotHost, AssetID = rotHost.AssetID, CanRotate = true },
+            [camHost] = new MutableTransformAdapter { Host = camHost, AssetID = camHost.AssetID, IsCamera = true }
+        };
+        var rotPlacement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(rotAdapters));
+        rotPlacement.RefreshSelectedHosts([camHost, rotHost, camHost, rotHost]);
+        var rotGizmos = rotPlacement.UpdateActiveGizmos(GizmoMode.Rotation, camPos, out _);
+        Assert.NotNull(rotGizmos);
+
+        var rotArchive = new HostTrackingArchiveSession();
+        dragSession.Begin(GizmoMode.Rotation, rotGizmos[0], rotPlacement, null, () => [rotArchive]);
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [rotArchive]);
+        Assert.Equal([rotHost, camHost], rotArchive.RetainedHostCommits[0].ToList());
+
+        // 5. GizmoMode.Scale (scalable entities followed by box targets, deduplicated)
+        var scaleHost = AssetHost.FromLegacy(new AssetSIMP("order_scale_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var scaleAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
+        {
+            [scaleHost] = new MutableTransformAdapter { Host = scaleHost, AssetID = scaleHost.AssetID, CanScale = true },
+            [boxHost] = boxAdapter
+        };
+        var scalePlacement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(scaleAdapters));
+        scalePlacement.RefreshSelectedHosts([boxHost, scaleHost, boxHost, scaleHost]);
+        var scaleGizmos = scalePlacement.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
+        Assert.NotNull(scaleGizmos);
+
+        var scaleArchive = new HostTrackingArchiveSession();
+        dragSession.Begin(GizmoMode.Scale, scaleGizmos[0], scalePlacement, null, () => [scaleArchive]);
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [scaleArchive]);
+        Assert.Equal([scaleHost, boxHost], scaleArchive.RetainedHostCommits[0].ToList());
+    }
+
+    [Fact]
+    public void GizmoDragSession_CaptureDragDependentHosts_DeduplicatesSharedLinkedMarkersCallbackAndMultiSessionHosts()
+    {
+        var camPos = new Vector3(0f, 0f, -15f);
+        var target1 = AssetHost.FromLegacy(new AssetSIMP("dep_target_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var target2 = AssetHost.FromLegacy(new AssetSIMP("dep_target_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var sharedMarker = AssetHost.FromLegacy(new AssetMRKR("dep_shared_mrkr", new Vector3(4f, 0f, 0f)), Platform.GameCube);
+        var depSfx1 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_1", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var depSfx2 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_2", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var depSfx3 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_3", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+
+        var adapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
+        {
+            [target1] = new MutableTransformAdapter
+            {
+                Host = target1, AssetID = target1.AssetID, CanMove = true,
+                LinkedMarkerAssetId = sharedMarker.AssetID, LinkedMarkerHost = sharedMarker
+            },
+            [target2] = new MutableTransformAdapter
+            {
+                Host = target2, AssetID = target2.AssetID, CanMove = true,
+                LinkedMarkerAssetId = sharedMarker.AssetID, LinkedMarkerHost = sharedMarker
+            }
+        };
+
+        var placement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(adapters));
+        placement.RefreshSelectedHosts([target1, target2]);
+        var gizmos = placement.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
+        Assert.NotNull(gizmos);
+
+        // Case A: collectDependentHosts callback emits duplicates, overlap with sharedMarker, and null
+        var dragSession = new GizmoDragSession();
+        dragSession.Begin(
+            GizmoMode.Position,
+            gizmos[0],
+            placement,
+            collectDependentHosts: (_, _, destination) =>
+            {
+                destination.Add(sharedMarker);
+                destination.Add(depSfx1);
+                destination.Add(depSfx2);
+                destination.Add(depSfx1);
+                destination.Add(null);
+                destination.Add(sharedMarker);
+            });
+
+        Assert.Equal([sharedMarker, depSfx1, depSfx2], dragSession.DragDependentHosts);
+
+        var renderContext = new FakeRenderContext();
+        dragSession.RefreshDependentTransforms(renderContext);
+        Assert.Equal(3, renderContext.CalculatedTransformAssets.Count);
+        Assert.Same(sharedMarker.LegacyAsset, renderContext.CalculatedTransformAssets[0]);
+        Assert.Same(depSfx1.LegacyAsset, renderContext.CalculatedTransformAssets[1]);
+        Assert.Same(depSfx2.LegacyAsset, renderContext.CalculatedTransformAssets[2]);
+
+        // Case B: multi-session CollectReferencedTransformHosts returns overlapping duplicates across sessions
+        var sessionA = new HostTrackingArchiveSession();
+        sessionA.DependentHostsToReturn.AddRange([sharedMarker, depSfx1, depSfx2, depSfx1]);
+        var sessionB = new HostTrackingArchiveSession();
+        sessionB.DependentHostsToReturn.AddRange([depSfx2, depSfx3, sharedMarker, depSfx1]);
+
+        dragSession.Begin(GizmoMode.Position, gizmos[0], placement, null, () => [sessionA, sessionB]);
+        Assert.Equal([sharedMarker, depSfx1, depSfx2, depSfx3], dragSession.DragDependentHosts);
+    }
+
+    [Fact]
+    public void GizmoDragSession_LargeSelectionWithLinkedMarkers_DeduplicatesHostsAndMarkersInOrder()
+    {
+        const int targetCount = 2000;
+        const int uniqueMarkerCount = targetCount / 2;
+
+        var markers = new AssetHost[uniqueMarkerCount];
+        for (int i = 0; i < uniqueMarkerCount; i++)
+        {
+            markers[i] = AssetHost.FromLegacy(
+                new AssetMRKR($"large_mrkr_{i}", new Vector3(i, 0f, 0f)),
+                Platform.GameCube);
+        }
+
+        var targets = new AssetHost[targetCount];
+        var adapters = new Dictionary<AssetHost, IAssetTransformAdapter>(targetCount, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < targetCount; i++)
+        {
+            var host = AssetHost.FromLegacy(
+                new AssetSIMP($"large_simp_{i}", new Vector3(i, 1f, 0f), AssetTemplate.Null),
+                Platform.GameCube);
+            var marker = markers[i / 2];
+            targets[i] = host;
+            adapters[host] = new MutableTransformAdapter
+            {
+                Host = host,
+                AssetID = host.AssetID,
+                CanMove = true,
+                Position = new Vector3(i, 1f, 0f),
+                FallbackBoundingBox = new BoundingBox(new Vector3(i - 0.5f, 0.5f, -0.5f), new Vector3(i + 0.5f, 1.5f, 0.5f)),
+                LinkedMarkerAssetId = marker.AssetID,
+                LinkedMarkerHost = marker
+            };
+        }
+
+        var extraDep = AssetHost.FromLegacy(new AssetSFX("large_extra_dep", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var archiveSession = new HostTrackingArchiveSession();
+        archiveSession.DependentHostsToReturn.Add(markers[0]);
+        archiveSession.DependentHostsToReturn.Add(extraDep);
+        archiveSession.DependentHostsToReturn.Add(markers[uniqueMarkerCount - 1]);
+        archiveSession.DependentHostsToReturn.Add(extraDep);
+
+        var placement = new GizmoPlacementCalculator(transformAdapterFactory: new DictionaryTransformAdapterFactory(adapters));
+        placement.RefreshSelectedHosts(targets);
+        var gizmos = placement.UpdateActiveGizmos(GizmoMode.Position, new Vector3(0f, 0f, -20f), out _);
+        Assert.NotNull(gizmos);
+
+        var dragSession = new GizmoDragSession();
+        dragSession.Begin(GizmoMode.Position, gizmos[0], placement, null, () => [archiveSession]);
+
+        Assert.Equal(uniqueMarkerCount + 1, dragSession.DragDependentHosts.Count);
+        for (int i = 0; i < uniqueMarkerCount; i++)
+            Assert.Same(markers[i], dragSession.DragDependentHosts[i]);
+        Assert.Same(extraDep, dragSession.DragDependentHosts[uniqueMarkerCount]);
+
+        dragSession.MarkMovementApplied();
+        dragSession.Finish(renderContext: null, () => [archiveSession]);
+
+        Assert.Single(archiveSession.RetainedHostCommits);
+        var committed = archiveSession.RetainedHostCommits[0].ToList();
+        Assert.Equal(targetCount + uniqueMarkerCount, committed.Count);
+        Assert.Equal(committed.Count, new HashSet<AssetHost>(committed, ReferenceEqualityComparer.Instance).Count);
+
+        // Verify deterministic first-seen insertion order: target[0], marker[0], target[1], target[2], marker[1], target[3], ...
+        int idx = 0;
+        for (int pair = 0; pair < uniqueMarkerCount; pair++)
+        {
+            Assert.Same(targets[pair * 2], committed[idx++]);
+            Assert.Same(markers[pair], committed[idx++]);
+            Assert.Same(targets[pair * 2 + 1], committed[idx++]);
+        }
     }
 }
