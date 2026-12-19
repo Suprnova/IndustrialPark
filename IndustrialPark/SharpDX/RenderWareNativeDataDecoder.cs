@@ -26,30 +26,36 @@ internal sealed class RenderWareNativeDataDecoder
         NativeDataGC n = null;
         NativeDataPS2 nativeps2 = null;
 
-        foreach (RWSection rw in extension.extensionSectionList)
+        if (extension?.extensionSectionList != null)
         {
-            if (rw is BinMeshPLG_050E binmesh)
+            foreach (RWSection rw in extension.extensionSectionList)
             {
-                if (binmesh.numMeshes == 0)
+                if (rw is BinMeshPLG_050E binmesh)
                 {
-                    var model = _builder.Model;
-                    RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
-                        model.vertexListG,
-                        model.vertexListG.Count,
-                        0,
-                        model.triangleList.Count,
-                        0);
-                    model.AddToMeshList(null, bounds);
-                    return;
+                    if (binmesh.numMeshes == 0)
+                    {
+                        var model = _builder.Model;
+                        RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
+                            model.vertexListG,
+                            model.vertexListG.Count,
+                            0,
+                            model.triangleList.Count,
+                            0);
+                        model.AddToMeshList(null, bounds);
+                        return;
+                    }
                 }
-            }
-            if (rw is NativeDataPLG_0510 native)
-            {
-                if (native.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
-                    n = native.nativeDataStruct.nativeData;
-                else if (native.nativeDataStruct.nativeDataType == NativeDataType.PS2)
-                    nativeps2 = native.nativeDataStruct.nativeDataPs2;
-                break;
+                if (rw is NativeDataPLG_0510 native)
+                {
+                    if (native.nativeDataStruct != null)
+                    {
+                        if (native.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
+                            n = native.nativeDataStruct.nativeData;
+                        else if (native.nativeDataStruct.nativeDataType == NativeDataType.PS2)
+                            nativeps2 = native.nativeDataStruct.nativeDataPs2;
+                    }
+                    break;
+                }
             }
         }
 
@@ -148,9 +154,15 @@ internal sealed class RenderWareNativeDataDecoder
         int vertexStart = model.vertexListG.Count;
         int triangleStart = model.triangleList.Count;
 
-        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
-        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
-        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
+        bool useLights = geo is World_000B worldLights
+            ? worldLights.worldStruct != null && (worldLights.worldStruct.worldFlags & WorldFlags.UseLighting) != 0
+            : geo is Geometry_000F geoLights && geoLights.geometryStruct != null && (geoLights.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
+        bool usePrelight = geo is World_000B worldPrelight
+            ? worldPrelight.worldStruct != null && (worldPrelight.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0
+            : geo is Geometry_000F geoPrelight && geoPrelight.geometryStruct != null && (geoPrelight.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
+        bool modulateMaterialColor = geo is World_000B worldModulate
+            ? worldModulate.worldStruct != null && (worldModulate.worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0
+            : geo is Geometry_000F geoModulate && geoModulate.geometryStruct != null && (geoModulate.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
 
         int triangleListOffset = _builder.TriangleListOffset;
         List<VertexColoredTexturedNormalized> vertexList = DecodePS2NativeGeometry(
@@ -165,14 +177,18 @@ internal sealed class RenderWareNativeDataDecoder
         List<SharpSubSet> subSetList = new List<SharpSubSet>();
 
         var (dualTexture, jspDualTexture) = RenderWareTriangleHelpers.GetDualTextureEffects(material);
+        var (diffuseColor, diffuseTextureName, diffuseMult, ambientMult) = RenderWareGeometryBuilder.ResolveMaterialSubsetProperties(
+            material,
+            modulateMaterialColor,
+            requireTextureForColor: geo is World_000B);
         subSetList.Add(new SharpSubSet(
             previousAmount,
             vertexList.Count - previousAmount,
             _builder.TextureProvider?.GetTextureFromDictionary(material),
-            modulateMaterialColor && material != null && (geo is not World_000B || material.texture != null) ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
-            material?.texture?.DiffuseTextureName ?? RenderWareGeometryBuilder.DefaultTexture,
-            material?.materialStruct.diffuse ?? 1f,
-            material?.materialStruct.ambient ?? 1f,
+            diffuseColor,
+            diffuseTextureName,
+            diffuseMult,
+            ambientMult,
             usePrelight,
             useLights)
         {
@@ -230,24 +246,30 @@ internal sealed class RenderWareNativeDataDecoder
         var materialOrder = new List<int>();
         int estimatedVertexCount = 0;
 
+        if (n?.displayList == null)
+            return (stripsByMaterial, materialOrder, estimatedVertexCount);
+
         foreach (TriangleDeclaration td in n.displayList)
         {
-            if (td.strips == null || td.strips.Count == 0)
+            if (td?.strips == null || td.strips.Count == 0)
                 continue;
 
-            if (!stripsByMaterial.TryGetValue(td.MaterialIndex, out List<TriangleStrip> materialStrips))
-            {
-                materialStrips = new List<TriangleStrip>(td.strips.Count);
-                stripsByMaterial[td.MaterialIndex] = materialStrips;
-                materialOrder.Add(td.MaterialIndex);
-            }
-
+            List<TriangleStrip> materialStrips = null;
             for (int s = 0; s < td.strips.Count; s++)
             {
                 TriangleStrip strip = td.strips[s];
+                if (strip?.indices == null || strip.indices.Count == 0)
+                    continue;
+
+                if (materialStrips == null && !stripsByMaterial.TryGetValue(td.MaterialIndex, out materialStrips))
+                {
+                    materialStrips = new List<TriangleStrip>(td.strips.Count);
+                    stripsByMaterial[td.MaterialIndex] = materialStrips;
+                    materialOrder.Add(td.MaterialIndex);
+                }
+
                 materialStrips.Add(strip);
-                if (strip.indices != null)
-                    estimatedVertexCount += strip.indices.Count + 3;
+                estimatedVertexCount += strip.indices.Count + 3;
             }
         }
 
@@ -277,25 +299,38 @@ internal sealed class RenderWareNativeDataDecoder
         bool copiedTexCoords = false;
         bool copiedLightmapCoords = false;
 
-        foreach (VertexAttribute d in n.attr)
+        VertexAttribute[] attributes = n?.attr;
+        if (attributes != null)
         {
-            switch (d.attr)
+            for (int a = 0; a < attributes.Length; a++)
             {
-                case rwGCNVertexAttribute.rwGCNVA_POS:
-                    rawPositions = CombineAttributeEntries(rawPositions, ((VertexAttribute<Vertex3>)d).entries, ref copiedPositions);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_NRM:
-                    rawNormals = CombineAttributeEntries(rawNormals, ((VertexAttribute<Vertex3>)d).entries, ref copiedNormals);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_CLR0:
-                    colorList = CombineAttributeEntries(colorList, ((VertexAttribute<RenderWareFile.Color>)d).entries, ref copiedColors);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_TEX0:
-                    textCoordList = CombineAttributeEntries(textCoordList, ((VertexAttribute<Vertex2>)d).entries, ref copiedTexCoords);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_TEX1:
-                    lightmapCoordList = CombineAttributeEntries(lightmapCoordList, ((VertexAttribute<Vertex2>)d).entries, ref copiedLightmapCoords);
-                    break;
+                VertexAttribute d = attributes[a];
+                if (d == null)
+                    continue;
+
+                switch (d.attr)
+                {
+                    case rwGCNVertexAttribute.rwGCNVA_POS:
+                        if (d is VertexAttribute<Vertex3> posAttr)
+                            rawPositions = CombineAttributeEntries(rawPositions, posAttr.entries, ref copiedPositions);
+                        break;
+                    case rwGCNVertexAttribute.rwGCNVA_NRM:
+                        if (d is VertexAttribute<Vertex3> nrmAttr)
+                            rawNormals = CombineAttributeEntries(rawNormals, nrmAttr.entries, ref copiedNormals);
+                        break;
+                    case rwGCNVertexAttribute.rwGCNVA_CLR0:
+                        if (d is VertexAttribute<RenderWareFile.Color> clrAttr)
+                            colorList = CombineAttributeEntries(colorList, clrAttr.entries, ref copiedColors);
+                        break;
+                    case rwGCNVertexAttribute.rwGCNVA_TEX0:
+                        if (d is VertexAttribute<Vertex2> tex0Attr)
+                            textCoordList = CombineAttributeEntries(textCoordList, tex0Attr.entries, ref copiedTexCoords);
+                        break;
+                    case rwGCNVertexAttribute.rwGCNVA_TEX1:
+                        if (d is VertexAttribute<Vertex2> tex1Attr)
+                            lightmapCoordList = CombineAttributeEntries(lightmapCoordList, tex1Attr.entries, ref copiedLightmapCoords);
+                        break;
+                }
             }
         }
 
@@ -328,8 +363,6 @@ internal sealed class RenderWareNativeDataDecoder
         if (estimatedVertexCount > 0)
             vertexListG.EnsureCapacity(vertexStart + estimatedVertexCount);
 
-        VertexAttribute[] attributes = n.attr;
-
         foreach (int materialIndex in materialOrder)
         {
             int subsetStartIndex = vertexList.Count;
@@ -338,6 +371,9 @@ internal sealed class RenderWareNativeDataDecoder
             for (int s = 0; s < materialStrips.Count; s++)
             {
                 TriangleStrip tl = materialStrips[s];
+                if (tl?.indices == null || tl.indices.Count == 0)
+                    continue;
+
                 stripVertices.Clear();
                 if (tl.indices.Count > stripVertices.Capacity)
                     stripVertices.Capacity = tl.indices.Count;
@@ -351,34 +387,48 @@ internal sealed class RenderWareNativeDataDecoder
                     Vector2 lightmapCoordinate = Vector2.Zero;
                     Vector3 normal = Vector3.Zero;
 
-                    for (int j = 0; j < objectList.Length; j++)
+                    if (objectList != null && attributes != null)
                     {
-                        switch (attributes[j].attr)
+                        int slotCount = Math.Min(objectList.Length, attributes.Length);
+                        for (int j = 0; j < slotCount; j++)
                         {
-                            case rwGCNVertexAttribute.rwGCNVA_POS:
-                                position = transformedPositions[objectList[j]];
-                                break;
-                            case rwGCNVertexAttribute.rwGCNVA_CLR0:
+                            VertexAttribute attribute = attributes[j];
+                            if (attribute == null)
+                                continue;
+
+                            int entryIndex = objectList[j];
+                            switch (attribute.attr)
                             {
-                                RenderWareFile.Color c = colorList[objectList[j]];
-                                color = new SharpDX.Color(c.R, c.G, c.B, c.A);
-                                break;
+                                case rwGCNVertexAttribute.rwGCNVA_POS:
+                                    if ((uint)entryIndex < (uint)transformedPositions.Length)
+                                        position = transformedPositions[entryIndex];
+                                    break;
+                                case rwGCNVertexAttribute.rwGCNVA_CLR0:
+                                    if (colorList != null && (uint)entryIndex < (uint)colorList.Count)
+                                    {
+                                        RenderWareFile.Color c = colorList[entryIndex];
+                                        color = new SharpDX.Color(c.R, c.G, c.B, c.A);
+                                    }
+                                    break;
+                                case rwGCNVertexAttribute.rwGCNVA_TEX0:
+                                    if (textCoordList != null && (uint)entryIndex < (uint)textCoordList.Count)
+                                    {
+                                        Vertex2 tc = textCoordList[entryIndex];
+                                        textureCoordinate = new Vector2(tc.X, tc.Y);
+                                    }
+                                    break;
+                                case rwGCNVertexAttribute.rwGCNVA_TEX1:
+                                    if (lightmapCoordList != null && (uint)entryIndex < (uint)lightmapCoordList.Count)
+                                    {
+                                        Vertex2 lc = lightmapCoordList[entryIndex];
+                                        lightmapCoordinate = new Vector2(lc.X, lc.Y);
+                                    }
+                                    break;
+                                case rwGCNVertexAttribute.rwGCNVA_NRM:
+                                    if ((uint)entryIndex < (uint)transformedNormals.Length)
+                                        normal = transformedNormals[entryIndex];
+                                    break;
                             }
-                            case rwGCNVertexAttribute.rwGCNVA_TEX0:
-                            {
-                                Vertex2 tc = textCoordList[objectList[j]];
-                                textureCoordinate = new Vector2(tc.X, tc.Y);
-                                break;
-                            }
-                            case rwGCNVertexAttribute.rwGCNVA_TEX1:
-                            {
-                                Vertex2 lc = lightmapCoordList[objectList[j]];
-                                lightmapCoordinate = new Vector2(lc.X, lc.Y);
-                                break;
-                            }
-                            case rwGCNVertexAttribute.rwGCNVA_NRM:
-                                normal = transformedNormals[objectList[j]];
-                                break;
                         }
                     }
 
@@ -428,14 +478,19 @@ internal sealed class RenderWareNativeDataDecoder
             int singlePosAttrIndex = -1;
             int posAttrCount = 0;
 
-            VertexAttribute[] attributes = n.attr;
-            for (int a = 0; a < attributes.Length; a++)
+            VertexAttribute[] attributes = n?.attr;
+            if (attributes != null)
             {
-                if (attributes[a].attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                for (int a = 0; a < attributes.Length; a++)
                 {
-                    rawPositions = CombineAttributeEntries(rawPositions, ((VertexAttribute<Vertex3>)attributes[a]).entries, ref copiedPositions);
-                    singlePosAttrIndex = a;
-                    posAttrCount++;
+                    VertexAttribute d = attributes[a];
+                    if (d != null && d.attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                    {
+                        if (d is VertexAttribute<Vertex3> posAttr)
+                            rawPositions = CombineAttributeEntries(rawPositions, posAttr.entries, ref copiedPositions);
+                        singlePosAttrIndex = a;
+                        posAttrCount++;
+                    }
                 }
             }
 
@@ -464,6 +519,9 @@ internal sealed class RenderWareNativeDataDecoder
                 for (int s = 0; s < materialStrips.Count; s++)
                 {
                     TriangleStrip tl = materialStrips[s];
+                    if (tl?.indices == null || tl.indices.Count == 0)
+                        continue;
+
                     stripPositions.Clear();
                     if (tl.indices.Count > stripPositions.Capacity)
                         stripPositions.Capacity = tl.indices.Count;
@@ -473,17 +531,30 @@ internal sealed class RenderWareNativeDataDecoder
                         ushort[] objectList = tl.indices[idx];
                         Vector3 position = Vector3.Zero;
 
-                        if (useSinglePosSlot)
+                        if (objectList != null && transformedPositions.Length > 0)
                         {
-                            if ((uint)singlePosAttrIndex < (uint)objectList.Length)
-                                position = transformedPositions[objectList[singlePosAttrIndex]];
-                        }
-                        else
-                        {
-                            for (int j = 0; j < objectList.Length; j++)
+                            if (useSinglePosSlot)
                             {
-                                if (attributes[j].attr == rwGCNVertexAttribute.rwGCNVA_POS)
-                                    position = transformedPositions[objectList[j]];
+                                if ((uint)singlePosAttrIndex < (uint)objectList.Length)
+                                {
+                                    int posIndex = objectList[singlePosAttrIndex];
+                                    if ((uint)posIndex < (uint)transformedPositions.Length)
+                                        position = transformedPositions[posIndex];
+                                }
+                            }
+                            else if (attributes != null)
+                            {
+                                int slotCount = Math.Min(objectList.Length, attributes.Length);
+                                for (int j = 0; j < slotCount; j++)
+                                {
+                                    VertexAttribute attribute = attributes[j];
+                                    if (attribute != null && attribute.attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                                    {
+                                        int posIndex = objectList[j];
+                                        if ((uint)posIndex < (uint)transformedPositions.Length)
+                                            position = transformedPositions[posIndex];
+                                    }
+                                }
                             }
                         }
 
@@ -522,9 +593,15 @@ internal sealed class RenderWareNativeDataDecoder
             return;
         }
 
-        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
-        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
-        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
+        bool useLights = geo is World_000B worldLights
+            ? worldLights.worldStruct != null && (worldLights.worldStruct.worldFlags & WorldFlags.UseLighting) != 0
+            : geo is Geometry_000F geoLights && geoLights.geometryStruct != null && (geoLights.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
+        bool usePrelight = geo is World_000B worldPrelight
+            ? worldPrelight.worldStruct != null && (worldPrelight.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0
+            : geo is Geometry_000F geoPrelight && geoPrelight.geometryStruct != null && (geoPrelight.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
+        bool modulateMaterialColor = geo is World_000B worldModulate
+            ? worldModulate.worldStruct != null && (worldModulate.worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0
+            : geo is Geometry_000F geoModulate && geoModulate.geometryStruct != null && (geoModulate.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
 
         int triangleListOffset = _builder.TriangleListOffset;
         List<VertexColoredTexturedNormalized> vertexList = DecodeGameCubeNativeVertices(
@@ -544,14 +621,18 @@ internal sealed class RenderWareNativeDataDecoder
             Material_0007 material = RenderWareTriangleHelpers.GetMaterialAt(materialStream, materialIndex, "GameCube native data");
             var (dualTexture, jspDualTexture) = RenderWareTriangleHelpers.GetDualTextureEffects(material);
             string lightmapName = RenderWareTriangleHelpers.GetJspLightmapName(material, hasLightmapCoords);
+            var (diffuseColor, diffuseTextureName, diffuseMult, ambientMult) = RenderWareGeometryBuilder.ResolveMaterialSubsetProperties(
+                material,
+                modulateMaterialColor,
+                requireTextureForColor: geo is World_000B);
             subSetList.Add(new SharpSubSet(
                 subsetStartIndex,
                 subsetVertexCount,
                 _builder.TextureProvider?.GetTextureFromDictionary(material),
-                material != null && (geo is not World_000B || material.texture != null) && modulateMaterialColor ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
-                material?.texture?.DiffuseTextureName ?? RenderWareGeometryBuilder.DefaultTexture,
-                material?.materialStruct.diffuse ?? 1f,
-                material?.materialStruct.ambient ?? 1f,
+                diffuseColor,
+                diffuseTextureName,
+                diffuseMult,
+                ambientMult,
                 usePrelight,
                 useLights)
             {

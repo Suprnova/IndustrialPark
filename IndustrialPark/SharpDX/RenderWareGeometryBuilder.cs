@@ -217,13 +217,18 @@ public sealed class RenderWareGeometryBuilder
 
             if (indexList.Count - previousIndexCount > 0)
             {
-                var (dualTexture, jspDualTexture) = GetDualTextureEffects(materialList[i]);
+                Material_0007 material = materialList[i];
+                var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
+                var (diffuseColor, diffuseTextureName, _, _) = ResolveMaterialSubsetProperties(
+                    material,
+                    modulateMaterialColor: true,
+                    requireTextureForColor: true);
                 subsetList.Add(new SharpSubSet(
                     previousIndexCount,
                     indexList.Count - previousIndexCount,
-                    _textureProvider?.GetTextureFromDictionary(materialList[i]),
-                    materialList[i]?.texture != null ? ((AssetColor)materialList[i].materialStruct.color).ToVector4() : Vector4.One,
-                    materialList[i]?.texture?.DiffuseTextureName ?? DefaultTexture,
+                    _textureProvider?.GetTextureFromDictionary(material),
+                    diffuseColor,
+                    diffuseTextureName,
                     EnablePrelight: world?.worldStruct != null && (world.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0,
                     EnableLights: world?.worldStruct != null && (world.worldStruct.worldFlags & WorldFlags.UseLighting) != 0)
                 {
@@ -246,7 +251,7 @@ public sealed class RenderWareGeometryBuilder
             triangleStart,
             _model.triangleList.Count - triangleStart);
 
-        if (device != null && subsetList.Count > 0)
+        if (device != null && subsetList.Count > 0 && vertexList.Count > 0 && indexList.Count > 0)
             _model.AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray(), subsetList), bounds);
         else
             _model.AddToMeshList(null, bounds);
@@ -492,14 +497,18 @@ public sealed class RenderWareGeometryBuilder
                 Material_0007 material = materialArray[i];
                 var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
                 string lightmapName = GetJspLightmapName(material, hasLightmapCoordinates);
+                var (diffuseColor, diffuseTextureName, diffuseMult, ambientMult) = ResolveMaterialSubsetProperties(
+                    material,
+                    modulateMaterialColor: (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0,
+                    requireTextureForColor: false);
                 subsetList.Add(new SharpSubSet(
                     previousIndexCount,
                     indexList.Count - previousIndexCount,
                     _textureProvider?.GetTextureFromDictionary(material),
-                    material != null && (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0 ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
-                    material?.texture?.DiffuseTextureName ?? DefaultTexture,
-                    material?.materialStruct.diffuse ?? 1f,
-                    material?.materialStruct.ambient ?? 1f,
+                    diffuseColor,
+                    diffuseTextureName,
+                    diffuseMult,
+                    ambientMult,
                     (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0,
                     (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0)
                 {
@@ -528,14 +537,14 @@ public sealed class RenderWareGeometryBuilder
             triangleStart,
             _model.triangleList.Count - triangleStart);
 
-        if (subsetList.Count > 0)
+        if (subsetList.Count > 0 && vertices != null && vertices.Length > 0 && indices.Length > 0)
         {
             _model.AddToMeshList(SharpMesh.Create(
                 device,
                 vertices,
                 indices,
                 subsetList,
-                isTriStrip ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip : SharpDX.Direct3D.PrimitiveTopology.TriangleList), bounds);
+                SelectGeometryTopology(hasBinMeshes, isTriStrip)), bounds);
         }
         else
             _model.AddToMeshList(null, bounds);
@@ -559,6 +568,27 @@ public sealed class RenderWareGeometryBuilder
         return _textureProvider != null && _textureProvider.TryGetTexture(textureName, out ShaderResourceView texture)
             ? texture
             : null;
+    }
+
+    internal static SharpDX.Direct3D.PrimitiveTopology SelectGeometryTopology(bool hasBinMeshes, bool isTriStrip) =>
+        hasBinMeshes && isTriStrip
+            ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip
+            : SharpDX.Direct3D.PrimitiveTopology.TriangleList;
+
+    internal static (Vector4 DiffuseColor, string DiffuseTextureName, float DiffuseMult, float AmbientMult) ResolveMaterialSubsetProperties(
+        Material_0007 material,
+        bool modulateMaterialColor,
+        bool requireTextureForColor = false)
+    {
+        bool hasMaterialStruct = material?.materialStruct != null;
+        bool useMaterialColor = modulateMaterialColor && hasMaterialStruct && (!requireTextureForColor || material.texture != null);
+        Vector4 diffuseColor = useMaterialColor
+            ? ((AssetColor)material.materialStruct.color).ToVector4()
+            : Vector4.One;
+        string diffuseTextureName = material?.texture?.DiffuseTextureName ?? DefaultTexture;
+        float diffuseMult = hasMaterialStruct ? material.materialStruct.diffuse : 1f;
+        float ambientMult = hasMaterialStruct ? material.materialStruct.ambient : 1f;
+        return (diffuseColor, diffuseTextureName, diffuseMult, ambientMult);
     }
 
     internal static Material_0007 GetMaterialAt(List<Material_0007> materialStream, int materialIndex, string context) =>

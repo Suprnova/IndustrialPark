@@ -43,6 +43,11 @@ public class SharpMesh : IDisposable
     // unindexed with subsets
     public static SharpMesh Create<VType>(SharpDevice device, VType[] vertices, List<SharpSubSet> SubSets, PrimitiveTopology topology = PrimitiveTopology.TriangleStrip) where VType : struct
     {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(vertices);
+        if (vertices.Length == 0)
+            throw new ArgumentException("Vertex array must not be empty.", nameof(vertices));
+
         return new SharpMesh()
         {
 #if DEBUG
@@ -61,12 +66,20 @@ public class SharpMesh : IDisposable
     // indexed without subsets
     public static SharpMesh Create<VType>(SharpDevice device, VType[] vertices, int[] indices, PrimitiveTopology topology = PrimitiveTopology.TriangleList) where VType : struct
     {
-        return CreateIndexed(device, vertices, indices, null, indices.Length, topology);
+        return CreateIndexed(device, vertices, indices, null, indices?.Length ?? 0, topology);
     }
 
     private static SharpMesh CreateIndexed<VType>(SharpDevice device, VType[] vertices, int[] indices,
         List<SharpSubSet> subSets, int indexCount, PrimitiveTopology topology) where VType : struct
     {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(vertices);
+        ArgumentNullException.ThrowIfNull(indices);
+        if (vertices.Length == 0)
+            throw new ArgumentException("Vertex array must not be empty.", nameof(vertices));
+        if (indices.Length == 0)
+            throw new ArgumentException("Index array must not be empty.", nameof(indices));
+
         var mesh = new SharpMesh
         {
 #if DEBUG
