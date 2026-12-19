@@ -4454,12 +4454,12 @@ namespace IndustrialPark.Randomizer
             return hosts.Count != 0;
         }
 
-        private bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors)
+        internal bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors)
         {
             var hosts = GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
-            const float max = 255f;
             bool colored = false;
             var modifiedHosts = new List<AssetHost>();
+            Func<Vector3> nextColorVector = () => GetRandomColorVector(brightColors, strongColors);
 
             foreach (var host in hosts)
             {
@@ -4468,21 +4468,10 @@ namespace IndustrialPark.Randomizer
                     if (!TryGetPayloadData(host, out var data))
                         continue;
 
-                    var colors = GetMaterialColors(data);
-                    if (colors.Length == 0)
+                    if (!TryApplyMaterialColorsToRwModel(data, nextColorVector, out var updated))
                         continue;
 
-                    for (int i = 0; i < colors.Length; i++)
-                    {
-                        var color = GetRandomColorVector(brightColors, strongColors);
-                        colors[i] = new RenderWareFile.Color(
-                            (byte)(color.X * max),
-                            (byte)(color.Y * max),
-                            (byte)(color.Z * max),
-                            colors[i].A);
-                    }
-
-                    SetPayloadData(host, SetMaterialColors(data, colors));
+                    SetPayloadData(host, updated);
                     modifiedHosts.Add(host);
                     colored = true;
                 }
@@ -4493,37 +4482,50 @@ namespace IndustrialPark.Randomizer
             return colored;
         }
 
-        private static RenderWareFile.Color[] GetMaterialColors(byte[] data)
+        internal static bool TryApplyMaterialColorsToRwModel(
+            byte[] data,
+            Func<Vector3> nextColorVector,
+            out byte[] updatedData)
+            => TryApplyMaterialColorsToRwModel(data, nextColorVector, ParseModelSections, out updatedData);
+
+        internal static bool TryApplyMaterialColorsToRwModel(
+            byte[] data,
+            Func<Vector3> nextColorVector,
+            Func<byte[], (RWSection[] Sections, int RenderWareVersion)> parseModel,
+            out byte[] updatedData)
         {
-            var colors = new List<RenderWareFile.Color>();
-
-            foreach (RWSection rws in ModelAsRWSections(data, out _))
-                if (rws is Clump_0010 clump)
-                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                        foreach (Material_0007 mat in geo.materialList.materialList)
-                            colors.Add(mat.materialStruct.color);
-
-            return colors.ToArray();
-        }
-
-        private static byte[] SetMaterialColors(byte[] data, RenderWareFile.Color[] colors)
-        {
-            int i = 0;
-            RWSection[] sections = ModelAsRWSections(data, out int renderWareVersion);
+            const float max = 255f;
+            var (sections, renderWareVersion) = parseModel(data);
+            bool hasMaterials = false;
 
             foreach (RWSection rws in sections)
                 if (rws is Clump_0010 clump)
                     foreach (Geometry_000F geo in clump.geometryList.geometryList)
                         foreach (Material_0007 mat in geo.materialList.materialList)
                         {
-                            if (i >= colors.Length)
-                                continue;
-
-                            mat.materialStruct.color = colors[i];
-                            i++;
+                            var color = nextColorVector();
+                            mat.materialStruct.color = new RenderWareFile.Color(
+                                (byte)(color.X * max),
+                                (byte)(color.Y * max),
+                                (byte)(color.Z * max),
+                                mat.materialStruct.color.A);
+                            hasMaterials = true;
                         }
 
-            return ModelToRWSections(sections, renderWareVersion);
+            if (!hasMaterials)
+            {
+                updatedData = null;
+                return false;
+            }
+
+            updatedData = ModelToRWSections(sections, renderWareVersion);
+            return true;
+        }
+
+        private static (RWSection[] Sections, int RenderWareVersion) ParseModelSections(byte[] data)
+        {
+            RWSection[] sections = ModelAsRWSections(data, out int renderWareVersion);
+            return (sections, renderWareVersion);
         }
 
         private static RWSection[] ModelAsRWSections(byte[] data, out int renderWareVersion, bool treatStuffAsByteArray = true)
