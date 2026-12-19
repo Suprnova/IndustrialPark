@@ -197,7 +197,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
-                Clipboard.SetText(SerializeItemsForClipboard(type, listBoxItems.SelectedItems.Cast<object>()));
+                if (TrySerializeItemsForClipboard(type, listBoxItems.SelectedItems.Cast<object>(), out string serialized))
+                    Clipboard.SetText(serialized);
             }
             catch (Exception ex)
             {
@@ -251,18 +252,13 @@ namespace IndustrialPark.ArchiveEditors
 
         public void SwapItems(int index1, int index2)
         {
-            if (index1 < 0 || index1 >= listBoxItems.Items.Count || index2 < 0 || index2 >= listBoxItems.Items.Count)
+            var visibleItems = CopyVisibleItems();
+            if (!CollectionEditorCoordinator.TrySwapItems(allItems, visibleItems, index1, index2))
                 return;
 
-            // the visible items may not be adjacent in allItems when filtered, so swap their positions there too
-            int all1 = IndexInAllItems(listBoxItems.Items[index1]);
-            int all2 = IndexInAllItems(listBoxItems.Items[index2]);
-            (allItems[all2], allItems[all1]) = (allItems[all1], allItems[all2]);
-
-            (listBoxItems.Items[index2], listBoxItems.Items[index1]) = (listBoxItems.Items[index1], listBoxItems.Items[index2]);
+            listBoxItems.Items[index1] = visibleItems[index1];
+            listBoxItems.Items[index2] = visibleItems[index2];
         }
-
-        private int IndexInAllItems(object item) => allItems.FindIndex(x => ReferenceEquals(x, item));
 
         internal readonly record struct ReorderResult(bool Changed, IReadOnlyList<int> NewSelectedIndices);
 
@@ -432,6 +428,9 @@ namespace IndustrialPark.ArchiveEditors
 
         internal static Array BuildResultArray(Type type, IReadOnlyList<object> items) =>
             CollectionEditorCoordinator.BuildResultArray(type, items);
+
+        internal static bool TrySerializeItemsForClipboard(Type type, IEnumerable<object> selectedItems, out string json) =>
+            CollectionEditorCoordinator.TrySerializeItemsForClipboard(type, selectedItems, out json);
 
         internal static string SerializeItemsForClipboard(Type type, IEnumerable<object> selectedItems) =>
             CollectionEditorCoordinator.SerializeItemsForClipboard(type, selectedItems);
