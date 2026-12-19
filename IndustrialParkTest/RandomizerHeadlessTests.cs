@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
@@ -10,6 +11,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
+using EvilPickupTableAsset = EvilHop.Assets.PickupTableAsset;
 using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
 
 namespace IndustrialParkTest;
@@ -342,6 +344,381 @@ public sealed class RandomizerHeadlessTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Randomizer_Perform_StreamsBfbbLevelsDeterministicallyAndMatchesProgressSteps(bool enableWarps)
+    {
+        var backupDir = Path.Combine(tempRoot, $"stream_bfbb_backup_{enableWarps}");
+        var levels = new (string Folder, string Name, string WarpDest)[]
+        {
+            ("bb", "bb01", "JF01"),
+            ("jf", "jf01", "GL01"),
+            ("gl", "gl01", "BB01")
+        };
+
+        foreach (var (folder, name, warpDest) in levels)
+        {
+            WriteSyntheticHip(
+                Path.Combine(backupDir, folder, $"{name}.hip"),
+                GameVersion.BFBB,
+                Platform.GameCube,
+                CreateBfbbLevelAssets(warpDest));
+            WriteSyntheticHip(
+                Path.Combine(backupDir, folder, $"{name}.HOP"),
+                GameVersion.BFBB,
+                Platform.GameCube,
+                [new AssetGeneric($"HOP_DATA_{name}", AssetType.RawImage, [1, 2, 3, 4])]);
+        }
+
+        (string ini, string removeFiles, string warpsLog, string settingsJson, Dictionary<string, byte[]> archives, RecordingProgressBar progress) RunOnce(string seed, string srcDir, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+
+            var randomizer = new RandomizerEngine(0);
+            randomizer.settings.SetAllFalse();
+            randomizer.settings.skipFiles = [];
+            randomizer.settings.skipFilesWarps = [];
+            randomizer.settings.Timers = true;
+            randomizer.settings.timerMin = 0.25f;
+            randomizer.settings.timerMax = 4.0f;
+            randomizer.settings.Pickups = true;
+            randomizer.settings.MovePoint_Radius = true;
+            randomizer.settings.mvptMin = 0.5f;
+            randomizer.settings.mvptMax = 3.0f;
+            randomizer.settings.Warps = enableWarps;
+            randomizer.settings.bootLevelMode = BootLevelMode.Random;
+            randomizer.SetSeed(seed);
+
+            var host = new HeadlessRandomizerHost(editorFilesFolder: tempRoot);
+            var progress = new RecordingProgressBar();
+            var result = randomizer.PerformWithResult(srcDir, destDir, progress, host, TestContext.Current.CancellationToken);
+
+            Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+            Assert.Empty(host.Warnings);
+
+            var warpsLogPath = Path.Combine(destDir, "warps_log.txt");
+            Assert.Equal(enableWarps, File.Exists(warpsLogPath));
+
+            var savedArchives = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (folder, name, _) in levels)
+            {
+                var relPath = Path.Combine(folder, $"{name}.hip");
+                var fullPath = Path.Combine(destDir, relPath);
+                Assert.True(File.Exists(fullPath));
+                savedArchives[relPath] = ReadDeterministicArchiveSnapshot(fullPath, GameVersion.BFBB);
+            }
+
+            return (
+                result.Ini,
+                result.RemoveFiles,
+                enableWarps ? File.ReadAllText(warpsLogPath) : null,
+                File.ReadAllText(Path.Combine(destDir, "settings.json")),
+                savedArchives,
+                progress);
+        }
+
+        var runA1 = RunOnce("stream-seed-1", backupDir, Path.Combine(tempRoot, $"stream_dest_a1_{enableWarps}"));
+        var runA2 = RunOnce("stream-seed-1", backupDir, Path.Combine(tempRoot, $"stream_dest_a2_{enableWarps}"));
+        var runB = RunOnce("stream-seed-2", backupDir, Path.Combine(tempRoot, $"stream_dest_b_{enableWarps}"));
+
+        Assert.Equal(runA1.ini, runA2.ini);
+        Assert.Equal(runA1.removeFiles, runA2.removeFiles);
+        Assert.Equal(runA1.warpsLog, runA2.warpsLog);
+        Assert.Equal(runA1.settingsJson, runA2.settingsJson);
+        foreach (var kvp in runA1.archives)
+            Assert.Equal(kvp.Value, runA2.archives[kvp.Key]);
+
+        Assert.Contains(runA1.archives, kvp => !kvp.Value.SequenceEqual(runB.archives[kvp.Key]));
+        Assert.Contains("BOOT=", runA1.ini);
+
+        // Progress bar max matches exact step count; Warps=false skips pass 1 opening steps.
+        Assert.Equal(runA1.progress.LastMax, runA1.progress.StepCount);
+        int openingSteps = runA1.progress.Labels.Count(l => l.Contains("Opening", StringComparison.Ordinal));
+        Assert.Equal(enableWarps ? levels.Length : 0, openingSteps);
+
+        // Verify in-place execution (backupDir == destinationDir) produces identical archives and deletes .HOP files.
+        var inPlaceDir = Path.Combine(tempRoot, $"stream_inplace_{enableWarps}");
+        foreach (var (folder, name, warpDest) in levels)
+        {
+            WriteSyntheticHip(
+                Path.Combine(inPlaceDir, folder, $"{name}.hip"),
+                GameVersion.BFBB,
+                Platform.GameCube,
+                CreateBfbbLevelAssets(warpDest));
+            WriteSyntheticHip(
+                Path.Combine(inPlaceDir, folder, $"{name}.HOP"),
+                GameVersion.BFBB,
+                Platform.GameCube,
+                [new AssetGeneric($"HOP_DATA_{name}", AssetType.RawImage, [1, 2, 3, 4])]);
+        }
+
+        var inPlaceRun = RunOnce("stream-seed-1", inPlaceDir, inPlaceDir);
+        Assert.Equal(runA1.ini, inPlaceRun.ini);
+        Assert.Equal(runA1.warpsLog, inPlaceRun.warpsLog);
+        Assert.Equal(runA1.settingsJson, inPlaceRun.settingsJson);
+        foreach (var kvp in runA1.archives)
+            Assert.Equal(kvp.Value, inPlaceRun.archives[kvp.Key]);
+        foreach (var (folder, name, _) in levels)
+            Assert.False(File.Exists(Path.Combine(inPlaceDir, folder, $"{name}.HOP")));
+    }
+
+    [Fact]
+    public void Randomizer_Perform_ScoobyMonsterTokensCollectedInPass1WorkInPass2Deterministically()
+    {
+        var backupDir = Path.Combine(tempRoot, "scooby_tokens_backup");
+        var customEditorFiles = Path.Combine(tempRoot, "scooby_tokens_editor_files");
+        var powerupsDir = Path.Combine(customEditorFiles, "Scooby", "GameCube", "Powerups");
+
+        string[] powerupHipNames =
+        [
+            "shovel.hip", "springs.hip", "umbrella.hip", "helmet.hip", "knight_helmet.hip",
+            "boots.hip", "smash.hip", "smash_stun.hip", "gum.hip", "soap.hip", "plungers.hip"
+        ];
+        foreach (var hipName in powerupHipNames)
+        {
+            WriteSyntheticHip(
+                Path.Combine(powerupsDir, hipName),
+                GameVersion.N100F,
+                Platform.GameCube,
+                [new AssetMODL($"pwr_{Path.GetFileNameWithoutExtension(hipName)}_modl", [0x00, 0x00, 0x00, 0x00])]);
+        }
+
+        var tokenRefs = RandomizerHelper.ScoobyPowerupsFrom(
+                slippersLamp: false,
+                monsterTokens: true,
+                gumSoapUpgrades: false)
+            .Where(r => r.ToString().StartsWith("Token", StringComparison.Ordinal))
+            .ToList();
+
+        var pickTableEvil = new EvilPickupTableAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SCOOBY_BOOT_PICK")),
+            Name = "SCOOBY_BOOT_PICK"
+        };
+        var tokenModels = new List<Asset>();
+        var tokenModelIds = new HashSet<uint>();
+        for (int i = 0; i < tokenRefs.Count; i++)
+        {
+            string modelName = $"token_{i:D2}_modl";
+            var model = new AssetMODL(modelName, [0x00, 0x00, 0x00, 0x00]);
+            tokenModels.Add(model);
+            tokenModelIds.Add(model.assetID);
+            pickTableEvil.Entries.Add(new EvilPickupTableAsset.Entry
+            {
+                PickupHash = (uint)tokenRefs[i],
+                ModelId = new EvilHop.Common.AssetId(model.assetID)
+            });
+        }
+
+        var bootPickRaw = new AssetGeneric(
+            pickTableEvil.Name,
+            AssetType.PickupTable,
+            EvilHop.Assets.AssetCodec.Write(pickTableEvil, Serializer.Create(GameVersion.N100F, Platform.GameCube).Profile));
+        WriteSyntheticHip(Path.Combine(backupDir, "boot.hip"), GameVersion.N100F, Platform.GameCube, [bootPickRaw]);
+
+        // Source level b001 holds all token models; target level w028 holds 15 powerup pickups and no token models.
+        // Because only 11 non-token powerups exist in powerupsTo, at least 4 pickups in w028 must receive monster tokens
+        // whose AssetHost entries were collected from b001 during pass 1 and retained after b001 was released.
+        WriteSyntheticHip(Path.Combine(backupDir, "b0", "b001.hip"), GameVersion.N100F, Platform.GameCube, tokenModels);
+
+        var targetPickups = new List<Asset>();
+        for (int i = 0; i < 15; i++)
+        {
+            targetPickups.Add(new AssetPKUP($"SCOOBY_PWR_{i:D2}", GameVersion.N100F, new Vector3(i * 2f, 1f, 3f), AssetTemplate.Null)
+            {
+                PickReferenceID = (uint)PickupReference.Shovel
+            });
+        }
+        WriteSyntheticHip(Path.Combine(backupDir, "w0", "w028.hip"), GameVersion.N100F, Platform.GameCube, targetPickups);
+
+        (string ini, string settingsJson, byte[] b001Snap, byte[] w028Snap, HashSet<uint> w028AssetIds) RunScooby(string seed, string destName)
+        {
+            var destDir = Path.Combine(tempRoot, destName);
+            Directory.CreateDirectory(destDir);
+
+            var randomizer = new RandomizerEngine(1);
+            randomizer.settings.SetAllFalse();
+            randomizer.settings.skipFiles = [];
+            randomizer.settings.skipFilesWarps = [];
+            randomizer.settings.Power_Up_Levels_Scooby = true;
+            randomizer.settings.Skip_Slippers_Lampshade = true;
+            randomizer.settings.Include_MonsterTokens = true;
+            randomizer.settings.Include_GumSoap_Upgrades = false;
+            randomizer.SetSeed(seed);
+
+            var host = new HeadlessRandomizerHost(editorFilesFolder: customEditorFiles);
+            var progress = new RecordingProgressBar();
+            var result = randomizer.PerformWithResult(backupDir, destDir, progress, host, TestContext.Current.CancellationToken);
+
+            Assert.True(
+                result.Status == RandomizerRunStatus.Succeeded,
+                $"Expected Succeeded, got {result.Status}: {result.Message} | {result.Error}");
+            Assert.Equal(progress.LastMax, progress.StepCount);
+
+            var b001Out = Path.Combine(destDir, "b0", "b001.hip");
+            var w028Out = Path.Combine(destDir, "w0", "w028.hip");
+            var w028Container = new EvilHopContainerAdapter().Load(w028Out, knownGame: GameVersion.N100F);
+
+            return (
+                result.Ini,
+                File.ReadAllText(Path.Combine(destDir, "settings.json")),
+                ReadDeterministicArchiveSnapshot(b001Out, GameVersion.N100F),
+                ReadDeterministicArchiveSnapshot(w028Out, GameVersion.N100F),
+                w028Container.Assets.Select(a => a.AssetID).ToHashSet());
+        }
+
+        var runA1 = RunScooby("scooby-tokens-seed-1", "scooby_tokens_a1");
+        var runA2 = RunScooby("scooby-tokens-seed-1", "scooby_tokens_a2");
+        var runB = RunScooby("scooby-tokens-seed-2", "scooby_tokens_b");
+
+        Assert.Equal(runA1.ini, runA2.ini);
+        Assert.Equal(runA1.settingsJson, runA2.settingsJson);
+        Assert.Equal(runA1.b001Snap, runA2.b001Snap);
+        Assert.Equal(runA1.w028Snap, runA2.w028Snap);
+        Assert.NotEqual(runA1.w028Snap, runB.w028Snap);
+
+        // Confirm at least one token model from b001 was imported into w028 in pass 2.
+        Assert.Contains(runA1.w028AssetIds, id => tokenModelIds.Contains(id));
+    }
+
+    [Fact]
+    public void Randomizer_Perform_ProbesFirstLevelForUnknownScoobyPlatformBeforeBootHipWhenPass1ScanSkipped()
+    {
+        var backupDir = Path.Combine(tempRoot, "scooby_probe_backup");
+        var destDir = Path.Combine(tempRoot, "scooby_probe_dest");
+        Directory.CreateDirectory(destDir);
+
+        // Save boot.hip and two level .hip archives without HIPB so platform resolution must happen via host probe.
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "boot.hip"),
+            GameVersion.N100F,
+            Platform.GameCube,
+            [new AssetTIMR("BOOT_TIMER") { Time = 1.0f }],
+            includeHipb: false);
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "b0", "b001.hip"),
+            GameVersion.N100F,
+            Platform.GameCube,
+            [new AssetTIMR("LEVEL1_TIMER") { Time = 2.0f }],
+            includeHipb: false);
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "c0", "c001.hip"),
+            GameVersion.N100F,
+            Platform.GameCube,
+            [new AssetTIMR("LEVEL2_TIMER") { Time = 3.0f }],
+            includeHipb: false);
+
+        var randomizer = new RandomizerEngine(1);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.settings.Warps = false;
+        randomizer.settings.Include_MonsterTokens = false;
+        randomizer.settings.Timers = true;
+        randomizer.settings.timerMin = 0.5f;
+        randomizer.settings.timerMax = 2.0f;
+        randomizer.SetSeed("scooby-probe-seed");
+
+        int resolveCalls = 0;
+        var host = new HeadlessRandomizerHost(
+            editorFilesFolder: tempRoot,
+            resolveUnknownPlatform: () =>
+            {
+                resolveCalls++;
+                return Platform.GameCube;
+            });
+
+        var progress = new RecordingProgressBar();
+        var result = randomizer.PerformWithResult(backupDir, destDir, progress, host, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+        Assert.Equal(1, resolveCalls);
+        Assert.Contains("eSPECIAL_Spring=", result.Ini);
+        Assert.Equal(progress.LastMax, progress.StepCount);
+        Assert.DoesNotContain(progress.Labels, l => l.Contains("Opening", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(destDir, "b0", "b001.hip")));
+        Assert.True(File.Exists(Path.Combine(destDir, "c0", "c001.hip")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Randomizer_Perform_RetainedHeapDuringPass2SavingDoesNotGrowLinearlyWithLevelCount(bool enableWarps)
+    {
+        const int hipPayloadBytes = 256 * 1024;
+        const int hopPayloadBytes = 1024 * 1024;
+
+        long MeasurePeakLiveHeap(int levelCount)
+        {
+            var runRoot = Path.Combine(tempRoot, $"heap_w{enableWarps}_n{levelCount}_{Guid.NewGuid():N}");
+            var backupDir = Path.Combine(runRoot, "backup");
+            var destDir = Path.Combine(runRoot, "dest");
+            Directory.CreateDirectory(destDir);
+
+            for (int i = 0; i < levelCount; i++)
+            {
+                string folder = $"l{i:D2}";
+                string name = $"lv{i:D2}";
+                string nextDest = $"LV{(i + 1) % levelCount:D2}";
+
+                var hipPayload = new byte[hipPayloadBytes];
+                new Random(1000 + i).NextBytes(hipPayload);
+                var hipAssets = CreateBfbbLevelAssets(nextDest);
+                hipAssets.Add(new AssetGeneric($"HIP_BLOB_{i:D2}", AssetType.RawImage, hipPayload));
+                WriteSyntheticHip(Path.Combine(backupDir, folder, $"{name}.hip"), GameVersion.BFBB, Platform.GameCube, hipAssets);
+
+                var hopPayload = new byte[hopPayloadBytes];
+                new Random(2000 + i).NextBytes(hopPayload);
+                WriteSyntheticHip(
+                    Path.Combine(backupDir, folder, $"{name}.HOP"),
+                    GameVersion.BFBB,
+                    Platform.GameCube,
+                    [new AssetGeneric($"HOP_BLOB_{i:D2}", AssetType.RawImage, hopPayload)]);
+            }
+
+            var randomizer = new RandomizerEngine(0);
+            randomizer.settings.SetAllFalse();
+            randomizer.settings.skipFiles = [];
+            randomizer.settings.skipFilesWarps = [];
+            randomizer.settings.Timers = true;
+            randomizer.settings.timerMin = 0.25f;
+            randomizer.settings.timerMax = 4.0f;
+            randomizer.settings.Pickups = true;
+            randomizer.settings.MovePoint_Radius = true;
+            randomizer.settings.mvptMin = 0.5f;
+            randomizer.settings.mvptMax = 3.0f;
+            randomizer.settings.Warps = enableWarps;
+            randomizer.settings.bootLevelMode = BootLevelMode.Random;
+            randomizer.SetSeed("heap-regression-seed");
+
+            var sampler = new HeapSamplingProgressBar();
+            var host = new HeadlessRandomizerHost(editorFilesFolder: runRoot);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            var result = randomizer.PerformWithResult(backupDir, destDir, sampler, host, TestContext.Current.CancellationToken);
+            Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+            Assert.Equal(levelCount, sampler.SampleCount);
+            return sampler.PeakLiveBytes;
+        }
+
+        // Warmup once to stabilize JIT/type metadata caches before measuring.
+        MeasurePeakLiveHeap(2);
+
+        long peakSmall = MeasurePeakLiveHeap(4);
+        long peakLarge = MeasurePeakLiveHeap(16);
+
+        // 12 additional 1.25 MiB levels would add > 15 MiB of raw payload (and ~45 MiB in-memory) if retained.
+        // Streaming one level at a time must keep growth well under 8 MiB.
+        long deltaBytes = peakLarge - peakSmall;
+        Assert.True(
+            deltaBytes < 8L * 1024 * 1024,
+            $"Expected O(1) retained heap during pass 2 saving (Warps={enableWarps}), but peak live heap grew by {deltaBytes / (1024.0 * 1024.0):F2} MiB from 4 levels ({peakSmall / (1024.0 * 1024.0):F2} MiB) to 16 levels ({peakLarge / (1024.0 * 1024.0):F2} MiB).");
+    }
+
     private static RandomizerSettings CreateSafeBfbbSettings()
     {
         var settings = new RandomizerSettings();
@@ -451,15 +828,39 @@ public sealed class RandomizerHeadlessTests : IDisposable
     private sealed class RecordingProgressBar : IProgressBar
     {
         public int SetCount { get; private set; }
+        public int LastMax { get; private set; }
         public int StepCount { get; private set; }
         public List<string> Labels { get; } = [];
 
-        public void SetProgressBar(int min, int max, int step) => SetCount++;
+        public void SetProgressBar(int min, int max, int step)
+        {
+            SetCount++;
+            LastMax = max;
+        }
 
         public void PerformStep(string label = "")
         {
             StepCount++;
             Labels.Add(label ?? "");
+        }
+    }
+
+    private sealed class HeapSamplingProgressBar : IProgressBar
+    {
+        public int SampleCount { get; private set; }
+        public long PeakLiveBytes { get; private set; }
+
+        public void SetProgressBar(int min, int max, int step) { }
+
+        public void PerformStep(string label = "")
+        {
+            if (label != null && label.Contains("Saving", StringComparison.Ordinal))
+            {
+                SampleCount++;
+                long live = GC.GetTotalMemory(true);
+                if (live > PeakLiveBytes)
+                    PeakLiveBytes = live;
+            }
         }
     }
 }
