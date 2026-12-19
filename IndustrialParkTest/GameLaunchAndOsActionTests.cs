@@ -16,10 +16,13 @@ public class GameLaunchAndOsActionTests
     {
         var editors = new[]
         {
-            (Level: "BOOT", Path: @"C:\game\BOOT.HIP"),
-            (Level: "MNU3", Path: @"C:\game\mnu3.hip"),
-            (Level: "HB01", Path: @"C:\game\hb01.hip"),
-            (Level: "JF01", Path: @"C:\game\jf01.hip"),
+            (Level: "boot", Path: @"C:\game\boot.hip"),
+            (Level: "font", Path: @"C:\game\font.hip"),
+            (Level: "plat", Path: @"C:\game\plat.hip"),
+            (Level: "hb1", Path: @"C:\game\hb1.hip"),
+            (Level: (string)null, Path: @"C:\game\null.hip"),
+            (Level: "hb01", Path: @"C:\game\hb01.hip"),
+            (Level: "jf01", Path: @"C:\game\jf01.hip"),
         };
 
         StageLaunchTarget? target = GameLaunchCoordinator.TryCaptureLaunchableStageTarget(
