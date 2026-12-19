@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -223,19 +225,10 @@ public static class TextureIOHelper
                 string textureName = Path.GetFileNameWithoutExtension(fileName);
                 using Bitmap bitmap = new Bitmap(fileName);
 
-                List<byte> bitmapData = new List<byte>(bitmap.Width * bitmap.Height * 4);
-
                 if (flip)
                     bitmap.RotateFlip(RotateFlipType.RotateNoneFlipY);
 
-                for (int j = 0; j < bitmap.Height; j++)
-                    for (int i = 0; i < bitmap.Width; i++)
-                    {
-                        bitmapData.Add(bitmap.GetPixel(i, j).B);
-                        bitmapData.Add(bitmap.GetPixel(i, j).G);
-                        bitmapData.Add(bitmap.GetPixel(i, j).R);
-                        bitmapData.Add(bitmap.GetPixel(i, j).A);
-                    }
+                byte[] pixelBytes = ExtractBgra32Pixels(bitmap);
 
                 textureNativeList.Add(
                     new TextureNative_0015()
@@ -256,7 +249,7 @@ public static class TextureIOHelper
                             hasAlpha = false,
                             rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
                             type = 4,
-                            mipMaps = new MipMapEntry[] { new MipMapEntry(bitmapData.Count, bitmapData.ToArray()) },
+                            mipMaps = new MipMapEntry[] { new MipMapEntry(pixelBytes.Length, pixelBytes) },
                         },
                         textureNativeExtension = new Extension_0003()
                     }
@@ -428,23 +421,11 @@ public static class TextureIOHelper
                 progress?.Report(OperationProgress.Create(index, totalSteps, $"Decoding {textureName}..."));
 
                 using Bitmap bitmap = new Bitmap(fileName);
-                List<byte> bitmapData = new List<byte>(bitmap.Width * bitmap.Height * 4);
 
                 if (flip)
                     bitmap.RotateFlip(RotateFlipType.RotateNoneFlipY);
 
-                for (int j = 0; j < bitmap.Height; j++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    for (int i = 0; i < bitmap.Width; i++)
-                    {
-                        var pixel = bitmap.GetPixel(i, j);
-                        bitmapData.Add(pixel.B);
-                        bitmapData.Add(pixel.G);
-                        bitmapData.Add(pixel.R);
-                        bitmapData.Add(pixel.A);
-                    }
-                }
+                byte[] pixelBytes = ExtractBgra32Pixels(bitmap, cancellationToken);
 
                 textureNativeList.Add(
                     new TextureNative_0015()
@@ -465,7 +446,7 @@ public static class TextureIOHelper
                             hasAlpha = false,
                             rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
                             type = 4,
-                            mipMaps = new MipMapEntry[] { new MipMapEntry(bitmapData.Count, bitmapData.ToArray()) },
+                            mipMaps = new MipMapEntry[] { new MipMapEntry(pixelBytes.Length, pixelBytes) },
                         },
                         textureNativeExtension = new Extension_0003()
                     }
@@ -541,6 +522,105 @@ public static class TextureIOHelper
         finally
         {
             ConverterLock.Release();
+        }
+    }
+
+    internal static byte[] PackBgra32Scanlines(ReadOnlySpan<byte> source, int width, int height, int stride)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(width);
+        ArgumentOutOfRangeException.ThrowIfNegative(height);
+
+        int rowBytes = checked(width * 4);
+        int totalBytes = checked(rowBytes * height);
+        if (totalBytes == 0)
+            return Array.Empty<byte>();
+
+        long absStrideLong = Math.Abs((long)stride);
+        if (absStrideLong < rowBytes || absStrideLong > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(stride), stride, $"Absolute stride must be at least {rowBytes} bytes.");
+
+        int absStride = (int)absStrideLong;
+        long requiredBytes = (long)(height - 1) * absStride + rowBytes;
+        if (source.Length < requiredBytes)
+            throw new ArgumentException($"Source buffer length ({source.Length}) is smaller than the required {requiredBytes} bytes.", nameof(source));
+
+        byte[] output = new byte[totalBytes];
+        if (stride == rowBytes)
+        {
+            source.Slice(0, totalBytes).CopyTo(output);
+            return output;
+        }
+
+        if (stride > 0)
+        {
+            for (int j = 0; j < height; j++)
+                source.Slice(j * stride, rowBytes).CopyTo(output.AsSpan(j * rowBytes, rowBytes));
+        }
+        else
+        {
+            for (int j = 0; j < height; j++)
+                source.Slice((height - 1 - j) * absStride, rowBytes).CopyTo(output.AsSpan(j * rowBytes, rowBytes));
+        }
+
+        return output;
+    }
+
+    internal static byte[] CopyBgra32Scanlines(IntPtr scan0, int width, int height, int stride, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(width);
+        ArgumentOutOfRangeException.ThrowIfNegative(height);
+
+        int rowBytes = checked(width * 4);
+        int totalBytes = checked(rowBytes * height);
+        if (totalBytes == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Array.Empty<byte>();
+        }
+
+        if (scan0 == IntPtr.Zero)
+            throw new ArgumentException("Scan0 pointer must not be zero.", nameof(scan0));
+
+        long absStrideLong = Math.Abs((long)stride);
+        if (absStrideLong < rowBytes || absStrideLong > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(stride), stride, $"Absolute stride must be at least {rowBytes} bytes.");
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        byte[] output = new byte[totalBytes];
+        if (stride == rowBytes)
+        {
+            Marshal.Copy(scan0, output, 0, totalBytes);
+            return output;
+        }
+
+        for (int j = 0; j < height; j++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Marshal.Copy(IntPtr.Add(scan0, checked(j * stride)), output, j * rowBytes, rowBytes);
+        }
+
+        return output;
+    }
+
+    private static byte[] ExtractBgra32Pixels(Bitmap bitmap, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        int width = bitmap.Width;
+        int height = bitmap.Height;
+        BitmapData bitmapData = bitmap.LockBits(
+            new Rectangle(0, 0, width, height),
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format32bppArgb);
+        try
+        {
+            return CopyBgra32Scanlines(bitmapData.Scan0, width, height, bitmapData.Stride, cancellationToken);
+        }
+        finally
+        {
+            bitmap.UnlockBits(bitmapData);
         }
     }
 
