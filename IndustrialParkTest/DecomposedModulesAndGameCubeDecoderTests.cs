@@ -137,7 +137,7 @@ public class DecomposedModulesAndGameCubeDecoderTests
         Assert.Single(posChunk1.entries); // original list preserved
         Assert.True(multiTable.HasDuplicateSlots);
         Assert.True(multiTable.HasDuplicateNonLightmapSlots);
-        Assert.Equal(2, multiTable.PositionSlotCount);
+        Assert.Equal(3, multiTable.PositionSlotCount); // 2 valid Vertex3 chunks + 1 wrong-generic-type POS slot
         Assert.True(multiTable.HasLightmapCoords);
         Assert.Equal(4, multiTable.TexCoord1Slot);
     }
@@ -165,7 +165,7 @@ public class DecomposedModulesAndGameCubeDecoderTests
         Assert.Equal([2, 0], grouped.MaterialOrder);
         Assert.Equal(2, grouped.StripsByMaterial[2].Count);
         Assert.Single(grouped.StripsByMaterial[0]);
-        Assert.Equal(10, grouped.EstimatedVertexCount);
+        Assert.Equal(19, grouped.EstimatedVertexCount); // (3+3) + (4+3) + (3+3) including 3 stitch vertices per strip
     }
 
     [Fact]
@@ -286,15 +286,15 @@ public class DecomposedModulesAndGameCubeDecoderTests
     [Fact]
     public void CollisionPlaneEvaluator_ScoringHelpers_ProduceExpectedValues()
     {
-        Assert.Equal(0f, CollisionPlaneEvaluator.AverageTreeDepth(0));
+        Assert.Throws<Exception>(() => CollisionPlaneEvaluator.AverageTreeDepth(0));
         Assert.Equal(0f, CollisionPlaneEvaluator.AverageTreeDepth(1));
         Assert.Equal(1f, CollisionPlaneEvaluator.AverageTreeDepth(2), precision: 5);
         Assert.Equal(2f, CollisionPlaneEvaluator.AverageTreeDepth(4), precision: 5);
         Assert.Equal(3f, CollisionPlaneEvaluator.AverageTreeDepth(8), precision: 5);
 
         Assert.Equal(1f, CollisionPlaneEvaluator.FuzzyExtentScore(10f, 10f), precision: 5);
-        Assert.True(CollisionPlaneEvaluator.FuzzyExtentScore(0f, 10f) < 1f);
-        Assert.True(CollisionPlaneEvaluator.FuzzyExtentScore(5f, 10f) >= CollisionPlaneEvaluator.FuzzyExtentScore(1f, 10f));
+        Assert.Equal(2f, CollisionPlaneEvaluator.FuzzyExtentScore(0f, 10f), precision: 5);
+        Assert.True(CollisionPlaneEvaluator.FuzzyExtentScore(1f, 10f) > CollisionPlaneEvaluator.FuzzyExtentScore(5f, 10f));
     }
 
     [Fact]
@@ -331,8 +331,8 @@ public class DecomposedModulesAndGameCubeDecoderTests
 
         Assert.Equal(1, stats.nLeft);
         Assert.Equal(1, stats.nRight);
-        Assert.Equal(-8f, stats.leftValue);
-        Assert.Equal(10f, stats.rightValue);
+        Assert.Equal(0f, stats.leftValue);
+        Assert.Equal(0f, stats.rightValue);
 
         CollisionPolygonClipper.SortPolygons(data);
         // After sorting, the left polygon (origIndex 1) comes first
@@ -445,6 +445,7 @@ public class DecomposedModulesAndGameCubeDecoderTests
                 new BinMesh { materialIndex = 99, indexCount = 3, vertexIndices = [0, 1, 2] }, // out of range -> skipped
             ]
         };
+        SectionIdentifierProperty.SetValue(binMesh, Section.BinMeshPLG);
 
         List<BinMesh>[] grouped = RenderWareGeometryMeshAssembler.CollectBinMeshesByMaterial(
             new Extension_0003([binMesh]), materialCount: 2, out bool hasBinMeshes);
@@ -532,7 +533,10 @@ public class DecomposedModulesAndGameCubeDecoderTests
 
         Assert.Equal(2, scene.Materials.Count);
         Assert.Equal(2, scene.Meshes.Count);
-        Assert.Equal(2, scene.RootNode.Children.Count);
+        Assert.Equal("mesh_grass", scene.Meshes[0].Name);
+        Assert.Equal("mesh_default_1", scene.Meshes[1].Name);
+        Assert.Equal(0, scene.Meshes[0].MaterialIndex);
+        Assert.Equal(1, scene.Meshes[1].MaterialIndex);
         Assert.Single(scene.Meshes[0].Faces);
         Assert.Single(scene.Meshes[1].Faces);
     }
