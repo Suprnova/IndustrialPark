@@ -19,8 +19,8 @@ public static class ScriptToTimerGroupConverter
 
         bool isBigEndian = host.Platform.Endianness() == Endianness.Big;
         LinkType linkType = host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed;
-        Link[] timedLinks = LinkListEditor.ToIndustrialParkScriptLinks(evilScript.Events, host.Game, linkType, isBigEndian);
-        Link[] normalLinks = LinkListEditor.ToIndustrialParkLinks(evilScript.Links, host.Game, LinkType.Normal, isBigEndian);
+        Link[] timedLinks = LinkListCodec.ToIndustrialParkScriptLinks(evilScript.Events, host.Game, linkType, isBigEndian);
+        Link[] normalLinks = LinkListCodec.ToIndustrialParkLinks(evilScript.Links, host.Game, LinkType.Normal, isBigEndian);
 
         var assets = new List<Asset>();
         int num = 1;
