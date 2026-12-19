@@ -192,7 +192,7 @@ public class EditorDialogOptimizationTests
         Assert.Equal(42, LinkEditor.ParseLinkFlags("42"));
         Assert.Throws<FormatException>(() => LinkEditor.ParseLinkFlags("abc"));
 
-        string formattedFloat = 3.5f.ToString(CultureInfo.CurrentCulture);
+        string formattedFloat = 3.5f.ToString(CultureInfo.InvariantCulture);
         Assert.Equal(3.5f, LinkEditor.ParseLinkFloatParameter(formattedFloat));
         Assert.Throws<FormatException>(() => LinkEditor.ParseLinkFloatParameter("not-a-float"));
     }
