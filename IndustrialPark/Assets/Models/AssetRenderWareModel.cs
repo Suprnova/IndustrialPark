@@ -287,9 +287,12 @@ namespace IndustrialPark.Assets
 
         public Clump_0010 GetClump()
         {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-            return (Clump_0010)sections[0];
+            var (sections, rwVersion) = ReadValidatedRenderWareSections(Data);
+            renderWareVersion = rwVersion;
+            if (sections[0] is Clump_0010 clump)
+                return clump;
+
+            throw new InvalidDataException($"Expected RenderWare Clump_0010 section, but found {sections[0]?.GetType().Name ?? "null"}.");
         }
 
         [Browsable(false)]
@@ -298,13 +301,21 @@ namespace IndustrialPark.Assets
             get
             {
                 var materials = new List<Material_0007>();
+                RWSection[] sections = ModelAsRWSections;
+                if (sections == null)
+                    return Array.Empty<Material_0007>();
 
-                foreach (RWSection rws in ModelAsRWSections)
-                    if (rws is Clump_0010 clump)
+                foreach (RWSection rws in sections)
+                    if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
+                    {
                         foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                            materials.AddRange(geo.materialList.materialList);
-                    else if (rws is World_000B world)
+                            if (geo?.materialList?.materialList != null)
+                                materials.AddRange(geo.materialList.materialList);
+                    }
+                    else if (rws is World_000B world && world.materialList?.materialList != null)
+                    {
                         materials.AddRange(world.materialList.materialList);
+                    }
 
                 return materials.ToArray();
             }
@@ -337,7 +348,7 @@ namespace IndustrialPark.Assets
                         Extension_0003 atomicExtension = clump.atomicList != null && i < clump.atomicList.Length
                             ? clump.atomicList[i]?.atomicExtension
                             : null;
-                        ApplyMaterials(clump.geometryList.geometryList[i].materialList, atomicExtension, materials, ref k);
+                        ApplyMaterials(clump.geometryList.geometryList[i]?.materialList, atomicExtension, materials, ref k);
                     }
                 }
                 else if (rws is World_000B world)
@@ -350,9 +361,9 @@ namespace IndustrialPark.Assets
             return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
-        private static void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)
+        internal static void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)
         {
-            if (materialList?.materialList == null)
+            if (materialList?.materialList == null || value == null)
                 return;
 
             bool hasMaterialEffects = false;
@@ -380,6 +391,12 @@ namespace IndustrialPark.Assets
             {
                 var plg = new MaterialEffectsPLG_0120() { value = MaterialEffectType.BumpMap, isAtomicExtension = true };
 
+                if (extension.extensionSectionList == null)
+                {
+                    extension.extensionSectionList = new RWSection[] { plg };
+                    return;
+                }
+
                 bool newMatEffsFound = false;
                 for (int j = 0; j < extension.extensionSectionList.Length; j++)
                     if (extension.extensionSectionList[j] is MaterialEffectsPLG_0120)
@@ -392,9 +409,9 @@ namespace IndustrialPark.Assets
                 if (!newMatEffsFound)
                     extension.Add(plg);
             }
-            else
+            else if (extension.extensionSectionList != null)
             {
-                extension.RemoveAll(s => s is MaterialEffectsPLG_0120 plg);
+                extension.RemoveAll(s => s is MaterialEffectsPLG_0120);
             }
         }
 
@@ -421,7 +438,8 @@ namespace IndustrialPark.Assets
             foreach (RWSection rws in sections)
                 if (rws is Clump_0010 clump && clump.atomicList != null)
                     foreach (var atomic in clump.atomicList)
-                        flags.Add(atomic.atomicStruct.flags);
+                        if (atomic?.atomicStruct != null)
+                            flags.Add(atomic.atomicStruct.flags);
 
             return flags.ToArray();
         }
@@ -512,13 +530,27 @@ namespace IndustrialPark.Assets
             return (newData, newVersion);
         }
 
-        private static (byte[] Data, RWVersion RenderWareVersion, RWSection[] Sections) ApplyAtomicFlagsCore(
+        internal static (byte[] Data, RWVersion RenderWareVersion, RWSection[] Sections) ApplyAtomicFlagsCore(
             byte[] data,
             AtomicFlags[] flags,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(flags);
             var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
+
+            ApplyAtomicFlagsToSections(sections, flags, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion, sections);
+        }
+
+        internal static void ApplyAtomicFlagsToSections(
+            RWSection[] sections,
+            AtomicFlags[] flags,
+            CancellationToken cancellationToken = default)
+        {
+            if (sections == null || flags == null)
+                return;
 
             int i = 0;
             foreach (RWSection rws in sections)
@@ -529,6 +561,9 @@ namespace IndustrialPark.Assets
                 {
                     foreach (var atomic in clump.atomicList)
                     {
+                        if (atomic?.atomicStruct == null)
+                            continue;
+
                         if (i >= flags.Length)
                             continue;
 
@@ -537,9 +572,6 @@ namespace IndustrialPark.Assets
                     }
                 }
             }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion, sections);
         }
 
         internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot, int meshCount = 0)
@@ -574,15 +606,19 @@ namespace IndustrialPark.Assets
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        if (clump.geometryList.geometryList[i].geometryStruct.vertexColors != null)
-                            ApplyVertexColors(clump.geometryList.geometryList[i], getColor);
-                        else if (clump.geometryList.geometryList[i].geometryExtension?.extensionSectionList != null)
-                            foreach (var ex in clump.geometryList.geometryList[i].geometryExtension.extensionSectionList)
-                                if (ex is NativeDataPLG_0510 nativeData)
-                                    if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
-                                        ApplyVertexColors(nativeData.nativeDataStruct.nativeData, getColor);
-                                    else if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.PS2)
-                                        ApplyVertexColors(nativeData.nativeDataStruct.nativeDataPs2, getColor);
+                        Geometry_000F geo = clump.geometryList.geometryList[i];
+                        if (geo == null)
+                            continue;
+
+                        if (geo.geometryStruct?.vertexColors != null)
+                            ApplyVertexColors(geo, getColor);
+                        else if (geo.geometryExtension?.extensionSectionList != null)
+                            foreach (var ex in geo.geometryExtension.extensionSectionList)
+                                if (ex is NativeDataPLG_0510 { nativeDataStruct: { } nativeDataStruct })
+                                    if (nativeDataStruct.nativeDataType == NativeDataType.GameCube)
+                                        ApplyVertexColors(nativeDataStruct.nativeData, getColor);
+                                    else if (nativeDataStruct.nativeDataType == NativeDataType.PS2)
+                                        ApplyVertexColors(nativeDataStruct.nativeDataPs2, getColor);
                     }
                 }
             }
@@ -613,7 +649,8 @@ namespace IndustrialPark.Assets
                     foreach (Geometry_000F geom in clump.geometryList.geometryList)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        geom.geometryExtension?.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+                        if (geom?.geometryExtension?.extensionSectionList != null)
+                            geom.geometryExtension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
                     }
                 }
             }
@@ -649,22 +686,34 @@ namespace IndustrialPark.Assets
 
             foreach (RWSection rws in sections)
                 if (rws is Clump_0010 clump)
-                    if (clump.geometryList.geometryList.All(g => g.geometryStruct.triangles.Length == 0))
+                {
+                    Geometry_000F[] geometries = clump.geometryList?.geometryList;
+                    if (geometries == null || geometries.All(g => g?.geometryStruct?.triangles == null || g.geometryStruct.triangles.Length == 0))
                         throw new Exception("No geometry faces");
+                }
 
             foreach (RWSection rws in sections)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (rws is Clump_0010 clump)
+                if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
                     foreach (Geometry_000F geom in clump.geometryList.geometryList)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        geom.geometryExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
-
-                        if (geom.geometryStruct.triangles.Length == 0)
+                        if (geom == null)
                             continue;
+
+                        if (geom.geometryExtension?.extensionSectionList != null)
+                            geom.geometryExtension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+
+                        if (geom.geometryStruct?.triangles == null || geom.geometryStruct.triangles.Length == 0)
+                            continue;
+
+                        if (geom.geometryExtension == null)
+                            geom.geometryExtension = new Extension_0003();
+                        else if (geom.geometryExtension.extensionSectionList == null)
+                            geom.geometryExtension.extensionSectionList = Array.Empty<RWSection>();
 
                         if (ver == CollTreeVersion.COLLTREE_31)
                             geom.geometryExtension.Add(new Collis_31().RpCollisionGeometryBuildData(geom));
@@ -679,7 +728,7 @@ namespace IndustrialPark.Assets
             return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
-        private static void BuildCollisionTree(CollTreeVersion ver, RWSection firstWorldChunk, System.Threading.CancellationToken cancellationToken)
+        internal static void BuildCollisionTree(CollTreeVersion ver, RWSection firstWorldChunk, System.Threading.CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -690,10 +739,16 @@ namespace IndustrialPark.Assets
             }
             else if (firstWorldChunk is AtomicSector_0009 atomic)
             {
-                atomic.atomicSectorExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+                if (atomic.atomicSectorExtension?.extensionSectionList != null)
+                    atomic.atomicSectorExtension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
 
-                if (atomic.atomicSectorStruct.triangleArray.Length == 0)
+                if (atomic.atomicSectorStruct?.triangleArray == null || atomic.atomicSectorStruct.triangleArray.Length == 0)
                     return;
+
+                if (atomic.atomicSectorExtension == null)
+                    atomic.atomicSectorExtension = new Extension_0003();
+                else if (atomic.atomicSectorExtension.extensionSectionList == null)
+                    atomic.atomicSectorExtension.extensionSectionList = Array.Empty<RWSection>();
 
                 if (ver == CollTreeVersion.COLLTREE_31)
                     atomic.atomicSectorExtension.Add(new Collis_31().RpCollisionAtomicBuildData(atomic));
@@ -702,41 +757,54 @@ namespace IndustrialPark.Assets
             }
         }
 
-        private static void ApplyVertexColors(NativeDataGC nativeData, Func<Vector4, Vector4> getColor)
+        internal static void ApplyVertexColors(NativeDataGC nativeData, Func<Vector4, Vector4> getColor)
         {
+            if (nativeData?.attr == null || getColor == null)
+                return;
+
             for (int j = 0; j < nativeData.attr.Length; j++)
-                if (nativeData.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
+                if (nativeData.attr[j] is VertexAttribute<RenderWareFile.Color> { attr: rwGCNVertexAttribute.rwGCNVA_CLR0, entries: { } entries })
                 {
-                    var vd = (VertexAttribute<RenderWareFile.Color>)nativeData.attr[j];
-                    for (int k = 0; k < vd.entries.Count; k++)
+                    for (int k = 0; k < entries.Count; k++)
                     {
-                        var oldColor = vd.entries[k];
+                        var oldColor = entries[k];
 
                         var newColor = getColor(
                             new Vector4(oldColor.R / 255f, oldColor.G / 255f, oldColor.B / 255f, oldColor.A / 255f));
 
-                        vd.entries[k] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
+                        entries[k] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
                     }
                 }
         }
 
-        private static void ApplyVertexColors(NativeDataPS2 nativeData, Func<Vector4, Vector4> getColor)
+        internal static void ApplyVertexColors(NativeDataPS2 nativeData, Func<Vector4, Vector4> getColor)
         {
+            if (nativeData?.Batches == null || getColor == null)
+                return;
+
             foreach (var batch in nativeData.Batches)
+            {
+                if (batch.Clusters == null)
+                    continue;
+
                 foreach (var cluster in batch.Clusters)
-                    if (cluster is Cluster<RenderWareFile.Color> clusterColor)
+                    if (cluster is Cluster<RenderWareFile.Color> { entryList: { } entryList })
                     {
-                        for (int i = 0; i < clusterColor.entryList.Count; i++)
+                        for (int i = 0; i < entryList.Count; i++)
                         {
-                            RenderWareFile.Color oldColor = clusterColor.entryList[i];
+                            RenderWareFile.Color oldColor = entryList[i];
                             Vector4 newColor = getColor(new Vector4(oldColor.R / 255f, oldColor.G / 255f, oldColor.B / 255f, oldColor.A / 255f));
-                            clusterColor.entryList[i] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
+                            entryList[i] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
                         }
                     }
+            }
         }
 
-        private static void ApplyVertexColors(Geometry_000F geometry, Func<Vector4, Vector4> getColor)
+        internal static void ApplyVertexColors(Geometry_000F geometry, Func<Vector4, Vector4> getColor)
         {
+            if (geometry?.geometryStruct?.vertexColors == null || getColor == null)
+                return;
+
             for (int i = 0; i < geometry.geometryStruct.vertexColors.Length; i++)
             {
                 var oldColor = geometry.geometryStruct.vertexColors[i];
@@ -823,100 +891,139 @@ namespace IndustrialPark.Assets
             return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
-        private static void StripClump(Clump_0010 clump)
+        internal static void StripClump(Clump_0010 clump)
         {
+            if (clump == null)
+                return;
+
             if (clump.frameList?.extensions != null)
                 foreach (var extension in clump.frameList.extensions)
-                    extension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.HAnimPLG);
+                    if (extension?.extensionSectionList != null)
+                        extension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.HAnimPLG);
             if (clump.geometryList?.geometryList != null)
                 foreach (var geo in clump.geometryList.geometryList)
-                    geo.geometryExtension?.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.MorphPLG || ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+                    if (geo?.geometryExtension?.extensionSectionList != null)
+                        geo.geometryExtension.RemoveAll(ex => ex != null && (ex.sectionIdentifier == RenderWareFile.Section.MorphPLG || ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG));
         }
 
-        private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, Geometry_000F geo)
+        internal static void ApplyTransformation(Func<float, float, float, Vertex3> transform, Geometry_000F geo)
         {
+            if (geo?.geometryStruct == null)
+                return;
+
             var allVertices = new List<Vector3>();
 
             if ((geo.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) == 0)
             {
                 ApplyTransformation(transform, geo.geometryStruct, ref allVertices);
             }
-            else
+            else if (geo.geometryExtension?.extensionSectionList != null)
             {
                 foreach (var ex in geo.geometryExtension.extensionSectionList)
-                    if (ex is NativeDataPLG_0510 nativeData)
-                        if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
-                            ApplyTransformation(transform, nativeData, ref allVertices);
+                    if (ex is NativeDataPLG_0510 { nativeDataStruct.nativeDataType: NativeDataType.GameCube } nativeData)
+                        ApplyTransformation(transform, nativeData, ref allVertices);
             }
 
-            var boundingSphere = allVertices.Count > 0 ? BoundingSphere.FromPoints(allVertices.ToArray()) : new BoundingSphere();
+            if (allVertices.Count > 0)
+            {
+                var boundingSphere = BoundingSphere.FromPoints(allVertices.ToArray());
 
-            geo.geometryStruct.sphereCenterX = boundingSphere.Center.X;
-            geo.geometryStruct.sphereCenterY = boundingSphere.Center.Y;
-            geo.geometryStruct.sphereCenterZ = boundingSphere.Center.Z;
-            geo.geometryStruct.sphereRadius = boundingSphere.Radius;
+                geo.geometryStruct.sphereCenterX = boundingSphere.Center.X;
+                geo.geometryStruct.sphereCenterY = boundingSphere.Center.Y;
+                geo.geometryStruct.sphereCenterZ = boundingSphere.Center.Z;
+                geo.geometryStruct.sphereRadius = boundingSphere.Radius;
+            }
         }
 
-        private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, GeometryStruct_0001 geometryStruct, ref List<Vector3> allVertices)
+        internal static void ApplyTransformation(Func<float, float, float, Vertex3> transform, GeometryStruct_0001 geometryStruct, ref List<Vector3> allVertices)
         {
+            if (geometryStruct?.morphTargets == null)
+                return;
+
             for (int i = 0; i < geometryStruct.morphTargets.Length; i++)
             {
                 BoundingSphere localBounds = new BoundingSphere();
-                if (geometryStruct.morphTargets[i].hasVertices != 0)
+                Vertex3[] vertices = geometryStruct.morphTargets[i].vertices;
+                if (geometryStruct.morphTargets[i].hasVertices != 0 && vertices != null && vertices.Length > 0)
                 {
-                    for (int j = 0; j < geometryStruct.morphTargets[i].vertices.Length; j++)
-                        geometryStruct.morphTargets[i].vertices[j] = transform(geometryStruct.morphTargets[i].vertices[j].X, geometryStruct.morphTargets[i].vertices[j].Y, geometryStruct.morphTargets[i].vertices[j].Z);
-                    var points = geometryStruct.morphTargets[i].vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
-                    localBounds = BoundingSphere.FromPoints(points);
-                    allVertices.AddRange(points);
+                    for (int j = 0; j < vertices.Length; j++)
+                        vertices[j] = transform(vertices[j].X, vertices[j].Y, vertices[j].Z);
+                    var points = vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+                    if (points.Length > 0)
+                    {
+                        localBounds = BoundingSphere.FromPoints(points);
+                        allVertices.AddRange(points);
+                    }
                 }
                 geometryStruct.morphTargets[i].sphereCenter = new Vertex3(localBounds.Center.X, localBounds.Center.Y, localBounds.Center.Z);
                 geometryStruct.morphTargets[i].radius = localBounds.Radius;
             }
         }
 
-        private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, NativeDataPLG_0510 nativeData, ref List<Vector3> allVertices)
+        internal static void ApplyTransformation(Func<float, float, float, Vertex3> transform, NativeDataPLG_0510 nativeData, ref List<Vector3> allVertices)
         {
-            for (int i = 0; i < nativeData.nativeDataStruct.nativeData.attr.Length; i++)
-                if (nativeData.nativeDataStruct.nativeData.attr[i].attr == rwGCNVertexAttribute.rwGCNVA_POS)
-                {
-                    var vd = (VertexAttribute<Vertex3>)nativeData.nativeDataStruct.nativeData.attr[i];
-                    for (int j = 0; j < vd.entries.Count; j++)
-                        vd.entries[j] = transform(vd.entries[j].X, vd.entries[j].Y, vd.entries[j].Z);
+            VertexAttribute[] attributes = nativeData?.nativeDataStruct?.nativeData?.attr;
+            if (attributes == null)
+                return;
 
-                    allVertices.AddRange(vd.entries.Select(v => new Vector3(v.X, v.Y, v.Z)));
+            for (int i = 0; i < attributes.Length; i++)
+                if (attributes[i] is VertexAttribute<Vertex3> { attr: rwGCNVertexAttribute.rwGCNVA_POS, entries: { } entries })
+                {
+                    for (int j = 0; j < entries.Count; j++)
+                        entries[j] = transform(entries[j].X, entries[j].Y, entries[j].Z);
+
+                    allVertices.AddRange(entries.Select(v => new Vector3(v.X, v.Y, v.Z)));
                 }
         }
 
-        private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, AtomicSector_0009 atomic)
+        internal static void ApplyTransformation(Func<float, float, float, Vertex3> transform, AtomicSector_0009 atomic)
         {
-            BoundingBox boundingBox;
+            if (atomic?.atomicSectorStruct == null)
+                return;
+
+            BoundingBox boundingBox = default;
+            bool hasTransformedVertices = false;
 
             if (atomic.atomicSectorStruct.isNativeData)
             {
                 var allVertices = new List<Vector3>();
 
-                foreach (var ex in atomic.atomicSectorExtension.extensionSectionList)
-                    if (ex is NativeDataPLG_0510 nativeData)
-                        if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
+                if (atomic.atomicSectorExtension?.extensionSectionList != null)
+                    foreach (var ex in atomic.atomicSectorExtension.extensionSectionList)
+                        if (ex is NativeDataPLG_0510 { nativeDataStruct.nativeDataType: NativeDataType.GameCube } nativeData)
                             ApplyTransformation(transform, nativeData, ref allVertices);
 
-                boundingBox = BoundingBox.FromPoints(allVertices.ToArray());
+                if (allVertices.Count > 0)
+                {
+                    boundingBox = BoundingBox.FromPoints(allVertices.ToArray());
+                    hasTransformedVertices = true;
+                }
             }
             else
             {
-                for (int i = 0; i < atomic.atomicSectorStruct.vertexArray.Length; i++)
-                    atomic.atomicSectorStruct.vertexArray[i] = transform(atomic.atomicSectorStruct.vertexArray[i].X, atomic.atomicSectorStruct.vertexArray[i].Y, atomic.atomicSectorStruct.vertexArray[i].Z);
+                Vertex3[] vertexArray = atomic.atomicSectorStruct.vertexArray;
+                if (vertexArray != null && vertexArray.Length > 0)
+                {
+                    for (int i = 0; i < vertexArray.Length; i++)
+                        vertexArray[i] = transform(vertexArray[i].X, vertexArray[i].Y, vertexArray[i].Z);
 
-                boundingBox = BoundingBox.FromPoints(atomic.atomicSectorStruct.vertexArray.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray());
+                    boundingBox = BoundingBox.FromPoints(vertexArray.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray());
+                    hasTransformedVertices = true;
+                }
             }
 
-            atomic.atomicSectorStruct.boxMaximum = new Vertex3(boundingBox.Maximum.X, boundingBox.Maximum.Y, boundingBox.Maximum.Z);
-            atomic.atomicSectorStruct.boxMinimum = new Vertex3(boundingBox.Minimum.X, boundingBox.Minimum.Y, boundingBox.Minimum.Z);
+            if (hasTransformedVertices)
+            {
+                atomic.atomicSectorStruct.boxMaximum = new Vertex3(boundingBox.Maximum.X, boundingBox.Maximum.Y, boundingBox.Maximum.Z);
+                atomic.atomicSectorStruct.boxMinimum = new Vertex3(boundingBox.Minimum.X, boundingBox.Minimum.Y, boundingBox.Minimum.Z);
+            }
         }
 
-        private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, PlaneSector_000A plane)
+        internal static void ApplyTransformation(Func<float, float, float, Vertex3> transform, PlaneSector_000A plane)
         {
+            if (plane == null)
+                return;
+
             if (plane.leftSection is AtomicSector_0009 atomicL)
                 ApplyTransformation(transform, atomicL);
             else if (plane.leftSection is PlaneSector_000A planeL)
