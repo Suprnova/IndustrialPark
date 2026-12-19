@@ -181,9 +181,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             renderer,
             ringModelAssetId,
             new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z),
-            MathUtil.DegreesToRadians(phys.Direction.X),
-            MathUtil.DegreesToRadians(phys.Direction.Y),
-            MathUtil.DegreesToRadians(phys.Direction.Z),
+            phys.Direction.X,
+            phys.Direction.Y,
+            phys.Direction.Z,
             new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z));
 
         EntityRenderAdapterHelpers.CreateEntityBoundingBoxes(
@@ -239,9 +239,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             Vector3 pos = new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z);
             Matrix localTransform = Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
                 * Matrix.RotationYawPitchRoll(
-                    MathUtil.DegreesToRadians(phys.Direction.X),
-                    MathUtil.DegreesToRadians(phys.Direction.Y),
-                    MathUtil.DegreesToRadians(phys.Direction.Z));
+                    phys.Direction.X,
+                    phys.Direction.Y,
+                    phys.Direction.Z);
             if (driverTracker.TryComputeDrivenLocalWorld(
                 host.AssetID,
                 renderer,
