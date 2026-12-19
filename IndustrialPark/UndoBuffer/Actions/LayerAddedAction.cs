@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 
 namespace IndustrialPark.Undo;
 
@@ -39,7 +39,7 @@ public class LayerAddedAction : IReversibleAction
 
     private void AddLayer()
     {
-        layerRepository.Add(new Layer(snapshot.Type)
+        layerRepository.Insert(index, new Layer(snapshot.Type)
         {
             AssetIDs = [.. snapshot.AssetIDs],
             LayerName = snapshot.LayerName,
