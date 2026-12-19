@@ -6,6 +6,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -1461,5 +1462,210 @@ public class CollisionTreeTests
         var r36Fallback = GetColTreeStruct(c36Fallback.RpCollisionGeometryBuildData(CreateGeometry(fallbackVerts, fallbackTris), sortTriangles: false));
         Assert.True(r36Fallback.numSplits > 0);
         Assert.Equal(0, c36Fallback.SetClipCodesCallCount);
+    }
+
+    private sealed class ExposedCollisShared : Collis_Shared
+    {
+        public ExposedCollisShared(int minPolygonsForSplit = 4, int maxDepth = 32)
+            : base(minPolygonsForSplit: minPolygonsForSplit, maxDepth: maxDepth) { }
+
+        public static ushort ConvertToUInt16(int value, string name) => ToUInt16Checked(value, name);
+
+        public void BuildLeafWithCounts(int numPolygons, int polygonOffset)
+        {
+            var data = new BuildData
+            {
+                bspDepth = rpCOLLTREE_MAXDEPTH,
+                numPolygons = numPolygons,
+                polygonOffset = polygonOffset,
+            };
+            _ = BuildTreeGenerate(data);
+        }
+    }
+
+    [Fact]
+    public void CollisJspInfo_MissingBinMeshPlg_ThrowsInvalidDataException()
+    {
+        var (vertices, triangles) = CreateGridMesh(3);
+
+        // Case 1: Empty extensionSectionList (no BinMeshPLG_050E)
+        var geomEmptyExt = CreateGeometry(vertices, triangles, binMesh: null);
+        var clumpEmptyExt = CreateClump([geomEmptyExt], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+        Assert.Throws<InvalidDataException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpEmptyExt));
+
+        // Case 2: Null extensionSectionList
+        var geomNullList = CreateGeometry(vertices, triangles, binMesh: null);
+        geomNullList.geometryExtension.extensionSectionList = null;
+        var clumpNullList = CreateClump([geomNullList], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+        Assert.Throws<InvalidDataException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpNullList));
+
+        // Case 3: Null geometryExtension
+        var geomNullExt = CreateGeometry(vertices, triangles, binMesh: null);
+        geomNullExt.geometryExtension = null;
+        var clumpNullExt = CreateClump([geomNullExt], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+        Assert.Throws<InvalidDataException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpNullExt));
+    }
+
+    [Fact]
+    public void CollisJspInfo_NullBinMeshList_ReturnsEmptyCollisionTree()
+    {
+        var (vertices, triangles) = CreateGridMesh(1);
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 0,
+            binMeshList = null,
+        };
+        var geometry = CreateGeometry(vertices, triangles, binMesh);
+        var clump = CreateClump([geometry], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Empty(result.branchNodes);
+        Assert.Empty(result.triangles);
+    }
+
+    [Fact]
+    public void CollisJspInfo_NonTristripNonMultipleOfThreeIndices_IgnoresTrailingIndicesAndPreservesOffsets()
+    {
+        var (vertices, triangles) = CreateGridMesh(2);
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 2,
+            totalIndexCount = 9,
+            binMeshList =
+            [
+                // 5 indices -> 1 complete triangle (0,1,2) + 2 leftover indices (3,4)
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = 5,
+                    vertexIndices = [0, 1, 2, 3, 4],
+                },
+                // 4 indices -> 1 complete triangle (3,4,5) + 1 leftover index (0)
+                new BinMesh
+                {
+                    materialIndex = 1,
+                    indexCount = 4,
+                    vertexIndices = [3, 4, 5, 0],
+                },
+            ]
+        };
+
+        var geometry = CreateGeometry(vertices, triangles, binMesh);
+        var clump = CreateClump([geometry], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Equal(2, result.triangles.Length);
+        Assert.Equal([0, 5], result.triangles.Select(t => t.rawIdx).OrderBy(x => x).ToArray());
+        Assert.Equal(new ushort[] { 0, 5 }, result.triangles.Select(t => t.meshVertIndex).OrderBy(x => x).ToArray());
+    }
+
+    [Fact]
+    public void CollisJspInfo_OversizedIndexCountExceedingArrayLength_BoundsSafely()
+    {
+        var (vertices, triangles) = CreateGridMesh(2);
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 99,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = 99,
+                    vertexIndices = [0, 1, 2, 3, 4],
+                },
+            ]
+        };
+
+        var geometry = CreateGeometry(vertices, triangles, binMesh);
+        var clump = CreateClump([geometry], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Single(result.triangles);
+        Assert.Equal(0, result.triangles[0].rawIdx);
+        Assert.Equal((ushort)0, result.triangles[0].meshVertIndex);
+    }
+
+    [Fact]
+    public void CollisShared_ToUInt16CheckedAndBuildTreeGenerate_RejectOutOfRangeValues()
+    {
+        Assert.Equal((ushort)0, ExposedCollisShared.ConvertToUInt16(0, "zero"));
+        Assert.Equal(ushort.MaxValue, ExposedCollisShared.ConvertToUInt16(ushort.MaxValue, "max"));
+        Assert.Throws<OverflowException>(() => ExposedCollisShared.ConvertToUInt16(-1, "negative"));
+        Assert.Throws<OverflowException>(() => ExposedCollisShared.ConvertToUInt16(ushort.MaxValue + 1, "overflow"));
+
+        var shared = new ExposedCollisShared();
+        Assert.Throws<OverflowException>(() => shared.BuildLeafWithCounts(ushort.MaxValue + 1, 0));
+        Assert.Throws<OverflowException>(() => shared.BuildLeafWithCounts(1, ushort.MaxValue + 1));
+        Assert.Throws<OverflowException>(() => shared.BuildLeafWithCounts(-1, 0));
+        Assert.Throws<OverflowException>(() => shared.BuildLeafWithCounts(1, -1));
+    }
+
+    [Fact]
+    public void Collis31_ExceedingUInt16Limits_ThrowsOverflowException()
+    {
+        var smallVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var oversizedTris = new Triangle[ushort.MaxValue + 1];
+        for (int i = 0; i < oversizedTris.Length; i++)
+            oversizedTris[i] = new Triangle(0, 0, 1, 2);
+
+        Assert.Throws<OverflowException>(() =>
+            new Collis_31().RpCollisionGeometryBuildData(CreateGeometry(smallVerts, oversizedTris)));
+        Assert.Throws<OverflowException>(() =>
+            new Collis_31().RpCollisionAtomicBuildData(CreateAtomicSector(smallVerts, oversizedTris)));
+
+        var oversizedVerts = new Vertex3[ushort.MaxValue + 1];
+        var smallTris = new[] { new Triangle(0, 0, 1, 2) };
+
+        Assert.Throws<OverflowException>(() =>
+            new Collis_31().RpCollisionGeometryBuildData(CreateGeometry(oversizedVerts, smallTris)));
+        Assert.Throws<OverflowException>(() =>
+            new Collis_31().RpCollisionAtomicBuildData(CreateAtomicSector(oversizedVerts, smallTris)));
+    }
+
+    [Fact]
+    public void CollisJspInfo_ExceedingUInt16Limits_ThrowsOverflowException()
+    {
+        // Case 1: > 65,535 vertices
+        var oversizedVerts = new Vertex3[ushort.MaxValue + 1];
+        var smallTris = new[] { new Triangle(0, 0, 1, 2) };
+        var clumpOversizedVerts = CreateJspClump(oversizedVerts, smallTris);
+        Assert.Throws<OverflowException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpOversizedVerts));
+
+        // Case 2: > 65,535 triangles
+        var smallVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var oversizedTris = new Triangle[ushort.MaxValue + 1];
+        for (int i = 0; i < oversizedTris.Length; i++)
+            oversizedTris[i] = new Triangle(0, 0, 1, 2);
+        var clumpOversizedTris = CreateJspClump(smallVerts, oversizedTris);
+        Assert.Throws<OverflowException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpOversizedTris));
+
+        // Case 3: Vertex index exceeding ushort.MaxValue
+        var binMeshOobVert = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 3,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = 3,
+                    vertexIndices = [0, 1, ushort.MaxValue + 1],
+                }
+            ]
+        };
+        var geomOobVert = CreateGeometry(smallVerts, smallTris, binMeshOobVert);
+        var clumpOobVert = CreateClump([geomOobVert], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+        Assert.Throws<OverflowException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpOobVert));
     }
 }

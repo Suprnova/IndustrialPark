@@ -54,6 +54,9 @@ public static class BSP_IO
         bool flipUVs,
         Action<MaterialList_0008> writeMaterialLib)
     {
+        if (bspFile == null)
+            return;
+
         int totalVertexIndices = 1;
         List<Triangle> triangleList = new List<Triangle>();
 
@@ -73,7 +76,8 @@ public static class BSP_IO
                     GetPlaneTriangleList(objWriter, (PlaneSector_000A)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
                 }
 
-                int materialCount = w.materialList.materialList.Length;
+                Material_0007[] materials = w.materialList?.materialList;
+                int materialCount = materials?.Length ?? 0;
                 List<Triangle>[] trianglesByMaterial = new List<Triangle>[materialCount];
                 foreach (Triangle j in triangleList)
                 {
@@ -86,9 +90,9 @@ public static class BSP_IO
 
                 for (int i = 0; i < materialCount; i++)
                 {
-                    string materialName = "default";
-                    if (w.materialList.materialList[i].materialStruct.isTextured != 0)
-                        materialName = w.materialList.materialList[i].texture.diffuseTextureName.stringString;
+                    string materialName = AssimpMathAndMaterialHelpers.TryGetDiffuseTextureName(materials[i], out string diffuseTextureName)
+                        ? diffuseTextureName
+                        : "default";
 
                     objWriter.WriteLine("g " + objectName + "_" + materialName);
                     objWriter.WriteLine("usemtl " + materialName + "_m");
@@ -105,7 +109,8 @@ public static class BSP_IO
                     objWriter.WriteLine();
                 }
 
-                writeMaterialLib(w.materialList);
+                if (w.materialList != null)
+                    writeMaterialLib(w.materialList);
             }
         }
     }
@@ -133,6 +138,9 @@ public static class BSP_IO
 
     private static void GetAtomicTriangleList(TextWriter objWriter, AtomicSector_0009 AtomicSector, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
     {
+        if (AtomicSector?.atomicSectorStruct == null)
+            return;
+
         if (AtomicSector.atomicSectorStruct.isNativeData)
         {
             GetNativeTriangleList(objWriter, AtomicSector.atomicSectorExtension, ref triangleList, ref totalVertexIndices, flipUVs);
@@ -207,6 +215,9 @@ public static class BSP_IO
         if (n == null)
             throw new InvalidDataException("Native atomic sector is missing NativeDataPLG_0510 GameCube native data.");
 
+        if (n.attr == null || n.displayList == null)
+            return;
+
         List<Vertex3> vertexList_init = new List<Vertex3>();
         List<Vertex3> normalList_init = new List<Vertex3>();
         List<Color> colorList_init = new List<Color>();
@@ -214,29 +225,28 @@ public static class BSP_IO
 
         foreach (VertexAttribute d in n.attr)
         {
+            if (d == null)
+                continue;
+
             if (d.attr == rwGCNVertexAttribute.rwGCNVA_POS)
             {
-                var dec = (VertexAttribute<Vertex3>)d;
-                foreach (var v in dec.entries)
-                    vertexList_init.Add(v);
+                if (d is VertexAttribute<Vertex3> dec && dec.entries != null)
+                    vertexList_init.AddRange(dec.entries);
             }
             else if (d.attr == rwGCNVertexAttribute.rwGCNVA_NRM)
             {
-                var dec = (VertexAttribute<Vertex3>)d;
-                foreach (var v in dec.entries)
-                    normalList_init.Add(v);
+                if (d is VertexAttribute<Vertex3> dec && dec.entries != null)
+                    normalList_init.AddRange(dec.entries);
             }
             else if (d.attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
             {
-                var dec = (VertexAttribute<RenderWareFile.Color>)d;
-                foreach (var c in dec.entries)
-                    colorList_init.Add(c);
+                if (d is VertexAttribute<RenderWareFile.Color> dec && dec.entries != null)
+                    colorList_init.AddRange(dec.entries);
             }
             else if (d.attr == rwGCNVertexAttribute.rwGCNVA_TEX0)
             {
-                var dec = (VertexAttribute<Vertex2>)d;
-                foreach (var v in dec.entries)
-                    textCoordList_init.Add(v);
+                if (d is VertexAttribute<Vertex2> dec && dec.entries != null)
+                    textCoordList_init.AddRange(dec.entries);
             }
         }
 
@@ -247,8 +257,14 @@ public static class BSP_IO
 
         foreach (TriangleDeclaration td in n.displayList)
         {
+            if (td?.strips == null)
+                continue;
+
             foreach (TriangleStrip tl in td.strips)
             {
+                if (tl?.indices == null)
+                    continue;
+
                 vertexList_final.Clear();
                 normalList_final.Clear();
                 colorList_final.Clear();
@@ -256,23 +272,42 @@ public static class BSP_IO
 
                 foreach (ushort[] objectList in tl.indices)
                 {
+                    if (objectList == null)
+                        continue;
+
+                    if (objectList.Length > n.attr.Length)
+                        throw new InvalidDataException($"Native GameCube vertex entry has {objectList.Length} attribute indices, exceeding attribute table length {n.attr.Length}.");
+
                     for (int j = 0; j < objectList.Length; j++)
                     {
-                        if (n.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                        VertexAttribute attribute = n.attr[j];
+                        if (attribute == null)
+                            continue;
+
+                        int attrIndex = objectList[j];
+                        if (attribute.attr == rwGCNVertexAttribute.rwGCNVA_POS)
                         {
-                            vertexList_final.Add(vertexList_init[objectList[j]]);
+                            if ((uint)attrIndex >= (uint)vertexList_init.Count)
+                                throw new InvalidDataException($"Native GameCube position index {attrIndex} is out of range (count: {vertexList_init.Count}).");
+                            vertexList_final.Add(vertexList_init[attrIndex]);
                         }
-                        else if (n.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_NRM)
+                        else if (attribute.attr == rwGCNVertexAttribute.rwGCNVA_NRM)
                         {
-                            normalList_final.Add(normalList_init[objectList[j]]);
+                            if ((uint)attrIndex >= (uint)normalList_init.Count)
+                                throw new InvalidDataException($"Native GameCube normal index {attrIndex} is out of range (count: {normalList_init.Count}).");
+                            normalList_final.Add(normalList_init[attrIndex]);
                         }
-                        else if (n.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
+                        else if (attribute.attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
                         {
-                            colorList_final.Add(colorList_init[objectList[j]]);
+                            if ((uint)attrIndex >= (uint)colorList_init.Count)
+                                throw new InvalidDataException($"Native GameCube color index {attrIndex} is out of range (count: {colorList_init.Count}).");
+                            colorList_final.Add(colorList_init[attrIndex]);
                         }
-                        else if (n.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_TEX0)
+                        else if (attribute.attr == rwGCNVertexAttribute.rwGCNVA_TEX0)
                         {
-                            textCoordList_final.Add(textCoordList_init[objectList[j]]);
+                            if ((uint)attrIndex >= (uint)textCoordList_init.Count)
+                                throw new InvalidDataException($"Native GameCube UV index {attrIndex} is out of range (count: {textCoordList_init.Count}).");
+                            textCoordList_final.Add(textCoordList_init[attrIndex]);
                         }
                     }
                 }
@@ -498,11 +533,15 @@ public static class BSP_IO
     {
         mtlWriter.WriteLine("# Exported by Industrial Park");
 
-        for (int i = 0; i < materialList.materialList.Length; i++)
+        Material_0007[] materials = materialList?.materialList;
+        if (materials == null)
+            return;
+
+        for (int i = 0; i < materials.Length; i++)
         {
-            string materialName = "default";
-            if (materialList.materialList[i].materialStruct.isTextured != 0)
-                materialName = materialList.materialList[i].texture.diffuseTextureName.stringString;
+            string materialName = AssimpMathAndMaterialHelpers.TryGetDiffuseTextureName(materials[i], out string diffuseTextureName)
+                ? diffuseTextureName
+                : "default";
 
             mtlWriter.WriteLine("newmtl " + materialName + "_m");
             mtlWriter.WriteLine("Ka 0.2 0.2 0.2");

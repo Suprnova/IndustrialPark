@@ -1266,4 +1266,323 @@ public class BspIoTests
             allocated < 1_500_000,
             $"Expected GameCube 1,000-strip export to allocate < 1,500,000 bytes, but allocated {allocated:N0} bytes.");
     }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NullMaterialList_ExportsVerticesWithoutCrashOrEmptyMtl()
+    {
+        var sector = CreateNonNativeAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            uvs: null,
+            colors: null,
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)]);
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = null,
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003(Array.Empty<RWSection>())
+        };
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "nomats", "nomats.MTL", [world], flipUVs: false);
+
+        string[] objLines = ReadLines(objWriter);
+        Assert.Equal(3, objLines.Count(l => l.StartsWith("v ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(objLines, l => l.StartsWith("f ", StringComparison.Ordinal));
+        Assert.Equal(string.Empty, mtlWriter.ToString());
+
+        using var directNullMtl = new StringWriter();
+        BSP_IO.WriteMaterialLib(null, directNullMtl);
+        Assert.Contains("# Exported by Industrial Park", directNullMtl.ToString());
+        Assert.DoesNotContain("newmtl ", directNullMtl.ToString());
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NullMaterialArray_ExportsWithoutCrash()
+    {
+        var sector = CreateNonNativeAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            uvs: null,
+            colors: null,
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)]);
+
+        var materialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        materialList.materialList = null;
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = materialList,
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003(Array.Empty<RWSection>())
+        };
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "nullarr", "nullarr.MTL", [world], flipUVs: false);
+
+        string[] objLines = ReadLines(objWriter);
+        Assert.Equal(3, objLines.Count(l => l.StartsWith("v ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(objLines, l => l.StartsWith("f ", StringComparison.Ordinal));
+        Assert.Contains("# Exported by Industrial Park", mtlWriter.ToString());
+        Assert.DoesNotContain("newmtl ", mtlWriter.ToString());
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_MissingTextureMetadata_FallsBackToDefaultMaterial()
+    {
+        var sector = CreateNonNativeAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            uvs: null,
+            colors: null,
+            triangles:
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(1, 0, 1, 2),
+                new RenderWareFile.Triangle(2, 0, 1, 2),
+                new RenderWareFile.Triangle(3, 0, 1, 2),
+                new RenderWareFile.Triangle(4, 0, 1, 2),
+                new RenderWareFile.Triangle(5, 0, 1, 2),
+            ]);
+
+        Material_0007 nullMaterial = null;
+        var nullStructMaterial = new Material_0007(null, null, new Extension_0003(Array.Empty<RWSection>()));
+        var texturedNullTexture = new Material_0007(new MaterialStruct_0001 { isTextured = 1 }, null, new Extension_0003(Array.Empty<RWSection>()));
+        var texturedNullDiffuseName = new Material_0007(
+            new MaterialStruct_0001 { isTextured = 1 },
+            new Texture_0006 { diffuseTextureName = null },
+            new Extension_0003(Array.Empty<RWSection>()));
+        var texturedNullString = new Material_0007(
+            new MaterialStruct_0001 { isTextured = 1 },
+            new Texture_0006 { diffuseTextureName = (String_0002)RuntimeHelpers.GetUninitializedObject(typeof(String_0002)) },
+            new Extension_0003(Array.Empty<RWSection>()));
+        var validMaterial = CreateMaterial("brick");
+
+        var world = CreateWorld(
+            sector,
+            nullMaterial,
+            nullStructMaterial,
+            texturedNullTexture,
+            texturedNullDiffuseName,
+            texturedNullString,
+            validMaterial);
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "level", "level.MTL", [world], flipUVs: false);
+
+        string[] objLines = ReadLines(objWriter);
+        Assert.Equal(5, objLines.Count(l => l == "g level_default"));
+        Assert.Equal(5, objLines.Count(l => l == "usemtl default_m"));
+        Assert.Equal(1, objLines.Count(l => l == "g level_brick"));
+        Assert.Equal(1, objLines.Count(l => l == "usemtl brick_m"));
+
+        string[] mtlLines = ReadLines(mtlWriter);
+        Assert.Equal(5, mtlLines.Count(l => l == "newmtl default_m"));
+        Assert.Equal(5, mtlLines.Count(l => l == "map_Kd default.png"));
+        Assert.Equal(1, mtlLines.Count(l => l == "newmtl brick_m"));
+        Assert.Equal(1, mtlLines.Count(l => l == "map_Kd brick.png"));
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NativeGameCube_NullArraysAndNullEntries_SkipsSafelyWithoutCrash()
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+
+        // Case 1: n.attr == null
+        var nullAttrWorld = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(new NativeDataGC { attr = null, displayList = [] })),
+            CreateMaterial("m0"));
+        using (var objWriter = new StringWriter())
+        using (var mtlWriter = new StringWriter())
+        {
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "null_attr", "null_attr.MTL", [nullAttrWorld], flipUVs: false);
+            Assert.DoesNotContain(ReadLines(objWriter), l => l.StartsWith("v ", StringComparison.Ordinal));
+        }
+
+        // Case 2: n.displayList == null
+        var nullDisplayWorld = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(new NativeDataGC { attr = [], displayList = null })),
+            CreateMaterial("m0"));
+        using (var objWriter = new StringWriter())
+        using (var mtlWriter = new StringWriter())
+        {
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "null_dl", "null_dl.MTL", [nullDisplayWorld], flipUVs: false);
+            Assert.DoesNotContain(ReadLines(objWriter), l => l.StartsWith("v ", StringComparison.Ordinal));
+        }
+
+        // Case 3: null entries in attr, displayList, strips, indices, and null entries list alongside a valid strip
+        var nullEntriesAttr = new VertexAttribute<Vertex3>([], rwGCNVertexAttribute.rwGCNVA_NRM);
+        nullEntriesAttr.entries = null;
+
+        var mixedNativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                null,
+                nullEntriesAttr,
+            ],
+            displayList =
+            [
+                null,
+                new TriangleDeclaration { MaterialIndex = 0, strips = null },
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        null,
+                        new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 0, indices = null },
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [null, [0, 0], [1, 0], [2, 0]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var mixedWorld = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(mixedNativeData)),
+            CreateMaterial("m0"));
+        using (var objWriter = new StringWriter())
+        using (var mtlWriter = new StringWriter())
+        {
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "mixed", "mixed.MTL", [mixedWorld], flipUVs: false);
+            string[] objLines = ReadLines(objWriter);
+            Assert.Equal(3, objLines.Count(l => l.StartsWith("v ", StringComparison.Ordinal)));
+            Assert.Single(objLines, l => l.StartsWith("f ", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NativeGameCube_MismatchedAttributeTypes_HandlesSafelyAndFailsFastOnIndexedUse()
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+
+        var mismatchedNoStrips = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex2>([new Vertex2(0f, 0f)], rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex2>([new Vertex2(0f, 0f)], rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<Vertex3>([new Vertex3(0f, 0f, 0f)], rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex3>([new Vertex3(0f, 0f, 0f)], rwGCNVertexAttribute.rwGCNVA_TEX0),
+            ],
+            displayList = []
+        };
+
+        var worldNoStrips = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(mismatchedNoStrips)),
+            CreateMaterial("m0"));
+        using (var objWriter = new StringWriter())
+        using (var mtlWriter = new StringWriter())
+        {
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "mismatch", "mismatch.MTL", [worldNoStrips], flipUVs: false);
+            Assert.DoesNotContain(ReadLines(objWriter), l => l.StartsWith("v ", StringComparison.Ordinal));
+        }
+
+        // Referencing a mismatched attribute slot must throw InvalidDataException rather than InvalidCastException
+        var mismatchedReferenced = new NativeDataGC
+        {
+            attr = [new VertexAttribute<Vertex2>([new Vertex2(0f, 0f)], rwGCNVertexAttribute.rwGCNVA_POS)],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 1, indices = [[0]] }]
+                }
+            ]
+        };
+
+        var worldReferenced = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(mismatchedReferenced)),
+            CreateMaterial("m0"));
+        using (var objWriter = new StringWriter())
+        using (var mtlWriter = new StringWriter())
+        {
+            Assert.Throws<InvalidDataException>(() =>
+                BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "mismatch_ref", "mismatch_ref.MTL", [worldReferenced], flipUVs: false));
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 0, true)]  // objectList.Length > n.attr.Length
+    [InlineData(5, 0, 0, 0, false)] // POS out of range
+    [InlineData(0, 5, 0, 0, false)] // NRM out of range
+    [InlineData(0, 0, 5, 0, false)] // CLR0 out of range
+    [InlineData(0, 0, 0, 5, false)] // TEX0 out of range
+    public void WriteBSPtoOBJ_NativeGameCube_OutOfRangeIndices_ThrowsInvalidDataException(
+        ushort posIdx,
+        ushort nrmIdx,
+        ushort clrIdx,
+        ushort texIdx,
+        bool extraSlot)
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+
+        ushort[] entry = extraSlot
+            ? [posIdx, nrmIdx, clrIdx, texIdx, 0]
+            : [posIdx, nrmIdx, clrIdx, texIdx];
+
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>([new Vertex3(0f, 0f, 0f)], rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>([new Vertex3(0f, 0f, 1f)], rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<Color>([new Color(255, 255, 255, 255)], rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>([new Vertex2(0f, 0f)], rwGCNVertexAttribute.rwGCNVA_TEX0),
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 1,
+                            indices = [entry]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var world = CreateWorld(
+            CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData)),
+            CreateMaterial("m0"));
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+
+        Assert.Throws<InvalidDataException>(() =>
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "oob", "oob.MTL", [world], flipUVs: false));
+    }
 }
