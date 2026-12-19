@@ -116,9 +116,20 @@ public partial class MainForm : Form, IViewportHost
             templateCaseToolStripMenuItem.DropDownItems.Add(item);
         }
 
-        renderer = rendererFactory != null
-            ? rendererFactory(renderPanel, this)
-            : new SharpRenderer(renderPanel, this.textureProvider, this);
+        try
+        {
+            renderer = rendererFactory != null
+                ? rendererFactory(renderPanel, this)
+                : new SharpRenderer(renderPanel, this.textureProvider, this);
+        }
+        catch
+        {
+            statusBarTimer?.Stop();
+            renderWakeupTimer?.Stop();
+            ioCoordinator?.Dispose();
+            Dispose();
+            throw;
+        }
         Program.Renderer = renderer;
 
         gizmoManager = new GizmoManager(

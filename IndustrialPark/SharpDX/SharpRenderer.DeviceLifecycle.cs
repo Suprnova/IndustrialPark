@@ -45,7 +45,7 @@ public partial class SharpRenderer
 
     public void RequestManualDeviceReset()
     {
-        if (disposed)
+        if (disposed || (device == null && RecoveryAttemptOverride == null))
             return;
 
         _recoveryState = RenderLoopPolicy.RequestManualRecovery(_recoveryState);
@@ -97,17 +97,26 @@ public partial class SharpRenderer
 
     public void SetSharpShader()
     {
+        if (disposed)
+            throw new ObjectDisposedException(nameof(SharpRenderer));
+        if (device == null)
+            throw new InvalidOperationException("Cannot load shaders before Direct3D 11 device is initialized.");
+
         string resourcesFolder = viewportHost?.ResourcesFolder ?? Path.Combine(Application.StartupPath, "Resources");
         _shaderPipeline.LoadShaders(device, resourcesFolder);
     }
 
     public void LoadTexture()
     {
-        if (whiteDefault == null || (whiteDefault != null && whiteDefault.IsDisposed))
+        if (disposed)
+            throw new ObjectDisposedException(nameof(SharpRenderer));
+        if (device == null)
+            throw new InvalidOperationException("Cannot load default textures before Direct3D 11 device is initialized.");
+
+        if (whiteDefault == null || whiteDefault.IsDisposed)
             whiteDefault = TextureRenderer.CreateWhiteDefault(device.Device);
-        if (device != null)
-            device.WhiteDefault = whiteDefault;
-        if (arrowDefault == null || (arrowDefault != null && arrowDefault.IsDisposed))
+        device.WhiteDefault = whiteDefault;
+        if (arrowDefault == null || arrowDefault.IsDisposed)
             arrowDefault = TextureRenderer.CreateArrowDefault(device.Device);
     }
 

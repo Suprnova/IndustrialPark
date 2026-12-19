@@ -87,7 +87,7 @@ public partial class MainForm
 
     private void StartRenderer()
     {
-        if (rendererStarted || IsDisposed || renderer == null || renderer.IsDisposed)
+        if (rendererStarted || IsDisposed || renderer == null || renderer.IsDisposed || renderer.device == null)
             return;
 
         rendererStarted = true;
@@ -199,7 +199,7 @@ public partial class MainForm
 
     private void Reset3DDevice()
     {
-        if (IsDisposed || Disposing || renderer == null || renderer.IsDisposed)
+        if (IsDisposed || Disposing || renderer == null || renderer.IsDisposed || renderer.device == null)
             return;
 
         renderer.RequestManualDeviceReset();
