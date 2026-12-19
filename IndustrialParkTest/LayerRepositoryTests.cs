@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
@@ -663,5 +664,179 @@ public class LayerRepositoryTests
         Assert.Equal(3, repo.LayerCount);
         Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1), repo.GetLayerType(2)]);
         Assert.Equal(["Textures", "Models", "Objects"], [repo.GetLayerName(0), repo.GetLayerName(1), repo.GetLayerName(2)]);
+    }
+
+    private static (ArchiveTransformer Transformer, LayerRepository Layers, AssetRepository Assets, UndoBuffer UndoBuffer) CreateTransformerWithUndo(bool autoLayers)
+    {
+        var session = new ArchiveSession(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var assets = new AssetRepository();
+        var layers = new LayerRepository(autoLayers);
+        var transformer = new ArchiveTransformer(session, assets, layers, HeadlessArchiveHost.Instance);
+        var undoBuffer = new UndoBuffer();
+
+        layers.AutoLayersChanged += value => undoBuffer.AddActionToTransaction(null, new AutoLayersChangedAction(layers, value));
+        layers.LayerAdded += index => undoBuffer.AddActionToTransaction(null, new LayerAddedAction(layers, index));
+        layers.LayerRemoved += index => undoBuffer.AddActionToTransaction(null, new LayerAddedAction(layers, index, true));
+
+        return (transformer, layers, assets, undoBuffer);
+    }
+
+    [Fact]
+    public void SetAutoLayersTrue_UndoAndRedo_PreservesLayersNamesAssetIDsAndReverseIndex()
+    {
+        var (transformer, layers, _, undoBuffer) = CreateTransformerWithUndo(autoLayers: false);
+        layers.Add(LayerType.Texture);
+        layers.Add(LayerType.Model);
+        layers.Add(LayerType.Default);
+        layers.RenameLayer(0, "Textures");
+        layers.RenameLayer(1, "Models");
+        layers.AddAsset(0, 100u);
+        layers.AddAsset(1, 200u);
+        layers.AddAsset(1, 201u);
+        layers.AddAsset(2, 300u);
+
+        undoBuffer.BeginTransaction(null);
+        Assert.True(transformer.SetAutoLayers(true));
+        undoBuffer.EndTransaction(null);
+
+        Assert.True(layers.AutoLayers);
+        Assert.Equal(0, layers.LayerCount);
+        Assert.Empty(layers.GetLayerAssetIDs(0));
+        Assert.Equal(-1, layers.GetLayerFromAssetID(100u));
+
+        // Undo must flip AutoLayers back to false first, then restore every layer, name, and asset assignment
+        undoBuffer.Undo();
+        Assert.False(layers.AutoLayers);
+        Assert.Equal(3, layers.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], [layers.GetLayerType(0), layers.GetLayerType(1), layers.GetLayerType(2)]);
+        Assert.Equal(["Textures", "Models", null], [layers.GetLayerName(0), layers.GetLayerName(1), layers.GetLayerName(2)]);
+        Assert.Equal([100u], layers.GetLayerAssetIDs(0));
+        Assert.Equal([200u, 201u], layers.GetLayerAssetIDs(1));
+        Assert.Equal([300u], layers.GetLayerAssetIDs(2));
+        Assert.Equal(0, layers.GetLayerFromAssetID(100u));
+        Assert.Equal(1, layers.GetLayerFromAssetID(200u));
+        Assert.Equal(1, layers.GetLayerFromAssetID(201u));
+        Assert.Equal(2, layers.GetLayerFromAssetID(300u));
+
+        // Redo clears all layers and re-enables AutoLayers
+        undoBuffer.Redo();
+        Assert.True(layers.AutoLayers);
+        Assert.Equal(0, layers.LayerCount);
+        Assert.Equal(-1, layers.GetLayerFromAssetID(200u));
+
+        // Second Undo restores everything identically
+        undoBuffer.Undo();
+        Assert.False(layers.AutoLayers);
+        Assert.Equal(3, layers.LayerCount);
+        Assert.Equal(["Textures", "Models", null], [layers.GetLayerName(0), layers.GetLayerName(1), layers.GetLayerName(2)]);
+        Assert.Equal([200u, 201u], layers.GetLayerAssetIDs(1));
+        Assert.Equal(1, layers.GetLayerFromAssetID(201u));
+    }
+
+    [Fact]
+    public void SetAutoLayersFalse_UndoAndRedo_LeavesZeroStaleLayersOnUndoAndRestoresRebuiltLayersOnRedo()
+    {
+        var (transformer, layers, assets, undoBuffer) = CreateTransformerWithUndo(autoLayers: true);
+
+        var texRecord = new AssetRecord("tex_auto", AssetType.Texture, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+        var textRecord = new AssetRecord("txt_auto", AssetType.Text, AssetFlags.SourceFile, [5, 6, 7, 8], GameVersion.BFBB, Platform.PlayStation2);
+        assets.AddHost(AssetHost.FromLegacy(new AssetGeneric(texRecord), Platform.PlayStation2, -1));
+        assets.AddHost(AssetHost.FromLegacy(new AssetGeneric(textRecord), Platform.PlayStation2, -1));
+
+        undoBuffer.BeginTransaction(null);
+        Assert.True(transformer.SetAutoLayers(false));
+        undoBuffer.EndTransaction(null);
+
+        Assert.False(layers.AutoLayers);
+        Assert.Equal(2, layers.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Default], [layers.GetLayerType(0), layers.GetLayerType(1)]);
+        Assert.Equal([texRecord.AssetID], layers.GetLayerAssetIDs(0));
+        Assert.Equal([textRecord.AssetID], layers.GetLayerAssetIDs(1));
+        Assert.Equal(0, layers.GetLayerFromAssetID(texRecord.AssetID));
+        Assert.Equal(1, layers.GetLayerFromAssetID(textRecord.AssetID));
+
+        // Undo removes all rebuilt layers while AutoLayers is still false, then re-enables AutoLayers
+        undoBuffer.Undo();
+        Assert.True(layers.AutoLayers);
+        Assert.Equal(0, layers.LayerCount);
+        Assert.Equal(-1, layers.GetLayerFromAssetID(texRecord.AssetID));
+        Assert.Equal(-1, layers.GetLayerFromAssetID(textRecord.AssetID));
+
+        // Redo flips AutoLayers to false and restores all rebuilt layers
+        undoBuffer.Redo();
+        Assert.False(layers.AutoLayers);
+        Assert.Equal(2, layers.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Default], [layers.GetLayerType(0), layers.GetLayerType(1)]);
+        Assert.Equal([texRecord.AssetID], layers.GetLayerAssetIDs(0));
+        Assert.Equal([textRecord.AssetID], layers.GetLayerAssetIDs(1));
+        Assert.Equal(0, layers.GetLayerFromAssetID(texRecord.AssetID));
+        Assert.Equal(1, layers.GetLayerFromAssetID(textRecord.AssetID));
+    }
+
+    [Fact]
+    public void SetAutoLayers_IdempotentCalls_AreNoOpsWithoutRecordingUndoActions()
+    {
+        var (transformer, layers, _, undoBuffer) = CreateTransformerWithUndo(autoLayers: false);
+        layers.Add(LayerType.Default);
+        layers.RenameLayer(0, "Objects");
+        layers.AddAsset(0, 42u);
+
+        int eventCount = 0;
+        layers.AutoLayersChanged += _ => eventCount++;
+        layers.LayerAdded += _ => eventCount++;
+        layers.LayerRemoved += _ => eventCount++;
+
+        undoBuffer.BeginTransaction(null);
+        Assert.True(transformer.SetAutoLayers(false));
+        undoBuffer.EndTransaction(null);
+
+        Assert.Equal(0, eventCount);
+        Assert.Equal(0, undoBuffer.ActionCount);
+        Assert.False(layers.AutoLayers);
+        Assert.Equal(1, layers.LayerCount);
+        Assert.Equal("Objects", layers.GetLayerName(0));
+        Assert.Equal([42u], layers.GetLayerAssetIDs(0));
+
+        // Transition to true, then verify redundant SetAutoLayers(true) is also a no-op
+        undoBuffer.BeginTransaction(null);
+        Assert.True(transformer.SetAutoLayers(true));
+        undoBuffer.EndTransaction(null);
+        int actionsAfterToggle = undoBuffer.ActionCount;
+        eventCount = 0;
+
+        undoBuffer.BeginTransaction(null);
+        Assert.True(transformer.SetAutoLayers(true));
+        undoBuffer.EndTransaction(null);
+
+        Assert.Equal(0, eventCount);
+        Assert.Equal(actionsAfterToggle, undoBuffer.ActionCount);
+        Assert.True(layers.AutoLayers);
+        Assert.Equal(0, layers.LayerCount);
+    }
+
+    [Fact]
+    public void SetAutoLayersFalse_WhenBuildLayersThrows_RollsBackCleanlyWithNoUndoActions()
+    {
+        var (transformer, layers, assets, undoBuffer) = CreateTransformerWithUndo(autoLayers: true);
+
+        var jspInfo = new AssetJSP_INFO("ORPHAN_TEST_JSPINFO", GameVersion.BFBB, Platform.PlayStation2);
+        var orphanBsp = new AssetRecord("ORPHAN_BSP", AssetType.BSP, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+        assets.AddHost(AssetHost.FromLegacy(jspInfo, Platform.PlayStation2, -1));
+        assets.AddHost(AssetHost.FromLegacy(new AssetGeneric(orphanBsp), Platform.PlayStation2, -1));
+
+        int eventCount = 0;
+        layers.AutoLayersChanged += _ => eventCount++;
+        layers.LayerAdded += _ => eventCount++;
+        layers.LayerRemoved += _ => eventCount++;
+
+        undoBuffer.BeginTransaction(null);
+        Assert.False(transformer.SetAutoLayers(false));
+        undoBuffer.EndTransaction(null);
+
+        Assert.True(layers.AutoLayers);
+        Assert.Equal(0, layers.LayerCount);
+        Assert.Equal(0, eventCount);
+        Assert.Equal(0, undoBuffer.ActionCount);
+        Assert.False(undoBuffer.CanUndo);
     }
 }

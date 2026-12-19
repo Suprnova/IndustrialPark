@@ -1,6 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
+using IndustrialPark.Undo;
 using System;
 using System.Drawing;
 using System.Linq;
@@ -69,12 +70,23 @@ public partial class ArchiveEditor
             return;
 
         bool isLegacy = ((ToolStripMenuItem)sender).Checked;
-        archive.LegacySave = isLegacy;
+        bool previousLegacy = archive.LegacySave;
 
         using (BeginTransactionScope())
         {
-            if (isLegacy && archive.AutoLayers)
-                archive.Transformer.SetAutoLayers(false);
+            if (isLegacy && archive.AutoLayers && !archive.Transformer.SetAutoLayers(false))
+            {
+                SetMenuItemsEnabled();
+                return;
+            }
+
+            if (previousLegacy != isLegacy)
+            {
+                archive.LegacySave = isLegacy;
+                WinFormsArchiveHost.Instance.Undo.AddActionToTransaction(
+                    this,
+                    new LegacySaveChangedAction(archive, previousLegacy, isLegacy));
+            }
         }
 
         SetMenuItemsEnabled();

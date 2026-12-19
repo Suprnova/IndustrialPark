@@ -302,6 +302,7 @@ public partial class ArchiveEditor
 
         bool hasArchive = state.HasArchive;
         legacySaveToolStripMenuItem.Enabled = hasArchive;
+        legacySaveToolStripMenuItem.Checked = hasArchive && archive.LegacySave;
         saveToolStripMenuItem.Enabled = hasArchive;
         saveAsToolStripMenuItem.Enabled = hasArchive;
         convertArchiveToolStripMenuItem.Enabled = hasArchive;

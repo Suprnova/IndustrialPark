@@ -239,6 +239,8 @@ public class LayerRepository
             while (assetSession.Layers.Count > 0)
                 assetSession.RemoveLayer(assetSession.Layers[assetSession.Layers.Count - 1]);
         }
+
+        hipbBlock?.LayerNames.Clear();
     }
 
     public bool MoveLayerUp(int index) => SwapLayers(index, index - 1);
