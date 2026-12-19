@@ -125,6 +125,173 @@ public class BulkTransformAndApplyScaleTests
     }
 
     [Fact]
+    public void ApplyScale_SavedDefaults_IsolatedAcrossModesAndUpdatedOnlyOnOk()
+    {
+        RunOnSta(() =>
+        {
+            ApplyScale.ResetSavedValues();
+            try
+            {
+                Assert.Equal(ApplyScale.DefaultScaleValue, ApplyScale.GetSavedValue(isRotation: false));
+                Assert.Equal(ApplyScale.DefaultRotationValue, ApplyScale.GetSavedValue(isRotation: true));
+
+                // Scale mode starts at (1, 1, 1); Cancel must not persist edits, OK updates only scale.
+                using (var scaleDialog = new ApplyScale(hasAssets: false, isRotation: false))
+                {
+                    Assert.Equal((1m, 1m, 1m), scaleDialog.NumericValues);
+                    Assert.Equal((ApplyScale.MinNumericValue, ApplyScale.MaxNumericValue), scaleDialog.NumericBounds);
+
+                    scaleDialog.SetNumericValues(2m, 3m, 4m);
+                    Assert.Null(scaleDialog.CompleteDialog(ok: false));
+                    Assert.Equal(new Vector3(1f, 1f, 1f), ApplyScale.GetSavedValue(isRotation: false));
+                    Assert.Equal(new Vector3(0f, 0f, 0f), ApplyScale.GetSavedValue(isRotation: true));
+
+                    Assert.Equal(new Vector3(2f, 3f, 4f), scaleDialog.CompleteDialog(ok: true));
+                    Assert.Equal(new Vector3(2f, 3f, 4f), ApplyScale.GetSavedValue(isRotation: false));
+                    Assert.Equal(new Vector3(0f, 0f, 0f), ApplyScale.GetSavedValue(isRotation: true));
+                }
+
+                // Opening rotation mode must not overwrite saved scale default; Cancel leaves both unchanged.
+                using (var rotationDialog = new ApplyScale(hasAssets: false, isRotation: true))
+                {
+                    Assert.Equal((0m, 0m, 0m), rotationDialog.NumericValues);
+                    Assert.Equal(new Vector3(2f, 3f, 4f), ApplyScale.GetSavedValue(isRotation: false));
+
+                    rotationDialog.SetNumericValues(45m, 90m, 180m);
+                    Assert.Null(rotationDialog.CompleteDialog(ok: false));
+                    Assert.Equal(new Vector3(0f, 0f, 0f), ApplyScale.GetSavedValue(isRotation: true));
+                    Assert.Equal(new Vector3(2f, 3f, 4f), ApplyScale.GetSavedValue(isRotation: false));
+
+                    Assert.Equal(new Vector3(45f, 90f, 180f), rotationDialog.CompleteDialog(ok: true));
+                    Assert.Equal(new Vector3(45f, 90f, 180f), ApplyScale.GetSavedValue(isRotation: true));
+                    Assert.Equal(new Vector3(2f, 3f, 4f), ApplyScale.GetSavedValue(isRotation: false));
+                }
+
+                // Reopening scale mode restores the saved scale default, unaffected by rotation mode.
+                using (var reopenedScale = new ApplyScale(hasAssets: false, isRotation: false))
+                {
+                    Assert.Equal((2m, 3m, 4m), reopenedScale.NumericValues);
+                }
+
+                // Scale-with-assets mode shares the scale default and updates it only on OK.
+                using (var assetsDialog = new ApplyScale([new AssetTypeContainer(AssetType.MovePoint)]))
+                {
+                    Assert.Equal((2m, 3m, 4m), assetsDialog.NumericValues);
+                    assetsDialog.SetNumericValues(5m, 6m, 7m);
+                    Assert.Null(assetsDialog.CompleteDialog(ok: false));
+                    Assert.Equal(new Vector3(2f, 3f, 4f), ApplyScale.GetSavedValue(isRotation: false));
+
+                    Assert.Equal(new Vector3(5f, 6f, 7f), assetsDialog.CompleteDialog(ok: true));
+                    Assert.Equal(new Vector3(5f, 6f, 7f), ApplyScale.GetSavedValue(isRotation: false));
+                    Assert.Equal(new Vector3(45f, 90f, 180f), ApplyScale.GetSavedValue(isRotation: true));
+                }
+            }
+            finally
+            {
+                ApplyScale.ResetSavedValues();
+            }
+        });
+    }
+
+    [Fact]
+    public void ApplyScale_SanitizeComponent_ClampsBoundsRoundtripsAndFallsBackOnNonFinite()
+    {
+        // Symmetric bounds roundtrip safely through float without overflowing decimal.
+        float minAsFloat = (float)ApplyScale.MinNumericValue;
+        float maxAsFloat = (float)ApplyScale.MaxNumericValue;
+        Assert.Equal(ApplyScale.MinNumericValue, ApplyScale.SanitizeComponent(minAsFloat, isRotation: false));
+        Assert.Equal(ApplyScale.MaxNumericValue, ApplyScale.SanitizeComponent(maxAsFloat, isRotation: false));
+        Assert.Equal(ApplyScale.MinNumericValue, ApplyScale.SanitizeComponent(minAsFloat, isRotation: true));
+        Assert.Equal(ApplyScale.MaxNumericValue, ApplyScale.SanitizeComponent(maxAsFloat, isRotation: true));
+
+        // Values rounding slightly past bounds or exceeding decimal limits clamp cleanly.
+        Assert.Equal(ApplyScale.MaxNumericValue, ApplyScale.SanitizeComponent(MathF.BitIncrement(maxAsFloat), isRotation: false));
+        Assert.Equal(ApplyScale.MinNumericValue, ApplyScale.SanitizeComponent(MathF.BitDecrement(minAsFloat), isRotation: false));
+        Assert.Equal(ApplyScale.MaxNumericValue, ApplyScale.SanitizeComponent((float)decimal.MaxValue, isRotation: false));
+        Assert.Equal(ApplyScale.MinNumericValue, ApplyScale.SanitizeComponent((float)decimal.MinValue, isRotation: false));
+        Assert.Equal(ApplyScale.MaxNumericValue, ApplyScale.SanitizeComponent(float.MaxValue, isRotation: true));
+        Assert.Equal(ApplyScale.MinNumericValue, ApplyScale.SanitizeComponent(float.MinValue, isRotation: true));
+
+        // Non-finite inputs fall back to the mode default (1m for scale, 0m for rotation).
+        Assert.Equal(1m, ApplyScale.SanitizeComponent(float.NaN, isRotation: false));
+        Assert.Equal(1m, ApplyScale.SanitizeComponent(float.PositiveInfinity, isRotation: false));
+        Assert.Equal(1m, ApplyScale.SanitizeComponent(float.NegativeInfinity, isRotation: false));
+        Assert.Equal(0m, ApplyScale.SanitizeComponent(float.NaN, isRotation: true));
+        Assert.Equal(0m, ApplyScale.SanitizeComponent(float.PositiveInfinity, isRotation: true));
+        Assert.Equal(0m, ApplyScale.SanitizeComponent(float.NegativeInfinity, isRotation: true));
+
+        // Normal values and negative zero convert cleanly.
+        Assert.Equal(2.5m, ApplyScale.SanitizeComponent(2.5f, isRotation: false));
+        Assert.Equal(-45.25m, ApplyScale.SanitizeComponent(-45.25f, isRotation: true));
+        Assert.Equal(0m, ApplyScale.SanitizeComponent(-0f, isRotation: false));
+    }
+
+    [Fact]
+    public void ApplyScale_DialogOpen_SanitizesExtremeAndNonFiniteSavedDefaultsWithoutThrowing()
+    {
+        RunOnSta(() =>
+        {
+            ApplyScale.ResetSavedValues();
+            try
+            {
+                ApplyScale.SetSavedValue(isRotation: false, new Vector3((float)decimal.MaxValue, float.NaN, float.NegativeInfinity));
+                using (var scaleDialog = new ApplyScale(hasAssets: false, isRotation: false))
+                {
+                    Assert.Equal((ApplyScale.MaxNumericValue, 1m, 1m), scaleDialog.NumericValues);
+                }
+
+                ApplyScale.SetSavedValue(isRotation: true, new Vector3((float)decimal.MinValue, float.PositiveInfinity, float.NaN));
+                using (var rotationDialog = new ApplyScale(hasAssets: false, isRotation: true))
+                {
+                    Assert.Equal((ApplyScale.MinNumericValue, 0m, 0m), rotationDialog.NumericValues);
+                }
+
+                // Boundary values survive OK -> float -> reopen -> decimal roundtrip and guard zero inverse label.
+                using (var boundaryDialog = new ApplyScale(hasAssets: false, isRotation: false))
+                {
+                    boundaryDialog.SetNumericValues(ApplyScale.MaxNumericValue, ApplyScale.MinNumericValue, 0m);
+                    Assert.Equal(
+                        $"To inverse: [{1.0 / (float)ApplyScale.MaxNumericValue}, {1.0 / (float)ApplyScale.MinNumericValue}, N/A]",
+                        boundaryDialog.InverseLabelText);
+                    Assert.NotNull(boundaryDialog.CompleteDialog(ok: true));
+                }
+
+                using (var reopened = new ApplyScale(hasAssets: false, isRotation: false))
+                {
+                    Assert.Equal((ApplyScale.MaxNumericValue, ApplyScale.MinNumericValue, 0m), reopened.NumericValues);
+                    Assert.Equal(
+                        $"To inverse: [{1.0 / (float)ApplyScale.MaxNumericValue}, {1.0 / (float)ApplyScale.MinNumericValue}, N/A]",
+                        reopened.InverseLabelText);
+                }
+            }
+            finally
+            {
+                ApplyScale.ResetSavedValues();
+            }
+        });
+    }
+
+    [Fact]
+    public void ApplyScale_FormatInverseLabel_HandlesZeroNegativeZeroAndNonFiniteComponents()
+    {
+        Assert.Equal(
+            $"To inverse: [{1.0 / 2f}, {1.0 / 4f}, {1.0 / -0.5f}]",
+            ApplyScale.FormatInverseLabel(new Vector3(2f, 4f, -0.5f)));
+
+        Assert.Equal(
+            $"To inverse: [N/A, N/A, {1.0 / 2f}]",
+            ApplyScale.FormatInverseLabel(new Vector3(0f, -0f, 2f)));
+
+        Assert.Equal(
+            "To inverse: [N/A, N/A, N/A]",
+            ApplyScale.FormatInverseLabel(new Vector3(float.NaN, float.PositiveInfinity, float.NegativeInfinity)));
+
+        Assert.Equal(
+            "To inverse: [N/A, N/A, N/A]",
+            ApplyScale.FormatInverseLabel(Vector3.Zero));
+    }
+
+    [Fact]
     public void ArchiveModelTransformer_ApplyScale_EnumeratesAssetTypesOnceAndScalesOnlyMatchingHosts()
     {
         var archive = CreateHeadlessArchive();
