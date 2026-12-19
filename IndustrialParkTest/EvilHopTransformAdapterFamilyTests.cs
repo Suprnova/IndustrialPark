@@ -425,6 +425,105 @@ public class EvilHopTransformAdapterFamilyTests
     }
 
     [Fact]
+    public void VolumeAdapter_BoxPositionWrite_RecomputesCenterIncludingInvertedBounds()
+    {
+        var box = new VolumeAsset.Bound.Box
+        {
+            Lower = new NumVector3(-2f, 4f, -6f),
+            Upper = new NumVector3(6f, 12f, 2f),
+            Center = new NumVector3(999f, -999f, 42f)
+        };
+        var volu = new VolumeAsset
+        {
+            Id = new AssetId(0x72000021u),
+            Name = "BOX_MOVE_VOLU",
+            Shape = box
+        };
+
+        var adapter = EvilHopAssetTransformAdapter.Create(CreateEvilHopHost(volu));
+        Assert.NotNull(adapter);
+
+        adapter.Position = new Vector3(10f, -5f, 3f);
+
+        Assert.Equal(new NumVector3(6f, -9f, -1f), box.Lower);
+        Assert.Equal(new NumVector3(14f, -1f, 7f), box.Upper);
+        Assert.Equal((box.Lower + box.Upper) * 0.5f, box.Center);
+        Assert.Equal(new NumVector3(10f, -5f, 3f), box.Center);
+
+        // Inverted initial bounds (Lower > Upper) still shift and recompute exact midpoint
+        var invertedBox = new VolumeAsset.Bound.Box
+        {
+            Lower = new NumVector3(8f, 10f, 12f),
+            Upper = new NumVector3(2f, 4f, 6f),
+            Center = new NumVector3(-100f, -200f, -300f)
+        };
+        volu.Shape = invertedBox;
+
+        adapter.Position = new Vector3(-3f, 2f, 15f);
+
+        Assert.Equal(new NumVector3(0f, 5f, 18f), invertedBox.Lower);
+        Assert.Equal(new NumVector3(-6f, -1f, 12f), invertedBox.Upper);
+        Assert.Equal((invertedBox.Lower + invertedBox.Upper) * 0.5f, invertedBox.Center);
+        Assert.Equal(new NumVector3(-3f, 2f, 15f), invertedBox.Center);
+    }
+
+    [Fact]
+    public void VolumeAdapter_BoxSetBoxAxisBounds_RecomputesCenterAcrossAxesDegenerateAndInvertedBounds()
+    {
+        var box = new VolumeAsset.Bound.Box
+        {
+            Lower = new NumVector3(-4f, -2f, 0f),
+            Upper = new NumVector3(4f, 6f, 10f),
+            Center = new NumVector3(123f, 456f, 789f)
+        };
+        var volu = new VolumeAsset
+        {
+            Id = new AssetId(0x72000022u),
+            Name = "BOX_RESIZE_VOLU",
+            Shape = box
+        };
+
+        var adapter = EvilHopAssetTransformAdapter.Create(CreateEvilHopHost(volu));
+        Assert.NotNull(adapter);
+
+        // Resize X axis
+        adapter.SetBoxAxisBounds(GizmoType.ScaleX, 2f, 14f);
+        Assert.Equal(new NumVector3(2f, -2f, 0f), box.Lower);
+        Assert.Equal(new NumVector3(14f, 6f, 10f), box.Upper);
+        Assert.Equal((box.Lower + box.Upper) * 0.5f, box.Center);
+        Assert.Equal(new NumVector3(8f, 2f, 5f), box.Center);
+
+        // Resize Y axis with inverted arguments (boundA > boundB)
+        adapter.SetBoxAxisBounds(GizmoType.ScaleY, 18f, -6f);
+        Assert.Equal(new NumVector3(2f, -6f, 0f), box.Lower);
+        Assert.Equal(new NumVector3(14f, 18f, 10f), box.Upper);
+        Assert.Equal((box.Lower + box.Upper) * 0.5f, box.Center);
+        Assert.Equal(new NumVector3(8f, 6f, 5f), box.Center);
+
+        // Resize Z axis with degenerate zero-width bounds (boundA == boundB)
+        adapter.SetBoxAxisBounds(GizmoType.ScaleZ, 7.5f, 7.5f);
+        Assert.Equal(new NumVector3(2f, -6f, 7.5f), box.Lower);
+        Assert.Equal(new NumVector3(14f, 18f, 7.5f), box.Upper);
+        Assert.Equal((box.Lower + box.Upper) * 0.5f, box.Center);
+        Assert.Equal(new NumVector3(8f, 6f, 7.5f), box.Center);
+
+        // Inverted initial bounds on unedited axes still yield exact midpoint on all axes
+        var invertedBox = new VolumeAsset.Bound.Box
+        {
+            Lower = new NumVector3(10f, 20f, 30f),
+            Upper = new NumVector3(2f, 4f, 6f),
+            Center = new NumVector3(-50f, -60f, -70f)
+        };
+        volu.Shape = invertedBox;
+
+        adapter.SetBoxAxisBounds(GizmoType.X, -4f, 8f);
+        Assert.Equal(new NumVector3(-4f, 20f, 30f), invertedBox.Lower);
+        Assert.Equal(new NumVector3(8f, 4f, 6f), invertedBox.Upper);
+        Assert.Equal((invertedBox.Lower + invertedBox.Upper) * 0.5f, invertedBox.Center);
+        Assert.Equal(new NumVector3(2f, 12f, 18f), invertedBox.Center);
+    }
+
+    [Fact]
     public void EvilHopAssetTransformAdapter_Create_SupportsAll17TypesAndReturnsNullForUnsupported()
     {
         // Unsupported and non-EvilHop hosts return null
