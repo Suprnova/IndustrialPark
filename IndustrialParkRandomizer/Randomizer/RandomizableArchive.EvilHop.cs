@@ -3953,7 +3953,10 @@ namespace IndustrialPark.Randomizer
                 {
                     uint id = sndi.Streams[i].SoundAssetId.Value;
                     originalStreamIds[i] = id;
-                    pool.Add((sndi.Streams[i], ReadSoundPayload(id)));
+                    var pooledHeader = Platform == Platform.PlayStation2
+                        ? CloneSoundHeader(sndi.Streams[i])
+                        : sndi.Streams[i];
+                    pool.Add((pooledHeader, ReadSoundPayload(id)));
                 }
 
                 for (int i = 0; i < originalEffectIds.Length; i++)
@@ -4058,6 +4061,99 @@ namespace IndustrialPark.Randomizer
             return true;
         }
 
+        private static SoundInfoAsset.SoundHeader CloneSoundHeader(SoundInfoAsset.SoundHeader header)
+        {
+            ArgumentNullException.ThrowIfNull(header);
+
+            switch (header)
+            {
+                case SoundInfoAsset.VagHeader vag:
+                {
+                    var clone = new SoundInfoAsset.VagHeader
+                    {
+                        Magic = vag.Magic,
+                        Version = vag.Version,
+                        SoundAssetId = vag.SoundAssetId,
+                        DataSize = vag.DataSize,
+                        SampleRate = vag.SampleRate
+                    };
+
+                    clone.Unknown.Clear();
+                    if (vag.Unknown != null)
+                    {
+                        foreach (byte b in vag.Unknown)
+                            clone.Unknown.Add(b);
+                    }
+
+                    clone.Name.Clear();
+                    if (vag.Name != null)
+                    {
+                        foreach (byte b in vag.Name)
+                            clone.Name.Add(b);
+                    }
+
+                    return clone;
+                }
+                case SoundInfoAsset.DspHeader dsp:
+                {
+                    var clone = new SoundInfoAsset.DspHeader
+                    {
+                        SoundAssetId = dsp.SoundAssetId,
+                        SampleCount = dsp.SampleCount,
+                        NibbleCount = dsp.NibbleCount,
+                        SampleRate = dsp.SampleRate,
+                        IsLooped = dsp.IsLooped,
+                        Format = dsp.Format,
+                        LoopStart = dsp.LoopStart,
+                        LoopEnd = dsp.LoopEnd,
+                        InitialOffset = dsp.InitialOffset,
+                        Gain = dsp.Gain,
+                        PredictorScale = dsp.PredictorScale,
+                        History1 = dsp.History1,
+                        History2 = dsp.History2,
+                        LoopPredictorScale = dsp.LoopPredictorScale,
+                        LoopHistory1 = dsp.LoopHistory1,
+                        LoopHistory2 = dsp.LoopHistory2
+                    };
+
+                    clone.Coefficients.Clear();
+                    if (dsp.Coefficients != null)
+                    {
+                        foreach (short c in dsp.Coefficients)
+                            clone.Coefficients.Add(c);
+                    }
+
+                    clone.Unknown.Clear();
+                    if (dsp.Unknown != null)
+                    {
+                        foreach (byte b in dsp.Unknown)
+                            clone.Unknown.Add(b);
+                    }
+
+                    return clone;
+                }
+                case SoundInfoAsset.WaveHeader wave:
+                {
+                    return new SoundInfoAsset.WaveHeader
+                    {
+                        SoundAssetId = wave.SoundAssetId,
+                        Format = wave.Format,
+                        ChannelCount = wave.ChannelCount,
+                        SampleRate = wave.SampleRate,
+                        AverageBytesPerSecond = wave.AverageBytesPerSecond,
+                        BlockAlign = wave.BlockAlign,
+                        BitsPerSample = wave.BitsPerSample,
+                        ExtraSize = wave.ExtraSize,
+                        SamplesPerBlock = wave.SamplesPerBlock,
+                        DataSize = wave.DataSize,
+                        Playback = wave.Playback
+                    };
+                }
+                default:
+                    throw new NotSupportedException($"Unsupported SoundHeader type: {header.GetType().FullName}");
+            }
+        }
+
         internal bool RandomizeSoundInfoLegacyFallback(
             AssetHost host,
             bool mixTypes,
@@ -4120,7 +4216,8 @@ namespace IndustrialPark.Randomizer
                     mixTypes,
                     scoobyBoot,
                     limited,
-                    modifiedHosts);
+                    modifiedHosts,
+                    cloneEntry: e => e.Clone());
             }
 
             if (host.LegacyAsset is AssetSNDI_XBOX sndiXbox)
@@ -4147,7 +4244,8 @@ namespace IndustrialPark.Randomizer
             bool mixTypes,
             bool scoobyBoot,
             bool limited,
-            List<AssetHost> modifiedHosts)
+            List<AssetHost> modifiedHosts,
+            Func<TEntry, TEntry> cloneEntry = null)
         {
             var soundHostsById = new Dictionary<uint, AssetHost>();
 
@@ -4219,7 +4317,10 @@ namespace IndustrialPark.Randomizer
                 {
                     uint id = getId(streams[i]);
                     originalStreamIds[i] = id;
-                    pool.Add((streams[i], ReadSoundPayload(id)));
+                    TEntry pooledEntry = Platform == Platform.PlayStation2 && cloneEntry != null
+                        ? cloneEntry(streams[i])
+                        : streams[i];
+                    pool.Add((pooledEntry, ReadSoundPayload(id)));
                 }
 
                 for (int i = 0; i < originalEffectIds.Length; i++)

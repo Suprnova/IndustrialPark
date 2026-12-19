@@ -39,6 +39,22 @@ namespace IndustrialPark.Assets
             Read(reader);
         }
 
+        public EntrySoundInfo_PS2 Clone()
+        {
+            return new EntrySoundInfo_PS2
+            {
+                magic = magic != null ? (byte[])magic.Clone() : null,
+                Version = Version,
+                SoundAssetID = SoundAssetID,
+                DataSize = DataSize,
+                SampleRate = SampleRate,
+                StreamInterleaveSize = StreamInterleaveSize,
+                StreamInterleaveCount = StreamInterleaveCount,
+                reserved2 = reserved2,
+                TrackName = TrackName
+            };
+        }
+
         private void Read(EndianReader reader)
         {
             magic = reader.ReadBytes(4);

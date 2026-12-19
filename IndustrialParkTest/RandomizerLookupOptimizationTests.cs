@@ -276,6 +276,133 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     }
 
     [Fact]
+    public void RandomizeSoundInfoHeaders_PlayStation2Mixed_PreservesStreamHeadersAndLookupOrder()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01_ps2_mixed_sounds.hip");
+        var assets = BuildSyntheticPs2SoundAssets(effectCount: 8, streamCount: 8, out var originalStreamPayloads);
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.PlayStation2, assets);
+
+        var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.PlayStation2, 2025);
+        var sndiHost = archive.Hosts.Single(h => h.AssetType == AssetType.SoundInfo);
+        Assert.True(sndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var sndi));
+
+        var originalEffectIds = sndi.Effects.Select(h => h.SoundAssetId.Value).ToArray();
+        var originalStreams = sndi.Streams
+            .Select(h =>
+            {
+                var vag = Assert.IsType<SoundInfoAsset.VagHeader>(h);
+                return (
+                    Header: vag,
+                    SoundAssetId: vag.SoundAssetId.Value,
+                    vag.Magic,
+                    vag.Version,
+                    vag.DataSize,
+                    vag.SampleRate,
+                    Unknown: vag.Unknown.ToArray(),
+                    Name: vag.Name.ToArray());
+            })
+            .ToArray();
+
+        Assert.True(archive.RandomizeSounds(mixTypes: true, scoobyBoot: false));
+
+        // Effects retain their own target SoundAssetIds and draw at least one stream header.
+        Assert.Equal(originalEffectIds, sndi.Effects.Select(h => h.SoundAssetId.Value).ToArray());
+        Assert.Contains(sndi.Effects, h => Assert.IsType<SoundInfoAsset.VagHeader>(h).SampleRate >= 48000);
+
+        // Streams remain completely unmutated and unaliased from Effects.
+        Assert.Equal(originalStreams.Length, sndi.Streams.Count);
+        for (int i = 0; i < originalStreams.Length; i++)
+        {
+            var actual = Assert.IsType<SoundInfoAsset.VagHeader>(sndi.Streams[i]);
+            var expected = originalStreams[i];
+            Assert.Equal(expected.SoundAssetId, actual.SoundAssetId.Value);
+            Assert.Equal(expected.Magic, actual.Magic);
+            Assert.Equal(expected.Version, actual.Version);
+            Assert.Equal(expected.DataSize, actual.DataSize);
+            Assert.Equal(expected.SampleRate, actual.SampleRate);
+            Assert.Equal(expected.Unknown, actual.Unknown.ToArray());
+            Assert.Equal(expected.Name, actual.Name.ToArray());
+
+            foreach (var effect in sndi.Effects)
+            {
+                Assert.False(ReferenceEquals(effect, actual));
+                if (effect is SoundInfoAsset.VagHeader effectVag)
+                {
+                    Assert.False(ReferenceEquals(effectVag.Unknown, actual.Unknown));
+                    Assert.False(ReferenceEquals(effectVag.Name, actual.Name));
+                }
+            }
+        }
+
+        // Save and reload: verify sorted stream lookup table and preserved payloads.
+        var outPath = Path.Combine(tempRoot, "bb01_ps2_mixed_sounds_out.hip");
+        archive.Save(outPath);
+
+        var reloaded = OpenRandomizable(outPath, GameVersion.BFBB, Platform.PlayStation2, 2025);
+        var reloadedSndiHost = reloaded.Hosts.Single(h => h.AssetType == AssetType.SoundInfo);
+        Assert.True(reloadedSndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var reloadedSndi));
+
+        var expectedSortedStreams = originalStreams.OrderBy(s => s.SoundAssetId).ToArray();
+        Assert.Equal(
+            expectedSortedStreams.Select(s => s.SoundAssetId).ToArray(),
+            reloadedSndi.Streams.Select(h => h.SoundAssetId.Value).ToArray());
+
+        for (int i = 0; i < expectedSortedStreams.Length; i++)
+        {
+            var actual = Assert.IsType<SoundInfoAsset.VagHeader>(reloadedSndi.Streams[i]);
+            var expected = expectedSortedStreams[i];
+            Assert.Equal(expected.Magic, actual.Magic);
+            Assert.Equal(expected.Version, actual.Version);
+            Assert.Equal(expected.DataSize, actual.DataSize);
+            Assert.Equal(expected.SampleRate, actual.SampleRate);
+            Assert.Equal(expected.Unknown, actual.Unknown.ToArray());
+            Assert.Equal(expected.Name, actual.Name.ToArray());
+
+            var streamHost = reloaded.GetAssetHost(expected.SoundAssetId);
+            Assert.True(streamHost.TryGetEvilHopAsset<PayloadAsset>(out var payloadAsset));
+            using var ms = new MemoryStream();
+            payloadAsset.SaveTo(ms);
+            Assert.Equal(originalStreamPayloads[expected.SoundAssetId], ms.ToArray());
+        }
+    }
+
+    [Fact]
+    public void RandomizeSoundInfoHeaders_PlayStation2Mixed_HandlesEmptyEffectsOrStreams()
+    {
+        // Empty effects with non-empty streams
+        {
+            var path = Path.Combine(tempRoot, "ps2_empty_effects.hip");
+            var assets = BuildSyntheticPs2SoundAssets(effectCount: 0, streamCount: 4, out _);
+            WriteSyntheticHip(path, GameVersion.BFBB, Platform.PlayStation2, assets);
+
+            var archive = OpenRandomizable(path, GameVersion.BFBB, Platform.PlayStation2, 42);
+            var sndiHost = archive.Hosts.Single(h => h.AssetType == AssetType.SoundInfo);
+            Assert.True(sndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var sndi));
+            var expectedStreamIds = sndi.Streams.Select(h => h.SoundAssetId.Value).ToArray();
+
+            Assert.True(archive.RandomizeSounds(mixTypes: true, scoobyBoot: false));
+            Assert.Empty(sndi.Effects);
+            Assert.Equal(expectedStreamIds, sndi.Streams.Select(h => h.SoundAssetId.Value).ToArray());
+        }
+
+        // Empty streams with non-empty effects
+        {
+            var path = Path.Combine(tempRoot, "ps2_empty_streams.hip");
+            var assets = BuildSyntheticPs2SoundAssets(effectCount: 4, streamCount: 0, out _);
+            WriteSyntheticHip(path, GameVersion.BFBB, Platform.PlayStation2, assets);
+
+            var archive = OpenRandomizable(path, GameVersion.BFBB, Platform.PlayStation2, 42);
+            var sndiHost = archive.Hosts.Single(h => h.AssetType == AssetType.SoundInfo);
+            Assert.True(sndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var sndi));
+            var expectedEffectIds = sndi.Effects.Select(h => h.SoundAssetId.Value).ToArray();
+
+            Assert.True(archive.RandomizeSounds(mixTypes: true, scoobyBoot: false));
+            Assert.Equal(expectedEffectIds, sndi.Effects.Select(h => h.SoundAssetId.Value).ToArray());
+            Assert.Empty(sndi.Streams);
+        }
+    }
+
+    [Fact]
     public void Randomizer_Perform_SeededParity_WithCamerasFloatingBlocksAndSounds()
     {
         var backupDir = Path.Combine(tempRoot, "dir_backup");
@@ -860,6 +987,67 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         }
 
         var sndi = new AssetSNDI_GCN_V1("SOUND_INFO")
+        {
+            Entries_SND = effectEntries.ToArray(),
+            Entries_SNDS = streamEntries.ToArray()
+        };
+        assets.Add(sndi);
+
+        return assets;
+    }
+
+    private static List<Asset> BuildSyntheticPs2SoundAssets(
+        int effectCount,
+        int streamCount,
+        out Dictionary<uint, byte[]> streamPayloads)
+    {
+        var assets = new List<Asset>(effectCount + streamCount + 1);
+        var effectEntries = new List<EntrySoundInfo_PS2>(effectCount);
+        var streamEntries = new List<EntrySoundInfo_PS2>(streamCount);
+        streamPayloads = new Dictionary<uint, byte[]>(streamCount);
+
+        for (int i = 0; i < effectCount; i++)
+        {
+            byte[] data = new byte[32];
+            data[16] = (byte)(i + 1);
+            data[17] = 0xA1;
+            var snd = new AssetWithData($"PS2_SFX_{i:D4}", AssetType.Sound, data);
+            assets.Add(snd);
+            effectEntries.Add(new EntrySoundInfo_PS2
+            {
+                Version = 0x20,
+                SoundAssetID = snd.assetID,
+                DataSize = (uint)data.Length,
+                SampleRate = (uint)(22050 + i * 10),
+                StreamInterleaveSize = 0,
+                StreamInterleaveCount = 0,
+                reserved2 = (uint)(100 + i),
+                TrackName = $"sfx_{i:D2}"
+            });
+        }
+
+        for (int i = 0; i < streamCount; i++)
+        {
+            byte[] data = new byte[48];
+            data[16] = (byte)(i + 1);
+            data[17] = 0xC3;
+            var snds = new AssetWithData($"PS2_STRM_{i:D4}", AssetType.StreamingSound, data);
+            assets.Add(snds);
+            streamPayloads[snds.assetID] = data;
+            streamEntries.Add(new EntrySoundInfo_PS2
+            {
+                Version = 0x20,
+                SoundAssetID = snds.assetID,
+                DataSize = (uint)data.Length,
+                SampleRate = (uint)(48000 + i * 10),
+                StreamInterleaveSize = (uint)(0x800 + i * 0x10),
+                StreamInterleaveCount = (uint)(2 + i),
+                reserved2 = (uint)(200 + i),
+                TrackName = $"strm_{i:D2}"
+            });
+        }
+
+        var sndi = new AssetSNDI_PS2("SOUND_INFO")
         {
             Entries_SND = effectEntries.ToArray(),
             Entries_SNDS = streamEntries.ToArray()
