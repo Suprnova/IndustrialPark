@@ -253,7 +253,7 @@ public partial class ArchiveEditor
 
     public void HideAssets(HashSet<AssetHost> hosts)
     {
-        if (archive == null || hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
+        if (!CanMutateSynchronously() || hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
             return;
 
         var toHide = new List<ListViewItem>();
@@ -279,7 +279,7 @@ public partial class ArchiveEditor
 
     public void Unhide(HashSet<AssetHost> hosts)
     {
-        if (hosts == null || hosts.Count == 0 || archive == null)
+        if (hosts == null || hosts.Count == 0 || !CanMutateSynchronously())
             return;
 
         var toUnhide = new List<ListViewItem>();
@@ -313,6 +313,9 @@ public partial class ArchiveEditor
 
     public void HideAssets(IEnumerable<uint> assetIDs)
     {
+        if (!CanMutateSynchronously())
+            return;
+
         HashSet<uint> hiddenIDs = ArchiveSelectionCoordinator.HideArchiveHostsById(archive, assetIDs);
         if (hiddenIDs == null || hiddenIDs.Count == 0)
             return;
@@ -336,7 +339,7 @@ public partial class ArchiveEditor
 
     public bool UnhideAllAssets()
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return false;
 
         bool unhid = ArchiveSelectionCoordinator.UnhideAllArchiveHosts(archive);
@@ -351,7 +354,8 @@ public partial class ArchiveEditor
 
     public void MoveAssetListToControl(Panel destination)
     {
-        if (AssetListDocked || !dockingController.DockControls(destination, comboBoxAssetTypes, textBoxFindAsset, listViewAssets))
+        bool shouldEnable = !IsBusyOrClosing;
+        if (AssetListDocked || !dockingController.DockControls(destination, comboBoxAssetTypes, textBoxFindAsset, listViewAssets, isEnabled: shouldEnable))
             return;
 
         listViewAssets.KeyDown += ArchiveEditor_KeyDown;
@@ -359,12 +363,14 @@ public partial class ArchiveEditor
         listViewAssets.LostFocus += ArchiveEditor_Deactivate;
 
         AssetListDocked = true;
+        SyncEditorUiEnabled(shouldEnable);
         Hide();
     }
 
     public void MoveAssetListBack(Control origin)
     {
-        if (!AssetListDocked || !dockingController.UndockControls(origin, comboBoxAssetTypes, textBoxFindAsset, listViewAssets))
+        bool shouldEnable = !IsBusyOrClosing;
+        if (!AssetListDocked || !dockingController.UndockControls(origin, comboBoxAssetTypes, textBoxFindAsset, listViewAssets, isEnabled: shouldEnable))
             return;
 
         listViewAssets.KeyDown -= ArchiveEditor_KeyDown;
@@ -372,6 +378,7 @@ public partial class ArchiveEditor
         listViewAssets.LostFocus -= ArchiveEditor_Deactivate;
 
         AssetListDocked = false;
+        SyncEditorUiEnabled(shouldEnable);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]

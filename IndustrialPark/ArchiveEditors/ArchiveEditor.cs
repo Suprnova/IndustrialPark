@@ -50,6 +50,13 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public IArchiveSession Session => this;
 
     public bool HasArchive => archive != null;
+    public bool IsBusyOrClosing =>
+        IsDisposed ||
+        Disposing ||
+        (teardownCoordinator?.IsClosing ?? false) ||
+        (asyncOperationHost?.IsRunning ?? false) ||
+        operationRunner.IsRunning ||
+        operationRunner.HasActiveOperation;
     public string CurrentFilePath => GetCurrentFilePath();
     public string LevelName => archive?.LevelName;
     public GameVersion Game => archive?.Game ?? default;
@@ -198,11 +205,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
             disposeCoordinators: DisposeAsyncCoordinators);
         asyncOperationHost = new AsyncProgressOperationHost(
-            setUiEnabled: enabled =>
-            {
-                if (!IsDisposed && !teardownCoordinator.IsClosing)
-                    Enabled = enabled;
-            },
+            setUiEnabled: SyncEditorUiEnabled,
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
             sharedRunner: operationRunner,
             isExternalBusy: () => teardownCoordinator.IsClosing,
@@ -280,6 +283,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             e.CloseReason == CloseReason.ApplicationExitCall)
         {
             teardownCoordinator.BeginClosing();
+            SyncEditorUiEnabled(false);
             CancelAllAsyncOperations();
             base.OnFormClosing(e);
             return;
@@ -291,7 +295,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void ArchiveEditor_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Handled || textBoxFindAsset.Focused)
+        if (e.Handled || textBoxFindAsset.Focused || IsBusyOrClosing)
             return;
 
         SetCopyButtonText();
@@ -301,7 +305,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             e.Modifiers,
             hasArchive: archive != null,
             isSearchBoxFocused: textBoxFindAsset.Focused,
-            isHandled: e.Handled);
+            isHandled: e.Handled,
+            isBusyOrClosing: IsBusyOrClosing);
 
         if (action == ArchiveEditorShortcutAction.None)
             return;
@@ -337,7 +342,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private Task<bool> SaveArchiveFromShortcutAsync() =>
         ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
             canContinue: () => CanContinueAsyncOperation(requireArchive: true),
-            isIoRunning: () => asyncOperationHost.IsRunning,
+            isIoRunning: () => IsBusyOrClosing,
             saveAsync: () => SaveAsync(),
             onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
 
@@ -375,6 +380,30 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         listViewAssets.Size = new Size(listViewAssets.Size.Width + (hideButtonsToolStripMenuItem.Checked ? 81 : -81), listViewAssets.Size.Height);
     }
 
+    private void SyncEditorUiEnabled(bool enabled)
+    {
+        bool effectiveEnabled = enabled && !IsBusyOrClosing;
+        if (!effectiveEnabled)
+            DismissAssetListContextMenu();
+
+        if (!IsDisposed && !Disposing)
+            Enabled = effectiveEnabled;
+
+        dockingController.SetEnabled(effectiveEnabled);
+    }
+
+    private void DismissAssetListContextMenu()
+    {
+        if (contextMenuStrip_ListBoxAssets is { IsDisposed: false, Visible: true })
+            contextMenuStrip_ListBoxAssets.Close(ToolStripDropDownCloseReason.CloseCalled);
+    }
+
+    private bool CanMutateSynchronously(bool requireArchive = true) =>
+        ArchiveEditorAsyncGuard.CanMutateSynchronously(
+            isBusyOrClosing: IsBusyOrClosing,
+            requireArchive: requireArchive,
+            hasArchive: HasArchive);
+
     private bool HasActiveAsyncOperation =>
         operationRunner.HasActiveOperation || (asyncOperationHost?.HasActiveGuardedOperation ?? false);
 
@@ -387,6 +416,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         if (!HasActiveAsyncOperation)
         {
+            teardownCoordinator.BeginClosing();
+            SyncEditorUiEnabled(false);
             teardownCoordinator.CompleteCloseSynchronously(showProgressBar: true);
             FinalizeFormClose();
             return;
@@ -407,8 +438,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private async Task ExecuteCloseArchiveEditorAsync(CancellationToken cancellationToken)
     {
         teardownCoordinator.BeginClosing();
-        if (!IsDisposed && !Disposing)
-            Enabled = false;
+        SyncEditorUiEnabled(false);
 
         await teardownCoordinator.CloseAsync(showProgressBar: true, cancellationToken);
         FinalizeFormClose();
@@ -450,7 +480,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Func<Task> action,
         bool requireArchive = false) =>
         ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
-            isBusy: () => asyncOperationHost.IsRunning,
+            isBusy: () => IsBusyOrClosing,
             canContinue: () => CanContinueAsyncOperation(requireArchive: requireArchive),
             action: action,
             onError: ex =>

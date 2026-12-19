@@ -660,6 +660,47 @@ public class ArchiveEditorHelpersTests
         });
     }
 
+    [Fact]
+    public void ArchiveEditorDockingController_SynchronizesEnabledStateAcrossDockAndUndock()
+    {
+        RunOnSta(() =>
+        {
+            using var originPanel = new Panel { Size = new Size(400, 400), Enabled = false };
+            using var destinationPanel = new Panel { Size = new Size(300, 500), Enabled = true };
+            using var assetTypes = new ComboBox();
+            using var findAsset = new TextBox();
+            using var assetList = new ListView();
+
+            originPanel.Controls.Add(assetTypes);
+            originPanel.Controls.Add(findAsset);
+            originPanel.Controls.Add(assetList);
+
+            using var controller = new ArchiveEditorDockingController();
+            controller.SetEnabled(false);
+
+            Assert.True(controller.DockControls(destinationPanel, assetTypes, findAsset, assetList));
+            Assert.False(controller.IsContainerEnabled);
+            Assert.False(controller.Container.Enabled);
+            Assert.False(assetTypes.Enabled);
+            Assert.False(findAsset.Enabled);
+            Assert.False(assetList.Enabled);
+
+            controller.SetEnabled(true);
+            Assert.True(controller.IsContainerEnabled);
+            Assert.True(controller.Container.Enabled);
+            Assert.True(assetList.Enabled);
+
+            // Undocking during teardown with isEnabled: false keeps container and controls disabled.
+            Assert.True(controller.UndockControls(destinationPanel, assetTypes, findAsset, assetList, isEnabled: false));
+            Assert.False(controller.IsDocked);
+            Assert.False(controller.IsContainerEnabled);
+            Assert.False(controller.Container.Enabled);
+            Assert.False(assetTypes.Enabled);
+            Assert.False(findAsset.Enabled);
+            Assert.False(assetList.Enabled);
+        });
+    }
+
     private static void RunOnSta(Action action)
     {
         ExceptionDispatchInfo captured = null;

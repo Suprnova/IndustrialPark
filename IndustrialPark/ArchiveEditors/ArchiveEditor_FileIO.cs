@@ -114,7 +114,7 @@ public partial class ArchiveEditor
     private Task<bool> SaveArchiveAsGuardedAsync() =>
         ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
             canContinue: () => CanContinueAsyncOperation(requireArchive: true),
-            isIoRunning: () => asyncOperationHost.IsRunning,
+            isIoRunning: () => IsBusyOrClosing,
             saveAsync: () => SaveAsAsync(),
             onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
 
