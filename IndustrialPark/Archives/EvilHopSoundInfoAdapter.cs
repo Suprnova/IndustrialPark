@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using IndustrialPark.Assets;
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -22,6 +23,12 @@ internal static class EvilHopSoundInfoAdapter
     public static bool IsGcnV1(GameVersion game, Platform platform) =>
         platform == Platform.GameCube && game < GameVersion.Incredibles;
 
+    private static readonly IComparer<SoundInfoAsset.SoundHeader> SoundHeaderIdComparer =
+        Comparer<SoundInfoAsset.SoundHeader>.Create(static (a, b) => a.SoundAssetId.Value.CompareTo(b.SoundAssetId.Value));
+
+    private static readonly IComparer<SoundInfoAsset.Sound> GcnV2SoundIdComparer =
+        Comparer<SoundInfoAsset.Sound>.Create(static (a, b) => a.SoundAssetId.Value.CompareTo(b.SoundAssetId.Value));
+
     public static void NormalizeEntryOrder(SoundInfoAsset soundInfo, GameVersion game, Platform platform)
     {
         ArgumentNullException.ThrowIfNull(soundInfo);
@@ -33,13 +40,7 @@ internal static class EvilHopSoundInfoAdapter
         }
         else if (IsGcnV2(game, platform))
         {
-            if (soundInfo.Sounds.Count <= 1)
-                return;
-
-            var sorted = soundInfo.Sounds.OrderBy(s => s.SoundAssetId.Value).ToList();
-            soundInfo.Sounds.Clear();
-            foreach (var s in sorted)
-                soundInfo.Sounds.Add(s);
+            SortGcnV2Sounds(soundInfo.Sounds);
         }
     }
 
@@ -47,26 +48,28 @@ internal static class EvilHopSoundInfoAdapter
         SoundInfoAsset soundInfo,
         GameVersion game,
         Platform platform,
-        AssetSound sound)
+        AssetSound sound,
+        bool normalizeOrder = true,
+        HashSet<uint> knownHeaderIds = null)
     {
         ArgumentNullException.ThrowIfNull(soundInfo);
         ArgumentNullException.ThrowIfNull(sound);
 
         if (IsGcnV1(game, platform))
         {
-            AddGcnV1Entry(soundInfo, sound);
+            AddGcnV1Entry(soundInfo, sound, knownHeaderIds);
         }
         else if (IsGcnV2(game, platform))
         {
-            AddGcnV2Entry(soundInfo, game, sound);
+            AddGcnV2Entry(soundInfo, game, sound, normalizeOrder, knownHeaderIds);
         }
         else if (platform == Platform.Xbox)
         {
-            AddXboxEntry(soundInfo, sound);
+            AddXboxEntry(soundInfo, sound, knownHeaderIds);
         }
         else if (platform == Platform.PlayStation2)
         {
-            AddPs2Entry(soundInfo, game, sound);
+            AddPs2Entry(soundInfo, game, sound, normalizeOrder, knownHeaderIds);
         }
         else
         {
@@ -260,10 +263,11 @@ internal static class EvilHopSoundInfoAdapter
         }
     }
 
-    private static void AddGcnV1Entry(SoundInfoAsset soundInfo, AssetSound sound)
+    private static void AddGcnV1Entry(SoundInfoAsset soundInfo, AssetSound sound, HashSet<uint> knownHeaderIds)
     {
         var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
-        RemoveHeadersById(target, sound.assetID);
+        if (knownHeaderIds == null || knownHeaderIds.Contains(sound.assetID))
+            RemoveHeadersById(target, sound.assetID);
 
         using var reader = EndianIO.CreateReader(sound.Data, Endianness.Big);
         var legacyEntry = new EntrySoundInfo_GCN_V1(reader)
@@ -272,12 +276,19 @@ internal static class EvilHopSoundInfoAdapter
         };
 
         target.Add(FromLegacyGcnV1Entry(legacyEntry));
-        sound.Data = sound.Data.Skip(0x60).ToArray();
+        knownHeaderIds?.Add(sound.assetID);
+        sound.Data = SliceBytes(sound.Data, 0x60);
     }
 
-    private static void AddGcnV2Entry(SoundInfoAsset soundInfo, GameVersion game, AssetSound sound)
+    private static void AddGcnV2Entry(
+        SoundInfoAsset soundInfo,
+        GameVersion game,
+        AssetSound sound,
+        bool normalizeOrder,
+        HashSet<uint> knownHeaderIds)
     {
-        RemoveGcnV2Entry(soundInfo, sound.assetID);
+        if (knownHeaderIds == null || knownHeaderIds.Contains(sound.assetID))
+            RemoveGcnV2Entry(soundInfo, sound.assetID);
 
         using var ms = new MemoryStream(sound.Data ?? [], writable: false);
         var incomingBank = SoundInfoAsset.SoundBank.Load(ms);
@@ -285,6 +296,7 @@ internal static class EvilHopSoundInfoAdapter
             throw new Exception("Error reading FSB3 file: sound bank contains no samples.");
 
         var sample = incomingBank.Samples[0];
+        SoundInfoAsset.Sound newSound;
 
         if (sound.assetType == AssetType.Sound)
         {
@@ -296,14 +308,14 @@ internal static class EvilHopSoundInfoAdapter
             byte sampleIndex = checked((byte)effectsBank.Samples.Count);
             effectsBank.Samples.Add(sample);
 
-            soundInfo.Sounds.Add(new SoundInfoAsset.Sound
+            newSound = new SoundInfoAsset.Sound
             {
                 SoundAssetId = new AssetId(sound.assetID),
                 Flags = SoundInfoAsset.Sound.Identity.None,
                 SampleIndex = sampleIndex,
                 SoundBankIndex = checked((byte)effectsBankIndex),
                 SoundInfoIndex = 0
-            });
+            };
         }
         else
         {
@@ -318,17 +330,22 @@ internal static class EvilHopSoundInfoAdapter
             byte bankIndex = checked((byte)soundInfo.SoundBanks.Count);
             soundInfo.SoundBanks.Add(streamBank);
 
-            soundInfo.Sounds.Add(new SoundInfoAsset.Sound
+            newSound = new SoundInfoAsset.Sound
             {
                 SoundAssetId = new AssetId(sound.assetID),
                 Flags = SoundInfoAsset.Sound.Identity.Streaming,
                 SampleIndex = 0,
                 SoundBankIndex = bankIndex,
                 SoundInfoIndex = 0
-            });
+            };
         }
 
-        NormalizeEntryOrder(soundInfo, game, Platform.GameCube);
+        if (normalizeOrder)
+            InsertGcnV2SoundSorted(soundInfo.Sounds, newSound);
+        else
+            soundInfo.Sounds.Add(newSound);
+
+        knownHeaderIds?.Add(sound.assetID);
         sound.Data = [];
     }
 
@@ -336,8 +353,17 @@ internal static class EvilHopSoundInfoAdapter
     {
         if (soundInfo.SoundBanks.Count > 0)
         {
-            bool bank0HasStreaming = soundInfo.Sounds.Any(s =>
-                s.SoundBankIndex == 0 && (s.Flags & SoundInfoAsset.Sound.Identity.Streaming) != 0);
+            bool bank0HasStreaming = false;
+            for (int i = 0; i < soundInfo.Sounds.Count; i++)
+            {
+                var s = soundInfo.Sounds[i];
+                if (s.SoundBankIndex == 0 && (s.Flags & SoundInfoAsset.Sound.Identity.Streaming) != 0)
+                {
+                    bank0HasStreaming = true;
+                    break;
+                }
+            }
+
             if (!bank0HasStreaming)
                 return 0;
         }
@@ -350,23 +376,27 @@ internal static class EvilHopSoundInfoAdapter
         };
 
         soundInfo.SoundBanks.Insert(0, effectsBank);
-        foreach (var existingSound in soundInfo.Sounds)
-            existingSound.SoundBankIndex = checked((byte)(existingSound.SoundBankIndex + 1));
+        for (int i = 0; i < soundInfo.Sounds.Count; i++)
+            soundInfo.Sounds[i].SoundBankIndex = checked((byte)(soundInfo.Sounds[i].SoundBankIndex + 1));
 
         return 0;
     }
 
     private static bool RemoveGcnV2Entry(SoundInfoAsset soundInfo, uint assetId)
     {
-        var matching = soundInfo.Sounds.Where(s => s.SoundAssetId.Value == assetId).ToList();
-        if (matching.Count == 0)
-            return false;
+        bool removed = false;
+        var sounds = soundInfo.Sounds;
 
-        foreach (var soundEntry in matching)
+        for (int i = sounds.Count - 1; i >= 0; i--)
         {
+            var soundEntry = sounds[i];
+            if (soundEntry.SoundAssetId.Value != assetId)
+                continue;
+
+            removed = true;
             byte bankIndex = soundEntry.SoundBankIndex;
             byte sampleIndex = soundEntry.SampleIndex;
-            soundInfo.Sounds.Remove(soundEntry);
+            sounds.RemoveAt(i);
 
             if (bankIndex < soundInfo.SoundBanks.Count)
             {
@@ -376,8 +406,9 @@ internal static class EvilHopSoundInfoAdapter
                     bank.Samples.RemoveAt(sampleIndex);
                     bank.Padding = ImmutableArray<byte>.Empty;
 
-                    foreach (var other in soundInfo.Sounds)
+                    for (int j = 0; j < sounds.Count; j++)
                     {
+                        var other = sounds[j];
                         if (other.SoundBankIndex == bankIndex && other.SampleIndex > sampleIndex)
                             other.SampleIndex = (byte)(other.SampleIndex - 1);
                     }
@@ -386,8 +417,9 @@ internal static class EvilHopSoundInfoAdapter
                 if (bank.Samples.Count == 0)
                 {
                     soundInfo.SoundBanks.RemoveAt(bankIndex);
-                    foreach (var other in soundInfo.Sounds)
+                    for (int j = 0; j < sounds.Count; j++)
                     {
+                        var other = sounds[j];
                         if (other.SoundBankIndex > bankIndex)
                             other.SoundBankIndex = (byte)(other.SoundBankIndex - 1);
                     }
@@ -395,7 +427,7 @@ internal static class EvilHopSoundInfoAdapter
             }
         }
 
-        return true;
+        return removed;
     }
 
     private static bool TryGetGcnV2HeaderBytes(SoundInfoAsset soundInfo, uint assetId, out byte[] headerBytes)
@@ -430,10 +462,11 @@ internal static class EvilHopSoundInfoAdapter
         return false;
     }
 
-    private static void AddXboxEntry(SoundInfoAsset soundInfo, AssetSound sound)
+    private static void AddXboxEntry(SoundInfoAsset soundInfo, AssetSound sound, HashSet<uint> knownHeaderIds)
     {
         var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
-        RemoveHeadersById(target, sound.assetID);
+        if (knownHeaderIds == null || knownHeaderIds.Contains(sound.assetID))
+            RemoveHeadersById(target, sound.assetID);
 
         using var reader = EndianIO.CreateReader(sound.Data, Endianness.Little);
         reader.BaseStream.Position = 0x10;
@@ -471,50 +504,134 @@ internal static class EvilHopSoundInfoAdapter
         header.DataSize = reader.ReadUInt32();
 
         target.Add(header);
-        sound.Data = sound.Data.Skip((int)reader.BaseStream.Position).ToArray();
+        knownHeaderIds?.Add(sound.assetID);
+        sound.Data = SliceBytes(sound.Data, (int)reader.BaseStream.Position);
     }
 
-    private static void AddPs2Entry(SoundInfoAsset soundInfo, GameVersion game, AssetSound sound)
+    private static void AddPs2Entry(
+        SoundInfoAsset soundInfo,
+        GameVersion game,
+        AssetSound sound,
+        bool normalizeOrder,
+        HashSet<uint> knownHeaderIds)
     {
-        var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
-        RemoveHeadersById(target, sound.assetID);
-
         var data = sound.Data;
+        if (data == null || data.Length < EntrySoundInfo_PS2.StructSize)
+            throw new EndOfStreamException($"VAG sound data is truncated ({data?.Length ?? 0} bytes; expected at least {EntrySoundInfo_PS2.StructSize}).");
+
         VagUtility.VagHeaderToLittleEndian(ref data);
 
-        byte[] headerBytes = data.Take(EntrySoundInfo_PS2.StructSize).ToArray();
-        byte[] payload = data.Skip(EntrySoundInfo_PS2.StructSize).ToArray();
+        var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
+        if (knownHeaderIds == null || knownHeaderIds.Contains(sound.assetID))
+            RemoveHeadersById(target, sound.assetID);
 
-        Array.Resize(ref payload, payload.Length - (payload.Length % 16));
+        int rawPayloadLen = data.Length - EntrySoundInfo_PS2.StructSize;
+        int alignedLen = rawPayloadLen - (rawPayloadLen % 16);
 
-        bool has16NullBytes = payload.Take(16).All(b => b == 0);
-        if (!has16NullBytes)
+        byte[] payload;
+        if (alignedLen == 0)
         {
-            byte[] paddedData = new byte[payload.Length + 16];
-            Buffer.BlockCopy(payload, 0, paddedData, 16, payload.Length);
-            payload = paddedData;
+            payload = [];
+        }
+        else
+        {
+            bool has16NullBytes = data.AsSpan(EntrySoundInfo_PS2.StructSize, 16).IndexOfAnyExcept((byte)0) < 0;
+            if (has16NullBytes)
+            {
+                payload = new byte[alignedLen];
+                Buffer.BlockCopy(data, EntrySoundInfo_PS2.StructSize, payload, 0, alignedLen);
+            }
+            else
+            {
+                payload = new byte[alignedLen + 16];
+                Buffer.BlockCopy(data, EntrySoundInfo_PS2.StructSize, payload, 16, alignedLen);
+            }
         }
 
         if (sound.assetType == AssetType.StreamingSound)
             EntrySoundInfo_PS2.ClearLoopingFlags(ref payload);
 
-        var legacyEntry = new EntrySoundInfo_PS2(headerBytes)
+        var vagHeader = ReadPs2VagHeader(data.AsSpan(0, EntrySoundInfo_PS2.StructSize), sound.assetID, (uint)payload.Length);
+        if (normalizeOrder)
+            InsertSoundHeaderSorted(target, vagHeader);
+        else
+            target.Add(vagHeader);
+
+        knownHeaderIds?.Add(sound.assetID);
+        sound.Data = payload;
+    }
+
+    private static SoundInfoAsset.VagHeader ReadPs2VagHeader(
+        ReadOnlySpan<byte> headerBytes,
+        uint soundAssetId,
+        uint dataSize)
+    {
+        var vag = new SoundInfoAsset.VagHeader
         {
-            SoundAssetID = sound.assetID,
-            DataSize = (uint)payload.Length
+            Magic = BinaryPrimitives.ReadUInt32LittleEndian(headerBytes.Slice(0, 4)),
+            Version = BinaryPrimitives.ReadUInt32LittleEndian(headerBytes.Slice(4, 4)),
+            SoundAssetId = new AssetId(soundAssetId),
+            DataSize = dataSize,
+            SampleRate = BinaryPrimitives.ReadUInt32LittleEndian(headerBytes.Slice(16, 4))
         };
 
-        target.Add(FromLegacyPs2Entry(legacyEntry));
-        NormalizeEntryOrder(soundInfo, game, Platform.PlayStation2);
-        sound.Data = payload;
+        vag.Unknown.Clear();
+        for (int i = 20; i < 32; i++)
+            vag.Unknown.Add(headerBytes[i]);
+
+        vag.Name.Clear();
+        for (int i = 32; i < 48; i++)
+            vag.Name.Add(headerBytes[i]);
+
+        return vag;
+    }
+
+    private static byte[] SliceBytes(byte[] source, int offset)
+    {
+        if (source == null || offset >= source.Length)
+            return [];
+
+        if (offset < 0)
+            offset = 0;
+
+        int length = source.Length - offset;
+        byte[] result = new byte[length];
+        Buffer.BlockCopy(source, offset, result, 0, length);
+        return result;
     }
 
     private static bool RemoveHeadersById(ICollection<SoundInfoAsset.SoundHeader> headers, uint assetId)
     {
-        var toRemove = headers.Where(h => h.SoundAssetId.Value == assetId).ToList();
+        if (headers is IList<SoundInfoAsset.SoundHeader> list)
+        {
+            bool removed = false;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                if (list[i].SoundAssetId.Value == assetId)
+                {
+                    list.RemoveAt(i);
+                    removed = true;
+                }
+            }
+            return removed;
+        }
+
+        List<SoundInfoAsset.SoundHeader> toRemove = null;
+        foreach (var header in headers)
+        {
+            if (header.SoundAssetId.Value == assetId)
+            {
+                toRemove ??= [];
+                toRemove.Add(header);
+            }
+        }
+
+        if (toRemove == null)
+            return false;
+
         foreach (var item in toRemove)
             headers.Remove(item);
-        return toRemove.Count > 0;
+        return true;
     }
 
     private static SoundInfoAsset.SoundHeader FindLastHeader(
@@ -530,15 +647,218 @@ internal static class EvilHopSoundInfoAdapter
         return found;
     }
 
+    private static void InsertSoundHeaderSorted(
+        IList<SoundInfoAsset.SoundHeader> headers,
+        SoundInfoAsset.SoundHeader newHeader)
+    {
+        int count = headers.Count;
+        if (count == 0)
+        {
+            headers.Add(newHeader);
+            return;
+        }
+
+        uint newId = newHeader.SoundAssetId.Value;
+        if (headers[count - 1].SoundAssetId.Value <= newId)
+        {
+            if (IsSoundHeadersSorted(headers))
+            {
+                headers.Add(newHeader);
+                return;
+            }
+
+            headers.Add(newHeader);
+            SortSoundHeaders(headers);
+            return;
+        }
+
+        if (!IsSoundHeadersSorted(headers))
+        {
+            headers.Add(newHeader);
+            SortSoundHeaders(headers);
+            return;
+        }
+
+        int lo = 0;
+        int hi = count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (headers[mid].SoundAssetId.Value <= newId)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+
+        headers.Insert(lo, newHeader);
+    }
+
+    private static void InsertGcnV2SoundSorted(
+        IList<SoundInfoAsset.Sound> sounds,
+        SoundInfoAsset.Sound newSound)
+    {
+        int count = sounds.Count;
+        if (count == 0)
+        {
+            sounds.Add(newSound);
+            return;
+        }
+
+        uint newId = newSound.SoundAssetId.Value;
+        if (sounds[count - 1].SoundAssetId.Value <= newId)
+        {
+            if (IsGcnV2SoundsSorted(sounds))
+            {
+                sounds.Add(newSound);
+                return;
+            }
+
+            sounds.Add(newSound);
+            SortGcnV2Sounds(sounds);
+            return;
+        }
+
+        if (!IsGcnV2SoundsSorted(sounds))
+        {
+            sounds.Add(newSound);
+            SortGcnV2Sounds(sounds);
+            return;
+        }
+
+        int lo = 0;
+        int hi = count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (sounds[mid].SoundAssetId.Value <= newId)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+
+        sounds.Insert(lo, newSound);
+    }
+
+    private static bool IsSoundHeadersSorted(IList<SoundInfoAsset.SoundHeader> headers)
+    {
+        for (int i = 1; i < headers.Count; i++)
+        {
+            if (headers[i - 1].SoundAssetId.Value > headers[i].SoundAssetId.Value)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsGcnV2SoundsSorted(IList<SoundInfoAsset.Sound> sounds)
+    {
+        for (int i = 1; i < sounds.Count; i++)
+        {
+            if (sounds[i - 1].SoundAssetId.Value > sounds[i].SoundAssetId.Value)
+                return false;
+        }
+        return true;
+    }
+
     private static void SortSoundHeaders(ICollection<SoundInfoAsset.SoundHeader> headers)
     {
-        if (headers.Count <= 1)
+        int count = headers.Count;
+        if (count <= 1)
             return;
 
-        var sorted = headers.OrderBy(h => h.SoundAssetId.Value).ToList();
-        headers.Clear();
-        foreach (var header in sorted)
-            headers.Add(header);
+        if (headers is List<SoundInfoAsset.SoundHeader> list)
+        {
+            if (!IsSoundHeadersSorted(list))
+                list.Sort(SoundHeaderIdComparer);
+            return;
+        }
+
+        if (headers is IList<SoundInfoAsset.SoundHeader> ilist)
+        {
+            if (IsSoundHeadersSorted(ilist))
+                return;
+
+            var buffer = ArrayPool<SoundInfoAsset.SoundHeader>.Shared.Rent(count);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                    buffer[i] = ilist[i];
+
+                Array.Sort(buffer, 0, count, SoundHeaderIdComparer);
+
+                for (int i = 0; i < count; i++)
+                    ilist[i] = buffer[i];
+            }
+            finally
+            {
+                ArrayPool<SoundInfoAsset.SoundHeader>.Shared.Return(buffer, clearArray: true);
+            }
+            return;
+        }
+
+        var fallback = ArrayPool<SoundInfoAsset.SoundHeader>.Shared.Rent(count);
+        try
+        {
+            headers.CopyTo(fallback, 0);
+            Array.Sort(fallback, 0, count, SoundHeaderIdComparer);
+            headers.Clear();
+            for (int i = 0; i < count; i++)
+                headers.Add(fallback[i]);
+        }
+        finally
+        {
+            ArrayPool<SoundInfoAsset.SoundHeader>.Shared.Return(fallback, clearArray: true);
+        }
+    }
+
+    private static void SortGcnV2Sounds(ICollection<SoundInfoAsset.Sound> sounds)
+    {
+        int count = sounds.Count;
+        if (count <= 1)
+            return;
+
+        if (sounds is List<SoundInfoAsset.Sound> list)
+        {
+            if (!IsGcnV2SoundsSorted(list))
+                list.Sort(GcnV2SoundIdComparer);
+            return;
+        }
+
+        if (sounds is IList<SoundInfoAsset.Sound> ilist)
+        {
+            if (IsGcnV2SoundsSorted(ilist))
+                return;
+
+            var buffer = ArrayPool<SoundInfoAsset.Sound>.Shared.Rent(count);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                    buffer[i] = ilist[i];
+
+                Array.Sort(buffer, 0, count, GcnV2SoundIdComparer);
+
+                for (int i = 0; i < count; i++)
+                    ilist[i] = buffer[i];
+            }
+            finally
+            {
+                ArrayPool<SoundInfoAsset.Sound>.Shared.Return(buffer, clearArray: true);
+            }
+            return;
+        }
+
+        var fallback = ArrayPool<SoundInfoAsset.Sound>.Shared.Rent(count);
+        try
+        {
+            sounds.CopyTo(fallback, 0);
+            Array.Sort(fallback, 0, count, GcnV2SoundIdComparer);
+            sounds.Clear();
+            for (int i = 0; i < count; i++)
+                sounds.Add(fallback[i]);
+        }
+        finally
+        {
+            ArrayPool<SoundInfoAsset.Sound>.Shared.Return(fallback, clearArray: true);
+        }
     }
 
     private static byte[] SerializeDspHeader(SoundInfoAsset.DspHeader dsp) =>

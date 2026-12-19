@@ -675,6 +675,7 @@ public class Archive
     public List<AssetHost> ImportAssetHosts(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
     {
         var result = new List<AssetHost>();
+        using var soundBatch = SoundManager.BeginSoundInfoBatch();
 
         foreach (AssetRecord record in records)
         {
@@ -730,6 +731,7 @@ public class Archive
     public List<AssetHost> AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, int layerIndex, bool overwrite)
     {
         var result = new List<AssetHost>();
+        using var soundBatch = SoundManager.BeginSoundInfoBatch();
 
         foreach (AssetHost host in hosts)
         {
@@ -1054,6 +1056,7 @@ public class Archive
         TableManager.GetSNDIHost(true);
 
         var hosts = new List<AssetHost>();
+        using var soundBatch = SoundManager.BeginSoundInfoBatch();
 
         foreach (var asset in soundList)
         {
