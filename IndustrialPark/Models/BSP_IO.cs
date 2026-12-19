@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 
 namespace IndustrialPark.Models;
 
@@ -97,13 +98,7 @@ public static class BSP_IO
                     {
                         foreach (Triangle j in materialTriangles)
                         {
-                            string v1 = j.vertex1.ToString(CultureInfo.InvariantCulture);
-                            string v2 = j.vertex2.ToString(CultureInfo.InvariantCulture);
-                            string v3 = j.vertex3.ToString(CultureInfo.InvariantCulture);
-                            objWriter.WriteLine("f "
-                                + v1 + "/" + v1 + "/" + v1 + " "
-                                + v2 + "/" + v2 + "/" + v2 + " "
-                                + v3 + "/" + v3 + "/" + v3);
+                            WriteFaceLine(objWriter, j.vertex1, j.vertex2, j.vertex3);
                         }
                     }
 
@@ -147,10 +142,7 @@ public static class BSP_IO
         //Write vertex list to obj
         if (AtomicSector.atomicSectorStruct.vertexArray != null)
             foreach (Vertex3 i in AtomicSector.atomicSectorStruct.vertexArray)
-                objWriter.WriteLine("v "
-                    + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                    + i.Y.ToString(CultureInfo.InvariantCulture) + " "
-                    + i.Z.ToString(CultureInfo.InvariantCulture));
+                WriteVector3Line(objWriter, "v ", i);
 
         objWriter.WriteLine();
 
@@ -159,30 +151,23 @@ public static class BSP_IO
         {
             if (flipUVs)
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    objWriter.WriteLine("vt "
-                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                        + (-i.Y).ToString(CultureInfo.InvariantCulture));
+                    WriteUvLine(objWriter, i.X, -i.Y);
             else
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    objWriter.WriteLine("vt "
-                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                        + i.Y.ToString(CultureInfo.InvariantCulture));
+                    WriteUvLine(objWriter, i.X, i.Y);
         }
         objWriter.WriteLine();
 
         // Write vcolors to obj
         if (AtomicSector.atomicSectorStruct.colorArray != null)
             foreach (Color i in AtomicSector.atomicSectorStruct.colorArray)
-                objWriter.WriteLine("vc "
-                    + i.R.ToString(CultureInfo.InvariantCulture) + " "
-                    + i.G.ToString(CultureInfo.InvariantCulture) + " "
-                    + i.B.ToString(CultureInfo.InvariantCulture) + " "
-                    + i.A.ToString(CultureInfo.InvariantCulture));
+                WriteColorLine(objWriter, i);
 
         objWriter.WriteLine();
 
         if (AtomicSector.atomicSectorStruct.triangleArray != null)
         {
+            triangleList.EnsureCapacity(triangleList.Count + AtomicSector.atomicSectorStruct.triangleArray.Length);
             foreach (RenderWareFile.Triangle i in AtomicSector.atomicSectorStruct.triangleArray)
             {
                 triangleList.Add(new Triangle
@@ -255,14 +240,19 @@ public static class BSP_IO
             }
         }
 
+        List<Vertex3> vertexList_final = new List<Vertex3>();
+        List<Vertex3> normalList_final = new List<Vertex3>();
+        List<Color> colorList_final = new List<Color>();
+        List<Vertex2> textCoordList_final = new List<Vertex2>();
+
         foreach (TriangleDeclaration td in n.displayList)
         {
             foreach (TriangleStrip tl in td.strips)
             {
-                List<Vertex3> vertexList_final = new List<Vertex3>();
-                List<Vertex3> normalList_final = new List<Vertex3>();
-                List<Color> colorList_final = new List<Color>();
-                List<Vertex2> textCoordList_final = new List<Vertex2>();
+                vertexList_final.Clear();
+                normalList_final.Clear();
+                colorList_final.Clear();
+                textCoordList_final.Clear();
 
                 foreach (ushort[] objectList in tl.indices)
                 {
@@ -288,6 +278,9 @@ public static class BSP_IO
                 }
 
                 bool control = true;
+
+                if (vertexList_final.Count > 2)
+                    triangleList.EnsureCapacity(triangleList.Count + (vertexList_final.Count - 2));
 
                 for (int i = 2; i < vertexList_final.Count; i++)
                 {
@@ -316,19 +309,13 @@ public static class BSP_IO
 
                 //Write vertex list to obj
                 foreach (Vertex3 i in vertexList_final)
-                    objWriter.WriteLine("v "
-                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                        + i.Y.ToString(CultureInfo.InvariantCulture) + " "
-                        + i.Z.ToString(CultureInfo.InvariantCulture));
+                    WriteVector3Line(objWriter, "v ", i);
 
                 objWriter.WriteLine();
 
                 //Write normal list to obj
                 foreach (Vertex3 i in normalList_final)
-                    objWriter.WriteLine("vn "
-                        + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                        + i.Y.ToString(CultureInfo.InvariantCulture) + " "
-                        + i.Z.ToString(CultureInfo.InvariantCulture));
+                    WriteVector3Line(objWriter, "vn ", i);
 
                 objWriter.WriteLine();
 
@@ -337,31 +324,168 @@ public static class BSP_IO
                 {
                     if (flipUVs)
                         foreach (Vertex2 i in textCoordList_final)
-                            objWriter.WriteLine("vt "
-                                + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                                + (-i.Y).ToString(CultureInfo.InvariantCulture));
+                            WriteUvLine(objWriter, i.X, -i.Y);
                     else
                         foreach (Vertex2 i in textCoordList_final)
-                            objWriter.WriteLine("vt "
-                                + i.X.ToString(CultureInfo.InvariantCulture) + " "
-                                + i.Y.ToString(CultureInfo.InvariantCulture));
+                            WriteUvLine(objWriter, i.X, i.Y);
                 }
                 objWriter.WriteLine();
 
                 // Write vcolors to obj
                 if (colorList_final.Count > 0)
                     foreach (Color i in colorList_final)
-                        objWriter.WriteLine("vc "
-                            + i.R.ToString(CultureInfo.InvariantCulture) + " "
-                            + i.G.ToString(CultureInfo.InvariantCulture) + " "
-                            + i.B.ToString(CultureInfo.InvariantCulture) + " "
-                            + i.A.ToString(CultureInfo.InvariantCulture));
+                        WriteColorLine(objWriter, i);
 
                 objWriter.WriteLine();
 
                 totalVertexIndices += vertexList_final.Count;
             }
         }
+    }
+
+    private static void WriteVector3Line(TextWriter objWriter, ReadOnlySpan<char> prefix, Vertex3 v)
+    {
+        Span<char> buffer = stackalloc char[128];
+        int pos = 0;
+        if (TryAppendSpan(buffer, ref pos, prefix)
+            && TryAppendFormatted(buffer, ref pos, v.X)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, v.Y)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, v.Z))
+        {
+            objWriter.WriteLine(buffer.Slice(0, pos));
+            return;
+        }
+
+        objWriter.WriteLine(
+            prefix.ToString()
+            + v.X.ToString(CultureInfo.InvariantCulture) + " "
+            + v.Y.ToString(CultureInfo.InvariantCulture) + " "
+            + v.Z.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void WriteUvLine(TextWriter objWriter, float u, float v)
+    {
+        Span<char> buffer = stackalloc char[128];
+        int pos = 0;
+        if (TryAppendSpan(buffer, ref pos, "vt ")
+            && TryAppendFormatted(buffer, ref pos, u)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, v))
+        {
+            objWriter.WriteLine(buffer.Slice(0, pos));
+            return;
+        }
+
+        objWriter.WriteLine(
+            "vt "
+            + u.ToString(CultureInfo.InvariantCulture) + " "
+            + v.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void WriteColorLine(TextWriter objWriter, Color c)
+    {
+        Span<char> buffer = stackalloc char[128];
+        int pos = 0;
+        if (TryAppendSpan(buffer, ref pos, "vc ")
+            && TryAppendFormatted(buffer, ref pos, c.R)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, c.G)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, c.B)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFormatted(buffer, ref pos, c.A))
+        {
+            objWriter.WriteLine(buffer.Slice(0, pos));
+            return;
+        }
+
+        objWriter.WriteLine(
+            "vc "
+            + c.R.ToString(CultureInfo.InvariantCulture) + " "
+            + c.G.ToString(CultureInfo.InvariantCulture) + " "
+            + c.B.ToString(CultureInfo.InvariantCulture) + " "
+            + c.A.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void WriteFaceLine(TextWriter objWriter, int vertex1, int vertex2, int vertex3)
+    {
+        Span<char> buffer = stackalloc char[128];
+        int pos = 0;
+        if (TryAppendSpan(buffer, ref pos, "f ")
+            && TryAppendFaceTriplet(buffer, ref pos, vertex1)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFaceTriplet(buffer, ref pos, vertex2)
+            && TryAppendChar(buffer, ref pos, ' ')
+            && TryAppendFaceTriplet(buffer, ref pos, vertex3))
+        {
+            objWriter.WriteLine(buffer.Slice(0, pos));
+            return;
+        }
+
+        string v1 = vertex1.ToString(CultureInfo.InvariantCulture);
+        string v2 = vertex2.ToString(CultureInfo.InvariantCulture);
+        string v3 = vertex3.ToString(CultureInfo.InvariantCulture);
+        objWriter.WriteLine("f "
+            + v1 + "/" + v1 + "/" + v1 + " "
+            + v2 + "/" + v2 + "/" + v2 + " "
+            + v3 + "/" + v3 + "/" + v3);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryAppendSpan(Span<char> buffer, ref int pos, ReadOnlySpan<char> text)
+    {
+        if (pos + text.Length > buffer.Length)
+            return false;
+
+        text.CopyTo(buffer.Slice(pos));
+        pos += text.Length;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryAppendChar(Span<char> buffer, ref int pos, char value)
+    {
+        if (pos >= buffer.Length)
+            return false;
+
+        buffer[pos++] = value;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryAppendFormatted<T>(Span<char> buffer, ref int pos, T value)
+        where T : ISpanFormattable
+    {
+        if (!value.TryFormat(buffer.Slice(pos), out int written, default, CultureInfo.InvariantCulture))
+            return false;
+
+        pos += written;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryAppendFaceTriplet(Span<char> buffer, ref int pos, int vertexIndex)
+    {
+        Span<char> num = stackalloc char[16];
+        if (!vertexIndex.TryFormat(num, out int len, default, CultureInfo.InvariantCulture))
+            return false;
+
+        int required = (len * 3) + 2;
+        if (pos + required > buffer.Length)
+            return false;
+
+        ReadOnlySpan<char> formatted = num.Slice(0, len);
+        formatted.CopyTo(buffer.Slice(pos));
+        pos += len;
+        buffer[pos++] = '/';
+        formatted.CopyTo(buffer.Slice(pos));
+        pos += len;
+        buffer[pos++] = '/';
+        formatted.CopyTo(buffer.Slice(pos));
+        pos += len;
+        return true;
     }
 
     private static void WriteMaterialLib(MaterialList_0008 materialList, string materialLibrary)

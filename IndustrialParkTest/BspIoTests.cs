@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using Xunit;
 
@@ -896,5 +897,373 @@ public class BspIoTests
         Assert.DoesNotContain(objLines, l => l.StartsWith("vt ", StringComparison.Ordinal));
         Assert.DoesNotContain(objLines, l => l.StartsWith("vc ", StringComparison.Ordinal));
         Assert.Equal(["f 1/1/1 2/2/2 3/3/3"], objLines.Where(l => l.StartsWith("f ", StringComparison.Ordinal)).ToArray());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteBSPtoOBJ_NonNative_MatchesGoldenOutputByteForByte_UnderDeDeCulture(bool flipUVs)
+    {
+        var sectorWithAllAttributes = CreateNonNativeAtomicSector(
+            vertices:
+            [
+                new Vertex3(1.5f, -2.25f, 1e-6f),
+                new Vertex3(1.25E+12f, 0f, -0.75f),
+                new Vertex3(4.125f, 5.5f, 6.25f),
+            ],
+            uvs:
+            [
+                new Vertex2(0f, 0f),
+                new Vertex2(0.25f, 0.75f),
+                new Vertex2(1e-5f, -1.5f),
+            ],
+            colors:
+            [
+                new Color(0, 128, 255, 1),
+                new Color(10, 20, 30, 40),
+                new Color(255, 254, 253, 252),
+            ],
+            triangles:
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+            ]);
+
+        // Second sector omits UVs and colors to verify exact blank-line preservation
+        var sectorWithoutUvOrColor = CreateNonNativeAtomicSector(
+            vertices:
+            [
+                new Vertex3(-1.5f, 2.5f, -3.5f),
+                new Vertex3(0.5f, -0.5f, 0.25f),
+                new Vertex3(3.75f, 4.25f, 5.125f),
+            ],
+            uvs: null,
+            colors: null,
+            triangles:
+            [
+                new RenderWareFile.Triangle(1, 0, 2, 1),
+            ]);
+
+        var root = CreatePlaneSector(sectorWithAllAttributes, sectorWithoutUvOrColor);
+        var world = CreateWorld(root, CreateMaterial("sand"), CreateMaterial(null));
+
+        string expectedUvSection = flipUVs
+            ? "vt 0 -0\nvt 0.25 -0.75\nvt 1E-05 1.5\n"
+            : "vt 0 0\nvt 0.25 0.75\nvt 1E-05 -1.5\n";
+
+        string expectedGolden =
+            "# Exported by Heroes Power Plant\n" +
+            "mtllib golden.MTL\n" +
+            "\n" +
+            "v 1.5 -2.25 1E-06\n" +
+            "v 1.25E+12 0 -0.75\n" +
+            "v 4.125 5.5 6.25\n" +
+            "\n" +
+            expectedUvSection +
+            "\n" +
+            "vc 0 128 255 1\n" +
+            "vc 10 20 30 40\n" +
+            "vc 255 254 253 252\n" +
+            "\n" +
+            "v -1.5 2.5 -3.5\n" +
+            "v 0.5 -0.5 0.25\n" +
+            "v 3.75 4.25 5.125\n" +
+            "\n" +
+            "\n" +
+            "\n" +
+            "g golden_sand\n" +
+            "usemtl sand_m\n" +
+            "f 1/1/1 2/2/2 3/3/3\n" +
+            "\n" +
+            "g golden_default\n" +
+            "usemtl default_m\n" +
+            "f 4/4/4 6/6/6 5/5/5\n" +
+            "\n";
+
+        CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            using var objWriter = new StringWriter { NewLine = "\n" };
+            using var mtlWriter = new StringWriter { NewLine = "\n" };
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "golden", "golden.MTL", [world], flipUVs);
+
+            byte[] expectedBytes = Encoding.UTF8.GetBytes(expectedGolden);
+            byte[] actualBytes = Encoding.UTF8.GetBytes(objWriter.ToString());
+            Assert.Equal(expectedBytes, actualBytes);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteBSPtoOBJ_NativeGameCube_MatchesGoldenOutputByteForByte_UnderDeDeCulture(bool flipUVs)
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 4 }]
+        };
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(1.25f, -0.5f, 1e-6f),
+                        new Vertex3(2.5f, 0.125f, -1.5f),
+                        new Vertex3(-0.75f, 4.5f, 2.25f),
+                        new Vertex3(3.5f, -2.75f, 1.25E+12f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(0.5f, 0.25f, -0.75f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<Color>(
+                    [
+                        new Color(128, 64, 32, 255),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(
+                    [
+                        new Vertex2(0f, 0f),
+                        new Vertex2(0.75f, 1.25f),
+                        new Vertex2(1e-5f, -2.5f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_TEX0),
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        // Empty strip to verify exact blank-line preservation
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 0,
+                            indices = []
+                        },
+                        // 4-vertex strip with alternating winding
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 4,
+                            indices =
+                            [
+                                [0, 0, 0, 0],
+                                [1, 0, 0, 1],
+                                [2, 0, 0, 2],
+                                [3, 0, 0, 0],
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var sector = CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData));
+        var world = CreateWorld(sector, CreateMaterial("rock"));
+
+        string expectedUvSection = flipUVs
+            ? "vt 0 -0\nvt 0.75 -1.25\nvt 1E-05 2.5\nvt 0 -0\n"
+            : "vt 0 0\nvt 0.75 1.25\nvt 1E-05 -2.5\nvt 0 0\n";
+
+        string expectedGolden =
+            "# Exported by Heroes Power Plant\n" +
+            "mtllib native_golden.MTL\n" +
+            "\n" +
+            "\n" +
+            "\n" +
+            "\n" +
+            "\n" +
+            "v 1.25 -0.5 1E-06\n" +
+            "v 2.5 0.125 -1.5\n" +
+            "v -0.75 4.5 2.25\n" +
+            "v 3.5 -2.75 1.25E+12\n" +
+            "\n" +
+            "vn 0.5 0.25 -0.75\n" +
+            "vn 0.5 0.25 -0.75\n" +
+            "vn 0.5 0.25 -0.75\n" +
+            "vn 0.5 0.25 -0.75\n" +
+            "\n" +
+            expectedUvSection +
+            "\n" +
+            "vc 128 64 32 255\n" +
+            "vc 128 64 32 255\n" +
+            "vc 128 64 32 255\n" +
+            "vc 128 64 32 255\n" +
+            "\n" +
+            "g native_golden_rock\n" +
+            "usemtl rock_m\n" +
+            "f 1/1/1 2/2/2 3/3/3\n" +
+            "f 2/2/2 4/4/4 3/3/3\n" +
+            "\n";
+
+        CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            using var objWriter = new StringWriter { NewLine = "\n" };
+            using var mtlWriter = new StringWriter { NewLine = "\n" };
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "native_golden", "native_golden.MTL", [world], flipUVs);
+
+            byte[] expectedBytes = Encoding.UTF8.GetBytes(expectedGolden);
+            byte[] actualBytes = Encoding.UTF8.GetBytes(objWriter.ToString());
+            Assert.Equal(expectedBytes, actualBytes);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NonNative10kVertices_StaysWithinAllocationBudget()
+    {
+        const int vertexCount = 10_000;
+        const int triangleCount = vertexCount / 2;
+
+        var vertices = new Vertex3[vertexCount];
+        var uvs = new Vertex2[vertexCount];
+        var colors = new Color[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            vertices[i] = new Vertex3(i * 0.125f, -i * 0.25f, (i % 97) * 0.5f);
+            uvs[i] = new Vertex2((i % 256) / 255.0f, (i % 128) / 127.0f);
+            colors[i] = new Color((byte)(i & 255), (byte)((i * 3) & 255), (byte)((i * 7) & 255), 255);
+        }
+
+        var triangles = new RenderWareFile.Triangle[triangleCount];
+        for (int i = 0; i < triangleCount; i++)
+        {
+            triangles[i] = new RenderWareFile.Triangle(
+                (ushort)(i % 4),
+                (ushort)(i % vertexCount),
+                (ushort)((i + 1) % vertexCount),
+                (ushort)((i + 2) % vertexCount));
+        }
+
+        var sector = CreateNonNativeAtomicSector(vertices, uvs, colors, triangles);
+        var world = CreateWorld(
+            sector,
+            CreateMaterial("m0"),
+            CreateMaterial("m1"),
+            CreateMaterial("m2"),
+            CreateMaterial("m3"));
+
+        RWSection[] bsp = [world];
+        using var objWriter = new StreamWriter(Stream.Null, Encoding.UTF8, 65536);
+        using var mtlWriter = new StreamWriter(Stream.Null, Encoding.UTF8, 65536);
+
+        // Warmup once to exclude JIT and one-time initialization
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "alloc", "alloc.MTL", bsp, flipUVs: true);
+        objWriter.Flush();
+        mtlWriter.Flush();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "alloc", "alloc.MTL", bsp, flipUVs: true);
+        objWriter.Flush();
+        mtlWriter.Flush();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Baseline allocated ~8.1 MB for 10k non-native vertices; span formatting reduces this to ~0.5 MB.
+        Assert.True(
+            allocated < 1_500_000,
+            $"Expected non-native 10k-vertex export to allocate < 1,500,000 bytes, but allocated {allocated:N0} bytes.");
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NativeGameCube1000Strips_StaysWithinAllocationBudget()
+    {
+        const int stripCount = 1_000;
+        const int vertsPerStrip = 6;
+        const int poolSize = 256;
+
+        var posPool = new Vertex3[poolSize];
+        var nrmPool = new Vertex3[poolSize];
+        var clrPool = new Color[poolSize];
+        var uvPool = new Vertex2[poolSize];
+        for (int i = 0; i < poolSize; i++)
+        {
+            posPool[i] = new Vertex3(i * 0.25f, -i * 0.125f, (i % 31) * 0.5f);
+            nrmPool[i] = new Vertex3(0f, 0.7071f, 0.7071f);
+            clrPool[i] = new Color((byte)i, (byte)(255 - i), (byte)((i * 5) & 255), 255);
+            uvPool[i] = new Vertex2(i / 255.0f, (255 - i) / 255.0f);
+        }
+
+        var strips = new List<TriangleStrip>(stripCount);
+        for (int s = 0; s < stripCount; s++)
+        {
+            var indices = new List<ushort[]>(vertsPerStrip);
+            for (int v = 0; v < vertsPerStrip; v++)
+            {
+                ushort idx = (ushort)((s * vertsPerStrip + v) % poolSize);
+                indices.Add([idx, idx, idx, idx]);
+            }
+
+            strips.Add(new TriangleStrip
+            {
+                primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                numIndices = vertsPerStrip,
+                indices = indices
+            });
+        }
+
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(posPool, rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(nrmPool, rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<Color>(clrPool, rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(uvPool, rwGCNVertexAttribute.rwGCNVA_TEX0),
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips = strips
+                }
+            ]
+        };
+
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = stripCount * vertsPerStrip }]
+        };
+        var sector = CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData));
+        var world = CreateWorld(sector, CreateMaterial("m0"));
+
+        RWSection[] bsp = [world];
+        using var objWriter = new StreamWriter(Stream.Null, Encoding.UTF8, 65536);
+        using var mtlWriter = new StreamWriter(Stream.Null, Encoding.UTF8, 65536);
+
+        // Warmup once to exclude JIT and one-time initialization
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "alloc_gc", "alloc_gc.MTL", bsp, flipUVs: true);
+        objWriter.Flush();
+        mtlWriter.Flush();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "alloc_gc", "alloc_gc.MTL", bsp, flipUVs: true);
+        objWriter.Flush();
+        mtlWriter.Flush();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Baseline allocated ~7.5 MB for 1,000 GameCube strips; span formatting + reused strip buffers reduce this to ~0.5 MB.
+        Assert.True(
+            allocated < 1_500_000,
+            $"Expected GameCube 1,000-strip export to allocate < 1,500,000 bytes, but allocated {allocated:N0} bytes.");
     }
 }
