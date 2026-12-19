@@ -136,7 +136,9 @@ namespace IndustrialPark.Randomizer
                     hipPaths.Add(hipPath);
                 }
 
-            progressBar.SetProgressBar(0, hipPaths.Count * 3 + 3, 1);
+            bool needsPass1Scan = settings.Warps || settings.Include_MonsterTokens;
+            int totalSteps = (needsPass1Scan ? hipPaths.Count : 0) + hipPaths.Count * 2 + 4;
+            progressBar.SetProgressBar(0, totalSteps, 1);
 
             List<string> warpNames = new List<string>(); // Names of all warps in the game for the Warps randomizer
             Dictionary<string, List<string>> markerNames = new Dictionary<string, List<string>>(); // Names of all markers which can be warp destinations
@@ -146,8 +148,6 @@ namespace IndustrialPark.Randomizer
             Platform? scoobyPlatform = null;
 
             List<string> toSkip = [.. settings.skipFiles, .. settings.skipFilesWarps]; // Uses these to skip warps that shouldn't be randomized
-
-            bool platformVerified = false; // Not all game/plaftorm combinations support all methods
 
             Dictionary<uint, List<AssetHost>> tokens = null;
             var pickEntries = new Dictionary<uint, uint>();
@@ -170,47 +170,67 @@ namespace IndustrialPark.Randomizer
                     }
                 }, random, host.EditorFilesFolder);
 
-            // This goes through each file in the game and gets the warp names
-            var hips = new Dictionary<string, RandomizableArchive>();
-            foreach (string hipPath in hipPaths)
+            if (settings.bootLevelMode == BootLevelMode.Random)
+            {
+                foreach (string hipPath in hipPaths)
+                {
+                    string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
+                    if (!namesForBoot.Contains(levelName))
+                        namesForBoot.Add(levelName);
+                }
+            }
+
+            if (needsPass1Scan)
+            {
+                bool platformVerified = false; // Not all game/platform combinations support all methods
+
+                // Stream each level archive once to collect cross-level warp/token metadata without retaining whole archives
+                foreach (string hipPath in hipPaths)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var hip = OpenHipFile(hipPath);
+
+                    progressBar.PerformStep($" | Opening {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
+
+                    // Verifies if game/platform combination is ok, also checks for EditorFiles in case it needs those
+                    if (!platformVerified)
+                    {
+                        game = hip.Game;
+                        scoobyPlatform = hip.Platform;
+                        platformVerified = true;
+                        if (game == GameVersion.N100F)
+                            tokens = new Dictionary<uint, List<AssetHost>>();
+                    }
+
+                    string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
+
+                    if (settings.Warps && !FileInSecondBox(hipPath))
+                    {
+                        warpNames.AddRange(hip.GetWarpNames(toSkip));
+                        var localMarkerNames =
+                            game == GameVersion.BFBB ? RandomizerHelper.GetMarkerNamesBfbb(levelName) :
+                            game == GameVersion.N100F ? RandomizerHelper.GetMarkerNamesScooby(levelName) :
+                            [];
+                        if (localMarkerNames.Length != 0)
+                        {
+                            if (!markerNames.ContainsKey(levelName))
+                                markerNames[levelName] = [];
+                            markerNames[levelName].AddRange(localMarkerNames);
+                        }
+                    }
+
+                    if (settings.Include_MonsterTokens)
+                        hip.GetMonsterTokens(tokens);
+                }
+            }
+            else if (hipPaths.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var hip = OpenHipFile(hipPath);
-                hips[hipPath] = hip;
-
-                progressBar.PerformStep($" | Opening {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
-
-                // Verifies if game/platform combination is ok, also checks for EditorFiles in case it needs those
-                if (!platformVerified)
-                {
-                    game = hip.Game;
-                    scoobyPlatform = hip.Platform;
-                    platformVerified = true;
-                    if (game == GameVersion.N100F)
-                        tokens = new Dictionary<uint, List<AssetHost>>();
-                }
-
-                string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
-
-                if (settings.Warps && !FileInSecondBox(hipPath))
-                {
-                    warpNames.AddRange(hip.GetWarpNames(toSkip));
-                    var localMarkerNames =
-                        game == GameVersion.BFBB ? RandomizerHelper.GetMarkerNamesBfbb(levelName) :
-                        game == GameVersion.N100F ? RandomizerHelper.GetMarkerNamesScooby(levelName) :
-                        [];
-                    if (localMarkerNames.Length != 0)
-                    {
-                        if (!markerNames.ContainsKey(levelName))
-                            markerNames[levelName] = [];
-                        markerNames[levelName].AddRange(localMarkerNames);
-                    }
-                }
-
-                if (settings.bootLevelMode == BootLevelMode.Random && !namesForBoot.Contains(levelName))
-                    namesForBoot.Add(levelName);
-                if (settings.Include_MonsterTokens)
-                    hip.GetMonsterTokens(tokens);
+                var probe = OpenHipFile(hipPaths[0]);
+                game = probe.Game;
+                scoobyPlatform = probe.Platform;
+                if (game == GameVersion.N100F)
+                    tokens = new Dictionary<uint, List<AssetHost>>();
             }
 
             HashSet<string> uniqueWarpNames = new HashSet<string>();
@@ -387,7 +407,7 @@ namespace IndustrialPark.Randomizer
             foreach (string hipPath in hipPaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var hip = hips[hipPath];
+                var hip = OpenHipFile(hipPath);
 
                 progressBar.PerformStep($" | Randomizing {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
 
