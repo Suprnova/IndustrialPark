@@ -46,7 +46,7 @@ public class SoundManager
         if (ReferenceEquals(activeBatch, state))
             activeBatch = null;
 
-        if (state.HasAddedSounds && state.SoundInfoHost != null)
+        if (state.HasAddedSounds && IsSoundInfoHostLive(state.SoundInfoHost))
         {
             if (state.EvilHopSoundInfo != null)
                 EvilHopSoundInfoAdapter.NormalizeEntryOrder(state.EvilHopSoundInfo, session.Game, session.Platform);
@@ -55,11 +55,16 @@ public class SoundManager
         }
     }
 
+    private bool IsSoundInfoHostLive(AssetHost host) =>
+        host != null &&
+        assetRepository.TryGetHost(host.AssetID, out AssetHost liveHost) &&
+        ReferenceEquals(liveHost, host);
+
     private AssetHost ResolveSoundInfoHostForAdd()
     {
         if (activeBatch != null)
         {
-            if (activeBatch.SoundInfoHost == null || !assetRepository.Contains(activeBatch.SoundInfoHost.AssetID))
+            if (!IsSoundInfoHostLive(activeBatch.SoundInfoHost))
             {
                 var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
                 activeBatch.SetHost(tableManager.GetSNDIHost(create: true));
@@ -152,6 +157,8 @@ public class SoundManager
             if (!ReferenceEquals(SoundInfoHost, host))
             {
                 SoundInfoHost = host;
+                EvilHopSoundInfo = null;
+                HasAddedSounds = false;
                 knownHeaderIds = null;
                 knownHeaderIdsSource = null;
             }
