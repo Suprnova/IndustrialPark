@@ -659,11 +659,19 @@ namespace IndustrialPark.Randomizer
                         break;
                 }
 
-            foreach (string s in toSkip)
-                if (dest.Contains(s.ToLower()))
-                    return true;
-                else if (new string(dest.ToArray()).ToLower().Contains(s.ToLower()))
-                    return true;
+            if (toSkip != null)
+            {
+                string reversedDest = new string(dest.Reverse().ToArray());
+                foreach (string s in toSkip)
+                {
+                    if (string.IsNullOrEmpty(s))
+                        continue;
+
+                    string skipEntry = s.ToLower();
+                    if (dest.Contains(skipEntry) || reversedDest.Contains(skipEntry))
+                        return true;
+                }
+            }
 
             return false;
         }

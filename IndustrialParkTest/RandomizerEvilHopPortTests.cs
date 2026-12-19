@@ -673,6 +673,123 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         Assert.Equal(64, savedBinkRecord.Alignment);
     }
 
+    [Fact]
+    public void ShouldFillWithUnique_TreatsReversedSelfWarpsAsSameLevel()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01.hip");
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [new AssetPORT("PORT_WARP") { DestinationLevel = "JF01" }]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(42),
+            tempRoot);
+
+        Assert.True(archive.ShouldFillWithUnique([]));
+        Assert.True(archive.ShouldFillWithUnique(["10bb"]));
+        Assert.True(archive.ShouldFillWithUnique(["10BB", "bb01"]));
+        Assert.False(archive.ShouldFillWithUnique(["10bb", "jf01"]));
+        Assert.False(archive.ShouldFillWithUnique(["10fj"]));
+    }
+
+    [Fact]
+    public void SetWarpNames_RefillsFromUnique_WhenOnlyReversedSelfWarpsRemain()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01.hip");
+        var portal = new AssetPORT("PORT_WARP")
+        {
+            DestinationLevel = "JF01",
+            Rotation = 45f
+        };
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [portal]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(123),
+            tempRoot);
+
+        var warpNames = new List<string> { "10bb" };
+        var warpOutput = new List<(string, string, string)>();
+        var unique = new HashSet<string> { "GL01" };
+        var markerNames = new Dictionary<string, List<string>> { ["gl01"] = ["FROMHB01"] };
+
+        Assert.True(archive.SetWarpNames([], ref warpNames, ref warpOutput, unique, ref markerNames));
+
+        var portalHost = archive.GetAssetHost(portal.assetID);
+        Assert.True(portalHost.TryGetEvilHopAsset(out PortalAsset updatedPortal));
+        Assert.Equal("GL01", updatedPortal.SceneId);
+        Assert.Equal(BKDRHash.Calculate("FROMHB01"), updatedPortal.MarkerId.Value);
+        Assert.Single(warpOutput);
+        Assert.Equal(("BB01", "JF01", "GL01"), warpOutput[0]);
+        Assert.Empty(markerNames["gl01"]);
+        Assert.Equal(["10bb"], warpNames);
+    }
+
+    [Fact]
+    public void SetWarpNames_LeavesPortalUnmodifiedAndReturnsFalse_WhenNoValidDestinationExists()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01.hip");
+        var originalMarkerId = BKDRHash.Calculate("FROMBB01");
+        var portal = new AssetPORT("PORT_WARP")
+        {
+            DestinationLevel = "JF01",
+            Rotation = 45f,
+            DestinationMarker = originalMarkerId
+        };
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [portal]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(123),
+            tempRoot);
+
+        // Case 1: warpNames and unique contain only forward/reversed self-level entries
+        var warpNames = new List<string> { "10bb" };
+        var warpOutput = new List<(string, string, string)>();
+        var unique = new HashSet<string> { "bb01", "10BB" };
+        var markerNames = new Dictionary<string, List<string>> { ["jf01"] = ["FROMBB01"] };
+
+        Assert.False(archive.SetWarpNames([], ref warpNames, ref warpOutput, unique, ref markerNames));
+
+        var portalHost = archive.GetAssetHost(portal.assetID);
+        Assert.True(portalHost.TryGetEvilHopAsset(out PortalAsset unchangedPortal));
+        Assert.Equal("JF01", unchangedPortal.SceneId);
+        Assert.Equal(45f, unchangedPortal.Angle, 3);
+        Assert.Equal(originalMarkerId, unchangedPortal.MarkerId.Value);
+        Assert.Empty(warpOutput);
+        Assert.Equal(["FROMBB01"], markerNames["jf01"]);
+
+        // Case 2: warpNames and unique are completely empty
+        var emptyWarpNames = new List<string>();
+        var emptyUnique = new HashSet<string>();
+        Assert.False(archive.SetWarpNames([], ref emptyWarpNames, ref warpOutput, emptyUnique, ref markerNames));
+        Assert.Equal("JF01", unchangedPortal.SceneId);
+        Assert.Equal(45f, unchangedPortal.Angle, 3);
+        Assert.Equal(originalMarkerId, unchangedPortal.MarkerId.Value);
+        Assert.Empty(warpOutput);
+        Assert.Equal(["FROMBB01"], markerNames["jf01"]);
+    }
+
     private static void WriteSyntheticHip(
         string path,
         GameVersion game,

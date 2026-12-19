@@ -1513,13 +1513,17 @@ namespace IndustrialPark.Randomizer
         public bool SetWarpNames(List<string> toSkip, ref List<string> warpNames, ref List<(string, string, string)> warpRandomizerOutput, HashSet<string> unique, ref Dictionary<string, List<string>> markerNames)
         {
             var warpsRandomizer = ValidWarpHosts(toSkip);
+            var modifiedHosts = new List<AssetHost>(warpsRandomizer.Count);
 
-            foreach (var (_, port) in warpsRandomizer)
+            foreach (var (host, port) in warpsRandomizer)
             {
                 if (ShouldFillWithUnique(warpNames))
                     warpNames.AddRange(unique.OrderBy(x => x));
 
                 var localWarpNames = warpNames.Where(name => !IsWarpToSameLevel(LevelName, name)).ToList();
+                if (localWarpNames.Count == 0)
+                    continue;
+
                 int index = random.Next(0, localWarpNames.Count);
 
                 warpRandomizerOutput.Add((LevelName.ToUpper(), port.SceneId.ToUpper(), localWarpNames[index].ToUpper()));
@@ -1542,9 +1546,10 @@ namespace IndustrialPark.Randomizer
                 }
 
                 warpNames.Remove(localWarpNames[index]);
+                modifiedHosts.Add(host);
             }
 
-            CommitAssetHosts(warpsRandomizer.Select(w => w.Host));
+            CommitAssetHosts(modifiedHosts);
 
             if (Game == GameVersion.N100F && LevelName == "w026")
             {
@@ -1552,7 +1557,7 @@ namespace IndustrialPark.Randomizer
                 RemoveAsset(new AssetID("GUM_COND"));
             }
 
-            return warpsRandomizer.Count != 0;
+            return modifiedHosts.Count != 0;
         }
 
         public bool MultiplyLODT(float value)
