@@ -20,65 +20,18 @@ internal static class AssimpNativeDataExporter
         SharpDX.Matrix effectiveTransform = transform ?? SharpDX.Matrix.Identity;
         SharpDX.Matrix normalTransform = AssimpMathAndMaterialHelpers.ComputeNormalTransformMatrix(effectiveTransform);
 
-        List<Vertex3> rawPositions = null;
-        List<Vertex3> rawNormals = null;
-        List<RenderWareFile.Color> rawColors = null;
-        List<Vertex2> rawTexCoords = null;
+        GameCubeAttributeTable table = GameCubeNativeDataDecoder.ExtractAttributes(n);
+        VertexAttribute[] attributes = table.Attributes;
+        List<Vertex3> rawPositions = table.Positions;
+        List<Vertex3> rawNormals = table.Normals;
+        List<RenderWareFile.Color> rawColors = table.Colors;
+        List<Vertex2> rawTexCoords = table.TexCoords0;
 
-        bool copiedPositions = false;
-        bool copiedNormals = false;
-        bool copiedColors = false;
-        bool copiedTexCoords = false;
-
-        int posSlot = -1;
-        int nrmSlot = -1;
-        int clrSlot = -1;
-        int texSlot = -1;
-        bool hasDuplicateSlots = false;
-
-        VertexAttribute[] attributes = n.attr;
-        for (int j = 0; j < attributes.Length; j++)
-        {
-            VertexAttribute d = attributes[j];
-            if (d == null)
-                continue;
-
-            switch (d.attr)
-            {
-                case rwGCNVertexAttribute.rwGCNVA_POS:
-                    if (posSlot < 0)
-                        posSlot = j;
-                    else
-                        hasDuplicateSlots = true;
-                    if (d is VertexAttribute<Vertex3> posAttr && posAttr.entries != null)
-                        rawPositions = CombineAttributeEntries(rawPositions, posAttr.entries, ref copiedPositions);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_NRM:
-                    if (nrmSlot < 0)
-                        nrmSlot = j;
-                    else
-                        hasDuplicateSlots = true;
-                    if (d is VertexAttribute<Vertex3> nrmAttr && nrmAttr.entries != null)
-                        rawNormals = CombineAttributeEntries(rawNormals, nrmAttr.entries, ref copiedNormals);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_CLR0:
-                    if (clrSlot < 0)
-                        clrSlot = j;
-                    else
-                        hasDuplicateSlots = true;
-                    if (d is VertexAttribute<RenderWareFile.Color> clrAttr && clrAttr.entries != null)
-                        rawColors = CombineAttributeEntries(rawColors, clrAttr.entries, ref copiedColors);
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_TEX0:
-                    if (texSlot < 0)
-                        texSlot = j;
-                    else
-                        hasDuplicateSlots = true;
-                    if (d is VertexAttribute<Vertex2> texAttr && texAttr.entries != null)
-                        rawTexCoords = CombineAttributeEntries(rawTexCoords, texAttr.entries, ref copiedTexCoords);
-                    break;
-            }
-        }
+        int posSlot = table.PositionSlot;
+        int nrmSlot = table.NormalSlot;
+        int clrSlot = table.ColorSlot;
+        int texSlot = table.TexCoord0Slot;
+        bool hasDuplicateSlots = table.HasDuplicateNonLightmapSlots;
 
         System.Numerics.Vector3[] transformedPositions = rawPositions != null && rawPositions.Count > 0
             ? new System.Numerics.Vector3[rawPositions.Count]
@@ -122,7 +75,7 @@ internal static class AssimpNativeDataExporter
             transformedTexCoords[i] = new System.Numerics.Vector3(v.X, v.Y, 0f);
         }
 
-        int maxRequiredSlot = Math.Max(Math.Max(posSlot, nrmSlot), Math.Max(clrSlot, texSlot));
+        int maxRequiredSlot = table.MaxRequiredNonLightmapSlot;
 
         foreach (TriangleDeclaration td in n.displayList)
         {
@@ -213,7 +166,7 @@ internal static class AssimpNativeDataExporter
                     }
                     else
                     {
-                        if (!IsValidNativeVertexEntry(
+                        if (!GameCubeNativeDataDecoder.IsValidVertexEntry(
                             objectList,
                             attributes,
                             transformedPositions.Length,
@@ -271,67 +224,5 @@ internal static class AssimpNativeDataExporter
             if (mesh.FaceCount > 0)
                 scene.Meshes.Add(mesh);
         }
-    }
-
-    private static List<T> CombineAttributeEntries<T>(List<T> existing, List<T> incoming, ref bool copied)
-    {
-        if (incoming == null || incoming.Count == 0)
-            return existing;
-
-        if (existing == null)
-            return incoming;
-
-        if (!copied)
-        {
-            var combined = new List<T>(existing.Count + incoming.Count);
-            combined.AddRange(existing);
-            existing = combined;
-            copied = true;
-        }
-
-        existing.AddRange(incoming);
-        return existing;
-    }
-
-    private static bool IsValidNativeVertexEntry(
-        ushort[] objectList,
-        VertexAttribute[] attributes,
-        int positionCount,
-        int normalCount,
-        int colorCount,
-        int texCoordCount)
-    {
-        if (objectList == null || objectList.Length > attributes.Length)
-            return false;
-
-        for (int j = 0; j < objectList.Length; j++)
-        {
-            VertexAttribute attribute = attributes[j];
-            if (attribute == null)
-                continue;
-
-            int attrIndex = objectList[j];
-            switch (attribute.attr)
-            {
-                case rwGCNVertexAttribute.rwGCNVA_POS:
-                    if ((uint)attrIndex >= (uint)positionCount)
-                        return false;
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_NRM:
-                    if ((uint)attrIndex >= (uint)normalCount)
-                        return false;
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_CLR0:
-                    if ((uint)attrIndex >= (uint)colorCount)
-                        return false;
-                    break;
-                case rwGCNVertexAttribute.rwGCNVA_TEX0:
-                    if ((uint)attrIndex >= (uint)texCoordCount)
-                        return false;
-                    break;
-            }
-        }
-
-        return true;
     }
 }
