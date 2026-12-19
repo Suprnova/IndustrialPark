@@ -8,6 +8,17 @@ namespace IndustrialPark.Models;
 
 internal static class AssimpSceneExporter
 {
+    internal static Face CreateTriangleFace(int v1, int v2, int v3)
+    {
+        Face face = new Face();
+        List<int> indices = face.Indices;
+        indices.Capacity = 3;
+        indices.Add(v1);
+        indices.Add(v2);
+        indices.Add(v3);
+        return face;
+    }
+
     internal static void ExportAssimp(
         string fileName,
         RWSection[] bspFile,
@@ -140,13 +151,49 @@ internal static class AssimpSceneExporter
         }
 
         var sector = atomic.atomicSectorStruct;
-        if (sector.triangleArray == null || sector.triangleArray.Length == 0)
+        if (sector.triangleArray == null || sector.triangleArray.Length == 0 || meshes.Length == 0)
             return;
 
-        var vertexMaps = new Dictionary<int, Dictionary<int, int>>();
         Vertex3[] sectorVertices = sector.vertexArray ?? [];
         Vertex2[] sectorUvs = sector.uvArray ?? [];
         RenderWareFile.Color[] sectorColors = sector.colorArray ?? [];
+
+        int[] faceCounts = new int[meshes.Length];
+        for (int i = 0; i < sector.triangleArray.Length; i++)
+        {
+            RenderWareFile.Triangle t = sector.triangleArray[i];
+            if ((uint)t.materialIndex >= (uint)meshes.Length)
+                continue;
+            if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
+                continue;
+
+            faceCounts[t.materialIndex]++;
+        }
+
+        Dictionary<int, int>[] vertexMaps = new Dictionary<int, int>[meshes.Length];
+        for (int i = 0; i < faceCounts.Length; i++)
+        {
+            if (faceCounts[i] <= 0)
+                continue;
+
+            Mesh mesh = meshes[i];
+            if (mesh == null)
+            {
+                mesh = new Mesh(PrimitiveType.Triangle)
+                {
+                    MaterialIndex = materialOffset + i,
+                    Name = meshNames[i]
+                };
+                mesh.Faces.Capacity = faceCounts[i];
+                meshes[i] = mesh;
+            }
+            else
+            {
+                mesh.Faces.EnsureCapacity(mesh.Faces.Count + faceCounts[i]);
+            }
+
+            vertexMaps[i] = new Dictionary<int, int>();
+        }
 
         int RemapVertex(Mesh mesh, Dictionary<int, int> vertexMap, int sectorVertexIndex)
         {
@@ -179,35 +226,22 @@ internal static class AssimpSceneExporter
             return mappedIndex;
         }
 
-        foreach (RenderWareFile.Triangle t in sector.triangleArray)
+        for (int i = 0; i < sector.triangleArray.Length; i++)
         {
+            RenderWareFile.Triangle t = sector.triangleArray[i];
             if ((uint)t.materialIndex >= (uint)meshes.Length)
                 continue;
             if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
                 continue;
 
             Mesh mesh = meshes[t.materialIndex];
-            if (mesh == null)
-            {
-                mesh = new Mesh(PrimitiveType.Triangle)
-                {
-                    MaterialIndex = materialOffset + t.materialIndex,
-                    Name = meshNames[t.materialIndex]
-                };
-                meshes[t.materialIndex] = mesh;
-            }
-
-            if (!vertexMaps.TryGetValue(t.materialIndex, out Dictionary<int, int> vertexMap))
-            {
-                vertexMap = new Dictionary<int, int>();
-                vertexMaps[t.materialIndex] = vertexMap;
-            }
+            Dictionary<int, int> vertexMap = vertexMaps[t.materialIndex];
 
             int v1 = RemapVertex(mesh, vertexMap, t.vertex1);
             int v2 = RemapVertex(mesh, vertexMap, t.vertex2);
             int v3 = RemapVertex(mesh, vertexMap, t.vertex3);
 
-            mesh.Faces.Add(new Face(new int[] { v1, v2, v3 }));
+            mesh.Faces.Add(CreateTriangleFace(v1, v2, v3));
         }
     }
 
@@ -375,43 +409,179 @@ internal static class AssimpSceneExporter
             int mapped2 = RemapVertex(mesh, vertexMap, v2);
             int mapped3 = RemapVertex(mesh, vertexMap, v3);
 
-            mesh.Faces.Add(new Face([mapped1, mapped2, mapped3]));
+            mesh.Faces.Add(CreateTriangleFace(mapped1, mapped2, mapped3));
+        }
+
+        void InitializeMeshesFromFaceCounts(int[] faceCounts)
+        {
+            for (int m = 0; m < faceCounts.Length; m++)
+            {
+                if (faceCounts[m] <= 0)
+                    continue;
+
+                Material material = scene.Materials[m + totalMaterials];
+                Mesh mesh = new Mesh(PrimitiveType.Triangle)
+                {
+                    MaterialIndex = m + totalMaterials,
+                    Name = "mesh_" + material.Name.Replace("mat_", "")
+                };
+                mesh.Faces.Capacity = faceCounts[m];
+                meshes[m] = mesh;
+                vertexMaps[m] = new Dictionary<int, int>();
+            }
         }
 
         if (geo.triangles != null && geo.triangles.Length > 0)
         {
-            foreach (RenderWareFile.Triangle t in geo.triangles)
+            int[] faceCounts = new int[matList.Length];
+            for (int i = 0; i < geo.triangles.Length; i++)
+            {
+                RenderWareFile.Triangle t = geo.triangles[i];
+                if ((uint)t.materialIndex >= (uint)matList.Length)
+                    continue;
+                if ((uint)t.vertex1 >= (uint)vertices.Length || (uint)t.vertex2 >= (uint)vertices.Length || (uint)t.vertex3 >= (uint)vertices.Length)
+                    continue;
+
+                faceCounts[t.materialIndex]++;
+            }
+
+            InitializeMeshesFromFaceCounts(faceCounts);
+
+            for (int i = 0; i < geo.triangles.Length; i++)
+            {
+                RenderWareFile.Triangle t = geo.triangles[i];
                 AddTriangle(t.materialIndex, t.vertex1, t.vertex2, t.vertex3);
+            }
         }
         else if (ext?.extensionSectionList != null)
         {
-            foreach (RWSection ex in ext.extensionSectionList)
+            int[] faceCounts = new int[matList.Length];
+            bool hasBinMesh = false;
+
+            for (int s = 0; s < ext.extensionSectionList.Length; s++)
             {
-                if (ex is not BinMeshPLG_050E binmesh)
+                if (ext.extensionSectionList[s] is not BinMeshPLG_050E binmesh)
                     continue;
 
+                hasBinMesh = true;
                 BinMeshHeaderFlags primitiveFlags = binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.PrimitiveMask;
                 if (primitiveFlags == BinMeshHeaderFlags.TriangleStrip)
                 {
                     if (binmesh.binMeshList == null)
                         continue;
 
-                    foreach (BinMesh bin in binmesh.binMeshList)
-                        foreach (PickingTriangle tri in RenderWareModelFile.FilterTriangleStrip(bin.vertexIndices))
-                            AddTriangle(bin.materialIndex, tri.Vertex1, tri.Vertex2, tri.Vertex3);
+                    for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                    {
+                        BinMesh bin = binmesh.binMeshList[b];
+                        if ((uint)bin.materialIndex >= (uint)matList.Length || bin.vertexIndices == null)
+                            continue;
+
+                        int[] indices = bin.vertexIndices;
+                        int validCount = 0;
+                        for (int i = 2; i < indices.Length; i++)
+                        {
+                            int raw0 = indices[i - 2];
+                            int raw1 = indices[i - 1];
+                            int raw2 = indices[i];
+                            if (RenderWareTriangleHelpers.IsDegenerate(raw0, raw1, raw2))
+                                continue;
+                            if ((uint)raw0 >= (uint)vertices.Length || (uint)raw1 >= (uint)vertices.Length || (uint)raw2 >= (uint)vertices.Length)
+                                continue;
+
+                            validCount++;
+                        }
+
+                        faceCounts[bin.materialIndex] += validCount;
+                    }
                 }
                 else if (primitiveFlags == BinMeshHeaderFlags.TriangleList)
                 {
                     if (binmesh.binMeshList == null)
                         continue;
 
-                    foreach (BinMesh bin in binmesh.binMeshList)
-                        foreach (PickingTriangle tri in RenderWareModelFile.FilterTriangleList(bin.vertexIndices))
-                            AddTriangle(bin.materialIndex, tri.Vertex1, tri.Vertex2, tri.Vertex3);
+                    for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                    {
+                        BinMesh bin = binmesh.binMeshList[b];
+                        if ((uint)bin.materialIndex >= (uint)matList.Length || bin.vertexIndices == null)
+                            continue;
+
+                        int[] indices = bin.vertexIndices;
+                        int validCount = 0;
+                        for (int i = 0; i + 2 < indices.Length; i += 3)
+                        {
+                            int raw0 = indices[i];
+                            int raw1 = indices[i + 1];
+                            int raw2 = indices[i + 2];
+                            if ((uint)raw0 >= (uint)vertices.Length || (uint)raw1 >= (uint)vertices.Length || (uint)raw2 >= (uint)vertices.Length)
+                                continue;
+
+                            validCount++;
+                        }
+
+                        faceCounts[bin.materialIndex] += validCount;
+                    }
                 }
                 else
                 {
                     throw new Exception($"Unsupported BinMeshHeaderFlags");
+                }
+            }
+
+            if (hasBinMesh)
+            {
+                InitializeMeshesFromFaceCounts(faceCounts);
+
+                for (int s = 0; s < ext.extensionSectionList.Length; s++)
+                {
+                    if (ext.extensionSectionList[s] is not BinMeshPLG_050E binmesh)
+                        continue;
+
+                    BinMeshHeaderFlags primitiveFlags = binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.PrimitiveMask;
+                    if (primitiveFlags == BinMeshHeaderFlags.TriangleStrip)
+                    {
+                        if (binmesh.binMeshList == null)
+                            continue;
+
+                        for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                        {
+                            BinMesh bin = binmesh.binMeshList[b];
+                            if ((uint)bin.materialIndex >= (uint)matList.Length || bin.vertexIndices == null)
+                                continue;
+
+                            int[] indices = bin.vertexIndices;
+                            for (int i = 2; i < indices.Length; i++)
+                            {
+                                int raw0 = indices[i - 2];
+                                int raw1 = indices[i - 1];
+                                int raw2 = indices[i];
+                                if (RenderWareTriangleHelpers.IsDegenerate(raw0, raw1, raw2))
+                                    continue;
+                                if ((uint)raw0 >= (uint)vertices.Length || (uint)raw1 >= (uint)vertices.Length || (uint)raw2 >= (uint)vertices.Length)
+                                    continue;
+
+                                if ((i & 1) == 0)
+                                    AddTriangle(bin.materialIndex, raw0, raw1, raw2);
+                                else
+                                    AddTriangle(bin.materialIndex, raw1, raw0, raw2);
+                            }
+                        }
+                    }
+                    else if (primitiveFlags == BinMeshHeaderFlags.TriangleList)
+                    {
+                        if (binmesh.binMeshList == null)
+                            continue;
+
+                        for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                        {
+                            BinMesh bin = binmesh.binMeshList[b];
+                            if ((uint)bin.materialIndex >= (uint)matList.Length || bin.vertexIndices == null)
+                                continue;
+
+                            int[] indices = bin.vertexIndices;
+                            for (int i = 0; i + 2 < indices.Length; i += 3)
+                                AddTriangle(bin.materialIndex, indices[i], indices[i + 1], indices[i + 2]);
+                        }
+                    }
                 }
             }
         }

@@ -1882,4 +1882,547 @@ public class AssimpIOTests
                 System.IO.File.Delete(tempObjPath);
         }
     }
+
+    [Fact]
+    public void BuildExportScene_GameCubeNativeClump_MultipleAttributeChunksInvalidEntriesAndStripWinding_ExportsExpectedScene()
+    {
+        var nrm0 = SharpDX.Vector3.Normalize(new SharpDX.Vector3(0f, 1f, 0f));
+        var nrm1 = SharpDX.Vector3.Normalize(new SharpDX.Vector3(1f, 1f, 0f));
+
+        var nativeData = new NativeDataGC
+        {
+            token = 1,
+            serialNumber = 1,
+            flags = 0,
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(nrm0.X, nrm0.Y, nrm0.Z)],
+                    rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<RenderWareFile.Color>(
+                    [new RenderWareFile.Color(255, 0, 0, 255), new RenderWareFile.Color(0, 255, 0, 128)],
+                    rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(
+                    [new Vertex2(0.1f, 0.2f), new Vertex2(0.3f, 0.4f)],
+                    rwGCNVertexAttribute.rwGCNVA_TEX0),
+                // Second chunks of the same attribute types to verify concatenation without dropping entries
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(0f, 1f, 0f), new Vertex3(1f, 1f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(nrm1.X, nrm1.Y, nrm1.Z)],
+                    rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<RenderWareFile.Color>(
+                    [new RenderWareFile.Color(0, 0, 255, 255), new RenderWareFile.Color(64, 128, 192, 255)],
+                    rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(
+                    [new Vertex2(0.5f, 0.6f), new Vertex2(0.7f, 0.8f)],
+                    rwGCNVertexAttribute.rwGCNVA_TEX0)
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 7,
+                            indices =
+                            [
+                                [0, 0, 0, 0], // valid v0 (from chunk 0)
+                                [1, 0, 1, 1], // valid v1 (from chunk 0)
+                                null,         // invalid: null entry -> skipped
+                                [99, 0, 0, 0], // invalid: out-of-range position -> skipped
+                                [0, 0, 99, 0], // invalid: out-of-range color -> skipped
+                                [2, 1, 2, 2], // valid v2 (from chunk 1)
+                                [3, 1, 3, 3]  // valid v3 (from chunk 1) -> triggers odd-parity winding flip
+                            ]
+                        }
+                    ]
+                },
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 5, // out-of-range material -> skipped
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 1, 2, 2]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var nativeDataStruct = (NativeDataStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataStruct_0001));
+        nativeDataStruct.nativeDataType = NativeDataType.GameCube;
+        nativeDataStruct.nativeData = nativeData;
+        var nativeDataPlg = (NativeDataPLG_0510)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPLG_0510));
+        nativeDataPlg.nativeDataStruct = nativeDataStruct;
+
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(2f, 3f, 4f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("gc_multi")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYNATIVE | GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYNORMALS,
+                        numTriangles = 0,
+                        numVertices = 4,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        morphTargets = [new MorphTarget { hasVertices = 0, hasNormals = 0 }]
+                    },
+                    geometryExtension: new Extension_0003([nativeDataPlg]))
+            ]),
+            atomicList: [new Atomic_0014
+            {
+                atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                atomicExtension = new Extension_0003()
+            }],
+            clumpExtension: new Extension_0003());
+
+        SharpDX.Matrix worldTransform = SharpDX.Matrix.Scaling(2f, 1f, 1f) * SharpDX.Matrix.RotationZ(MathF.PI / 2f);
+        Scene scene = Assimp_IO.BuildExportScene([clump], ".png", worldTransform);
+
+        Mesh mesh = Assert.Single(scene.Meshes);
+        Assert.Equal(0, mesh.MaterialIndex);
+        Assert.Equal(4, mesh.VertexCount);
+        Assert.Equal(4, mesh.Normals.Count);
+        Assert.Equal(4, mesh.VertexColorChannels[0].Count);
+        Assert.Equal(4, mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(2, mesh.FaceCount);
+
+        // Even parity face 0: (0, 1, 2); odd parity face 1: (1, 3, 2)
+        Assert.Equal([0, 1, 2], mesh.Faces[0].Indices);
+        Assert.Equal([1, 3, 2], mesh.Faces[1].Indices);
+
+        SharpDX.Matrix combined = SharpDX.Matrix.Translation(2f, 3f, 4f) * worldTransform;
+        AssertVector3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(1f, 1f, 0f), combined), mesh.Vertices[3]);
+        AssertVector3Near(Assimp_IO.TransformNormal(nrm1, combined), mesh.Normals[3]);
+        AssertVector3Near(new SharpDX.Vector3(0.7f, 0.8f, 0f), mesh.TextureCoordinateChannels[0][3]);
+        Assert.InRange(mesh.VertexColorChannels[0][1].W, (128f / 255f) - 1e-4f, (128f / 255f) + 1e-4f);
+        Assert.InRange(mesh.VertexColorChannels[0][3].Z, (192f / 255f) - 1e-4f, (192f / 255f) + 1e-4f);
+    }
+
+    [Fact]
+    public void BuildExportScene_BinMeshStripAndListClumps_FiltersDegeneratesChecksBoundsAndPreservesWinding()
+    {
+        Vertex3[] verts =
+        [
+            new Vertex3(0f, 0f, 0f),
+            new Vertex3(1f, 0f, 0f),
+            new Vertex3(0f, 1f, 0f),
+            new Vertex3(1f, 1f, 0f),
+            new Vertex3(2f, 0f, 0f)
+        ];
+        Vertex3[] norms =
+        [
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f)
+        ];
+        Vertex2[] uvs =
+        [
+            new Vertex2(0f, 0f),
+            new Vertex2(1f, 0f),
+            new Vertex2(0f, 1f),
+            new Vertex2(1f, 1f),
+            new Vertex2(0.5f, 0.5f)
+        ];
+
+        // Strip: [0, 1, 2, 3, 3, 4, 99]
+        // i=2 (even): (0,1,2) -> valid
+        // i=3 (odd):  (1,2,3) -> valid, flipped to (2,1,3)
+        // i=4 (even): (2,3,3) -> degenerate -> skipped
+        // i=5 (odd):  (3,3,4) -> degenerate -> skipped
+        // i=6 (even): (3,4,99) -> out-of-range -> skipped
+        var stripPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleStrip,
+            numMeshes = 2,
+            totalIndexCount = 10,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 0, indexCount = 7, vertexIndices = [0, 1, 2, 3, 3, 4, 99] },
+                new BinMesh { materialIndex = 5, indexCount = 3, vertexIndices = [0, 1, 2] } // invalid material -> skipped
+            ]
+        };
+
+        var stripClump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("strip_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYNORMALS | GeometryFlags.rpGEOMETRYTEXTURED,
+                        numTriangles = 0,
+                        numVertices = verts.Length,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        textCoords = uvs,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = verts, normals = norms }]
+                    },
+                    geometryExtension: new Extension_0003([stripPlg]))
+            ]),
+            atomicList: [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            clumpExtension: new Extension_0003());
+
+        Scene stripScene = Assimp_IO.BuildExportScene([stripClump], ".png", SharpDX.Matrix.Identity);
+        Mesh stripMesh = Assert.Single(stripScene.Meshes);
+        Assert.Equal(4, stripMesh.VertexCount);
+        Assert.Equal(2, stripMesh.FaceCount);
+        Assert.Equal([0, 1, 2], stripMesh.Faces[0].Indices);
+        Assert.Equal([2, 1, 3], stripMesh.Faces[1].Indices);
+
+        // TriangleList: [0, 1, 2,  1, 99, 3,  2, 3, 4,  0] (second tri out-of-range, trailing 0 incomplete)
+        var listPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 10,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 0, indexCount = 10, vertexIndices = [0, 1, 2, 1, 99, 3, 2, 3, 4, 0] }
+            ]
+        };
+
+        var listClump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("list_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYNORMALS | GeometryFlags.rpGEOMETRYTEXTURED,
+                        numTriangles = 0,
+                        numVertices = verts.Length,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        textCoords = uvs,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = verts, normals = norms }]
+                    },
+                    geometryExtension: new Extension_0003([listPlg]))
+            ]),
+            atomicList: [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            clumpExtension: new Extension_0003());
+
+        Scene listScene = Assimp_IO.BuildExportScene([listClump], ".png", SharpDX.Matrix.Identity);
+        Mesh listMesh = Assert.Single(listScene.Meshes);
+        Assert.Equal(5, listMesh.VertexCount);
+        Assert.Equal(2, listMesh.FaceCount);
+        Assert.Equal([0, 1, 2], listMesh.Faces[0].Indices);
+        Assert.Equal([2, 3, 4], listMesh.Faces[1].Indices);
+    }
+
+    [Fact]
+    public void BuildExportScene_WorldBspAtomicSectors_SkipsOutOfRangeIndicesAndMergesSharedMaterials()
+    {
+        var sector = new AtomicSector_0009
+        {
+            atomicSectorStruct = new AtomicSectorStruct_0001
+            {
+                numVertices = 4,
+                numTriangles = 4,
+                vertexArray =
+                [
+                    new Vertex3(0f, 0f, 0f),
+                    new Vertex3(2f, 0f, 0f),
+                    new Vertex3(0f, 2f, 0f),
+                    new Vertex3(2f, 2f, 0f)
+                ],
+                uvArray =
+                [
+                    new Vertex2(0f, 0f),
+                    new Vertex2(1f, 0f),
+                    new Vertex2(0f, 1f),
+                    new Vertex2(1f, 1f)
+                ],
+                colorArray =
+                [
+                    new RenderWareFile.Color(255, 0, 0, 255),
+                    new RenderWareFile.Color(0, 255, 0, 255),
+                    new RenderWareFile.Color(0, 0, 255, 255),
+                    new RenderWareFile.Color(255, 255, 255, 255)
+                ],
+                triangleArray =
+                [
+                    new RenderWareFile.Triangle(0, 0, 1, 2),
+                    new RenderWareFile.Triangle(99, 0, 1, 2), // out-of-range material -> skipped
+                    new RenderWareFile.Triangle(0, 1, 99, 3), // out-of-range vertex -> skipped
+                    new RenderWareFile.Triangle(0, 1, 3, 2)
+                ]
+            },
+            atomicSectorExtension = new Extension_0003()
+        };
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008([CreateMaterial("bsp_m0"), CreateMaterial("bsp_unused")]),
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003()
+        };
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Translation(1f, 2f, 3f));
+        Mesh mesh = Assert.Single(scene.Meshes);
+        Assert.Equal(0, mesh.MaterialIndex);
+        Assert.Equal(4, mesh.VertexCount);
+        Assert.Equal(2, mesh.FaceCount);
+        Assert.Equal([0, 1, 2], mesh.Faces[0].Indices);
+        Assert.Equal([1, 3, 2], mesh.Faces[1].Indices);
+        AssertVector3Near(new SharpDX.Vector3(3f, 4f, 3f), mesh.Vertices[3]);
+    }
+
+    [Fact]
+    public void BuildExportScene_SyntheticWorkloads_StaysWithinAllocationBudget()
+    {
+        SharpDX.Matrix transform = SharpDX.Matrix.Scaling(2f, 1f, 1.5f) * SharpDX.Matrix.RotationY(0.5f) * SharpDX.Matrix.Translation(10f, -5f, 3f);
+
+        RWSection[] gcWorkload = CreateSyntheticGameCubeWorkload();
+        RWSection[] binMeshWorkload = CreateSyntheticBinMeshWorkload();
+        RWSection[] worldBspWorkload = CreateSyntheticWorldBspWorkload();
+
+        // Warmup to exclude one-time JIT and static initialization allocations
+        _ = Assimp_IO.BuildExportScene(gcWorkload, ".png", transform);
+        _ = Assimp_IO.BuildExportScene(binMeshWorkload, ".png", transform);
+        _ = Assimp_IO.BuildExportScene(worldBspWorkload, ".png", transform);
+
+        long gcBefore = GC.GetAllocatedBytesForCurrentThread();
+        Scene gcScene = Assimp_IO.BuildExportScene(gcWorkload, ".png", transform);
+        long gcAllocated = GC.GetAllocatedBytesForCurrentThread() - gcBefore;
+
+        long binBefore = GC.GetAllocatedBytesForCurrentThread();
+        Scene binScene = Assimp_IO.BuildExportScene(binMeshWorkload, ".png", transform);
+        long binAllocated = GC.GetAllocatedBytesForCurrentThread() - binBefore;
+
+        long bspBefore = GC.GetAllocatedBytesForCurrentThread();
+        Scene bspScene = Assimp_IO.BuildExportScene(worldBspWorkload, ".png", transform);
+        long bspAllocated = GC.GetAllocatedBytesForCurrentThread() - bspBefore;
+
+        Assert.Equal(8, gcScene.MeshCount);
+        Assert.Equal(19840, gcScene.Meshes.Sum(m => m.FaceCount));
+        Assert.True(gcAllocated < 5_000_000L, $"GameCube export allocated {gcAllocated:N0} B (expected < 5,000,000 B; baseline ~7.27 MB).");
+
+        Assert.Equal(8, binScene.MeshCount);
+        Assert.Equal(23600, binScene.Meshes.Sum(m => m.FaceCount));
+        Assert.True(binAllocated < 6_000_000L, $"BinMesh export allocated {binAllocated:N0} B (expected < 6,000,000 B; baseline ~7.12 MB).");
+
+        Assert.Equal(12, bspScene.MeshCount);
+        Assert.Equal(30000, bspScene.Meshes.Sum(m => m.FaceCount));
+        Assert.True(bspAllocated < 7_000_000L, $"World BSP export allocated {bspAllocated:N0} B (expected < 7,000,000 B; baseline ~7.78 MB).");
+    }
+
+    private static RWSection[] CreateSyntheticGameCubeWorkload(int vertexCount = 5000, int materialCount = 8, int stripCount = 80, int stripLen = 250)
+    {
+        var positions = new Vertex3[vertexCount];
+        var normals = new Vertex3[vertexCount];
+        var colors = new RenderWareFile.Color[vertexCount];
+        var uvs = new Vertex2[vertexCount];
+
+        for (int i = 0; i < vertexCount; i++)
+        {
+            positions[i] = new Vertex3((i % 100) * 0.5f, (i / 100) * 0.5f, (i % 17) * 0.25f);
+            normals[i] = new Vertex3(0.3f + (i % 5) * 0.1f, 0.7f, 0.2f);
+            colors[i] = new RenderWareFile.Color((byte)(i & 255), (byte)((i * 3) & 255), (byte)((i * 7) & 255), 255);
+            uvs[i] = new Vertex2((i % 64) / 64f, (i / 64 % 64) / 64f);
+        }
+
+        var displayList = new TriangleDeclaration[materialCount];
+        int stripsPerMat = stripCount / materialCount;
+        for (int m = 0; m < materialCount; m++)
+        {
+            var strips = new List<TriangleStrip>(stripsPerMat);
+            for (int s = 0; s < stripsPerMat; s++)
+            {
+                var indices = new List<ushort[]>(stripLen);
+                int baseIdx = ((m * stripsPerMat + s) * 61) % vertexCount;
+                for (int k = 0; k < stripLen; k++)
+                {
+                    ushort idx = (ushort)((baseIdx + k) % vertexCount);
+                    indices.Add([idx, idx, idx, idx]);
+                }
+                strips.Add(new TriangleStrip
+                {
+                    primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                    numIndices = (short)stripLen,
+                    indices = indices
+                });
+            }
+            displayList[m] = new TriangleDeclaration { MaterialIndex = m, strips = strips };
+        }
+
+        var nativeData = new NativeDataGC
+        {
+            token = 1,
+            serialNumber = 1,
+            flags = 0,
+            attr =
+            [
+                new VertexAttribute<Vertex3>(positions, rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(normals, rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<RenderWareFile.Color>(colors, rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(uvs, rwGCNVertexAttribute.rwGCNVA_TEX0)
+            ],
+            displayList = displayList
+        };
+
+        var nativeDataStruct = (NativeDataStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataStruct_0001));
+        nativeDataStruct.nativeDataType = NativeDataType.GameCube;
+        nativeDataStruct.nativeData = nativeData;
+        var nativeDataPlg = (NativeDataPLG_0510)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPLG_0510));
+        nativeDataPlg.nativeDataStruct = nativeDataStruct;
+
+        var mats = Enumerable.Range(0, materialCount).Select(i => CreateMaterial($"gc_mat_{i}")).ToArray();
+        var clump = new Clump_0010(
+            new FrameList_000E([CreateTranslationFrame(1f, 2f, 3f)], [new Extension_0003()]),
+            new GeometryList_001A([
+                new Geometry_000F(
+                    new MaterialList_0008(mats),
+                    new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYNATIVE | GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYNORMALS,
+                        numTriangles = 0,
+                        numVertices = vertexCount,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        morphTargets = [new MorphTarget { hasVertices = 0, hasNormals = 0 }]
+                    },
+                    new Extension_0003([nativeDataPlg]))
+            ]),
+            [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            new Extension_0003());
+        return [clump];
+    }
+
+    private static RWSection[] CreateSyntheticBinMeshWorkload(int vertexCount = 12000, int materialCount = 8)
+    {
+        var vertices = new Vertex3[vertexCount];
+        var normals = new Vertex3[vertexCount];
+        var uvs = new Vertex2[vertexCount];
+        var colors = new RenderWareFile.Color[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            vertices[i] = new Vertex3((i % 120) * 0.5f, (i / 120) * 0.5f, (i % 13) * 0.2f);
+            normals[i] = new Vertex3(0f, 1f, 0.25f);
+            uvs[i] = new Vertex2((i % 64) / 64f, (i / 64 % 64) / 64f);
+            colors[i] = new RenderWareFile.Color((byte)(i & 255), 128, 200, 255);
+        }
+
+        int vertsPerMat = vertexCount / materialCount;
+        var binMeshes = new BinMesh[materialCount];
+        int totalIdx = 0;
+        for (int m = 0; m < materialCount; m++)
+        {
+            int start = m * vertsPerMat;
+            var list = new List<int>(vertsPerMat * 2);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int k = 0; k < vertsPerMat; k++)
+                {
+                    list.Add(start + k);
+                    if (k > 0 && k % 60 == 0)
+                        list.Add(start + k);
+                }
+            }
+            binMeshes[m] = new BinMesh { materialIndex = m, indexCount = list.Count, vertexIndices = list.ToArray() };
+            totalIdx += list.Count;
+        }
+
+        var binPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleStrip,
+            numMeshes = materialCount,
+            totalIndexCount = totalIdx,
+            binMeshList = binMeshes
+        };
+
+        var mats = Enumerable.Range(0, materialCount).Select(i => CreateMaterial($"bin_mat_{i}")).ToArray();
+        var clump = new Clump_0010(
+            new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            new GeometryList_001A([
+                new Geometry_000F(
+                    new MaterialList_0008(mats),
+                    new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYNORMALS | GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYPRELIT,
+                        numTriangles = 0,
+                        numVertices = vertexCount,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        textCoords = uvs,
+                        vertexColors = colors,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = vertices, normals = normals }]
+                    },
+                    new Extension_0003([binPlg]))
+            ]),
+            [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            new Extension_0003());
+        return [clump];
+    }
+
+    private static RWSection[] CreateSyntheticWorldBspWorkload(int vertexCount = 15000, int materialCount = 12)
+    {
+        var vertices = new Vertex3[vertexCount];
+        var uvs = new Vertex2[vertexCount];
+        var colors = new RenderWareFile.Color[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            vertices[i] = new Vertex3((i % 150) * 1.0f, (i / 150) * 1.0f, (i % 11) * 0.3f);
+            uvs[i] = new Vertex2((i % 32) / 32f, (i / 32 % 32) / 32f);
+            colors[i] = new RenderWareFile.Color(255, (byte)(i & 255), 128, 255);
+        }
+
+        int vertsPerMat = vertexCount / materialCount;
+        int trisPerMat = vertsPerMat * 2;
+        var triangles = new RenderWareFile.Triangle[materialCount * trisPerMat];
+        int triIdx = 0;
+        for (int m = 0; m < materialCount; m++)
+        {
+            int start = m * vertsPerMat;
+            for (int t = 0; t < trisPerMat; t++)
+            {
+                ushort v1 = (ushort)(start + (t % (vertsPerMat - 2)));
+                ushort v2 = (ushort)(start + ((t + 1) % (vertsPerMat - 2)));
+                ushort v3 = (ushort)(start + ((t + 2) % (vertsPerMat - 2)));
+                triangles[triIdx++] = new RenderWareFile.Triangle((ushort)m, v1, v2, v3);
+            }
+        }
+
+        var sector = new AtomicSector_0009
+        {
+            atomicSectorStruct = new AtomicSectorStruct_0001
+            {
+                numVertices = vertexCount,
+                numTriangles = triangles.Length,
+                vertexArray = vertices,
+                uvArray = uvs,
+                colorArray = colors,
+                triangleArray = triangles
+            },
+            atomicSectorExtension = new Extension_0003()
+        };
+
+        var mats = Enumerable.Range(0, materialCount).Select(i => CreateMaterial($"bsp_mat_{i}")).ToArray();
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008(mats),
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003()
+        };
+        return [world];
+    }
 }
