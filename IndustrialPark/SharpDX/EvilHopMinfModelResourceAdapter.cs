@@ -4,7 +4,6 @@ using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace IndustrialPark;
 
@@ -48,7 +47,7 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
                 }
             }
 
-            Vector3 scale = ParseScaleVector(currentScaleValue);
+            Vector3 scale = MinfScaleParameterCodec.ParseScaleVector(currentScaleValue);
             Matrix transform = Matrix.Scaling(scale);
             cachedScaleValue = currentScaleValue;
             cachedTransformMatrix = transform;
@@ -108,25 +107,22 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
         if (parameters == null)
             return;
 
-        static string VectorToParam(Vector3 v) =>
-            string.Format(CultureInfo.InvariantCulture, "{{ {0:.0###########}, {1:.0###########}, {2:.0###########} }}", v.X, v.Y, v.Z);
-
         uint scaleHash = (uint)EMinfParamType.ScaleModel;
         for (int i = 0; i < parameters.Count; i++)
         {
             var param = parameters[i];
             if (param != null && (uint)param.HashId == scaleHash)
             {
-                Vector3 prev = ParseScaleVector(param.Value);
+                Vector3 prev = MinfScaleParameterCodec.ParseScaleVector(param.Value);
                 Vector3 next = new Vector3(prev.X * factor.X, prev.Y * factor.Y, prev.Z * factor.Z);
-                string formatted = VectorToParam(next);
+                string formatted = MinfScaleParameterCodec.FormatScaleVector(next);
                 param.Value = formatted;
                 UpdateCachedTransform(formatted, next);
                 return;
             }
         }
 
-        string newFormatted = VectorToParam(factor);
+        string newFormatted = MinfScaleParameterCodec.FormatScaleVector(factor);
         parameters.Add(new ModelInfoParameter
         {
             HashId = scaleHash,
@@ -146,7 +142,7 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
 
     private void UpdateCachedTransform(string scaleValue, Vector3 scale)
     {
-        if (!float.IsFinite(scale.X) || !float.IsFinite(scale.Y) || !float.IsFinite(scale.Z))
+        if (!MinfScaleParameterCodec.IsFiniteVector(scale))
             scale = Vector3.One;
 
         cachedScaleValue = scaleValue;
@@ -170,39 +166,4 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
 
         return null;
     }
-
-    internal static Vector3 ParseScaleVector(string paramValue)
-    {
-        if (string.IsNullOrWhiteSpace(paramValue))
-            return Vector3.One;
-
-        ReadOnlySpan<char> span = paramValue.AsSpan().Trim().Trim("{}");
-        int firstComma = span.IndexOf(',');
-        if (firstComma < 0)
-            return Vector3.One;
-
-        ReadOnlySpan<char> firstToken = span.Slice(0, firstComma);
-        ReadOnlySpan<char> rest = span.Slice(firstComma + 1);
-        int secondComma = rest.IndexOf(',');
-        if (secondComma < 0)
-            return Vector3.One;
-
-        ReadOnlySpan<char> secondToken = rest.Slice(0, secondComma);
-        ReadOnlySpan<char> afterSecond = rest.Slice(secondComma + 1);
-        int thirdComma = afterSecond.IndexOf(',');
-        ReadOnlySpan<char> thirdToken = thirdComma >= 0 ? afterSecond.Slice(0, thirdComma) : afterSecond;
-
-        if (!TryParseFiniteFloat(firstToken, out float x) ||
-            !TryParseFiniteFloat(secondToken, out float y) ||
-            !TryParseFiniteFloat(thirdToken, out float z))
-        {
-            return Vector3.One;
-        }
-
-        return new Vector3(x, y, z);
-    }
-
-    private static bool TryParseFiniteFloat(ReadOnlySpan<char> token, out float value) =>
-        float.TryParse(token.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
-        float.IsFinite(value);
 }

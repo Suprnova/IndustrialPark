@@ -148,13 +148,21 @@ public static class ArchiveModelBakeService
         return modelAssetId;
     }
 
+    internal static string BuildBakedScaleAssetName(string assetName, Vector3 scale) =>
+        string.Create(CultureInfo.InvariantCulture, $"{assetName}_{scale.X:.0###########}_{scale.Y:.0###########}_{scale.Z:.0###########}");
+
+    internal static string BuildBakedRotationAssetName(string assetName, float yaw, float pitch, float roll) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"{assetName}_{MathUtil.RadiansToDegrees(yaw):.0###########}_{MathUtil.RadiansToDegrees(pitch):.0###########}_{MathUtil.RadiansToDegrees(roll):.0###########}");
+
     public static uint ApplyBakeScaleLocal(Archive archive, AssetHost modelHost, Vector3 scale)
     {
         if (!modelHost.IsEvilHopBacked && modelHost.LegacyAsset != null)
             return ApplyBakeScaleLocal(archive, modelHost.LegacyAsset, scale);
 
         var record = modelHost.ToAssetRecord();
-        var newAssetName = record.AssetName + $"_{scale.X:.0###########}_{scale.Y:.0###########}_{scale.Z:.0###########}";
+        var newAssetName = BuildBakedScaleAssetName(record.AssetName, scale);
         var newAssetId = AssetRecord.BKDRHash(newAssetName);
 
         if (!archive.ContainsAsset(newAssetId))
@@ -189,7 +197,7 @@ public static class ArchiveModelBakeService
     public static uint ApplyBakeScaleLocal(Archive archive, IndustrialPark.Assets.Asset model, Vector3 scale)
     {
         var record = AssetService.BuildAssetRecord(model, archive.Platform);
-        var newAssetName = record.AssetName + $"_{scale.X:.0###########}_{scale.Y:.0###########}_{scale.Z:.0###########}";
+        var newAssetName = BuildBakedScaleAssetName(record.AssetName, scale);
         var newAssetId = AssetRecord.BKDRHash(newAssetName);
 
         if (!archive.ContainsAsset(newAssetId))
@@ -221,37 +229,31 @@ public static class ArchiveModelBakeService
 
     public static void ApplyScaleToModelInfoAsset(ModelInfoAsset minf, Vector3 scale)
     {
-        static string VectorToParam(Vector3 v) =>
-            string.Format(CultureInfo.InvariantCulture, "{{ {0:.0###########}, {1:.0###########}, {2:.0###########} }}", v.X, v.Y, v.Z);
-
-        static Vector3 ParseScaleVector(string paramValue)
-        {
-            if (string.IsNullOrWhiteSpace(paramValue))
-                return Vector3.One;
-            var tokens = paramValue.Trim('{', '}', ' ').Replace(" ", "").Split(',');
-            if (tokens.Length < 3)
-                return Vector3.One;
-            return new Vector3(
-                Convert.ToSingle(tokens[0], CultureInfo.InvariantCulture),
-                Convert.ToSingle(tokens[1], CultureInfo.InvariantCulture),
-                Convert.ToSingle(tokens[2], CultureInfo.InvariantCulture));
-        }
+        var parameters = minf?.Parameters;
+        if (parameters == null)
+            return;
 
         uint scaleHash = (uint)EMinfParamType.ScaleModel;
-        for (int i = 0; i < minf.Parameters.Count; i++)
+        for (int i = 0; i < parameters.Count; i++)
         {
-            if ((uint)minf.Parameters[i].HashId == scaleHash)
+            var param = parameters[i];
+            if (param != null && (uint)param.HashId == scaleHash)
             {
-                Vector3 prev = ParseScaleVector(minf.Parameters[i].Value);
-                minf.Parameters[i].Value = VectorToParam(new Vector3(prev.X * scale.X, prev.Y * scale.Y, prev.Z * scale.Z));
+                Vector3 prev = MinfScaleParameterCodec.ParseScaleVector(param.Value);
+                Vector3 next = new Vector3(prev.X * scale.X, prev.Y * scale.Y, prev.Z * scale.Z);
+                if (!MinfScaleParameterCodec.IsFiniteVector(next))
+                    next = Vector3.One;
+
+                param.Value = MinfScaleParameterCodec.FormatScaleVector(next);
                 return;
             }
         }
 
-        minf.Parameters.Add(new ModelInfoParameter
+        Vector3 targetScale = MinfScaleParameterCodec.IsFiniteVector(scale) ? scale : Vector3.One;
+        parameters.Add(new ModelInfoParameter
         {
             HashId = scaleHash,
-            Value = VectorToParam(scale)
+            Value = MinfScaleParameterCodec.FormatScaleVector(targetScale)
         });
     }
 
@@ -291,7 +293,7 @@ public static class ArchiveModelBakeService
     public static uint ApplyBakeRotationLocal(Archive archive, AssetMODL model, float yaw, float pitch, float roll)
     {
         var record = AssetService.BuildAssetRecord(model, archive.Platform);
-        var newAssetName = record.AssetName + $"_{MathUtil.RadiansToDegrees(yaw):.0###########}_{MathUtil.RadiansToDegrees(pitch):.0###########}_{MathUtil.RadiansToDegrees(roll):.0###########}";
+        var newAssetName = BuildBakedRotationAssetName(record.AssetName, yaw, pitch, roll);
         var newAssetId = AssetRecord.BKDRHash(newAssetName);
 
         if (!archive.ContainsAsset(newAssetId))
