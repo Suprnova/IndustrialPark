@@ -61,9 +61,9 @@ public static partial class SaveFileScene
         {
             int start = reader.BitPosition;
             int width = BitWidth(type);
-            if (width > reader.Buffer.Length - start)
+            if (width > reader.TotalBits - start)
             {
-                error = $"INCOMPLETE: {name} needs {width} bits at bit {start}; only {reader.Buffer.Length - start} remain. Mapping stopped.";
+                error = $"INCOMPLETE: {name} needs {width} bits at bit {start}; only {reader.TotalBits - start} remain. Mapping stopped.";
                 return false;
             }
             uint value = type switch
@@ -194,7 +194,7 @@ public static partial class SaveFileScene
             return report.ToString();
         }
         int remaining = state.TotalBits - state.ConsumedBits;
-        int setBits = new BitReader(state.CopyOriginal(), state.SavePlatform.Endianness()).Buffer.Skip(state.ConsumedBits).Count(b => b);
+        int setBits = state.CountTrailingSetBits();
         report.AppendLine($"{(state.CompleteContext ? "Layout decoded" : "Partial layout decoded")}: {state.Assets.Count(a => a.Fields.Count > 0)} assets with saved fields; {state.ConsumedBits} bits consumed (including 65 header bits).");
         report.AppendLine($"Unmapped/padding: {remaining} bits starting at bit {state.ConsumedBits}; {setBits} set. Not interpreted as asset state.");
         if (setBits != 0)

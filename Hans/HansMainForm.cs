@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.IO;
 using System.Linq;
@@ -71,7 +71,7 @@ public partial class HansMainForm : OwnerFocusForm
                 throw new InvalidDataException("Select the loaded save's game before saving. Platform conversion is supported; game conversion is not.");
             if (saveFileManager.Blocks.OfType<Section_Scene>().Any(scene =>
                 scene.SavePlatform.Endianness() != currentPlatform.Endianness() &&
-                new BitReader(scene.Data, scene.SavePlatform.Endianness()).ReadBit()) && !EnsureGameFolder())
+                BitReader.ReadBit(scene.Data, 0, scene.SavePlatform.Endianness())) && !EnsureGameFolder())
                 return false;
             saveFileManager.WriteFile(path, currentGame, currentPlatform, out string comment, gameFolder);
             currentFile = path;

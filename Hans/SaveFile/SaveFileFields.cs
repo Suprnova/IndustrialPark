@@ -31,9 +31,14 @@ public sealed class SaveFileFields
 
     internal byte[] ConvertTo(Endianness target)
     {
-        byte[] result = ConvertSerialWords(getData(), endian, target);
+        byte[] source = getData();
+        byte[] result = ConvertSerialWords(source, endian, target);
+        var reader = new BitReader(source, endian);
         foreach (var field in layout)
-            ReadField(field.Name, field.Type, field.Offset).WriteTo(result, target);
+        {
+            uint bits = ReadFieldBits(reader, field.Type, field.Offset);
+            SceneField.WriteBits(result, field.Offset, field.Type, bits, target);
+        }
         return result;
     }
 
@@ -45,12 +50,10 @@ public sealed class SaveFileFields
         return group;
     }
 
-    private SceneField ReadField(string name, DataType type, int offset)
+    private static uint ReadFieldBits(BitReader reader, DataType type, int offset)
     {
-        var reader = new BitReader(getData(), endian);
-        for (int remaining = offset; remaining > 0; remaining -= Math.Min(remaining, 32))
-            reader.ReadBits(Math.Min(remaining, 32));
-        uint bits = type switch
+        reader.Seek(offset);
+        return type switch
         {
             DataType.Bit1 => reader.ReadB1(),
             DataType.U8 => reader.ReadByte(),
@@ -58,6 +61,12 @@ public sealed class SaveFileFields
             DataType.U32 => reader.ReadUInt32(),
             _ => throw new ArgumentOutOfRangeException(nameof(type))
         };
+    }
+
+    private SceneField ReadField(string name, DataType type, int offset)
+    {
+        var reader = new BitReader(getData(), endian);
+        uint bits = ReadFieldBits(reader, type, offset);
         return new SceneField(name, type, offset, bits, endian);
     }
 

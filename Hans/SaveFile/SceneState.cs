@@ -69,17 +69,26 @@ public class SceneField
     internal uint Bits => bits;
     internal string FormattedValue => Value is float f ? f.ToString("R", CultureInfo.InvariantCulture) : Convert.ToString(Value, CultureInfo.InvariantCulture);
 
-    internal void WriteTo(byte[] data, Endianness? targetEndian = null)
+    internal void WriteTo(byte[] data, Endianness? targetEndian = null) =>
+        WriteBits(data, BitOffset, Type, bits, targetEndian ?? endian);
+
+    internal static void WriteBits(byte[] data, int bitOffset, DataType type, uint bits, Endianness order)
     {
-        Endianness order = targetEndian ?? endian;
-        string serialBits = SerialBits(order);
-        for (int i = 0; i < serialBits.Length; i++)
+        int bitWidth = SaveFileScene.BitWidth(type);
+        bool directBitOrder = type is DataType.Bit1 or DataType.Bit7 || order == Endianness.Little;
+        int byteCountMinusOne = (bitWidth >> 3) - 1;
+        bool isBigEndian = order == Endianness.Big;
+
+        for (int i = 0; i < bitWidth; i++)
         {
-            int position = BitOffset + i;
-            int byteInWord = position % 32 / 8;
-            int index = position / 32 * 4 + (order == Endianness.Big ? 3 - byteInWord : byteInWord);
-            byte mask = (byte)(1 << (position % 8));
-            if (serialBits[i] == '1')
+            int valueBit = directBitOrder
+                ? i
+                : ((byteCountMinusOne - (i >> 3)) << 3) + (i & 7);
+            int position = bitOffset + i;
+            int byteInWord = (position & 31) >> 3;
+            int index = ((position >> 5) << 2) + (isBigEndian ? 3 - byteInWord : byteInWord);
+            byte mask = (byte)(1 << (position & 7));
+            if ((bits & (1u << valueBit)) != 0)
                 data[index] |= mask;
             else
                 data[index] &= (byte)~mask;
@@ -152,6 +161,8 @@ public class SceneState
     public string Error { get; }
     public bool IsVisited => Header.Count > 0 && Header[0].Bits != 0;
     public int TotalBits => originalData.Length * 8;
+    internal bool ReadOriginalBit(int bitOffset) => BitReader.ReadBit(originalData, bitOffset, SavePlatform.Endianness());
+    internal int CountTrailingSetBits() => BitReader.CountSetBitsFrom(originalData, ConsumedBits, SavePlatform.Endianness());
     internal byte[] CopyOriginal() => (byte[])originalData.Clone();
     internal IEnumerable<SceneField> AllFields => Header.Concat(Assets.SelectMany(a => a.Fields));
 }

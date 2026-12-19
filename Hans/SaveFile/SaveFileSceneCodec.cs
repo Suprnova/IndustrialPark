@@ -48,11 +48,20 @@ public static partial class SaveFileScene
     {
         if (data.Length % 4 != 0)
             throw new InvalidDataException("Serial buffers must contain complete 32-bit words.");
-        using var reader = new EndianBinaryReader(data, source);
-        using var writer = new EndianBinaryWriter(target);
-        while (!reader.EndOfStream)
-            writer.Write(reader.ReadUInt32());
-        return writer.ToArray();
+        byte[] result = new byte[data.Length];
+        if (source == target)
+        {
+            Buffer.BlockCopy(data, 0, result, 0, data.Length);
+            return result;
+        }
+        for (int i = 0; i < data.Length; i += 4)
+        {
+            result[i] = data[i + 3];
+            result[i + 1] = data[i + 2];
+            result[i + 2] = data[i + 1];
+            result[i + 3] = data[i];
+        }
+        return result;
     }
 
     public static byte[] ConvertTo(Section_Scene scene, Platform platform, string gameFolder)
@@ -61,7 +70,7 @@ public static partial class SaveFileScene
         if (scene.SavePlatform.Endianness() == platform.Endianness())
             return scene.Data.ToArray();
         byte[] result = ConvertSerialWords(scene.Data, scene.SavePlatform.Endianness(), platform.Endianness());
-        if (!new BitReader(scene.Data, scene.SavePlatform.Endianness()).ReadBit())
+        if (!BitReader.ReadBit(scene.Data, 0, scene.SavePlatform.Endianness()))
             return result;
         var state = Read(scene, gameFolder);
         if (state.Error != null || !state.CompleteContext)
@@ -79,7 +88,7 @@ public static partial class SaveFileScene
             throw new InvalidOperationException("The scene state has no scene ID.");
         if (state.Error != null)
             throw new InvalidDataException("Cannot write an incomplete scene layout.");
-        bool originalVisited = new BitReader(state.CopyOriginal(), state.SavePlatform.Endianness()).ReadBit();
+        bool originalVisited = state.ReadOriginalBit(0);
         if (state.IsVisited != originalVisited)
             throw new InvalidOperationException("Changing the scene visited flag is not supported.");
         var section = new Section_Scene { SceneID = state.SceneID.ToUpperInvariant(), Data = state.CopyOriginal(), SavePlatform = state.SavePlatform };
