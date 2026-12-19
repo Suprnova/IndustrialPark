@@ -167,6 +167,7 @@ public partial class AssetRenderer
                     }
                     else if (renderAdapter != null)
                     {
+                        RefreshRenderAdapterModelIndex(renderAdapter);
                         renderContext?.CalculateTransformation(renderAdapter);
                     }
                 };

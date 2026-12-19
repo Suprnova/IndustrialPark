@@ -2,6 +2,7 @@ using IndustrialPark.Assets;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 
 namespace IndustrialPark;
@@ -157,6 +158,9 @@ public sealed class DupcRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     public override object TargetAsset => dupc;
     public override bool IsSelected => dupc.isSelected;
     public override Matrix World => inner.World;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        inner.CollectReferencedModelIds(renderer, modelIds);
 
     public override void CalculateTransformation(SharpRenderer renderer) => inner.CalculateTransformation(renderer);
 

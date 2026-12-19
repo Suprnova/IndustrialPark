@@ -2,6 +2,7 @@ using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
@@ -22,6 +23,8 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
     }
 
     public override bool IsWidget => true;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) { }
 
     private TriggerShape ResolveTriggerShape() =>
         trigger.Kind switch

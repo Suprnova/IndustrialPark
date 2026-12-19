@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
@@ -294,6 +295,13 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public override bool IsSelected => host.IsSelected;
     public override Matrix World => inner.World;
     public Vector3 UvAnimOffset => inner.UvAnimOffset;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+    {
+        var template = dupc.Template;
+        if (template != null)
+            AddReferencedModelId(modelIds, template.Physical.ModelId.Value);
+    }
 
     public Matrix LocalWorld(SharpRenderer renderer = null) => inner.LocalWorld(renderer);
 

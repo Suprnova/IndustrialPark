@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
@@ -40,6 +41,9 @@ public sealed class EvilHopModelFallbackDynaRenderAdapter : AssetRenderAdapterBa
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, getModelId());
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -146,6 +150,15 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+    {
+        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        {
+            AddReferencedModelId(modelIds, tpikEntry.Model);
+            AddReferencedModelId(modelIds, tpikEntry.PulseModel);
+        }
+    }
 
     private uint TypeHash => inPickup.Physical.TypeHash;
     private Vector3 PositionVector => new(inPickup.Physical.Position.X, inPickup.Physical.Position.Y, inPickup.Physical.Position.Z);

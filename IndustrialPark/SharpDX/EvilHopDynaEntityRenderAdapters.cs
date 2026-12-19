@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
@@ -35,6 +36,9 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, ModelAssetId);
 
     private uint ModelAssetId => enemy switch
     {
@@ -161,6 +165,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, ResolveRingModelAssetId(renderer?.SceneState));
 
     private static uint ResolveRingModelAssetId(SharpRenderer renderer) =>
         ResolveRingModelAssetId(renderer?.SceneState ?? renderer?.Assets?.SceneState);
@@ -325,6 +332,9 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, ModelAssetId);
 
     private Vector3 ResolvePosition() =>
         EvilHopHostLookups.TryGetMarkerPosition(host, teleport.MarkerId.Value, out var pos)
