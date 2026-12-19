@@ -67,6 +67,6 @@ public class AssetAddedAction : IReversibleAction
 
     public void UpdateAssetData(byte[] data)
     {
-        Record = Record with { Data = data };
+        Record = Record with { Data = data, FileSize = data?.Length ?? 0 };
     }
 }
