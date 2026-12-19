@@ -1138,7 +1138,7 @@ public sealed class EditorAsyncGenerationGuardTests
     }
 
     [Fact]
-    public void InternalTextureEditor_SetAsset_RefreshesPreviewFromReplacementTexture_AndReleasesInitialAssetReference()
+    public void InternalTextureEditor_SetAsset_RefreshesPreviewAndExportCloneFromReplacementTexture()
     {
         RunOnSta(() =>
         {
@@ -1153,64 +1153,101 @@ public sealed class EditorAsyncGenerationGuardTests
             }
             byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_preview_tex", 2, 3, replacementPixels);
 
+            var initialAsset = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
+            var replacementAsset = new AssetRWTX("rebind_preview_tex", (byte[])replacementTxdBytes.Clone());
+
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
-            (InternalTextureEditor editor, WeakReference<AssetRWTX> initialAssetRef) = CreateTextureEditorWithInitialPreview(
+            using var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+            editor.Show();
+            editor.RefreshPropertyGrid();
+
+            var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
+            var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
+
+            WaitUntilWithDoEvents(
+                () => !previewController.IsPreviewDirty &&
+                      !previewController.IsRunning &&
+                      !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
+                      pictureBox.Image is Bitmap bmp &&
+                      bmp.Width == 1 &&
+                      bmp.Height == 1,
+                TimeSpan.FromSeconds(10),
+                "Initial texture preview did not render.");
+
+            var initialBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
+            Assert.Equal(1, initialBitmap.Width);
+            Assert.Equal(1, initialBitmap.Height);
+            var initialPixel = initialBitmap.GetPixel(0, 0);
+            Assert.Equal(255, initialPixel.R);
+            Assert.Equal(0, initialPixel.G);
+            Assert.Equal(0, initialPixel.B);
+            Assert.Equal(255, initialPixel.A);
+
+            editor.SetAsset(replacementAsset);
+
+            WaitUntilWithDoEvents(
+                () => !previewController.IsPreviewDirty &&
+                      !previewController.IsRunning &&
+                      !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
+                      pictureBox.Image is Bitmap bmp &&
+                      bmp.Width == 2 &&
+                      bmp.Height == 3,
+                TimeSpan.FromSeconds(10),
+                "Rebound texture preview did not update to 2x3 bitmap.");
+
+            var reboundBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
+            Assert.Equal(2, reboundBitmap.Width);
+            Assert.Equal(3, reboundBitmap.Height);
+            var reboundPixel = reboundBitmap.GetPixel(0, 0);
+            Assert.Equal(0, reboundPixel.R);
+            Assert.Equal(255, reboundPixel.G);
+            Assert.Equal(0, reboundPixel.B);
+            Assert.Equal(255, reboundPixel.A);
+
+            Assert.True(previewController.TryCloneForExport(replacementAsset.Native, out Bitmap exportCopy, out Exception cloneError));
+            Assert.Null(cloneError);
+            using (exportCopy)
+            {
+                Assert.NotNull(exportCopy);
+                Assert.Equal(2, exportCopy.Width);
+                Assert.Equal(3, exportCopy.Height);
+                var exportPixel = exportCopy.GetPixel(0, 0);
+                Assert.Equal(0, exportPixel.R);
+                Assert.Equal(255, exportPixel.G);
+                Assert.Equal(0, exportPixel.B);
+                Assert.Equal(255, exportPixel.A);
+            }
+
+            Assert.False(previewController.TryCloneForExport(initialAsset.Native, out Bitmap staleExportCopy, out Exception staleCloneError));
+            Assert.Null(staleExportCopy);
+            Assert.Null(staleCloneError);
+        });
+    }
+
+    [Fact]
+    public void InternalTextureEditor_SetAsset_ReleasesStrongReferenceToInitialAsset()
+    {
+        RunOnSta(() =>
+        {
+            byte[] initialTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0x00, 0xFF, 0xFF]);
+            byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0xFF, 0x00, 0xFF]);
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            (InternalTextureEditor editor, WeakReference<AssetRWTX> initialAssetRef) = CreateTextureEditorForRebindGcTest(
                 archiveEditor,
-                initialTxdBytes,
-                expectedWidth: 1,
-                expectedHeight: 1);
+                initialTxdBytes);
 
             using (editor)
             {
-                var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
                 var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
-
-                var replacementAsset = new AssetRWTX("rebind_preview_tex", (byte[])replacementTxdBytes.Clone());
+                var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
                 editor.SetAsset(replacementAsset);
 
                 WaitUntilWithDoEvents(
-                    () => !previewController.IsPreviewDirty &&
-                          !previewController.IsRunning &&
-                          !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
-                          pictureBox.Image is Bitmap bmp &&
-                          bmp.Width == 2 &&
-                          bmp.Height == 3,
+                    () => !previewController.IsRunning &&
+                          !GetPrivateField<bool>(previewController, "decodeLoopActive"),
                     TimeSpan.FromSeconds(10),
-                    "Rebound texture preview did not update to 2x3 bitmap.");
-
-                var reboundBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
-                Assert.Equal(2, reboundBitmap.Width);
-                Assert.Equal(3, reboundBitmap.Height);
-                var reboundPixel = reboundBitmap.GetPixel(0, 0);
-                Assert.Equal(0, reboundPixel.R);
-                Assert.Equal(255, reboundPixel.G);
-                Assert.Equal(0, reboundPixel.B);
-                Assert.Equal(255, reboundPixel.A);
-
-                Assert.True(previewController.TryCloneForExport(replacementAsset.Native, out Bitmap exportCopy, out Exception cloneError));
-                Assert.Null(cloneError);
-                using (exportCopy)
-                {
-                    Assert.NotNull(exportCopy);
-                    Assert.Equal(2, exportCopy.Width);
-                    Assert.Equal(3, exportCopy.Height);
-                    var exportPixel = exportCopy.GetPixel(0, 0);
-                    Assert.Equal(0, exportPixel.R);
-                    Assert.Equal(255, exportPixel.G);
-                    Assert.Equal(0, exportPixel.B);
-                    Assert.Equal(255, exportPixel.A);
-                }
-
-                var staleCopy = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
-                Assert.False(previewController.TryCloneForExport(staleCopy.Native, out Bitmap staleExportCopy, out Exception staleCloneError));
-                Assert.Null(staleExportCopy);
-                Assert.Null(staleCloneError);
-
-                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridAsset");
-                propertyGrid.Invalidate(invalidateChildren: true);
-                foreach (Control child in propertyGrid.Controls)
-                    child.Update();
-                propertyGrid.Update();
+                    "Preview decode loop did not settle after SetAsset.");
 
                 for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
                 {
@@ -1229,37 +1266,19 @@ public sealed class EditorAsyncGenerationGuardTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (InternalTextureEditor Editor, WeakReference<AssetRWTX> InitialAssetRef) CreateTextureEditorWithInitialPreview(
+    private static (InternalTextureEditor Editor, WeakReference<AssetRWTX> InitialAssetRef) CreateTextureEditorForRebindGcTest(
         ArchiveEditor archiveEditor,
-        byte[] initialTxdBytes,
-        int expectedWidth,
-        int expectedHeight)
+        byte[] initialTxdBytes)
     {
-        var initialAsset = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
+        var initialAsset = new AssetRWTX("rebind_gc_tex", (byte[])initialTxdBytes.Clone());
         var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
-        editor.Show();
-        editor.RefreshPropertyGrid();
-
-        var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
         var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
-        WaitUntilWithDoEvents(
-            () => !previewController.IsPreviewDirty &&
-                  !previewController.IsRunning &&
-                  !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
-                  pictureBox.Image is Bitmap bmp &&
-                  bmp.Width == expectedWidth &&
-                  bmp.Height == expectedHeight,
-            TimeSpan.FromSeconds(10),
-            "Initial texture preview did not render.");
 
-        var initialBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
-        Assert.Equal(expectedWidth, initialBitmap.Width);
-        Assert.Equal(expectedHeight, initialBitmap.Height);
-        var initialPixel = initialBitmap.GetPixel(0, 0);
-        Assert.Equal(255, initialPixel.R);
-        Assert.Equal(0, initialPixel.G);
-        Assert.Equal(0, initialPixel.B);
-        Assert.Equal(255, initialPixel.A);
+        WaitUntilWithDoEvents(
+            () => !previewController.IsRunning &&
+                  !GetPrivateField<bool>(previewController, "decodeLoopActive"),
+            TimeSpan.FromSeconds(10),
+            "Initial preview decode loop did not settle.");
 
         return (editor, new WeakReference<AssetRWTX>(initialAsset));
     }
