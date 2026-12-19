@@ -1515,4 +1515,371 @@ public class AssimpIOTests
         Assert.Equal("mesh_world_mat2", worldMat2Mesh.Name);
         AssertVector3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(10f, 0f, 0f), worldTransform), worldMat2Mesh.Vertices[0]);
     }
+
+    private static Scene CreateTwoMeshImportScene()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+
+        scene.Materials.Add(new Material
+        {
+            Name = "mat0",
+            ColorDiffuse = new System.Numerics.Vector4(0.25f, 0.5f, 0.75f, 1f),
+            ColorAmbient = new System.Numerics.Vector4(0.1f, 0.2f, 0.3f, 0.4f),
+            ColorSpecular = new System.Numerics.Vector4(0.5f, 0.6f, 0.7f, 0.8f)
+        });
+        scene.Materials.Add(new Material
+        {
+            Name = "mat1",
+            ColorDiffuse = new System.Numerics.Vector4(0.8f, 0.4f, 0.2f, 0.9f),
+            ColorAmbient = new System.Numerics.Vector4(0.2f, 0.2f, 0.2f, 0.5f),
+            ColorSpecular = new System.Numerics.Vector4(0.3f, 0.3f, 0.3f, 0.6f)
+        });
+
+        var mesh0 = new Mesh("quad0", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Normals.AddRange([new(0f, 0f, 1f), new(0f, 0f, 1f), new(0f, 0f, 1f), new(0f, 0f, 1f)]);
+        mesh0.TextureCoordinateChannels[0].AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.TextureCoordinateChannels[1].AddRange([new(0.1f, 0.2f, 0f), new(0.3f, 0.4f, 0f), new(0.5f, 0.6f, 0f), new(0.7f, 0.8f, 0f)]);
+        mesh0.VertexColorChannels[0].AddRange([
+            new(1f, 0f, 0f, 1f),
+            new(0f, 1f, 0f, 1f),
+            new(0f, 0f, 1f, 1f),
+            new(1f, 1f, 0f, 1f)
+        ]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+        mesh0.Faces.Add(new Face([0, 2, 3]));
+
+        var mesh1 = new Mesh("tri1", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Normals.AddRange([new(0f, 1f, 0f), new(0f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh1.TextureCoordinateChannels[0].AddRange([new(0.2f, 0.3f, 0f), new(0.4f, 0.5f, 0f), new(0.6f, 0.7f, 0f)]);
+        mesh1.Faces.Add(new Face([0, 1, 2]));
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+        return scene;
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_NullSettings_SkipsStripifierAndEmitsExactFaceOrderTriangles()
+    {
+        Scene scene = CreateTwoMeshImportScene();
+        int stripifierCalls = 0;
+
+        bool StripifierSpy(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            stripifierCalls++;
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(
+            Assimp_IO.BuildDFFFromScene(scene, settings: null, tryGenerateStrips: StripifierSpy));
+
+        Assert.Equal(0, stripifierCalls);
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        Assert.Empty(geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>());
+        Assert.False(geo.geometryStruct.GeometryTristrip);
+        Assert.False(geo.geometryStruct.GeometryModulateMaterialColor);
+        Assert.Equal(7, geo.geometryStruct.numVertices);
+        Assert.Equal(3, geo.geometryStruct.numTriangles);
+
+        RenderWareFile.Triangle[] expectedTriangles =
+        [
+            new RenderWareFile.Triangle(0, 0, 1, 2),
+            new RenderWareFile.Triangle(0, 0, 2, 3),
+            new RenderWareFile.Triangle(1, 4, 5, 6)
+        ];
+        Assert.Equal(expectedTriangles, geo.geometryStruct.triangles);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, true, true, false)]
+    public void BuildDFFFromScene_BinMeshDisabled_SkipsStripifierAndPreservesFlagSemantics(
+        bool geoTriangles, bool triStrips, bool multiAtomic, bool ignoreMeshColors)
+    {
+        Scene scene = CreateTwoMeshImportScene();
+        int stripifierCalls = 0;
+
+        bool StripifierSpy(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            stripifierCalls++;
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = false,
+                GeoTriangles = geoTriangles,
+                TriStrips = triStrips,
+                MultiAtomic = multiAtomic,
+                IgnoreMeshColors = ignoreMeshColors,
+                CollTree = true,
+                Normals = true,
+                TexCoords = true,
+                VertexColors = true
+            },
+            StripifierSpy));
+
+        Assert.Equal(0, stripifierCalls);
+        Assert.Equal(multiAtomic ? 2 : 1, clump.geometryList.geometryList.Length);
+
+        bool expectedGeometryTristrip = !geoTriangles && triStrips;
+        foreach (Geometry_000F geo in clump.geometryList.geometryList)
+        {
+            Assert.Empty(geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>());
+            Assert.Equal(expectedGeometryTristrip, geo.geometryStruct.GeometryTristrip);
+            Assert.Equal(!ignoreMeshColors, geo.geometryStruct.GeometryModulateMaterialColor);
+
+            if (geoTriangles)
+                Assert.Single(geo.geometryExtension.extensionSectionList.OfType<CollisionPLG_011D_Pre36001>());
+            else
+                Assert.Empty(geo.geometryExtension.extensionSectionList.OfType<CollisionPLG_011D_Pre36001>());
+
+            MaterialStruct_0001 mat0 = geo.materialList.materialList[0].materialStruct;
+            if (ignoreMeshColors)
+            {
+                Assert.Equal(new RenderWareFile.Color(255, 255, 255, 255), mat0.color);
+                Assert.Equal(1f, mat0.diffuse);
+                Assert.Equal(1f, mat0.ambient);
+                Assert.Equal(1f, mat0.specular);
+            }
+            else
+            {
+                Assert.NotEqual(new RenderWareFile.Color(255, 255, 255, 255), mat0.color);
+            }
+        }
+
+        if (!geoTriangles)
+        {
+            Assert.All(clump.geometryList.geometryList, geo => Assert.Empty(geo.geometryStruct.triangles));
+        }
+        else if (!multiAtomic)
+        {
+            GeometryStruct_0001 geo = clump.geometryList.geometryList[0].geometryStruct;
+            Assert.Equal(
+                [
+                    new RenderWareFile.Triangle(0, 0, 1, 2),
+                    new RenderWareFile.Triangle(0, 0, 2, 3),
+                    new RenderWareFile.Triangle(1, 4, 5, 6)
+                ],
+                geo.triangles);
+        }
+        else
+        {
+            Assert.Equal(
+                [
+                    new RenderWareFile.Triangle(0, 0, 1, 2),
+                    new RenderWareFile.Triangle(0, 0, 2, 3)
+                ],
+                clump.geometryList.geometryList[0].geometryStruct.triangles);
+            Assert.Equal(
+                [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                clump.geometryList.geometryList[1].geometryStruct.triangles);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, true, true, true)]
+    public void BuildDFFFromScene_BinMeshEnabled_BuildsBinMeshAndGuardsTriangleGeneration(
+        bool geoTriangles, bool triStrips, bool multiAtomic, bool ignoreMeshColors)
+    {
+        Scene scene = CreateTwoMeshImportScene();
+        int stripifierCalls = 0;
+
+        bool StripifierWrapper(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            stripifierCalls++;
+            var stripifier = new NvTriStripDotNet.NvStripifier
+            {
+                StitchStrips = true,
+                CacheSize = 16,
+                ListsOnly = listsOnly,
+                UseRestart = false
+            };
+            bool ok = stripifier.GenerateStrips(indices, out NvTriStripDotNet.PrimitiveGroup[] primitives, true);
+            outputIndices = ok ? primitives.SelectMany(p => p.Indices.Select(i => (int)i)).ToArray() : [];
+            return ok;
+        }
+
+        var settings = new ImportModelSettings
+        {
+            BinMesh = true,
+            GeoTriangles = geoTriangles,
+            TriStrips = triStrips,
+            MultiAtomic = multiAtomic,
+            IgnoreMeshColors = ignoreMeshColors,
+            CollTree = true,
+            Normals = true,
+            TexCoords = true,
+            VertexColors = true
+        };
+
+        Clump_0010 clumpWithSpy = Assert.IsType<Clump_0010>(
+            Assimp_IO.BuildDFFFromScene(scene, settings, StripifierWrapper));
+        Clump_0010 clumpDirect = Assert.IsType<Clump_0010>(
+            Assimp_IO.BuildDFFFromScene(scene, settings, tryGenerateStrips: null));
+
+        Assert.Equal(2, stripifierCalls);
+        Assert.Equal(multiAtomic ? 2 : 1, clumpWithSpy.geometryList.geometryList.Length);
+        Assert.Equal(clumpWithSpy.geometryList.geometryList.Length, clumpDirect.geometryList.geometryList.Length);
+
+        for (int g = 0; g < clumpWithSpy.geometryList.geometryList.Length; g++)
+        {
+            Geometry_000F spyGeo = clumpWithSpy.geometryList.geometryList[g];
+            Geometry_000F directGeo = clumpDirect.geometryList.geometryList[g];
+
+            Assert.Equal(triStrips, directGeo.geometryStruct.GeometryTristrip);
+            Assert.Equal(!ignoreMeshColors, directGeo.geometryStruct.GeometryModulateMaterialColor);
+
+            BinMeshPLG_050E spyBin = spyGeo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+            BinMeshPLG_050E directBin = directGeo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+            Assert.Equal(triStrips ? BinMeshHeaderFlags.TriangleStrip : BinMeshHeaderFlags.TriangleList, directBin.binMeshHeaderFlags);
+            Assert.Equal(spyBin.numMeshes, directBin.numMeshes);
+            Assert.Equal(spyBin.totalIndexCount, directBin.totalIndexCount);
+            for (int b = 0; b < spyBin.binMeshList.Length; b++)
+                Assert.Equal(spyBin.binMeshList[b].vertexIndices, directBin.binMeshList[b].vertexIndices);
+
+            Assert.Equal(spyGeo.geometryStruct.triangles, directGeo.geometryStruct.triangles);
+            if (geoTriangles)
+            {
+                Assert.NotEmpty(directGeo.geometryStruct.triangles);
+                Assert.Single(directGeo.geometryExtension.extensionSectionList.OfType<CollisionPLG_011D_Pre36001>());
+            }
+            else
+            {
+                Assert.Empty(directGeo.geometryStruct.triangles);
+                Assert.Empty(directGeo.geometryExtension.extensionSectionList.OfType<CollisionPLG_011D_Pre36001>());
+            }
+        }
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_BinMeshDisabled_SkipsNonTriangleFacesAndOutOfRangeIndices()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var meshValidMat = new Mesh("mixed", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        meshValidMat.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        meshValidMat.Faces.Add(new Face([0, 1, 2]));                         // valid triangle 0
+        meshValidMat.Faces.Add(new Face([0, 1]));                            // line (IndexCount != 3) -> skipped
+        meshValidMat.Faces.Add(new Face([0, 1, 2, 3]));                      // quad (IndexCount != 3) -> skipped
+        meshValidMat.Faces.Add(new Face([-1, 1, 2]));                        // negative index -> skipped
+        meshValidMat.Faces.Add(new Face([0, ushort.MaxValue + 1, 2]));       // > ushort.MaxValue -> skipped
+        meshValidMat.Faces.Add(new Face([0, 2, 3]));                         // valid triangle 1
+
+        var meshOutOfRangeMat = new Mesh("badMat", PrimitiveType.Triangle) { MaterialIndex = -1 };
+        meshOutOfRangeMat.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        meshOutOfRangeMat.Faces.Add(new Face([0, 1, 2]));                    // negative materialIndex -> skipped
+
+        scene.Meshes.Add(meshValidMat);
+        scene.Meshes.Add(meshOutOfRangeMat);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+
+        int stripifierCalls = 0;
+        bool StripifierSpy(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            stripifierCalls++;
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = false,
+                GeoTriangles = true,
+                TriStrips = true,
+                MultiAtomic = false,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierSpy));
+
+        Assert.Equal(0, stripifierCalls);
+        GeometryStruct_0001 geo = Assert.Single(clump.geometryList.geometryList).geometryStruct;
+        Assert.False(geo.GeometryTristrip);
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3)
+            ],
+            geo.triangles);
+    }
+
+    [Fact]
+    public void CreateDFFFromAssimp_FlipUVsOption_PreservesExpectedUVOrientation()
+    {
+        string tempObjPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ip_flipuv_{Guid.NewGuid():N}.obj");
+        try
+        {
+            System.IO.File.WriteAllText(tempObjPath, """
+                v 0 0 0
+                v 1 0 0
+                v 0 1 0
+                vt 0.25 0.2
+                vt 0.75 0.2
+                vt 0.25 0.8
+                f 1/1 2/2 3/3
+                """);
+
+            Clump_0010 defaultFlip = Assert.IsType<Clump_0010>(Assimp_IO.CreateDFFFromAssimp(
+                tempObjPath,
+                new ImportModelSettings { FlipUVs = false, TexCoords = true, Normals = false, BinMesh = false }));
+
+            Clump_0010 skipFlip = Assert.IsType<Clump_0010>(Assimp_IO.CreateDFFFromAssimp(
+                tempObjPath,
+                new ImportModelSettings { FlipUVs = true, TexCoords = true, Normals = false, BinMesh = false }));
+
+            Vertex2[] defaultUVs = defaultFlip.geometryList.geometryList[0].geometryStruct.textCoords;
+            Vertex2[] skipFlipUVs = skipFlip.geometryList.geometryList[0].geometryStruct.textCoords;
+
+            Assert.Equal(3, defaultUVs.Length);
+            Assert.Equal(3, skipFlipUVs.Length);
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.InRange(defaultUVs[i].X, skipFlipUVs[i].X - 1e-4f, skipFlipUVs[i].X + 1e-4f);
+                Assert.InRange(defaultUVs[i].Y, (1f - skipFlipUVs[i].Y) - 1e-4f, (1f - skipFlipUVs[i].Y) + 1e-4f);
+            }
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempObjPath))
+                System.IO.File.Delete(tempObjPath);
+        }
+    }
 }
