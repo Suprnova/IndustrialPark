@@ -127,7 +127,8 @@ public class TextureCollaboratorTests
 
     private static string CreateTempPng(int width, int height)
     {
-        string path = Path.Combine(Path.GetTempPath(), $"ip_tex_test_{Guid.NewGuid():N}.png");
+        string shortName = "t" + Guid.NewGuid().ToString("N")[..8];
+        string path = Path.Combine(Path.GetTempPath(), $"{shortName}.png");
         using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
