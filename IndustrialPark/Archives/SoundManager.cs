@@ -11,6 +11,7 @@ public class SoundManager
     private readonly ArchiveSession session;
     private readonly AssetRepository assetRepository;
     private readonly LayerRepository layerRepository;
+    private SoundInfoBatchState activeBatch;
 
     public SoundManager(
         ArchiveSession session,
@@ -26,15 +27,73 @@ public class SoundManager
 
     private IEnumerable<AssetHost> JawDataHosts => assetRepository.Hosts.Where(host => host.AssetType == AssetType.JawDataTable);
 
+    public IDisposable BeginSoundInfoBatch()
+    {
+        activeBatch ??= new SoundInfoBatchState();
+        activeBatch.Depth++;
+        return new SoundInfoBatchScope(this, activeBatch);
+    }
+
+    private void EndSoundInfoBatch(SoundInfoBatchState state)
+    {
+        if (state.Depth <= 0)
+            return;
+
+        state.Depth--;
+        if (state.Depth > 0)
+            return;
+
+        if (ReferenceEquals(activeBatch, state))
+            activeBatch = null;
+
+        if (state.HasAddedSounds && state.SoundInfoHost != null)
+        {
+            if (state.EvilHopSoundInfo != null)
+                EvilHopSoundInfoAdapter.NormalizeEntryOrder(state.EvilHopSoundInfo, session.Game, session.Platform);
+
+            state.SoundInfoHost.NotifyAssetChanged(false);
+        }
+    }
+
+    private AssetHost ResolveSoundInfoHostForAdd()
+    {
+        if (activeBatch != null)
+        {
+            if (activeBatch.SoundInfoHost == null || !assetRepository.Contains(activeBatch.SoundInfoHost.AssetID))
+            {
+                var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
+                activeBatch.SetHost(tableManager.GetSNDIHost(create: true));
+            }
+            return activeBatch.SoundInfoHost;
+        }
+
+        var manager = new TableAssetManager(session, assetRepository, layerRepository);
+        return manager.GetSNDIHost(create: true);
+    }
+
     public void AddToSoundInfo(AssetSound sound)
     {
         ArgumentNullException.ThrowIfNull(sound);
 
-        var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
-        AssetHost soundInfoHost = tableManager.GetSNDIHost(create: true);
+        AssetHost soundInfoHost = ResolveSoundInfoHostForAdd();
 
         if (soundInfoHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
         {
+            if (activeBatch != null)
+            {
+                var knownIds = activeBatch.GetOrCreateKnownHeaderIds(evilSndi);
+                EvilHopSoundInfoAdapter.AddEntry(
+                    evilSndi,
+                    session.Game,
+                    session.Platform,
+                    sound,
+                    normalizeOrder: false,
+                    knownHeaderIds: knownIds);
+                activeBatch.MarkSoundAdded(evilSndi);
+                sound.InvokePropertyChanged(false);
+                return;
+            }
+
             EvilHopSoundInfoAdapter.AddEntry(evilSndi, session.Game, session.Platform, sound);
             soundInfoHost.NotifyAssetChanged(false);
             sound.InvokePropertyChanged(false);
@@ -48,35 +107,96 @@ public class SoundManager
             case AssetSNDI_GCN_V1 SNDI_G1:
                 SNDI_G1.AddEntry(sound.Data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
-
-                soundInfoHost.NotifyAssetChanged(false);
-                sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_GCN_V2 SNDI_G2:
                 SNDI_G2.AddEntry(sound.Data, sound.assetID, sound.assetType);
                 sound.Data = [];
-
-                soundInfoHost.NotifyAssetChanged(false);
-                sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_XBOX SNDI_X:
                 SNDI_X.AddEntry(sound.Data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
-
-                soundInfoHost.NotifyAssetChanged(false);
-                sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_PS2 SNDI_P:
                 var data = sound.Data;
                 VagUtility.VagHeaderToLittleEndian(ref data);
                 SNDI_P.AddEntry(data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
-
-                soundInfoHost.NotifyAssetChanged(false);
-                sound.InvokePropertyChanged(false);
                 break;
             default:
                 throw new Exception("Unable to add sound: Sound Info asset not found");
+        }
+
+        if (activeBatch != null)
+        {
+            activeBatch.MarkSoundAdded(evilSndi: null);
+        }
+        else
+        {
+            soundInfoHost.NotifyAssetChanged(false);
+        }
+
+        sound.InvokePropertyChanged(false);
+    }
+
+    private sealed class SoundInfoBatchState
+    {
+        public int Depth;
+        public AssetHost SoundInfoHost;
+        public SoundInfoAsset EvilHopSoundInfo;
+        public bool HasAddedSounds;
+        private HashSet<uint> knownHeaderIds;
+        private SoundInfoAsset knownHeaderIdsSource;
+
+        public void SetHost(AssetHost host)
+        {
+            if (!ReferenceEquals(SoundInfoHost, host))
+            {
+                SoundInfoHost = host;
+                knownHeaderIds = null;
+                knownHeaderIdsSource = null;
+            }
+        }
+
+        public void MarkSoundAdded(SoundInfoAsset evilSndi)
+        {
+            HasAddedSounds = true;
+            EvilHopSoundInfo = evilSndi;
+        }
+
+        public HashSet<uint> GetOrCreateKnownHeaderIds(SoundInfoAsset soundInfo)
+        {
+            if (knownHeaderIds != null && ReferenceEquals(knownHeaderIdsSource, soundInfo))
+                return knownHeaderIds;
+
+            int capacity = soundInfo.Effects.Count + soundInfo.Streams.Count + soundInfo.Sounds.Count;
+            var set = new HashSet<uint>(capacity);
+
+            for (int i = 0; i < soundInfo.Effects.Count; i++)
+                set.Add(soundInfo.Effects[i].SoundAssetId.Value);
+
+            for (int i = 0; i < soundInfo.Streams.Count; i++)
+                set.Add(soundInfo.Streams[i].SoundAssetId.Value);
+
+            for (int i = 0; i < soundInfo.Sounds.Count; i++)
+                set.Add(soundInfo.Sounds[i].SoundAssetId.Value);
+
+            knownHeaderIds = set;
+            knownHeaderIdsSource = soundInfo;
+            return set;
+        }
+    }
+
+    private sealed class SoundInfoBatchScope(SoundManager manager, SoundInfoBatchState state) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            manager.EndSoundInfoBatch(state);
         }
     }
 

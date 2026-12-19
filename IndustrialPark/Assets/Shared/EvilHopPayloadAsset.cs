@@ -1,17 +1,25 @@
 using EvilHop.Assets;
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 
 namespace IndustrialPark.Assets;
 
 /// <summary>
-/// Concrete <see cref="PayloadAsset"/> implementation over EvilHop 0.9.0's public/protected API.
-/// Stores canonical payload bytes in <see cref="PayloadAsset"/> via <see cref="PayloadAsset.LoadFrom(Stream)"/>
-/// while keeping a synchronized <see cref="byte"/> array view for allocation-free reads and
-/// reference-equality caches (such as <see cref="AssetRenderWareModel"/> atomic flags).
+/// Concrete <see cref="PayloadAsset"/> implementation over EvilHop 0.9.0.
+/// Stores canonical payload bytes in <see cref="PayloadAsset"/> directly without
+/// duplicating the backing buffer while keeping a synchronized <see cref="byte"/>
+/// array view for allocation-free reads and reference-equality caches (such as
+/// <see cref="AssetRenderWareModel"/> atomic flags).
 /// </summary>
 internal sealed class EvilHopPayloadAsset : PayloadAsset
 {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Data")]
+    private static extern void SetBackingData(PayloadAsset asset, ReadOnlyMemory<byte> data);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_dataChecksum")]
+    private static extern ref uint? GetDataChecksumField(PayloadAsset asset);
+
     private byte[] cachedBytes = [];
 
     public bool IsNull { get; private set; }
@@ -29,8 +37,8 @@ internal sealed class EvilHopPayloadAsset : PayloadAsset
     {
         IsNull = data == null;
         byte[] normalized = data ?? [];
-        using var stream = new MemoryStream(normalized, writable: false);
-        LoadFrom(stream);
+        SetBackingData(this, normalized);
+        GetDataChecksumField(this) = null;
         cachedBytes = normalized;
     }
 }
