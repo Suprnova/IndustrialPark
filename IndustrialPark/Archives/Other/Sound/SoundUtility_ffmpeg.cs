@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,6 +13,15 @@ namespace IndustrialPark.SoundUtility;
 public static class SoundUtility_ffmpeg
 {
     private static readonly SemaphoreSlim installLock = new(1, 1);
+
+    internal const int MaxVersionLength = 32;
+    internal const string ExpectedDownloadHost = "github.com";
+    internal const string ExpectedDownloadPathPrefix = "/GyanD/codexffmpeg/releases/download/";
+
+    private static readonly Regex ValidVersionRegex = new(
+        @"\A[0-9]+(\.[0-9]+){1,3}\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
 
     private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
         (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
@@ -27,9 +37,55 @@ public static class SoundUtility_ffmpeg
     private static string ffmpegPath => GetFfmpegPath();
     private static string versionFile => GetVersionFile();
 
-    private static string releaseVersionUrl => "https://www.gyan.dev/ffmpeg/builds/release-version";
-    private static string ffmpegDownloadUrl(string version) => $"https://github.com/GyanD/codexffmpeg/releases/download/{version}/ffmpeg-{version}-essentials_build.zip";
+    internal const string ReleaseVersionUrl = "https://www.gyan.dev/ffmpeg/builds/release-version";
+    private static string releaseVersionUrl => ReleaseVersionUrl;
+    internal static string ffmpegDownloadUrl(string version) => GetDownloadUri(version).AbsoluteUri;
     public static string ffmpegOutPath => Path.Combine(ffmpegFolder, "test_sound_out.wav");
+
+    internal static string ValidateVersion(string version)
+    {
+        if (string.IsNullOrEmpty(version) || version.Length > MaxVersionLength || !ValidVersionRegex.IsMatch(version))
+            throw new InvalidDataException("Invalid FFmpeg version string received.");
+
+        return version;
+    }
+
+    internal static Uri ValidateDownloadUri(string downloadUrl)
+    {
+        if (string.IsNullOrWhiteSpace(downloadUrl) ||
+            downloadUrl.Contains("..", StringComparison.Ordinal) ||
+            downloadUrl.Contains('\\') ||
+            downloadUrl.Contains('?') ||
+            downloadUrl.Contains('#') ||
+            downloadUrl.Contains("%2e", StringComparison.OrdinalIgnoreCase) ||
+            downloadUrl.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
+            downloadUrl.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Invalid FFmpeg download URL.");
+        }
+
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(uri.Host, ExpectedDownloadHost, StringComparison.OrdinalIgnoreCase) ||
+            !uri.IsDefaultPort ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            !uri.AbsolutePath.StartsWith(ExpectedDownloadPathPrefix, StringComparison.Ordinal) ||
+            uri.AbsolutePath.Contains("..", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Invalid FFmpeg download URL origin or path.");
+        }
+
+        return uri;
+    }
+
+    internal static Uri GetDownloadUri(string version)
+    {
+        var validatedVersion = ValidateVersion(version);
+        var url = $"https://{ExpectedDownloadHost}{ExpectedDownloadPathPrefix}{validatedVersion}/ffmpeg-{validatedVersion}-essentials_build.zip";
+        return ValidateDownloadUri(url);
+    }
 
     #region Initialization
 
@@ -47,7 +103,7 @@ public static class SoundUtility_ffmpeg
         if (!shouldDownload)
             return false;
 
-        return UpdateFfmpeg(prompts);
+        return UpdateFfmpeg(prompts, resourcePathProvider, null);
     }
 
     public static async Task<bool> EnsureInstalledAsync(
@@ -95,8 +151,17 @@ public static class SoundUtility_ffmpeg
 
     public static string GetLatestVersion() => GetLatestVersionAsync().GetAwaiter().GetResult();
 
-    public static async Task<string> GetLatestVersionAsync(CancellationToken cancellationToken = default) =>
-        (await ExternalProcessRunner.Default.DownloadStringAsync(releaseVersionUrl, cancellationToken).ConfigureAwait(false)).Trim();
+    public static Task<string> GetLatestVersionAsync(CancellationToken cancellationToken = default) =>
+        GetLatestVersionAsync(null, cancellationToken);
+
+    internal static async Task<string> GetLatestVersionAsync(
+        IExternalProcessRunner processRunner,
+        CancellationToken cancellationToken = default)
+    {
+        var runner = processRunner ?? ExternalProcessRunner.Default;
+        var rawVersion = await runner.DownloadStringAsync(releaseVersionUrl, cancellationToken).ConfigureAwait(false);
+        return ValidateVersion(rawVersion?.Trim());
+    }
 
     public static bool IsUpdateAvailable() => IsUpdateAvailableAsync().GetAwaiter().GetResult();
 
@@ -119,11 +184,17 @@ public static class SoundUtility_ffmpeg
 
     #region Installation / Updating
 
-    public static bool UpdateFfmpeg(IArchivePromptService promptService = null)
+    public static bool UpdateFfmpeg(IArchivePromptService promptService = null) =>
+        UpdateFfmpeg(promptService, null, null);
+
+    internal static bool UpdateFfmpeg(
+        IArchivePromptService promptService,
+        IResourcePathProvider resourcePathProvider,
+        IExternalProcessRunner processRunner)
     {
         try
         {
-            UpdateFfmpegAsync().GetAwaiter().GetResult();
+            UpdateFfmpegAsync(null, resourcePathProvider, processRunner).GetAwaiter().GetResult();
             return true;
         }
         catch (Exception ex)
@@ -137,10 +208,21 @@ public static class SoundUtility_ffmpeg
         }
     }
 
-    public static async Task UpdateFfmpegAsync(
+    public static Task UpdateFfmpegAsync(
         IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        UpdateFfmpegAsync(progress, null, null, cancellationToken);
+
+    internal static async Task UpdateFfmpegAsync(
+        IProgress<OperationProgress> progress,
+        IResourcePathProvider resourcePathProvider,
+        IExternalProcessRunner processRunner,
         CancellationToken cancellationToken = default)
     {
+        var runner = processRunner ?? ExternalProcessRunner.Default;
+        var targetResourcesFolder = GetResourcesFolder(resourcePathProvider);
+        var targetFfmpegFolder = GetFfmpegFolder(resourcePathProvider);
+
         await installLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         string tempFolder = null;
         string stagingFolder = null;
@@ -149,11 +231,12 @@ public static class SoundUtility_ffmpeg
         try
         {
             progress?.Report(OperationProgress.Indeterminate("Checking latest FFmpeg version..."));
-            var version = await GetLatestVersionAsync(cancellationToken).ConfigureAwait(false);
+            var version = await GetLatestVersionAsync(runner, cancellationToken).ConfigureAwait(false);
+            var downloadUri = GetDownloadUri(version);
 
-            tempFolder = Path.Combine(resourcesFolder, $"ffmpeg-temp-{Guid.NewGuid():N}");
-            stagingFolder = Path.Combine(resourcesFolder, $"ffmpeg-staging-{Guid.NewGuid():N}");
-            backupFolder = Path.Combine(resourcesFolder, $"ffmpeg-backup-{Guid.NewGuid():N}");
+            tempFolder = Path.Combine(targetResourcesFolder, $"ffmpeg-temp-{Guid.NewGuid():N}");
+            stagingFolder = Path.Combine(targetResourcesFolder, $"ffmpeg-staging-{Guid.NewGuid():N}");
+            backupFolder = Path.Combine(targetResourcesFolder, $"ffmpeg-backup-{Guid.NewGuid():N}");
 
             Directory.CreateDirectory(tempFolder);
             Directory.CreateDirectory(stagingFolder);
@@ -161,8 +244,8 @@ public static class SoundUtility_ffmpeg
             var zipPath = Path.Combine(tempFolder, "ffmpeg.zip");
             var extractedFolder = Path.Combine(tempFolder, "extracted");
 
-            await ExternalProcessRunner.Default.DownloadFileAsync(
-                ffmpegDownloadUrl(version),
+            await runner.DownloadFileAsync(
+                downloadUri.AbsoluteUri,
                 zipPath,
                 progress,
                 cancellationToken).ConfigureAwait(false);
@@ -181,7 +264,7 @@ public static class SoundUtility_ffmpeg
             var stagedExecutable = Path.Combine(stagingBin, "ffmpeg.exe");
             progress?.Report(OperationProgress.Indeterminate("Verifying FFmpeg..."));
 
-            var verifyResult = await ExternalProcessRunner.Default.RunAsync(
+            var verifyResult = await runner.RunAsync(
                 new ExternalProcessRequest(
                     FileName: stagedExecutable,
                     Arguments: ["-version"],
@@ -194,17 +277,17 @@ public static class SoundUtility_ffmpeg
 
             await File.WriteAllTextAsync(Path.Combine(stagingFolder, "version.txt"), version, cancellationToken).ConfigureAwait(false);
 
-            if (Directory.Exists(ffmpegFolder))
-                Directory.Move(ffmpegFolder, backupFolder);
+            if (Directory.Exists(targetFfmpegFolder))
+                Directory.Move(targetFfmpegFolder, backupFolder);
 
             try
             {
-                Directory.Move(stagingFolder, ffmpegFolder);
+                Directory.Move(stagingFolder, targetFfmpegFolder);
             }
             catch
             {
-                if (Directory.Exists(backupFolder) && !Directory.Exists(ffmpegFolder))
-                    Directory.Move(backupFolder, ffmpegFolder);
+                if (Directory.Exists(backupFolder) && !Directory.Exists(targetFfmpegFolder))
+                    Directory.Move(backupFolder, targetFfmpegFolder);
 
                 throw;
             }
