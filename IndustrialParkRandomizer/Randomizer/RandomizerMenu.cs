@@ -69,10 +69,10 @@ namespace IndustrialPark.Randomizer
             return lifecycleCoordinator.RunUpdateCheckAsync(
                 async ct =>
                 {
-                    if (await AutomaticUpdater.CheckForUpdatesAsync(true, ct) == UpdateStatus.Downloaded &&
+                    if (await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this) == UpdateStatus.Downloaded &&
                         !IsDisposed && !Disposing && !lifecycleCoordinator.IsShutdownRequested)
                     {
-                        AutomaticUpdater.CloseForUpdate(this);
+                        AutomaticUpdater.CloseForUpdate(this, owner: this);
                     }
                 },
                 isUiDisposed: () => IsDisposed || Disposing,

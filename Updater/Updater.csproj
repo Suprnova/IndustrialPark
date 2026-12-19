@@ -28,4 +28,7 @@
   <ItemGroup>
 	<ProjectReference Include="..\IndustrialPark\IndustrialPark.csproj" />
   </ItemGroup>
+  <ItemGroup>
+	<InternalsVisibleTo Include="IndustrialParkTest" />
+  </ItemGroup>
 </Project>

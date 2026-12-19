@@ -28,7 +28,8 @@ internal static class UpdaterCommands
 
         if (args.Length == 4 && args[0] == "--apply")
         {
-            UpdateWorker.StartInstaller(Application.StartupPath, args[1], args[2], int.Parse(args[3]));
+            int appProcessId = UpdateWorker.ParseProcessId(args[3], nameof(args));
+            UpdateWorker.StartInstaller(Application.StartupPath, args[1], args[2], appProcessId);
             return 0;
         }
 

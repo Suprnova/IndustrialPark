@@ -2,8 +2,11 @@ using IndustrialPark;
 using IndustrialPark.Updater;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -365,5 +368,388 @@ public class UpdaterTests : IDisposable
         Assert.Equal(@"C:\App\Updater.exe", start.FileName);
         Assert.False(start.UseShellExecute);
         Assert.Equal(["--apply", @"C:\App\IndustrialPark.exe", @"C:\Temp\release.json", "4242"], start.ArgumentList);
+    }
+
+    private sealed class FakeUpdaterProcessHandle : AutomaticUpdater.IUpdaterProcessHandle
+    {
+        private readonly Func<CancellationToken, Task> waitAsync;
+        private readonly List<string> events;
+
+        public FakeUpdaterProcessHandle(Func<CancellationToken, Task> waitAsync, List<string> events, int exitCode = 0)
+        {
+            this.waitAsync = waitAsync;
+            this.events = events;
+            ExitCode = exitCode;
+        }
+
+        public int ExitCode { get; }
+        public bool HasExited { get; private set; }
+        public bool KilledEntireProcessTree { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public Task WaitForExitAsync(CancellationToken cancellationToken) => waitAsync(cancellationToken);
+
+        public void Kill(bool entireProcessTree)
+        {
+            KilledEntireProcessTree = entireProcessTree;
+            HasExited = true;
+            events.Add(entireProcessTree ? "kill:tree" : "kill:single");
+        }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            events.Add("dispose");
+        }
+    }
+
+    private sealed class FakeProcessWaitHandle : UpdateWorker.IProcessWaitHandle
+    {
+        private readonly Func<int, bool> waitFunc;
+
+        public FakeProcessWaitHandle(Func<int, bool> waitFunc)
+        {
+            this.waitFunc = waitFunc;
+        }
+
+        public int? ObservedTimeoutMs { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public bool WaitForExit(int milliseconds)
+        {
+            ObservedTimeoutMs = milliseconds;
+            return waitFunc(milliseconds);
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class TrackingDisposable : IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesCoreAsync_OnCancellation_KillsProcessTreeBeforeDeletingReleaseFileAndDisposing()
+    {
+        var events = new List<string>();
+        string releasePath = Path.Combine(root, "pending_release.json");
+        File.WriteAllText(releasePath, "{\"TagName\":\"v2.0.0\"}");
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        FakeUpdaterProcessHandle handle = null;
+
+        UpdateStatus status = await AutomaticUpdater.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ =>
+            {
+                handle = new FakeUpdaterProcessHandle(
+                    waitAsync: async ct =>
+                    {
+                        cts.Cancel();
+                        await Task.Delay(Timeout.Infinite, ct);
+                    },
+                    events: events);
+                return handle;
+            },
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            deleteTempFile: path =>
+            {
+                events.Add("delete");
+                if (File.Exists(path))
+                    File.Delete(path);
+            },
+            releasePath: releasePath,
+            workingDirectory: appDir,
+            cancellationToken: cts.Token);
+
+        Assert.Equal(UpdateStatus.UserDeclined, status);
+        Assert.NotNull(handle);
+        Assert.True(handle.KilledEntireProcessTree);
+        Assert.True(handle.Disposed);
+        Assert.False(File.Exists(releasePath));
+        Assert.Equal(["kill:tree", "delete", "dispose"], events);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesCoreAsync_OnStartFailure_RoutesErrorThroughPromptCallbacks()
+    {
+        string capturedError = null;
+        var prompts = new UpdatePromptCallbacks
+        {
+            ShowError = msg => capturedError = msg,
+        };
+
+        UpdateStatus status = await AutomaticUpdater.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => throw new Win32Exception("cannot start updater"),
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: prompts,
+            releasePath: Path.Combine(root, "release.json"),
+            workingDirectory: appDir,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(UpdateStatus.Error, status);
+        Assert.NotNull(capturedError);
+        Assert.Contains("cannot start updater", capturedError);
+    }
+
+    [Fact]
+    public void HandleCheckForUpdatesNowStatus_RoutesInfoErrorAndCloseCallbacks()
+    {
+        string infoMessage = null;
+        string errorMessage = null;
+        int closeCount = 0;
+
+        var prompts = new UpdatePromptCallbacks
+        {
+            ShowInfo = msg => infoMessage = msg,
+            ShowError = msg => errorMessage = msg,
+        };
+
+        AutomaticUpdater.HandleCheckForUpdatesNowStatus(UpdateStatus.AlreadyUpToDate, prompts, () => closeCount++);
+        Assert.Equal("No update found.", infoMessage);
+        Assert.Null(errorMessage);
+        Assert.Equal(0, closeCount);
+
+        AutomaticUpdater.HandleCheckForUpdatesNowStatus(UpdateStatus.Error, prompts, () => closeCount++);
+        Assert.Equal("There was an error checking for updates.", errorMessage);
+        Assert.Equal(0, closeCount);
+
+        AutomaticUpdater.HandleCheckForUpdatesNowStatus(UpdateStatus.Downloaded, prompts, () => closeCount++);
+        Assert.Equal(1, closeCount);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("-42")]
+    [InlineData("99999999999999999999")]
+    public void ParseProcessId_RejectsInvalidNonPositiveAndOverflowingValues(string rawPid)
+    {
+        Assert.Throws<ArgumentException>(() => UpdateWorker.ParseProcessId(rawPid, "pid"));
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("4242", 4242)]
+    public void ParseProcessId_AcceptsPositiveIntegers(string rawPid, int expected)
+    {
+        Assert.Equal(expected, UpdateWorker.ParseProcessId(rawPid, "pid"));
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("99999999999999999999")]
+    public void UpdaterCommands_RejectInvalidPidArgumentsWithArgumentException(string badPid)
+    {
+        bool installed = false;
+
+        Assert.Throws<ArgumentException>(() =>
+            UpdaterCommands.Run(["--apply", "IndustrialPark.exe", "release.json", badPid], ref installed));
+
+        Assert.Throws<ArgumentException>(() =>
+            UpdaterCommands.Run(["--cleanup", Path.Combine(root, "dir"), badPid], ref installed));
+
+        Assert.Throws<ArgumentException>(() =>
+            UpdaterCommands.Run(["--install", appDir, "release.json", badPid, "1234", "IndustrialPark.exe"], ref installed));
+
+        Assert.Throws<ArgumentException>(() =>
+            UpdaterCommands.Run(["--install", appDir, "release.json", "1234", badPid, "IndustrialPark.exe"], ref installed));
+    }
+
+    [Fact]
+    public void UpdateWorker_WaitForExit_HandlesNormalExitAndAlreadyExitedExceptionsAndDisposesHandle()
+    {
+        var normalHandle = new FakeProcessWaitHandle(_ => true);
+        UpdateWorker.WaitForExit(1234, TimeSpan.FromSeconds(5), _ => normalHandle);
+        Assert.Equal(5000, normalHandle.ObservedTimeoutMs);
+        Assert.True(normalHandle.Disposed);
+
+        // Already exited before handle lookup
+        UpdateWorker.WaitForExit(1234, TimeSpan.FromSeconds(5), _ => throw new ArgumentException("not running"));
+
+        // Exited during WaitForExit with InvalidOperationException
+        var invalidOpHandle = new FakeProcessWaitHandle(_ => throw new InvalidOperationException("no process"));
+        UpdateWorker.WaitForExit(1234, TimeSpan.FromSeconds(5), _ => invalidOpHandle);
+        Assert.True(invalidOpHandle.Disposed);
+
+        // Exited/inaccessible during WaitForExit with Win32Exception
+        var win32Handle = new FakeProcessWaitHandle(_ => throw new Win32Exception("access denied"));
+        UpdateWorker.WaitForExit(1234, TimeSpan.FromSeconds(5), _ => win32Handle);
+        Assert.True(win32Handle.Disposed);
+    }
+
+    [Fact]
+    public void UpdateWorker_WaitForExit_ThrowsTimeoutExceptionAndDisposesHandleWhenExpired()
+    {
+        var hungHandle = new FakeProcessWaitHandle(_ => false);
+
+        Assert.Throws<TimeoutException>(() =>
+            UpdateWorker.WaitForExit(5678, TimeSpan.FromMilliseconds(250), _ => hungHandle));
+
+        Assert.Equal(250, hungHandle.ObservedTimeoutMs);
+        Assert.True(hungHandle.Disposed);
+    }
+
+    [Fact]
+    public void UpdateWorker_LaunchApplication_DisposesStartedProcessHandle()
+    {
+        ProcessStartInfo capturedStartInfo = null;
+        var handle = new TrackingDisposable();
+
+        UpdateWorker.LaunchApplication(@"C:\App\IndustrialPark.exe", info =>
+        {
+            capturedStartInfo = info;
+            return handle;
+        });
+
+        Assert.NotNull(capturedStartInfo);
+        Assert.Equal(@"C:\App\IndustrialPark.exe", capturedStartInfo.FileName);
+        Assert.True(capturedStartInfo.UseShellExecute);
+        Assert.True(handle.Disposed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UpdateWorker_StartInstaller_IsolatesCleanupErrorsInFinally(bool throwUnauthorized)
+    {
+        foreach (string name in new[] { "Updater.exe", "Updater.dll", "Updater.deps.json", "Updater.runtimeconfig.json", "IndustrialPark.dll" })
+            WriteFile(Path.Combine(appDir, name), "dummy");
+        WriteFile(Path.Combine(appDir, "Library", "dep.dll"), "dep");
+
+        string createdWorkerDir = null;
+        try
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                UpdateWorker.StartInstaller(
+                    appDir,
+                    Path.Combine(appDir, "IndustrialPark.exe"),
+                    Path.Combine(root, "release.json"),
+                    appProcessId: 4242,
+                    startProcess: _ => throw new InvalidOperationException("installer launch failed"),
+                    deleteDirectory: dir =>
+                    {
+                        createdWorkerDir = dir;
+                        throw throwUnauthorized
+                            ? new UnauthorizedAccessException("worker dir access denied")
+                            : new IOException("worker dir locked");
+                    }));
+
+            Assert.Equal("installer launch failed", ex.Message);
+            Assert.NotNull(createdWorkerDir);
+        }
+        finally
+        {
+            if (createdWorkerDir != null && Directory.Exists(createdWorkerDir))
+                Directory.Delete(createdWorkerDir, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UpdateService_InstallUpdate_IsolatesCleanupErrorsOnInstallFailure(bool throwUnauthorized)
+    {
+        WriteFile(Path.Combine(appDir, "IndustrialPark.exe"), "old exe");
+        WriteFile(Path.Combine(appDir, "blocked"), "existing file");
+        string zip = CreateDummyUpdateZip(new Dictionary<string, string>
+        {
+            ["IndustrialPark.exe"] = "new exe",
+            ["blocked/file.txt"] = "cannot create directory",
+        });
+
+        string leakedZipPath = null;
+        string leakedWorkDir = null;
+        var release = new ReleaseInfo();
+        var service = new UpdateService(
+            new FakeReleaseProvider(release, zip),
+            deleteFile: path =>
+            {
+                leakedZipPath = path;
+                throw throwUnauthorized
+                    ? new UnauthorizedAccessException("zip access denied")
+                    : new IOException("zip locked");
+            },
+            deleteDirectory: path =>
+            {
+                leakedWorkDir = path;
+                throw throwUnauthorized
+                    ? new UnauthorizedAccessException("workdir access denied")
+                    : new IOException("workdir locked");
+            });
+
+        try
+        {
+            var ex = Assert.ThrowsAny<IOException>(() => service.InstallUpdate(release, appDir));
+            Assert.DoesNotContain("zip locked", ex.Message);
+            Assert.DoesNotContain("workdir locked", ex.Message);
+            Assert.NotNull(leakedZipPath);
+            Assert.NotNull(leakedWorkDir);
+            Assert.Equal("old exe", File.ReadAllText(Path.Combine(appDir, "IndustrialPark.exe")));
+        }
+        finally
+        {
+            if (leakedZipPath != null && File.Exists(leakedZipPath))
+                File.Delete(leakedZipPath);
+            if (leakedWorkDir != null && Directory.Exists(leakedWorkDir))
+                Directory.Delete(leakedWorkDir, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UpdateService_InstallUpdate_IsolatesZipCleanupErrorOnRollbackFailureAndPreservesRecoveryDir(bool throwUnauthorized)
+    {
+        WriteFile(Path.Combine(appDir, "IndustrialPark.exe"), "old exe");
+        WriteFile(Path.Combine(appDir, "blocked"), "existing file");
+        string zip = CreateDummyUpdateZip(new Dictionary<string, string>
+        {
+            ["IndustrialPark.exe"] = "new exe",
+            ["blocked/file.txt"] = "cannot create directory",
+        });
+
+        string leakedZipPath = null;
+        bool workDirDeleteAttempted = false;
+        var release = new ReleaseInfo();
+        var service = new UpdateService(
+            new FakeReleaseProvider(release, zip),
+            deleteFile: path =>
+            {
+                leakedZipPath = path;
+                throw throwUnauthorized
+                    ? new UnauthorizedAccessException("zip access denied")
+                    : new IOException("zip locked");
+            },
+            deleteDirectory: _ => workDirDeleteAttempted = true,
+            onRollback: () => throw new IOException("rollback step failed"));
+
+        try
+        {
+            var agg = Assert.Throws<AggregateException>(() => service.InstallUpdate(release, appDir));
+            Assert.Equal(2, agg.InnerExceptions.Count);
+            Assert.Contains(agg.InnerExceptions, e => e.Message.Contains("rollback step failed"));
+            Assert.NotNull(leakedZipPath);
+            Assert.False(workDirDeleteAttempted);
+        }
+        finally
+        {
+            if (leakedZipPath != null && File.Exists(leakedZipPath))
+                File.Delete(leakedZipPath);
+        }
     }
 }

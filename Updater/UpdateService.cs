@@ -17,10 +17,25 @@ public sealed class UpdateService
     private static readonly string[] BackupResourceItems = ["SharpDX", "txdgen_1.0", "Models", "FSBank.zip", "JF_SB_lights", "jf01_light_kit", "lights", "vgmstream_ip_fix.zip"];
 
     private readonly IReleaseProvider provider;
+    private readonly Action<string> deleteFile;
+    private readonly Action<string> deleteDirectory;
+    private readonly Action onRollback;
 
     public UpdateService(IReleaseProvider provider)
+        : this(provider, null, null, null)
+    {
+    }
+
+    internal UpdateService(
+        IReleaseProvider provider,
+        Action<string> deleteFile = null,
+        Action<string> deleteDirectory = null,
+        Action onRollback = null)
     {
         this.provider = provider;
+        this.deleteFile = deleteFile;
+        this.deleteDirectory = deleteDirectory;
+        this.onRollback = onRollback;
     }
 
     public ReleaseInfo GetAvailableRelease(string currentVersion) =>
@@ -145,6 +160,9 @@ public sealed class UpdateService
                             File.Move(backup, source);
                     });
                 }
+                if (onRollback != null)
+                    TryRollback(onRollback);
+
                 if (rollbackErrors.Count != 0)
                 {
                     rollbackFailed = true;
@@ -157,10 +175,48 @@ public sealed class UpdateService
         finally
         {
             if (File.Exists(zipPath))
-                File.Delete(zipPath);
+                TryDeleteFile(zipPath, deleteFile);
             // Keep recovery files if rollback could not finish.
             if (Directory.Exists(workDir) && !rollbackFailed)
-                Directory.Delete(workDir, true);
+                TryDeleteDirectory(workDir, deleteDirectory);
+        }
+    }
+
+    internal static bool TryDeleteFile(string path, Action<string> deleteAction = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return true;
+
+        try
+        {
+            if (deleteAction != null)
+                deleteAction(path);
+            else if (File.Exists(path))
+                File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryDeleteDirectory(string path, Action<string> deleteAction = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return true;
+
+        try
+        {
+            if (deleteAction != null)
+                deleteAction(path);
+            else if (Directory.Exists(path))
+                Directory.Delete(path, true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
