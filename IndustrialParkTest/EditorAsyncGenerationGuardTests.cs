@@ -1231,65 +1231,42 @@ public sealed class EditorAsyncGenerationGuardTests
         {
             byte[] initialTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0x00, 0xFF, 0xFF]);
             byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0xFF, 0x00, 0xFF]);
+            var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
-            (InternalTextureEditor editor, WeakReference<AssetRWTX> initialAssetRef) = CreateTextureEditorForRebindGcTest(
+            (TexturePreviewController previewController, WeakReference<AssetRWTX> initialAssetRef) = RebindTextureEditorAndCaptureInitialWeakRef(
                 archiveEditor,
-                initialTxdBytes);
+                initialTxdBytes,
+                replacementAsset);
 
-            using (editor)
+            for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
             {
-                var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
-                var getLatestNative = GetPrivateField<Func<TextureNative_0015>>(previewController, "getLatestNative");
-                var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
-                editor.SetAsset(replacementAsset);
-
-                Assert.Same(editor, getLatestNative.Target);
-                Assert.Same(replacementAsset.Native, getLatestNative());
-
-                WaitUntilWithDoEvents(
-                    () => !previewController.IsRunning &&
-                          !GetPrivateField<bool>(previewController, "decodeLoopActive"),
-                    TimeSpan.FromSeconds(10),
-                    "Preview decode loop did not settle after SetAsset.");
-
-                // Detach and dispose PropertyGrid so WinForms internal GridEntry fields cannot pin
-                // the replaced DynamicTypeDescriptor while editor and previewController remain alive.
-                var propertyGridField = typeof(InternalTextureEditor).GetField("propertyGridAsset", BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.NotNull(propertyGridField);
-                var propertyGrid = (PropertyGrid)propertyGridField.GetValue(editor);
-                var layoutPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanel1");
-                propertyGrid.SelectedObject = null;
-                layoutPanel.Controls.Remove(propertyGrid);
-                propertyGridField.SetValue(editor, null);
-                propertyGrid.Dispose();
-                propertyGrid = null;
-
-                for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
-                {
-                    Application.DoEvents();
-                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-                    if (initialAssetRef.TryGetTarget(out _))
-                        Thread.Sleep(10);
-                }
-
-                Assert.False(initialAssetRef.TryGetTarget(out _));
-                GC.KeepAlive(editor);
-                GC.KeepAlive(previewController);
+                Application.DoEvents();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                if (initialAssetRef.TryGetTarget(out _))
+                    Thread.Sleep(10);
             }
+
+            Assert.False(initialAssetRef.TryGetTarget(out _));
+            GC.KeepAlive(previewController);
+            GC.KeepAlive(replacementAsset);
         });
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (InternalTextureEditor Editor, WeakReference<AssetRWTX> InitialAssetRef) CreateTextureEditorForRebindGcTest(
+    private static (TexturePreviewController PreviewController, WeakReference<AssetRWTX> InitialAssetRef) RebindTextureEditorAndCaptureInitialWeakRef(
         ArchiveEditor archiveEditor,
-        byte[] initialTxdBytes)
+        byte[] initialTxdBytes,
+        AssetRWTX replacementAsset)
     {
         var initialAsset = new AssetRWTX("rebind_gc_tex", (byte[])initialTxdBytes.Clone());
-        var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+        var initialAssetRef = new WeakReference<AssetRWTX>(initialAsset);
+
+        using var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
         var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
+        var getLatestNative = GetPrivateField<Func<TextureNative_0015>>(previewController, "getLatestNative");
 
         WaitUntilWithDoEvents(
             () => !previewController.IsRunning &&
@@ -1297,7 +1274,18 @@ public sealed class EditorAsyncGenerationGuardTests
             TimeSpan.FromSeconds(10),
             "Initial preview decode loop did not settle.");
 
-        return (editor, new WeakReference<AssetRWTX>(initialAsset));
+        editor.SetAsset(replacementAsset);
+
+        Assert.Same(editor, getLatestNative.Target);
+        Assert.Same(replacementAsset.Native, getLatestNative());
+
+        WaitUntilWithDoEvents(
+            () => !previewController.IsRunning &&
+                  !GetPrivateField<bool>(previewController, "decodeLoopActive"),
+            TimeSpan.FromSeconds(10),
+            "Preview decode loop did not settle after SetAsset.");
+
+        return (previewController, initialAssetRef);
     }
 
     private static byte[] CreateMinimalModelBytes(params AtomicFlags[] flags)
