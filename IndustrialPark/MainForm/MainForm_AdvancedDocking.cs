@@ -67,8 +67,7 @@ public partial class MainForm
         if (IsDisposed || !IsHandleCreated || splitContainer2.IsDisposed || !splitContainer2.IsHandleCreated)
             return;
         Rectangle bounds = splitContainer2.RectangleToScreen(splitContainer2.ClientRectangle);
-        int width = Math.Min(360, bounds.Width);
-        imaginaryDockingZone = new Rectangle(bounds.Right - width, bounds.Top, width, bounds.Height);
+        imaginaryDockingZone = DockLayoutHelper.ComputeImaginaryDockingZone(bounds);
     }
 
     internal void SetDockLeftSizeInit(int size)
@@ -102,39 +101,17 @@ public partial class MainForm
         }
     }
 
-    internal void ResetTabDragState()
+    private void ApplyTabDragState(DockLayoutHelper.TabDragState state)
     {
-        isDraggingTab = false;
-        dragStartPoint = Point.Empty;
-        initialDragRectangle = Rectangle.Empty;
+        isDraggingTab = state.IsDragging;
+        dragStartPoint = state.StartPoint;
+        initialDragRectangle = state.InitialBounds;
     }
 
-    internal static bool TryGetDockedEditor(TabControl tabControl, int index, out TabPage page, out InternalEditor editor)
-    {
-        page = null;
-        editor = null;
+    internal void ResetTabDragState() => ApplyTabDragState(DockLayoutHelper.ResetTabDrag());
 
-        if (tabControl == null || tabControl.IsDisposed)
-            return false;
-
-        if (index < 0 || index >= tabControl.TabPages.Count)
-            return false;
-
-        TabPage candidatePage = tabControl.TabPages[index];
-        if (candidatePage == null || candidatePage.IsDisposed || candidatePage.Controls.Count == 0)
-            return false;
-
-        if (candidatePage.Controls[0] is not InternalEditor candidateEditor ||
-            candidateEditor.IsDisposed ||
-            candidateEditor.Disposing)
-        {
-            return false;
-        }
-
-        page = candidatePage;
-        editor = candidateEditor;
-        return true;
-    }
+    internal static bool TryGetDockedEditor(TabControl tabControl, int index, out TabPage page, out InternalEditor editor) =>
+        DockedEditorHostHelper.TryGetDockedEditor(tabControl, index, out page, out editor);
 
     private void tabControl1_MouseClick(object sender, MouseEventArgs e)
     {
@@ -156,81 +133,47 @@ public partial class MainForm
     {
         if (e != null && e.Button == MouseButtons.Left && tabControlRight != null && !tabControlRight.IsDisposed)
         {
-            dragStartPoint = e.Location;
-            isDraggingTab = true;
-            initialDragRectangle = tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle);
+            ApplyTabDragState(DockLayoutHelper.BeginTabDrag(
+                e.Location,
+                tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle)));
         }
     }
 
-    private void tabControl1_MouseUp(object sender, MouseEventArgs e)
-    {
-        ResetTabDragState();
-    }
+    private void tabControl1_MouseUp(object sender, MouseEventArgs e) => ResetTabDragState();
 
-    private void tabControl1_MouseCaptureChanged(object sender, EventArgs e)
-    {
-        ResetTabDragState();
-    }
+    private void tabControl1_MouseCaptureChanged(object sender, EventArgs e) => ResetTabDragState();
 
     private void tabControl1_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!isDraggingTab)
+        var currentState = new DockLayoutHelper.TabDragState(isDraggingTab, dragStartPoint, initialDragRectangle);
+        bool leftPressed = e != null && e.Button == MouseButtons.Left && tabControlRight != null && !tabControlRight.IsDisposed;
+
+        bool shouldUndock = DockLayoutHelper.EvaluateTabDragMove(
+            currentState,
+            leftPressed,
+            Cursor.Position,
+            out DockLayoutHelper.TabDragState nextState,
+            out Point startPoint);
+
+        ApplyTabDragState(nextState);
+        if (!shouldUndock)
             return;
 
-        if (e == null || e.Button != MouseButtons.Left || tabControlRight == null || tabControlRight.IsDisposed)
+        for (int i = 0; i < tabControlRight.TabCount; i++)
         {
-            ResetTabDragState();
-            return;
-        }
-
-        if (!initialDragRectangle.Contains(Cursor.Position))
-        {
-            Point startPoint = dragStartPoint;
-            ResetTabDragState();
-
-            for (int i = 0; i < tabControlRight.TabCount; i++)
+            if (tabControlRight.GetTabRect(i).Contains(startPoint))
             {
-                if (tabControlRight.GetTabRect(i).Contains(startPoint))
-                {
-                    UndockEditor(i);
-                    break;
-                }
+                UndockEditor(i);
+                break;
             }
         }
     }
 
-    internal static int? TryClampSplitterDistance(int desired, int totalSize, int splitterWidth, int panel1MinSize, int panel2MinSize)
-    {
-        int minDistance = Math.Max(0, panel1MinSize);
-        int maxDistance = totalSize - splitterWidth - Math.Max(0, panel2MinSize);
-        if (maxDistance < minDistance)
-            return null;
+    internal static int? TryClampSplitterDistance(int desired, int totalSize, int splitterWidth, int panel1MinSize, int panel2MinSize) =>
+        DockLayoutHelper.TryClampSplitterDistance(desired, totalSize, splitterWidth, panel1MinSize, panel2MinSize);
 
-        return Math.Clamp(desired, minDistance, maxDistance);
-    }
-
-    internal static bool TrySetClampedSplitterDistance(SplitContainer container, int desired)
-    {
-        if (container == null || container.IsDisposed)
-            return false;
-
-        int totalSize = container.Orientation == Orientation.Vertical
-            ? container.ClientSize.Width
-            : container.ClientSize.Height;
-
-        int? clamped = TryClampSplitterDistance(
-            desired,
-            totalSize,
-            container.SplitterWidth,
-            container.Panel1MinSize,
-            container.Panel2MinSize);
-
-        if (!clamped.HasValue)
-            return false;
-
-        container.SplitterDistance = clamped.Value;
-        return true;
-    }
+    internal static bool TrySetClampedSplitterDistance(SplitContainer container, int desired) =>
+        DockedEditorHostHelper.TrySetClampedSplitterDistance(container, desired);
 
     private int dockedBatchUpdateDepth;
     private TabPage pendingBatchSelectedTab;
@@ -332,27 +275,8 @@ public partial class MainForm
         EvictOverflowDockedEditors(tabControlRight, MaxDockedEditors);
     }
 
-    internal static void EvictOverflowDockedEditors(TabControl tabControl, int maxDockedEditors)
-    {
-        if (tabControl == null || maxDockedEditors < 0)
-            return;
-
-        while (true)
-        {
-            int countBefore = tabControl.TabPages.Count;
-            Form editorOld = countBefore > 0 && tabControl.TabPages[0].Controls.Count > 0
-                ? tabControl.TabPages[0].Controls[0] as Form
-                : null;
-
-            if (AssetEditorLifecycleHelper.EvaluateEvictionStep(countBefore, maxDockedEditors, editorOld != null) != DockedEvictionStepAction.EvictOldest)
-                break;
-
-            AssetEditorLifecycleHelper.CloseFormProgrammatically(editorOld);
-
-            if (AssetEditorLifecycleHelper.ShouldStopEvictionAfterClose(countBefore, tabControl.TabPages.Count, maxDockedEditors))
-                break;
-        }
-    }
+    internal static void EvictOverflowDockedEditors(TabControl tabControl, int maxDockedEditors) =>
+        DockedEditorHostHelper.EvictOverflowDockedEditors(tabControl, maxDockedEditors);
 
     public void UndockEditor(int index)
     {
@@ -366,7 +290,7 @@ public partial class MainForm
         editor.FormBorderStyle = FormBorderStyle.Sizable;
         editor.Dock = DockStyle.None;
         editor.IsDocked = false;
-        editor.Location = new Point(Cursor.Position.X - (editor.Width / 2), Cursor.Position.Y - 15);
+        editor.Location = DockLayoutHelper.ComputeUndockedWindowLocation(Cursor.Position, editor.Width);
         editor.TopLevel = true;
         editor.Visible = false;
         editor.Show(this);
@@ -417,24 +341,16 @@ public partial class MainForm
 
     bool collapse = true;
 
-    public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<Asset> except)
+    private void ClearDockedAssetEditorsCore(Func<InternalEditor, bool> shouldKeep)
     {
         if (tabControlRight == null || tabControlRight.IsDisposed)
             return;
 
-        var exceptList = except?.ToList() ?? [];
         bool previousCollapse = collapse;
         collapse = false;
         try
         {
-            foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
-            {
-                if (page.Controls.Count == 0 || page.Controls[0] is not InternalEditor editor)
-                    continue;
-                var editorAsset = editor.GetAsset();
-                if (editorAsset == null || !exceptList.Contains(editorAsset))
-                    AssetEditorLifecycleHelper.CloseFormProgrammatically(editor);
-            }
+            DockedEditorHostHelper.CloseTabsMatching(tabControlRight, shouldKeep);
         }
         finally
         {
@@ -442,34 +358,28 @@ public partial class MainForm
         }
     }
 
+    public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<Asset> except)
+    {
+        var exceptList = except?.ToList() ?? [];
+        ClearDockedAssetEditorsCore(editor =>
+        {
+            var editorAsset = editor.GetAsset();
+            return editorAsset != null && exceptList.Contains(editorAsset);
+        });
+    }
+
     public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<IndustrialPark.Archives.AssetHost> except)
     {
-        if (tabControlRight == null || tabControlRight.IsDisposed)
-            return;
-
         var exceptList = except?.ToList() ?? [];
-        bool previousCollapse = collapse;
-        collapse = false;
-        try
+        ClearDockedAssetEditorsCore(editor =>
         {
-            foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
-            {
-                if (page.Controls.Count == 0 || page.Controls[0] is not InternalEditor editor)
-                    continue;
-                var editorHost = editor.GetAssetHost();
-                bool keep = exceptList.Any(h =>
-                    h != null && (
-                        ReferenceEquals(h, editorHost) ||
-                        (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
-                        (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset))));
-                if (!keep)
-                    AssetEditorLifecycleHelper.CloseFormProgrammatically(editor);
-            }
-        }
-        finally
-        {
-            collapse = previousCollapse;
-        }
+            var editorHost = editor.GetAssetHost();
+            return exceptList.Any(h =>
+                h != null && (
+                    ReferenceEquals(h, editorHost) ||
+                    (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
+                    (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset))));
+        });
     }
 
     public void CloseDockPanelIfEmpty()
@@ -499,17 +409,15 @@ public partial class MainForm
 
     public bool IsPointerInDockingZone()
     {
-        Point mousePos = Cursor.Position;
+        Rectangle currentBounds = dockedEditorsCount > 0
+            ? tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle)
+            : Rectangle.Empty;
 
-        if (dockedEditorsCount > 0)
-        {
-            Rectangle currentBounds = tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle);
-            return currentBounds.Contains(mousePos);
-        }
-        else
-        {
-            return imaginaryDockingZone.Contains(mousePos);
-        }
+        return DockLayoutHelper.IsPointInDockingZone(
+            Cursor.Position,
+            dockedEditorsCount > 0,
+            currentBounds,
+            imaginaryDockingZone);
     }
 
     public void DockAssetList(ArchiveEditor archiveEditor = null)

@@ -1,0 +1,100 @@
+using System;
+using System.Drawing;
+
+namespace IndustrialPark;
+
+/// <summary>
+/// Pure geometry and state-transition helpers for docked editor splitters, docking zones, and tab drag-to-undock.
+/// </summary>
+internal static class DockLayoutHelper
+{
+    internal const int DefaultImaginaryDockZoneMaxWidth = 360;
+    internal const int DefaultUndockTitleBarOffset = 15;
+
+    internal readonly record struct TabDragState(
+        bool IsDragging,
+        Point StartPoint,
+        Rectangle InitialBounds)
+    {
+        public static TabDragState Empty => new(false, Point.Empty, Rectangle.Empty);
+    }
+
+    internal static int? TryClampSplitterDistance(
+        int desired,
+        int totalSize,
+        int splitterWidth,
+        int panel1MinSize,
+        int panel2MinSize)
+    {
+        int minDistance = Math.Max(0, panel1MinSize);
+        int maxDistance = totalSize - splitterWidth - Math.Max(0, panel2MinSize);
+        if (maxDistance < minDistance)
+            return null;
+
+        return Math.Clamp(desired, minDistance, maxDistance);
+    }
+
+    internal static Rectangle ComputeImaginaryDockingZone(
+        Rectangle containerScreenBounds,
+        int maxWidth = DefaultImaginaryDockZoneMaxWidth)
+    {
+        int width = Math.Min(Math.Max(0, maxWidth), Math.Max(0, containerScreenBounds.Width));
+        return new Rectangle(
+            containerScreenBounds.Right - width,
+            containerScreenBounds.Top,
+            width,
+            containerScreenBounds.Height);
+    }
+
+    internal static bool IsPointInDockingZone(
+        Point pointerPosition,
+        bool hasDockedEditors,
+        Rectangle dockedTabBounds,
+        Rectangle imaginaryDockingZone) =>
+        hasDockedEditors
+            ? dockedTabBounds.Contains(pointerPosition)
+            : imaginaryDockingZone.Contains(pointerPosition);
+
+    internal static Point ComputeUndockedWindowLocation(
+        Point cursorPosition,
+        int editorWidth,
+        int titleBarOffset = DefaultUndockTitleBarOffset) =>
+        new(cursorPosition.X - (editorWidth / 2), cursorPosition.Y - titleBarOffset);
+
+    internal static TabDragState BeginTabDrag(Point startPoint, Rectangle initialBounds) =>
+        new(IsDragging: true, StartPoint: startPoint, InitialBounds: initialBounds);
+
+    internal static TabDragState ResetTabDrag() => TabDragState.Empty;
+
+    internal static bool EvaluateTabDragMove(
+        TabDragState currentState,
+        bool isLeftButtonPressed,
+        Point cursorPosition,
+        out TabDragState nextState,
+        out Point undockStartPoint)
+    {
+        undockStartPoint = Point.Empty;
+
+        if (!currentState.IsDragging)
+        {
+            nextState = currentState;
+            return false;
+        }
+
+        if (!isLeftButtonPressed)
+        {
+            nextState = TabDragState.Empty;
+            return false;
+        }
+
+        if (!currentState.InitialBounds.Contains(cursorPosition))
+        {
+            undockStartPoint = currentState.StartPoint;
+            nextState = TabDragState.Empty;
+            return true;
+        }
+
+        nextState = currentState;
+        return false;
+    }
+}

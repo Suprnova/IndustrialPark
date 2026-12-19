@@ -1,16 +1,13 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
-using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using IndustrialPark.Scripting;
 using IndustrialPark.SoundUtility;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -19,7 +16,10 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
-    private bool isLaunchingGame;
+    private GameLaunchCoordinator gameLaunchCoordinator;
+
+    private GameLaunchCoordinator GetGameLaunchCoordinator() =>
+        gameLaunchCoordinator ??= new GameLaunchCoordinator();
 
     private async void saveAllOpenHIPsToolStripMenuItem_Click(object sender, EventArgs e)
     {
@@ -29,69 +29,36 @@ public partial class MainForm
             onError: ex => MessageBox.Show($"Error saving archives: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
-    private StageLaunchTarget? TryCaptureLaunchableStageTarget()
-    {
-        var ae = ArchiveEditors.FirstOrDefault(editor => MainFormWorkspaceCoordinator.IsLaunchableStageLevelName(editor.archive?.LevelName));
-        if (ae?.archive == null)
-            return null;
+    private StageLaunchTarget? TryCaptureLaunchableStageTarget() =>
+        GameLaunchCoordinator.TryCaptureLaunchableStageTarget(
+            ArchiveEditors,
+            editor => editor?.archive?.LevelName,
+            editor => editor?.archive == null
+                ? null
+                : new StageLaunchTarget(editor.archive.Game, editor.archive.Platform, editor.GetCurrentFilePath()));
 
-        return new StageLaunchTarget(
-            ae.archive.Game,
-            ae.archive.Platform,
-            ae.GetCurrentFilePath());
-    }
-
-    private async Task LaunchGameAsync(StageLaunchTarget target, CancellationToken cancellationToken)
-    {
-        if (isLaunchingGame || IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested)
-            return;
-
-        isLaunchingGame = true;
-        try
-        {
-            await Task.Run(() => RemoteControl.RunGameAsync(target.Game, target.Platform, target.FilePath, cancellationToken), cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed && !Disposing)
-                MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            isLaunchingGame = false;
-        }
-    }
+    private Task LaunchGameAsync(StageLaunchTarget target, CancellationToken cancellationToken) =>
+        GetGameLaunchCoordinator().LaunchAsync(
+            target,
+            (launchTarget, ct) => Task.Run(() => RemoteControl.RunGameAsync(launchTarget.Game, launchTarget.Platform, launchTarget.FilePath, ct), ct),
+            isBlockedOrShuttingDown: () => IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested,
+            onError: ex => MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            cancellationToken: cancellationToken);
 
     private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (isLaunchingGame || IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested)
-            return;
-
-        StageLaunchTarget? target = TryCaptureLaunchableStageTarget();
-        if (!target.HasValue)
-        {
-            MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        await LaunchGameAsync(target.Value, GetShutdownToken());
+        await GetGameLaunchCoordinator().TryLaunchFromTargetAsync(
+            TryCaptureLaunchableStageTarget,
+            (launchTarget, ct) => Task.Run(() => RemoteControl.RunGameAsync(launchTarget.Game, launchTarget.Platform, launchTarget.FilePath, ct), ct),
+            isBlockedOrShuttingDown: () => IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested,
+            onNoStageFound: () => MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            onError: ex => MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            cancellationToken: GetShutdownToken());
     }
 
     private void buildAndRunPS2ISOToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.BuildISO == null || Program.BuildISO.IsDisposed || Program.BuildISO.Disposing)
-            Program.BuildISO = new BuildISO();
-
-        if (Program.BuildISO.WindowState == FormWindowState.Minimized)
-            Program.BuildISO.WindowState = FormWindowState.Normal;
-
-        if (!Program.BuildISO.Visible)
-            Program.BuildISO.Show(this);
-
-        Program.BuildISO.Activate();
+        Program.BuildISO = ToolWindowPresenter.ShowOrActivateSingleton(Program.BuildISO, () => new BuildISO(), this);
     }
 
     private void createGameCubeBannerToolStripMenuItem_Click(object sender, EventArgs e)
@@ -254,27 +221,10 @@ public partial class MainForm
     }
 
     internal static bool IsOsInvocationException(Exception ex) =>
-        ex is UnauthorizedAccessException
-            or SecurityException
-            or Win32Exception
-            or IOException;
+        OsActionHelper.IsOsInvocationException(ex);
 
-    internal static bool TryRunOsAction(Action action, Action<Exception> onError = null)
-    {
-        if (action == null)
-            return false;
-
-        try
-        {
-            action();
-            return true;
-        }
-        catch (Exception ex) when (IsOsInvocationException(ex))
-        {
-            onError?.Invoke(ex);
-            return false;
-        }
-    }
+    internal static bool TryRunOsAction(Action action, Action<Exception> onError = null) =>
+        OsActionHelper.TryRunOsAction(action, onError);
 
     private void ensureAssociationsToolStripMenuItem_Click(object sender, EventArgs e)
     {
@@ -307,38 +257,17 @@ public partial class MainForm
 
     private void viewControlsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.ViewControls == null || Program.ViewControls.IsDisposed || Program.ViewControls.Disposing)
-            Program.ViewControls = new ViewControls();
-
-        if (Program.ViewControls.WindowState == FormWindowState.Minimized)
-            Program.ViewControls.WindowState = FormWindowState.Normal;
-
-        if (!Program.ViewControls.Visible)
-            Program.ViewControls.Show(this);
-        Program.ViewControls.Activate();
+        Program.ViewControls = ToolWindowPresenter.ShowOrActivateSingleton(Program.ViewControls, () => new ViewControls(), this);
     }
 
     private void aboutToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.AboutBox == null || Program.AboutBox.IsDisposed || Program.AboutBox.Disposing)
-            Program.AboutBox = new AboutBox();
-
-        if (Program.AboutBox.WindowState == FormWindowState.Minimized)
-            Program.AboutBox.WindowState = FormWindowState.Normal;
-
-        if (!Program.AboutBox.Visible)
-            Program.AboutBox.Show(this);
-        Program.AboutBox.Activate();
+        Program.AboutBox = ToolWindowPresenter.ShowOrActivateSingleton(Program.AboutBox, () => new AboutBox(), this);
     }
 
     private void viewLogToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (loggerBox == null || loggerBox.IsDisposed)
-            return;
-
-        if (!loggerBox.Visible)
-            loggerBox.Show(this);
-        loggerBox.Activate();
+        ToolWindowPresenter.ShowOrActivateExisting(loggerBox, this, restoreIfMinimized: false);
     }
 
     private void viewUndoBufferToolStripMenuItem_Click(object sender, EventArgs e)
@@ -351,9 +280,7 @@ public partial class MainForm
             undoBoxChangedHandler = OnUndoBufferChanged;
             Program.UndoBuffer.Changed += undoBoxChangedHandler;
         }
-        if (!undoBox.Visible)
-            undoBox.Show(this);
-        undoBox.Activate();
+        ToolWindowPresenter.ShowOrActivateExisting(undoBox, this, restoreIfMinimized: false);
         undoBox.richTextBox1.Text = Program.UndoBuffer.ToString();
     }
 
@@ -372,15 +299,7 @@ public partial class MainForm
 
     private void assetIDGeneratorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.AssetIDGenerator == null || Program.AssetIDGenerator.IsDisposed || Program.AssetIDGenerator.Disposing)
-            Program.AssetIDGenerator = new AssetIDGenerator();
-
-        if (Program.AssetIDGenerator.WindowState == FormWindowState.Minimized)
-            Program.AssetIDGenerator.WindowState = FormWindowState.Normal;
-
-        if (!Program.AssetIDGenerator.Visible)
-            Program.AssetIDGenerator.Show(this);
-        Program.AssetIDGenerator.Activate();
+        Program.AssetIDGenerator = ToolWindowPresenter.ShowOrActivateSingleton(Program.AssetIDGenerator, () => new AssetIDGenerator(), this);
     }
 
     private async void soakToolStripMenuItem_Click(object sender, EventArgs e)
@@ -475,19 +394,6 @@ public partial class MainForm
 
     private void noneToolStripMenuItem_Click(object sender, EventArgs e) => SetGizmoMode(GizmoMode.None);
 
-    private void userTemplateToolStripMenuItem_Click(object sender, EventArgs e) => UpdateUserTemplateComboBox();
-
-    private void toolStripComboBoxUserTemplate_SelectedIndexChanged(object sender, EventArgs e)
-    {
-        if (toolStripComboBoxUserTemplate.SelectedIndex != -1)
-        {
-            UnselectTemplateButtons();
-            CurrentAssetTemplate = AssetTemplate.User_Template;
-            CurrentUserTemplate = toolStripComboBoxUserTemplate.SelectedItem.ToString();
-            toolStripStatusLabelTemplate.Text = $"Template: {toolStripComboBoxUserTemplate.SelectedItem} (User)";
-        }
-    }
-
     private void contextUndoToolStripMenuItem_Click(object sender, EventArgs e) => Program.UndoBuffer.Undo();
 
     private void contextRedoToolStripMenuItem_Click(object sender, EventArgs e) => Program.UndoBuffer.Redo();
@@ -509,12 +415,7 @@ public partial class MainForm
 
         if (markerConnector.SetupConnectMarkers())
         {
-            if (markerConnector.WindowState == FormWindowState.Minimized)
-                markerConnector.WindowState = FormWindowState.Normal;
-
-            if (!markerConnector.Visible)
-                markerConnector.Show(this);
-            markerConnector.Activate();
+            ToolWindowPresenter.ShowOrActivateExisting(markerConnector, this);
         }
         else
         {
