@@ -20,6 +20,7 @@ namespace IndustrialPark.Randomizer
     public static class RandomizerDiagnosticCodes
     {
         public const string UnplacedScoobyPowerups = "UnplacedScoobyPowerups";
+        public const string UnsatisfiableScoobyPowerups = "UnsatisfiableScoobyPowerups";
     }
 
     public sealed record RandomizerDiagnostic(
