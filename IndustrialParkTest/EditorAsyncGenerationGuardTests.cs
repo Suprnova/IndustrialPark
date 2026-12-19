@@ -1240,14 +1240,22 @@ public sealed class EditorAsyncGenerationGuardTests
             using (editor)
             {
                 var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
+                var getLatestNative = GetPrivateField<Func<TextureNative_0015>>(previewController, "getLatestNative");
                 var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
                 editor.SetAsset(replacementAsset);
+
+                Assert.Same(editor, getLatestNative.Target);
+                Assert.Same(replacementAsset.Native, getLatestNative());
 
                 WaitUntilWithDoEvents(
                     () => !previewController.IsRunning &&
                           !GetPrivateField<bool>(previewController, "decodeLoopActive"),
                     TimeSpan.FromSeconds(10),
                     "Preview decode loop did not settle after SetAsset.");
+
+                // Clear WinForms PropertyGrid selection so internal GridEntry caches do not pin the replaced wrapper.
+                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridAsset");
+                propertyGrid.SelectedObject = null;
 
                 for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
                 {
