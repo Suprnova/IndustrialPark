@@ -53,6 +53,14 @@ namespace IndustrialPark.Randomizer
 
         public bool IsRunning => lifecycleCoordinator.IsWorkspaceActionRunning;
 
+        public static RandomizerRunResult MapEditorFilesPreflightStatus(UpdateStatus status) =>
+            status switch
+            {
+                UpdateStatus.UserDeclined => RandomizerRunResult.Canceled("Canceled"),
+                UpdateStatus.Error => RandomizerRunResult.Failed("Error"),
+                _ => null
+            };
+
         public async Task<RandomizerRunResult> RunAsync(
             Func<IProgressBar, CancellationToken, RandomizerRunResult> executeRandomizer,
             Action<RandomizerRunResult> writeOutputs = null,
@@ -60,7 +68,8 @@ namespace IndustrialPark.Randomizer
             Action<IProgressBar> closeProgress = null,
             Action<bool> setUiEnabled = null,
             Action<RandomizerRunResult> onCompleted = null,
-            Func<bool> isUiDisposed = null)
+            Func<bool> isUiDisposed = null,
+            Func<CancellationToken, Task<RandomizerRunResult>> preflightAsync = null)
         {
             ArgumentNullException.ThrowIfNull(executeRandomizer);
 
@@ -81,67 +90,109 @@ namespace IndustrialPark.Randomizer
                             return;
                         }
 
-                        progressBar = createProgress?.Invoke() ?? NullProgressBar.Instance;
-                        setUiEnabled?.Invoke(false);
-                        uiDisabled = true;
-
-                        finalResult = await Task.Run(() =>
+                        if (preflightAsync != null)
                         {
-                            if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
-                                return RandomizerRunResult.Disposed();
-
-                            RandomizerRunResult runResult;
                             try
                             {
-                                runResult = executeRandomizer(progressBar, ct)
-                                    ?? RandomizerRunResult.Failed("Randomization returned no result.");
+                                RandomizerRunResult preflightResult = await preflightAsync(ct);
+                                if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                {
+                                    finalResult = RandomizerRunResult.Disposed();
+                                }
+                                else if (preflightResult != null)
+                                {
+                                    finalResult = preflightResult;
+                                }
                             }
                             catch (OperationCanceledException)
                             {
-                                return IsDisposedOrShuttingDown()
+                                finalResult = IsDisposedOrShuttingDown()
                                     ? RandomizerRunResult.Disposed()
                                     : RandomizerRunResult.Canceled();
                             }
                             catch (ObjectDisposedException)
                             {
-                                return RandomizerRunResult.Disposed();
+                                finalResult = RandomizerRunResult.Disposed();
                             }
                             catch (Exception ex)
                             {
-                                return IsDisposedOrShuttingDown()
+                                finalResult = IsDisposedOrShuttingDown()
                                     ? RandomizerRunResult.Disposed()
                                     : RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
                             }
+                        }
 
-                            if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
-                                return RandomizerRunResult.Disposed();
-
-                            if (runResult.Status == RandomizerRunStatus.Succeeded && runResult.Ini != null)
+                        if (finalResult == null)
+                        {
+                            if (IsDisposedOrShuttingDown())
                             {
-                                try
-                                {
-                                    writeOutputs?.Invoke(runResult);
-                                }
-                                catch (OperationCanceledException)
-                                {
-                                    return IsDisposedOrShuttingDown()
-                                        ? RandomizerRunResult.Disposed()
-                                        : RandomizerRunResult.Canceled();
-                                }
-                                catch (ObjectDisposedException)
-                                {
-                                    return RandomizerRunResult.Disposed();
-                                }
-                                catch (Exception ex)
-                                {
-                                    return IsDisposedOrShuttingDown()
-                                        ? RandomizerRunResult.Disposed()
-                                        : RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
-                                }
+                                finalResult = RandomizerRunResult.Disposed();
                             }
+                            else
+                            {
+                                progressBar = createProgress?.Invoke() ?? NullProgressBar.Instance;
+                                setUiEnabled?.Invoke(false);
+                                uiDisabled = true;
 
-                            return runResult;
-                        }, CancellationToken.None);
+                                finalResult = await Task.Run(() =>
+                                {
+                                    if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                        return RandomizerRunResult.Disposed();
+
+                                    RandomizerRunResult runResult;
+                                    try
+                                    {
+                                        runResult = executeRandomizer(progressBar, ct)
+                                            ?? RandomizerRunResult.Failed("Randomization returned no result.");
+                                    }
+                                    catch (OperationCanceledException)
+                                    {
+                                        return IsDisposedOrShuttingDown()
+                                            ? RandomizerRunResult.Disposed()
+                                            : RandomizerRunResult.Canceled();
+                                    }
+                                    catch (ObjectDisposedException)
+                                    {
+                                        return RandomizerRunResult.Disposed();
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        return IsDisposedOrShuttingDown()
+                                            ? RandomizerRunResult.Disposed()
+                                            : RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
+                                    }
+
+                                    if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                        return RandomizerRunResult.Disposed();
+
+                                    if (runResult.Status == RandomizerRunStatus.Succeeded && runResult.Ini != null)
+                                    {
+                                        try
+                                        {
+                                            writeOutputs?.Invoke(runResult);
+                                        }
+                                        catch (OperationCanceledException)
+                                        {
+                                            return IsDisposedOrShuttingDown()
+                                                ? RandomizerRunResult.Disposed()
+                                                : RandomizerRunResult.Canceled();
+                                        }
+                                        catch (ObjectDisposedException)
+                                        {
+                                            return RandomizerRunResult.Disposed();
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            return IsDisposedOrShuttingDown()
+                                                ? RandomizerRunResult.Disposed()
+                                                : RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
+                                        }
+                                    }
+
+                                    return runResult;
+                                }, CancellationToken.None);
+                            }
+                        }
                     }
                     finally
                     {

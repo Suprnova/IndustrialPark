@@ -24,6 +24,49 @@ namespace IndustrialPark
         Error,
     }
 
+    public sealed class UpdatePromptCallbacks
+    {
+        public Func<string, string, bool> Confirm { get; init; }
+        public Action<string> ShowInfo { get; init; }
+        public Action<string> ShowError { get; init; }
+
+        public static UpdatePromptCallbacks CreateWinForms(IWin32Window owner = null)
+        {
+            IWin32Window ResolveOwner() =>
+                owner is Control control && (control.IsDisposed || control.Disposing || !control.IsHandleCreated)
+                    ? null
+                    : owner;
+
+            return new UpdatePromptCallbacks
+            {
+                Confirm = (message, title) =>
+                {
+                    var effectiveOwner = ResolveOwner();
+                    var result = effectiveOwner != null
+                        ? MessageBox.Show(effectiveOwner, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information)
+                        : MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    return result == DialogResult.Yes;
+                },
+                ShowInfo = message =>
+                {
+                    var effectiveOwner = ResolveOwner();
+                    if (effectiveOwner != null)
+                        MessageBox.Show(effectiveOwner, message);
+                    else
+                        MessageBox.Show(message);
+                },
+                ShowError = message =>
+                {
+                    var effectiveOwner = ResolveOwner();
+                    if (effectiveOwner != null)
+                        MessageBox.Show(effectiveOwner, message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    else
+                        MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+        }
+    }
+
     public static class AutomaticUpdater
     {
         private const string EditorFilesVersionUrl = "https://raw.githubusercontent.com/igorseabra4/IndustrialPark-EditorFiles/master/version.json";
@@ -213,25 +256,71 @@ namespace IndustrialPark
 
         public static string editorFilesFolder => Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles", "IndustrialPark-EditorFiles-master");
 
-        public static async Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(bool downloadWhenNotFound, CancellationToken cancellationToken = default)
+        public static Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(
+            bool downloadWhenNotFound,
+            CancellationToken cancellationToken = default,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
         {
-            var result = await VerifyEditorFilesAsync(cancellationToken);
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(owner);
+            return CheckForUpdatesOnEditorFilesCoreAsync(
+                downloadWhenNotFound,
+                ct => VerifyEditorFilesAsync(effectivePrompts, ct),
+                ct => DownloadEditorFilesAsync(ct, owner, effectivePrompts),
+                effectivePrompts,
+                cancellationToken);
+        }
+
+        internal static async Task<UpdateStatus> CheckForUpdatesOnEditorFilesCoreAsync(
+            bool downloadWhenNotFound,
+            Func<CancellationToken, Task<UpdateStatus>> verifyEditorFilesAsync,
+            Func<CancellationToken, Task<bool>> downloadEditorFilesAsync,
+            UpdatePromptCallbacks prompts = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(verifyEditorFilesAsync);
+            ArgumentNullException.ThrowIfNull(downloadEditorFilesAsync);
+
+            var result = await verifyEditorFilesAsync(cancellationToken);
             if (cancellationToken.IsCancellationRequested)
                 return UpdateStatus.UserDeclined;
 
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms();
             if (downloadWhenNotFound && result == UpdateStatus.DoesNotExist)
-                return await DownloadIfAcceptedAsync("The IndustrialPark-EditorFiles folder has not been found under Resources. Do you wish to download it?", "Editor Files Not Found", cancellationToken);
+                return await DownloadIfAcceptedAsync(
+                    "The IndustrialPark-EditorFiles folder has not been found under Resources. Do you wish to download it?",
+                    "Editor Files Not Found",
+                    effectivePrompts,
+                    downloadEditorFilesAsync,
+                    cancellationToken);
             if (result == UpdateStatus.Available)
-                return await DownloadIfAcceptedAsync("An update for IndustrialPark-EditorFiles has been found. Do you wish to download it now? Any previously existing files in the folder will be overwritten.", "Update Found", cancellationToken);
+                return await DownloadIfAcceptedAsync(
+                    "An update for IndustrialPark-EditorFiles has been found. Do you wish to download it now? Any previously existing files in the folder will be overwritten.",
+                    "Update Found",
+                    effectivePrompts,
+                    downloadEditorFilesAsync,
+                    cancellationToken);
             return result;
         }
 
-        private static async Task<UpdateStatus> DownloadIfAcceptedAsync(string message, string title, CancellationToken cancellationToken)
+        private static async Task<UpdateStatus> DownloadIfAcceptedAsync(
+            string message,
+            string title,
+            UpdatePromptCallbacks prompts,
+            Func<CancellationToken, Task<bool>> downloadEditorFilesAsync,
+            CancellationToken cancellationToken)
         {
-            if (MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+            if (cancellationToken.IsCancellationRequested)
                 return UpdateStatus.UserDeclined;
 
-            return await DownloadEditorFilesAsync(cancellationToken) ? UpdateStatus.Downloaded : UpdateStatus.Error;
+            bool accepted = prompts?.Confirm != null
+                ? prompts.Confirm(message, title)
+                : MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
+
+            if (!accepted || cancellationToken.IsCancellationRequested)
+                return UpdateStatus.UserDeclined;
+
+            return await downloadEditorFilesAsync(cancellationToken) ? UpdateStatus.Downloaded : UpdateStatus.Error;
         }
 
         internal static bool TryParseEditorFilesVersion(string versionJson, out string version)
@@ -272,12 +361,21 @@ namespace IndustrialPark
                 : UpdateStatus.AlreadyUpToDate;
         }
 
-        private static Task<UpdateStatus> VerifyEditorFilesAsync(CancellationToken cancellationToken = default)
+        private static Task<UpdateStatus> VerifyEditorFilesAsync(
+            UpdatePromptCallbacks prompts = null,
+            CancellationToken cancellationToken = default)
         {
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms();
             return VerifyEditorFilesAsync(
                 editorFilesFolder,
                 ct => httpClient.GetStringAsync(EditorFilesVersionUrl, ct),
-                onError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                onError: message =>
+                {
+                    if (effectivePrompts.ShowError != null)
+                        effectivePrompts.ShowError(message);
+                    else
+                        MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                },
                 cancellationToken: cancellationToken);
         }
 
@@ -316,18 +414,31 @@ namespace IndustrialPark
             }
         }
 
-        public static Task<bool> DownloadEditorFilesAsync(CancellationToken cancellationToken = default)
+        public static Task<bool> DownloadEditorFilesAsync(
+            CancellationToken cancellationToken = default,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
         {
             return DownloadAndUnzipAsync(
                 EditorFilesArchiveUrl,
                 Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles.zip"),
                 Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles"),
                 "IndustrialPark-EditorFiles",
-                cancellationToken);
+                cancellationToken,
+                owner,
+                prompts);
         }
 
-        public static Task<bool> DownloadAndUnzipAsync(string zipUrl, string destZipPath, string destFolder, string downloadName, CancellationToken cancellationToken = default)
+        public static Task<bool> DownloadAndUnzipAsync(
+            string zipUrl,
+            string destZipPath,
+            string destFolder,
+            string downloadName,
+            CancellationToken cancellationToken = default,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
         {
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(owner);
             return DownloadAndUnzipCoreAsync(
                 zipUrl,
                 destZipPath,
@@ -341,8 +452,20 @@ namespace IndustrialPark
                     await using var fileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
                     await responseStream.CopyToAsync(fileStream, ct);
                 },
-                showMessage: message => MessageBox.Show(message),
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showMessage: message =>
+                {
+                    if (effectivePrompts.ShowInfo != null)
+                        effectivePrompts.ShowInfo(message);
+                    else
+                        MessageBox.Show(message);
+                },
+                showError: message =>
+                {
+                    if (effectivePrompts.ShowError != null)
+                        effectivePrompts.ShowError(message);
+                    else
+                        MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                },
                 deleteTempFile: null,
                 cancellationToken: cancellationToken);
         }
