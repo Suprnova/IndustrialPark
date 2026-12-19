@@ -1224,7 +1224,7 @@ public sealed class EditorAsyncGenerationGuardTests
         });
     }
 
-    [Fact(Skip = "Temporary CI bisect")]
+    [Fact]
     public void InternalTextureEditor_SetAsset_ReleasesStrongReferenceToInitialAsset()
     {
         RunOnSta(() =>
@@ -1253,9 +1253,11 @@ public sealed class EditorAsyncGenerationGuardTests
                     TimeSpan.FromSeconds(10),
                     "Preview decode loop did not settle after SetAsset.");
 
-                // Clear WinForms PropertyGrid selection so internal GridEntry caches do not pin the replaced wrapper.
+                // Dispose PropertyGrid so WinForms internal GridEntry caches do not pin the replaced wrapper
+                // while editor and previewController remain alive.
                 var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridAsset");
                 propertyGrid.SelectedObject = null;
+                propertyGrid.Dispose();
 
                 for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
                 {
@@ -1269,6 +1271,7 @@ public sealed class EditorAsyncGenerationGuardTests
 
                 Assert.False(initialAssetRef.TryGetTarget(out _));
                 GC.KeepAlive(editor);
+                GC.KeepAlive(previewController);
             }
         });
     }
