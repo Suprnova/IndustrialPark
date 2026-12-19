@@ -77,8 +77,7 @@ public partial class ArchiveEditor
                 archive.Transformer.SetAutoLayers(false);
         }
 
-        autoLayersToolStripMenuItem.Enabled = !isLegacy;
-        renameLayerToolStripMenuItem.Enabled = !isLegacy;
+        SetMenuItemsEnabled();
     }
 
     private void ResetSearchFilterState(int targetLayerIndex = -1)
@@ -410,8 +409,6 @@ public partial class ArchiveEditor
     private void ShowSelectedLayerType()
     {
         comboBoxLayerTypes.SelectedItem = archive.GetLayerTypeGeneric(SelectedLayerIndex);
-        if (!archive.LegacySave)
-            renameLayerToolStripMenuItem.Enabled = true;
     }
 
     private void SelectFirstLayer()
@@ -424,7 +421,6 @@ public partial class ArchiveEditor
         if (archive.AutoLayers)
         {
             autoLayersToolStripMenuItem.Checked = true;
-            renameLayerToolStripMenuItem.Enabled = false;
 
             groupBoxLayers.Visible = false;
 

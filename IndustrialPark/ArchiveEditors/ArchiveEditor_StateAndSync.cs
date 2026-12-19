@@ -292,7 +292,8 @@ public partial class ArchiveEditor
                 HasSounds: archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound),
                 HasModels: archive.ContainsAssetWithType(AssetType.Model),
                 Game: archive.Game,
-                HasArchive: true));
+                HasArchive: true,
+                LegacySave: archive.LegacySave));
 
         newToolStripMenuItem.Enabled = state.CanCreateNewArchive;
         openToolStripMenuItem.Enabled = state.CanOpenArchive;
@@ -304,7 +305,8 @@ public partial class ArchiveEditor
         saveAsToolStripMenuItem.Enabled = hasArchive;
         convertArchiveToolStripMenuItem.Enabled = hasArchive;
         layersToolStripMenuItem.Enabled = hasArchive;
-        autoLayersToolStripMenuItem.Enabled = hasArchive;
+        autoLayersToolStripMenuItem.Enabled = state.AutoLayersEnabled;
+        renameLayerToolStripMenuItem.Enabled = state.CanRenameLayer;
         buildLayersToolStripMenuItem.Enabled = hasArchive;
         buildLegacyToolStripMenuItem.Enabled = hasArchive;
         mergeSimilarAssetsToolStripMenuItem.Enabled = hasArchive;
@@ -322,7 +324,6 @@ public partial class ArchiveEditor
 
         if (!hasArchive)
         {
-            renameLayerToolStripMenuItem.Enabled = false;
             legacySaveToolStripMenuItem.Checked = false;
             autoLayersToolStripMenuItem.Checked = false;
             checkBoxTemplateFocus.Checked = false;

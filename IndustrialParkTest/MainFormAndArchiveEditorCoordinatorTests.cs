@@ -72,6 +72,8 @@ public class MainFormAndArchiveEditorCoordinatorTests
             HasModels: true,
             Game: GameVersion.Incredibles));
 
+        Assert.True(manualMiddleLayer.AutoLayersEnabled);
+        Assert.True(manualMiddleLayer.CanRenameLayer);
         Assert.True(manualMiddleLayer.CanImportAssetsToLayer);
         Assert.True(manualMiddleLayer.CanRemoveLayer);
         Assert.True(manualMiddleLayer.CanMoveLayerUp);
@@ -95,6 +97,8 @@ public class MainFormAndArchiveEditorCoordinatorTests
             HasModels: false,
             Game: GameVersion.BFBB));
 
+        Assert.True(autoLayersMultiSelect.AutoLayersEnabled);
+        Assert.False(autoLayersMultiSelect.CanRenameLayer);
         Assert.True(autoLayersMultiSelect.CanImportAssetsToLayer);
         Assert.False(autoLayersMultiSelect.CanRemoveLayer);
         Assert.False(autoLayersMultiSelect.CanMoveLayerUp);
@@ -103,6 +107,39 @@ public class MainFormAndArchiveEditorCoordinatorTests
         Assert.False(autoLayersMultiSelect.CanViewSelectedAsset);
         Assert.False(autoLayersMultiSelect.CanEditSingleAsset);
         Assert.False(autoLayersMultiSelect.CanUseColl36);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0, true, true)]
+    [InlineData(false, false, -1, true, false)]
+    [InlineData(false, true, 0, true, false)]
+    [InlineData(false, true, -1, true, false)]
+    [InlineData(true, false, 0, false, false)]
+    [InlineData(true, false, -1, false, false)]
+    [InlineData(true, true, 0, false, false)]
+    [InlineData(true, true, -1, false, false)]
+    public void ArchiveEditorMenuStateCoordinator_ComputeMenuState_EvaluatesLegacySaveAndRenameLayerRules(
+        bool legacySave,
+        bool autoLayers,
+        int selectedLayerIndex,
+        bool expectedAutoLayersEnabled,
+        bool expectedCanRenameLayer)
+    {
+        var state = ArchiveEditorMenuStateCoordinator.ComputeMenuState(new ArchiveEditorMenuStateInput(
+            AutoLayers: autoLayers,
+            SelectedLayerIndex: selectedLayerIndex,
+            LayerCount: 2,
+            SelectedItemCount: 0,
+            HasPositionableSelection: false,
+            HasTextures: false,
+            HasSounds: false,
+            HasModels: false,
+            Game: GameVersion.BFBB,
+            HasArchive: true,
+            LegacySave: legacySave));
+
+        Assert.Equal(expectedAutoLayersEnabled, state.AutoLayersEnabled);
+        Assert.Equal(expectedCanRenameLayer, state.CanRenameLayer);
     }
 
     [Fact]
