@@ -1363,5 +1363,324 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.Null(emptyArchive.TableManager.GetSNDIHost(create: false));
     }
 
+    [Fact]
+    public void ImportAssetHosts_OverwriteSameIdSndiMidBatch_WritesPostOverwriteSoundsToLiveSndiAndDeduplicatesHeaders()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+        AssetHost initialSndiHost = archive.TableManager.GetSNDIHost(create: true);
+        int oldNotifications = 0;
+        initialSndiHost.AssetPropertyChanged += _ => oldNotifications++;
+
+        // Build a replacement SNDI with the same AssetID that already contains a header for 0x15000001u.
+        const uint duplicateSoundId = 0x15000001u;
+        var seedArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int seedSram = seedArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var seededDupSound = new AssetSound("dup_old", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(sampleRate: 16000, trackName: "OLD"))
+        {
+            assetID = duplicateSoundId
+        };
+        seedArchive.AddNewAsset(seededDupSound, seedSram);
+        seedArchive.SoundManager.AddToSoundInfo(seededDupSound);
+        AssetHost seedSndiHost = seedArchive.TableManager.GetSNDIHost(create: false)!;
+        AssetRecord replacementSndiRecord = seedSndiHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2) with
+        {
+            AssetID = initialSndiHost.AssetID,
+            AssetName = initialSndiHost.AssetName
+        };
+
+        byte[] afterVag = BuildSyntheticPs2Vag(sampleRate: 22050, trackName: "AFTER");
+        byte[] updatedDupVag = BuildSyntheticPs2Vag(sampleRate: 32000, trackName: "NEWDUP");
+
+        var soundBefore = new AssetSound("before_sndi", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "BEFORE"))
+        {
+            assetID = 0x30000003u
+        };
+        var soundAfter = new AssetSound("after_sndi", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, (byte[])afterVag.Clone())
+        {
+            assetID = 0x20000002u
+        };
+        var soundDup = new AssetSound("dup_new", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, (byte[])updatedDupVag.Clone())
+        {
+            assetID = duplicateSoundId
+        };
+
+        var records = new[]
+        {
+            AssetHost.FromLegacy(soundBefore, Platform.PlayStation2).ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2),
+            replacementSndiRecord,
+            AssetHost.FromLegacy(soundAfter, Platform.PlayStation2).ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2),
+            AssetHost.FromLegacy(soundDup, Platform.PlayStation2).ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2)
+        };
+
+        archive.ImportAssetHosts(records, sram, overwrite: true);
+
+        Assert.Equal(0, oldNotifications);
+
+        AssetHost? liveSndiHost = archive.TableManager.GetSNDIHost(create: false);
+        Assert.NotNull(liveSndiHost);
+        Assert.False(ReferenceEquals(initialSndiHost, liveSndiHost));
+        Assert.Equal(initialSndiHost.AssetID, liveSndiHost.AssetID);
+
+        var liveSndi = Assert.IsType<SoundInfoAsset>(liveSndiHost.EvilHopAsset);
+        Assert.Equal([duplicateSoundId, 0x20000002u], liveSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+
+        var importedAfter = Assert.IsType<AssetSound>(archive.GetAsset(0x20000002u));
+        var importedDup = Assert.IsType<AssetSound>(archive.GetAsset(duplicateSoundId));
+
+        byte[] completeAfter = archive.SoundManager.GetCompleteSoundData(importedAfter.assetID, importedAfter.assetType, importedAfter.Data);
+        byte[] completeDup = archive.SoundManager.GetCompleteSoundData(importedDup.assetID, importedDup.assetType, importedDup.Data);
+        Assert.True(completeAfter.Length > importedAfter.Data.Length);
+        Assert.True(completeDup.Length > importedDup.Data.Length);
+        Assert.Equal(32000u, BinaryPrimitives.ReadUInt32LittleEndian(completeDup.AsSpan(16, 4)));
+    }
+
+    [Fact]
+    public void AddMultipleAssetHosts_OverwriteSameIdSndiMidBatch_WritesPostOverwriteSoundsToLiveSndiAndNotifiesOnlyLiveHost()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+        AssetHost initialSndiHost = archive.TableManager.GetSNDIHost(create: true);
+        int oldNotifications = 0;
+        initialSndiHost.AssetPropertyChanged += _ => oldNotifications++;
+
+        var replacementSndi = new SoundInfoAsset
+        {
+            Id = new AssetId(initialSndiHost.AssetID),
+            Name = initialSndiHost.AssetName
+        };
+        AssetHost replacementSndiHost = AssetHost.FromEvilHop(replacementSndi, GameVersion.BFBB, Platform.GameCube);
+        int newNotifications = 0;
+        replacementSndiHost.AssetPropertyChanged += hard =>
+        {
+            Assert.False(hard);
+            newNotifications++;
+        };
+
+        byte[] beforeDsp = BuildSyntheticDspSound(sampleRate: 22050, payload: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+        byte[] afterDsp = BuildSyntheticDspSound(sampleRate: 32000, payload: [0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8]);
+
+        var soundBefore = new AssetSound("gcn_before", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])beforeDsp.Clone())
+        {
+            assetID = 0x20000002u
+        };
+        var soundAfter = new AssetSound("gcn_after", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])afterDsp.Clone())
+        {
+            assetID = 0x10000001u
+        };
+
+        archive.AddMultipleAssetHosts(
+            [
+                AssetHost.FromLegacy(soundBefore, Platform.GameCube),
+                replacementSndiHost,
+                AssetHost.FromLegacy(soundAfter, Platform.GameCube)
+            ],
+            sram,
+            overwrite: true);
+
+        Assert.Equal(0, oldNotifications);
+        Assert.Equal(1, newNotifications);
+
+        AssetHost? liveSndiHost = archive.TableManager.GetSNDIHost(create: false);
+        Assert.Same(replacementSndiHost, liveSndiHost);
+        Assert.Equal([0x10000001u], replacementSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+
+        byte[] completeAfter = archive.SoundManager.GetCompleteSoundData(soundAfter.assetID, soundAfter.assetType, soundAfter.Data);
+        Assert.Equal(afterDsp, completeAfter);
+    }
+
+    [Fact]
+    public void BatchOverwriteSameIdSndiAfterLastSound_DoesNotNormalizeOrNotifyRemovedSndi()
+    {
+        // 1. ImportAssetHosts path
+        var importArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int importSram = importArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        AssetHost initialImportSndiHost = importArchive.TableManager.GetSNDIHost(create: true);
+        var initialImportSndi = Assert.IsType<SoundInfoAsset>(initialImportSndiHost.EvilHopAsset);
+        int importOldNotifications = 0;
+        initialImportSndiHost.AssetPropertyChanged += _ => importOldNotifications++;
+
+        var replacementImportSndi = new SoundInfoAsset
+        {
+            Id = new AssetId(initialImportSndiHost.AssetID),
+            Name = initialImportSndiHost.AssetName
+        };
+        AssetRecord replacementImportRecord = AssetHost
+            .FromEvilHop(replacementImportSndi, GameVersion.BFBB, Platform.PlayStation2)
+            .ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2);
+
+        var sHigh = new AssetSound("high", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "HI")) { assetID = 0x30000003u };
+        var sLow = new AssetSound("low", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "LO")) { assetID = 0x10000001u };
+
+        importArchive.ImportAssetHosts(
+            [
+                AssetHost.FromLegacy(sHigh, Platform.PlayStation2).ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2),
+                AssetHost.FromLegacy(sLow, Platform.PlayStation2).ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2),
+                replacementImportRecord
+            ],
+            importSram,
+            overwrite: true);
+
+        Assert.Equal(0, importOldNotifications);
+        // Removed SNDI must not have been normalized at EndSoundInfoBatch.
+        Assert.Equal([0x30000003u, 0x10000001u], initialImportSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.False(ReferenceEquals(initialImportSndiHost, importArchive.TableManager.GetSNDIHost(create: false)));
+
+        // 2. AddMultipleAssetHosts path
+        var addArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int addSram = addArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        AssetHost initialAddSndiHost = addArchive.TableManager.GetSNDIHost(create: true);
+        var initialAddSndi = Assert.IsType<SoundInfoAsset>(initialAddSndiHost.EvilHopAsset);
+        int addOldNotifications = 0;
+        initialAddSndiHost.AssetPropertyChanged += _ => addOldNotifications++;
+
+        var replacementAddSndi = new SoundInfoAsset
+        {
+            Id = new AssetId(initialAddSndiHost.AssetID),
+            Name = initialAddSndiHost.AssetName
+        };
+        AssetHost replacementAddSndiHost = AssetHost.FromEvilHop(replacementAddSndi, GameVersion.BFBB, Platform.PlayStation2);
+        int addNewNotifications = 0;
+        replacementAddSndiHost.AssetPropertyChanged += _ => addNewNotifications++;
+
+        var sHigh2 = new AssetSound("high2", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "HI2")) { assetID = 0x30000003u };
+        var sLow2 = new AssetSound("low2", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "LO2")) { assetID = 0x10000001u };
+
+        addArchive.AddMultipleAssetHosts(
+            [
+                AssetHost.FromLegacy(sHigh2, Platform.PlayStation2),
+                AssetHost.FromLegacy(sLow2, Platform.PlayStation2),
+                replacementAddSndiHost
+            ],
+            addSram,
+            overwrite: true);
+
+        Assert.Equal(0, addOldNotifications);
+        Assert.Equal(0, addNewNotifications);
+        Assert.Equal([0x30000003u, 0x10000001u], initialAddSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Same(replacementAddSndiHost, addArchive.TableManager.GetSNDIHost(create: false));
+    }
+
+    [Fact]
+    public void AddMultipleAssetHosts_OverwriteSameIdSndiMidBatch_FailedPostOverwriteSound_DoesNotNotifyReplacementSndi()
+    {
+        var prompts = new RecordingPromptService();
+        var host = new HeadlessArchiveHost(prompts: prompts);
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: host);
+
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+        AssetHost initialSndiHost = archive.TableManager.GetSNDIHost(create: true);
+        int oldNotifications = 0;
+        initialSndiHost.AssetPropertyChanged += _ => oldNotifications++;
+
+        var replacementSndi = new SoundInfoAsset
+        {
+            Id = new AssetId(initialSndiHost.AssetID),
+            Name = initialSndiHost.AssetName
+        };
+        AssetHost replacementSndiHost = AssetHost.FromEvilHop(replacementSndi, GameVersion.BFBB, Platform.PlayStation2);
+        int newNotifications = 0;
+        replacementSndiHost.AssetPropertyChanged += _ => newNotifications++;
+
+        var validBefore = new AssetSound("valid_before", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "OK"))
+        {
+            assetID = 0x10000001u
+        };
+        var truncatedBadAfter = new AssetSound("truncated_after", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, [0x56, 0x41, 0x47, 0x70, 0x00, 0x00])
+        {
+            assetID = 0x20000002u
+        };
+
+        archive.AddMultipleAssetHosts(
+            [
+                AssetHost.FromLegacy(validBefore, Platform.PlayStation2),
+                replacementSndiHost,
+                AssetHost.FromLegacy(truncatedBadAfter, Platform.PlayStation2)
+            ],
+            sram,
+            overwrite: true);
+
+        Assert.Single(prompts.Messages);
+        Assert.Equal(0, oldNotifications);
+        Assert.Equal(0, newNotifications);
+        Assert.Empty(replacementSndi.Effects);
+    }
+
+    [Fact]
+    public void SoundManagerBatch_OverwriteSameIdLegacySndiMidBatchAndAfterLastSound_UsesLiveLegacyHostOnly()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        var initialLegacySndi = new AssetSNDI_GCN_V1("sound_info");
+        initialLegacySndi.SetGame(GameVersion.BFBB);
+        AssetHost initialLegacyHost = AssetHost.FromLegacy(initialLegacySndi, Platform.GameCube);
+        archive.AddNewAssetHost(initialLegacyHost, sndiLayer);
+        int oldNotifications = 0;
+        initialLegacyHost.AssetPropertyChanged += _ => oldNotifications++;
+
+        var replacementLegacySndi = new AssetSNDI_GCN_V1("sound_info") { assetID = initialLegacySndi.assetID };
+        replacementLegacySndi.SetGame(GameVersion.BFBB);
+        AssetHost replacementLegacyHost = AssetHost.FromLegacy(replacementLegacySndi, Platform.GameCube);
+        int replacementNotifications = 0;
+        replacementLegacyHost.AssetPropertyChanged += hard =>
+        {
+            Assert.False(hard);
+            replacementNotifications++;
+        };
+
+        byte[] beforeDsp = BuildSyntheticDspSound(sampleRate: 22050, payload: [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]);
+        byte[] afterDsp = BuildSyntheticDspSound(sampleRate: 32000, payload: [0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98]);
+
+        var soundBefore = new AssetSound("leg_before", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])beforeDsp.Clone()) { assetID = 0x10000001u };
+        var soundAfter = new AssetSound("leg_after", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])afterDsp.Clone()) { assetID = 0x20000002u };
+        archive.AddNewAsset(soundBefore, sram);
+        archive.AddNewAsset(soundAfter, sram);
+
+        using (archive.SoundManager.BeginSoundInfoBatch())
+        {
+            archive.SoundManager.AddToSoundInfo(soundBefore);
+            archive.RemoveAsset(initialLegacySndi.assetID);
+            archive.AddNewAssetHost(replacementLegacyHost, sndiLayer);
+            archive.SoundManager.AddToSoundInfo(soundAfter);
+        }
+
+        Assert.Equal(0, oldNotifications);
+        Assert.Equal(1, replacementNotifications);
+        Assert.False(replacementLegacyHost.IsEvilHopBacked);
+        Assert.Same(replacementLegacyHost, archive.TableManager.GetSNDIHost(create: false));
+        Assert.Equal(afterDsp, archive.SoundManager.GetCompleteSoundData(soundAfter.assetID, soundAfter.assetType, soundAfter.Data));
+
+        // Now verify replacing a legacy SNDI after the last sound in a batch does not notify the removed host.
+        var finalLegacySndi = new AssetSNDI_GCN_V1("sound_info") { assetID = initialLegacySndi.assetID };
+        finalLegacySndi.SetGame(GameVersion.BFBB);
+        AssetHost finalLegacyHost = AssetHost.FromLegacy(finalLegacySndi, Platform.GameCube);
+        int finalNotifications = 0;
+        finalLegacyHost.AssetPropertyChanged += _ => finalNotifications++;
+
+        var soundThird = new AssetSound("leg_third", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, BuildSyntheticDspSound()) { assetID = 0x30000003u };
+        archive.AddNewAsset(soundThird, sram);
+
+        using (archive.SoundManager.BeginSoundInfoBatch())
+        {
+            archive.SoundManager.AddToSoundInfo(soundThird);
+            archive.RemoveAsset(replacementLegacySndi.assetID);
+            archive.AddNewAssetHost(finalLegacyHost, sndiLayer);
+        }
+
+        Assert.Equal(1, replacementNotifications);
+        Assert.Equal(0, finalNotifications);
+        Assert.Same(finalLegacyHost, archive.TableManager.GetSNDIHost(create: false));
+    }
+
     #endregion
 }
