@@ -1,10 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
-using IndustrialPark.Gizmos;
-using Newtonsoft.Json;
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -24,37 +21,10 @@ public abstract class InternalEditor : OwnerFocusForm
     public long AssetGeneration => Volatile.Read(ref assetGeneration);
 
     public bool IsDocked = false;
-    public bool CanBeDocked => CanDockAssetEditor(assetHost);
-    public static bool CanDockAssetEditor(Asset asset) => asset is not (AssetSound or AssetRenderWareModel);
-    public static bool CanDockAssetEditor(AssetHost host)
-    {
-        if (host == null)
-            return false;
-
-        if (host.LegacyAsset != null)
-            return CanDockAssetEditor(host.LegacyAsset);
-
-        return host.AssetType switch
-        {
-            AssetType.Sound or AssetType.StreamingSound or AssetType.Model or AssetType.BSP => false,
-            AssetType.JSP => host.AssetKind.IsJspInfo,
-            _ => true,
-        };
-    }
-
-    internal static bool CanViewAssetHost(AssetHost host)
-    {
-        if (host == null)
-            return false;
-
-        if (host.LegacyAsset != null)
-            return host.LegacyAsset is IPositionableAsset && host.LegacyAsset is not AssetSFX { PlayIn3D: false };
-
-        if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
-            return false;
-
-        return DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host)?.IsPositionable == true;
-    }
+    public bool CanBeDocked => InternalEditorActionHelper.CanDockAssetEditor(assetHost);
+    public static bool CanDockAssetEditor(Asset asset) => InternalEditorActionHelper.CanDockAssetEditor(asset);
+    public static bool CanDockAssetEditor(AssetHost host) => InternalEditorActionHelper.CanDockAssetEditor(host);
+    internal static bool CanViewAssetHost(AssetHost host) => InternalEditorActionHelper.CanViewAssetHost(host);
 
     public InternalEditor(AssetHost assetHost, ArchiveEditor archiveEditor)
     {
@@ -111,46 +81,22 @@ public abstract class InternalEditor : OwnerFocusForm
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(work);
 
-        long capturedGeneration = AssetGeneration;
-        AssetHost expectedHost = assetHost;
-        bool IsStillCurrent() =>
-            IsAssetCurrent(capturedGeneration, expectedHost) &&
-            (expectedArchive == null || IsForArchive(expectedArchive));
-
-        return coordinator.RunAsync(
+        return RunAssetGuardedAsync<bool>(
+            coordinator,
             title,
-            work,
+            async (progress, ct) =>
+            {
+                await work(progress, ct).ConfigureAwait(false);
+                return true;
+            },
             cancellable: cancellable,
             initialProgress: initialProgress,
             cancellationToken: cancellationToken,
-            onProgress: onProgress != null
-                ? report =>
-                {
-                    if (IsStillCurrent())
-                        onProgress(report);
-                }
-                : null,
-            onSuccess: onSuccess != null
-                ? () =>
-                {
-                    if (IsStillCurrent())
-                        onSuccess();
-                }
-                : null,
-            onError: onError != null
-                ? ex =>
-                {
-                    if (IsStillCurrent())
-                        onError(ex);
-                }
-                : null,
-            onFinally: onFinally != null
-                ? () =>
-                {
-                    if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
-                        onFinally();
-                }
-                : null);
+            onProgress: onProgress,
+            onSuccess: onSuccess != null ? _ => onSuccess() : null,
+            onError: onError,
+            onFinally: onFinally,
+            expectedArchive: expectedArchive);
     }
 
     protected internal Task<AsyncProgressResult<T>> RunAssetGuardedAsync<T>(
@@ -317,113 +263,36 @@ public abstract class InternalEditor : OwnerFocusForm
         }
     }
 
-    public static string[] GetPropertyPath(GridItem item)
-    {
-        var path = new List<string>();
-        while (item != null)
-        {
-            if (item.GridItemType == GridItemType.Property)
-                path.Add(item.PropertyDescriptor.Name);
-            item = item.Parent;
-        }
-        path.Reverse();
-        return path.ToArray();
-    }
+    public static string[] GetPropertyPath(GridItem item) =>
+        PropertyGridNavigationHelper.GetPropertyPath(item);
 
-    public static void SelectFirstProperty(GridItem gridItem)
-    {
-        if (gridItem == null)
-            return;
+    public static void SelectFirstProperty(GridItem gridItem) =>
+        PropertyGridNavigationHelper.SelectFirstProperty(gridItem);
 
-        var root = gridItem;
-        while (root.Parent != null)
-            root = root.Parent;
-        FindFirstPropertyRecursive(root)?.Select();
-    }
-
-    public static GridItem FindFirstPropertyRecursive(GridItem item)
-    {
-        if (item?.GridItems == null)
-            return null;
-
-        foreach (GridItem child in item.GridItems)
-        {
-            if (child.GridItemType == GridItemType.Property)
-                return child;
-            if (child.GridItemType == GridItemType.Category && child.GridItems.Count > 0)
-            {
-                var nested = FindFirstPropertyRecursive(child);
-                if (nested != null)
-                    return nested;
-            }
-        }
-        return null;
-    }
+    public static GridItem FindFirstPropertyRecursive(GridItem item) =>
+        PropertyGridNavigationHelper.FindFirstPropertyRecursive(item);
 
     internal static bool TryRunConfirmedAction(
         Func<bool> canStart,
         Func<bool> confirm,
         Func<bool> canApplyAfterConfirm,
         Action apply,
-        Action<Exception> onError = null)
-    {
-        if (canStart?.Invoke() != true)
-            return false;
-
-        if (confirm?.Invoke() != true)
-            return false;
-
-        if (canApplyAfterConfirm?.Invoke() != true)
-            return false;
-
-        try
-        {
-            apply?.Invoke();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            onError?.Invoke(ex);
-            return false;
-        }
-    }
+        Action<Exception> onError = null) =>
+        InternalEditorActionHelper.TryRunConfirmedAction(canStart, confirm, canApplyAfterConfirm, apply, onError);
 
     internal static bool TryOpenWikiUrl(
         string url,
         Action<System.Diagnostics.ProcessStartInfo> startProcess,
-        Action<Exception> onError = null)
-    {
-        if (string.IsNullOrWhiteSpace(url) || startProcess == null)
-            return false;
-
-        try
-        {
-            startProcess(new System.Diagnostics.ProcessStartInfo() { FileName = url, UseShellExecute = true });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            onError?.Invoke(ex);
-            return false;
-        }
-    }
+        Action<Exception> onError = null) =>
+        InternalEditorActionHelper.TryOpenWikiUrl(url, startProcess, onError);
 
     public void OpenWikiPage()
     {
-        if (assetHost == null)
+        string url = InternalEditorActionHelper.BuildWikiUrl(assetHost, asset);
+        if (string.IsNullOrWhiteSpace(url))
             return;
 
-        // todo: add more options of wiki pages
-        var code = assetHost.AssetType.GetCode();
-        if (assetHost.AssetType == AssetType.Dynamic)
-        {
-            var typeString = asset?.TypeString ?? assetHost.AssetKind.DynamicKind?.ToString();
-            if (!string.IsNullOrEmpty(typeString))
-                code += $"/{typeString}";
-        }
-
-        string url = AboutBox.WikiLink + code;
-        TryOpenWikiUrl(
+        InternalEditorActionHelper.TryOpenWikiUrl(
             url,
             startInfo =>
             {
@@ -446,47 +315,17 @@ public abstract class InternalEditor : OwnerFocusForm
         OpenWikiPage();
     }
 
-    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor)
-    {
-        if (host == null || editHeader == null)
-            return false;
+    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor) =>
+        InternalEditorActionHelper.TryEditHeader(host, editHeader, openEditor);
 
-        if (editHeader(host) is AssetHost newHost)
-        {
-            openEditor?.Invoke(newHost);
-            return true;
-        }
+    internal static bool TryViewHost(AssetHost host, SharpCamera camera, AssetRenderer assetRenderer = null) =>
+        InternalEditorActionHelper.TryViewHost(host, camera, assetRenderer);
 
-        return false;
-    }
+    internal static string SerializeHostForClipboard(AssetHost host, Archive archive) =>
+        InternalEditorActionHelper.SerializeHostForClipboard(host, archive);
 
-    internal static bool TryViewHost(AssetHost host, SharpCamera camera, AssetRenderer assetRenderer = null)
-    {
-        if (!CanViewAssetHost(host) || camera == null)
-            return false;
-
-        camera.ShowAssetOnViewport(host, assetRenderer);
-        return true;
-    }
-
-    internal static string SerializeHostForClipboard(AssetHost host, Archive archive)
-    {
-        if (host == null || archive == null)
-            return null;
-
-        var clipboard = AssetService.AssetHostsToClipboard([host], archive.Platform, archive.GetSoundData);
-        return JsonConvert.SerializeObject(clipboard, Formatting.None);
-    }
-
-    internal static string SerializeHostHierarchyForClipboard(AssetHost host, Archive archive, IArchiveWorkspaceHost workspace = null)
-    {
-        if (host == null || archive == null)
-            return null;
-
-        List<AssetHost> hosts = [.. AssetService.GetAssetHostsAndHierarchy([host], workspace)];
-        var clipboard = AssetService.AssetHostsToClipboard(hosts, archive.Platform, archive.GetSoundData);
-        return JsonConvert.SerializeObject(clipboard, Formatting.None);
-    }
+    internal static string SerializeHostHierarchyForClipboard(AssetHost host, Archive archive, IArchiveWorkspaceHost workspace = null) =>
+        InternalEditorActionHelper.SerializeHostHierarchyForClipboard(host, archive, workspace);
 
     protected void editHeaderToolStripMenuItem_Click(object sender, EventArgs e)
     {

@@ -1,0 +1,151 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public static class InternalEditorActionHelper
+{
+    public static bool CanDockAssetEditor(Asset asset) =>
+        asset is not (AssetSound or AssetRenderWareModel);
+
+    public static bool CanDockAssetEditor(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.LegacyAsset != null)
+            return CanDockAssetEditor(host.LegacyAsset);
+
+        return host.AssetType switch
+        {
+            AssetType.Sound or AssetType.StreamingSound or AssetType.Model or AssetType.BSP => false,
+            AssetType.JSP => host.AssetKind.IsJspInfo,
+            _ => true,
+        };
+    }
+
+    internal static bool CanViewAssetHost(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.LegacyAsset != null)
+            return host.LegacyAsset is IPositionableAsset && host.LegacyAsset is not AssetSFX { PlayIn3D: false };
+
+        if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
+            return false;
+
+        return DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host)?.IsPositionable == true;
+    }
+
+    internal static string BuildWikiUrl(AssetHost host, Asset legacyAsset = null)
+    {
+        if (host == null)
+            return null;
+
+        var code = host.AssetType.GetCode();
+        if (host.AssetType == AssetType.Dynamic)
+        {
+            var typeString = (legacyAsset ?? host.LegacyAsset)?.TypeString ?? host.AssetKind.DynamicKind?.ToString();
+            if (!string.IsNullOrEmpty(typeString))
+                code += $"/{typeString}";
+        }
+
+        return AboutBox.WikiLink + code;
+    }
+
+    internal static bool TryRunConfirmedAction(
+        Func<bool> canStart,
+        Func<bool> confirm,
+        Func<bool> canApplyAfterConfirm,
+        Action apply,
+        Action<Exception> onError = null)
+    {
+        if (canStart?.Invoke() != true)
+            return false;
+
+        if (confirm?.Invoke() != true)
+            return false;
+
+        if (canApplyAfterConfirm?.Invoke() != true)
+            return false;
+
+        try
+        {
+            apply?.Invoke();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
+    internal static bool TryOpenWikiUrl(
+        string url,
+        Action<ProcessStartInfo> startProcess,
+        Action<Exception> onError = null)
+    {
+        if (string.IsNullOrWhiteSpace(url) || startProcess == null)
+            return false;
+
+        try
+        {
+            startProcess(new ProcessStartInfo() { FileName = url, UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
+    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor)
+    {
+        if (host == null || editHeader == null)
+            return false;
+
+        if (editHeader(host) is AssetHost newHost)
+        {
+            openEditor?.Invoke(newHost);
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool TryViewHost(AssetHost host, SharpCamera camera, AssetRenderer assetRenderer = null)
+    {
+        if (!CanViewAssetHost(host) || camera == null)
+            return false;
+
+        camera.ShowAssetOnViewport(host, assetRenderer);
+        return true;
+    }
+
+    internal static string SerializeHostForClipboard(AssetHost host, Archive archive)
+    {
+        if (host == null || archive == null)
+            return null;
+
+        var clipboard = AssetService.AssetHostsToClipboard([host], archive.Platform, archive.GetSoundData);
+        return JsonConvert.SerializeObject(clipboard, Formatting.None);
+    }
+
+    internal static string SerializeHostHierarchyForClipboard(AssetHost host, Archive archive, IArchiveWorkspaceHost workspace = null)
+    {
+        if (host == null || archive == null)
+            return null;
+
+        List<AssetHost> hosts = [.. AssetService.GetAssetHostsAndHierarchy([host], workspace)];
+        var clipboard = AssetService.AssetHostsToClipboard(hosts, archive.Platform, archive.GetSoundData);
+        return JsonConvert.SerializeObject(clipboard, Formatting.None);
+    }
+}

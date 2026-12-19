@@ -1,0 +1,704 @@
+using EvilHop.Assets;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Assets.Colors;
+using IndustrialPark.Async;
+using IndustrialPark.Undo;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Xunit;
+using LegacyAsset = IndustrialPark.Assets.Asset;
+using NumVector2 = System.Numerics.Vector2;
+using NumVector3 = System.Numerics.Vector3;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public sealed class AssetEditorExtractedCoordinatorsTests
+{
+    private static Archive CreateArchive(
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube) =>
+        new(
+            platform,
+            game,
+            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2026-01-01",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+
+    private static byte[] CreateMinimalModelBytes()
+    {
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([], []),
+            geometryList: new GeometryList_001A([]),
+            atomicList: [],
+            clumpExtension: new Extension_0003());
+
+        return ReadFileMethods.ExportRenderWareFile(clump, new RWVersion(3, 5, 0, 0));
+    }
+
+    #region InternalEditorActionHelper
+
+    [Fact]
+    public void InternalEditorActionHelper_CanDockAndCanView_HandlesEvilHopAndLegacyHosts()
+    {
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor((AssetHost)null));
+
+        var legacySound = new AssetSound("LEGACY_SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []);
+        var legacyText = new AssetTEXT("LEGACY_TEXT");
+        var legacySfx3d = new AssetSFX("LEGACY_SFX_3D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = true };
+        var legacySfx2d = new AssetSFX("LEGACY_SFX_2D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = false };
+        var legacyJspInfo = new AssetJSP_INFO("LEGACY_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
+
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(legacySound));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(legacyText));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(legacyJspInfo));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacySound, Platform.GameCube)));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube)));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacyJspInfo, Platform.GameCube)));
+
+        var evilTextHost = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x91000001u), Name = "EVIL_TEXT" }, GameVersion.BFBB, Platform.GameCube);
+        var evilMarkerHost = AssetHost.FromEvilHop(new MarkerAsset { Id = new AssetId(0x91000002u), Name = "EVIL_MRKR" }, GameVersion.BFBB, Platform.GameCube);
+        var evilPositionalSfx = AssetHost.FromEvilHop(new SoundFXAsset { Id = new AssetId(0x91000003u), Name = "EVIL_SFX_3D", Positional = true }, GameVersion.BFBB, Platform.GameCube);
+        var evilNonPositionalSfx = AssetHost.FromEvilHop(new SoundFXAsset { Id = new AssetId(0x91000004u), Name = "EVIL_SFX_2D", Positional = false }, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(evilTextHost));
+
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(null));
+        Assert.True(InternalEditorActionHelper.CanViewAssetHost(AssetHost.FromLegacy(legacySfx3d, Platform.GameCube)));
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(AssetHost.FromLegacy(legacySfx2d, Platform.GameCube)));
+        Assert.True(InternalEditorActionHelper.CanViewAssetHost(evilMarkerHost));
+        Assert.True(InternalEditorActionHelper.CanViewAssetHost(evilPositionalSfx));
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(evilNonPositionalSfx));
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(evilTextHost));
+    }
+
+    [Fact]
+    public void InternalEditorActionHelper_WikiUrlConfirmedActionEditHeaderViewAndClipboard_WorkHeadlessly()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            var evilGroup = new GroupAsset { Id = new AssetId(0x91000010u), Name = "EVIL_GRUP" };
+            var evilHost = AssetHost.FromEvilHop(evilGroup, GameVersion.BFBB, Platform.GameCube);
+            archive.AddNewAssetHost(evilHost, archive.GetOrCreateLayerOfType(LayerType.Default));
+
+            Assert.Null(InternalEditorActionHelper.BuildWikiUrl(null));
+            Assert.Equal(AboutBox.WikiLink + "GRUP", InternalEditorActionHelper.BuildWikiUrl(evilHost));
+
+            ProcessStartInfo capturedStart = null;
+            Assert.True(InternalEditorActionHelper.TryOpenWikiUrl("https://example.invalid/wiki/GRUP", info => capturedStart = info));
+            Assert.NotNull(capturedStart);
+            Assert.True(capturedStart.UseShellExecute);
+            Assert.False(InternalEditorActionHelper.TryOpenWikiUrl(" ", _ => { }));
+            Assert.False(InternalEditorActionHelper.TryOpenWikiUrl("https://example.invalid/wiki/GRUP", null));
+
+            Exception capturedError = null;
+            Assert.False(InternalEditorActionHelper.TryRunConfirmedAction(
+                canStart: () => true,
+                confirm: () => true,
+                canApplyAfterConfirm: () => true,
+                apply: () => throw new InvalidOperationException("boom"),
+                onError: ex => capturedError = ex));
+            Assert.IsType<InvalidOperationException>(capturedError);
+
+            AssetHost opened = null;
+            Assert.True(InternalEditorActionHelper.TryEditHeader(evilHost, h => h, h => opened = h));
+            Assert.Same(evilHost, opened);
+            Assert.False(InternalEditorActionHelper.TryEditHeader(evilHost, _ => null, _ => { }));
+
+            var camera = new SharpCamera();
+            var markerHost = AssetHost.FromEvilHop(new MarkerAsset { Id = new AssetId(0x91000011u), Name = "EVIL_MRKR" }, GameVersion.BFBB, Platform.GameCube);
+            Assert.True(InternalEditorActionHelper.TryViewHost(markerHost, camera));
+            Assert.False(InternalEditorActionHelper.TryViewHost(evilHost, camera));
+            Assert.False(InternalEditorActionHelper.TryViewHost(markerHost, null));
+
+            string singleJson = InternalEditorActionHelper.SerializeHostForClipboard(evilHost, archive);
+            string hierarchyJson = InternalEditorActionHelper.SerializeHostHierarchyForClipboard(evilHost, archive, workspace: null);
+            Assert.False(string.IsNullOrWhiteSpace(singleJson));
+            Assert.False(string.IsNullOrWhiteSpace(hierarchyJson));
+            Assert.Null(InternalEditorActionHelper.SerializeHostForClipboard(null, archive));
+            Assert.Null(InternalEditorActionHelper.SerializeHostHierarchyForClipboard(evilHost, null));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    #endregion
+
+    #region PropertyGridNavigationHelper
+
+    private sealed class FakePropertyDescriptor(string name) : PropertyDescriptor(name, null)
+    {
+        public override Type ComponentType => typeof(object);
+        public override bool IsReadOnly => true;
+        public override Type PropertyType => typeof(string);
+        public override bool CanResetValue(object component) => false;
+        public override object GetValue(object component) => null;
+        public override void ResetValue(object component) { }
+        public override void SetValue(object component, object value) { }
+        public override bool ShouldSerializeValue(object component) => false;
+    }
+
+    private sealed class FakeGridItem : GridItem
+    {
+        private readonly GridItemCollection children;
+        private readonly GridItemType itemType;
+        private readonly string label;
+        private readonly GridItem parent;
+        private readonly PropertyDescriptor descriptor;
+
+        public bool Selected { get; private set; }
+
+        public FakeGridItem(GridItemType itemType, string label, GridItem parent = null, string propertyName = null, params FakeGridItem[] children)
+        {
+            this.itemType = itemType;
+            this.label = label;
+            this.parent = parent;
+            this.descriptor = propertyName != null ? new FakePropertyDescriptor(propertyName) : null;
+            this.children = CreateCollection(children);
+        }
+
+        private static GridItemCollection CreateCollection(FakeGridItem[] items)
+        {
+            if (items == null || items.Length == 0)
+                return GridItemCollection.Empty;
+
+            var ctor = typeof(GridItemCollection).GetConstructor(
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null,
+                [typeof(GridItem[])],
+                null);
+            return (GridItemCollection)ctor.Invoke([items.Cast<GridItem>().ToArray()]);
+        }
+
+        public override GridItemCollection GridItems => children;
+        public override GridItemType GridItemType => itemType;
+        public override string Label => label;
+        public override GridItem Parent => parent;
+        public override PropertyDescriptor PropertyDescriptor => descriptor;
+        public override object Value => null;
+
+        public override bool Select()
+        {
+            Selected = true;
+            return true;
+        }
+    }
+
+    [Fact]
+    public void PropertyGridNavigationHelper_TraversesPathsAndSelectsFirstProperty()
+    {
+        Assert.Empty(PropertyGridNavigationHelper.GetPropertyPath(null));
+        Assert.Null(PropertyGridNavigationHelper.FindFirstPropertyRecursive(null));
+        Assert.Null(Record.Exception((Action)(() => PropertyGridNavigationHelper.SelectFirstProperty(null))));
+
+        var leafProp = new FakeGridItem(GridItemType.Property, "X", propertyName: "X");
+        var category = new FakeGridItem(GridItemType.Category, "Transform", children: [leafProp]);
+        var root = new FakeGridItem(GridItemType.Root, "Root", children: [category]);
+
+        // Build parented chain for GetPropertyPath + SelectFirstProperty
+        var parentRoot = new FakeGridItem(GridItemType.Root, "Root");
+        var parentCat = new FakeGridItem(GridItemType.Category, "Transform", parent: parentRoot);
+        var posProp = new FakeGridItem(GridItemType.Property, "Position", parent: parentCat, propertyName: "Position");
+        var xProp = new FakeGridItem(GridItemType.Property, "X", parent: posProp, propertyName: "X");
+
+        Assert.Equal(["Position", "X"], PropertyGridNavigationHelper.GetPropertyPath(xProp));
+        Assert.Same(leafProp, PropertyGridNavigationHelper.FindFirstPropertyRecursive(root));
+
+        PropertyGridNavigationHelper.SelectFirstProperty(root);
+        Assert.True(leafProp.Selected);
+    }
+
+    #endregion
+
+    #region AssetEditorShortcutRouter
+
+    [Fact]
+    public void AssetEditorShortcutRouter_RoutesUndoRedoAndRespectsTextInputFocus()
+    {
+        var undoBuffer = new UndoBuffer();
+        int value = 0;
+        undoBuffer.AddAction(new MultiAction(null, [new TestUndoAction(
+            undo: () => value = 1,
+            redo: () => value = 2)]));
+
+        var undoArgs = new KeyEventArgs(Keys.Control | Keys.Z);
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(undoArgs, isTextInputFocused: true, undoBuffer));
+        Assert.False(undoArgs.Handled);
+        Assert.Equal(0, value);
+
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(undoArgs, isTextInputFocused: false, undoBuffer));
+        Assert.True(undoArgs.Handled);
+        Assert.True(undoArgs.SuppressKeyPress);
+        Assert.Equal(1, value);
+
+        var redoYArgs = new KeyEventArgs(Keys.Control | Keys.Y);
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(redoYArgs, isTextInputFocused: false, undoBuffer));
+        Assert.Equal(2, value);
+
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(new KeyEventArgs(Keys.Control | Keys.Z), isTextInputFocused: false, undoBuffer));
+        Assert.Equal(1, value);
+
+        var redoShiftZArgs = new KeyEventArgs(Keys.Control | Keys.Shift | Keys.Z);
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(redoShiftZArgs, isTextInputFocused: false, undoBuffer));
+        Assert.Equal(2, value);
+
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(null, isTextInputFocused: false, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(new KeyEventArgs(Keys.A), isTextInputFocused: false, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(new KeyEventArgs(Keys.Control | Keys.Z), isTextInputFocused: false, undoBuffer: null));
+        Assert.False(AssetEditorShortcutRouter.IsTextInputFocused(null));
+    }
+
+    private sealed class TestUndoAction(Action undo, Action redo) : IReversibleAction
+    {
+        public void Undo() => undo();
+        public void Redo() => redo();
+    }
+
+    #endregion
+
+    #region AssetEditorFactory and AutoDockPlanner
+
+    [Fact]
+    public void AssetEditorFactory_ResolvesAndMatchesEvilHopAndLegacyHosts()
+    {
+        var legacyText = new AssetTEXT("LEGACY_TEXT");
+        var legacyHost1 = AssetHost.FromLegacy(legacyText, Platform.GameCube);
+        var legacyHost2 = AssetHost.FromLegacy(legacyText, Platform.GameCube);
+        var otherLegacyHost = AssetHost.FromLegacy(new AssetTEXT("OTHER_TEXT"), Platform.GameCube);
+
+        var evilText = new TextAsset { Id = new AssetId(0x92000001u), Name = "EVIL_TEXT" };
+        var evilHost1 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
+        var evilHost2 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
+        var otherEvilHost = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x92000002u), Name = "OTHER_EVIL" }, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, legacyHost1));
+        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, legacyHost2));
+        Assert.False(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, otherLegacyHost));
+
+        Assert.True(AssetEditorFactory.MatchesHost(evilHost1, null, evilHost1));
+        Assert.True(AssetEditorFactory.MatchesHost(evilHost1, null, evilHost2));
+        Assert.False(AssetEditorFactory.MatchesHost(evilHost1, null, otherEvilHost));
+        Assert.False(AssetEditorFactory.MatchesHost((InternalEditor)null, evilHost1));
+        Assert.False(AssetEditorFactory.MatchesHost(evilHost1, null, null));
+
+        var resolvedFallback = AssetEditorFactory.ResolveHostForAsset(legacyText, _ => null);
+        Assert.Same(legacyText, resolvedFallback.LegacyAsset);
+        Assert.Equal(Platform.GameCube, resolvedFallback.Platform);
+
+        Assert.Throws<ArgumentNullException>((Action)(() => AssetEditorFactory.CreateAssetEditor(null, null)));
+    }
+
+    [Fact]
+    public void AutoDockPlanner_FiltersNonDockableDeduplicatesAndKeepsMostRecentMixedHosts()
+    {
+        var evilA = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x93000001u), Name = "EVIL_A" }, GameVersion.BFBB, Platform.GameCube);
+        var evilADup = AssetHost.FromEvilHop(evilA.EvilHopAsset, GameVersion.BFBB, Platform.GameCube);
+        var legacyText = new AssetTEXT("LEGACY_B");
+        var legacyB = AssetHost.FromLegacy(legacyText, Platform.GameCube);
+        var legacyBDup = AssetHost.FromLegacy(legacyText, Platform.GameCube);
+        var legacySound = AssetHost.FromLegacy(new AssetSound("SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []), Platform.GameCube);
+        var evilC = AssetHost.FromEvilHop(new MarkerAsset { Id = new AssetId(0x93000002u), Name = "EVIL_C" }, GameVersion.BFBB, Platform.GameCube);
+
+        var planned = AutoDockPlanner.PlanAutoDockedHosts([evilA, legacySound, legacyB, evilADup, legacyBDup, evilC], maxDockedEditors: 2);
+        Assert.Equal(2, planned.Count);
+        Assert.Same(legacyBDup, planned[0]);
+        Assert.Same(evilC, planned[1]);
+
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts(null));
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts([evilA], maxDockedEditors: 0));
+    }
+
+    #endregion
+
+    #region RwAnalyzeWindowController
+
+    private sealed class FakeRwAnalyzeWindow : IRwAnalyzeWindow
+    {
+        public object InnerSender { get; } = new();
+        public bool IsDisposed { get; set; }
+        public bool Disposing { get; set; }
+        public int ShowCount { get; private set; }
+        public int CloseCount { get; private set; }
+        public int DisposeCount { get; private set; }
+        public RWSection[] LastSections { get; private set; }
+        public bool ThrowOnSetData { get; set; }
+
+        public event FormClosedEventHandler FormClosed;
+
+        public bool MatchesSender(object sender) => ReferenceEquals(this, sender) || ReferenceEquals(InnerSender, sender);
+
+        public void SetData(RWSection[] sections)
+        {
+            if (ThrowOnSetData)
+                throw new InvalidOperationException("corrupt RW");
+            LastSections = sections;
+        }
+
+        public void Show(IWin32Window owner) => ShowCount++;
+
+        public void Close()
+        {
+            CloseCount++;
+            IsDisposed = true;
+        }
+
+        public void Dispose()
+        {
+            DisposeCount++;
+            IsDisposed = true;
+        }
+
+        public void RaiseFormClosed(object sender = null)
+        {
+            FormClosed?.Invoke(sender ?? this, new FormClosedEventArgs(CloseReason.UserClosing));
+        }
+    }
+
+    [Fact]
+    public void RwAnalyzeWindowController_ManagesOpenReplaceRefreshFailureAndCloseLifecycle()
+    {
+        var created = new List<FakeRwAnalyzeWindow>();
+        var controller = new RwAnalyzeWindowController(sections =>
+        {
+            var win = new FakeRwAnalyzeWindow();
+            win.SetData(sections);
+            created.Add(win);
+            return win;
+        });
+
+        Assert.False(controller.IsOpen);
+        Assert.False(controller.RefreshIfOpen(() => []));
+
+        controller.Open([], owner: null);
+        Assert.True(controller.IsOpen);
+        Assert.Single(created);
+        Assert.Equal(1, created[0].ShowCount);
+
+        // Refresh succeeds while open
+        RWSection[] updated = [new Extension_0003 { extensionSectionList = [] }];
+        Assert.True(controller.RefreshIfOpen(() => updated));
+        Assert.Same(updated, created[0].LastSections);
+
+        // Opening a second window closes the first
+        controller.Open([], owner: null);
+        Assert.Equal(2, created.Count);
+        Assert.Equal(1, created[0].CloseCount);
+        Assert.True(controller.IsOpen);
+
+        // Refresh failure closes and detaches the current window
+        created[1].ThrowOnSetData = true;
+        Assert.False(controller.RefreshIfOpen(() => updated));
+        Assert.False(controller.IsOpen);
+        Assert.Equal(1, created[1].CloseCount);
+
+        // FormClosed detaches window without throwing (including when sender is the wrapped inner Form before disposal)
+        IRwAnalyzeWindow observedWindow = null;
+        var trackedController = new RwAnalyzeWindowController(
+            sections =>
+            {
+                var win = new FakeRwAnalyzeWindow();
+                win.SetData(sections);
+                created.Add(win);
+                return win;
+            },
+            onWindowChanged: w => observedWindow = w);
+
+        trackedController.Open([], owner: null);
+        Assert.True(trackedController.IsOpen);
+        Assert.Same(created[2], observedWindow);
+        created[2].RaiseFormClosed(created[2].InnerSender);
+        Assert.False(trackedController.IsOpen);
+        Assert.Null(observedWindow);
+        trackedController.Close();
+        Assert.Equal(0, created[2].CloseCount);
+    }
+
+    #endregion
+
+    #region ModelEditorWorkflowCoordinator
+
+    [Fact]
+    public void ModelEditorWorkflowCoordinator_ApplyImportedCollisionBytes_HandlesMissingExistingAndReplacingCollEntry()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            byte[] modelBytes = CreateMinimalModelBytes();
+            var model = new AssetMODL("TEST_MODEL", modelBytes);
+            archive.AddNewAsset(model, archive.GetOrCreateLayerOfType(LayerType.Model));
+
+            var collController = new ModelCollTableController(new TableManagerCollAccess(() => archive.TableManager));
+            string collName = model.assetName + "_COLL";
+            uint expectedCollId = new AssetMODL(collName, modelBytes).assetID;
+
+            // No COLL entry yet -> returns false and does not add *_COLL
+            Assert.False(ModelEditorWorkflowCoordinator.ApplyImportedCollisionBytes(archive, model, collController, modelBytes));
+            Assert.False(archive.ContainsAsset(expectedCollId));
+
+            // Add EvilHop COLL entry for model -> succeeds and adds *_COLL
+            var collHost = archive.TableManager.GetCOLLHost(true);
+            var evilColl = Assert.IsType<CollisionTableAsset>(collHost.EvilHopAsset);
+            evilColl.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(model.assetID) });
+
+            bool callbackRan = false;
+            Assert.True(ModelEditorWorkflowCoordinator.ApplyImportedCollisionBytes(
+                archive,
+                model,
+                collController,
+                modelBytes,
+                onCollisionApplied: () => callbackRan = true));
+            Assert.True(callbackRan);
+            Assert.True(archive.ContainsAsset(expectedCollId));
+            Assert.Equal(expectedCollId, evilColl.Entries.Single(e => e.ModelId.Value == model.assetID).CollisionModelId.Value);
+
+            // Atomic flag validation + work item creation
+            Assert.False(ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags(null, 0, AtomicFlags.Render, out _));
+            Assert.False(ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags([AtomicFlags.None], 5, AtomicFlags.Render, out _));
+            Assert.True(ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags([AtomicFlags.None], 0, AtomicFlags.Render, out var updatedFlags));
+            Assert.Equal(AtomicFlags.Render, updatedFlags[0]);
+
+            Assert.True(ModelEditorWorkflowCoordinator.TryReadValidatedMaterials(model, out var materials, out var error));
+            Assert.Null(error);
+            Assert.NotNull(materials);
+
+            var scaleWork = ModelEditorWorkflowCoordinator.CreateScaleTransformWork(model, new Vector3(2f));
+            Assert.Equal("Applying Scale", scaleWork.Title);
+            Assert.Contains("TEST_MODEL", scaleWork.StatusMessage);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    #endregion
+
+    #region SoundTransferWorkflowCoordinator
+
+    [Fact]
+    public async Task SoundTransferWorkflowCoordinator_HandlesRawEncodedJawAndPlaybackTransitions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var archive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        try
+        {
+            var sound = new AssetSound("TEST_SND", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, [1, 2, 3, 4]);
+            archive.AddNewAsset(sound, archive.GetOrCreateLayerOfType(LayerType.Default));
+
+            Assert.True(SoundTransferWorkflowCoordinator.CanStartTransfer(isClosed: false, isDisposed: false, isBusy: false, archive));
+            Assert.False(SoundTransferWorkflowCoordinator.CanStartTransfer(isClosed: false, isDisposed: false, isBusy: false, archive: null));
+
+            // Raw import without SNDI updates asset data and runs post-commit callback
+            bool postCommitCalled = false;
+            byte[] newRaw = [9, 8, 7, 6];
+            Assert.True(SoundTransferWorkflowCoordinator.ApplyRawImport(
+                archive,
+                sound,
+                newRaw,
+                sendToSndi: false,
+                ps2Looping: false,
+                onAfterCommit: () => postCommitCalled = true));
+            Assert.Equal(newRaw, sound.Data);
+            Assert.True(postCommitCalled);
+
+            // JAW data persistence on EvilHop JawDataTableAsset
+            byte[] jawBytes = [0x10, 0x20, 0x30];
+            Assert.True(SoundTransferWorkflowCoordinator.ApplyJawData(archive, sound, jawBytes));
+            var jawHost = archive.TableManager.GetJAWHost(false);
+            var evilJaw = Assert.IsType<JawDataTableAsset>(jawHost.EvilHopAsset);
+            var jawEntry = Assert.Single(evilJaw.Entries, e => e.SoundId.Value == sound.assetID);
+            Assert.Equal(jawBytes, jawEntry.JawData.ToArray());
+
+            // Playback workflow disables actions during play and restores afterwards
+            using var runner = new AsyncOperationRunner();
+            var actionStates = new List<bool>();
+            bool played = await SoundTransferWorkflowCoordinator.ExecutePlaybackAsync(
+                runner,
+                canBeginPlayback: () => true,
+                isAssetCurrent: () => true,
+                shouldRestoreActions: () => true,
+                setActionsEnabled: enabled => actionStates.Add(enabled),
+                playAsync: (_, token) => Task.CompletedTask);
+            Assert.True(played);
+            Assert.Equal([false, true], actionStates);
+
+            // Encoded import workflow restores idle labels when run does not execute
+            var observedLabels = new List<SoundEditorImportLabelState>();
+            var importResult = await SoundTransferWorkflowCoordinator.ExecuteEncodedImportAsync(
+                canBeginImport: () => true,
+                isClosed: () => false,
+                isDisposed: () => false,
+                applyLabelState: state => observedLabels.Add(state),
+                runGuardedAsync: _ => Task.FromResult(new AsyncProgressResult<byte[]>(Executed: false, Canceled: false, Value: null, Error: null)));
+            Assert.False(importResult.Executed);
+            Assert.Equal(2, observedLabels.Count);
+            Assert.Equal(SoundEditorImportLabelState.InProgress, observedLabels[0]);
+            Assert.Equal(SoundEditorImportLabelState.Idle, observedLabels[1]);
+
+            // Raw sound file write helper
+            string tempPath = Path.Combine(Path.GetTempPath(), $"ip_sound_test_{Guid.NewGuid():N}.bin");
+            try
+            {
+                await SoundTransferWorkflowCoordinator.WriteRawSoundFileAsync(tempPath, newRaw, ct);
+                Assert.Equal(newRaw, await File.ReadAllBytesAsync(tempPath, ct));
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    #endregion
+
+    #region FlyFrameHostCodec and FlyEditorSessionController
+
+    [Fact]
+    public void FlyFrameHostCodec_RoundTripsEvilHopKeysAndPersistsToEvilHopAndLegacyHosts()
+    {
+        var keys = new List<FlyAsset.Key>
+        {
+            new()
+            {
+                Frame = 3,
+                Right = new NumVector3(1f, 0f, 0f),
+                Up = new NumVector3(0f, 1f, 0f),
+                At = new NumVector3(0f, 0f, 1f),
+                Position = new NumVector3(10f, 20f, 30f),
+                Aperture = new NumVector2(0.98f, 0.735f),
+                FocalLength = 26.5f,
+            }
+        };
+
+        FlyFrame[] frames = FlyFrameHostCodec.ToFlyFrames(keys);
+        Assert.Single(frames);
+        Assert.Equal(3, frames[0].FrameNumber);
+        Assert.Equal(10f, (float)frames[0].CameraPosition.X);
+        Assert.Equal(26.5f, (float)frames[0].Focal);
+
+        // Negative frame numbers clamp to 0 when converting back to EvilHop FlyAsset.Key
+        frames[0].FrameNumber = -5;
+        List<FlyAsset.Key> roundTripped = FlyFrameHostCodec.ToFlyKeys(frames);
+        Assert.Single(roundTripped);
+        Assert.Equal(0, roundTripped[0].Frame);
+        Assert.Equal(new NumVector3(10f, 20f, 30f), roundTripped[0].Position);
+        Assert.Equal(new NumVector2(0.98f, 0.735f), roundTripped[0].Aperture);
+
+        // EvilHop host persistence + playback controller rebuild
+        var evilFly = new FlyAsset { Id = new AssetId(0x94000001u), Name = "EVIL_FLY" };
+        var evilHost = AssetHost.FromEvilHop(evilFly, GameVersion.BFBB, Platform.GameCube);
+        var playback = new FlyPlaybackController();
+
+        var prepared = FlyFrameHostCodec.PrepareFramesForSave([new FlyFrame { FrameNumber = 7 }, null, new FlyFrame { FrameNumber = 9 }], renumber: true);
+        Assert.Equal([0, 1], prepared.Select(f => f.FrameNumber).ToArray());
+
+        bool evilNotified = false;
+        evilHost.AssetPropertyChanged += _ => evilNotified = true;
+        FlyFrameHostCodec.SyncFramesToHost(prepared, evilHost, null, playback);
+        Assert.True(evilNotified);
+        Assert.Equal(2, evilFly.Keys.Count);
+        Assert.Equal(2, playback.IndexedFrameCount);
+        Assert.Equal(2, FlyFrameHostCodec.GetFrames(evilHost, null).Length);
+
+        // Legacy AssetFLY persistence + playback controller rebuild
+        var legacyFly = new AssetFLY("LEGACY_FLY");
+        var legacyHost = AssetHost.FromLegacy(legacyFly, Platform.GameCube);
+        bool legacyNotified = false;
+        legacyFly.PropertyChanged += _ => legacyNotified = true;
+
+        FlyFrameHostCodec.SyncFramesToHost(prepared, legacyHost, (LegacyAsset)legacyFly, playback);
+        Assert.True(legacyNotified);
+        Assert.Equal(2, legacyFly.Frames.Length);
+        Assert.Equal(2, FlyFrameHostCodec.GetFrames(legacyHost, (LegacyAsset)legacyFly).Length);
+    }
+
+    [Fact]
+    public void FlyEditorSessionController_TransitionsPlayRecordAndStopStatesCleanly()
+    {
+        var session = new FlyEditorSessionController();
+        var playback = new FlyPlaybackController();
+
+        Assert.Equal(FlyToggleAction.Ignore, session.EvaluatePlayToggle(hasRenderer: false));
+        Assert.Equal(FlyToggleAction.Start, session.EvaluatePlayToggle(hasRenderer: true));
+
+        var playButtons = session.StartPlaying();
+        Assert.True(session.IsPlaying);
+        Assert.False(session.IsRecording);
+        Assert.Equal("Stop Preview", playButtons.PlayButtonText);
+        Assert.False(playButtons.AddEnabled);
+        Assert.Equal(FlyEditorCloseAction.CancelClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: false));
+        Assert.Equal(FlyEditorCloseAction.StopAndClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: true));
+
+        var stopPlay = session.Stop(playback, drainRecordedFrames: false);
+        Assert.True(stopPlay.WasPlaying);
+        Assert.False(stopPlay.WasRecording);
+        Assert.False(session.IsPlaying);
+        Assert.Equal("Preview", stopPlay.ButtonState.PlayButtonText);
+        Assert.True(stopPlay.ButtonState.AddEnabled);
+
+        playback.BeginRecording(0, null);
+        Assert.True(playback.TryBufferRecordedFrame(new FlyFrame { CameraPosition = new WireVector(1, 2, 3) }, out int frameNum));
+        Assert.Equal(0, frameNum);
+
+        var recButtons = session.StartRecording();
+        Assert.True(session.IsRecording);
+        Assert.Equal("Stop Recording", recButtons.RecordButtonText);
+        Assert.False(recButtons.PlayEnabled);
+
+        var stopRec = session.Stop(playback, drainRecordedFrames: true);
+        Assert.True(stopRec.WasRecording);
+        Assert.Single(stopRec.BufferedFrames);
+        Assert.Equal("Start Recording", stopRec.ButtonState.RecordButtonText);
+        Assert.False(session.IsRecording);
+
+        // SyncState reflects externally updated flags (e.g. from InternalFlyEditor fields)
+        session.SyncState(isPlaying: true, isRecording: false);
+        Assert.True(session.IsPlaying);
+        Assert.Equal(FlyEditorCloseAction.CancelClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: false));
+        Assert.Equal(FlyEditorCloseAction.StopAndClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: true));
+    }
+
+    [Fact]
+    public void RefactoredEditors_PreserveReflectedPrivateFieldsExpectedByLifecycleTests()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+        var playingField = typeof(InternalFlyEditor).GetField("playing", flags);
+        Assert.NotNull(playingField);
+        Assert.Equal(typeof(bool), playingField.FieldType);
+
+        var recordingField = typeof(InternalFlyEditor).GetField("recording", flags);
+        Assert.NotNull(recordingField);
+        Assert.Equal(typeof(bool), recordingField.FieldType);
+
+        var rwAnalyzeField = typeof(InternalModelEditor).GetField("rwAnalyze", flags);
+        Assert.NotNull(rwAnalyzeField);
+        Assert.Equal(typeof(RWAnalyze), rwAnalyzeField.FieldType);
+    }
+
+    #endregion
+}
