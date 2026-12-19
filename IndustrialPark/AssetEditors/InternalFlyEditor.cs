@@ -11,17 +11,11 @@ namespace IndustrialPark.ArchiveEditors
     {
         private readonly FlyPlaybackController playbackController = new();
         private readonly FlyEditorSessionController sessionController = new();
-        private bool playing;
-        private bool recording;
         private bool suppressHostRefresh;
 
-        private void SyncSessionFromFields() => sessionController.SyncState(playing, recording);
-
-        private void SyncFieldsFromSession()
-        {
-            playing = sessionController.IsPlaying;
-            recording = sessionController.IsRecording;
-        }
+        internal bool IsPlaying => sessionController.IsPlaying;
+        internal bool IsRecording => sessionController.IsRecording;
+        internal void SetSessionState(bool playing, bool recording) => sessionController.SetState(playing, recording);
 
         public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive)
             : this(ResolveAssetHost(asset, archive), archive)
@@ -45,7 +39,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (IsDisposed || Disposing || !IsControlAlive(listBoxFlyEntries) || !IsControlAlive(propertyGridSpecific))
                     return;
 
-                if (!suppressHostRefresh && !recording)
+                if (!suppressHostRefresh && !sessionController.IsRecording)
                 {
                     int previousSelectedIndex = listBoxFlyEntries.SelectedIndex;
                     UpdateListbox();
@@ -115,7 +109,6 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnAssetReplaced()
         {
-            SyncSessionFromFields();
             if (sessionController.IsPlaying || sessionController.IsRecording)
             {
                 var stopResult = Stop(drainRecordedFrames: false);
@@ -151,7 +144,6 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalFlyEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
-            SyncSessionFromFields();
             switch (sessionController.EvaluateCloseAction(e.CloseReason, forceClose))
             {
                 case FlyEditorCloseAction.CancelClose:
@@ -323,7 +315,6 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonPlay_Click(object sender, EventArgs e)
         {
-            SyncSessionFromFields();
             var renderer = Program.Renderer;
             switch (sessionController.EvaluatePlayToggle(renderer != null))
             {
@@ -333,7 +324,6 @@ namespace IndustrialPark.ArchiveEditors
                     break;
                 case FlyToggleAction.Start:
                     ApplyButtonState(sessionController.StartPlaying());
-                    SyncFieldsFromSession();
                     renderer.PlayFly(this);
                     break;
             }
@@ -341,7 +331,6 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonRecord_Click(object sender, EventArgs e)
         {
-            SyncSessionFromFields();
             var renderer = Program.Renderer;
             switch (sessionController.EvaluateRecordToggle(renderer != null))
             {
@@ -353,7 +342,6 @@ namespace IndustrialPark.ArchiveEditors
                 case FlyToggleAction.Start:
                     BeginRecordingSession();
                     ApplyButtonState(sessionController.StartRecording());
-                    SyncFieldsFromSession();
                     renderer.RecordFly(this);
                     break;
             }
@@ -386,9 +374,7 @@ namespace IndustrialPark.ArchiveEditors
 
         internal void StopFromRenderer()
         {
-            SyncSessionFromFields();
             var stopResult = sessionController.Stop(playbackController, drainRecordedFrames: true);
-            SyncFieldsFromSession();
 
             if (IsDisposed || Disposing)
                 return;
@@ -405,9 +391,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private FlySessionStopResult Stop(bool drainRecordedFrames)
         {
-            SyncSessionFromFields();
             var stopResult = sessionController.Stop(playbackController, drainRecordedFrames);
-            SyncFieldsFromSession();
             if (IsControlAlive(labelFrame))
                 labelFrame.Text = "";
             Program.Renderer?.StopFly(this);

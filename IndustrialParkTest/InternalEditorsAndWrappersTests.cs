@@ -576,12 +576,12 @@ public class InternalEditorsAndWrappersTests
                 Assert.True(buttonAdd.Enabled);
                 buttonRecord.PerformClick();
                 Assert.True(buttonAdd.Enabled);
-                Assert.False(GetPrivateField<bool>(editor, "recording"));
+                Assert.False(editor.IsRecording);
                 Assert.Equal("Start Recording", buttonRecord.Text);
 
                 buttonPlay.PerformClick();
                 Assert.True(buttonAdd.Enabled);
-                Assert.False(GetPrivateField<bool>(editor, "playing"));
+                Assert.False(editor.IsPlaying);
                 Assert.Equal("Play", buttonPlay.Text);
 
                 // Closing editor with null Program.Renderer must not throw.
