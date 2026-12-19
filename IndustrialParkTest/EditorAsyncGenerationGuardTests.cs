@@ -14,6 +14,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1136,6 +1137,120 @@ public sealed class EditorAsyncGenerationGuardTests
         });
     }
 
+    [Fact]
+    public void InternalTextureEditor_SetAsset_RefreshesPreviewFromReplacementTexture_AndReleasesInitialAssetReference()
+    {
+        RunOnSta(() =>
+        {
+            byte[] initialTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_preview_tex", 1, 1, [0x00, 0x00, 0xFF, 0xFF]);
+            byte[] replacementPixels = new byte[2 * 3 * 4];
+            for (int i = 0; i < replacementPixels.Length; i += 4)
+            {
+                replacementPixels[i] = 0x00;
+                replacementPixels[i + 1] = 0xFF;
+                replacementPixels[i + 2] = 0x00;
+                replacementPixels[i + 3] = 0xFF;
+            }
+            byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_preview_tex", 2, 3, replacementPixels);
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            (InternalTextureEditor editor, WeakReference<AssetRWTX> initialAssetRef) = CreateTextureEditorWithInitialPreview(
+                archiveEditor,
+                initialTxdBytes,
+                expectedWidth: 1,
+                expectedHeight: 1);
+
+            using (editor)
+            {
+                var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
+                var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
+
+                var replacementAsset = new AssetRWTX("rebind_preview_tex", (byte[])replacementTxdBytes.Clone());
+                editor.SetAsset(replacementAsset);
+
+                WaitUntilWithDoEvents(
+                    () => !previewController.IsPreviewDirty &&
+                          !previewController.IsRunning &&
+                          pictureBox.Image is Bitmap bmp &&
+                          bmp.Width == 2 &&
+                          bmp.Height == 3,
+                    TimeSpan.FromSeconds(10));
+
+                var reboundBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
+                Assert.Equal(2, reboundBitmap.Width);
+                Assert.Equal(3, reboundBitmap.Height);
+                var reboundPixel = reboundBitmap.GetPixel(0, 0);
+                Assert.Equal(0, reboundPixel.R);
+                Assert.Equal(255, reboundPixel.G);
+                Assert.Equal(0, reboundPixel.B);
+                Assert.Equal(255, reboundPixel.A);
+
+                Assert.True(previewController.TryCloneForExport(replacementAsset.Native, out Bitmap exportCopy, out Exception cloneError));
+                Assert.Null(cloneError);
+                using (exportCopy)
+                {
+                    Assert.NotNull(exportCopy);
+                    Assert.Equal(2, exportCopy.Width);
+                    Assert.Equal(3, exportCopy.Height);
+                    var exportPixel = exportCopy.GetPixel(0, 0);
+                    Assert.Equal(0, exportPixel.R);
+                    Assert.Equal(255, exportPixel.G);
+                    Assert.Equal(0, exportPixel.B);
+                    Assert.Equal(255, exportPixel.A);
+                }
+
+                var staleCopy = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
+                Assert.False(previewController.TryCloneForExport(staleCopy.Native, out Bitmap staleExportCopy, out Exception staleCloneError));
+                Assert.Null(staleExportCopy);
+                Assert.Null(staleCloneError);
+
+                for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
+                {
+                    Application.DoEvents();
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                }
+
+                Assert.False(initialAssetRef.TryGetTarget(out _));
+                GC.KeepAlive(editor);
+            }
+        });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (InternalTextureEditor Editor, WeakReference<AssetRWTX> InitialAssetRef) CreateTextureEditorWithInitialPreview(
+        ArchiveEditor archiveEditor,
+        byte[] initialTxdBytes,
+        int expectedWidth,
+        int expectedHeight)
+    {
+        var initialAsset = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
+        var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+        editor.Show();
+
+        var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
+        var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
+        WaitUntilWithDoEvents(
+            () => !previewController.IsPreviewDirty &&
+                  !previewController.IsRunning &&
+                  pictureBox.Image is Bitmap bmp &&
+                  bmp.Width == expectedWidth &&
+                  bmp.Height == expectedHeight,
+            TimeSpan.FromSeconds(10));
+
+        var initialBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
+        Assert.Equal(expectedWidth, initialBitmap.Width);
+        Assert.Equal(expectedHeight, initialBitmap.Height);
+        var initialPixel = initialBitmap.GetPixel(0, 0);
+        Assert.Equal(255, initialPixel.R);
+        Assert.Equal(0, initialPixel.G);
+        Assert.Equal(0, initialPixel.B);
+        Assert.Equal(255, initialPixel.A);
+
+        return (editor, new WeakReference<AssetRWTX>(initialAsset));
+    }
+
     private static byte[] CreateMinimalModelBytes(params AtomicFlags[] flags)
     {
         var atomics = flags.Select(f => new Atomic_0014
@@ -1162,7 +1277,10 @@ public sealed class EditorAsyncGenerationGuardTests
         }
     }
 
-    private static byte[] CreateMinimalTextureDictionaryBytes(string name, byte[] pixelBgra)
+    private static byte[] CreateMinimalTextureDictionaryBytes(string name, byte[] pixelBgra) =>
+        CreateMinimalTextureDictionaryBytes(name, 1, 1, pixelBgra);
+
+    private static byte[] CreateMinimalTextureDictionaryBytes(string name, short width, short height, byte[] pixelBgra)
     {
         var texNative = new TextureNative_0015
         {
@@ -1171,8 +1289,8 @@ public sealed class EditorAsyncGenerationGuardTests
                 platformType = TexturePlatformID.PCD3D8,
                 textureName = name,
                 alphaName = "",
-                width = 1,
-                height = 1,
+                width = width,
+                height = height,
                 bitDepth = 32,
                 mipMapCount = 1,
                 type = 4,
@@ -1206,6 +1324,18 @@ public sealed class EditorAsyncGenerationGuardTests
         var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
         return (T)field.GetValue(target);
+    }
+
+    private static void WaitUntilWithDoEvents(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+
+        Assert.True(condition(), "Expected WinForms condition was not satisfied within timeout.");
     }
 
     private static void WaitWithDoEvents(Task task, TimeSpan timeout)

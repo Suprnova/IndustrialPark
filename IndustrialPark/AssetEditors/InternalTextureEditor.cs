@@ -41,7 +41,7 @@ namespace IndustrialPark.ArchiveEditors
                 isClosed: () => Lifecycle.IsClosed,
                 isDisposed: () => IsDisposed,
                 isDisposing: () => Disposing,
-                getLatestNative: () => asset.Native,
+                getLatestNative: () => this.asset?.Native,
                 postToUi: action => UiThreadMarshaler.Post(this, action),
                 applyPreviewImage: bitmap =>
                 {
