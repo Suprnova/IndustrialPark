@@ -121,15 +121,200 @@ internal static class EvilHopSoundInfoAdapter
             return false;
         }
 
-        headerBytes = header switch
-        {
-            SoundInfoAsset.DspHeader dsp => SerializeDspHeader(dsp),
-            SoundInfoAsset.WaveHeader wave => SerializeXboxWaveHeader(wave),
-            SoundInfoAsset.VagHeader vag => SerializeVagHeader(vag),
-            _ => null
-        };
+        return TrySerializeHeader(header, out headerBytes);
+    }
 
-        return headerBytes != null;
+    public static bool TryAssembleCompleteSoundData(
+        SoundInfoAsset soundInfo,
+        GameVersion game,
+        Platform platform,
+        uint assetId,
+        AssetType assetType,
+        byte[] previousData,
+        out byte[] completeData)
+    {
+        ArgumentNullException.ThrowIfNull(soundInfo);
+
+        if (IsGcnV2(game, platform) || (soundInfo.Sounds.Count > 0 && soundInfo.Effects.Count == 0 && soundInfo.Streams.Count == 0))
+        {
+            foreach (var soundEntry in soundInfo.Sounds)
+            {
+                if (soundEntry.SoundAssetId.Value != assetId)
+                    continue;
+
+                if (soundEntry.SoundBankIndex >= soundInfo.SoundBanks.Count)
+                    break;
+
+                var bank = soundInfo.SoundBanks[soundEntry.SoundBankIndex];
+                if (soundEntry.SampleIndex >= bank.Samples.Count)
+                    break;
+
+                completeData = AssembleGcnV2CompleteSoundData(
+                    bank.Version,
+                    bank.Mode,
+                    bank.Samples[soundEntry.SampleIndex],
+                    previousData);
+                return true;
+            }
+
+            completeData = null;
+            return false;
+        }
+
+        var primary = assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
+        SoundInfoAsset.SoundHeader header = FindLastHeader(primary, assetId)
+            ?? FindLastHeader(soundInfo.Cutscenes, assetId);
+
+        if (header == null)
+        {
+            completeData = null;
+            return false;
+        }
+
+        return TryAssembleHeaderCompleteSoundData(header, previousData, out completeData);
+    }
+
+    public static void PopulateHeaderIndex(
+        SoundInfoAsset soundInfo,
+        GameVersion game,
+        Platform platform,
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        ArgumentNullException.ThrowIfNull(soundInfo);
+        ArgumentNullException.ThrowIfNull(effectHeaders);
+        ArgumentNullException.ThrowIfNull(streamHeaders);
+
+        if (IsGcnV2(game, platform) || (soundInfo.Sounds.Count > 0 && soundInfo.Effects.Count == 0 && soundInfo.Streams.Count == 0))
+        {
+            var seenIds = new HashSet<uint>(soundInfo.Sounds.Count);
+            for (int i = 0; i < soundInfo.Sounds.Count; i++)
+            {
+                var soundEntry = soundInfo.Sounds[i];
+                uint id = soundEntry.SoundAssetId.Value;
+                if (!seenIds.Add(id))
+                    continue;
+
+                if (soundEntry.SoundBankIndex >= soundInfo.SoundBanks.Count)
+                    continue;
+
+                var bank = soundInfo.SoundBanks[soundEntry.SoundBankIndex];
+                if (soundEntry.SampleIndex >= bank.Samples.Count)
+                    continue;
+
+                var entry = SoundHeaderEntry.FromEvilHopGcnV2(
+                    bank.Version,
+                    bank.Mode,
+                    bank.Samples[soundEntry.SampleIndex]);
+                effectHeaders[id] = entry;
+                streamHeaders[id] = entry;
+            }
+            return;
+        }
+
+        for (int i = 0; i < soundInfo.Cutscenes.Count; i++)
+        {
+            var header = soundInfo.Cutscenes[i];
+            if (!IsSerializableHeader(header))
+                continue;
+
+            uint id = header.SoundAssetId.Value;
+            var entry = SoundHeaderEntry.FromEvilHopHeader(header);
+            effectHeaders[id] = entry;
+            streamHeaders[id] = entry;
+        }
+
+        for (int i = 0; i < soundInfo.Effects.Count; i++)
+        {
+            var header = soundInfo.Effects[i];
+            if (!IsSerializableHeader(header))
+                continue;
+
+            effectHeaders[header.SoundAssetId.Value] = SoundHeaderEntry.FromEvilHopHeader(header);
+        }
+
+        for (int i = 0; i < soundInfo.Streams.Count; i++)
+        {
+            var header = soundInfo.Streams[i];
+            if (!IsSerializableHeader(header))
+                continue;
+
+            streamHeaders[header.SoundAssetId.Value] = SoundHeaderEntry.FromEvilHopHeader(header);
+        }
+    }
+
+    internal static bool IsSerializableHeader(SoundInfoAsset.SoundHeader header) =>
+        header is SoundInfoAsset.DspHeader or SoundInfoAsset.WaveHeader or SoundInfoAsset.VagHeader;
+
+    internal static bool TrySerializeHeader(SoundInfoAsset.SoundHeader header, out byte[] headerBytes)
+    {
+        if (!TryGetSerializedHeaderLength(header, out int length))
+        {
+            headerBytes = null;
+            return false;
+        }
+
+        headerBytes = new byte[length];
+        WriteSerializedHeader(header, headerBytes);
+        return true;
+    }
+
+    internal static bool TryAssembleHeaderCompleteSoundData(
+        SoundInfoAsset.SoundHeader header,
+        byte[] previousData,
+        out byte[] completeData)
+    {
+        if (!TryGetSerializedHeaderLength(header, out int headerLength))
+        {
+            completeData = null;
+            return false;
+        }
+
+        int dataLength = previousData?.Length ?? 0;
+        int totalLength = checked(headerLength + dataLength);
+        byte[] result = new byte[totalLength];
+
+        WriteSerializedHeader(header, result.AsSpan(0, headerLength));
+        if (dataLength > 0)
+            Buffer.BlockCopy(previousData, 0, result, headerLength, dataLength);
+
+        SoundManager.PatchRiffChunkSizeIfNeeded(result);
+        completeData = result;
+        return true;
+    }
+
+    internal static byte[] SerializeGcnV2Header(
+        uint bankVersion,
+        SoundInfoAsset.BankMode bankMode,
+        SoundInfoAsset.Sample sample)
+    {
+        var singleBank = new SoundInfoAsset.SoundBank
+        {
+            Version = bankVersion,
+            Mode = bankMode,
+            Padding = ImmutableArray<byte>.Empty
+        };
+        singleBank.Samples.Add(sample);
+
+        using var ms = new MemoryStream();
+        singleBank.SaveTo(ms);
+        return ms.ToArray();
+    }
+
+    internal static byte[] AssembleGcnV2CompleteSoundData(
+        uint bankVersion,
+        SoundInfoAsset.BankMode bankMode,
+        SoundInfoAsset.Sample sample,
+        byte[] previousData)
+    {
+        byte[] headerBytes = SerializeGcnV2Header(bankVersion, bankMode, sample);
+        if (previousData == null || previousData.Length == 0)
+        {
+            SoundManager.PatchRiffChunkSizeIfNeeded(headerBytes);
+            return headerBytes;
+        }
+
+        return SoundManager.AssembleCompleteSoundData(headerBytes, previousData);
     }
 
     public static EntrySoundInfo_PS2 GetPs2Entry(SoundInfoAsset soundInfo, uint assetId, AssetType assetType)
@@ -444,17 +629,7 @@ internal static class EvilHopSoundInfoAdapter
             if (soundEntry.SampleIndex >= bank.Samples.Count)
                 break;
 
-            var singleBank = new SoundInfoAsset.SoundBank
-            {
-                Version = bank.Version,
-                Mode = bank.Mode,
-                Padding = ImmutableArray<byte>.Empty
-            };
-            singleBank.Samples.Add(bank.Samples[soundEntry.SampleIndex]);
-
-            using var ms = new MemoryStream();
-            singleBank.SaveTo(ms);
-            headerBytes = ms.ToArray();
+            headerBytes = SerializeGcnV2Header(bank.Version, bank.Mode, bank.Samples[soundEntry.SampleIndex]);
             return true;
         }
 
@@ -861,54 +1036,186 @@ internal static class EvilHopSoundInfoAdapter
         }
     }
 
-    private static byte[] SerializeDspHeader(SoundInfoAsset.DspHeader dsp) =>
-        ToLegacyGcnV1Entry(dsp).SoundHeader;
-
-    private static byte[] SerializeVagHeader(SoundInfoAsset.VagHeader vag) =>
-        ToLegacyPs2Entry(vag).SoundHeader;
-
-    private static byte[] SerializeXboxWaveHeader(SoundInfoAsset.WaveHeader wave)
+    private static bool TryGetSerializedHeaderLength(SoundInfoAsset.SoundHeader header, out int length)
     {
-        var entry = ToLegacyXboxEntry(wave);
-        var bytes = new List<byte>
+        switch (header)
         {
-            (byte)'R', (byte)'I', (byte)'F', (byte)'F',
-            0, 0, 0, 0,
-            (byte)'W', (byte)'A', (byte)'V', (byte)'E',
-            (byte)'f', (byte)'m', (byte)'t', (byte)' ',
-            0x14, 0, 0, 0
-        };
-
-        if (entry.wFormatTag == XboxFormat.PCM)
-        {
-            bytes.AddRange(BitConverter.GetBytes((short)entry.wFormatTag));
-            bytes.AddRange(BitConverter.GetBytes(entry.nChannels));
-            bytes.AddRange(BitConverter.GetBytes(entry.nSamplesPerSec));
-            bytes.AddRange(BitConverter.GetBytes(entry.nAvgBytesPerSec));
-            bytes.AddRange(BitConverter.GetBytes(entry.nBlockAlign));
-            bytes.AddRange(BitConverter.GetBytes(entry.wBitsPerSample));
-            bytes.AddRange(BitConverter.GetBytes(entry.cbSize));
-            bytes.AddRange(BitConverter.GetBytes(entry.NibblesPerBlock));
+            case SoundInfoAsset.DspHeader:
+                length = 0x60;
+                return true;
+            case SoundInfoAsset.VagHeader:
+                length = EntrySoundInfo_PS2.StructSize;
+                return true;
+            case SoundInfoAsset.WaveHeader wave:
+                length = GetXboxWaveHeaderLength((XboxFormat)(short)wave.Format);
+                return true;
+            default:
+                length = 0;
+                return false;
         }
-        else if (entry.wFormatTag == XboxFormat.XboxADPCM || entry.wFormatTag == XboxFormat.Unknown_IncPC)
+    }
+
+    private static void WriteSerializedHeader(SoundInfoAsset.SoundHeader header, Span<byte> destination)
+    {
+        switch (header)
         {
-            bytes.AddRange(BitConverter.GetBytes((short)0x0011));
-            bytes.AddRange(BitConverter.GetBytes(entry.nChannels));
-            bytes.AddRange(BitConverter.GetBytes(entry.nSamplesPerSec * 65 / 64));
-            bytes.AddRange(BitConverter.GetBytes(entry.nAvgBytesPerSec));
-            bytes.AddRange(BitConverter.GetBytes(entry.nBlockAlign));
-            bytes.AddRange(BitConverter.GetBytes(entry.wBitsPerSample));
-            bytes.AddRange(BitConverter.GetBytes(entry.cbSize));
-            bytes.AddRange(BitConverter.GetBytes((short)0x0041));
+            case SoundInfoAsset.DspHeader dsp:
+                WriteDspHeader(dsp, destination);
+                break;
+            case SoundInfoAsset.VagHeader vag:
+                WriteVagHeader(vag, destination);
+                break;
+            case SoundInfoAsset.WaveHeader wave:
+                WriteXboxWaveHeader(
+                    (XboxFormat)(short)wave.Format,
+                    unchecked((short)wave.ChannelCount),
+                    unchecked((int)wave.SampleRate),
+                    unchecked((int)wave.AverageBytesPerSecond),
+                    unchecked((short)wave.BlockAlign),
+                    unchecked((short)wave.BitsPerSample),
+                    unchecked((short)wave.ExtraSize),
+                    unchecked((short)wave.SamplesPerBlock),
+                    unchecked((int)wave.DataSize),
+                    destination);
+                break;
+        }
+    }
+
+    internal static int GetXboxWaveHeaderLength(XboxFormat formatTag) =>
+        formatTag == XboxFormat.PCM || formatTag == XboxFormat.XboxADPCM || formatTag == XboxFormat.Unknown_IncPC
+            ? 48
+            : 28;
+
+    internal static void WriteXboxWaveHeader(EntrySoundInfo_XBOX entry, Span<byte> destination) =>
+        WriteXboxWaveHeader(
+            entry.wFormatTag,
+            entry.nChannels,
+            entry.nSamplesPerSec,
+            entry.nAvgBytesPerSec,
+            entry.nBlockAlign,
+            entry.wBitsPerSample,
+            entry.cbSize,
+            entry.NibblesPerBlock,
+            entry.dataSize,
+            destination);
+
+    private static void WriteXboxWaveHeader(
+        XboxFormat formatTag,
+        short channels,
+        int sampleRate,
+        int avgBytesPerSec,
+        short blockAlign,
+        short bitsPerSample,
+        short cbSize,
+        short nibblesPerBlock,
+        int dataSize,
+        Span<byte> destination)
+    {
+        destination[0] = (byte)'R';
+        destination[1] = (byte)'I';
+        destination[2] = (byte)'F';
+        destination[3] = (byte)'F';
+        destination[4] = 0;
+        destination[5] = 0;
+        destination[6] = 0;
+        destination[7] = 0;
+        destination[8] = (byte)'W';
+        destination[9] = (byte)'A';
+        destination[10] = (byte)'V';
+        destination[11] = (byte)'E';
+        destination[12] = (byte)'f';
+        destination[13] = (byte)'m';
+        destination[14] = (byte)'t';
+        destination[15] = (byte)' ';
+        destination[16] = 0x14;
+        destination[17] = 0;
+        destination[18] = 0;
+        destination[19] = 0;
+
+        int offset = 20;
+        if (formatTag == XboxFormat.PCM)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset, 2), (short)formatTag);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 2, 2), channels);
+            BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset + 4, 4), sampleRate);
+            BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset + 8, 4), avgBytesPerSec);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 12, 2), blockAlign);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 14, 2), bitsPerSample);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 16, 2), cbSize);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 18, 2), nibblesPerBlock);
+            offset += 20;
+        }
+        else if (formatTag == XboxFormat.XboxADPCM || formatTag == XboxFormat.Unknown_IncPC)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset, 2), 0x0011);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 2, 2), channels);
+            BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset + 4, 4), sampleRate * 65 / 64);
+            BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset + 8, 4), avgBytesPerSec);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 12, 2), blockAlign);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 14, 2), bitsPerSample);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 16, 2), cbSize);
+            BinaryPrimitives.WriteInt16LittleEndian(destination.Slice(offset + 18, 2), 0x0041);
+            offset += 20;
         }
 
-        bytes.Add((byte)'d');
-        bytes.Add((byte)'a');
-        bytes.Add((byte)'t');
-        bytes.Add((byte)'a');
-        bytes.AddRange(BitConverter.GetBytes(entry.dataSize));
+        destination[offset] = (byte)'d';
+        destination[offset + 1] = (byte)'a';
+        destination[offset + 2] = (byte)'t';
+        destination[offset + 3] = (byte)'a';
+        BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset + 4, 4), dataSize);
+    }
 
-        return bytes.ToArray();
+    private static void WriteDspHeader(SoundInfoAsset.DspHeader dsp, Span<byte> destination)
+    {
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(0, 4), dsp.SampleCount);
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(4, 4), dsp.NibbleCount);
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(8, 4), dsp.SampleRate);
+        BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(12, 2), dsp.IsLooped ? (ushort)1 : (ushort)0);
+        BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(14, 2), dsp.Format);
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(16, 4), dsp.LoopStart);
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(20, 4), dsp.LoopEnd);
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(24, 4), dsp.InitialOffset);
+
+        int coefCount = Math.Min(16, dsp.Coefficients.Count);
+        for (int i = 0; i < coefCount; i++)
+            BinaryPrimitives.WriteInt16BigEndian(destination.Slice(28 + (i * 2), 2), dsp.Coefficients[i]);
+        for (int i = coefCount; i < 16; i++)
+            BinaryPrimitives.WriteInt16BigEndian(destination.Slice(28 + (i * 2), 2), 0);
+
+        BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(60, 2), dsp.Gain);
+        BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(62, 2), dsp.PredictorScale);
+        BinaryPrimitives.WriteInt16BigEndian(destination.Slice(64, 2), dsp.History1);
+        BinaryPrimitives.WriteInt16BigEndian(destination.Slice(66, 2), dsp.History2);
+        BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(68, 2), dsp.LoopPredictorScale);
+        BinaryPrimitives.WriteInt16BigEndian(destination.Slice(70, 2), dsp.LoopHistory1);
+        BinaryPrimitives.WriteInt16BigEndian(destination.Slice(72, 2), dsp.LoopHistory2);
+
+        int padCount = Math.Min(22, dsp.Unknown.Count);
+        for (int i = 0; i < padCount; i++)
+            destination[74 + i] = dsp.Unknown[i];
+        if (padCount < 22)
+            destination.Slice(74 + padCount, 22 - padCount).Clear();
+    }
+
+    private static void WriteVagHeader(SoundInfoAsset.VagHeader vag, Span<byte> destination)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(0, 4), vag.Magic);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(4, 4), vag.Version);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(8, 4), vag.SoundAssetId.Value);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(12, 4), vag.DataSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(16, 4), vag.SampleRate);
+
+        int unknownCount = Math.Min(12, vag.Unknown.Count);
+        for (int i = 0; i < unknownCount; i++)
+            destination[20 + i] = vag.Unknown[i];
+        if (unknownCount < 12)
+            destination.Slice(20 + unknownCount, 12 - unknownCount).Clear();
+
+        int nameCount = Math.Min(16, vag.Name.Count);
+        for (int i = 0; i < nameCount; i++)
+            destination[32 + i] = vag.Name[i];
+        if (nameCount < 16)
+            destination.Slice(32 + nameCount, 16 - nameCount).Clear();
     }
 
     private static EntrySoundInfo_GCN_V1 ToLegacyGcnV1Entry(SoundInfoAsset.DspHeader dsp)

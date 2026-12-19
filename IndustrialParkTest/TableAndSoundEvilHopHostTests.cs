@@ -1683,4 +1683,242 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     #endregion
+
+    #region SoundHeaderIndex Parity, Precedence & Allocation Invariants
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.Sound, true, (short)XboxFormat.PCM)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.StreamingSound, true, (short)XboxFormat.XboxADPCM)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.Sound, false, (short)XboxFormat.PCM)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.StreamingSound, false, (short)XboxFormat.XboxADPCM)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound, true, 0)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.StreamingSound, true, 0)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound, false, 0)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.StreamingSound, false, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.Sound, true, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound, true, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.Sound, false, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound, false, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound, true, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound, true, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound, false, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound, false, 0)]
+    public void SoundHeaderIndex_MatchesSingleSoundCompleteData_AcrossAllPlatformsAndLegacySndi(
+        GameVersion game,
+        Platform platform,
+        AssetType soundType,
+        bool useEvilHop,
+        short xboxFormatTag)
+    {
+        byte[] rawSound = (game, platform) switch
+        {
+            (_, Platform.PlayStation2) => BuildSyntheticPs2Vag(sampleRate: 22050, trackName: "IDX_VAG"),
+            (_, Platform.Xbox) => BuildSyntheticXboxWav(formatTag: xboxFormatTag, sampleRate: 22050),
+            (GameVersion.Incredibles, Platform.GameCube) => BuildSyntheticGcnV2Fsb3(sampleName: "IDX_FSB"),
+            (_, Platform.GameCube) => BuildSyntheticDspSound(sampleRate: 32000),
+            _ => throw new NotSupportedException()
+        };
+
+        var archive = CreateArchive(game, platform);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        if (!useEvilHop)
+        {
+            int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
+            Asset legacySndi = (game, platform) switch
+            {
+                (_, Platform.PlayStation2) => new AssetSNDI_PS2("sound_info"),
+                (_, Platform.Xbox) => new AssetSNDI_XBOX("sound_info"),
+                (GameVersion.Incredibles, Platform.GameCube) => new AssetSNDI_GCN_V2("sound_info"),
+                _ => new AssetSNDI_GCN_V1("sound_info")
+            };
+            legacySndi.SetGame(game);
+            archive.AddNewAsset(legacySndi, sndiLayer);
+        }
+
+        var sound = new AssetSound("idx_parity_snd", soundType, game, platform, (byte[])rawSound.Clone());
+        archive.AddNewAsset(sound, sram);
+        archive.SoundManager.AddToSoundInfo(sound);
+
+        SoundHeaderIndex index = archive.SoundManager.CreateHeaderIndex();
+
+        byte[] expectedHeader = archive.SoundManager.GetHeaderFromSoundInfo(sound.assetID, soundType);
+        byte[] expectedComplete = archive.SoundManager.GetCompleteSoundData(sound.assetID, soundType, sound.Data);
+
+        Assert.Equal(expectedHeader, index.GetHeader(sound.assetID, soundType));
+        Assert.Equal(expectedComplete, index.GetCompleteSoundData(sound.assetID, soundType, sound.Data));
+        Assert.Throws<Exception>((Action)(() => index.GetCompleteSoundData(0xDEAD1234u, soundType, sound.Data)));
+    }
+
+    [Fact]
+    public void SoundHeaderIndex_EvilHopNonGcnV2_PreservesDuplicatePrecedenceAndFirstHostWins()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.Xbox);
+        int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
+
+        const uint idPrimaryOverCutscene = 0x10000001u;
+        const uint idCutsceneOnly = 0x10000002u;
+        const uint idFirstHostCutsceneWins = 0x10000003u;
+        const uint idFallthroughToSecondHost = 0x10000004u;
+
+        static SoundInfoAsset.WaveHeader MakeWave(uint id, uint sampleRate) =>
+            new()
+            {
+                SoundAssetId = new AssetId(id),
+                Format = SoundInfoAsset.WaveHeader.WaveFormat.Pcm,
+                ChannelCount = 1,
+                SampleRate = sampleRate,
+                AverageBytesPerSecond = sampleRate * 2,
+                BlockAlign = 2,
+                BitsPerSample = 16,
+                DataSize = 16
+            };
+
+        var host1Sndi = new SoundInfoAsset { Id = new AssetId(0x90000001u), Name = "sndi_first" };
+        // Primary overrides Cutscenes, and last match wins in Effects, Streams, and Cutscenes.
+        host1Sndi.Cutscenes.Add(MakeWave(idPrimaryOverCutscene, 11025));
+        host1Sndi.Effects.Add(MakeWave(idPrimaryOverCutscene, 22050));
+        host1Sndi.Effects.Add(MakeWave(idPrimaryOverCutscene, 32000)); // winning effect
+        host1Sndi.Streams.Add(MakeWave(idPrimaryOverCutscene, 16000));
+        host1Sndi.Streams.Add(MakeWave(idPrimaryOverCutscene, 44100)); // winning stream
+
+        host1Sndi.Cutscenes.Add(MakeWave(idCutsceneOnly, 12000));
+        host1Sndi.Cutscenes.Add(MakeWave(idCutsceneOnly, 24000)); // winning cutscene (last match)
+
+        host1Sndi.Cutscenes.Add(MakeWave(idFirstHostCutsceneWins, 28000)); // host1 cutscene beats host2 effect
+
+        // Host 1 only has idFallthroughToSecondHost in Effects, not Streams.
+        host1Sndi.Effects.Add(MakeWave(idFallthroughToSecondHost, 36000));
+
+        var host2Sndi = new SoundInfoAsset { Id = new AssetId(0x90000002u), Name = "sndi_second" };
+        host2Sndi.Effects.Add(MakeWave(idPrimaryOverCutscene, 48000)); // shadowed by host1
+        host2Sndi.Effects.Add(MakeWave(idFirstHostCutsceneWins, 48000)); // shadowed by host1 cutscene
+        host2Sndi.Streams.Add(MakeWave(idFallthroughToSecondHost, 48000)); // wins for StreamingSound
+
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(host1Sndi, GameVersion.BFBB, Platform.Xbox), sndiLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(host2Sndi, GameVersion.BFBB, Platform.Xbox), sndiLayer);
+
+        byte[] payload = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        SoundHeaderIndex index = archive.SoundManager.CreateHeaderIndex();
+
+        uint[] ids = [idPrimaryOverCutscene, idCutsceneOnly, idFirstHostCutsceneWins, idFallthroughToSecondHost];
+        foreach (uint id in ids)
+        {
+            foreach (AssetType type in new[] { AssetType.Sound, AssetType.StreamingSound })
+            {
+                byte[] expected = archive.SoundManager.GetCompleteSoundData(id, type, payload);
+                byte[] actual = index.GetCompleteSoundData(id, type, payload);
+                Assert.Equal(expected, actual);
+            }
+        }
+
+        // Verify expected winning sample rates explicitly (RIFF fmt sample rate at offset 24).
+        Assert.Equal(32000, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idPrimaryOverCutscene, AssetType.Sound, payload).AsSpan(24, 4)));
+        Assert.Equal(44100, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idPrimaryOverCutscene, AssetType.StreamingSound, payload).AsSpan(24, 4)));
+        Assert.Equal(24000, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idCutsceneOnly, AssetType.Sound, payload).AsSpan(24, 4)));
+        Assert.Equal(28000, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idFirstHostCutsceneWins, AssetType.Sound, payload).AsSpan(24, 4)));
+        Assert.Equal(36000, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idFallthroughToSecondHost, AssetType.Sound, payload).AsSpan(24, 4)));
+        Assert.Equal(48000, BinaryPrimitives.ReadInt32LittleEndian(index.GetCompleteSoundData(idFallthroughToSecondHost, AssetType.StreamingSound, payload).AsSpan(24, 4)));
+    }
+
+    [Fact]
+    public void SoundHeaderIndex_EvilHopGcnV2_PreservesFirstMatchAndInvalidFirstMatchFallthrough()
+    {
+        var archive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
+        int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
+
+        const uint idDuplicate = 0x20000001u;
+        const uint idInvalidFirstInHost1 = 0x20000002u;
+
+        static SoundInfoAsset.Sample MakeSample(string name, uint rate, byte[] data) =>
+            new()
+            {
+                Name = name,
+                SampleCount = 100,
+                LoopStart = 0,
+                LoopEnd = 99,
+                Mode = SoundInfoAsset.SampleMode.LoopOff | SoundInfoAsset.SampleMode.Mono | SoundInfoAsset.SampleMode.GcAdpcm,
+                SampleRate = rate,
+                Volume = 255,
+                Pan = 128,
+                Priority = 255,
+                ChannelCount = 1,
+                MinDistance = 1f,
+                MaxDistance = 1000000f,
+                Data = ImmutableArray.Create(data)
+            };
+
+        var bank1 = new SoundInfoAsset.SoundBank { Version = 196609u, Mode = SoundInfoAsset.BankMode.None, Padding = ImmutableArray<byte>.Empty };
+        bank1.Samples.Add(MakeSample("FIRST_WIN", 32000, [0x11, 0x22, 0x33, 0x44]));
+        bank1.Samples.Add(MakeSample("SECOND_LOSE", 44100, [0x55, 0x66, 0x77, 0x88]));
+
+        var host1Sndi = new SoundInfoAsset { Id = new AssetId(0x91000001u), Name = "gcn2_first" };
+        host1Sndi.SoundBanks.Add(bank1);
+        host1Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idDuplicate), SoundBankIndex = 0, SampleIndex = 0 });
+        host1Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idDuplicate), SoundBankIndex = 0, SampleIndex = 1 });
+        // First match in host1 has out-of-range bank index -> must not fall through to second match in host1, must fall through to host2.
+        host1Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idInvalidFirstInHost1), SoundBankIndex = 99, SampleIndex = 0 });
+        host1Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idInvalidFirstInHost1), SoundBankIndex = 0, SampleIndex = 1 });
+
+        var bank2 = new SoundInfoAsset.SoundBank { Version = 196609u, Mode = SoundInfoAsset.BankMode.None, Padding = ImmutableArray<byte>.Empty };
+        bank2.Samples.Add(MakeSample("HOST2_FALLBACK", 22050, [0xAA, 0xBB, 0xCC, 0xDD]));
+
+        var host2Sndi = new SoundInfoAsset { Id = new AssetId(0x91000002u), Name = "gcn2_second" };
+        host2Sndi.SoundBanks.Add(bank2);
+        host2Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idDuplicate), SoundBankIndex = 0, SampleIndex = 0 });
+        host2Sndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(idInvalidFirstInHost1), SoundBankIndex = 0, SampleIndex = 0 });
+
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(host1Sndi, GameVersion.Incredibles, Platform.GameCube), sndiLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(host2Sndi, GameVersion.Incredibles, Platform.GameCube), sndiLayer);
+
+        SoundHeaderIndex index = archive.SoundManager.CreateHeaderIndex();
+
+        Assert.Equal(
+            archive.SoundManager.GetCompleteSoundData(idDuplicate, AssetType.Sound, []),
+            index.GetCompleteSoundData(idDuplicate, AssetType.Sound, []));
+        Assert.Equal(
+            archive.SoundManager.GetCompleteSoundData(idInvalidFirstInHost1, AssetType.Sound, []),
+            index.GetCompleteSoundData(idInvalidFirstInHost1, AssetType.Sound, []));
+    }
+
+    [Fact]
+    public void SoundManager_GetCompleteSoundData_And_SoundHeaderIndex_AllocateSingleOutputBuffer()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.Xbox);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        byte[] payload = new byte[64 * 1024];
+        for (int i = 0; i < payload.Length; i++)
+            payload[i] = (byte)(i * 31);
+
+        byte[] rawWav = BuildSyntheticXboxWav((short)XboxFormat.PCM, 22050, payload);
+        var sound = new AssetSound("alloc_test_snd", AssetType.Sound, GameVersion.BFBB, Platform.Xbox, rawWav);
+        archive.AddNewAsset(sound, sram);
+        archive.SoundManager.AddToSoundInfo(sound);
+
+        SoundHeaderIndex index = archive.SoundManager.CreateHeaderIndex();
+
+        // Warmup
+        byte[] warmupSingle = archive.SoundManager.GetCompleteSoundData(sound.assetID, sound.assetType, sound.Data);
+        byte[] warmupIndexed = index.GetCompleteSoundData(sound.assetID, sound.assetType, sound.Data);
+        Assert.Equal(warmupSingle, warmupIndexed);
+        int expectedOutputBytes = warmupSingle.Length;
+
+        long beforeSingle = GC.GetAllocatedBytesForCurrentThread();
+        byte[] singleResult = archive.SoundManager.GetCompleteSoundData(sound.assetID, sound.assetType, sound.Data);
+        long singleAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeSingle;
+
+        long beforeIndexed = GC.GetAllocatedBytesForCurrentThread();
+        byte[] indexedResult = index.GetCompleteSoundData(sound.assetID, sound.assetType, sound.Data);
+        long indexedAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeIndexed;
+
+        Assert.Equal(singleResult, indexedResult);
+
+        // Single exact-sized byte[] allocation should stay well below 1.25x output size (versus >2.0x with List<byte> + ToArray()).
+        long maxAllowedBytes = expectedOutputBytes + 4096;
+        Assert.InRange(singleAllocated, expectedOutputBytes, maxAllowedBytes);
+        Assert.InRange(indexedAllocated, expectedOutputBytes, maxAllowedBytes);
+    }
+
+    #endregion
 }

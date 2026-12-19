@@ -95,6 +95,170 @@ public sealed partial class ArchiveMediaTransferCoordinator
         }
     }
 
+    internal readonly record struct SoundWavExportItem(
+        uint AssetId,
+        AssetType AssetType,
+        string AssetName,
+        byte[] Payload);
+
+    internal sealed class SoundWavExportSnapshot(
+        IReadOnlyList<SoundWavExportItem> items,
+        SoundHeaderIndex headerIndex)
+    {
+        public IReadOnlyList<SoundWavExportItem> Items { get; } = items;
+        public SoundHeaderIndex HeaderIndex { get; } = headerIndex;
+    }
+
+    internal readonly record struct SoundRawExportItem(
+        uint AssetId,
+        AssetType AssetType,
+        string DisplayName,
+        string FileName,
+        byte[] Payload);
+
+    internal sealed class SoundRawExportSnapshot(
+        IReadOnlyList<SoundRawExportItem> items,
+        SoundHeaderIndex headerIndex)
+    {
+        public IReadOnlyList<SoundRawExportItem> Items { get; } = items;
+        public SoundHeaderIndex HeaderIndex { get; } = headerIndex;
+    }
+
+    internal static SoundWavExportSnapshot CaptureSoundWavExportSnapshot(Archive targetArchive)
+    {
+        ArgumentNullException.ThrowIfNull(targetArchive);
+
+        var items = new List<SoundWavExportItem>();
+        foreach (Asset asset in targetArchive.Assets)
+        {
+            if (asset is AssetSound sound)
+                items.Add(new SoundWavExportItem(sound.assetID, sound.assetType, sound.assetName, sound.Data));
+        }
+
+        SoundHeaderIndex headerIndex = items.Count > 0
+            ? targetArchive.SoundManager.CreateHeaderIndex()
+            : SoundHeaderIndex.Empty;
+
+        return new SoundWavExportSnapshot(items, headerIndex);
+    }
+
+    internal static SoundRawExportSnapshot CaptureSoundRawExportSnapshot(Archive targetArchive)
+    {
+        ArgumentNullException.ThrowIfNull(targetArchive);
+
+        Platform platform = targetArchive.Platform;
+        var items = new List<SoundRawExportItem>();
+        foreach (Asset asset in targetArchive.Assets)
+        {
+            if (asset is AssetWithData dataAsset &&
+                (dataAsset.assetType == AssetType.Sound || dataAsset.assetType == AssetType.StreamingSound))
+            {
+                items.Add(new SoundRawExportItem(
+                    dataAsset.assetID,
+                    dataAsset.assetType,
+                    dataAsset.ToString(),
+                    ArchiveEditorMenuStateCoordinator.ResolveRawSoundExportFileName(dataAsset.assetName, platform, dataAsset.game),
+                    dataAsset.Data));
+            }
+        }
+
+        SoundHeaderIndex headerIndex = items.Count > 0
+            ? targetArchive.SoundManager.CreateHeaderIndex()
+            : SoundHeaderIndex.Empty;
+
+        return new SoundRawExportSnapshot(items, headerIndex);
+    }
+
+    internal static async Task<List<string>> ExportSoundWavSnapshotAsync(
+        SoundWavExportSnapshot snapshot,
+        string outputFolder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default,
+        Func<byte[], string, IProgress<OperationProgress>, CancellationToken, Task> exportSoundToWavAsync = null,
+        List<string> errors = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        exportSoundToWavAsync ??= SoundUtility_vgmstream.ExportToFileAsync;
+        errors ??= [];
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < snapshot.Items.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = snapshot.Items[i];
+            progress?.Report(OperationProgress.Create(i, snapshot.Items.Count, item.AssetName));
+
+            try
+            {
+                byte[] soundData = snapshot.HeaderIndex.GetCompleteSoundData(item.AssetId, item.AssetType, item.Payload);
+                string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(
+                    outputFolder,
+                    item.AssetName,
+                    usedFileNames,
+                    ".wav");
+                await exportSoundToWavAsync(
+                    soundData,
+                    destinationPath,
+                    progress,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Unable to export [{item.AssetId:X8}] {item.AssetName}: {ex.Message}");
+            }
+
+            progress?.Report(OperationProgress.Create(i + 1, snapshot.Items.Count, item.AssetName));
+        }
+
+        return errors;
+    }
+
+    internal static List<string> ExportSoundRawSnapshot(
+        SoundRawExportSnapshot snapshot,
+        string outputFolder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default,
+        Action<string, byte[]> writeBytes = null,
+        List<string> errors = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        writeBytes ??= File.WriteAllBytes;
+        errors ??= [];
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < snapshot.Items.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = snapshot.Items[i];
+            progress?.Report(OperationProgress.Create(i, snapshot.Items.Count, item.FileName));
+
+            try
+            {
+                byte[] soundData = snapshot.HeaderIndex.GetCompleteSoundData(item.AssetId, item.AssetType, item.Payload);
+                string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
+                writeBytes(destinationPath, soundData);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Unable to export {item.DisplayName}: {ex.Message}");
+            }
+
+            progress?.Report(OperationProgress.Create(i + 1, snapshot.Items.Count, item.FileName));
+        }
+
+        return errors;
+    }
+
     public async Task<bool> ExportAllSoundsWavAsync(
         Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder,
         Func<Archive, string, bool> confirmVgmstream,
@@ -109,50 +273,14 @@ public sealed partial class ArchiveMediaTransferCoordinator
 
         exportSoundToWavAsync ??= SoundUtility_vgmstream.ExportToFileAsync;
 
-        var soundsToExport = targetArchive.Assets
-            .OfType<AssetSound>()
-            .Select(asset => (asset.assetID, asset.assetName, Data: targetArchive.GetSoundData(asset.assetID, asset.Data)))
-            .ToList();
+        SoundWavExportSnapshot snapshot = CaptureSoundWavExportSnapshot(targetArchive);
 
         var errors = new List<string>();
-        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+        AsyncOperationOutcome<List<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All (Wav)",
-            async (progress, ct) =>
-            {
-                for (int i = 0; i < soundsToExport.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var item = soundsToExport[i];
-                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.assetName));
-
-                    try
-                    {
-                        string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(
-                            outputFolder,
-                            item.assetName,
-                            usedFileNames,
-                            ".wav");
-                        await exportSoundToWavAsync(
-                            item.Data,
-                            destinationPath,
-                            progress,
-                            ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        errors.Add($"Unable to export [{item.assetID:X8}] {item.assetName}: {ex.Message}");
-                    }
-
-                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.assetName));
-                }
-            },
+            (progress, ct) => ExportSoundWavSnapshotAsync(snapshot, outputFolder, progress, ct, exportSoundToWavAsync, errors),
             cancellable: true,
-            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
+            initialProgress: OperationProgress.Create(0, snapshot.Items.Count, "Exporting sounds..."));
 
         if (!CanContinue(targetArchive))
             return false;
@@ -181,42 +309,18 @@ public sealed partial class ArchiveMediaTransferCoordinator
             return false;
 
         writeBytes ??= File.WriteAllBytes;
-        Platform platform = targetArchive.Platform;
-        var soundsToExport = targetArchive.Assets
-            .OfType<AssetWithData>()
-            .Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound)
-            .Select(asset => (
-                DisplayName: asset.ToString(),
-                FileName: ArchiveEditorMenuStateCoordinator.ResolveRawSoundExportFileName(asset.assetName, platform, asset.game),
-                Data: targetArchive.GetSoundData(asset.assetID, asset.Data)))
-            .ToList();
+        SoundRawExportSnapshot snapshot = CaptureSoundRawExportSnapshot(targetArchive);
 
         var errors = new List<string>();
-        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All (Raw)",
             (progress, ct) =>
             {
-                for (int i = 0; i < soundsToExport.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var item = soundsToExport[i];
-                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.FileName));
-                    try
-                    {
-                        string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
-                        writeBytes(destinationPath, item.Data);
-                    }
-                    catch (Exception ex)
-                    {
-                        errors.Add($"Unable to export {item.DisplayName}: {ex.Message}");
-                    }
-                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.FileName));
-                }
+                ExportSoundRawSnapshot(snapshot, outputFolder, progress, ct, writeBytes, errors);
                 return Task.CompletedTask;
             },
             cancellable: true,
-            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting raw sounds..."));
+            initialProgress: OperationProgress.Create(0, snapshot.Items.Count, "Exporting raw sounds..."));
 
         if (!CanContinue(targetArchive))
             return false;
