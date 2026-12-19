@@ -75,7 +75,7 @@ public class MultiAction : IReversibleAction
         actions = ConsolidateActions(archiveEditor?.archive, actions);
     }
 
-    private static List<IReversibleAction> ConsolidateActions(Archive archive, List<IReversibleAction> actions)
+    internal static List<IReversibleAction> ConsolidateActions(Archive archive, List<IReversibleAction> actions)
     {
         var result = new List<IReversibleAction>();
         var assetActions = new Dictionary<uint, (int Index, IReversibleAction Action)>();
@@ -110,9 +110,26 @@ public class MultiAction : IReversibleAction
                     assetActions.Remove(assetID);
                     break;
 
-                // Removed -> Added: replace with a data swap.
+                // Added -> Added: replace with the newer addition.
+                case (AssetAddedAction { AssetRemoved: false }, AssetAddedAction { AssetRemoved: false } added):
+                    result[previous.Index] = added;
+                    assetActions[assetID] = (previous.Index, added);
+                    break;
+
+                // Removed -> Added: replace with a data swap when archive is available;
+                // otherwise keep the removal followed by the addition.
                 case (AssetAddedAction { AssetRemoved: true } removed, AssetAddedAction { AssetRemoved: false } added):
-                    result[previous.Index] = new AssetDataSwappedAction(archive, assetID, removed.AssetData, added.AssetData, archive.Game, archive.Platform);
+                    if (archive != null)
+                    {
+                        var swap = new AssetDataSwappedAction(archive, assetID, removed.AssetData, added.AssetData, archive.Game, archive.Platform);
+                        result[previous.Index] = swap;
+                        assetActions[assetID] = (previous.Index, swap);
+                    }
+                    else
+                    {
+                        assetActions[assetID] = (result.Count, added);
+                        result.Add(added);
+                    }
                     break;
 
                 // Added -> Modified: keep addition with final data.
@@ -129,9 +146,11 @@ public class MultiAction : IReversibleAction
                     previousSwap.NewData = nextSwap.NewData;
                     break;
 
-                // Modified -> Removed: replace with removal.
+                // Modified -> Removed: replace with removal preserving pre-modification data.
                 case (AssetDataSwappedAction previousSwap, AssetAddedAction { AssetRemoved: true } removed):
+                    removed.UpdateAssetData(previousSwap.PreviousData);
                     result[previous.Index] = removed;
+                    assetActions[assetID] = (previous.Index, removed);
                     break;
 
                 // Modified -> Added: replace with a data swap.
