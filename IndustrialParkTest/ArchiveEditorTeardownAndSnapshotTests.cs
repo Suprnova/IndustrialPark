@@ -626,4 +626,288 @@ public class ArchiveEditorTeardownAndSnapshotTests
         Assert.False(invoked);
         Assert.False(string.IsNullOrWhiteSpace(errorMessage));
     }
+
+    [Fact]
+    public void SnapshotCapture_AndRawExportSnapshot_IsolateBytesFromPostCaptureMutations_OnEvilHopAndLegacyHosts()
+    {
+        var archive = CreateHeadlessArchive();
+
+        var evilCurve = new CameraCurveAsset { Id = new AssetId(0x30000001u), Name = "EVIL_CURVE", TransitionTime = 1.25f };
+        var evilPlatform = new PlatformAsset { Id = new AssetId(0x30000002u), Name = "EVIL_PLAT" };
+        var legacyGeneric = new AssetGeneric("LEGACY_GEN", AssetType.Texture, [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])
+        {
+            assetID = 0x30000003u
+        };
+        var legacyWithData = new AssetWithData("LEGACY_DATA", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0xAA, 0xBB, 0xCC, 0xDD])
+        {
+            assetID = 0x30000004u
+        };
+        var legacyTimer = new AssetTIMR("LEGACY_TIMR") { assetID = 0x30000005u, Time = 4.5f };
+        legacyTimer.SetGame(GameVersion.BFBB);
+
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(evilCurve, GameVersion.BFBB, Platform.GameCube), 0);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlatform, GameVersion.BFBB, Platform.GameCube), 0);
+        archive.AddNewAsset(legacyGeneric, 0);
+        archive.AddNewAsset(legacyWithData, 0);
+        archive.AddNewAsset(legacyTimer, 0);
+
+        Dictionary<uint, byte[]> expectedById = archive.Hosts.ToDictionary(
+            h => h.AssetID,
+            h => (byte[])h.ToAssetRecord(archive.Game, archive.Platform).Data.Clone());
+
+        ArchiveComparisonSnapshot comparisonSnapshot = ArchiveComparisonSnapshot.Capture(archive);
+        List<ArchiveEditor.RawAssetExportItem> rawSnapshot = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(
+            archive.Hosts,
+            archive.Game,
+            archive.Platform);
+
+        // Mutate every live EvilHop and legacy host after capture
+        evilCurve.TransitionTime = 99.5f;
+        evilCurve.Name = "EVIL_CURVE_MUTATED";
+        evilPlatform.Name = "EVIL_PLAT_MUTATED";
+        legacyGeneric.Data[0] = 0xFF;
+        legacyGeneric.Data[7] = 0xEE;
+        legacyGeneric.assetName = "LEGACY_GEN_MUTATED";
+        legacyWithData.Data = [0x11, 0x22, 0x33, 0x44];
+        legacyWithData.assetName = "LEGACY_DATA_MUTATED";
+        legacyTimer.Time = 42.0f;
+        legacyTimer.assetName = "LEGACY_TIMR_MUTATED";
+
+        try
+        {
+            Assert.Equal(expectedById.Count, comparisonSnapshot.Records.Count);
+            foreach (AssetRecord record in comparisonSnapshot.Records)
+            {
+                Assert.Equal(expectedById[record.AssetID], record.Data);
+            }
+
+            Assert.Equal(expectedById.Count, rawSnapshot.Count);
+            var hosts = archive.Hosts.ToList();
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                Assert.Null(rawSnapshot[i].CaptureError);
+                Assert.Equal(expectedById[hosts[i].AssetID], rawSnapshot[i].Data);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void CreateDeltaArchive_ReusingPrecomputedComparison_MatchesSnapshotOverloadByteForByte()
+    {
+        var source = CreateHeadlessArchive();
+        var destination = CreateHeadlessArchive();
+
+        // Source-only (should become empty tombstones)
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x40000001u), Name = "EVIL_SRC_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
+        source.AddNewAsset(new AssetWithData("LEGACY_SRC_ONLY", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0x01, 0x02, 0x03]) { assetID = 0x40000002u }, 0);
+
+        // Destination-only
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new PlatformAsset { Id = new AssetId(0x40000003u), Name = "EVIL_DST_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
+        destination.AddNewAsset(new AssetWithData("LEGACY_DST_ONLY", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0x10, 0x20, 0x30, 0x40]) { assetID = 0x40000004u }, 0);
+
+        // Modified in destination
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x40000005u), Name = "EVIL_MOD", TransitionTime = 1.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x40000005u), Name = "EVIL_MOD", TransitionTime = 3.5f }, GameVersion.BFBB, Platform.GameCube), 0);
+        source.AddNewAsset(new AssetWithData("LEGACY_MOD", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0xAA, 0xBB]) { assetID = 0x40000006u }, 0);
+        destination.AddNewAsset(new AssetWithData("LEGACY_MOD", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0xCC, 0xDD, 0xEE]) { assetID = 0x40000006u }, 0);
+
+        // Identical (must be omitted from delta)
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x40000007u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x40000007u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        source.AddNewAsset(new AssetWithData("LEGACY_SAME", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0x55, 0x66]) { assetID = 0x40000008u }, 0);
+        destination.AddNewAsset(new AssetWithData("LEGACY_SAME", AssetType.Text, GameVersion.BFBB, Platform.GameCube, [0x55, 0x66]) { assetID = 0x40000008u }, 0);
+
+        ArchiveComparisonSnapshot sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
+        ArchiveComparisonSnapshot destSnapshot = ArchiveComparisonSnapshot.Capture(destination);
+
+        Archive baselineDelta = ArchiveComparer.CreateDeltaArchive(sourceSnapshot, destSnapshot);
+
+        ArchiveComparisonResult precomputed = ArchiveComparer.CompareSnapshots(sourceSnapshot, destSnapshot);
+        Archive staticReusedDelta = ArchiveComparer.CreateDeltaArchive(destSnapshot, precomputed);
+
+        var comparer = new ArchiveComparer(sourceSnapshot, destSnapshot);
+        ArchiveComparisonResult cachedFirst = comparer.Compare();
+        ArchiveComparisonResult cachedSecond = comparer.Compare();
+        Assert.Same(cachedFirst, cachedSecond);
+        Archive cachedDelta = comparer.CreateDeltaArchive();
+        Archive instanceReusedDelta = comparer.CreateDeltaArchive(precomputed);
+
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparer.CreateDeltaArchive(null, precomputed)));
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparer.CreateDeltaArchive(destSnapshot, (ArchiveComparisonResult)null)));
+        Assert.Throws<ArgumentNullException>((Action)(() => comparer.CreateDeltaArchive((ArchiveComparisonResult)null)));
+
+        try
+        {
+            static void AssertDeltaEquivalent(Archive expected, Archive actual)
+            {
+                Assert.Equal(expected.Game, actual.Game);
+                Assert.Equal(expected.Platform, actual.Platform);
+                Assert.Equal(expected.FileDate, actual.FileDate);
+                Assert.Equal(expected.DateString, actual.DateString);
+                Assert.Equal(expected.FormatProfile, actual.FormatProfile);
+
+                var expectedHosts = expected.Hosts.OrderBy(h => h.AssetID).ToList();
+                var actualHosts = actual.Hosts.OrderBy(h => h.AssetID).ToList();
+                Assert.Equal(expectedHosts.Count, actualHosts.Count);
+
+                for (int i = 0; i < expectedHosts.Count; i++)
+                {
+                    Assert.Equal(expectedHosts[i].AssetID, actualHosts[i].AssetID);
+                    Assert.Equal(expectedHosts[i].AssetType, actualHosts[i].AssetType);
+                    Assert.Equal(expectedHosts[i].AssetName, actualHosts[i].AssetName);
+                    Assert.Equal(
+                        expectedHosts[i].ToAssetRecord(expected.Game, expected.Platform).Data,
+                        actualHosts[i].ToAssetRecord(actual.Game, actual.Platform).Data);
+                }
+            }
+
+            AssertDeltaEquivalent(baselineDelta, staticReusedDelta);
+            AssertDeltaEquivalent(baselineDelta, cachedDelta);
+            AssertDeltaEquivalent(baselineDelta, instanceReusedDelta);
+
+            // Verify tombstones and omissions explicitly
+            Assert.Empty(staticReusedDelta.GetHost(0x40000001u).ToAssetRecord(staticReusedDelta.Game, staticReusedDelta.Platform).Data);
+            Assert.Empty(staticReusedDelta.GetHost(0x40000002u).ToAssetRecord(staticReusedDelta.Game, staticReusedDelta.Platform).Data);
+            Assert.False(staticReusedDelta.ContainsAsset(0x40000007u));
+            Assert.False(staticReusedDelta.ContainsAsset(0x40000008u));
+        }
+        finally
+        {
+            baselineDelta.Dispose();
+            staticReusedDelta.Dispose();
+            cachedDelta.Dispose();
+            instanceReusedDelta.Dispose();
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public void SnapshotCapture_DeltaCreation_AndRawExport_AvoidRedundantPayloadCloneAllocations()
+    {
+        const int payloadBytesPerAsset = 64 * 1024; // 64 KiB
+        const int identicalCount = 24;
+        const int modifiedCount = 16;
+        const int srcOnlyCount = 8;
+        const int dstOnlyCount = 8;
+
+        static byte[] MakePayload(int size, byte seed)
+        {
+            byte[] buf = new byte[size];
+            for (int i = 0; i < size; i += 64)
+                buf[i] = (byte)(seed + (i >> 6));
+            return buf;
+        }
+
+        var source = CreateHeadlessArchive();
+        var destination = CreateHeadlessArchive();
+
+        uint nextId = 0x50000001u;
+        for (int i = 0; i < identicalCount; i++)
+        {
+            uint id = nextId++;
+            if ((i & 1) == 0)
+            {
+                byte[] data = MakePayload(payloadBytesPerAsset, (byte)(i + 1));
+                source.AddNewAsset(new AssetWithData($"IDENT_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, (byte[])data.Clone()) { assetID = id }, 0);
+                destination.AddNewAsset(new AssetWithData($"IDENT_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, data) { assetID = id }, 0);
+            }
+            else
+            {
+                source.AddNewAssetHost(AssetHost.FromEvilHop(new PlatformAsset { Id = new AssetId(id), Name = $"IDENT_PLAT_{i}" }, GameVersion.BFBB, Platform.GameCube), 0);
+                destination.AddNewAssetHost(AssetHost.FromEvilHop(new PlatformAsset { Id = new AssetId(id), Name = $"IDENT_PLAT_{i}" }, GameVersion.BFBB, Platform.GameCube), 0);
+            }
+        }
+
+        for (int i = 0; i < modifiedCount; i++)
+        {
+            uint id = nextId++;
+            if ((i & 1) == 0)
+            {
+                source.AddNewAsset(new AssetWithData($"MOD_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, MakePayload(payloadBytesPerAsset, (byte)(i + 50))) { assetID = id }, 0);
+                destination.AddNewAsset(new AssetWithData($"MOD_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, MakePayload(payloadBytesPerAsset, (byte)(i + 150))) { assetID = id }, 0);
+            }
+            else
+            {
+                source.AddNewAssetHost(AssetHost.FromEvilHop(new PlatformAsset { Id = new AssetId(id), Name = $"MOD_PLAT_SRC_{i}" }, GameVersion.BFBB, Platform.GameCube), 0);
+                destination.AddNewAssetHost(AssetHost.FromEvilHop(new PlatformAsset { Id = new AssetId(id), Name = $"MOD_PLAT_DST_{i}" }, GameVersion.BFBB, Platform.GameCube), 0);
+            }
+        }
+
+        for (int i = 0; i < srcOnlyCount; i++)
+        {
+            uint id = nextId++;
+            source.AddNewAsset(new AssetWithData($"SRC_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, MakePayload(payloadBytesPerAsset, (byte)(i + 200))) { assetID = id }, 0);
+        }
+
+        for (int i = 0; i < dstOnlyCount; i++)
+        {
+            uint id = nextId++;
+            destination.AddNewAsset(new AssetWithData($"DST_DATA_{i}", AssetType.RawImage, GameVersion.BFBB, Platform.GameCube, MakePayload(payloadBytesPerAsset, (byte)(i + 220))) { assetID = id }, 0);
+        }
+
+        try
+        {
+            // Warm up JIT and static caches before measuring allocations
+            ArchiveComparisonSnapshot warmSrc = ArchiveComparisonSnapshot.Capture(source);
+            ArchiveComparisonSnapshot warmDst = ArchiveComparisonSnapshot.Capture(destination);
+            ArchiveComparisonResult warmCmp = ArchiveComparer.CompareSnapshots(warmSrc, warmDst);
+            ArchiveComparer.CreateDeltaArchive(warmDst, warmCmp).Dispose();
+            _ = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(destination.Hosts, destination.Game, destination.Platform);
+
+            long totalDestPayloadBytes = warmDst.Records.Sum(r => (long)(r.Data?.Length ?? 0));
+            long deltaPayloadBytes = warmCmp.AssetsOnlyInDestination.Concat(warmCmp.ModifiedAssets)
+                .Sum(c => (long)(c.DestinationRecord?.Data?.Length ?? 0));
+
+            // 1. ArchiveComparisonSnapshot.Capture:
+            //    AssetService.BuildAssetRecord writes via a growable MemoryStream (~2x payload) + ToArray() (1x payload) = ~3x payload.
+            //    A redundant (byte[])record.Data.Clone() would add another +1x payload (~4x payload).
+            long beforeCapture = GC.GetAllocatedBytesForCurrentThread();
+            ArchiveComparisonSnapshot srcSnap = ArchiveComparisonSnapshot.Capture(source);
+            ArchiveComparisonSnapshot dstSnap = ArchiveComparisonSnapshot.Capture(destination);
+            long captureAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeCapture;
+
+            long totalBothPayloadBytes = srcSnap.Records.Sum(r => (long)(r.Data?.Length ?? 0)) + totalDestPayloadBytes;
+            Assert.True(
+                captureAlloc < totalBothPayloadBytes * 3 + totalBothPayloadBytes / 2,
+                $"Expected ArchiveComparisonSnapshot.Capture to stay below redundant-clone threshold (allocated {captureAlloc:N0} B for {totalBothPayloadBytes:N0} B of payloads).");
+
+            // 2. ArchiveComparer.CreateDeltaArchive reusing comparison result:
+            //    Without redundant record.Data.Clone(), delta creation should stay strictly below 1x deltaPayloadBytes
+            //    (AssetWithData wraps EvilHopPayloadAsset without cloning, and EvilHop assets decode directly).
+            var comparer = new ArchiveComparer(srcSnap, dstSnap);
+            ArchiveComparisonResult cmp = comparer.Compare();
+            long beforeDelta = GC.GetAllocatedBytesForCurrentThread();
+            Archive delta = comparer.CreateDeltaArchive();
+            long deltaAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDelta;
+            delta.Dispose();
+
+            Assert.True(
+                deltaAlloc < deltaPayloadBytes,
+                $"Expected CreateDeltaArchive (reusing comparison without payload clones) to allocate strictly less than {deltaPayloadBytes:N0} B, but allocated {deltaAlloc:N0} B.");
+
+            // 3. ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot:
+            //    Same ~3x payload serialization cost without a redundant +1x Clone().
+            long beforeRaw = GC.GetAllocatedBytesForCurrentThread();
+            List<ArchiveEditor.RawAssetExportItem> rawItems = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(
+                destination.Hosts,
+                destination.Game,
+                destination.Platform);
+            long rawAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeRaw;
+
+            Assert.Equal(dstSnap.Records.Count, rawItems.Count);
+            Assert.True(
+                rawAlloc < totalDestPayloadBytes * 3 + totalDestPayloadBytes / 2,
+                $"Expected CaptureRawAssetExportSnapshot to stay below redundant-clone threshold (allocated {rawAlloc:N0} B for {totalDestPayloadBytes:N0} B of payloads).");
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
 }
