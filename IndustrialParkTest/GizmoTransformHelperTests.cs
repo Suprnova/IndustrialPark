@@ -238,4 +238,77 @@ public class GizmoTransformHelperTests
         Assert.DoesNotContain(evilTeleportOtherHost, dependents);
         Assert.DoesNotContain(legacySfxDetachedHost, dependents);
     }
+
+    [Fact]
+    public void CollectReferencedTransformHosts_DeduplicatesPreExistingAndDuplicateHostsWhilePreservingOrder()
+    {
+        const uint movedAssetA = 0x52000001u;
+        const uint movedMarkerA = 0x52000002u;
+
+        var evilSfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x52000010u),
+            Name = "DEDUP_EVIL_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        };
+        var evilSfxHost = AssetHost.FromEvilHop(evilSfx, GameVersion.BFBB, Platform.GameCube);
+
+        var evilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport.Id = new AssetId(0x52000011u);
+        evilTeleport.Name = "DEDUP_EVIL_TELEPORT";
+        evilTeleport.MarkerId = new AssetId(movedMarkerA);
+        var evilTeleportHost = AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube);
+
+        var legacySfx = new AssetSFX("DEDUP_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = movedAssetA,
+        };
+        var legacySfxHost = AssetHost.FromLegacy(legacySfx, Platform.GameCube, 0);
+
+        var legacyTeleport = new DynaGObjectTeleport("DEDUP_LEGACY_TELEPORT", movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromLegacy(legacyTeleport, Platform.GameCube, 0);
+
+        var hostsWithDuplicates = new AssetHost[]
+        {
+            null,
+            evilSfxHost,
+            evilTeleportHost,
+            evilTeleportHost,
+            legacyTeleportHost,
+            legacySfxHost,
+            legacySfxHost,
+            evilSfxHost,
+        };
+
+        var movedAssetIDs = new HashSet<uint> { movedAssetA, movedMarkerA };
+        var movedMarkerIDs = new HashSet<uint> { movedMarkerA };
+
+        // List<AssetHost> destination with pre-existing entries preserves order and deduplicates
+        var listDestination = new List<AssetHost> { evilSfxHost, legacyTeleportHost };
+        GizmoTransformMath.CollectReferencedTransformHosts(
+            hostsWithDuplicates,
+            movedAssetIDs,
+            movedMarkerIDs,
+            listDestination);
+
+        Assert.Equal([evilSfxHost, legacyTeleportHost, evilTeleportHost, legacySfxHost], listDestination);
+
+        // ISet<AssetHost> destination also deduplicates cleanly without error
+        var setDestination = new HashSet<AssetHost>(ReferenceEqualityComparer.Instance) { evilSfxHost };
+        GizmoTransformMath.CollectReferencedTransformHosts(
+            hostsWithDuplicates,
+            movedAssetIDs,
+            movedMarkerIDs,
+            setDestination);
+
+        Assert.Equal(4, setDestination.Count);
+        Assert.Contains(evilSfxHost, setDestination);
+        Assert.Contains(evilTeleportHost, setDestination);
+        Assert.Contains(legacySfxHost, setDestination);
+        Assert.Contains(legacyTeleportHost, setDestination);
+    }
 }

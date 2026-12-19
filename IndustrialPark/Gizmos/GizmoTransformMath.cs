@@ -8,6 +8,10 @@ using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.Gizmos;
 
+internal interface IDeduplicatingAssetHostCollection : ICollection<AssetHost>
+{
+}
+
 public static class GizmoTransformMath
 {
     private const float MinClipW = 1e-4f;
@@ -93,6 +97,17 @@ public static class GizmoTransformMath
             return;
 
         bool hasMovedMarkers = movedMarkerIDs != null && movedMarkerIDs.Count > 0;
+        HashSet<AssetHost> seen = destination is ISet<AssetHost> or IDeduplicatingAssetHostCollection
+            ? null
+            : destination.Count > 0
+                ? new HashSet<AssetHost>(destination, ReferenceEqualityComparer.Instance)
+                : new HashSet<AssetHost>(ReferenceEqualityComparer.Instance);
+
+        void AddUnique(AssetHost host)
+        {
+            if (seen == null || seen.Add(host))
+                destination.Add(host);
+        }
 
         foreach (var host in hosts)
         {
@@ -104,23 +119,23 @@ public static class GizmoTransformMath
                 if (host.EvilHopAsset is SoundFXAsset evilSfx)
                 {
                     if (evilSfx.Positional && evilSfx.PlayFromEntity && movedAssetIDs.Contains(evilSfx.AttachId.Value))
-                        destination.Add(host);
+                        AddUnique(host);
                 }
                 else if (hasMovedMarkers && host.EvilHopAsset is TeleportDynamicAsset evilTeleport)
                 {
                     if (movedMarkerIDs.Contains(evilTeleport.MarkerId.Value))
-                        destination.Add(host);
+                        AddUnique(host);
                 }
             }
             else if (host.LegacyAsset is AssetSFX sfx)
             {
                 if (sfx.UseAttach && movedAssetIDs.Contains(sfx.Attach))
-                    destination.Add(host);
+                    AddUnique(host);
             }
             else if (hasMovedMarkers && host.LegacyAsset is DynaGObjectTeleport teleport)
             {
                 if (movedMarkerIDs.Contains(teleport.Marker))
-                    destination.Add(host);
+                    AddUnique(host);
             }
         }
     }

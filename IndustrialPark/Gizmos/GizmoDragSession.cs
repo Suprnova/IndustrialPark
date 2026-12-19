@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -16,6 +17,9 @@ public sealed class GizmoDragSession
     private readonly List<IAssetTransformAdapter> currentlyMovingBoxes = [];
     private readonly List<IAssetTransformAdapter> currentlyRotatingCameras = [];
     private readonly List<AssetHost> dragDependentHosts = [];
+    private readonly HashSet<AssetHost> dragDependentHostSet = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<AssetHost> movedHostSet = new(ReferenceEqualityComparer.Instance);
+    private readonly UniqueAssetHostCollection dragDependentHostCollector;
     private readonly HashSet<uint> dragMovedAssetIDs = [];
     private readonly HashSet<uint> dragMovedMarkerIDs = [];
 
@@ -24,6 +28,11 @@ public sealed class GizmoDragSession
     private readonly Dictionary<AssetHost, (Vector3 Maximum, Vector3 Minimum)> originalBoxBounds = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AssetHost, (Vector3 Forward, Vector3 Up, Vector3 Left)> originalCameraOrientations = new(ReferenceEqualityComparer.Instance);
     private bool dependentsNeedRefresh;
+
+    public GizmoDragSession()
+    {
+        dragDependentHostCollector = new UniqueAssetHostCollection(dragDependentHosts, dragDependentHostSet);
+    }
 
     public bool IsActive { get; private set; }
     public bool HasAppliedMovement { get; private set; }
@@ -208,9 +217,22 @@ public sealed class GizmoDragSession
 
     private List<AssetHost> CollectMovedHosts(GizmoMode mode, GizmoBase selectedGizmo)
     {
-        var movedHosts = new List<AssetHost>();
+        movedHostSet.Clear();
         if (selectedGizmo == null)
-            return movedHosts;
+            return [];
+
+        int initialCapacity = mode switch
+        {
+            GizmoMode.Position => currentlyMoving.Count,
+            GizmoMode.PositionLocal => selectedGizmo is BoxTrigPositionGizmo
+                ? currentlyMovingBoxes.Count
+                : currentlyMoving.Count,
+            GizmoMode.Rotation => currentlyRotating.Count + currentlyRotatingCameras.Count,
+            GizmoMode.Scale => currentlyScaling.Count + currentlyMovingBoxes.Count,
+            _ => 0
+        };
+
+        var movedHosts = new List<AssetHost>(initialCapacity);
 
         void AddMovedTarget(IAssetTransformAdapter target, bool includeLinkedMarker = false)
         {
@@ -218,13 +240,13 @@ public sealed class GizmoDragSession
             if (host == null)
                 return;
 
-            if (!movedHosts.Contains(host))
+            if (movedHostSet.Add(host))
                 movedHosts.Add(host);
 
             if (includeLinkedMarker &&
                 target.TryGetLinkedMarkerHost(out AssetHost markerHost) &&
                 markerHost != null &&
-                !movedHosts.Contains(markerHost))
+                movedHostSet.Add(markerHost))
             {
                 movedHosts.Add(markerHost);
             }
@@ -339,6 +361,7 @@ public sealed class GizmoDragSession
         Func<IEnumerable<IArchiveSession>> getArchiveSessions)
     {
         dragDependentHosts.Clear();
+        dragDependentHostSet.Clear();
         dragMovedAssetIDs.Clear();
         dragMovedMarkerIDs.Clear();
 
@@ -358,7 +381,7 @@ public sealed class GizmoDragSession
                 dragMovedAssetIDs.Add(linkedMarkerId);
                 if (target.TryGetLinkedMarkerHost(out AssetHost markerHost) &&
                     markerHost != null &&
-                    !dragDependentHosts.Contains(markerHost))
+                    dragDependentHostSet.Add(markerHost))
                 {
                     dragDependentHosts.Add(markerHost);
                 }
@@ -381,7 +404,7 @@ public sealed class GizmoDragSession
 
         if (collectDependentHosts != null)
         {
-            collectDependentHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHosts);
+            collectDependentHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHostCollector);
             return;
         }
 
@@ -390,7 +413,7 @@ public sealed class GizmoDragSession
             return;
 
         foreach (var session in sessions)
-            session?.CollectReferencedTransformHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHosts);
+            session?.CollectReferencedTransformHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHostCollector);
     }
 
     private void ClearCaches()
@@ -405,6 +428,8 @@ public sealed class GizmoDragSession
         originalCameraOrientations.Clear();
         currentlyRotatingCameras.Clear();
         dragDependentHosts.Clear();
+        dragDependentHostSet.Clear();
+        movedHostSet.Clear();
         dragMovedAssetIDs.Clear();
         dragMovedMarkerIDs.Clear();
         LastAppliedGrid = null;
@@ -414,5 +439,39 @@ public sealed class GizmoDragSession
         LastAppliedCameraAngle = null;
         LastAppliedCameraLocalAxis = null;
         dependentsNeedRefresh = false;
+    }
+
+    private sealed class UniqueAssetHostCollection(List<AssetHost> list, HashSet<AssetHost> set) : IDeduplicatingAssetHostCollection
+    {
+        public int Count => list.Count;
+        public bool IsReadOnly => false;
+
+        public void Add(AssetHost item)
+        {
+            if (item != null && set.Add(item))
+                list.Add(item);
+        }
+
+        public void Clear()
+        {
+            list.Clear();
+            set.Clear();
+        }
+
+        public bool Contains(AssetHost item) => item != null && set.Contains(item);
+
+        public void CopyTo(AssetHost[] array, int arrayIndex) => list.CopyTo(array, arrayIndex);
+
+        public bool Remove(AssetHost item)
+        {
+            if (item == null || !set.Remove(item))
+                return false;
+
+            return list.Remove(item);
+        }
+
+        public IEnumerator<AssetHost> GetEnumerator() => list.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => list.GetEnumerator();
     }
 }
