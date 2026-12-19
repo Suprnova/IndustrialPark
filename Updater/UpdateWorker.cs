@@ -1,5 +1,7 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -9,9 +11,31 @@ namespace IndustrialPark.Updater;
 /// <summary>Manages the temporary installer and its cleanup process.</summary>
 internal static class UpdateWorker
 {
+    internal static readonly TimeSpan DefaultProcessExitTimeout = TimeSpan.FromSeconds(30);
+
+    internal interface IProcessWaitHandle : IDisposable
+    {
+        bool WaitForExit(int milliseconds);
+    }
+
+    private sealed class ProcessWaitHandle(Process process) : IProcessWaitHandle
+    {
+        public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+        public void Dispose() => process.Dispose();
+    }
+
+    /// <summary>Parses a CLI process ID and rejects non-positive or invalid values.</summary>
+    internal static int ParseProcessId(string value, string paramName)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int processId) || processId <= 0)
+            throw new ArgumentException($"Invalid process ID: '{value}'. Expected a positive integer.", paramName);
+        return processId;
+    }
+
     /// <summary>Removes a temporary worker directory after its process exits.</summary>
     internal static void Cleanup(string directoryPath, string processId)
     {
+        int parsedProcessId = ParseProcessId(processId, nameof(processId));
         string directory = Path.GetFullPath(directoryPath);
         string parent = Path.GetDirectoryName(directory);
         string name = Path.GetFileName(directory);
@@ -19,7 +43,7 @@ internal static class UpdateWorker
             !name.StartsWith("IndustrialPark_updater_", StringComparison.Ordinal) ||
             !Guid.TryParseExact(name["IndustrialPark_updater_".Length..], "N", out _))
             throw new InvalidDataException("Invalid temporary updater directory.");
-        WaitForExit(int.Parse(processId));
+        WaitForExit(parsedProcessId);
         Directory.Delete(directory, true);
     }
 
@@ -27,8 +51,10 @@ internal static class UpdateWorker
     internal static void Install(string appDir, string releasePath, string appProcessId, string parentProcessId,
         string targetExe, ref bool installed)
     {
-        WaitForExit(int.Parse(parentProcessId));
-        WaitForExit(int.Parse(appProcessId));
+        int parsedParentProcessId = ParseProcessId(parentProcessId, nameof(parentProcessId));
+        int parsedAppProcessId = ParseProcessId(appProcessId, nameof(appProcessId));
+        WaitForExit(parsedParentProcessId);
+        WaitForExit(parsedAppProcessId);
         var release = JsonSerializer.Deserialize<ReleaseInfo>(File.ReadAllText(releasePath))
             ?? throw new InvalidDataException("The selected release could not be read.");
         File.Delete(releasePath);
@@ -60,7 +86,13 @@ internal static class UpdateWorker
     }
 
     /// <summary>Copies the updater to a temporary directory and starts the installer.</summary>
-    internal static void StartInstaller(string appDir, string targetExe, string releasePath, int appProcessId)
+    internal static void StartInstaller(
+        string appDir,
+        string targetExe,
+        string releasePath,
+        int appProcessId,
+        Func<ProcessStartInfo, IDisposable> startProcess = null,
+        Action<string> deleteDirectory = null)
     {
         string workerDir = Path.Combine(Path.GetTempPath(), $"IndustrialPark_updater_{Guid.NewGuid():N}");
         bool started = false;
@@ -78,13 +110,38 @@ internal static class UpdateWorker
             start.ArgumentList.Add(appProcessId.ToString());
             start.ArgumentList.Add(Environment.ProcessId.ToString());
             start.ArgumentList.Add(targetExe);
-            using Process process = Process.Start(start) ?? throw new InvalidOperationException("The update installer could not be started.");
+            Func<ProcessStartInfo, IDisposable> starter = startProcess ?? (info => Process.Start(info));
+            using IDisposable process = starter(start) ?? throw new InvalidOperationException("The update installer could not be started.");
             started = true;
         }
         finally
         {
-            if (!started && Directory.Exists(workerDir))
-                Directory.Delete(workerDir, true);
+            if (!started)
+                TryDeleteDirectory(workerDir, deleteDirectory);
+        }
+    }
+
+    internal static bool TryDeleteDirectory(string path, Action<string> deleteDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return true;
+
+        try
+        {
+            if (deleteDirectory != null)
+            {
+                deleteDirectory(path);
+            }
+            else if (Directory.Exists(path))
+            {
+                Directory.Delete(path, true);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -98,21 +155,39 @@ internal static class UpdateWorker
             CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
-    /// <summary>Waits for a process unless it has already exited.</summary>
-    private static void WaitForExit(int processId)
+    /// <summary>Waits for a process up to a bounded timeout unless it has already exited.</summary>
+    internal static void WaitForExit(
+        int processId,
+        TimeSpan? timeout = null,
+        Func<int, IProcessWaitHandle> getProcessById = null)
     {
+        TimeSpan effectiveTimeout = timeout ?? DefaultProcessExitTimeout;
+        if (effectiveTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+        int timeoutMs = (int)Math.Min(effectiveTimeout.TotalMilliseconds, int.MaxValue);
+        Func<int, IProcessWaitHandle> resolveProcess = getProcessById ?? (pid => new ProcessWaitHandle(Process.GetProcessById(pid)));
+
         try
         {
-            using Process process = Process.GetProcessById(processId);
-            process.WaitForExit();
+            using IProcessWaitHandle process = resolveProcess(processId);
+            if (process == null)
+                return;
+
+            if (!process.WaitForExit(timeoutMs))
+                throw new TimeoutException($"Timed out after {effectiveTimeout.TotalSeconds:0.#}s waiting for process {processId} to exit.");
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
         {
-            // The process has already exited.
+            // The process has already exited or its handle is no longer accessible.
         }
     }
 
-    /// <summary>Starts the application after installation.</summary>
-    private static void LaunchApplication(string targetExe) =>
-        Process.Start(new ProcessStartInfo(targetExe) { UseShellExecute = true });
+    /// <summary>Starts the application after installation and disposes the process handle.</summary>
+    internal static void LaunchApplication(string targetExe, Func<ProcessStartInfo, IDisposable> startProcess = null)
+    {
+        var startInfo = new ProcessStartInfo(targetExe) { UseShellExecute = true };
+        Func<ProcessStartInfo, IDisposable> starter = startProcess ?? (info => Process.Start(info));
+        using IDisposable process = starter(startInfo);
+    }
 }

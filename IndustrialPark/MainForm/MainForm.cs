@@ -180,12 +180,12 @@ public partial class MainForm : Form, IViewportHost
         return RunUpdateCheckAsync(
             async ct =>
             {
-                var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct);
+                var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this);
                 if (IsDisposed || Disposing || IsShutdownRequested)
                     return;
 
                 if (status == UpdateStatus.Downloaded)
-                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator);
+                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
             },
             onError: ex => Program.Logger?.Log($"Failed to check for updates on startup: {ex.Message}"));
     }

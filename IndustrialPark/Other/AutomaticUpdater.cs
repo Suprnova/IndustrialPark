@@ -82,46 +82,129 @@ namespace IndustrialPark
         private static string AutomaticUpdaterPath => Path.Combine(Application.StartupPath, "Updater.exe");
         private static string pendingReleasePath;
 
-        public static async Task<UpdateStatus> CheckForUpdatesAsync(bool throttle, CancellationToken cancellationToken = default)
+        internal interface IUpdaterProcessHandle : IDisposable
         {
+            int ExitCode { get; }
+            bool HasExited { get; }
+            Task WaitForExitAsync(CancellationToken cancellationToken);
+            void Kill(bool entireProcessTree);
+        }
+
+        private sealed class ProcessUpdaterHandle(Process process) : IUpdaterProcessHandle
+        {
+            public int ExitCode => process.ExitCode;
+            public bool HasExited => process.HasExited;
+            public Task WaitForExitAsync(CancellationToken cancellationToken) => process.WaitForExitAsync(cancellationToken);
+            public void Kill(bool entireProcessTree) => process.Kill(entireProcessTree);
+            public void Dispose() => process.Dispose();
+        }
+
+        internal static void TryTerminateUpdaterProcess(IUpdaterProcessHandle updater)
+        {
+            if (updater == null)
+                return;
+
+            try
+            {
+                if (!updater.HasExited)
+                    updater.Kill(entireProcessTree: true);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+            {
+                // Process already exited or cannot be terminated.
+            }
+        }
+
+        public static Task<UpdateStatus> CheckForUpdatesAsync(
+            bool throttle,
+            CancellationToken cancellationToken = default,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
+        {
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(owner);
+            return CheckForUpdatesCoreAsync(
+                throttle,
+                AutomaticUpdaterPath,
+                File.Exists,
+                start =>
+                {
+                    Process process = Process.Start(start);
+                    return process != null ? new ProcessUpdaterHandle(process) : null;
+                },
+                ct => CheckForUpdatesOnEditorFilesAsync(false, ct, owner, effectivePrompts),
+                effectivePrompts,
+                deleteTempFile: null,
+                releasePath: null,
+                workingDirectory: Application.StartupPath,
+                cancellationToken: cancellationToken);
+        }
+
+        internal static async Task<UpdateStatus> CheckForUpdatesCoreAsync(
+            bool throttle,
+            string updaterPath,
+            Func<string, bool> fileExists,
+            Func<ProcessStartInfo, IUpdaterProcessHandle> startUpdater,
+            Func<CancellationToken, Task<UpdateStatus>> checkEditorFilesAsync,
+            UpdatePromptCallbacks prompts = null,
+            Action<string> deleteTempFile = null,
+            string releasePath = null,
+            string workingDirectory = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(fileExists);
+            ArgumentNullException.ThrowIfNull(startUpdater);
+            ArgumentNullException.ThrowIfNull(checkEditorFilesAsync);
+
             if (throttle && LastCheckedForUpdate != DateTime.MinValue && DateTime.Now.Subtract(LastCheckedForUpdate).TotalHours < 21)
                 return UpdateStatus.Throttled;
 
-            if (!File.Exists(AutomaticUpdaterPath))
+            if (string.IsNullOrEmpty(updaterPath) || !fileExists(updaterPath))
                 return UpdateStatus.DoesNotExist;
 
-            string releasePath = Path.Combine(Path.GetTempPath(), $"IndustrialPark_release_{Guid.NewGuid():N}.json");
+            string resolvedReleasePath = releasePath ?? Path.Combine(Path.GetTempPath(), $"IndustrialPark_release_{Guid.NewGuid():N}.json");
             var start = new ProcessStartInfo
             {
-                FileName = AutomaticUpdaterPath,
+                FileName = updaterPath,
                 UseShellExecute = false,
-                WorkingDirectory = Application.StartupPath,
+                WorkingDirectory = workingDirectory ?? (Path.GetDirectoryName(updaterPath) ?? string.Empty),
             };
             start.ArgumentList.Add("--check");
-            start.ArgumentList.Add(releasePath);
+            start.ArgumentList.Add(resolvedReleasePath);
+
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms();
             try
             {
-                using var updater = Process.Start(start);
+                using IUpdaterProcessHandle updater = startUpdater(start);
                 if (updater == null)
                     return UpdateStatus.Error;
 
-                await updater.WaitForExitAsync(cancellationToken);
+                try
+                {
+                    await updater.WaitForExitAsync(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    TryTerminateUpdaterProcess(updater);
+                    TryDeleteFile(resolvedReleasePath, deleteTempFile);
+                    return UpdateStatus.UserDeclined;
+                }
+
                 LastCheckedForUpdate = DateTime.Now;
 
                 if (updater.ExitCode == 0)
                 {
-                    if (!File.Exists(releasePath))
+                    if (!fileExists(resolvedReleasePath))
                         return UpdateStatus.Error;
 
-                    string previousPending = Interlocked.Exchange(ref pendingReleasePath, releasePath);
-                    if (!string.IsNullOrEmpty(previousPending) && !string.Equals(previousPending, releasePath, StringComparison.OrdinalIgnoreCase))
-                        TryDeleteFile(previousPending);
+                    string previousPending = Interlocked.Exchange(ref pendingReleasePath, resolvedReleasePath);
+                    if (!string.IsNullOrEmpty(previousPending) && !string.Equals(previousPending, resolvedReleasePath, StringComparison.OrdinalIgnoreCase))
+                        TryDeleteFile(previousPending, deleteTempFile);
 
                     return UpdateStatus.Downloaded;
                 }
 
                 if (!cancellationToken.IsCancellationRequested)
-                    await CheckForUpdatesOnEditorFilesAsync(false, cancellationToken);
+                    await checkEditorFilesAsync(cancellationToken);
                 if (updater.ExitCode == 1)
                     return UpdateStatus.AlreadyUpToDate;
                 if (updater.ExitCode == 2)
@@ -130,13 +213,13 @@ namespace IndustrialPark
             }
             catch (OperationCanceledException)
             {
-                TryDeleteFile(releasePath);
+                TryDeleteFile(resolvedReleasePath, deleteTempFile);
                 return UpdateStatus.UserDeclined;
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException or IOException)
             {
                 if (!cancellationToken.IsCancellationRequested)
-                    MessageBox.Show("Failed to check for application updates: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    effectivePrompts.ShowError?.Invoke("Failed to check for application updates: " + ex.Message);
                 return UpdateStatus.Error;
             }
         }
@@ -193,7 +276,11 @@ namespace IndustrialPark
             }
         }
 
-        public static void CloseForUpdate(Form form, MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null)
+        public static void CloseForUpdate(
+            Form form,
+            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
         {
             if (form == null || form.IsDisposed)
                 return;
@@ -211,6 +298,7 @@ namespace IndustrialPark
                 return;
             }
 
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(owner ?? form);
             FormClosedEventHandler onClosed = (_, _) =>
             {
                 try
@@ -219,7 +307,7 @@ namespace IndustrialPark
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    effectivePrompts.ShowError?.Invoke("Failed to start the update: " + ex.Message);
                 }
             };
             form.FormClosed += onClosed;
@@ -234,22 +322,38 @@ namespace IndustrialPark
         public static async Task CheckForUpdatesNowAsync(
             Form form,
             CancellationToken cancellationToken = default,
-            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null)
+            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            IWin32Window owner = null,
+            UpdatePromptCallbacks prompts = null)
         {
-            var status = await CheckForUpdatesAsync(false, cancellationToken);
+            IWin32Window effectiveOwner = owner ?? form;
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(effectiveOwner);
+            var status = await CheckForUpdatesAsync(false, cancellationToken, effectiveOwner, effectivePrompts);
             if (cancellationToken.IsCancellationRequested || form == null || form.IsDisposed)
                 return;
 
+            HandleCheckForUpdatesNowStatus(
+                status,
+                effectivePrompts,
+                () => CloseForUpdate(form, lifecycleCoordinator, effectiveOwner, effectivePrompts));
+        }
+
+        internal static void HandleCheckForUpdatesNowStatus(
+            UpdateStatus status,
+            UpdatePromptCallbacks prompts,
+            Action closeForUpdate)
+        {
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms();
             switch (status)
             {
                 case UpdateStatus.AlreadyUpToDate:
-                    MessageBox.Show("No update found.", "No update found.", MessageBoxButtons.OK, MessageBoxIcon.None);
+                    effectivePrompts.ShowInfo?.Invoke("No update found.");
                     break;
                 case UpdateStatus.Error:
-                    MessageBox.Show("There was an error checking for updates.", "Error", MessageBoxButtons.OK, MessageBoxIcon.None);
+                    effectivePrompts.ShowError?.Invoke("There was an error checking for updates.");
                     break;
                 case UpdateStatus.Downloaded:
-                    CloseForUpdate(form, lifecycleCoordinator);
+                    closeForUpdate?.Invoke();
                     break;
             }
         }
