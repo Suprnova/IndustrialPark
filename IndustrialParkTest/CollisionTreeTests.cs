@@ -523,7 +523,7 @@ public class CollisionTreeTests
             for (int iVert = 0; iVert < data.numVertices; iVert++)
             {
                 if (data.vertices[iVert].flags != 0)
-                    data.sortVerts[iSort++] = data.vertices[iVert];
+                    data.sortVertIndices[iSort++] = iVert;
             }
             data.numSortVerts = iSort;
         }
@@ -541,7 +541,7 @@ public class CollisionTreeTests
             }
 
             data.bspDepth++;
-            SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+            SetClipCodes(data, plane, value);
             GetClipStats(data, plane, value, out ClipStats stats);
             SortPolygons(data);
 
@@ -631,7 +631,7 @@ public class CollisionTreeTests
             for (int iVert = 0; iVert < data.numVertices; iVert++)
             {
                 if (data.vertices[iVert].flags != 0)
-                    data.sortVerts[iSort++] = data.vertices[iVert];
+                    data.sortVertIndices[iSort++] = iVert;
             }
             data.numSortVerts = iSort;
         }
@@ -652,7 +652,7 @@ public class CollisionTreeTests
 
                 if (FindDividingPlane(data, ref plane, ref value))
                 {
-                    SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+                    SetClipCodes(data, plane, value);
                     GetClipStats(data, plane, value, out stats);
                     SortPolygons(data);
                 }
@@ -789,7 +789,7 @@ public class CollisionTreeTests
             for (int iVert = 0; iVert < data.numVertices; iVert++)
             {
                 if (data.vertices[iVert].flags != 0)
-                    data.sortVerts[iSort++] = data.vertices[iVert];
+                    data.sortVertIndices[iSort++] = iVert;
             }
             data.numSortVerts = iSort;
         }
@@ -807,7 +807,7 @@ public class CollisionTreeTests
             }
 
             data.bspDepth++;
-            SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+            SetClipCodes(data, plane, value);
             GetClipStats(data, plane, value, out ClipStats stats);
             SortPolygons(data);
 
@@ -911,13 +911,13 @@ public class CollisionTreeTests
             left.polygonOffset = 0;
             left.numPolygons = 1;
             SetSortVertices(left);
-            int[] leftIndices = left.sortVerts.Take(left.numSortVerts).Select(v => Array.IndexOf(root.vertices, v)).OrderBy(i => i).ToArray();
+            int[] leftIndices = left.sortVertIndices.Take(left.numSortVerts).OrderBy(i => i).ToArray();
 
             var right = root.Clone();
             right.polygonOffset = 1;
             right.numPolygons = 1;
             SetSortVertices(right);
-            int[] rightIndices = right.sortVerts.Take(right.numSortVerts).Select(v => Array.IndexOf(root.vertices, v)).OrderBy(i => i).ToArray();
+            int[] rightIndices = right.sortVertIndices.Take(right.numSortVerts).OrderBy(i => i).ToArray();
 
             return (leftIndices, rightIndices, root.visitStampCounter.value);
         }
@@ -1178,5 +1178,288 @@ public class CollisionTreeTests
 
         Assert.True(c31Ms >= 0 && c36Ms >= 0 && jspMs >= 0);
         Assert.True(c31Alloc > 0 && c36Alloc > 0 && jspAlloc > 0);
+    }
+
+    private sealed class SweepParityTestHarness : Collis_Shared
+    {
+        public SweepParityTestHarness(int maxClosestCheck = 50, float rangeEps = 0.0001f)
+            : base(minPolygonsForSplit: 4, maxDepth: 32, maxClosestCheck: maxClosestCheck, rangeEps: rangeEps)
+        {
+        }
+
+        public void AssertSweepMatchesGetClipStatsBitForBit(Vector3[] vertices, Triangle[] triangles, int plane, float[] sortedCandidates)
+        {
+            var data = new BuildData(vertices, triangles);
+            SetSortVertices(data);
+
+            int k = sortedCandidates.Length;
+            int[] leftCount = new int[k];
+            float[] leftMax = new float[k];
+            float[] rightMin = new float[k];
+
+            EvaluateCandidatesSweep(data, plane, sortedCandidates, leftCount, leftMax, rightMin);
+
+            var sweepStats = new ClipStats[k];
+            float runningMin = float.PositiveInfinity;
+            for (int j = k - 1; j >= 0; j--)
+            {
+                if (rightMin[j] < runningMin)
+                    runningMin = rightMin[j];
+
+                float c = sortedCandidates[j];
+                float overlapLeft = leftMax[j] > c ? leftMax[j] - c : 0f;
+                float overlapRight = runningMin < c ? -(runningMin - c) : 0f;
+                sweepStats[j] = new ClipStats
+                {
+                    nLeft = leftCount[j],
+                    nRight = data.numPolygons - leftCount[j],
+                    leftValue = c + overlapLeft,
+                    rightValue = c - overlapRight,
+                };
+            }
+
+            for (int j = 0; j < k; j++)
+            {
+                float c = sortedCandidates[j];
+                SetClipCodes(data, plane, c);
+                GetClipStats(data, plane, c, out ClipStats expected);
+
+                Xunit.Assert.Equal(expected.nLeft, sweepStats[j].nLeft);
+                Xunit.Assert.Equal(expected.nRight, sweepStats[j].nRight);
+                Xunit.Assert.Equal(
+                    BitConverter.SingleToInt32Bits(expected.leftValue),
+                    BitConverter.SingleToInt32Bits(sweepStats[j].leftValue));
+                Xunit.Assert.Equal(
+                    BitConverter.SingleToInt32Bits(expected.rightValue),
+                    BitConverter.SingleToInt32Bits(sweepStats[j].rightValue));
+            }
+        }
+
+        public bool RunFindDividingPlane(Vector3[] vertices, Triangle[] triangles, out int plane, out float value)
+        {
+            var data = new BuildData(vertices, triangles);
+            SetSortVertices(data);
+            plane = 0;
+            value = 0f;
+            return FindDividingPlane(data, ref plane, ref value);
+        }
+    }
+
+    [Fact]
+    public void CollisShared_PrefixSuffixSweep_MatchesGetClipStatsBitForBitAcrossEdgeCases()
+    {
+        var harness = new SweepParityTestHarness();
+
+        // 1. Regular 16x16 grid across all 3 axes with 60 sorted candidates
+        var (gridVerts, gridTris) = CreateRegularGridMesh(16);
+        Vector3[] gridVecs = gridVerts.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+        for (int plane = 0; plane < 12; plane += 4)
+        {
+            float[] uniqueCoords = gridVecs
+                .Select(v => plane == 0 ? v.X : (plane == 4 ? v.Y : v.Z))
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            harness.AssertSweepMatchesGetClipStatsBitForBit(gridVecs, gridTris, plane, uniqueCoords);
+        }
+
+        // 2. Coplanar triangles (pMin == pMax == candidate) and straddling triangles including midpoint ties
+        Vector3[] edgeVerts =
+        [
+            // Coplanar at X = 5.0
+            new Vector3(5f, 0f, 0f), new Vector3(5f, 2f, 0f), new Vector3(5f, 0f, 2f),
+            // Straddling [2.0, 8.0] (midpoint exactly 5.0 -> distRight == distLeft -> LEFT)
+            new Vector3(2f, 0f, 0f), new Vector3(8f, 0f, 0f), new Vector3(5f, 3f, 0f),
+            // Straddling [1.5, 9.25] (non-symmetric overlap)
+            new Vector3(1.5f, 1f, 0f), new Vector3(9.25f, 1f, 0f), new Vector3(4.25f, 4f, 0f),
+            // Strictly left [-3.0, 0.0]
+            new Vector3(-3f, 0f, 0f), new Vector3(0f, 0f, 0f), new Vector3(-1f, 2f, 0f),
+            // Strictly right [10.0, 14.0]
+            new Vector3(10f, 0f, 0f), new Vector3(14f, 0f, 0f), new Vector3(12f, 2f, 0f),
+        ];
+        Triangle[] edgeTris =
+        [
+            new Triangle(0, 0, 1, 2),
+            new Triangle(0, 3, 4, 5),
+            new Triangle(0, 6, 7, 8),
+            new Triangle(0, 9, 10, 11),
+            new Triangle(0, 12, 13, 14),
+        ];
+        float[] edgeCandidates = [-4f, -3f, 0f, 1.5f, 2f, 4.9999f, 5f, 5.0001f, 5.375f, 8f, 9.25f, 10f, 14f, 15f];
+        harness.AssertSweepMatchesGetClipStatsBitForBit(edgeVerts, edgeTris, plane: 0, edgeCandidates);
+
+        // 3. Degenerate / tiny interquartile range: all triangles identical -> returns false (no valid split)
+        var (degVerts, degTris) = CreateMidpointSplitFallbackMesh(16);
+        Vector3[] degVecs = degVerts.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+        Assert.False(harness.RunFindDividingPlane(degVecs, degTris, out _, out _));
+
+        // 4. Custom large maxClosestCheck (> 128 stackalloc cap) exercises ArrayPool fallback
+        var largeCapHarness = new SweepParityTestHarness(maxClosestCheck: 256);
+        Assert.True(largeCapHarness.RunFindDividingPlane(gridVecs, gridTris, out int largePlane, out float largeValue));
+        Assert.True(largePlane is 0 or 4 or 8);
+        Assert.True(float.IsFinite(largeValue));
+        Assert.Equal(0, largeCapHarness.SetClipCodesCallCount);
+    }
+
+    [Fact]
+    public void CollisAllBuilders_SpatialBoundingPlaneInvariants_ContainAllLeafTriangles()
+    {
+        var (vertices, triangles) = CreateRegularGridMesh(16);
+        Vector3[] vecs = vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+
+        static void AssertTriangleInBounds(Vector3[] verts, Triangle tri, Vector3 min, Vector3 max)
+        {
+            Vector3[] triVerts = [verts[tri.vertex1], verts[tri.vertex2], verts[tri.vertex3]];
+            foreach (Vector3 v in triVerts)
+            {
+                Assert.True(v.X >= min.X && v.X <= max.X, $"Vertex X={v.X} outside [{min.X}, {max.X}]");
+                Assert.True(v.Y >= min.Y && v.Y <= max.Y, $"Vertex Y={v.Y} outside [{min.Y}, {max.Y}]");
+                Assert.True(v.Z >= min.Z && v.Z <= max.Z, $"Vertex Z={v.Z} outside [{min.Z}, {max.Z}]");
+            }
+        }
+
+        Vector3 rootMin = new Vector3(float.NegativeInfinity);
+        Vector3 rootMax = new Vector3(float.PositiveInfinity);
+
+        // Collis_31
+        var r31 = new Collis_31().RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+        void Check31(SectorType type, ushort nodeIndex, Vector3 min, Vector3 max)
+        {
+            if (type == SectorType.rpCOLLBSP_LEAF_NODE)
+            {
+                var leaf = r31.leafNodes[nodeIndex];
+                for (int i = 0; i < leaf.numPolygons; i++)
+                    AssertTriangleInBounds(vecs, triangles[r31.triangleMap[leaf.firstPolygon + i]], min, max);
+                return;
+            }
+
+            var branch = r31.branchNodes[nodeIndex];
+            int axis = ((int)branch.type) / 4;
+            Vector3 leftMax = max;
+            leftMax[axis] = Math.Min(leftMax[axis], branch.leftValue);
+            Check31(branch.leftType, branch.leftNode, min, leftMax);
+
+            Vector3 rightMin = min;
+            rightMin[axis] = Math.Max(rightMin[axis], branch.rightValue);
+            Check31(branch.rightType, branch.rightNode, rightMin, max);
+        }
+        Check31(r31.branchNodes.Length > 0 ? SectorType.rpCOLLBSP_BRANCH_NODE : SectorType.rpCOLLBSP_LEAF_NODE, 0, rootMin, rootMax);
+
+        // Collis_36 (both sortTriangles: false and true)
+        foreach (bool sortTriangles in new[] { false, true })
+        {
+            var geom = CreateGeometry(vertices, (Triangle[])triangles.Clone());
+            var r36 = GetColTreeStruct(new Collis_36().RpCollisionGeometryBuildData(geom, sortTriangles: sortTriangles));
+            Triangle[] activeTris = geom.geometryStruct.triangles;
+
+            void Check36Split(int splitIdx, Vector3 min, Vector3 max)
+            {
+                var split = r36.splitArray[splitIdx];
+                int axis = ((int)split.positiveSector.type & ~1) / 4;
+
+                Vector3 leftMax = max;
+                leftMax[axis] = Math.Min(leftMax[axis], split.negativeSector.splitPosition);
+                if (split.negativeSector.triangleAmount == 0xff)
+                {
+                    Check36Split(split.negativeSector.referenceIndex, min, leftMax);
+                }
+                else
+                {
+                    for (int i = 0; i < split.negativeSector.triangleAmount; i++)
+                    {
+                        int idx = split.negativeSector.referenceIndex + i;
+                        Triangle tri = sortTriangles ? activeTris[idx] : activeTris[r36.triangleArray[idx]];
+                        AssertTriangleInBounds(vecs, tri, min, leftMax);
+                    }
+                }
+
+                Vector3 rightMin = min;
+                rightMin[axis] = Math.Max(rightMin[axis], split.positiveSector.splitPosition);
+                if (split.positiveSector.triangleAmount == 0xff)
+                {
+                    Check36Split(split.positiveSector.referenceIndex, rightMin, max);
+                }
+                else
+                {
+                    for (int i = 0; i < split.positiveSector.triangleAmount; i++)
+                    {
+                        int idx = split.positiveSector.referenceIndex + i;
+                        Triangle tri = sortTriangles ? activeTris[idx] : activeTris[r36.triangleArray[idx]];
+                        AssertTriangleInBounds(vecs, tri, rightMin, max);
+                    }
+                }
+            }
+            Check36Split(0, rootMin, rootMax);
+        }
+
+        // Collis_JSPINFO
+        var rJsp = new Collis_JSPINFO().HIJSPCollisionBuild(CreateJspClump(vertices, triangles));
+        void CheckJsp(ClumpCollType type, int idx, Vector3 min, Vector3 max)
+        {
+            if (type == ClumpCollType.Leaf)
+            {
+                int i = idx;
+                while (true)
+                {
+                    int origTriIdx = rJsp.triangles[i].rawIdx / 3;
+                    AssertTriangleInBounds(vecs, triangles[origTriIdx], min, max);
+                    if ((rJsp.triangles[i].flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) == 0)
+                        break;
+                    i++;
+                }
+                return;
+            }
+
+            var branch = rJsp.branchNodes[idx];
+            int axis = branch.LeftAxis switch { ClumpAxis.X => 0, ClumpAxis.Y => 1, _ => 2 };
+            Vector3 leftMax = max;
+            leftMax[axis] = Math.Min(leftMax[axis], branch.LeftValue);
+            CheckJsp(branch.LeftType, branch.LeftIndex, min, leftMax);
+
+            Vector3 rightMin = min;
+            rightMin[axis] = Math.Max(rightMin[axis], branch.RightValue);
+            CheckJsp(branch.RightType, branch.RightIndex, rightMin, max);
+        }
+        CheckJsp(ClumpCollType.Branch, 0, rootMin, rootMax);
+    }
+
+    [Fact]
+    public void CollisShared_SetClipCodes_CalledAtMostOncePerInternalNode()
+    {
+        var (vertices, triangles) = CreateRegularGridMesh(64);
+
+        var c31 = new Collis_31();
+        var r31 = c31.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+        Assert.True(r31.branchNodes.Length > 0);
+        Assert.True(c31.SetClipCodesCallCount <= r31.branchNodes.Length,
+            $"Expected Collis_31 SetClipCodes calls ({c31.SetClipCodesCallCount}) <= internal nodes ({r31.branchNodes.Length}).");
+        Assert.Equal(r31.branchNodes.Length, c31.SetClipCodesCallCount);
+
+        var c36 = new Collis_36();
+        var r36 = GetColTreeStruct(c36.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()), sortTriangles: false));
+        Assert.True(r36.numSplits > 0);
+        Assert.True(c36.SetClipCodesCallCount <= r36.numSplits,
+            $"Expected Collis_36 SetClipCodes calls ({c36.SetClipCodesCallCount}) <= internal nodes ({r36.numSplits}).");
+        Assert.Equal(r36.numSplits, c36.SetClipCodesCallCount);
+
+        var cJsp = new Collis_JSPINFO();
+        var rJsp = cJsp.HIJSPCollisionBuild(CreateJspClump(vertices, triangles));
+        Assert.True(rJsp.branchNodes.Length > 0);
+        Assert.True(cJsp.SetClipCodesCallCount <= rJsp.branchNodes.Length,
+            $"Expected Collis_JSPINFO SetClipCodes calls ({cJsp.SetClipCodesCallCount}) <= internal nodes ({rJsp.branchNodes.Length}).");
+        Assert.Equal(rJsp.branchNodes.Length, cJsp.SetClipCodesCallCount);
+
+        // Leaf-only mesh calls SetClipCodes 0 times
+        var (smallVerts, smallTris) = CreateGridMesh(3);
+        var c31Small = new Collis_31();
+        c31Small.RpCollisionGeometryBuildData(CreateGeometry(smallVerts, smallTris));
+        Assert.Equal(0, c31Small.SetClipCodesCallCount);
+
+        // Midpoint-split fallback mesh never finds a dividing plane so calls SetClipCodes 0 times
+        var (fallbackVerts, fallbackTris) = CreateMidpointSplitFallbackMesh(260);
+        var c36Fallback = new Collis_36();
+        var r36Fallback = GetColTreeStruct(c36Fallback.RpCollisionGeometryBuildData(CreateGeometry(fallbackVerts, fallbackTris), sortTriangles: false));
+        Assert.True(r36Fallback.numSplits > 0);
+        Assert.Equal(0, c36Fallback.SetClipCodesCallCount);
     }
 }
