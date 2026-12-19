@@ -105,60 +105,76 @@ public partial class ArchiveEditor
             out targetArchive,
             out dialogResult);
 
+    private bool TryPromptWithArchiveGuard<TResult>(
+        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
+        Func<Archive, TResult, bool> confirmStep,
+        out Archive targetArchive,
+        out TResult dialogResult) =>
+        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => asyncOperationHost.IsRunning,
+            isDisposed: () => IsDisposed,
+            isDisposing: () => Disposing,
+            isClosing: () => teardownCoordinator?.IsClosing ?? false,
+            getCurrentArchive: () => archive,
+            showDialog: showDialog,
+            confirmStep: confirmStep,
+            out targetArchive,
+            out dialogResult);
+
     private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
-            return;
-
-        if (UnsavedChanges)
+        await RunGuardedAsyncHandlerAsync("Open Archive", async () =>
         {
-            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (UnsavedChanges)
+            {
+                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Cancel)
-                return;
-            if (result == DialogResult.Yes && !await SaveAsync())
-                return;
-        }
+                if (result == DialogResult.Cancel)
+                    return;
+                if (result == DialogResult.Yes && !await SaveAsync())
+                    return;
+            }
 
-        if (!CanContinueAsyncOperation())
-            return;
-
-        using OpenFileDialog openFile = new OpenFileDialog()
-        {
-            Filter = "HIP/HOP Files|*.hip;*.hop",
-            Title = "Please choose a HIP or HOP file"
-        };
-        if (openFile.ShowDialog(this) == DialogResult.OK)
-        {
             if (!CanContinueAsyncOperation())
                 return;
 
-            bool shouldOpenFile = true;
-
-            foreach (var archiveEditor in Program.ArchiveEditors)
+            using OpenFileDialog openFile = new OpenFileDialog()
             {
-                if (Path.GetFileName(archiveEditor.GetCurrentFilePath()) ==
-                    Path.GetFileName(openFile.FileName))
+                Filter = "HIP/HOP Files|*.hip;*.hop",
+                Title = "Please choose a HIP or HOP file"
+            };
+            if (openFile.ShowDialog(this) == DialogResult.OK)
+            {
+                if (!CanContinueAsyncOperation())
+                    return;
+
+                bool shouldOpenFile = true;
+
+                foreach (var archiveEditor in Program.ArchiveEditors)
                 {
-                    var result = MessageBox.Show(
-                                    $"A file named {Path.GetFileName(openFile.FileName)} is already open. Would you still like to open it?",
-                                    "Duplicate file detected",
-                                    MessageBoxButtons.YesNo,
-                                    MessageBoxIcon.Warning);
+                    if (Path.GetFileName(archiveEditor.GetCurrentFilePath()) ==
+                        Path.GetFileName(openFile.FileName))
+                    {
+                        var result = MessageBox.Show(
+                                        $"A file named {Path.GetFileName(openFile.FileName)} is already open. Would you still like to open it?",
+                                        "Duplicate file detected",
+                                        MessageBoxButtons.YesNo,
+                                        MessageBoxIcon.Warning);
 
-                    if (!CanContinueAsyncOperation())
-                        return;
+                        if (!CanContinueAsyncOperation())
+                            return;
 
-                    if (result != DialogResult.Yes)
-                        shouldOpenFile = false;
+                        if (result != DialogResult.Yes)
+                            shouldOpenFile = false;
+                    }
                 }
-            }
 
-            if (shouldOpenFile)
-                await OpenFileAsync(openFile.FileName);
-            if (CanContinueAsyncOperation())
-                _updateFilesizeStatusBarItem();
-        }
+                if (shouldOpenFile)
+                    await OpenFileAsync(openFile.FileName);
+                if (CanContinueAsyncOperation())
+                    _updateFilesizeStatusBarItem();
+            }
+        });
     }
 
     private Task<bool> SaveArchiveAsGuardedAsync() =>
@@ -174,25 +190,25 @@ public partial class ArchiveEditor
 
     private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
-            return;
-
-        if (UnsavedChanges)
+        await RunGuardedAsyncHandlerAsync("Close Archive", async () =>
         {
-            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (UnsavedChanges)
+            {
+                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Cancel)
+                if (result == DialogResult.Cancel)
+                    return;
+                if (result == DialogResult.Yes && !await SaveAsync())
+                    return;
+            }
+
+            if (!CanContinueAsyncOperation())
                 return;
-            if (result == DialogResult.Yes && !await SaveAsync())
-                return;
-        }
 
-        if (!CanContinueAsyncOperation())
-            return;
-
-        await CloseArchiveEditorAsync();
-        if (Program.MainForm != null && !Program.MainForm.IsDisposed)
-            Program.MainForm.Activate();
+            await CloseArchiveEditorAsync();
+            if (Program.MainForm != null && !Program.MainForm.IsDisposed)
+                Program.MainForm.Activate();
+        });
     }
 
     public async Task<bool> OpenFileAsync(

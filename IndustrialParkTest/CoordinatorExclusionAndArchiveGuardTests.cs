@@ -785,4 +785,384 @@ public class CoordinatorExclusionAndArchiveGuardTests
             out _,
             out _));
     }
+
+    [Fact]
+    public async Task ArchiveEditorAsyncGuard_RunGuardedHandlerAsync_CompletesNormallyAndRejectsWhenBusyOrCannotContinue()
+    {
+        bool isBusy = false;
+        bool canContinue = true;
+        int executions = 0;
+        var reportedErrors = new List<Exception>();
+
+        // Normal completion
+        bool completed = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => isBusy,
+            canContinue: () => canContinue,
+            action: async () =>
+            {
+                await Task.Yield();
+                executions++;
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => false);
+
+        Assert.True(completed);
+        Assert.Equal(1, executions);
+        Assert.Empty(reportedErrors);
+
+        // Busy rejection
+        isBusy = true;
+        bool busyResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => isBusy,
+            canContinue: () => canContinue,
+            action: () =>
+            {
+                executions++;
+                return Task.CompletedTask;
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => false);
+
+        Assert.False(busyResult);
+        Assert.Equal(1, executions);
+        Assert.Empty(reportedErrors);
+        isBusy = false;
+
+        // canContinue false on entry
+        canContinue = false;
+        bool cannotContinueResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => isBusy,
+            canContinue: () => canContinue,
+            action: () =>
+            {
+                executions++;
+                return Task.CompletedTask;
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => false);
+
+        Assert.False(cannotContinueResult);
+        Assert.Equal(1, executions);
+        Assert.Empty(reportedErrors);
+
+        // Null action
+        canContinue = true;
+        Assert.False(await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: null,
+            onError: reportedErrors.Add));
+        Assert.Empty(reportedErrors);
+    }
+
+    [Fact]
+    public async Task ArchiveEditorAsyncGuard_RunGuardedHandlerAsync_HandlesCancellationDisposalAndGeneralErrors()
+    {
+        var reportedErrors = new List<Exception>();
+        bool isClosingOrDisposed = false;
+
+        // OperationCanceledException is swallowed without invoking onError.
+        bool canceledResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: () => Task.FromException(new OperationCanceledException("User canceled")),
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => isClosingOrDisposed);
+
+        Assert.False(canceledResult);
+        Assert.Empty(reportedErrors);
+
+        // ObjectDisposedException is suppressed when editor is closing or disposed.
+        bool disposedSuppressedResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: () =>
+            {
+                isClosingOrDisposed = true;
+                throw new ObjectDisposedException("ArchiveEditor");
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => isClosingOrDisposed);
+
+        Assert.False(disposedSuppressedResult);
+        Assert.Empty(reportedErrors);
+
+        // ObjectDisposedException is routed to onError when editor remains alive.
+        isClosingOrDisposed = false;
+        bool disposedWhileAliveResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: () => throw new ObjectDisposedException("MemoryStream"),
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => isClosingOrDisposed);
+
+        Assert.False(disposedWhileAliveResult);
+        Exception disposedEx = Assert.Single(reportedErrors);
+        Assert.IsType<ObjectDisposedException>(disposedEx);
+        reportedErrors.Clear();
+
+        // General exception is routed to onError when editor remains alive.
+        var expectedFailure = new InvalidOperationException("Snapshot capture failed");
+        bool generalErrorResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: async () =>
+            {
+                await Task.Yield();
+                throw expectedFailure;
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => isClosingOrDisposed);
+
+        Assert.False(generalErrorResult);
+        Assert.Same(expectedFailure, Assert.Single(reportedErrors));
+        reportedErrors.Clear();
+
+        // General exception is suppressed when editor is closing/disposed during execution.
+        bool generalErrorWhileClosingResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => false,
+            canContinue: () => true,
+            action: () =>
+            {
+                isClosingOrDisposed = true;
+                throw new InvalidOperationException("Teardown race");
+            },
+            onError: reportedErrors.Add,
+            isClosingOrDisposed: () => isClosingOrDisposed);
+
+        Assert.False(generalErrorWhileClosingResult);
+        Assert.Empty(reportedErrors);
+    }
+
+    [Fact]
+    public async Task ArchiveEditorAsyncGuard_RunGuardedHandlerAsync_AllowsNestedRunWithProgressAsyncWithoutSelfBlocking()
+    {
+        var uiTransitions = new List<bool>();
+        var reportedErrors = new List<Exception>();
+        var (runner, _, host) = CreateSingleHostCoordinators(
+            setHostUiEnabled: enabled => uiTransitions.Add(enabled));
+
+        using (runner)
+        using (host)
+        {
+            bool preProgressUiWasUntouched = false;
+            int stage1Result = 0;
+            int stage2Result = 0;
+
+            bool completed = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+                isBusy: () => host.IsRunning,
+                canContinue: () => true,
+                action: async () =>
+                {
+                    // Outer guard must not acquire host gate or disable UI before modal dialogs / progress stages.
+                    preProgressUiWasUntouched = !host.HasActiveGuardedOperation && !host.IsRunning && uiTransitions.Count == 0;
+
+                    AsyncOperationOutcome<int> first = await host.RunWithProgressAsync(
+                        "Stage 1",
+                        (_, _) => Task.FromResult(21),
+                        cancellationToken: TestContext.Current.CancellationToken);
+                    Assert.True(first.Succeeded);
+                    stage1Result = first.Result;
+
+                    AsyncOperationOutcome<int> second = await host.RunWithProgressAsync(
+                        "Stage 2",
+                        (_, _) => Task.FromResult(first.Result * 2),
+                        cancellationToken: TestContext.Current.CancellationToken);
+                    Assert.True(second.Succeeded);
+                    stage2Result = second.Result;
+                },
+                onError: reportedErrors.Add,
+                isClosingOrDisposed: () => false);
+
+            Assert.True(completed);
+            Assert.True(preProgressUiWasUntouched);
+            Assert.Equal(21, stage1Result);
+            Assert.Equal(42, stage2Result);
+            Assert.Equal([false, true, false, true], uiTransitions);
+            Assert.False(host.IsRunning);
+            Assert.Empty(reportedErrors);
+        }
+    }
+
+    [Fact]
+    public void ArchiveEditorAsyncGuard_TryPromptWithArchiveGuard_MultiStep_EnforcesArchiveIdentityAcrossAllPrompts()
+    {
+        var originalArchive = new object();
+        var replacementArchive = new object();
+        object currentArchive = originalArchive;
+        bool isBusy = false;
+        bool isDisposed = false;
+        bool isDisposing = false;
+        bool isClosing = false;
+        bool secondPromptCalled = false;
+
+        // 1) Happy path with two value-producing prompts.
+        Assert.True(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            firstPrompt: archive =>
+            {
+                Assert.Same(originalArchive, archive);
+                return (true, "C:\\exports\\wav");
+            },
+            secondPrompt: (archive, folder) =>
+            {
+                secondPromptCalled = true;
+                Assert.Same(originalArchive, archive);
+                Assert.Equal("C:\\exports\\wav", folder);
+                return (true, "vgmstream-ok");
+            },
+            out object capturedArchive,
+            out string capturedFolder,
+            out string capturedToolState));
+        Assert.True(secondPromptCalled);
+        Assert.Same(originalArchive, capturedArchive);
+        Assert.Equal("C:\\exports\\wav", capturedFolder);
+        Assert.Equal("vgmstream-ok", capturedToolState);
+
+        // 2) Happy path with confirmation-step overload.
+        secondPromptCalled = false;
+        Assert.True(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\sounds"),
+            confirmStep: (archive, folder) =>
+            {
+                secondPromptCalled = true;
+                Assert.Same(originalArchive, archive);
+                Assert.Equal("C:\\exports\\sounds", folder);
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.True(secondPromptCalled);
+        Assert.Same(originalArchive, capturedArchive);
+        Assert.Equal("C:\\exports\\sounds", capturedFolder);
+
+        // 3) Archive swapped during first prompt: second prompt must NOT run.
+        secondPromptCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                currentArchive = replacementArchive;
+                return (true, "C:\\exports\\stale");
+            },
+            confirmStep: (_, _) =>
+            {
+                secondPromptCalled = true;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.False(secondPromptCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        currentArchive = originalArchive;
+
+        // 4) Second confirmation step returns false: rejected and outputs cleared.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\wav"),
+            confirmStep: (_, _) => false,
+            out capturedArchive,
+            out capturedFolder));
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+
+        // 5) Archive swapped during second prompt: rejected and outputs cleared.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\wav"),
+            confirmStep: (_, _) =>
+            {
+                currentArchive = replacementArchive;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        currentArchive = originalArchive;
+
+        // 6) Archive closed (set to null) during second prompt: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\wav"),
+            confirmStep: (_, _) =>
+            {
+                currentArchive = null;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        currentArchive = originalArchive;
+
+        // 7) Editor begins closing during second prompt: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\wav"),
+            confirmStep: (_, _) =>
+            {
+                isClosing = true;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        isClosing = false;
+
+        // 8) Busy becomes true during first prompt: second prompt is skipped.
+        secondPromptCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isBusy = true;
+                return (true, "C:\\exports\\wav");
+            },
+            confirmStep: (_, _) =>
+            {
+                secondPromptCalled = true;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.False(secondPromptCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+    }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -22,6 +23,48 @@ internal static class ArchiveEditorAsyncGuard
 
         return !requireArchive || archive != null;
     }
+
+    internal static async Task<bool> RunGuardedHandlerAsync(
+        Func<bool> isBusy,
+        Func<bool> canContinue,
+        Func<Task> action,
+        Action<Exception> onError = null,
+        Func<bool> isClosingOrDisposed = null)
+    {
+        if (action == null)
+            return false;
+
+        if (isBusy?.Invoke() == true)
+            return false;
+
+        if (canContinue != null && !canContinue())
+            return false;
+
+        try
+        {
+            await action();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException) when (IsEditorClosingOrDisposed(isClosingOrDisposed, canContinue))
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (!IsEditorClosingOrDisposed(isClosingOrDisposed, canContinue))
+                onError?.Invoke(ex);
+            return false;
+        }
+    }
+
+    private static bool IsEditorClosingOrDisposed(Func<bool> isClosingOrDisposed, Func<bool> canContinue) =>
+        isClosingOrDisposed != null
+            ? isClosingOrDisposed()
+            : canContinue != null && !canContinue();
 
     internal static bool TryPromptWithArchiveGuard<TArchive, TResult>(
         Func<bool> isBusy,
@@ -73,6 +116,93 @@ internal static class ArchiveEditorAsyncGuard
         targetArchive = capturedArchive;
         dialogResult = value;
         return true;
+    }
+
+    internal static bool TryPromptWithArchiveGuard<TArchive, TFirst, TSecond>(
+        Func<bool> isBusy,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<TArchive> getCurrentArchive,
+        Func<TArchive, (bool Confirmed, TFirst Value)> firstPrompt,
+        Func<TArchive, TFirst, (bool Confirmed, TSecond Value)> secondPrompt,
+        out TArchive targetArchive,
+        out TFirst firstResult,
+        out TSecond secondResult)
+        where TArchive : class
+    {
+        targetArchive = null;
+        firstResult = default;
+        secondResult = default;
+
+        if (!TryPromptWithArchiveGuard(
+                isBusy,
+                isDisposed,
+                isDisposing,
+                isClosing,
+                getCurrentArchive,
+                firstPrompt,
+                out TArchive capturedArchive,
+                out TFirst capturedFirst))
+        {
+            return false;
+        }
+
+        if (secondPrompt == null || isBusy?.Invoke() == true)
+            return false;
+
+        var (secondConfirmed, capturedSecond) = secondPrompt(capturedArchive, capturedFirst);
+        if (!secondConfirmed)
+            return false;
+
+        TArchive currentArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        if (!CanContinue(
+                isDisposed?.Invoke() ?? false,
+                isDisposing?.Invoke() ?? false,
+                isClosing?.Invoke() ?? false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: capturedArchive))
+        {
+            return false;
+        }
+
+        targetArchive = capturedArchive;
+        firstResult = capturedFirst;
+        secondResult = capturedSecond;
+        return true;
+    }
+
+    internal static bool TryPromptWithArchiveGuard<TArchive, TResult>(
+        Func<bool> isBusy,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<TArchive> getCurrentArchive,
+        Func<TArchive, (bool Confirmed, TResult Value)> showDialog,
+        Func<TArchive, TResult, bool> confirmStep,
+        out TArchive targetArchive,
+        out TResult dialogResult)
+        where TArchive : class
+    {
+        if (confirmStep == null)
+        {
+            targetArchive = null;
+            dialogResult = default;
+            return false;
+        }
+
+        return TryPromptWithArchiveGuard(
+            isBusy,
+            isDisposed,
+            isDisposing,
+            isClosing,
+            getCurrentArchive,
+            showDialog,
+            (capturedArchive, firstValue) => (confirmStep(capturedArchive, firstValue), true),
+            out targetArchive,
+            out dialogResult,
+            out _);
     }
 
     internal static bool TryOpenFileWithShell(
