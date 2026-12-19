@@ -1289,6 +1289,15 @@ public sealed class EditorAsyncGenerationGuardTests
             TimeSpan.FromSeconds(10),
             "Preview decode loop did not settle after SetAsset.");
 
+        var propertyGridField = typeof(InternalTextureEditor).GetField("propertyGridAsset", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(propertyGridField);
+        var propertyGrid = (PropertyGrid)propertyGridField.GetValue(editor);
+        var layoutPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanel1");
+        propertyGrid.SelectedObject = null;
+        layoutPanel.Controls.Clear();
+        propertyGridField.SetValue(editor, null);
+        propertyGrid.Dispose();
+
         return (previewController, initialAssetRef);
     }
 
