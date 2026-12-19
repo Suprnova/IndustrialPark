@@ -33,6 +33,7 @@ namespace IndustrialPark.Randomizer
         IArchiveHost ArchiveHost { get; }
         string EditorFilesFolder { get; }
         UpdateStatus CheckForUpdatesOnEditorFiles();
+        GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates);
         Platform? ResolveUnknownPlatform();
         void ReportDiagnostic(RandomizerDiagnostic diagnostic);
     }
@@ -41,6 +42,8 @@ namespace IndustrialPark.Randomizer
     {
         private readonly ConcurrentQueue<RandomizerDiagnostic> diagnostics = new();
         private readonly UpdateStatus editorFilesUpdateStatus;
+        private readonly Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGame;
+        private readonly GameVersion? defaultUnknownGame;
         private readonly Func<Platform?> resolveUnknownPlatform;
         private readonly Platform defaultUnknownPlatform;
 
@@ -49,7 +52,9 @@ namespace IndustrialPark.Randomizer
             string editorFilesFolder = null,
             UpdateStatus editorFilesUpdateStatus = UpdateStatus.AlreadyUpToDate,
             Func<Platform?> resolveUnknownPlatform = null,
-            Platform defaultUnknownPlatform = Platform.GameCube)
+            Platform defaultUnknownPlatform = Platform.GameCube,
+            Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGame = null,
+            GameVersion? defaultUnknownGame = null)
         {
             ArchiveHost = archiveHost ?? HeadlessArchiveHost.Instance;
             EditorFilesFolder = string.IsNullOrEmpty(editorFilesFolder)
@@ -58,6 +63,8 @@ namespace IndustrialPark.Randomizer
             this.editorFilesUpdateStatus = editorFilesUpdateStatus;
             this.resolveUnknownPlatform = resolveUnknownPlatform;
             this.defaultUnknownPlatform = defaultUnknownPlatform;
+            this.resolveUnknownGame = resolveUnknownGame;
+            this.defaultUnknownGame = defaultUnknownGame;
         }
 
         public IArchiveHost ArchiveHost { get; }
@@ -74,6 +81,11 @@ namespace IndustrialPark.Randomizer
         }
 
         public UpdateStatus CheckForUpdatesOnEditorFiles() => editorFilesUpdateStatus;
+
+        public GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates) =>
+            resolveUnknownGame != null
+                ? resolveUnknownGame(candidates)
+                : defaultUnknownGame;
 
         public Platform? ResolveUnknownPlatform() => resolveUnknownPlatform?.Invoke() ?? defaultUnknownPlatform;
 
@@ -92,8 +104,10 @@ namespace IndustrialPark.Randomizer
         private readonly string editorFilesFolder;
         private readonly Control owner;
         private readonly CancellationToken cancellationToken;
+        private readonly Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGameDialog;
         private readonly Func<Platform?> resolveUnknownPlatformDialog;
         private readonly Action<string> showDiagnosticMessage;
+        private readonly Func<Control, Func<GameVersion?>, CancellationToken, GameVersion?> marshalGame;
         private readonly Func<Control, Func<Platform?>, CancellationToken, Platform?> marshalPlatform;
         private readonly Func<Control, Action, CancellationToken, bool> marshalAction;
 
@@ -110,7 +124,9 @@ namespace IndustrialPark.Randomizer
                 resolveUnknownPlatformDialog: null,
                 showDiagnosticMessage: null,
                 marshalPlatform: null,
-                marshalAction: null)
+                marshalAction: null,
+                resolveUnknownGameDialog: null,
+                marshalGame: null)
         {
         }
 
@@ -122,14 +138,18 @@ namespace IndustrialPark.Randomizer
             Func<Platform?> resolveUnknownPlatformDialog,
             Action<string> showDiagnosticMessage,
             Func<Control, Func<Platform?>, CancellationToken, Platform?> marshalPlatform,
-            Func<Control, Action, CancellationToken, bool> marshalAction)
+            Func<Control, Action, CancellationToken, bool> marshalAction,
+            Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGameDialog = null,
+            Func<Control, Func<GameVersion?>, CancellationToken, GameVersion?> marshalGame = null)
         {
             this.archiveHost = archiveHost;
             this.editorFilesFolder = editorFilesFolder;
             this.owner = owner;
             this.cancellationToken = cancellationToken;
+            this.resolveUnknownGameDialog = resolveUnknownGameDialog ?? ChooseGame.GetGame;
             this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? ChoosePlatformDialog.GetPlatform;
             this.showDiagnosticMessage = showDiagnosticMessage ?? (message => MessageBox.Show(message));
+            this.marshalGame = marshalGame ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
             this.marshalPlatform = marshalPlatform ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
             this.marshalAction = marshalAction ?? UiThreadMarshaler.Invoke;
         }
@@ -146,6 +166,17 @@ namespace IndustrialPark.Randomizer
                 return UpdateStatus.UserDeclined;
 
             return AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        public GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return null;
+
+            if (owner != null)
+                return marshalGame(owner, () => resolveUnknownGameDialog(candidates), cancellationToken);
+
+            return resolveUnknownGameDialog(candidates);
         }
 
         public Platform? ResolveUnknownPlatform()

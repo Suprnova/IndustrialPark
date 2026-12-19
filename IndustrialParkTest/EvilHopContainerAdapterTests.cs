@@ -181,7 +181,9 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(hipFileBytes, adapterBytes);
 
         using var readStream = new MemoryStream(adapterBytes);
-        var loaded = adapter.Load(readStream);
+        var loaded = adapter.Load(
+            readStream,
+            resolveAmbiguousGame: game == GameVersion.Incredibles ? _ => GameVersion.Incredibles : null);
         Assert.Equal(game, loaded.Game);
         Assert.Equal(platform, loaded.Platform);
         Assert.Equal("MainLayer", loaded.Hipb.GetLayerName(0));
@@ -401,7 +403,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         string autoPath = Path.Combine(directory, "hipb_auto.hip");
         autoArchive.Save(autoPath);
 
-        var autoContainer = ArchiveContainerAdapter.Default.Load(autoPath);
+        var autoContainer = ArchiveContainerAdapter.Default.Load(autoPath, resolveAmbiguousGame: _ => GameVersion.Incredibles);
         Assert.Equal(1, autoContainer.Hipb.HasNoLayers);
         Assert.Equal(GameVersion.Incredibles, autoContainer.Game);
         var reopenedAuto = new Archive(autoContainer, autoPath, false, out _);
@@ -1159,6 +1161,294 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.True(outcome.Canceled);
         Assert.Null(outcome.Error);
         Assert.Null(outcome.Result);
+    }
+
+    [Fact]
+    public void LoadAmbiguousTssmWithHipbNarrowsCandidatesToIncrediblesAndTssm()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("tssm_hipb_ambig", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+        var hipb = new ArchiveHipbMetadata
+        {
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.TSSM
+        };
+
+        string path = Path.Combine(directory, "tssm_hipb_ambig.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb), path, includeHipb: true);
+
+        // 1. Without resolver: container.Game is null and Archive.Open throws InvalidDataException.
+        var unresolved = adapter.Load(path);
+        Assert.Null(unresolved.Game);
+        Assert.Throws<InvalidDataException>(() => { _ = Archive.Open(path); });
+
+        // 2. With resolver selecting TSSM: invoked once with exact [Incredibles, TSSM] and TSSM is preserved.
+        int selectCalls = 0;
+        IReadOnlyList<GameVersion> receivedCandidates = null;
+        var resolvedContainer = adapter.Load(path, resolveAmbiguousGame: candidates =>
+        {
+            selectCalls++;
+            receivedCandidates = candidates;
+            return GameVersion.TSSM;
+        });
+
+        Assert.Equal(1, selectCalls);
+        Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM], receivedCandidates);
+        Assert.Equal(GameVersion.TSSM, resolvedContainer.Game);
+
+        var openResult = Archive.Open(path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            ResolveUnknownGame = candidates =>
+            {
+                Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM], candidates);
+                return GameVersion.TSSM;
+            }
+        });
+        Assert.Equal(GameVersion.TSSM, openResult.Archive.Game);
+        Assert.Equal(GameVersion.TSSM, Assert.Single(openResult.Archive.Assets).game);
+
+        // 3. With resolver returning null: throws OperationCanceledException after 1 call.
+        int cancelCalls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = adapter.Load(path, resolveAmbiguousGame: _ =>
+            {
+                cancelCalls++;
+                return null;
+            });
+        });
+        Assert.Equal(1, cancelCalls);
+    }
+
+    [Fact]
+    public void LoadResolvedTssmWithHipbAndUnambiguousHipbGamesDoNotInvokeResolver()
+    {
+        var adapter = new EvilHopContainerAdapter();
+
+        // 1. Unambiguous HIPBGame values resolve directly without calling resolveAmbiguousGame.
+        GameVersion[] unambiguousGames =
+        [
+            GameVersion.N100F,
+            GameVersion.BFBB,
+            GameVersion.ROTU,
+            GameVersion.Ratatouille
+        ];
+
+        foreach (var game in unambiguousGames)
+        {
+            var package = ArchiveService.GeneratePackage(Platform.PlayStation2, game, new DateTime(2004, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2004");
+            var text = new AssetRecord($"unambig_{game}", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], game, Platform.PlayStation2);
+            var layers = new List<ArchiveLayerEntry>
+            {
+                new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+            };
+            var hipb = new ArchiveHipbMetadata
+            {
+                ScoobyPlatform = Platform.PlayStation2,
+                IncrediblesGame = game
+            };
+
+            string path = Path.Combine(directory, $"unambig_hipb_{game}.hip");
+            adapter.Save(new ArchiveContainer(game, Platform.PlayStation2, package, [text], layers, hipb), path, includeHipb: true);
+
+            bool resolverCalled = false;
+            var loaded = adapter.Load(path, resolveAmbiguousGame: _ =>
+            {
+                resolverCalled = true;
+                return GameVersion.BFBB;
+            });
+
+            Assert.False(resolverCalled, $"Resolver should not be invoked for unambiguous HIPB game {game}.");
+            Assert.Equal(game, loaded.Game);
+        }
+
+        // 2. Resolved TSSM sniff with HIPB resolves directly to TSSM without calling resolveAmbiguousGame.
+        // JAW (AssetType.JawDataTable) is a TSSM asset-type marker absent from Incredibles, so a 2004 TSSM archive
+        // containing a JawDataTable record sniffs as SniffConfidence.Resolved for GameVersion.TSSM.
+        var tssmPackage = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var tssmMarkerAsset = new AssetRecord("resolved_tssm_marker", AssetType.JawDataTable, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var tssmLayers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [tssmMarkerAsset.AssetID], DebugValue = -1 }
+        };
+        var tssmHipb = new ArchiveHipbMetadata
+        {
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.TSSM
+        };
+
+        string resolvedTssmPath = Path.Combine(directory, "resolved_tssm_hipb.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, tssmPackage, [tssmMarkerAsset], tssmLayers, tssmHipb), resolvedTssmPath, includeHipb: true);
+
+        using (var sniffStream = File.OpenRead(resolvedTssmPath))
+        {
+            var sniff = EvilHop.Serialization.Serializer.Sniff(sniffStream);
+            Assert.Equal(EvilHop.Serialization.Sniffing.SniffConfidence.Resolved, sniff.Confidence);
+            Assert.Equal(GameVersion.TSSM, sniff.Profile.Game);
+        }
+
+        bool tssmResolverCalled = false;
+        var loadedTssm = adapter.Load(resolvedTssmPath, resolveAmbiguousGame: _ =>
+        {
+            tssmResolverCalled = true;
+            return GameVersion.Incredibles;
+        });
+
+        Assert.False(tssmResolverCalled);
+        Assert.Equal(GameVersion.TSSM, loadedTssm.Game);
+    }
+
+    [Fact]
+    public async Task ArchiveOpenAndCoordinatorCancelOnceWhenResolveUnknownPlatformReturnsNull()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.N100F, new DateTime(2002, 5, 1, 0, 0, 0, DateTimeKind.Utc), "2002") with
+        {
+            Platform = null
+        };
+        var text = new AssetRecord("scooby_no_plat", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.N100F, Platform.GameCube);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string path = Path.Combine(directory, "scooby_cancel_platform.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.N100F, Platform.GameCube, package, [text], layers, hipb: null), path, includeHipb: false);
+
+        int openCalls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = Archive.Open(path, new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                KnownGame = GameVersion.N100F,
+                ResolveUnknownPlatform = () =>
+                {
+                    openCalls++;
+                    return null;
+                }
+            });
+        });
+        Assert.Equal(1, openCalls);
+
+        int coordinatorCalls = 0;
+        using var coordinator = new ArchiveIoCoordinator();
+        var outcome = await coordinator.RunAsync(
+            "Opening scooby_cancel_platform.hip",
+            (_, _) =>
+            {
+                var result = Archive.Open(path, new ArchiveOpenOptions
+                {
+                    Subscriptions = false,
+                    KnownGame = GameVersion.N100F,
+                    ResolveUnknownPlatform = () =>
+                    {
+                        coordinatorCalls++;
+                        return null;
+                    }
+                });
+                return Task.FromResult(result);
+            },
+            cancellable: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, coordinatorCalls);
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.Null(outcome.Result);
+    }
+
+    [Fact]
+    public void ImportHelpersAndTransformerDisambiguateAmbiguousArchivesAndRejectNullGame()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        byte[] emptyTextBytes = [0, 0, 0, 0, 0, 0, 0, 0];
+        var text = new AssetRecord("ambig_import_text", AssetType.Text, AssetFlags.SourceFile, emptyTextBytes, GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+        var hipb = new ArchiveHipbMetadata
+        {
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.TSSM
+        };
+
+        string hopPath = Path.Combine(directory, "ambig_import.hop");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb), hopPath, includeHipb: true);
+
+        // 1. LoadArchiveContainerForImport / LoadArchiveContainersForImport disambiguate and propagate cancellation.
+        int helperCalls = 0;
+        var loadedSingle = ArchiveEditorLayerAndImportHelper.LoadArchiveContainerForImport(
+            hopPath,
+            adapter,
+            resolveAmbiguousGame: candidates =>
+            {
+                helperCalls++;
+                Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM], candidates);
+                return GameVersion.TSSM;
+            });
+        Assert.Equal(1, helperCalls);
+        Assert.Equal(GameVersion.TSSM, loadedSingle.Game);
+
+        var loadedBatch = ArchiveEditorLayerAndImportHelper.LoadArchiveContainersForImport(
+            [hopPath],
+            adapter,
+            cancellationToken: TestContext.Current.CancellationToken,
+            resolveAmbiguousGame: _ => GameVersion.TSSM);
+        Assert.Equal(GameVersion.TSSM, Assert.Single(loadedBatch).Game);
+
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = ArchiveEditorLayerAndImportHelper.LoadArchiveContainersForImport(
+                [hopPath],
+                adapter,
+                cancellationToken: TestContext.Current.CancellationToken,
+                resolveAmbiguousGame: _ => null);
+        });
+
+        // 2. ArchiveTransformer.ImportHip disambiguates via callback, aborts on cancel, and rejects null Game containers.
+        var targetArchive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "2003", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+
+        int transformerCancelCalls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = targetArchive.Transformer.ImportHip(
+                hopPath,
+                forceOverwrite: true,
+                resolveAmbiguousGame: _ =>
+                {
+                    transformerCancelCalls++;
+                    return null;
+                });
+        });
+        Assert.Equal(1, transformerCancelCalls);
+        Assert.Equal(0, targetArchive.AssetCount);
+
+        int transformerSelectCalls = 0;
+        var importedIds = targetArchive.Transformer.ImportHip(
+            hopPath,
+            forceOverwrite: true,
+            resolveAmbiguousGame: candidates =>
+            {
+                transformerSelectCalls++;
+                Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM], candidates);
+                return GameVersion.TSSM;
+            }).ToList();
+        Assert.Equal(1, transformerSelectCalls);
+        Assert.Equal([text.AssetID], importedIds);
+
+        var unresolvedContainer = adapter.Load(hopPath);
+        Assert.Null(unresolvedContainer.Game);
+        Assert.Throws<InvalidDataException>(() => { _ = targetArchive.Transformer.ImportHip(unresolvedContainer, forceOverwrite: true); });
     }
 
     [Fact]

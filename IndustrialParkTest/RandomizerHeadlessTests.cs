@@ -274,6 +274,90 @@ public sealed class RandomizerHeadlessTests : IDisposable
     }
 
     [Fact]
+    public void Randomizer_Perform_ResolvesAmbiguousGameOnceAndCachesAcrossFiles()
+    {
+        var backupDir = Path.Combine(tempRoot, "tssm_ambig_backup");
+        var destDir = Path.Combine(tempRoot, "tssm_ambig_dest");
+        Directory.CreateDirectory(destDir);
+
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "b0", "b001.hip"),
+            GameVersion.TSSM,
+            Platform.PlayStation2,
+            [new AssetTIMR("TSSM_TIMER_1") { Time = 1.0f }],
+            includeHipb: true);
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "b0", "b002.hip"),
+            GameVersion.TSSM,
+            Platform.PlayStation2,
+            [new AssetTIMR("TSSM_TIMER_2") { Time = 2.0f }],
+            includeHipb: true);
+
+        var randomizer = new RandomizerEngine(2);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.SetSeed("tssm-cache");
+
+        int resolveCalls = 0;
+        IReadOnlyList<GameVersion> receivedCandidates = null;
+        var host = new HeadlessRandomizerHost(
+            editorFilesFolder: tempRoot,
+            resolveUnknownGame: candidates =>
+            {
+                resolveCalls++;
+                receivedCandidates = candidates;
+                return GameVersion.TSSM;
+            });
+
+        var message = randomizer.Perform(backupDir, destDir, NullProgressBar.Instance, host);
+
+        Assert.Contains("Randomization complete!", message);
+        Assert.Equal(1, resolveCalls);
+        Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM], receivedCandidates);
+        Assert.True(File.Exists(Path.Combine(destDir, "b0", "b001.hip")));
+        Assert.True(File.Exists(Path.Combine(destDir, "b0", "b002.hip")));
+    }
+
+    [Fact]
+    public void Randomizer_PerformWithResult_WhenResolveUnknownGameReturnsNull_CancelsCleanly()
+    {
+        var backupDir = Path.Combine(tempRoot, "tssm_cancel_backup");
+        var destDir = Path.Combine(tempRoot, "tssm_cancel_dest");
+        Directory.CreateDirectory(destDir);
+
+        WriteSyntheticHip(
+            Path.Combine(backupDir, "b0", "b001.hip"),
+            GameVersion.TSSM,
+            Platform.PlayStation2,
+            [new AssetTIMR("TSSM_CANCEL_TIMER") { Time = 1.0f }],
+            includeHipb: true);
+
+        var randomizer = new RandomizerEngine(2);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.SetSeed("tssm-cancel");
+
+        int resolveCalls = 0;
+        var host = new HeadlessRandomizerHost(
+            editorFilesFolder: tempRoot,
+            resolveUnknownGame: _ =>
+            {
+                resolveCalls++;
+                return null;
+            });
+
+        var result = randomizer.PerformWithResult(backupDir, destDir, NullProgressBar.Instance, host, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RandomizerRunStatus.Canceled, result.Status);
+        Assert.Equal("Canceled", result.Message);
+        Assert.Null(result.Error);
+        Assert.Null(result.Ini);
+        Assert.Equal(1, resolveCalls);
+    }
+
+    [Fact]
     public void RandomizableArchive_ProgImportHip_UsesInjectedEditorFilesFolder()
     {
         var customEditorFiles = Path.Combine(tempRoot, "custom_editor_files");

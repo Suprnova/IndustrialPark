@@ -90,7 +90,12 @@ public class ArchiveRoundTripTests : IDisposable
         archive.AddNewAssetHost(AssetHost.FromEvilHop(text, game, platform), defaultLayer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(extraText, game, platform), extraLayer);
 
-        var reloaded = SaveAndReload(archive, $"rt_{game}_{platform}.hip");
+        var reloaded = SaveAndReload(
+            archive,
+            $"rt_{game}_{platform}.hip",
+            game == GameVersion.Incredibles
+                ? new ArchiveOpenOptions { Subscriptions = false, ResolveUnknownGame = _ => game }
+                : null);
 
         Assert.Equal(game, reloaded.Game);
         Assert.Equal(platform, reloaded.Platform);
@@ -171,7 +176,12 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.False(archive.ContainsAsset(onRemovedLayer.assetID));
         Assert.Equal(3, archive.LayerCount);
 
-        var reloaded = SaveAndReload(archive, $"layers_{game}.hip");
+        var reloaded = SaveAndReload(
+            archive,
+            $"layers_{game}.hip",
+            game == GameVersion.Incredibles
+                ? new ArchiveOpenOptions { Subscriptions = false, ResolveUnknownGame = _ => game }
+                : null);
 
         Assert.Equal(3, reloaded.LayerCount);
 
@@ -480,7 +490,7 @@ public class ArchiveRoundTripTests : IDisposable
         target.AddNewAsset(collidingOriginal, -1);
         target.AddNewAsset(existingUnique, -1);
 
-        var importedIds = target.Transformer.ImportHip(importPath, forceOverwrite: true)?.ToList();
+        var importedIds = target.Transformer.ImportHip(importPath, forceOverwrite: true, knownGame: GameVersion.Incredibles)?.ToList();
 
         Assert.NotNull(importedIds);
         Assert.Equal(2, importedIds.Count);
@@ -491,7 +501,10 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(4, GetCounterCount(target, existingUnique.assetID));
         Assert.Equal("imported-auto", GetTextValue(target, importedNew.assetID));
 
-        var reloaded = SaveAndReload(target, $"merged_auto_{(useIni ? "ini" : "hip")}.hip");
+        var reloaded = SaveAndReload(
+            target,
+            $"merged_auto_{(useIni ? "ini" : "hip")}.hip",
+            new ArchiveOpenOptions { Subscriptions = false, ResolveUnknownGame = _ => GameVersion.Incredibles });
         Assert.True(reloaded.AutoLayers);
         Assert.Equal(0, reloaded.LayerCount);
         Assert.Equal(3, reloaded.AssetCount);
