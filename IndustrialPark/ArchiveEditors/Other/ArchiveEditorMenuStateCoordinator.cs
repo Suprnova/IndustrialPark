@@ -115,9 +115,9 @@ internal static class ArchiveEditorMenuStateCoordinator
     {
         if (!string.IsNullOrWhiteSpace(assetFileName) &&
             string.Equals(Path.GetExtension(assetFileName), ".anm", StringComparison.OrdinalIgnoreCase))
-            return Path.GetFileName(assetFileName);
+            return ExportPathSanitizer.SanitizeFileName(Path.GetFileName(assetFileName));
 
-        return assetName;
+        return ExportPathSanitizer.SanitizeFileName(assetName);
     }
 
     internal static string ResolveRawSoundExportFileName(string assetName, Platform platform, GameVersion game)
@@ -128,9 +128,14 @@ internal static class ArchiveEditorMenuStateCoordinator
             (platform == Platform.PlayStation2) ? ".VAG" :
             "";
 
-        return (extension.Length > 0 && assetName.Contains(extension, StringComparison.OrdinalIgnoreCase))
-            ? assetName
-            : assetName + extension;
+        if (extension.Length > 0 &&
+            !string.IsNullOrEmpty(assetName) &&
+            assetName.Contains(extension, StringComparison.OrdinalIgnoreCase))
+        {
+            return ExportPathSanitizer.SanitizeFileName(assetName);
+        }
+
+        return ExportPathSanitizer.SanitizeFileNameWithExtension(assetName, extension);
     }
 
     internal static string FormatCopyAssetNames(IEnumerable<string> names)
