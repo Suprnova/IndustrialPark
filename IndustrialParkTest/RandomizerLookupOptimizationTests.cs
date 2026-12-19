@@ -313,7 +313,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             randomizer.settings.Sounds = true;
             randomizer.SetSeed(seed);
 
-            var host = new HeadlessRandomizerHost(editorFilesFolder: tempRoot);
+            var host = new HeadlessRandomizerHost(
+                editorFilesFolder: tempRoot,
+                defaultUnknownGame: GameVersion.TSSM);
             var message = randomizer.Perform(backupDir, destDir, NullProgressBar.Instance, host);
             Assert.Contains("Randomization complete!", message);
 

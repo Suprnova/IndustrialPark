@@ -41,7 +41,11 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
         string path = Path.Combine(tempRoot, fileName);
         archive.Save(path, createBackup: false);
 
-        var result = Archive.Open(path, new ArchiveOpenOptions { Subscriptions = false });
+        var result = Archive.Open(path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            ResolveUnknownGame = archive.Game == GameVersion.Incredibles ? _ => GameVersion.Incredibles : null
+        });
         Assert.NotNull(result.Archive);
         if (allowUnsupportedRawImage)
             Assert.All(result.Errors, e =>
