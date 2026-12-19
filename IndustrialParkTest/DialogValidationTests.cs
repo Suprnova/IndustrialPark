@@ -3,7 +3,10 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
+using RenderWareFile;
+using RenderWareFile.Sections;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Xunit;
@@ -152,5 +155,105 @@ public class DialogValidationTests
 
         Assert.Single(clipboard);
         Assert.Equal("trig_2", clipboard[0].AHDR.assetName);
+    }
+
+    [Fact]
+    public void ChangeRWVersion_ParseHeaderVersion_GuardsNullAndShortBuffersAndReadsValidHeader()
+    {
+        Assert.Equal(RWVersion.Undefined, ChangeRWVersion.ParseHeaderVersion(null));
+        Assert.Equal(RWVersion.Undefined, ChangeRWVersion.ParseHeaderVersion([]));
+        Assert.Equal(RWVersion.Undefined, ChangeRWVersion.ParseHeaderVersion(new byte[8]));
+        Assert.Equal(RWVersion.Undefined, ChangeRWVersion.ParseHeaderVersion(new byte[11]));
+
+        var expectedVersion = new RWVersion(3, 5, 0, 0);
+        byte[] validHeader = new byte[12];
+        BitConverter.GetBytes((int)Section.String).CopyTo(validHeader, 0);
+        BitConverter.GetBytes(0).CopyTo(validHeader, 4);
+        BitConverter.GetBytes(expectedVersion.Write()).CopyTo(validHeader, 8);
+
+        Assert.Equal(expectedVersion, ChangeRWVersion.ParseHeaderVersion(validHeader));
+    }
+
+    [Fact]
+    public void ChangeRWVersion_ModifyVersion_GuardsNullShortUndefinedEmptyNullSectionsAndMalformedPayloads()
+    {
+        var targetVersion = new RWVersion(3, 6, 0, 3);
+
+        Assert.Null(ChangeRWVersion.ModifyVersion(null, targetVersion));
+
+        byte[] shortBuffer = new byte[11];
+        Assert.Same(shortBuffer, ChangeRWVersion.ModifyVersion(shortBuffer, targetVersion));
+
+        byte[] validHeader = new byte[12];
+        BitConverter.GetBytes((int)Section.String).CopyTo(validHeader, 0);
+        BitConverter.GetBytes(0).CopyTo(validHeader, 4);
+        BitConverter.GetBytes(new RWVersion(3, 5, 0, 0).Write()).CopyTo(validHeader, 8);
+
+        Assert.Same(validHeader, ChangeRWVersion.ModifyVersion(validHeader, null));
+        Assert.Same(validHeader, ChangeRWVersion.ModifyVersion(validHeader, RWVersion.Undefined));
+
+        // Null or empty RWSection[] from reader returns original buffer unchanged and resets treatStuffAsByteArray.
+        Assert.Same(validHeader, ChangeRWVersion.ModifyVersion(validHeader, targetVersion, _ => null, ReadFileMethods.ExportRenderWareFile));
+        Assert.False(ReadFileMethods.treatStuffAsByteArray);
+
+        Assert.Same(validHeader, ChangeRWVersion.ModifyVersion(validHeader, targetVersion, _ => [], ReadFileMethods.ExportRenderWareFile));
+        Assert.False(ReadFileMethods.treatStuffAsByteArray);
+
+        // Malformed Clump payload throws inside ReadRenderWareFile; ModifyVersion catches, returns original bytes, and resets flag.
+        byte[] malformedClump = new byte[12];
+        BitConverter.GetBytes((int)Section.Clump).CopyTo(malformedClump, 0);
+        BitConverter.GetBytes(0).CopyTo(malformedClump, 4);
+        BitConverter.GetBytes(new RWVersion(3, 5, 0, 0).Write()).CopyTo(malformedClump, 8);
+
+        Assert.Same(malformedClump, ChangeRWVersion.ModifyVersion(malformedClump, targetVersion));
+        Assert.False(ReadFileMethods.treatStuffAsByteArray);
+
+        // Valid RenderWare section updates the exported header version and resets flag.
+        byte[] converted = ChangeRWVersion.ModifyVersion(validHeader, targetVersion);
+        Assert.NotNull(converted);
+        Assert.Equal(targetVersion, ChangeRWVersion.ParseHeaderVersion(converted));
+        Assert.False(ReadFileMethods.treatStuffAsByteArray);
+    }
+
+    [Fact]
+    public void ChangeRWVersion_StripClumpCollisionExtensions_GuardsNullSubstructuresAndRemovesOnlyCollisionPlg()
+    {
+        // Null, empty, and non-clump section arrays are safe no-ops.
+        ChangeRWVersion.StripClumpCollisionExtensions(null);
+        ChangeRWVersion.StripClumpCollisionExtensions([]);
+
+        using var emptyReader = new BinaryReader(new MemoryStream(new byte[8]));
+        var genericSection = new GenericSection(emptyReader, Section.String);
+        ChangeRWVersion.StripClumpCollisionExtensions([genericSection]);
+
+        // Clump with null geometryList.
+        var clumpNullGeometryList = new Clump_0010(null, null, [], null);
+        ChangeRWVersion.StripClumpCollisionExtensions([clumpNullGeometryList]);
+
+        // Clump with null geometryList.geometryList array.
+        var clumpNullGeometryArray = new Clump_0010(null, new GeometryList_001A([]) { geometryList = null }, [], null);
+        ChangeRWVersion.StripClumpCollisionExtensions([clumpNullGeometryArray]);
+
+        // Clump with null geometry entry, null geometryExtension, null extensionSectionList, and valid mixed extensions.
+        using var collisionReader = new BinaryReader(new MemoryStream(new byte[8]));
+        var collisionExt = new GenericSection(collisionReader, Section.CollisionPLG);
+        using var userDataReader = new BinaryReader(new MemoryStream(new byte[8]));
+        var userDataExt = new GenericSection(userDataReader, Section.UserDataPLG);
+
+        var mixedExtension = new Extension_0003([null, collisionExt, userDataExt]);
+        var geometryWithMixed = new Geometry_000F(null, null, mixedExtension);
+        var geometryWithNullExtension = new Geometry_000F(null, null, null);
+        var geometryWithNullExtensionList = new Geometry_000F(null, null, new Extension_0003((RWSection[])null));
+
+        var clumpMixed = new Clump_0010(
+            null,
+            new GeometryList_001A([null, geometryWithNullExtension, geometryWithNullExtensionList, geometryWithMixed]),
+            [],
+            null);
+
+        ChangeRWVersion.StripClumpCollisionExtensions([clumpMixed]);
+
+        Assert.DoesNotContain(mixedExtension.extensionSectionList, ex => ex != null && ex.sectionIdentifier == Section.CollisionPLG);
+        Assert.Contains(mixedExtension.extensionSectionList, ex => ReferenceEquals(ex, userDataExt));
     }
 }
