@@ -94,8 +94,10 @@ public class SettingsAndProjectCoordinatorTests
 
         public string OpenedStartupArchive { get; private set; }
         public string OpenedStartupBanner { get; private set; }
+        public List<string> BlockedProjectNetworkPaths { get; } = [];
         public void OpenStartupArchive(string archivePath) => OpenedStartupArchive = archivePath;
         public void OpenStartupBanner(string bannerPath) => OpenedStartupBanner = bannerPath;
+        public void OnProjectNetworkPathBlocked(string projectPath) => BlockedProjectNetworkPaths.Add(projectPath);
     }
 
     private sealed class FakeArchiveSession : IArchiveSession
@@ -172,6 +174,7 @@ public class SettingsAndProjectCoordinatorTests
         public int SyncVisibilityUiCalls { get; private set; }
         public List<(int ProjectVersion, int CurrentVersion)> VersionMismatches { get; } = [];
         public List<string> MissingFiles { get; } = [];
+        public List<string> BlockedNetworkPaths { get; } = [];
         public List<(string Path, Platform? Platform, bool ShowEditors)> OpenedArchives { get; } = [];
 
         public Func<string, Platform?, bool, FakeArchiveSession> OnOpenArchive { get; set; }
@@ -221,6 +224,8 @@ public class SettingsAndProjectCoordinatorTests
             VersionMismatches.Add((projectVersion, currentVersion));
 
         public void OnArchiveFileNotFound(string path) => MissingFiles.Add(path);
+
+        public void OnArchiveNetworkPathBlocked(string path) => BlockedNetworkPaths.Add(path);
 
         public Vector3 CameraPosition { get; set; }
         public float CameraYaw { get; set; }
@@ -929,5 +934,161 @@ public class SettingsAndProjectCoordinatorTests
         Assert.Empty(target.MissingFiles);
         Assert.Equal(0, target.RecalculateAllMatricesCalls);
         Assert.Equal(0, target.SyncVisibilityUiCalls);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\a.hip")]
+    [InlineData("//server/share/a.hip")]
+    [InlineData(@"\/server\share\a.hip")]
+    [InlineData(@"/\server\share\a.hip")]
+    [InlineData(@"\\?\UNC\server\share\a.hip")]
+    [InlineData(@"\\.\UNC\server\share\a.hip")]
+    [InlineData(@"\\?\unc\server\share\a.hip")]
+    [InlineData(@"\\.\unc\server\share\a.hip")]
+    [InlineData("//?/UNC/server/share/a.hip")]
+    [InlineData(@"\/.\unc\server/share/a.hip")]
+    [InlineData(@"\??\UNC\server\share\a.hip")]
+    [InlineData(@"\??/unc/server/share/a.hip")]
+    [InlineData("file://server/share/a.hip")]
+    [InlineData("FILE://server/share/a.hip")]
+    [InlineData(@"   \\server\share\a.hip   ")]
+    [InlineData("\t //server/share/a.hip \r\n")]
+    [InlineData("  file://server/share/a.hip  ")]
+    public void IsNetworkOrUncPath_RejectsUncAndNetworkPaths(string path)
+    {
+        Assert.True(ProjectJson.IsNetworkOrUncPath(path));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(@"C:\Mods\a.hip")]
+    [InlineData(@"Z:\Mods\a.hip")]
+    [InlineData(@"relative\a.hip")]
+    [InlineData("relative/a.hip")]
+    [InlineData("/levels/a.hip")]
+    [InlineData("file:///C:/Mods/a.hip")]
+    public void IsNetworkOrUncPath_AllowsLocalMappedRelativeAndEmptyPaths(string path)
+    {
+        Assert.False(ProjectJson.IsNetworkOrUncPath(path));
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_SkipsUncEntriesWithoutTouchingFilesystem_AndLoadsValidEntries()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeProjectTarget();
+        var fileExistsCalls = new List<string>();
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths =
+            [
+                @"\\attacker\share\evil.hip",
+                "Empty",
+                @"C:\Mods\valid.hip",
+                "//attacker/share/evil2.hip",
+                @"\\?\UNC\attacker\share\evil3.hip",
+                "file://attacker/share/evil4.hip",
+                @"Z:\Mapped\valid2.hip",
+            ],
+            scoobyPlatforms = [null, null, Platform.GameCube, null, null, null, Platform.Xbox],
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: true,
+            fileExists: path =>
+            {
+                fileExistsCalls.Add(path);
+                return true;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [
+                @"\\attacker\share\evil.hip",
+                "//attacker/share/evil2.hip",
+                @"\\?\UNC\attacker\share\evil3.hip",
+                "file://attacker/share/evil4.hip",
+            ],
+            target.BlockedNetworkPaths);
+        Assert.Equal([@"C:\Mods\valid.hip", @"Z:\Mapped\valid2.hip"], fileExistsCalls);
+        Assert.Equal(
+            [
+                (@"C:\Mods\valid.hip", (Platform?)Platform.GameCube, true),
+                (@"Z:\Mapped\valid2.hip", (Platform?)Platform.Xbox, true),
+            ],
+            target.OpenedArchives);
+        Assert.Empty(target.MissingFiles);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_NullHipPaths_DoesNotThrow_AndAppliesProjectState()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeProjectTarget();
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths = null,
+            scoobyPlatforms = null,
+            CamPos = new Vector3(4, 5, 6),
+            isDrawingUI = true,
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: true,
+            fileExists: _ => throw new InvalidOperationException("fileExists should not be called when hipPaths is null"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(target.OpenedArchives);
+        Assert.Empty(target.MissingFiles);
+        Assert.Empty(target.BlockedNetworkPaths);
+        Assert.Equal(new Vector3(4, 5, 6), target.CameraPosition);
+        Assert.True(target.IsDrawingUI);
+        Assert.Equal(1, target.RecalculateAllMatricesCalls);
+        Assert.Equal(1, target.SyncVisibilityUiCalls);
+    }
+
+    [Theory]
+    [InlineData(@"\\attacker\share\project.json")]
+    [InlineData("//attacker/share/project.json")]
+    [InlineData(@"\\?\UNC\attacker\share\project.json")]
+    [InlineData("file://attacker/share/project.json")]
+    [InlineData(@"  \/attacker\share\project.json  ")]
+    public void ApplySettings_AutoloadUncLastProjectPath_BlocksWithoutCallingFileExistsOrApplyProject(string uncProjectPath)
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeSettingsTarget();
+        var settings = new IPSettings
+        {
+            AutoloadOnStartup = true,
+            LastProjectPath = uncProjectPath,
+        };
+
+        bool fileExistsCalled = false;
+        bool applyProjectCalled = false;
+
+        coordinator.ApplySettings(
+            settings,
+            target,
+            commandLineArgs: ["IndustrialPark.exe"],
+            fileExists: _ =>
+            {
+                fileExistsCalled = true;
+                return true;
+            },
+            applyProject: (_, _) => applyProjectCalled = true);
+
+        Assert.False(fileExistsCalled);
+        Assert.False(applyProjectCalled);
+        Assert.Equal([uncProjectPath], target.BlockedProjectNetworkPaths);
     }
 }

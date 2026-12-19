@@ -84,6 +84,7 @@ public interface ISettingsWorkspaceTarget
 
     void OpenStartupArchive(string archivePath);
     void OpenStartupBanner(string bannerPath);
+    void OnProjectNetworkPathBlocked(string projectPath) { }
 }
 
 public interface IProjectWorkspaceTarget
@@ -100,6 +101,7 @@ public interface IProjectWorkspaceTarget
 
     void OnProjectVersionMismatch(int projectVersion, int currentVersion);
     void OnArchiveFileNotFound(string path);
+    void OnArchiveNetworkPathBlocked(string path) { }
 
     Vector3 CameraPosition { get; set; }
     float CameraYaw { get; set; }
@@ -242,10 +244,16 @@ public sealed class SettingsAndProjectCoordinator
 
         Func<string, bool> exists = fileExists ?? File.Exists;
         if (settings.AutoloadOnStartup &&
-            !string.IsNullOrEmpty(settings.LastProjectPath) &&
-            exists(settings.LastProjectPath))
+            !string.IsNullOrEmpty(settings.LastProjectPath))
         {
-            applyProject?.Invoke(settings.LastProjectPath, showEditorsWhenLoadingProject);
+            if (ProjectJson.IsNetworkOrUncPath(settings.LastProjectPath))
+            {
+                target.OnProjectNetworkPathBlocked(settings.LastProjectPath);
+            }
+            else if (exists(settings.LastProjectPath))
+            {
+                applyProject?.Invoke(settings.LastProjectPath, showEditorsWhenLoadingProject);
+            }
         }
     }
 
@@ -388,6 +396,15 @@ public sealed class SettingsAndProjectCoordinator
                 string hipPath = hipPaths[i];
                 if (hipPath == "Empty")
                     continue;
+
+                if (ProjectJson.IsNetworkOrUncPath(hipPath))
+                {
+                    if (target.IsDisposed || cancellationToken.IsCancellationRequested)
+                        return;
+
+                    target.OnArchiveNetworkPathBlocked(hipPath);
+                    continue;
+                }
 
                 Platform? scoobyPlatform = i < scoobyPlatforms.Count ? scoobyPlatforms[i] : null;
                 if (exists(hipPath))
