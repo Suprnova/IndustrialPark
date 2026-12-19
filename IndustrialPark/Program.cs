@@ -84,18 +84,32 @@ public static class Program
         NameRepository = new NameRepository();
         Logger = new Logger();
 
-        MainForm = new MainForm(
-            ipSettings,
-            visibilityRegistry,
-            TextureManager,
-            archiveSessionsProvider,
-            (renderControl, viewportHost) =>
-            {
-                var renderer = new SharpRenderer(renderControl, TextureManager, viewportHost, visibilityRegistry);
-                TextureManager.AttachRenderContext(renderer);
-                Renderer = renderer;
-                return renderer;
-            });
+        try
+        {
+            MainForm = new MainForm(
+                ipSettings,
+                visibilityRegistry,
+                TextureManager,
+                archiveSessionsProvider,
+                (renderControl, viewportHost) =>
+                {
+                    var renderer = new SharpRenderer(renderControl, TextureManager, viewportHost, visibilityRegistry);
+                    TextureManager.AttachRenderContext(renderer);
+                    Renderer = renderer;
+                    return renderer;
+                });
+        }
+        catch (Exception ex)
+        {
+            Renderer = null;
+            MainForm = null;
+            MessageBox.Show(
+                "Error setting up DirectX11 renderer: " + ex.Message,
+                "DirectX 11 Initialization Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
 
         ViewConfig = new ViewConfig();
         ViewControls = new ViewControls();

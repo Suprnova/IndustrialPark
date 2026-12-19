@@ -132,23 +132,33 @@ public partial class SharpRenderer : IRenderContext, IDisposable
         GpuResources = gpuResources ?? new GpuResourceRegistry();
         Assets = new AssetRenderer(this, Visibility, SceneState, GpuResources);
 
-#if !DEBUG
+        InitializeDeviceAndResources(
+            createDevice: () => new SharpDevice(control, false),
+            clientSizeProvider: () => control.ClientSize,
+            loadModels: LoadModels,
+            setSharpShader: SetSharpShader,
+            loadTexture: LoadTexture);
+    }
+
+    internal void InitializeDeviceAndResources(
+        Func<SharpDevice> createDevice,
+        Func<System.Drawing.Size> clientSizeProvider,
+        Action loadModels,
+        Action setSharpShader,
+        Action loadTexture)
+    {
         try
         {
-#endif
-            device = new SharpDevice(control, false);
+            device = createDevice() ?? throw new InvalidOperationException("Direct3D 11 device creation returned null.");
             device.TextureProvider = textureProvider;
             device.MeshRegistry = completeMeshList;
-#if !DEBUG
+            InitializePostDeviceResources(clientSizeProvider, loadModels, setSharpShader, loadTexture);
         }
-        catch (Exception e)
+        catch
         {
-            MessageBox.Show("Error setting up DirectX11 renderer: " + e.Message);
-            return;
+            Dispose();
+            throw;
         }
-#endif
-
-        InitializePostDeviceResources(() => control.ClientSize, LoadModels, SetSharpShader, LoadTexture);
     }
 
     internal void InitializePostDeviceResources(

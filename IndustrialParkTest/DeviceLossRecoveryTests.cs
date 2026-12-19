@@ -1317,4 +1317,134 @@ public class DeviceLossRecoveryTests
             ],
             log);
     }
+
+    [Fact]
+    public void SharpRenderer_InitializeDeviceAndResources_DisposesRendererSkipsPostDeviceSetupAndRethrowsWhenDeviceCreationFails()
+    {
+        var log = new List<string>();
+        var textureOwner = new RecordingTextureProviderOwner();
+        var additionalOwner = new RecordingGpuOwner("additional", log);
+        var renderer = new SharpRenderer(assets: null, textureProvider: textureOwner);
+        renderer.RegisterGpuResourceOwner(additionalOwner);
+
+        bool clientSizeCalled = false;
+        bool loadModelsCalled = false;
+        bool setSharpShaderCalled = false;
+        bool loadTextureCalled = false;
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            renderer.InitializeDeviceAndResources(
+                createDevice: () => throw new InvalidOperationException("DirectX 11 adapter unavailable"),
+                clientSizeProvider: () =>
+                {
+                    clientSizeCalled = true;
+                    return new System.Drawing.Size(800, 600);
+                },
+                loadModels: () => loadModelsCalled = true,
+                setSharpShader: () => setSharpShaderCalled = true,
+                loadTexture: () => loadTextureCalled = true));
+
+        Assert.Equal("DirectX 11 adapter unavailable", ex.Message);
+        Assert.True(renderer.IsDisposed);
+        Assert.Null(renderer.device);
+        Assert.False(clientSizeCalled);
+        Assert.False(loadModelsCalled);
+        Assert.False(setSharpShaderCalled);
+        Assert.False(loadTextureCalled);
+        Assert.Equal(1, textureOwner.ReleaseCount);
+        Assert.Equal(1, additionalOwner.ReleaseCount);
+    }
+
+    [Fact]
+    public void SharpRenderer_InitializeDeviceAndResources_DisposesRendererAndRethrowsWhenDeviceFactoryReturnsNull()
+    {
+        var textureOwner = new RecordingTextureProviderOwner();
+        var renderer = new SharpRenderer(assets: null, textureProvider: textureOwner);
+        bool postDeviceSetupCalled = false;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            renderer.InitializeDeviceAndResources(
+                createDevice: () => null,
+                clientSizeProvider: () => new System.Drawing.Size(800, 600),
+                loadModels: () => postDeviceSetupCalled = true,
+                setSharpShader: () => postDeviceSetupCalled = true,
+                loadTexture: () => postDeviceSetupCalled = true));
+
+        Assert.True(renderer.IsDisposed);
+        Assert.Null(renderer.device);
+        Assert.False(postDeviceSetupCalled);
+        Assert.Equal(1, textureOwner.ReleaseCount);
+    }
+
+    [Fact]
+    public void SharpRenderer_InitializeDeviceAndResources_DisposesCreatedDeviceAndReleasesOwnersWithoutSecondaryExceptionWhenPostDeviceSetupFails()
+    {
+        var log = new List<string>();
+        var resizeHost = new HeadlessResizeHost();
+        var device = CreateHeadlessSharpDevice(resizeHost);
+        var textureOwner = new RecordingTextureProviderOwner();
+        var throwingOwner = new RecordingGpuOwner("throwing", log) { ThrowOnRelease = true };
+        var cleanOwner = new RecordingGpuOwner("clean", log);
+        var renderer = new SharpRenderer(assets: null, textureProvider: textureOwner);
+        renderer.RegisterGpuResourceOwner(throwingOwner);
+        renderer.RegisterGpuResourceOwner(cleanOwner);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            renderer.InitializeDeviceAndResources(
+                createDevice: () => device,
+                clientSizeProvider: () => new System.Drawing.Size(800, 600),
+                loadModels: () => throw new InvalidOperationException("Widget mesh load failed"),
+                setSharpShader: () => { },
+                loadTexture: () => { }));
+
+        Assert.Equal("Widget mesh load failed", ex.Message);
+        Assert.Same(textureOwner, device.TextureProvider);
+        Assert.Same(renderer.completeMeshList, device.MeshRegistry);
+        Assert.True(renderer.IsDisposed);
+        Assert.True(device.IsDisposed);
+        Assert.Equal(0, resizeHost.ResizeSubscriberCount);
+        Assert.Equal(1, textureOwner.ReleaseCount);
+        Assert.Equal(1, throwingOwner.ReleaseCount);
+        Assert.Equal(1, cleanOwner.ReleaseCount);
+    }
+
+    [Fact]
+    public void SharpRenderer_SetSharpShaderAndLoadTexture_ThrowOnNullDeviceAndWhenDisposed()
+    {
+        var renderer = new SharpRenderer();
+
+        Assert.Throws<InvalidOperationException>(() => renderer.SetSharpShader());
+        Assert.Throws<InvalidOperationException>(() => renderer.LoadTexture());
+
+        renderer.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => renderer.SetSharpShader());
+        Assert.Throws<ObjectDisposedException>(() => renderer.LoadTexture());
+    }
+
+    [Fact]
+    public void SharpRenderer_RequestManualDeviceReset_GuardsNullDeviceUnlessRecoveryOverrideConfigured()
+    {
+        using var renderer = new SharpRenderer();
+        var stateHistory = new List<DeviceRecoverySnapshot>();
+        renderer.RecoveryStateChanged += stateHistory.Add;
+
+        // Without a device or RecoveryAttemptOverride, manual reset is a no-op.
+        renderer.RequestManualDeviceReset();
+        Assert.Equal(DeviceRecoveryState.Active, renderer.RecoveryState.State);
+        Assert.False(renderer.IsDeviceLost);
+        Assert.Empty(stateHistory);
+
+        // With RecoveryAttemptOverride configured, headless tests can still request manual reset.
+        renderer.RecoveryAttemptOverride = () => true;
+        renderer.RequestManualDeviceReset();
+        Assert.Equal(DeviceRecoveryState.Recovering, renderer.RecoveryState.State);
+        Assert.True(renderer.IsDeviceLost);
+        Assert.Single(stateHistory);
+
+        // Once disposed, manual reset is a no-op even if RecoveryAttemptOverride is set.
+        renderer.Dispose();
+        renderer.RequestManualDeviceReset();
+        Assert.Single(stateHistory);
+    }
 }
