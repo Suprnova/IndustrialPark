@@ -525,10 +525,27 @@ public class JspBoundsAndDistanceTests
         for (int i = 0; i < 20; i++)
         {
             _ = AssetJSP.RaycastAtomics(ray, ref whole32, mesh32.Vertices, mesh32.Triangles, mesh32.Atomics);
-            _ = AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
         }
         long after = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.Equal(0, after - before);
+
+        // Verify ArrayPool (> 64 atomics) also allocates 0 bytes when no concurrent Gen2 GC trims ArrayPool.Shared
+        long poolAllocated = -1;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            _ = AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            int gen2Before = GC.CollectionCount(2);
+            long poolBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 20; i++)
+                _ = AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            long poolAfter = GC.GetAllocatedBytesForCurrentThread();
+            if (GC.CollectionCount(2) == gen2Before)
+            {
+                poolAllocated = poolAfter - poolBefore;
+                break;
+            }
+        }
+        Assert.Equal(0, poolAllocated);
     }
 }

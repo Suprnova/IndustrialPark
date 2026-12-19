@@ -13,14 +13,12 @@ internal static class ScenePickingService
         public readonly IAssetPickAdapter Adapter;
         public readonly float BoxDistance;
         public readonly int Order;
-        public readonly bool BoxChecked;
 
-        public PickCandidate(IAssetPickAdapter adapter, float boxDistance, int order, bool boxChecked)
+        public PickCandidate(IAssetPickAdapter adapter, float boxDistance, int order)
         {
             Adapter = adapter;
             BoxDistance = boxDistance;
             Order = order;
-            BoxChecked = boxChecked;
         }
 
         public int CompareTo(PickCandidate other)
@@ -43,47 +41,44 @@ internal static class ScenePickingService
         return new PickCandidate[Math.Max(minCapacity, 16)];
     }
 
-    private static void ReleaseScratchBuffer(PickCandidate[] buffer, int count)
+    private static void ReleaseScratchBuffer(PickCandidate[] buffer, int validCount, int invalidCount)
     {
         if (buffer == null)
             return;
 
-        if (count > 0)
-            Array.Clear(buffer, 0, count);
+        if (validCount > 0)
+            Array.Clear(buffer, 0, validCount);
+        if (invalidCount > 0)
+            Array.Clear(buffer, buffer.Length - invalidCount, invalidCount);
 
         if (s_candidateBuffer == null || buffer.Length > s_candidateBuffer.Length)
             s_candidateBuffer = buffer;
     }
 
-    private static bool TryGetCandidateBoxDistance(
+    private static void CollectCandidate(
+        IAssetPickAdapter adapter,
         Ray normalizedRay,
         in BoundingBox box,
         float? maxDistance,
-        out float boxDistance,
-        out bool boxChecked)
+        PickCandidate[] buffer,
+        ref int validCount,
+        ref int invalidCount,
+        ref int order)
     {
         if (!PickingMath.IsValidBoundingBox(in box))
         {
-            boxDistance = float.NegativeInfinity;
-            boxChecked = false;
-            return true;
+            buffer[buffer.Length - 1 - invalidCount++] = new PickCandidate(adapter, float.NegativeInfinity, order++);
+            return;
         }
 
         BoundingBox localBox = box;
-        if (!normalizedRay.Intersects(ref localBox, out boxDistance))
-        {
-            boxChecked = false;
-            return false;
-        }
+        if (!normalizedRay.Intersects(ref localBox, out float boxDistance))
+            return;
 
         if (maxDistance.HasValue && boxDistance >= maxDistance.Value)
-        {
-            boxChecked = false;
-            return false;
-        }
+            return;
 
-        boxChecked = true;
-        return true;
+        buffer[validCount++] = new PickCandidate(adapter, boxDistance, order++);
     }
 
     public static Vector3 GetRayIntersectionPosition(AssetRenderer owner, SharpRenderer renderer, Ray ray, uint assetIdSkip = 0)
@@ -99,7 +94,8 @@ internal static class ScenePickingService
 
         float? smallestDistance = null;
         PickCandidate[] buffer = AcquireScratchBuffer(maxCount);
-        int count = 0;
+        int validCount = 0;
+        int invalidCount = 0;
         int order = 0;
         try
         {
@@ -110,8 +106,7 @@ internal static class ScenePickingService
                     continue;
 
                 BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
-                if (TryGetCandidateBoxDistance(normalizedRay, in box, maxDistance: null, out float boxDistance, out bool boxChecked))
-                    buffer[count++] = new PickCandidate(pickAdapter, boxDistance, order++, boxChecked);
+                CollectCandidate(pickAdapter, normalizedRay, in box, maxDistance: null, buffer, ref validCount, ref invalidCount, ref order);
             }
 
             for (int i = 0; i < jspAdapters.Length; i++)
@@ -121,14 +116,13 @@ internal static class ScenePickingService
                     continue;
 
                 BoundingBox box = jspAdapter.GetPickingBoundingBox(renderer);
-                if (TryGetCandidateBoxDistance(normalizedRay, in box, maxDistance: null, out float boxDistance, out bool boxChecked))
-                    buffer[count++] = new PickCandidate(jspAdapter, boxDistance, order++, boxChecked);
+                CollectCandidate(jspAdapter, normalizedRay, in box, maxDistance: null, buffer, ref validCount, ref invalidCount, ref order);
             }
 
-            if (count > 1)
-                buffer.AsSpan(0, count).Sort();
+            if (validCount > 1)
+                buffer.AsSpan(0, validCount).Sort();
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < validCount; i++)
             {
                 ref readonly PickCandidate candidate = ref buffer[i];
                 if (smallestDistance.HasValue && candidate.BoxDistance >= smallestDistance.Value)
@@ -136,9 +130,19 @@ internal static class ScenePickingService
 
                 try
                 {
-                    float? distance = candidate.BoxChecked
-                        ? candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay)
-                        : candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
+                    float? distance = candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay);
+                    if (distance != null && (smallestDistance == null || distance < smallestDistance))
+                        smallestDistance = distance;
+                }
+                catch { }
+            }
+
+            for (int i = 0; i < invalidCount; i++)
+            {
+                ref readonly PickCandidate candidate = ref buffer[buffer.Length - 1 - i];
+                try
+                {
+                    float? distance = candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
                     if (distance != null && (smallestDistance == null || distance < smallestDistance))
                         smallestDistance = distance;
                 }
@@ -147,7 +151,7 @@ internal static class ScenePickingService
         }
         finally
         {
-            ReleaseScratchBuffer(buffer, count);
+            ReleaseScratchBuffer(buffer, validCount, invalidCount);
         }
 
         return normalizedRay.Position + normalizedRay.Direction * (smallestDistance ?? 3f);
@@ -168,7 +172,8 @@ internal static class ScenePickingService
         int bestOrder = int.MaxValue;
 
         PickCandidate[] buffer = AcquireScratchBuffer(pickAdapters.Length);
-        int count = 0;
+        int validCount = 0;
+        int invalidCount = 0;
         int order = 0;
         try
         {
@@ -183,22 +188,32 @@ internal static class ScenePickingService
                     continue;
 
                 BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
-                if (TryGetCandidateBoxDistance(normalizedRay, in box, smallestDistance, out float boxDistance, out bool boxChecked))
-                    buffer[count++] = new PickCandidate(pickAdapter, boxDistance, order++, boxChecked);
+                CollectCandidate(pickAdapter, normalizedRay, in box, smallestDistance, buffer, ref validCount, ref invalidCount, ref order);
             }
 
-            if (count > 1)
-                buffer.AsSpan(0, count).Sort();
+            if (validCount > 1)
+                buffer.AsSpan(0, validCount).Sort();
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < validCount; i++)
             {
                 ref readonly PickCandidate candidate = ref buffer[i];
                 if (candidate.BoxDistance >= smallestDistance)
                     break;
 
-                float? hit = candidate.BoxChecked
-                    ? candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay)
-                    : candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
+                float? hit = candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay);
+                if (hit is float distance &&
+                    (distance < smallestDistance || (bestOrder != int.MaxValue && distance == smallestDistance && candidate.Order < bestOrder)))
+                {
+                    smallestDistance = distance;
+                    bestOrder = candidate.Order;
+                    resultAsset = (IPositionableAsset)candidate.Adapter.TargetAsset;
+                }
+            }
+
+            for (int i = 0; i < invalidCount; i++)
+            {
+                ref readonly PickCandidate candidate = ref buffer[buffer.Length - 1 - i];
+                float? hit = candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
                 if (hit is float distance &&
                     (distance < smallestDistance || (bestOrder != int.MaxValue && distance == smallestDistance && candidate.Order < bestOrder)))
                 {
@@ -210,7 +225,7 @@ internal static class ScenePickingService
         }
         finally
         {
-            ReleaseScratchBuffer(buffer, count);
+            ReleaseScratchBuffer(buffer, validCount, invalidCount);
         }
 
         return resultAsset;
@@ -231,7 +246,8 @@ internal static class ScenePickingService
         int bestOrder = int.MaxValue;
 
         PickCandidate[] buffer = AcquireScratchBuffer(pickAdapters.Length);
-        int count = 0;
+        int validCount = 0;
+        int invalidCount = 0;
         int order = 0;
         try
         {
@@ -244,22 +260,32 @@ internal static class ScenePickingService
                     continue;
 
                 BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
-                if (TryGetCandidateBoxDistance(normalizedRay, in box, smallestDistance, out float boxDistance, out bool boxChecked))
-                    buffer[count++] = new PickCandidate(pickAdapter, boxDistance, order++, boxChecked);
+                CollectCandidate(pickAdapter, normalizedRay, in box, smallestDistance, buffer, ref validCount, ref invalidCount, ref order);
             }
 
-            if (count > 1)
-                buffer.AsSpan(0, count).Sort();
+            if (validCount > 1)
+                buffer.AsSpan(0, validCount).Sort();
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < validCount; i++)
             {
                 ref readonly PickCandidate candidate = ref buffer[i];
                 if (candidate.BoxDistance >= smallestDistance)
                     break;
 
-                float? hit = candidate.BoxChecked
-                    ? candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay)
-                    : candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
+                float? hit = candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay);
+                if (hit is float distance &&
+                    (distance < smallestDistance || (bestOrder != int.MaxValue && distance == smallestDistance && candidate.Order < bestOrder)))
+                {
+                    smallestDistance = distance;
+                    bestOrder = candidate.Order;
+                    resultAssetID = candidate.Adapter.AssetID;
+                }
+            }
+
+            for (int i = 0; i < invalidCount; i++)
+            {
+                ref readonly PickCandidate candidate = ref buffer[buffer.Length - 1 - i];
+                float? hit = candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
                 if (hit is float distance &&
                     (distance < smallestDistance || (bestOrder != int.MaxValue && distance == smallestDistance && candidate.Order < bestOrder)))
                 {
@@ -271,7 +297,7 @@ internal static class ScenePickingService
         }
         finally
         {
-            ReleaseScratchBuffer(buffer, count);
+            ReleaseScratchBuffer(buffer, validCount, invalidCount);
         }
 
         return resultAssetID;
@@ -299,7 +325,8 @@ internal static class ScenePickingService
         int bestOrder = int.MaxValue;
 
         PickCandidate[] buffer = AcquireScratchBuffer(pickAdapters.Length);
-        int count = 0;
+        int validCount = 0;
+        int invalidCount = 0;
         int order = 0;
         try
         {
@@ -316,22 +343,35 @@ internal static class ScenePickingService
                     continue;
 
                 BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
-                if (TryGetCandidateBoxDistance(normalizedRay, in box, smallestDistance, out float boxDistance, out bool boxChecked))
-                    buffer[count++] = new PickCandidate(pickAdapter, boxDistance, order++, boxChecked);
+                CollectCandidate(pickAdapter, normalizedRay, in box, smallestDistance, buffer, ref validCount, ref invalidCount, ref order);
             }
 
-            if (count > 1)
-                buffer.AsSpan(0, count).Sort();
+            if (validCount > 1)
+                buffer.AsSpan(0, validCount).Sort();
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < validCount; i++)
             {
                 ref readonly PickCandidate candidate = ref buffer[i];
                 if (candidate.BoxDistance >= smallestDistance)
                     break;
 
-                float? hit = candidate.BoxChecked
-                    ? candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay)
-                    : candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
+                float? hit = candidate.Adapter.GetIntersectionPositionAfterBoxCheck(renderer, normalizedRay);
+                if (hit is float distance &&
+                    (distance < smallestDistance || (found && distance == smallestDistance && candidate.Order < bestOrder)))
+                {
+                    smallestDistance = distance;
+                    bestOrder = candidate.Order;
+                    assetId = candidate.Adapter.AssetID;
+                    host = candidate.Adapter.TargetAsset as AssetHost;
+                    legacyAsset = candidate.Adapter.TargetAsset as Asset;
+                    found = true;
+                }
+            }
+
+            for (int i = 0; i < invalidCount; i++)
+            {
+                ref readonly PickCandidate candidate = ref buffer[buffer.Length - 1 - i];
+                float? hit = candidate.Adapter.GetIntersectionPosition(renderer, normalizedRay);
                 if (hit is float distance &&
                     (distance < smallestDistance || (found && distance == smallestDistance && candidate.Order < bestOrder)))
                 {
@@ -346,7 +386,7 @@ internal static class ScenePickingService
         }
         finally
         {
-            ReleaseScratchBuffer(buffer, count);
+            ReleaseScratchBuffer(buffer, validCount, invalidCount);
         }
 
         return found;
