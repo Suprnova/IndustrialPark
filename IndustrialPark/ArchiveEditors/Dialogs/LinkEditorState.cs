@@ -1,6 +1,7 @@
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -101,7 +102,7 @@ public sealed class LinkEditorState
             return formatAssetId != null ? formatAssetId(id) : HexUIntTypeConverter.StringFromAssetID(id);
         }
 
-        return GetParameterFloat(link, parameterIndex).ToString("0.0000");
+        return GetParameterFloat(link, parameterIndex).ToString("0.0000", CultureInfo.InvariantCulture);
     }
 
     private static bool IsEnteredAsAssetName(string text)

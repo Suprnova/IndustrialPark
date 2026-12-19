@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -167,5 +168,45 @@ public class LinkEditorCoordinatorTests
         Assert.Equal((ushort)804, progressLink.EventSendID);
         Assert.Equal(0, progressLink.Flags);
         Assert.Equal(2.5f, progressLink.Time);
+    }
+
+    [Fact]
+    public void NumericParsingAndFormatting_UsesInvariantCultureUnderCommaDecimalLocale()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            Assert.Equal(1.5f, LinkEditorCoordinator.ParseLinkFloatParameter("1.5"));
+            Assert.Equal(-2.25f, LinkEditorCoordinator.ParseLinkFloatParameter("  -2.25  "));
+            Assert.Equal(1.5f, LinkEditor.ParseLinkFloatParameter("1.5"));
+            Assert.Throws<FormatException>(() => LinkEditorCoordinator.ParseLinkFloatParameter("1,5"));
+            Assert.Throws<FormatException>(() => LinkEditor.ParseLinkFloatParameter("1,5"));
+            Assert.Throws<FormatException>(() => LinkEditorCoordinator.ParseLinkFloatParameter("not-a-float"));
+
+            Assert.Equal(42, LinkEditorCoordinator.ParseLinkFlags(" 42 "));
+            Assert.Equal(-7, LinkEditorCoordinator.ParseLinkFlags("-7"));
+            Assert.Equal(42, LinkEditor.ParseLinkFlags("42"));
+            Assert.Throws<FormatException>(() => LinkEditorCoordinator.ParseLinkFlags("1,5"));
+            Assert.Throws<FormatException>(() => LinkEditorCoordinator.ParseLinkFlags("abc"));
+
+            var link = new Link(GameVersion.BFBB)
+            {
+                FloatParameter1 = 1.5f,
+                FloatParameter2 = -2.25f,
+                FloatParameter3 = 0f,
+                FloatParameter4 = 42.75f
+            };
+            var formatted = LinkEditorCoordinator.FormatParameters(link, hexMode: false, id => id.ToString());
+            Assert.Equal(("1.5000", "-2.2500", "0.0000", "42.7500"), formatted);
+
+            Assert.True(LinkEditorCoordinator.TryIncrementSequenceName("TRIG_009", out string incremented));
+            Assert.Equal("TRIG_010", incremented);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
     }
 }

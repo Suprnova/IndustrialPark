@@ -2,6 +2,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -292,7 +293,7 @@ namespace IndustrialPark.ArchiveEditors
                         textBoxArgumentAsset.Text = GetAssetName(assetEvent.ArgumentAsset);
 
                         if (linkType == LinkType.Progress)
-                            textBoxSourceCheckOrFlags.Text = assetEvent.Flags.ToString();
+                            textBoxSourceCheckOrFlags.Text = assetEvent.Flags.ToString(CultureInfo.InvariantCulture);
                         else if (linkType == LinkType.TimedRotu)
                             enabledcheckBox.Checked = assetEvent.Enabled;
                         else if (linkType == LinkType.Normal)

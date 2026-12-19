@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -306,5 +307,75 @@ public class LinkEditorStateTests
         Assert.Equal(100m, LinkEditorState.ClampTimeValue(250.5f, -50m, 100m));
         Assert.Equal(-50m, LinkEditorState.ClampTimeValue(-999f, -50m, 100m));
         Assert.Equal(12.5m, LinkEditorState.ClampTimeValue(12.5f, -50m, 100m));
+    }
+
+    [Fact]
+    public void DefaultParsersAndFormatter_UseInvariantCultureUnderCommaDecimalLocale()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            var link = CreateLink();
+            var state = new LinkEditorState([link]);
+
+            LinkParameterEditResult dotDecimal = state.ApplyParameterText(
+                0,
+                "1.5",
+                isHexMode: false,
+                selectedIndices: [0]);
+            Assert.True(dotDecimal.Succeeded);
+            Assert.Equal(1.5f, dotDecimal.ParsedFloat);
+            Assert.Equal(1.5f, link.FloatParameter1);
+            Assert.Equal(LinkParameterKind.Float, link.ParameterKind1);
+
+            LinkParameterEditResult negativeWithWhitespace = state.ApplyParameterText(
+                1,
+                "  -2.25  ",
+                isHexMode: false,
+                selectedIndices: [0]);
+            Assert.True(negativeWithWhitespace.Succeeded);
+            Assert.Equal(-2.25f, negativeWithWhitespace.ParsedFloat);
+            Assert.Equal(-2.25f, link.FloatParameter2);
+
+            Assert.Equal("1.5000", LinkEditorState.FormatParameterText(link, 0, isHexMode: false));
+            Assert.Equal("-2.2500", LinkEditorState.FormatParameterText(link, 1, isHexMode: false));
+
+            LinkParameterEditResult commaDecimal = state.ApplyParameterText(
+                0,
+                "1,5",
+                isHexMode: false,
+                selectedIndices: [0]);
+            Assert.False(commaDecimal.Succeeded);
+            Assert.Equal(1.5f, link.FloatParameter1);
+
+            LinkParameterEditResult invalidFloat = state.ApplyParameterText(
+                1,
+                "not-a-float",
+                isHexMode: false,
+                selectedIndices: [0]);
+            Assert.False(invalidFloat.Succeeded);
+            Assert.Equal(-2.25f, link.FloatParameter2);
+
+            LinkSourceCheckOrFlagsEditResult validFlags = state.ApplySourceCheckOrFlagsText(
+                " 42 ",
+                LinkType.Progress,
+                selectedIndices: [0]);
+            Assert.True(validFlags.Succeeded);
+            Assert.Equal(42, validFlags.ParsedFlags);
+            Assert.Equal(42, link.Flags);
+
+            LinkSourceCheckOrFlagsEditResult invalidFlags = state.ApplySourceCheckOrFlagsText(
+                "1,5",
+                LinkType.Progress,
+                selectedIndices: [0]);
+            Assert.False(invalidFlags.Succeeded);
+            Assert.Equal(42, link.Flags);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
     }
 }

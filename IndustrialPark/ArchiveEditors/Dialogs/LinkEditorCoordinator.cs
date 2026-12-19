@@ -2,6 +2,7 @@ using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -34,9 +35,9 @@ namespace IndustrialPark.ArchiveEditors
             return HexUIntTypeConverter.AssetIDFromString(assetName);
         }
 
-        internal static int ParseLinkFlags(string text) => Convert.ToInt32(text);
+        internal static int ParseLinkFlags(string text) => int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
 
-        internal static float ParseLinkFloatParameter(string text) => float.Parse(text);
+        internal static float ParseLinkFloatParameter(string text) => float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
         internal static void NormalizePastedLink(Link link, GameVersion game, LinkType linkType)
         {
@@ -125,10 +126,10 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             return (
-                link.FloatParameter1.ToString("0.0000"),
-                link.FloatParameter2.ToString("0.0000"),
-                link.FloatParameter3.ToString("0.0000"),
-                link.FloatParameter4.ToString("0.0000"));
+                link.FloatParameter1.ToString("0.0000", CultureInfo.InvariantCulture),
+                link.FloatParameter2.ToString("0.0000", CultureInfo.InvariantCulture),
+                link.FloatParameter3.ToString("0.0000", CultureInfo.InvariantCulture),
+                link.FloatParameter4.ToString("0.0000", CultureInfo.InvariantCulture));
         }
 
         internal static bool TryIncrementSequenceName(string assetName, out string incrementedName)
@@ -140,9 +141,9 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             var match = TrailingDigitsRegex.Match(assetName);
-            if (match.Success && int.TryParse(match.Value, out int num))
+            if (match.Success && int.TryParse(match.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num))
             {
-                incrementedName = string.Concat(assetName.AsSpan(0, match.Index), (num + 1).ToString($"D{match.Length}"));
+                incrementedName = string.Concat(assetName.AsSpan(0, match.Index), (num + 1).ToString($"D{match.Length}", CultureInfo.InvariantCulture));
                 return true;
             }
 
