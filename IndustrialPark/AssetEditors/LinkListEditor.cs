@@ -1,13 +1,9 @@
 using EvilHop.Assets;
-using IndustrialPark.Archives;
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Windows.Forms.Design;
-using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilLink = EvilHop.Assets.Link;
 
 namespace IndustrialPark.Assets
@@ -37,7 +33,7 @@ namespace IndustrialPark.Assets
                 }
                 seedLinks ??= Array.Empty<Link>();
 
-                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                LinkEditContext editContext = LinkEditContextResolver.ResolveLinkContext(context, provider);
                 var newLinks = linkEditorService.EditLinks(editContext.Game, seedLinks, editContext.LinkType, editContext.OwnerAssetID);
                 if (newLinks == null)
                     return value;
@@ -57,7 +53,7 @@ namespace IndustrialPark.Assets
 
             if (value is IList<EvilLink> || (value == null && propertyType != null && typeof(IList<EvilLink>).IsAssignableFrom(propertyType)))
             {
-                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                LinkEditContext editContext = LinkEditContextResolver.ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 return EditEvilHopList<EvilLink>(
                     context,
@@ -67,13 +63,13 @@ namespace IndustrialPark.Assets
                     linkEditorService,
                     editContext,
                     editContext.LinkType,
-                    list => ToIndustrialParkLinks(list, editContext.Game, editContext.LinkType, isBigEndian),
-                    links => ToEvilHopLinks(links, isBigEndian));
+                    list => LinkListCodec.ToIndustrialParkLinks(list, editContext.Game, editContext.LinkType, isBigEndian),
+                    links => LinkListCodec.ToEvilHopLinks(links, isBigEndian));
             }
 
             if (value is IList<ScriptAsset.ScriptEvent> || (value == null && propertyType != null && typeof(IList<ScriptAsset.ScriptEvent>).IsAssignableFrom(propertyType)))
             {
-                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                LinkEditContext editContext = LinkEditContextResolver.ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 LinkType linkType = editContext.LinkType == LinkType.Normal
                     ? (editContext.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed)
@@ -86,13 +82,13 @@ namespace IndustrialPark.Assets
                     linkEditorService,
                     editContext,
                     linkType,
-                    list => ToIndustrialParkScriptLinks(list, editContext.Game, linkType, isBigEndian),
-                    links => ToEvilHopScriptEvents(links, isBigEndian));
+                    list => LinkListCodec.ToIndustrialParkScriptLinks(list, editContext.Game, linkType, isBigEndian),
+                    links => LinkListCodec.ToEvilHopScriptEvents(links, isBigEndian));
             }
 
             if (value is IList<ProgressScriptAsset.ProgressEvent> || (value == null && propertyType != null && typeof(IList<ProgressScriptAsset.ProgressEvent>).IsAssignableFrom(propertyType)))
             {
-                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                LinkEditContext editContext = LinkEditContextResolver.ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 return EditEvilHopList<ProgressScriptAsset.ProgressEvent>(
                     context,
@@ -102,8 +98,8 @@ namespace IndustrialPark.Assets
                     linkEditorService,
                     editContext,
                     LinkType.Progress,
-                    list => ToIndustrialParkProgressLinks(list, editContext.Game, isBigEndian),
-                    links => ToEvilHopProgressEvents(links, isBigEndian));
+                    list => LinkListCodec.ToIndustrialParkProgressLinks(list, editContext.Game, isBigEndian),
+                    links => LinkListCodec.ToEvilHopProgressEvents(links, isBigEndian));
             }
 
             return value;
@@ -198,48 +194,11 @@ namespace IndustrialPark.Assets
 
             for (int i = 0; i < writableTargets.Count; i++)
             {
-                Link[] targetLinks = CloneLegacyLinks(newLinks);
+                Link[] targetLinks = LinkListCodec.CloneLegacyLinks(newLinks);
                 writableTargets[i].Descriptor.SetValue(writableTargets[i].Owner, targetLinks);
             }
 
             return true;
-        }
-
-        private static Link[] CloneLegacyLinks(Link[] links)
-        {
-            if (links == null || links.Length == 0)
-                return Array.Empty<Link>();
-
-            var cloned = new Link[links.Length];
-            for (int i = 0; i < links.Length; i++)
-            {
-                Link source = links[i];
-                if (source == null)
-                    continue;
-
-                cloned[i] = new Link(source.game)
-                {
-                    LinkType = source.LinkType,
-                    TargetAsset = source.TargetAsset,
-                    EventReceiveID = source.EventReceiveID,
-                    EventSendID = source.EventSendID,
-                    Parameter1 = source.Parameter1,
-                    Parameter2 = source.Parameter2,
-                    Parameter3 = source.Parameter3,
-                    Parameter4 = source.Parameter4,
-                    ParameterKind1 = source.ParameterKind1,
-                    ParameterKind2 = source.ParameterKind2,
-                    ParameterKind3 = source.ParameterKind3,
-                    ParameterKind4 = source.ParameterKind4,
-                    ArgumentAsset = source.ArgumentAsset,
-                    SourceCheckAsset = source.SourceCheckAsset,
-                    Time = source.Time,
-                    Flags = source.Flags,
-                    Enabled = source.Enabled
-                };
-            }
-
-            return cloned;
         }
 
         private static object ConvertToTargetCollection<T>(List<T> converted, object originalValue, Type propertyType)
@@ -283,297 +242,29 @@ namespace IndustrialPark.Assets
             return AssetServices.LinkEditorService;
         }
 
-        private static object UnwrapInstance(ITypeDescriptorContext context) =>
-            MultiTargetEditorHelper.UnwrapTarget(context?.Instance);
+        // Backward-compatible internal forwarding facades for existing tests
+        internal static LinkEditContext ResolveLinkContext(ITypeDescriptorContext context, IServiceProvider provider) =>
+            LinkEditContextResolver.ResolveLinkContext(context, provider);
 
-        internal static Link[] ToIndustrialParkLinks(IList<EvilLink> evilLinks, GameVersion game, LinkType linkType, bool isBigEndian = false)
-        {
-            if (evilLinks == null || evilLinks.Count == 0)
-                return Array.Empty<Link>();
+        internal static Link[] CloneLegacyLinks(Link[] links) =>
+            LinkListCodec.CloneLegacyLinks(links);
 
-            var result = new Link[evilLinks.Count];
-            for (int i = 0; i < evilLinks.Count; i++)
-            {
-                EvilLink source = evilLinks[i];
-                var link = new Link(game) { LinkType = linkType };
-                if (source != null)
-                {
-                    link.EventReceiveID = unchecked((ushort)source.SourceEvent);
-                    link.EventSendID = unchecked((ushort)source.DestinationEvent);
-                    link.TargetAsset = source.DestinationAssetId.Value;
-                    link.Parameter1 = ParameterToUInt32(source.Params, 0, isBigEndian);
-                    link.Parameter2 = ParameterToUInt32(source.Params, 1, isBigEndian);
-                    link.Parameter3 = ParameterToUInt32(source.Params, 2, isBigEndian);
-                    link.Parameter4 = ParameterToUInt32(source.Params, 3, isBigEndian);
-                    link.ParameterKind1 = GetParameterKind(source.Params, 0);
-                    link.ParameterKind2 = GetParameterKind(source.Params, 1);
-                    link.ParameterKind3 = GetParameterKind(source.Params, 2);
-                    link.ParameterKind4 = GetParameterKind(source.Params, 3);
-                    link.ArgumentAsset = source.ParamWidgetAssetId.Value;
-                    link.SourceCheckAsset = source.CheckAssetId.Value;
-                }
-                result[i] = link;
-            }
+        internal static Link[] ToIndustrialParkLinks(IList<EvilLink> evilLinks, GameVersion game, LinkType linkType, bool isBigEndian = false) =>
+            LinkListCodec.ToIndustrialParkLinks(evilLinks, game, linkType, isBigEndian);
 
-            return result;
-        }
+        internal static List<EvilLink> ToEvilHopLinks(Link[] links, bool isBigEndian = false) =>
+            LinkListCodec.ToEvilHopLinks(links, isBigEndian);
 
-        internal static List<EvilLink> ToEvilHopLinks(Link[] links, bool isBigEndian = false)
-        {
-            var result = new List<EvilLink>(links?.Length ?? 0);
-            if (links == null)
-                return result;
+        internal static Link[] ToIndustrialParkScriptLinks(IList<ScriptAsset.ScriptEvent> scriptEvents, GameVersion game, LinkType linkType, bool isBigEndian = false) =>
+            LinkListCodec.ToIndustrialParkScriptLinks(scriptEvents, game, linkType, isBigEndian);
 
-            for (int i = 0; i < links.Length; i++)
-            {
-                Link source = links[i];
-                if (source == null)
-                    continue;
+        internal static List<ScriptAsset.ScriptEvent> ToEvilHopScriptEvents(Link[] links, bool isBigEndian = false) =>
+            LinkListCodec.ToEvilHopScriptEvents(links, isBigEndian);
 
-                var converted = new EvilLink
-                {
-                    SourceEvent = unchecked((short)source.EventReceiveID),
-                    DestinationEvent = unchecked((short)source.EventSendID),
-                    DestinationAssetId = new AssetId((uint)source.TargetAsset),
-                    ParamWidgetAssetId = new AssetId((uint)source.ArgumentAsset),
-                    CheckAssetId = new AssetId((uint)source.SourceCheckAsset),
-                    Params = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian))
-                };
-                result.Add(converted);
-            }
+        internal static Link[] ToIndustrialParkProgressLinks(IList<ProgressScriptAsset.ProgressEvent> progressEvents, GameVersion game, bool isBigEndian = false) =>
+            LinkListCodec.ToIndustrialParkProgressLinks(progressEvents, game, isBigEndian);
 
-            return result;
-        }
-
-        private static LinkParameterKind GetParameterKind(ImmutableArray<Parameter> parameters, int index)
-        {
-            if (parameters.IsDefault || index < 0 || index >= parameters.Length)
-                return LinkParameterKind.Unknown;
-
-            return parameters[index] switch
-            {
-                FloatParameter => LinkParameterKind.Float,
-                IntParameter => LinkParameterKind.Int,
-                AssetIdParameter => LinkParameterKind.AssetId,
-                RawParameter => LinkParameterKind.Raw,
-                _ => LinkParameterKind.Unknown
-            };
-        }
-
-        internal static Link[] ToIndustrialParkScriptLinks(IList<ScriptAsset.ScriptEvent> scriptEvents, GameVersion game, LinkType linkType, bool isBigEndian = false)
-        {
-            if (scriptEvents == null || scriptEvents.Count == 0)
-                return Array.Empty<Link>();
-
-            var result = new Link[scriptEvents.Count];
-            for (int i = 0; i < scriptEvents.Count; i++)
-            {
-                ScriptAsset.ScriptEvent source = scriptEvents[i];
-                var link = new Link(game) { LinkType = linkType };
-                if (source != null)
-                {
-                    link.Time = source.Time;
-                    link.TargetAsset = source.WidgetId.Value;
-                    link.EventSendID = unchecked((ushort)source.ParamEvent);
-                    link.Parameter1 = ParameterToUInt32(source.Param, 0, isBigEndian);
-                    link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
-                    link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
-                    link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
-                    link.ParameterKind1 = GetParameterKind(source.Param, 0);
-                    link.ParameterKind2 = GetParameterKind(source.Param, 1);
-                    link.ParameterKind3 = GetParameterKind(source.Param, 2);
-                    link.ParameterKind4 = GetParameterKind(source.Param, 3);
-                    link.ArgumentAsset = source.ParamWidgetId.Value;
-                    link.Enabled = source.Enabled;
-                }
-                result[i] = link;
-            }
-
-            return result;
-        }
-
-        internal static List<ScriptAsset.ScriptEvent> ToEvilHopScriptEvents(Link[] links, bool isBigEndian = false)
-        {
-            var result = new List<ScriptAsset.ScriptEvent>(links?.Length ?? 0);
-            if (links == null)
-                return result;
-
-            for (int i = 0; i < links.Length; i++)
-            {
-                Link source = links[i];
-                if (source == null)
-                    continue;
-
-                result.Add(new ScriptAsset.ScriptEvent
-                {
-                    Time = source.Time,
-                    WidgetId = new AssetId((uint)source.TargetAsset),
-                    ParamEvent = source.EventSendID,
-                    Param = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian)),
-                    ParamWidgetId = new AssetId((uint)source.ArgumentAsset),
-                    Enabled = source.Enabled
-                });
-            }
-
-            return result;
-        }
-
-        internal static Link[] ToIndustrialParkProgressLinks(IList<ProgressScriptAsset.ProgressEvent> progressEvents, GameVersion game, bool isBigEndian = false)
-        {
-            if (progressEvents == null || progressEvents.Count == 0)
-                return Array.Empty<Link>();
-
-            var result = new Link[progressEvents.Count];
-            for (int i = 0; i < progressEvents.Count; i++)
-            {
-                ProgressScriptAsset.ProgressEvent source = progressEvents[i];
-                var link = new Link(game) { LinkType = LinkType.Progress };
-                if (source != null)
-                {
-                    link.Time = source.Percent;
-                    link.Flags = (int)source.Flags;
-                    link.TargetAsset = source.WidgetId.Value;
-                    link.EventSendID = unchecked((ushort)source.ParamEvent);
-                    link.Parameter1 = ParameterToUInt32(source.Param, 0, isBigEndian);
-                    link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
-                    link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
-                    link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
-                    link.ParameterKind1 = GetParameterKind(source.Param, 0);
-                    link.ParameterKind2 = GetParameterKind(source.Param, 1);
-                    link.ParameterKind3 = GetParameterKind(source.Param, 2);
-                    link.ParameterKind4 = GetParameterKind(source.Param, 3);
-                    link.ArgumentAsset = source.ParamWidgetId.Value;
-                }
-                result[i] = link;
-            }
-
-            return result;
-        }
-
-        internal static List<ProgressScriptAsset.ProgressEvent> ToEvilHopProgressEvents(Link[] links, bool isBigEndian = false)
-        {
-            var result = new List<ProgressScriptAsset.ProgressEvent>(links?.Length ?? 0);
-            if (links == null)
-                return result;
-
-            for (int i = 0; i < links.Length; i++)
-            {
-                Link source = links[i];
-                if (source == null)
-                    continue;
-
-                result.Add(new ProgressScriptAsset.ProgressEvent
-                {
-                    Percent = source.Time,
-                    Flags = (ProgressScriptAsset.Behavior)source.Flags,
-                    WidgetId = new AssetId((uint)source.TargetAsset),
-                    ParamEvent = source.EventSendID,
-                    Param = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian)),
-                    ParamWidgetId = new AssetId((uint)source.ArgumentAsset)
-                });
-            }
-
-            return result;
-        }
-
-        private static uint ParameterToUInt32(ImmutableArray<Parameter> parameters, int index, bool isBigEndian)
-        {
-            if (parameters.IsDefault || index < 0 || index >= parameters.Length)
-                return 0u;
-
-            return parameters[index] switch
-            {
-                FloatParameter fp => BitConverter.SingleToUInt32Bits(fp.Value),
-                IntParameter ip => unchecked((uint)ip.Value),
-                AssetIdParameter ap => ap.Value.Value,
-                RawParameter rp when !rp.Bytes.IsDefault && rp.Bytes.Length == 4 =>
-                    isBigEndian
-                        ? BinaryPrimitives.ReadUInt32BigEndian(rp.Bytes.AsSpan())
-                        : BinaryPrimitives.ReadUInt32LittleEndian(rp.Bytes.AsSpan()),
-                _ => 0u
-            };
-        }
-
-        private static Parameter UInt32ToParameter(uint value, LinkParameterKind kind, bool isBigEndian)
-        {
-            switch (kind)
-            {
-                case LinkParameterKind.Float:
-                    return new FloatParameter(BitConverter.UInt32BitsToSingle(value));
-                case LinkParameterKind.AssetId:
-                    return new AssetIdParameter(new AssetId(value));
-                case LinkParameterKind.Raw:
-                {
-                    byte[] bytes = new byte[4];
-                    if (isBigEndian)
-                        BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
-                    else
-                        BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
-                    return new RawParameter(bytes);
-                }
-                case LinkParameterKind.Int:
-                case LinkParameterKind.Unknown:
-                default:
-                    return new IntParameter(unchecked((int)value));
-            }
-        }
-
-        internal static LinkEditContext ResolveLinkContext(ITypeDescriptorContext context, IServiceProvider provider)
-        {
-            object instance = UnwrapInstance(context);
-            string propertyName = context?.PropertyDescriptor?.Name;
-
-            if (instance is ILinkContextProvider contextProvider)
-                return contextProvider.GetLinkEditContext(propertyName);
-
-            if (provider?.GetService(typeof(ILinkContextProvider)) is ILinkContextProvider serviceProviderContext)
-                return serviceProviderContext.GetLinkEditContext(propertyName);
-
-            if (instance is AssetHost host)
-            {
-                bool isBigEndian = host.Platform.Endianness() == Endianness.Big;
-                if ((host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks)) ||
-                    (host.EvilHopAsset is ScriptAsset && propertyName == nameof(ScriptAsset.Events)))
-                    return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID, isBigEndian);
-
-                if ((host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks)) ||
-                    (host.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events)))
-                    return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID, isBigEndian);
-
-                return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID, isBigEndian);
-            }
-
-            if (instance is ScriptAsset evilScript && propertyName == nameof(ScriptAsset.Events))
-                return new LinkEditContext(GameVersion.BFBB, LinkType.Timed, evilScript.Id.Value);
-
-            if (instance is ProgressScriptAsset evilProgress && propertyName == nameof(ProgressScriptAsset.Events))
-                return new LinkEditContext(GameVersion.BFBB, LinkType.Progress, evilProgress.Id.Value);
-
-            if (instance is EvilBaseAsset evilBase)
-                return new LinkEditContext(GameVersion.BFBB, LinkType.Normal, evilBase.Id.Value);
-
-            if (instance is AssetSCRP scrp && propertyName == nameof(AssetSCRP.TimedLinks))
-                return new LinkEditContext(scrp.game, scrp.game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, scrp.assetID);
-
-            if (instance is AssetPGRS pgrs && propertyName == nameof(AssetPGRS.ProgressLinks))
-                return new LinkEditContext(pgrs.game, LinkType.Progress, pgrs.assetID);
-
-            if (instance is BaseAsset baseAsset)
-                return new LinkEditContext(baseAsset.game, LinkType.Normal, baseAsset.assetID);
-
-            return new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0);
-        }
+        internal static List<ProgressScriptAsset.ProgressEvent> ToEvilHopProgressEvents(Link[] links, bool isBigEndian = false) =>
+            LinkListCodec.ToEvilHopProgressEvents(links, isBigEndian);
     }
 }
