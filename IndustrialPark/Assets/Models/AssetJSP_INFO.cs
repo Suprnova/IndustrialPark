@@ -70,7 +70,7 @@ namespace IndustrialPark.Assets
             }
 
             int done = 0;
-            if (totalAtomics == Section2.jspNodeList.Length)
+            if (Section2?.jspNodeList != null && totalAtomics == Section2.jspNodeList.Length)
             {
                 for (int j = jspAssets.Length - 1; j >= 0; j--)
                 {
@@ -102,43 +102,70 @@ namespace IndustrialPark.Assets
 
         public void ApplyScale(Vector3 factor)
         {
-            for (int i = 0; i < Section1.branchNodes.Length; i++)
+            if (Section1?.branchNodes != null)
             {
-                switch (Section1.branchNodes[i].LeftAxis)
+                for (int i = 0; i < Section1.branchNodes.Length; i++)
                 {
-                    case ClumpAxis.X:
-                        Section1.branchNodes[i].LeftValue *= factor.X;
-                        Section1.branchNodes[i].RightValue *= factor.X;
-                        break;
-                    case ClumpAxis.Y:
-                        Section1.branchNodes[i].LeftValue *= factor.Y;
-                        Section1.branchNodes[i].RightValue *= factor.Y;
-                        break;
-                    default:
-                        Section1.branchNodes[i].LeftValue *= factor.Z;
-                        Section1.branchNodes[i].RightValue *= factor.Z;
-                        break;
+                    switch (Section1.branchNodes[i].LeftAxis)
+                    {
+                        case ClumpAxis.X:
+                            Section1.branchNodes[i].LeftValue *= factor.X;
+                            Section1.branchNodes[i].RightValue *= factor.X;
+                            break;
+                        case ClumpAxis.Y:
+                            Section1.branchNodes[i].LeftValue *= factor.Y;
+                            Section1.branchNodes[i].RightValue *= factor.Y;
+                            break;
+                        default:
+                            Section1.branchNodes[i].LeftValue *= factor.Z;
+                            Section1.branchNodes[i].RightValue *= factor.Z;
+                            break;
+                    }
                 }
             }
 
-            if (Section2.Version == 5)
+            if (Section2 != null && Section2.Version == 5)
             {
-                for (int i = 0; i < Section2.branchNodes.Length; i++)
+                if (Section2.branchNodes != null)
                 {
-                    switch (Section2.branchNodes[i].coord)
+                    for (int i = 0; i < Section2.branchNodes.Length; i++)
                     {
-                        case 0:
-                            Section2.branchNodes[i].leftValue *= factor.X;
-                            Section2.branchNodes[i].rightValue *= factor.X;
-                            break;
-                        case 4:
-                            Section2.branchNodes[i].leftValue *= factor.Y;
-                            Section2.branchNodes[i].rightValue *= factor.Y;
-                            break;
-                        case 8:
-                            Section2.branchNodes[i].leftValue *= factor.Z;
-                            Section2.branchNodes[i].rightValue *= factor.Z;
-                            break;
+                        switch (Section2.branchNodes[i].coord)
+                        {
+                            case 0:
+                                Section2.branchNodes[i].leftValue *= factor.X;
+                                Section2.branchNodes[i].rightValue *= factor.X;
+                                break;
+                            case 4:
+                                Section2.branchNodes[i].leftValue *= factor.Y;
+                                Section2.branchNodes[i].rightValue *= factor.Y;
+                                break;
+                            case 8:
+                                Section2.branchNodes[i].leftValue *= factor.Z;
+                                Section2.branchNodes[i].rightValue *= factor.Z;
+                                break;
+                        }
+                    }
+                }
+
+                if (Section2.leafNodes != null)
+                {
+                    for (int i = 0; i < Section2.leafNodes.Length; i++)
+                    {
+                        Vector3 scaledInf = Section2.leafNodes[i].inf * factor;
+                        Vector3 scaledSup = Section2.leafNodes[i].sup * factor;
+                        Section2.leafNodes[i].inf = Vector3.Min(scaledInf, scaledSup);
+                        Section2.leafNodes[i].sup = Vector3.Max(scaledInf, scaledSup);
+                    }
+                }
+
+                if (Section2.stripVecList != null)
+                {
+                    for (int i = 0; i < Section2.stripVecList.Length; i++)
+                    {
+                        Section2.stripVecList[i].X *= factor.X;
+                        Section2.stripVecList[i].Y *= factor.Y;
+                        Section2.stripVecList[i].Z *= factor.Z;
                     }
                 }
             }
