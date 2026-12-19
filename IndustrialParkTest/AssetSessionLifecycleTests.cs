@@ -1281,4 +1281,225 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.Dispose();
         }
     }
+
+    [Fact]
+    public void ClearLayers_OnLiveSession_ClearsHipbLayerNames()
+    {
+        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
+        using var session = evilArchive.OpenAssets(Platform.GameCube);
+
+        var repo = new LayerRepository(autoLayers: false);
+        repo.AttachSession(session, hipb);
+        repo.Add(LayerType.Texture);
+        repo.Add(LayerType.Default);
+        repo.RenameLayer(0, "Textures");
+        repo.RenameLayer(1, "Objects");
+
+        Assert.Equal(2, hipb.LayerNames.Count);
+
+        repo.ClearLayers();
+
+        Assert.Equal(0, repo.LayerCount);
+        Assert.Empty(session.Layers);
+        Assert.Empty(hipb.LayerNames);
+
+        repo.DisposeSession();
+    }
+
+    [Fact]
+    public void ArchiveUndoRedo_AutoLayersEnableAndDisable_ReopensLiveSessionAndRoundTripsSavedMetadata()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            var undoBuffer = new UndoBuffer();
+            var undoHost = new HeadlessUndoHost(undoBuffer);
+            archive.Subscriber.SetupUndoBuffer(owner: null, undoHost);
+
+            int l0 = archive.AddLayer(LayerType.Texture);
+            int l1 = archive.AddLayer(LayerType.Default);
+            archive.RenameLayer(l0, "CustomTextures");
+            archive.RenameLayer(l1, "CustomObjects");
+
+            var textAssetA = new AssetRecord("auto_undo_a", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            var textAssetB = new AssetRecord("auto_undo_b", AssetType.Text, AssetFlags.SourceFile, [5, 6, 7, 8], GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(textAssetA, l0);
+            archive.AddNewAsset(textAssetB, l1);
+
+            // 1. Enable AutoLayers inside a transaction -> disposes LiveAssetSession and clears layers
+            undoHost.BeginTransaction(null);
+            Assert.True(archive.Transformer.SetAutoLayers(true));
+            undoHost.EndTransaction(null);
+
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+            Assert.Equal(0, archive.LayerCount);
+
+            // Undo must reopen LiveAssetSession and restore exact layers, HIPB names, and asset assignments
+            undoBuffer.Undo();
+            Assert.False(archive.AutoLayers);
+            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Equal(2, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("CustomTextures", archive.GetLayerName(0));
+            Assert.Equal("CustomObjects", archive.GetLayerName(1));
+            Assert.Equal(0, archive.GetLayerFromAssetID(textAssetA.AssetID));
+            Assert.Equal(1, archive.GetLayerFromAssetID(textAssetB.AssetID));
+
+            string afterUndoEnablePath = Path.Combine(directory, "autolayers_undo_enable.hip");
+            archive.Save(afterUndoEnablePath);
+            var reloadedAfterUndoEnable = ArchiveContainerAdapter.Default.Load(afterUndoEnablePath);
+            Assert.Equal(0, reloadedAfterUndoEnable.Hipb.HasNoLayers);
+            Assert.Equal([LayerType.Texture, LayerType.Default], reloadedAfterUndoEnable.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal([textAssetA.AssetID], reloadedAfterUndoEnable.Layers[0].AssetIds.ToArray());
+            Assert.Equal([textAssetB.AssetID], reloadedAfterUndoEnable.Layers[1].AssetIds.ToArray());
+            Assert.Equal("CustomTextures", reloadedAfterUndoEnable.Hipb.GetLayerName(0));
+            Assert.Equal("CustomObjects", reloadedAfterUndoEnable.Hipb.GetLayerName(1));
+
+            // Redo re-enables AutoLayers and disposes LiveAssetSession
+            undoBuffer.Redo();
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+            Assert.Equal(0, archive.LayerCount);
+
+            // 2. Disable AutoLayers inside a transaction (paired with LegacySaveChangedAction)
+            undoHost.BeginTransaction(null);
+            Assert.True(archive.Transformer.SetAutoLayers(false));
+            archive.LegacySave = true;
+            undoHost.AddActionToTransaction(null, new LegacySaveChangedAction(archive, previousValue: false, newValue: true));
+            undoHost.EndTransaction(null);
+
+            Assert.False(archive.AutoLayers);
+            Assert.True(archive.LegacySave);
+            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Equal(1, archive.LayerCount);
+            Assert.Equal([LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal(0, archive.GetLayerFromAssetID(textAssetA.AssetID));
+            Assert.Equal(0, archive.GetLayerFromAssetID(textAssetB.AssetID));
+
+            // Undo disabling AutoLayers + LegacySave must restore LegacySave = false, AutoLayers = true, 0 layers, null session
+            undoBuffer.Undo();
+            Assert.False(archive.LegacySave);
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+            Assert.Equal(0, archive.LayerCount);
+
+            // Redo disabling AutoLayers + LegacySave must reopen LiveAssetSession with rebuilt layers and LegacySave = true
+            undoBuffer.Redo();
+            Assert.True(archive.LegacySave);
+            Assert.False(archive.AutoLayers);
+            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Equal(1, archive.LayerCount);
+            Assert.Equal([LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal(0, archive.GetLayerFromAssetID(textAssetA.AssetID));
+            Assert.Equal(0, archive.GetLayerFromAssetID(textAssetB.AssetID));
+
+            archive.LegacySave = false;
+            string afterRedoDisablePath = Path.Combine(directory, "autolayers_redo_disable.hip");
+            archive.Save(afterRedoDisablePath);
+            var reloadedAfterRedoDisable = ArchiveContainerAdapter.Default.Load(afterRedoDisablePath);
+            Assert.Equal(0, reloadedAfterRedoDisable.Hipb.HasNoLayers);
+            Assert.Equal([LayerType.Default], reloadedAfterRedoDisable.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal(new[] { textAssetA.AssetID, textAssetB.AssetID }.OrderBy(id => id).ToArray(),
+                reloadedAfterRedoDisable.Layers[0].AssetIds.OrderBy(id => id).ToArray());
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ArchiveUndoRedo_AutoLayersEnableOnZeroLayerArchive_ReopensLiveAssetSession()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            var undoBuffer = new UndoBuffer();
+            var undoHost = new HeadlessUndoHost(undoBuffer);
+            archive.Subscriber.SetupUndoBuffer(owner: null, undoHost);
+
+            Assert.Equal(0, archive.LayerCount);
+            Assert.NotNull(archive.LiveAssetSession);
+
+            undoHost.BeginTransaction(null);
+            Assert.True(archive.Transformer.SetAutoLayers(true));
+            undoHost.EndTransaction(null);
+
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+            Assert.Equal(0, archive.LayerCount);
+
+            undoBuffer.Undo();
+            Assert.False(archive.AutoLayers);
+            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Empty(archive.LiveAssetSession.Layers);
+            Assert.Equal(0, archive.LayerCount);
+
+            undoBuffer.Redo();
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Archive_SetAutoLayersFalse_WhenBuildLayersFails_KeepsAutoLayersTrueAndLiveSessionNull()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            var undoBuffer = new UndoBuffer();
+            var undoHost = new HeadlessUndoHost(undoBuffer);
+            archive.Subscriber.SetupUndoBuffer(owner: null, undoHost);
+
+            var jspInfo = new AssetJSP_INFO("AUTO_FAIL_JSPINFO", GameVersion.BFBB, Platform.PlayStation2);
+            var orphanBsp = new AssetRecord("AUTO_FAIL_BSP", AssetType.BSP, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(jspInfo, Platform.PlayStation2, -1), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(new AssetGeneric(orphanBsp), Platform.PlayStation2, -1), -1);
+
+            undoHost.BeginTransaction(null);
+            Assert.False(archive.Transformer.SetAutoLayers(false));
+            undoHost.EndTransaction(null);
+
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+            Assert.Equal(0, archive.LayerCount);
+            Assert.Equal(0, undoBuffer.ActionCount);
+            Assert.False(undoBuffer.CanUndo);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }

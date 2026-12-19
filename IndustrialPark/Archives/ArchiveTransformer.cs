@@ -100,32 +100,48 @@ public class ArchiveTransformer
         return true;
     }
 
-    public bool BuildLayers(bool singleLayerOfEachType)
+    private bool TryBuildLayers(bool singleLayerOfEachType, out List<Layer> layers)
     {
         try
         {
-            layerRepository.SetLayers(LayerService.BuildLayers(assetRepository.Hosts, session.Game, singleLayerOfEachType));
+            layers = LayerService.BuildLayers(assetRepository.Hosts, session.Game, singleLayerOfEachType);
             return true;
         }
         catch (Exception ex)
         {
             host.Prompts.ShowMessage($"Unable to create a layer setup for your archive: {ex.Message}");
+            layers = null;
             return false;
         }
     }
 
-    public void SetAutoLayers(bool autoLayers)
+    public bool BuildLayers(bool singleLayerOfEachType)
     {
+        if (!TryBuildLayers(singleLayerOfEachType, out var layers))
+            return false;
+
+        layerRepository.SetLayers(layers);
+        return true;
+    }
+
+    public bool SetAutoLayers(bool autoLayers)
+    {
+        if (layerRepository.AutoLayers == autoLayers)
+            return true;
+
         if (autoLayers)
         {
-            layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
+            layerRepository.AutoLayers = true;
+            return true;
         }
-        else
-        {
-            if (BuildLayers(false))
-                layerRepository.AutoLayers = false;
-        }
+
+        if (!TryBuildLayers(false, out var layers))
+            return false;
+
+        layerRepository.AutoLayers = false;
+        layerRepository.SetLayers(layers);
+        return true;
     }
 
     public void ImportHip(
