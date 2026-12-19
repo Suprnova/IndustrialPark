@@ -129,9 +129,30 @@ public static class SoundUtility_vgmstream
             .GetAwaiter()
             .GetResult();
 
-    public static async Task ConvertVgmstreamAsync(
+    public static Task ConvertVgmstreamAsync(
         string inPath,
         string outPath,
+        double loopCount = -1,
+        double fadeTime = -1,
+        double fadeDelay = -1,
+        bool ignoreLooping = false,
+        CancellationToken cancellationToken = default) =>
+        ConvertVgmstreamAsync(
+            inPath,
+            outPath,
+            processRunner: null,
+            resourcePathProvider: null,
+            loopCount: loopCount,
+            fadeTime: fadeTime,
+            fadeDelay: fadeDelay,
+            ignoreLooping: ignoreLooping,
+            cancellationToken: cancellationToken);
+
+    internal static async Task ConvertVgmstreamAsync(
+        string inPath,
+        string outPath,
+        IExternalProcessRunner processRunner,
+        IResourcePathProvider resourcePathProvider = null,
         double loopCount = -1,
         double fadeTime = -1,
         double fadeDelay = -1,
@@ -165,12 +186,22 @@ public static class SoundUtility_vgmstream
         args.Add(outPath);
         args.Add(inPath);
 
-        await ExternalProcessRunner.Default.RunAsync(
+        var runner = processRunner ?? ExternalProcessRunner.Default;
+        var result = await runner.RunAsync(
             new ExternalProcessRequest(
-                FileName: vgmsPath,
+                FileName: GetVgmsPath(resourcePathProvider),
                 Arguments: args,
-                WorkingDirectory: vgmsFolder),
+                WorkingDirectory: GetVgmsFolder(resourcePathProvider)),
             cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+        {
+            string stderr = result.StandardError?.Trim();
+            string message = string.IsNullOrEmpty(stderr)
+                ? $"vgmstream exited with code {result.ExitCode}."
+                : $"vgmstream exited with code {result.ExitCode}: {stderr}";
+            throw new InvalidOperationException(message);
+        }
     }
 
     public static void ExportToFile(AssetSound asset, Archive archive, string fileName, IArchivePromptService promptService = null)
@@ -193,13 +224,28 @@ public static class SoundUtility_vgmstream
         }
     }
 
-    public static async Task ExportToFileAsync(
+    public static Task ExportToFileAsync(
         byte[] soundData,
         string fileName,
         IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        ExportToFileAsync(
+            soundData,
+            fileName,
+            processRunner: null,
+            resourcePathProvider: null,
+            progress: progress,
+            cancellationToken: cancellationToken);
+
+    internal static async Task ExportToFileAsync(
+        byte[] soundData,
+        string fileName,
+        IExternalProcessRunner processRunner,
+        IResourcePathProvider resourcePathProvider = null,
+        IProgress<OperationProgress> progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+        if (!IsInstalled(resourcePathProvider) && !await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
             return;
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_export_{Guid.NewGuid():N}");
@@ -211,7 +257,12 @@ public static class SoundUtility_vgmstream
             Directory.CreateDirectory(tempDir);
             await File.WriteAllBytesAsync(tempInPath, soundData, cancellationToken).ConfigureAwait(false);
 
-            await ConvertVgmstreamAsync(tempInPath, fileName, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ConvertVgmstreamAsync(
+                tempInPath,
+                fileName,
+                processRunner: processRunner,
+                resourcePathProvider: resourcePathProvider,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!File.Exists(fileName))
                 throw new InvalidOperationException("vgmstream did not produce the expected output file.");
@@ -221,7 +272,7 @@ public static class SoundUtility_vgmstream
         finally
         {
             SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
-            if (!succeeded && cancellationToken.IsCancellationRequested)
+            if (!succeeded)
                 SoundUtility_ffmpeg.TryDeleteFile(fileName);
         }
     }
