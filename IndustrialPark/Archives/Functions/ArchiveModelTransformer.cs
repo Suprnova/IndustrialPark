@@ -366,12 +366,14 @@ public static class ArchiveModelTransformer
         if (evil is EffectLightDynamicAsset effectLight)
         {
             effectLight.Physical.Center *= numFactor;
+            effectLight.Physical.Radius *= singleFactor;
             return true;
         }
 
         if (evil is EffectLightningDynamicAsset lightning)
         {
             lightning.Physical.StartPosition *= numFactor;
+            lightning.Physical.EndPosition *= numFactor;
             return true;
         }
 
@@ -384,12 +386,14 @@ public static class ArchiveModelTransformer
         if (evil is EffectRumbleSphericalEmitterDynamicAsset rumble)
         {
             rumble.Physical.Position *= numFactor;
+            rumble.Physical.Radius *= singleFactor;
             return true;
         }
 
         if (evil is EffectScreenWarpDynamicAsset screenWarp)
         {
             screenWarp.Physical.Position *= numFactor;
+            screenWarp.Physical.Radius *= singleFactor;
             return true;
         }
 

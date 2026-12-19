@@ -529,6 +529,7 @@ public sealed class EvilHopEffectDynamicsTests
         Assert.Contains(AssetType.Dynamic, ArchiveModelTransformer.ScalableAssetTypesOnArchive(archive));
 
         var scale = new Vector3(2f, 3f, 4f);
+        float expectedSingleFactor = (scale.X + scale.Y + scale.Z) / 3f;
         var mutated = ArchiveModelTransformer.ApplyScale(archive, scale, host: HeadlessArchiveHost.Instance, notifyPerHost: false);
         Assert.Equal(7, mutated.Count);
 
@@ -538,6 +539,78 @@ public sealed class EvilHopEffectDynamicsTests
             var orig = expectedBefore[host.AssetID];
             AssertNumVectorsEqual(new NumVector3(orig.X * 2f, orig.Y * 3f, orig.Z * 4f), scaledPos);
         }
+
+        var effectLight = Assert.IsType<EffectLightDynamicAsset>(hosts[1].Asset);
+        var lightning = Assert.IsType<EffectLightningDynamicAsset>(hosts[2].Asset);
+        var rumble = Assert.IsType<EffectRumbleSphericalEmitterDynamicAsset>(hosts[4].Asset);
+        var screenWarp = Assert.IsType<EffectScreenWarpDynamicAsset>(hosts[5].Asset);
+
+        AssertNumVectorsEqual(new NumVector3(17f * 2f, 18f * 3f, 19f * 4f), lightning.Physical.EndPosition);
+        Assert.Equal(3.5f * expectedSingleFactor, effectLight.Physical.Radius, 3);
+        Assert.Equal(4.25f * expectedSingleFactor, rumble.Physical.Radius, 3);
+        Assert.Equal(2.75f * expectedSingleFactor, screenWarp.Physical.Radius, 3);
+    }
+
+    [Theory]
+    [InlineData(1.5f, 3f, 7.5f)]
+    [InlineData(-2f, -4f, -6f)]
+    [InlineData(-1f, 2f, 5f)]
+    public void ArchiveScaling_NonUniformAndNegativeScales_ScaleLightningEndpointAndSphericalRadii(float sx, float sy, float sz)
+    {
+        var archive = CreateHeadlessArchive();
+        int layer = archive.AddLayer(LayerType.Default);
+        var hosts = CreateAllSevenHosts();
+
+        var flamethrower = Assert.IsType<EffectFlamethrowerDynamicAsset>(hosts[0].Asset);
+        var effectLight = Assert.IsType<EffectLightDynamicAsset>(hosts[1].Asset);
+        var lightning = Assert.IsType<EffectLightningDynamicAsset>(hosts[2].Asset);
+        var particleGenerator = Assert.IsType<EffectParticleGeneratorDynamicAsset>(hosts[3].Asset);
+        var rumble = Assert.IsType<EffectRumbleSphericalEmitterDynamicAsset>(hosts[4].Asset);
+        var screenWarp = Assert.IsType<EffectScreenWarpDynamicAsset>(hosts[5].Asset);
+        var smokeEmitter = Assert.IsType<EffectSmokeEmitterDynamicAsset>(hosts[6].Asset);
+
+        // Verify EndPosition still scales unconditionally when FollowEndId is non-zero.
+        lightning.FollowEndId = new AssetId(0x12345678u);
+
+        var origFlameRotation = flamethrower.Physical.Rotation;
+        float origParticleYaw = particleGenerator.Physical.Yaw;
+        float origParticlePitch = particleGenerator.Physical.Pitch;
+        float origParticleRoll = particleGenerator.Physical.Roll;
+        var origSmokeDirection = smokeEmitter.Physical.Direction;
+
+        foreach (var (host, _) in hosts)
+            archive.AddNewAssetHost(host, layer);
+
+        var scale = new Vector3(sx, sy, sz);
+        var numFactor = new NumVector3(sx, sy, sz);
+        float singleFactor = (sx + sy + sz) / 3f;
+
+        var mutated = ArchiveModelTransformer.ApplyScale(archive, scale, host: HeadlessArchiveHost.Instance, notifyPerHost: false);
+        Assert.Equal(7, mutated.Count);
+
+        AssertNumVectorsEqual(new NumVector3(7f, 8f, 9f) * numFactor, lightning.Physical.StartPosition);
+        AssertNumVectorsEqual(new NumVector3(17f, 18f, 19f) * numFactor, lightning.Physical.EndPosition);
+
+        AssertNumVectorsEqual(new NumVector3(4f, 5f, 6f) * numFactor, effectLight.Physical.Center);
+        Assert.Equal(3.5f * singleFactor, effectLight.Physical.Radius, 3);
+
+        AssertNumVectorsEqual(new NumVector3(13f, 14f, 15f) * numFactor, rumble.Physical.Position);
+        Assert.Equal(4.25f * singleFactor, rumble.Physical.Radius, 3);
+
+        AssertNumVectorsEqual(new NumVector3(16f, 17f, 18f) * numFactor, screenWarp.Physical.Position);
+        Assert.Equal(2.75f * singleFactor, screenWarp.Physical.Radius, 3);
+
+        // Non-spherical effect dynamics scale positions only; orientations stay unchanged.
+        AssertNumVectorsEqual(new NumVector3(1f, 2f, 3f) * numFactor, flamethrower.Physical.Position);
+        AssertNumVectorsEqual(origFlameRotation, flamethrower.Physical.Rotation);
+
+        AssertNumVectorsEqual(new NumVector3(10f, 11f, 12f) * numFactor, particleGenerator.Physical.Location);
+        Assert.Equal(origParticleYaw, particleGenerator.Physical.Yaw, 4);
+        Assert.Equal(origParticlePitch, particleGenerator.Physical.Pitch, 4);
+        Assert.Equal(origParticleRoll, particleGenerator.Physical.Roll, 4);
+
+        AssertNumVectorsEqual(new NumVector3(19f, 20f, 21f) * numFactor, smokeEmitter.Physical.Location);
+        AssertNumVectorsEqual(origSmokeDirection, smokeEmitter.Physical.Direction);
     }
 
     [Fact]
