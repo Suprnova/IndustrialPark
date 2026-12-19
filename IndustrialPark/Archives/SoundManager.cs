@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using IndustrialPark.Assets;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -293,20 +294,421 @@ public class SoundManager
         throw new Exception("Error: could not find SNDI asset which contains this sound in this archive.");
     }
 
-    public byte[] GetCompleteSoundData(uint assetID, AssetType assetType, byte[] previousData)
+    internal SoundHeaderIndex CreateHeaderIndex()
     {
-        List<byte> file = [.. GetHeaderFromSoundInfo(assetID, assetType), .. (previousData ?? [])];
-
-        if (file.Count >= 8 && new string([(char)file[0], (char)file[1], (char)file[2], (char)file[3]]) == "RIFF")
+        var soundInfoHosts = new List<AssetHost>();
+        foreach (AssetHost host in assetRepository.Hosts)
         {
-            byte[] chunkSizeArr = BitConverter.GetBytes(file.Count - 8);
-
-            file[4] = chunkSizeArr[0];
-            file[5] = chunkSizeArr[1];
-            file[6] = chunkSizeArr[2];
-            file[7] = chunkSizeArr[3];
+            if (host.AssetType == AssetType.SoundInfo)
+                soundInfoHosts.Add(host);
         }
 
-        return file.ToArray();
+        if (soundInfoHosts.Count == 0)
+            return SoundHeaderIndex.Empty;
+
+        var effectHeaders = new Dictionary<uint, SoundHeaderEntry>();
+        var streamHeaders = new Dictionary<uint, SoundHeaderEntry>();
+
+        // Populate in reverse host order so first-host-wins semantics are preserved
+        // while each host still applies its own internal precedence rules.
+        for (int h = soundInfoHosts.Count - 1; h >= 0; h--)
+        {
+            AssetHost host = soundInfoHosts[h];
+            if (host.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                EvilHopSoundInfoAdapter.PopulateHeaderIndex(evilSndi, host.Game, host.Platform, effectHeaders, streamHeaders);
+                continue;
+            }
+
+            switch (host.LegacyAsset)
+            {
+                case AssetSNDI_GCN_V1 sndiG1:
+                    PopulateLegacyGcnV1Index(sndiG1, effectHeaders, streamHeaders);
+                    break;
+                case AssetSNDI_GCN_V2 sndiG2:
+                    PopulateLegacyGcnV2Index(sndiG2, effectHeaders, streamHeaders);
+                    break;
+                case AssetSNDI_XBOX sndiXbox:
+                    PopulateLegacyXboxIndex(sndiXbox, effectHeaders, streamHeaders);
+                    break;
+                case AssetSNDI_PS2 sndiPs2:
+                    PopulateLegacyPs2Index(sndiPs2, effectHeaders, streamHeaders);
+                    break;
+            }
+        }
+
+        return new SoundHeaderIndex(effectHeaders, streamHeaders);
+    }
+
+    private static void PopulateLegacyGcnV1Index(
+        AssetSNDI_GCN_V1 sndi,
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        // Legacy AssetSNDI_GCN_V1.GetHeader uses first-match wins within each array,
+        // with primary (Entries_SND / Entries_SNDS) overriding Entries_Sound_CIN.
+        if (sndi.Entries_Sound_CIN != null)
+        {
+            for (int i = sndi.Entries_Sound_CIN.Length - 1; i >= 0; i--)
+            {
+                var entry = sndi.Entries_Sound_CIN[i];
+                if (entry == null)
+                    continue;
+
+                var headerEntry = SoundHeaderEntry.FromLegacyGcnV1(entry);
+                effectHeaders[entry.Sound] = headerEntry;
+                streamHeaders[entry.Sound] = headerEntry;
+            }
+        }
+
+        if (sndi.Entries_SND != null)
+        {
+            for (int i = sndi.Entries_SND.Length - 1; i >= 0; i--)
+            {
+                var entry = sndi.Entries_SND[i];
+                if (entry != null)
+                    effectHeaders[entry.Sound] = SoundHeaderEntry.FromLegacyGcnV1(entry);
+            }
+        }
+
+        if (sndi.Entries_SNDS != null)
+        {
+            for (int i = sndi.Entries_SNDS.Length - 1; i >= 0; i--)
+            {
+                var entry = sndi.Entries_SNDS[i];
+                if (entry != null)
+                    streamHeaders[entry.Sound] = SoundHeaderEntry.FromLegacyGcnV1(entry);
+            }
+        }
+    }
+
+    private static void PopulateLegacyGcnV2Index(
+        AssetSNDI_GCN_V2 sndi,
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        // Legacy AssetSNDI_GCN_V2.GetHeader uses first-match wins across GetAllEntries().
+        List<FSB3_File> allEntries = sndi.GetAllEntries();
+        for (int b = allEntries.Count - 1; b >= 0; b--)
+        {
+            var fsb = allEntries[b];
+            if (fsb?.SampleHeader == null)
+                continue;
+
+            for (int i = fsb.SampleHeader.Length - 1; i >= 0; i--)
+            {
+                var sample = fsb.SampleHeader[i];
+                if (sample == null)
+                    continue;
+
+                var headerEntry = SoundHeaderEntry.FromLegacyGcnV2(fsb.Header, sample);
+                effectHeaders[sample.Sound] = headerEntry;
+                streamHeaders[sample.Sound] = headerEntry;
+            }
+        }
+    }
+
+    private static void PopulateLegacyXboxIndex(
+        AssetSNDI_XBOX sndi,
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        // Legacy AssetSNDI_XBOX.GetHeader uses last-match wins within each array,
+        // with primary (Entries_SND / Entries_SNDS) overriding Entries_Sound_CIN.
+        if (sndi.Entries_Sound_CIN != null)
+        {
+            for (int i = 0; i < sndi.Entries_Sound_CIN.Length; i++)
+            {
+                var entry = sndi.Entries_Sound_CIN[i];
+                if (entry == null)
+                    continue;
+
+                var headerEntry = SoundHeaderEntry.FromLegacyXbox(entry);
+                effectHeaders[entry.Sound] = headerEntry;
+                streamHeaders[entry.Sound] = headerEntry;
+            }
+        }
+
+        if (sndi.Entries_SND != null)
+        {
+            for (int i = 0; i < sndi.Entries_SND.Length; i++)
+            {
+                var entry = sndi.Entries_SND[i];
+                if (entry != null)
+                    effectHeaders[entry.Sound] = SoundHeaderEntry.FromLegacyXbox(entry);
+            }
+        }
+
+        if (sndi.Entries_SNDS != null)
+        {
+            for (int i = 0; i < sndi.Entries_SNDS.Length; i++)
+            {
+                var entry = sndi.Entries_SNDS[i];
+                if (entry != null)
+                    streamHeaders[entry.Sound] = SoundHeaderEntry.FromLegacyXbox(entry);
+            }
+        }
+    }
+
+    private static void PopulateLegacyPs2Index(
+        AssetSNDI_PS2 sndi,
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        // Legacy AssetSNDI_PS2.GetHeader uses first-match wins within Entries_SND / Entries_SNDS.
+        if (sndi.Entries_SND != null)
+        {
+            for (int i = sndi.Entries_SND.Length - 1; i >= 0; i--)
+            {
+                var entry = sndi.Entries_SND[i];
+                if (entry != null)
+                    effectHeaders[entry.SoundAssetID] = SoundHeaderEntry.FromLegacyPs2(entry);
+            }
+        }
+
+        if (sndi.Entries_SNDS != null)
+        {
+            for (int i = sndi.Entries_SNDS.Length - 1; i >= 0; i--)
+            {
+                var entry = sndi.Entries_SNDS[i];
+                if (entry != null)
+                    streamHeaders[entry.SoundAssetID] = SoundHeaderEntry.FromLegacyPs2(entry);
+            }
+        }
+    }
+
+    public byte[] GetCompleteSoundData(uint assetID, AssetType assetType, byte[] previousData)
+    {
+        foreach (AssetHost host in SoundInfoHosts)
+        {
+            if (host.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                if (EvilHopSoundInfoAdapter.TryAssembleCompleteSoundData(evilSndi, host.Game, host.Platform, assetID, assetType, previousData, out byte[] completeData))
+                    return completeData;
+                continue;
+            }
+
+            if (host.LegacyAsset == null || !host.LegacyAsset.HasReference(assetID))
+                continue;
+
+            switch (host.LegacyAsset)
+            {
+                case AssetSNDI_GCN_V1 SNDI_G1:
+                    return AssembleCompleteSoundData(SNDI_G1.GetHeader(assetID, assetType), previousData);
+                case AssetSNDI_GCN_V2 SNDI_G2:
+                    return AssembleCompleteSoundData(SNDI_G2.GetHeader(assetID), previousData);
+                case AssetSNDI_XBOX SNDI_X:
+                    return AssembleCompleteSoundData(SNDI_X.GetHeader(assetID, assetType), previousData);
+                case AssetSNDI_PS2 SNDI_P:
+                    return AssembleCompleteSoundData(SNDI_P.GetHeader(assetID, assetType), previousData);
+            }
+        }
+
+        throw new Exception("Error: could not find SNDI asset which contains this sound in this archive.");
+    }
+
+    internal static byte[] AssembleCompleteSoundData(byte[] header, byte[] previousData)
+    {
+        int headerLength = header?.Length ?? 0;
+        int dataLength = previousData?.Length ?? 0;
+        int totalLength = checked(headerLength + dataLength);
+        byte[] result = new byte[totalLength];
+
+        if (headerLength > 0)
+            Buffer.BlockCopy(header, 0, result, 0, headerLength);
+
+        if (dataLength > 0)
+            Buffer.BlockCopy(previousData, 0, result, headerLength, dataLength);
+
+        PatchRiffChunkSizeIfNeeded(result);
+        return result;
+    }
+
+    internal static void PatchRiffChunkSizeIfNeeded(byte[] data)
+    {
+        if (data.Length >= 8 &&
+            data[0] == (byte)'R' &&
+            data[1] == (byte)'I' &&
+            data[2] == (byte)'F' &&
+            data[3] == (byte)'F')
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4, 4), data.Length - 8);
+        }
+    }
+}
+
+internal readonly struct SoundHeaderEntry
+{
+    private enum EntryKind : byte
+    {
+        EvilHopHeader = 1,
+        EvilHopGcnV2 = 2,
+        LegacyGcnV1 = 3,
+        LegacyGcnV2 = 4,
+        LegacyXbox = 5,
+        LegacyPs2 = 6
+    }
+
+    private readonly EntryKind kind;
+    private readonly object primary;
+    private readonly object secondary;
+    private readonly uint bankVersion;
+    private readonly SoundInfoAsset.BankMode bankMode;
+
+    private SoundHeaderEntry(
+        EntryKind kind,
+        object primary,
+        object secondary = null,
+        uint bankVersion = 0,
+        SoundInfoAsset.BankMode bankMode = default)
+    {
+        this.kind = kind;
+        this.primary = primary;
+        this.secondary = secondary;
+        this.bankVersion = bankVersion;
+        this.bankMode = bankMode;
+    }
+
+    public static SoundHeaderEntry FromEvilHopHeader(SoundInfoAsset.SoundHeader header) =>
+        new(EntryKind.EvilHopHeader, header);
+
+    public static SoundHeaderEntry FromEvilHopGcnV2(
+        uint bankVersion,
+        SoundInfoAsset.BankMode bankMode,
+        SoundInfoAsset.Sample sample) =>
+        new(EntryKind.EvilHopGcnV2, sample, bankVersion: bankVersion, bankMode: bankMode);
+
+    public static SoundHeaderEntry FromLegacyGcnV1(EntrySoundInfo_GCN_V1 entry) =>
+        new(EntryKind.LegacyGcnV1, entry);
+
+    public static SoundHeaderEntry FromLegacyGcnV2(FSB3_Header header, FSB3_SampleHeader sample) =>
+        new(EntryKind.LegacyGcnV2, header, sample);
+
+    public static SoundHeaderEntry FromLegacyXbox(EntrySoundInfo_XBOX entry) =>
+        new(EntryKind.LegacyXbox, entry);
+
+    public static SoundHeaderEntry FromLegacyPs2(EntrySoundInfo_PS2 entry) =>
+        new(EntryKind.LegacyPs2, entry);
+
+    public byte[] SerializeHeader() => kind switch
+    {
+        EntryKind.EvilHopHeader => EvilHopSoundInfoAdapter.TrySerializeHeader((SoundInfoAsset.SoundHeader)primary, out byte[] bytes)
+            ? bytes
+            : throw new InvalidOperationException("Unsupported EvilHop sound header type."),
+        EntryKind.EvilHopGcnV2 => EvilHopSoundInfoAdapter.SerializeGcnV2Header(bankVersion, bankMode, (SoundInfoAsset.Sample)primary),
+        EntryKind.LegacyGcnV1 => ((EntrySoundInfo_GCN_V1)primary).SoundHeader,
+        EntryKind.LegacyGcnV2 => new GcnV2SoundWrapper((FSB3_Header)primary, (FSB3_SampleHeader)secondary).Serialize(),
+        EntryKind.LegacyXbox => SerializeLegacyXboxHeader((EntrySoundInfo_XBOX)primary),
+        EntryKind.LegacyPs2 => ((EntrySoundInfo_PS2)primary).SoundHeader,
+        _ => throw new InvalidOperationException("Invalid sound header entry.")
+    };
+
+    public byte[] AssembleCompleteSoundData(byte[] previousData)
+    {
+        switch (kind)
+        {
+            case EntryKind.EvilHopHeader:
+                if (EvilHopSoundInfoAdapter.TryAssembleHeaderCompleteSoundData((SoundInfoAsset.SoundHeader)primary, previousData, out byte[] completeData))
+                    return completeData;
+                throw new InvalidOperationException("Unsupported EvilHop sound header type.");
+
+            case EntryKind.EvilHopGcnV2:
+                return EvilHopSoundInfoAdapter.AssembleGcnV2CompleteSoundData(
+                    bankVersion,
+                    bankMode,
+                    (SoundInfoAsset.Sample)primary,
+                    previousData);
+
+            case EntryKind.LegacyXbox:
+            {
+                var entry = (EntrySoundInfo_XBOX)primary;
+                int headerLength = EvilHopSoundInfoAdapter.GetXboxWaveHeaderLength(entry.wFormatTag);
+                int dataLength = previousData?.Length ?? 0;
+                int totalLength = checked(headerLength + dataLength);
+                byte[] result = new byte[totalLength];
+                EvilHopSoundInfoAdapter.WriteXboxWaveHeader(entry, result.AsSpan(0, headerLength));
+                if (dataLength > 0)
+                    Buffer.BlockCopy(previousData, 0, result, headerLength, dataLength);
+                SoundManager.PatchRiffChunkSizeIfNeeded(result);
+                return result;
+            }
+
+            case EntryKind.LegacyGcnV2:
+            {
+                byte[] headerBytes = new GcnV2SoundWrapper((FSB3_Header)primary, (FSB3_SampleHeader)secondary).Serialize();
+                if (previousData == null || previousData.Length == 0)
+                {
+                    SoundManager.PatchRiffChunkSizeIfNeeded(headerBytes);
+                    return headerBytes;
+                }
+                return SoundManager.AssembleCompleteSoundData(headerBytes, previousData);
+            }
+
+            case EntryKind.LegacyGcnV1:
+                return SoundManager.AssembleCompleteSoundData(((EntrySoundInfo_GCN_V1)primary).SoundHeader, previousData);
+
+            case EntryKind.LegacyPs2:
+                return SoundManager.AssembleCompleteSoundData(((EntrySoundInfo_PS2)primary).SoundHeader, previousData);
+
+            default:
+                throw new InvalidOperationException("Invalid sound header entry.");
+        }
+    }
+
+    private static byte[] SerializeLegacyXboxHeader(EntrySoundInfo_XBOX entry)
+    {
+        byte[] buffer = new byte[EvilHopSoundInfoAdapter.GetXboxWaveHeaderLength(entry.wFormatTag)];
+        EvilHopSoundInfoAdapter.WriteXboxWaveHeader(entry, buffer);
+        return buffer;
+    }
+}
+
+internal sealed class SoundHeaderIndex
+{
+    public static SoundHeaderIndex Empty { get; } = new(new Dictionary<uint, SoundHeaderEntry>(0), new Dictionary<uint, SoundHeaderEntry>(0));
+
+    private readonly Dictionary<uint, SoundHeaderEntry> effectHeaders;
+    private readonly Dictionary<uint, SoundHeaderEntry> streamHeaders;
+
+    internal SoundHeaderIndex(
+        Dictionary<uint, SoundHeaderEntry> effectHeaders,
+        Dictionary<uint, SoundHeaderEntry> streamHeaders)
+    {
+        this.effectHeaders = effectHeaders;
+        this.streamHeaders = streamHeaders;
+    }
+
+    public int EffectCount => effectHeaders.Count;
+
+    public int StreamCount => streamHeaders.Count;
+
+    public bool TryGetHeaderBytes(uint assetID, AssetType assetType, out byte[] headerBytes)
+    {
+        var map = assetType == AssetType.Sound ? effectHeaders : streamHeaders;
+        if (map.TryGetValue(assetID, out SoundHeaderEntry entry))
+        {
+            headerBytes = entry.SerializeHeader();
+            return true;
+        }
+
+        headerBytes = null;
+        return false;
+    }
+
+    public byte[] GetHeader(uint assetID, AssetType assetType)
+    {
+        if (TryGetHeaderBytes(assetID, assetType, out byte[] headerBytes))
+            return headerBytes;
+
+        throw new Exception("Error: could not find SNDI asset which contains this sound in this archive.");
+    }
+
+    public byte[] GetCompleteSoundData(uint assetID, AssetType assetType, byte[] previousData)
+    {
+        var map = assetType == AssetType.Sound ? effectHeaders : streamHeaders;
+        if (map.TryGetValue(assetID, out SoundHeaderEntry entry))
+            return entry.AssembleCompleteSoundData(previousData);
+
+        throw new Exception("Error: could not find SNDI asset which contains this sound in this archive.");
     }
 }
