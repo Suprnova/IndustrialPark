@@ -19,74 +19,48 @@ public partial class ArchiveEditor
 
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
-    private bool suppressAssetPropertyChanged = false;
-    private readonly AssetPropertyChangeBatchCoordinator propertyChangeBatch = new();
+    private readonly ArchiveEventSyncCoordinator eventSyncCoordinator = new();
     private readonly Dictionary<AssetHost, Action> hostPropertySubscriptions = new(ReferenceEqualityComparer.Instance);
 
     public IDisposable BeginPropertyChangeBatch() =>
-        propertyChangeBatch.BeginBatch(FlushCoalescedPropertyChanges);
+        eventSyncCoordinator.BeginPropertyChangeBatch(FlushCoalescedPropertyChanges);
 
     private void ArchiveSubscriptions()
     {
-        ClearHostPropertySubscriptions(hostPropertySubscriptions);
-
-        var initialAutocomplete = new AutoCompleteStringCollection();
-        string[] initialNames = autocompleteTracker.Reset(archive.Hosts.Select(h => h.AssetName));
-        if (initialNames.Length > 0)
-            initialAutocomplete.AddRange(initialNames);
-        textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
-
-        archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
-        archive.Subscriber.SubscribeToModDateSet((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
-
-        archive.Subscriber.SubscribeToAutoLayersChanged((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.Layout | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerAdded((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerRemoved((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerSwapped((_, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerTypeChanged((_, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerRenamed((_, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerIndicesSet((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.Menus));
-        archive.Subscriber.SubscribeToLayerAssetAdded((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, true));
-        archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, false));
-
-        archive.Subscriber.SubscribeToHostAdded((host) =>
-        {
-            var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
-            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
-            if (adapter != null && adapter.IsPositionable)
+        ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            archive,
+            hostPropertySubscriptions,
+            autocompleteTracker,
+            new ArchiveEventSyncAdapters
             {
-                refreshCoordinator.RecordTransformMutation(host.AssetID, adapter.IsMarker);
-                refreshKind |= ArchiveRefreshKind.ReferencedTransforms;
-            }
-
-            NotifyArchiveStateChanged(refreshKind, host.AssetID, true, host.AssetName);
-            RunOnUiThreadIfNeeded(() => Program.EditorManager?.TryRebindAssetEditor(archive, host));
-            historyManager.AddAsset(host);
-            TrackHostPropertySubscription(hostPropertySubscriptions, host, AssetPropertyChanged);
-        });
-
-        archive.Subscriber.SubscribeToHostRemoved((host, _) =>
-        {
-            UntrackHostPropertySubscription(hostPropertySubscriptions, host);
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
-            selectionManager.Unselect(host);
-            historyManager.RemoveAsset(host.AssetID);
-            if (host.LegacyAsset is AssetRWTX rwtx)
-                Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
-            if (Program.EditorManager?.IsAssetDataSwap(archive, host) != true)
-                RunOnUiThreadIfNeeded(() => Program.EditorManager?.CloseEditor(host));
-        });
-
-        foreach (var host in archive.Hosts)
-            TrackHostPropertySubscription(hostPropertySubscriptions, host, AssetPropertyChanged);
-
-        TransactionBegin = null;
-        TransactionEnd = null;
-        TransactionBegin += () => Program.UndoBuffer.BeginTransaction(this);
-        TransactionEnd += () => Program.UndoBuffer.EndTransaction(this);
-
-        archive.Subscriber.SetupUndoBuffer(this, WinFormsArchiveHost.Instance.Undo);
-        Program.ArchiveManager.NotifyAssetReferencesChanged();
+                InitializeAutocompleteNames = initialNames =>
+                {
+                    var initialAutocomplete = new AutoCompleteStringCollection();
+                    if (initialNames.Length > 0)
+                        initialAutocomplete.AddRange(initialNames);
+                    textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
+                },
+                NotifyArchiveStateChanged = NotifyArchiveStateChanged,
+                RecordTransformMutation = (assetID, isMarker) => refreshCoordinator.RecordTransformMutation(assetID, isMarker),
+                RunOnUiThread = RunOnUiThreadIfNeeded,
+                TryRebindAssetEditor = (arch, host) => Program.EditorManager?.TryRebindAssetEditor(arch, host),
+                IsAssetDataSwap = (arch, host) => Program.EditorManager?.IsAssetDataSwap(arch, host) == true,
+                CloseAssetEditor = host => Program.EditorManager?.CloseEditor(host),
+                AddAssetToHistory = host => historyManager.AddAsset(host),
+                RemoveAssetFromHistory = assetID => historyManager.RemoveAsset(assetID),
+                UnselectHost = host => selectionManager.Unselect(host),
+                RemoveTexture = (name, arch, assetID) => Program.TextureManager.RemoveTexture(name, arch, assetID),
+                OnHostPropertyChanged = AssetPropertyChanged,
+                ResetAndBindUndoTransactions = () =>
+                {
+                    TransactionBegin = null;
+                    TransactionEnd = null;
+                    TransactionBegin += () => Program.UndoBuffer.BeginTransaction(this);
+                    TransactionEnd += () => Program.UndoBuffer.EndTransaction(this);
+                },
+                SetupArchiveUndoBuffer = () => archive.Subscriber.SetupUndoBuffer(this, WinFormsArchiveHost.Instance.Undo),
+                NotifyAssetReferencesChanged = () => Program.ArchiveManager.NotifyAssetReferencesChanged()
+            });
     }
 
     private void RunOnUiThreadIfNeeded(Action action) =>
@@ -95,19 +69,14 @@ public partial class ArchiveEditor
     private T InvokeOnUiThread<T>(Func<T> func) =>
         UiThreadMarshaler.InvokeOrDefault(this, func);
 
-    internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null, string assetName = null)
-    {
-        refreshCoordinator.RecordAssetMutation(assetID, added, assetName);
-
-        bool invalidateAssetReferences = refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
-            || refreshKind.HasFlag(ArchiveRefreshKind.AssetReferences);
-        bool invalidateLinkAutocomplete = refreshKind != ArchiveRefreshKind.None
-            || refreshKind.HasFlag(ArchiveRefreshKind.LinkAutocomplete);
-        if (invalidateAssetReferences || invalidateLinkAutocomplete)
-            refreshCoordinator.RecordReferenceInvalidation(invalidateAssetReferences, invalidateLinkAutocomplete);
-
-        ArchiveStateChanged?.Invoke(refreshKind);
-    }
+    internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null, string assetName = null) =>
+        ArchiveEventSyncCoordinator.RecordStateChange(
+            refreshCoordinator,
+            refreshKind,
+            assetID,
+            added,
+            assetName,
+            kind => ArchiveStateChanged?.Invoke(kind));
 
     private void HandleArchiveStateChanged(ArchiveRefreshKind refreshKind)
     {
@@ -120,83 +89,43 @@ public partial class ArchiveEditor
 
     private void RefreshArchiveView(ArchiveRefreshBatch batch)
     {
-        if (archive == null || IsDisposed)
-            return;
-
-        ArchiveRefreshKind refreshKind = batch.Kind;
-
-        if (batch.MovedAssetIDs.Count > 0)
-            RefreshReferencedTransformMatrices(batch.MovedAssetIDs, batch.MovedMarkerIDs);
-
-        bool notifiedAssetReferences = false;
-        if (batch.InvalidateAssetReferences)
-        {
-            Program.ArchiveManager?.NotifyAssetReferencesChanged();
-            notifiedAssetReferences = Program.ArchiveManager != null;
-        }
-
-        if (batch.InvalidateLinkAutocomplete
-            && (!notifiedAssetReferences || !LinkEditorAutocompleteCache.IsSubscribedTo(Program.ArchiveManager)))
-        {
-            LinkEditor.InvalidateAutocompleteCache();
-        }
-
-        if (refreshKind.HasFlag(ArchiveRefreshKind.Autocomplete))
-            RefreshAutocompleteSource(batch.AddedAutocompleteNames, batch.RemovedAutocompleteNames);
-
-        bool refreshSelection = refreshKind.HasFlag(ArchiveRefreshKind.LayerList)
-            || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
-            || refreshKind.HasFlag(ArchiveRefreshKind.Layout);
-        IReadOnlyList<uint> requestedSelectionIds = refreshCoordinator.ConsumeRequestedSelectionAssetIDs();
-        var selectedHosts = requestedSelectionIds != null
-            ? requestedSelectionIds.Where(archive.ContainsAsset).Select(archive.GetHost).ToList()
-            : refreshSelection ? SelectedHosts.ToList() : null;
-        int selectedLayer = refreshCoordinator.ConsumeRequestedLayerIndex(SelectedLayerIndex);
-        bool layoutChanged = refreshKind.HasFlag(ArchiveRefreshKind.Layout)
-            || autoLayersToolStripMenuItem.Checked != archive.AutoLayers;
-
-        if (layoutChanged)
-        {
-            SetAutoLayers();
-        }
-        else if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
-        {
-            PopulateLayerComboBox();
-            using (BeginUiMutation())
+        ArchiveEventSyncCoordinator.RefreshArchiveView(
+            archive,
+            refreshCoordinator,
+            batch,
+            new ArchiveViewRefreshAdapters
             {
-                if (selectedLayer >= 0 && selectedLayer < comboBoxLayers.Items.Count)
-                    SelectedLayerIndex = selectedLayer;
-                else
-                    SelectFirstLayer();
-                if (SelectedLayerIndex >= 0)
-                    ShowSelectedLayerType();
-            }
-        }
-
-        if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.LayerMetadata))
-            RefreshLayerLabels();
-
-        if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations) && !refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
-            RefreshLayerLabels();
-
-        bool listRebuilt = layoutChanged;
-        if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
-        {
-            PopulateAssetListAndComboBox();
-            listRebuilt = true;
-        }
-        else if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
-        {
-            listRebuilt = RefreshAssetMutations(batch.AddedAssetIDs, batch.RemovedAssetIDs);
-        }
-
-        bool skipSelection = refreshCoordinator.ConsumeSkipNextSelectionRefresh();
-        if (requestedSelectionIds != null || (refreshSelection && (listRebuilt || !skipSelection)))
-            SetSelectedHosts(selectedHosts);
-        if (refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
-            SetupAssetVisibilityButtons();
-        if (refreshKind.HasFlag(ArchiveRefreshKind.Menus) || refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
-            SetMenuItemsEnabled();
+                IsDisposed = () => IsDisposed,
+                RefreshReferencedTransformMatrices = RefreshReferencedTransformMatrices,
+                NotifyAssetReferencesChanged = () =>
+                {
+                    Program.ArchiveManager?.NotifyAssetReferencesChanged();
+                    return Program.ArchiveManager != null;
+                },
+                IsLinkAutocompleteSubscribedToArchiveManager = () => LinkEditorAutocompleteCache.IsSubscribedTo(Program.ArchiveManager),
+                InvalidateLinkAutocompleteCache = LinkEditor.InvalidateAutocompleteCache,
+                RefreshAutocompleteSource = RefreshAutocompleteSource,
+                GetSelectedHosts = () => SelectedHosts,
+                GetSelectedLayerIndex = () => SelectedLayerIndex,
+                SetSelectedLayerIndex = index => SelectedLayerIndex = index,
+                GetLayerComboItemCount = () => comboBoxLayers.Items.Count,
+                GetAutoLayersMenuChecked = () => autoLayersToolStripMenuItem.Checked,
+                SetAutoLayers = SetAutoLayers,
+                PopulateLayerComboBox = PopulateLayerComboBox,
+                RunInUiMutation = action =>
+                {
+                    using (BeginUiMutation())
+                        action();
+                },
+                SelectFirstLayer = SelectFirstLayer,
+                ShowSelectedLayerType = ShowSelectedLayerType,
+                RefreshLayerLabels = RefreshLayerLabels,
+                PopulateAssetListAndComboBox = PopulateAssetListAndComboBox,
+                RefreshAssetMutations = RefreshAssetMutations,
+                SetSelectedHosts = hosts => SetSelectedHosts(hosts),
+                SetupAssetVisibilityButtons = SetupAssetVisibilityButtons,
+                SetMenuItemsEnabled = SetMenuItemsEnabled
+            });
     }
 
     private void RefreshAutocompleteSource(
@@ -227,179 +156,78 @@ public partial class ArchiveEditor
             textBoxFindAsset.AutoCompleteCustomSource.AddRange(diff.NamesToAdd.ToArray());
     }
 
-    internal static Action WireHostPropertyChanged(AssetHost host, Action<AssetHost, bool> onChanged)
-    {
-        if (host == null || onChanged == null)
-            return null;
-
-        Action<bool> handler = hard => onChanged(host, hard);
-        if (host.LegacyAsset is Asset asset)
-        {
-            asset.PropertyChanged += handler;
-            return () => asset.PropertyChanged -= handler;
-        }
-
-        host.AssetPropertyChanged += handler;
-        return () => host.AssetPropertyChanged -= handler;
-    }
+    internal static Action WireHostPropertyChanged(AssetHost host, Action<AssetHost, bool> onChanged) =>
+        ArchiveEventSyncCoordinator.WireHostPropertyChanged(host, onChanged);
 
     internal static void TrackHostPropertySubscription(
         Dictionary<AssetHost, Action> subscriptions,
         AssetHost host,
-        Action<AssetHost, bool> onChanged)
-    {
-        if (subscriptions == null || host == null || onChanged == null)
-            return;
-
-        if (subscriptions.TryGetValue(host, out var existingUnsubscribe))
-            existingUnsubscribe?.Invoke();
-
-        var unsubscribe = WireHostPropertyChanged(host, onChanged);
-        if (unsubscribe != null)
-            subscriptions[host] = unsubscribe;
-    }
+        Action<AssetHost, bool> onChanged) =>
+        ArchiveEventSyncCoordinator.TrackHostPropertySubscription(subscriptions, host, onChanged);
 
     internal static bool UntrackHostPropertySubscription(
         Dictionary<AssetHost, Action> subscriptions,
-        AssetHost host)
-    {
-        if (subscriptions == null || host == null)
-            return false;
+        AssetHost host) =>
+        ArchiveEventSyncCoordinator.UntrackHostPropertySubscription(subscriptions, host);
 
-        if (!subscriptions.Remove(host, out var unsubscribe))
-            return false;
-
-        unsubscribe?.Invoke();
-        return true;
-    }
-
-    internal static void ClearHostPropertySubscriptions(Dictionary<AssetHost, Action> subscriptions)
-    {
-        if (subscriptions == null || subscriptions.Count == 0)
-            return;
-
-        foreach (var unsubscribe in subscriptions.Values)
-            unsubscribe?.Invoke();
-        subscriptions.Clear();
-    }
+    internal static void ClearHostPropertySubscriptions(Dictionary<AssetHost, Action> subscriptions) =>
+        ArchiveEventSyncCoordinator.ClearHostPropertySubscriptions(subscriptions);
 
     public void AssetPropertyChanged(Asset asset, bool hard)
     {
         if (asset == null)
             return;
 
-        var host = archive != null && archive.TryGetHost(asset.assetID, out var existingHost)
-            ? existingHost
-            : AssetHost.FromLegacy(asset, archive?.Platform ?? Platform.GameCube, asset.alignment);
-        AssetPropertyChanged(host, hard);
+        AssetPropertyChanged(ArchiveSelectionCoordinator.ResolveLegacyHost(archive, asset), hard);
     }
 
-    public void AssetPropertyChanged(AssetHost host, bool hard)
-    {
-        if (suppressAssetPropertyChanged || host == null)
-            return;
-
-        historyManager?.FlushChangesToUndoBuffer(this, host, hard);
-        if (host.LegacyAsset is AssetRWTX rwtx)
-            TextureConverter.EnableTextureForDisplay(rwtx);
-
-        if (propertyChangeBatch.TryRecord(host))
-            return;
-
-        RefreshReferencedTransformMatrices(host);
-        UpdateListView(host);
-        NotifyArchiveStateChanged();
-    }
+    public void AssetPropertyChanged(AssetHost host, bool hard) =>
+        eventSyncCoordinator.HandleAssetPropertyChanged(
+            host,
+            hard,
+            flushHistory: (h, isHard) => historyManager?.FlushChangesToUndoBuffer(this, h, isHard),
+            enableTextureDisplay: rwtx => TextureConverter.EnableTextureForDisplay(rwtx),
+            refreshReferencedTransforms: RefreshReferencedTransformMatrices,
+            updateListView: UpdateListView,
+            notifyStateChanged: () => NotifyArchiveStateChanged());
 
     internal void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard = false)
     {
         if (archive == null || assets == null)
             return;
 
-        var hosts = new List<AssetHost>();
-        foreach (var asset in assets)
-        {
-            if (asset == null || !archive.ContainsAsset(asset.assetID))
-                continue;
-
-            hosts.Add(archive.TryGetHost(asset.assetID, out var existingHost)
-                ? existingHost
-                : AssetHost.FromLegacy(asset, archive.Platform, asset.alignment));
-        }
-
-        CommitAssetPropertyChanges(hosts, hard);
+        CommitAssetPropertyChanges(ArchiveSelectionCoordinator.ResolveContainedLegacyHosts(archive, assets), hard);
     }
 
-    internal void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard = false)
-    {
-        if (archive == null || hosts == null)
-            return;
-
-        var updatedHosts = new Dictionary<uint, AssetHost>();
-        var movedAssetIDs = new HashSet<uint>();
-        var movedMarkerIDs = new HashSet<uint>();
-
-        AssetPropertyChangeBatchCoordinator.CollectBatch(
+    internal void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard = false) =>
+        eventSyncCoordinator.CommitAssetPropertyChanges(
+            archive,
             hosts,
-            archive.ContainsAsset,
-            updatedHosts,
-            movedAssetIDs,
-            movedMarkerIDs);
-
-        if (updatedHosts.Count == 0)
-            return;
-
-        bool previousSuppress = suppressAssetPropertyChanged;
-        suppressAssetPropertyChanged = true;
-        try
-        {
-            foreach (var host in updatedHosts.Values)
-            {
-                historyManager?.FlushChangesToUndoBuffer(this, host, hard);
-                if (host.LegacyAsset is AssetRWTX rwtx)
-                    TextureConverter.EnableTextureForDisplay(rwtx);
-                host.NotifyAssetChanged(hard);
-            }
-        }
-        finally
-        {
-            suppressAssetPropertyChanged = previousSuppress;
-        }
-
-        if (propertyChangeBatch.IsBatchActive)
-        {
-            foreach (var host in updatedHosts.Values)
-                propertyChangeBatch.TryRecord(host);
-            return;
-        }
-
-        FlushCoalescedPropertyChanges(updatedHosts.Values, movedAssetIDs, movedMarkerIDs);
-    }
+            hard,
+            flushHistory: (h, isHard) => historyManager?.FlushChangesToUndoBuffer(this, h, isHard),
+            enableTextureDisplay: rwtx => TextureConverter.EnableTextureForDisplay(rwtx),
+            flushCoalesced: FlushCoalescedPropertyChanges);
 
     private void FlushCoalescedPropertyChanges(
         IReadOnlyCollection<AssetHost> updatedHosts,
         IReadOnlySet<uint> movedAssetIDs,
-        IReadOnlySet<uint> movedMarkerIDs)
-    {
-        if (IsDisposed || updatedHosts == null || updatedHosts.Count == 0)
-            return;
-
-        if (movedAssetIDs != null && movedAssetIDs.Count > 0)
-            RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
-
-        UpdateListView(updatedHosts);
-        NotifyArchiveStateChanged();
-    }
+        IReadOnlySet<uint> movedMarkerIDs) =>
+        ArchiveEventSyncCoordinator.FlushCoalescedPropertyChanges(
+            IsDisposed,
+            updatedHosts,
+            movedAssetIDs,
+            movedMarkerIDs,
+            RefreshReferencedTransformMatrices,
+            UpdateListView,
+            () => NotifyArchiveStateChanged());
 
     internal void CollectReferencedTransformAssets(
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
         ICollection<Asset> destination)
     {
-        if (archive == null)
-            return;
-
-        GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, destination);
+        if (archive != null)
+            GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, destination);
     }
 
     internal void CollectReferencedTransformHosts(
@@ -407,22 +235,16 @@ public partial class ArchiveEditor
         IReadOnlySet<uint> movedMarkerIDs,
         ICollection<AssetHost> destination)
     {
-        if (archive == null)
-            return;
-
-        GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, destination);
+        if (archive != null)
+            GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, destination);
     }
 
-    internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs)
-    {
-        if (archive == null || Program.Renderer == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
-            return;
-
-        var dependents = new List<AssetHost>();
-        GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, dependents);
-        for (int i = 0; i < dependents.Count; i++)
-            Program.Renderer.Assets.RecalculateTransformation(dependents[i].AssetID);
-    }
+    internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs) =>
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+            archive,
+            movedAssetIDs,
+            movedMarkerIDs,
+            Program.Renderer != null ? id => Program.Renderer.Assets.RecalculateTransformation(id) : null);
 
     internal void RefreshReferencedTransformMatrices(AssetHost host)
     {
@@ -433,9 +255,9 @@ public partial class ArchiveEditor
         if (adapter == null || !adapter.IsPositionable)
             return;
 
-        var movedAssetIDs = new HashSet<uint> { host.AssetID };
-        var movedMarkerIDs = adapter.IsMarker ? new HashSet<uint> { host.AssetID } : new HashSet<uint>();
-        RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
+        RefreshReferencedTransformMatrices(
+            new HashSet<uint> { host.AssetID },
+            adapter.IsMarker ? new HashSet<uint> { host.AssetID } : new HashSet<uint>());
     }
 
     internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
@@ -443,17 +265,14 @@ public partial class ArchiveEditor
         if (archive == null || Program.Renderer == null || asset == null)
             return;
 
-        var movedAssetIDs = new HashSet<uint> { asset.assetID };
-        var movedMarkerIDs = asset is AssetMRKR ? new HashSet<uint> { asset.assetID } : new HashSet<uint>();
-        RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
+        RefreshReferencedTransformMatrices(
+            new HashSet<uint> { asset.assetID },
+            asset is AssetMRKR ? new HashSet<uint> { asset.assetID } : new HashSet<uint>());
     }
 
     public void SubscribeToSelectionChanged(Action action) => selectionManager.SelectionChanged += action;
-
     public void UnsubscribeFromSelectionChanged(Action action) => selectionManager.SelectionChanged -= action;
-
     public void SubscribeToSelectedAssetsCollectionChanged(Action action) => SubscribeToSelectionChanged(action);
-
     public void UnsubscribeFromSelectedAssetsCollectionChanged(Action action) => UnsubscribeFromSelectionChanged(action);
 
     internal void SetMenuItemsEnabled()
@@ -513,14 +332,12 @@ public partial class ArchiveEditor
         importTxdToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
         importModelsToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
         importMultipleAssetsToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
-
         toolStripMenuItem_Import.Enabled = buttonImportAsset.Enabled = state.CanImportAssetsToLayer;
         toolStripMenuItem_Paste.Enabled = buttonPasteAssets.Enabled = state.CanImportAssetsToLayer;
         addTemplateToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;
 
         exportAllTexturesToolStripMenuItem.Enabled = state.CanExportTextures;
         exportTxdToolStripMenuItem.Enabled = state.CanExportTextures;
-
         exportAllSoundsToolStripMenuItem.Enabled = state.CanExportSounds;
         exportAllSoundsRawToolStripMenuItem.Enabled = state.CanExportSounds;
 
@@ -536,7 +353,6 @@ public partial class ArchiveEditor
         toolStripMenuItem_MultiEdit.Enabled = buttonMultiEditAsset.Enabled = state.CanEditAsset;
         toolStripMenuItem_CreateGroup.Enabled = state.CanEditAsset;
         toolStripMenuItem_View.Enabled = buttonView.Enabled = state.CanViewSelectedAsset;
-
         toolStripMenuItem_EditHeader.Enabled = buttonEditAsset.Enabled = state.CanEditSingleAsset;
 
         buildCollisionTreeForAllModelsToolStripMenuItem.Enabled = state.CanBuildCollisionTree;

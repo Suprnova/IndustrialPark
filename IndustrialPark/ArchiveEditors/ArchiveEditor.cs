@@ -24,15 +24,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly AsyncProgressOperationHost asyncOperationHost;
     private readonly ArchiveEditorBulkTransformCoordinator bulkTransformCoordinator;
+    private readonly ArchiveImportExportCoordinator importExportCoordinator;
+    private readonly ArchiveMediaTransferCoordinator mediaTransferCoordinator;
+    private readonly ArchiveFileLifecycleCoordinator fileLifecycleCoordinator;
+    private readonly ArchiveSelectionCoordinator selectionCoordinator = new();
+    private readonly ArchiveListViewBatchAdapter listViewBatchAdapter;
     private readonly AssetListController assetListController = new();
     private readonly AssetAutocompleteTracker autocompleteTracker = new();
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveEditorTeardownCoordinator teardownCoordinator;
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
-    private readonly IArchiveFileMetadataReader fileMetadataReader = FileSystemArchiveFileMetadataReader.Instance;
+    private readonly ArchiveFilesizeStatusUpdater filesizeStatusUpdater = new(FileSystemArchiveFileMetadataReader.Instance);
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
-    private int filesizeUpdateGeneration = 0;
     private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
@@ -136,9 +140,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private AssetHistoryManager historyManager;
     private ScrollableMessageBox verifyResult;
     private readonly System.Windows.Forms.Timer findAssetDebounceTimer;
-    private bool selectionUpdatePending = false;
-    private bool pendingClearOtherEditors = true;
-    private int selectionUpdateGeneration = 0;
     public IEnumerable<string> LayerNames => comboBoxLayers.Items.Cast<object>().Select(o => o.ToString());
 
     public event Action<ArchiveEditor> ToolbarStateChanged;
@@ -172,14 +173,24 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             sharedRunner: operationRunner,
             isExternalBusy: () => teardownCoordinator.IsClosing,
             onError: ReportAsyncOperationError);
+
+        Func<bool> isDisposed = () => IsDisposed;
+        Func<bool> isDisposing = () => Disposing;
+        Func<bool> isClosing = () => teardownCoordinator?.IsClosing ?? false;
+        Func<Archive> getCurrentArchive = () => archive;
+
         bulkTransformCoordinator = new ArchiveEditorBulkTransformCoordinator(
-            asyncOperationHost: asyncOperationHost,
-            isIoRunning: null,
-            isDisposed: () => IsDisposed,
-            isDisposing: () => Disposing,
-            isClosing: () => teardownCoordinator?.IsClosing ?? false,
-            getCurrentArchive: () => archive,
-            beginTransactionScope: BeginTransactionScope);
+            asyncOperationHost, null, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
+        importExportCoordinator = new ArchiveImportExportCoordinator(
+            asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
+        mediaTransferCoordinator = new ArchiveMediaTransferCoordinator(
+            asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
+        fileLifecycleCoordinator = new ArchiveFileLifecycleCoordinator(
+            asyncOperationHost, disposalCoordinator, isDisposed, isDisposing, isClosing, getCurrentArchive, value => archive = value);
+        listViewBatchAdapter = new ArchiveListViewBatchAdapter(
+            action => { using var _ = BeginUiMutation(); action(); },
+            listViewAssets.BeginUpdate,
+            listViewAssets.EndUpdate);
         clipboardAndTemplateCoordinator = new AssetClipboardAndTemplateCoordinator(
             getClipboardText: Clipboard.GetText,
             setClipboardText: Clipboard.SetText,
@@ -190,17 +201,17 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             action => UiThreadMarshaler.PostDeferred(this, action),
             () => !IsDisposed && !Disposing && IsHandleCreated,
             RefreshArchiveView);
-        statusStrip1.LayoutCompleted += (sender, e) => UpdateFilePathStatus();
+
+        statusStrip1.LayoutCompleted += (_, _) => UpdateFilePathStatus();
         UpdateFilePathStatus();
 
         ArchiveStateChanged += HandleArchiveStateChanged;
-
         defaultColor = textBoxFindAsset.BackColor;
 
         TemplateMenuBuilder.PopulateTemplateMenusAt(addTemplateToolStripMenuItem, TemplateToolStripMenuItem_Click, false);
 
-        comboBoxLayers.SelectedIndexChanged += (s, e) => ToolbarStateChanged?.Invoke(this);
-        checkBoxTemplateFocus.CheckedChanged += (s, e) => ToolbarStateChanged?.Invoke(this);
+        comboBoxLayers.SelectedIndexChanged += (_, _) => ToolbarStateChanged?.Invoke(this);
+        checkBoxTemplateFocus.CheckedChanged += (_, _) => ToolbarStateChanged?.Invoke(this);
 
         textBoxFindAsset.AutoCompleteMode = AutoCompleteMode.Suggest;
         textBoxFindAsset.AutoCompleteSource = AutoCompleteSource.CustomSource;
@@ -262,63 +273,31 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             return;
 
         e.Handled = true;
-        DispatchShortcutAction(action, sender, e);
-    }
-
-    private void DispatchShortcutAction(ArchiveEditorShortcutAction action, object sender, KeyEventArgs e)
-    {
-        switch (action)
+        ArchiveEditorShortcutRouter.Dispatch(action, new ArchiveEditorShortcutHandlers
         {
-            case ArchiveEditorShortcutAction.Redo:
-                Program.UndoBuffer.Redo();
-                break;
-            case ArchiveEditorShortcutAction.Undo:
-                Program.UndoBuffer.Undo();
-                break;
-            case ArchiveEditorShortcutAction.NewArchive:
-                newToolStripMenuItem_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.OpenArchive:
-                openToolStripMenuItem_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.CloseArchive:
-                closeToolStripMenuItem_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.RemoveSelectedAssets:
-                ButtonRemoveAsset_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.SaveArchive:
-                _ = SaveArchiveFromShortcutAsync();
-                break;
-            case ArchiveEditorShortcutAction.ImportAsset:
-                buttonImportAsset_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.DuplicateSelectedAssets:
-                buttonDuplicate_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.CopySelectedAssets:
-                buttonCopy_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.PasteAssets:
-                PasteAssets();
-                break;
-            case ArchiveEditorShortcutAction.OpenInternalEditors:
-                OpenInternalEditors();
-                break;
-            case ArchiveEditorShortcutAction.EditHeader:
-                buttonEditHeader_Click(sender, e);
-                break;
-            case ArchiveEditorShortcutAction.SelectAllAssets:
+            Redo = () => Program.UndoBuffer.Redo(),
+            Undo = () => Program.UndoBuffer.Undo(),
+            NewArchive = () => newToolStripMenuItem_Click(sender, e),
+            OpenArchive = () => openToolStripMenuItem_Click(sender, e),
+            CloseArchive = () => closeToolStripMenuItem_Click(sender, e),
+            RemoveSelectedAssets = () => ButtonRemoveAsset_Click(sender, e),
+            SaveArchive = () => _ = SaveArchiveFromShortcutAsync(),
+            ImportAsset = () => buttonImportAsset_Click(sender, e),
+            DuplicateSelectedAssets = () => buttonDuplicate_Click(sender, e),
+            CopySelectedAssets = () => buttonCopy_Click(sender, e),
+            PasteAssets = PasteAssets,
+            OpenInternalEditors = OpenInternalEditors,
+            EditHeader = () => buttonEditHeader_Click(sender, e),
+            SelectAllAssets = () =>
+            {
                 if (archive != null)
                 {
                     var hosts = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetHost).ToList();
                     SetSelectedHosts(hosts, dontChangeType: true);
                 }
-                break;
-            case ArchiveEditorShortcutAction.FocusFindAsset:
-                textBoxFindAsset.Focus();
-                break;
-        }
+            },
+            FocusFindAsset = () => textBoxFindAsset.Focus()
+        });
     }
 
     private Task<bool> SaveArchiveFromShortcutAsync() =>
@@ -328,10 +307,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             saveAsync: () => SaveAsync(),
             onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
 
-    private void ArchiveEditor_KeyUp(object sender, KeyEventArgs e)
-    {
-        SetCopyButtonText();
-    }
+    private void ArchiveEditor_KeyUp(object sender, KeyEventArgs e) => SetCopyButtonText();
 
     public void SetCopyButtonText()
     {
@@ -359,31 +335,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private void hideButtonsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         hideButtonsToolStripMenuItem.Checked = !hideButtonsToolStripMenuItem.Checked;
-
-        buttonImportAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonDuplicateAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonCopyAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonPasteAssets.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonRemoveAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonView.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonEditAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonExportRawAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonEditDataAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-        buttonMultiEditAsset.Visible = !hideButtonsToolStripMenuItem.Checked;
-
-        int delta = hideButtonsToolStripMenuItem.Checked ? 81 : -81;
-        listViewAssets.Size = new Size(listViewAssets.Size.Width + delta, listViewAssets.Size.Height);
+        bool visible = !hideButtonsToolStripMenuItem.Checked;
+        foreach (Control button in new Control[] { buttonImportAsset, buttonDuplicateAsset, buttonCopyAsset, buttonPasteAssets, buttonRemoveAsset, buttonView, buttonEditAsset, buttonExportRawAsset, buttonEditDataAsset, buttonMultiEditAsset })
+            button.Visible = visible;
+        listViewAssets.Size = new Size(listViewAssets.Size.Width + (hideButtonsToolStripMenuItem.Checked ? 81 : -81), listViewAssets.Size.Height);
     }
 
     private bool HasActiveAsyncOperation =>
         operationRunner.HasActiveOperation || (asyncOperationHost?.HasActiveGuardedOperation ?? false);
 
-    private Task CancelAndDrainAllAsyncOperationsAsync(CancellationToken cancellationToken)
-    {
-        Task runnerDrain = operationRunner.CancelAndDrainAsync(cancellationToken);
-        Task hostDrain = asyncOperationHost?.CancelAndDrainAsync(cancellationToken) ?? Task.CompletedTask;
-        return Task.WhenAll(runnerDrain, hostDrain);
-    }
+    private Task CancelAndDrainAllAsyncOperationsAsync(CancellationToken cancellationToken) =>
+        Task.WhenAll(
+            operationRunner.CancelAndDrainAsync(cancellationToken),
+            asyncOperationHost?.CancelAndDrainAsync(cancellationToken) ?? Task.CompletedTask);
 
     public void CloseArchiveEditor()
     {
@@ -434,10 +398,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void DisposeManagedResources()
-    {
-        teardownCoordinator?.DisposeSynchronously();
-    }
+    private void DisposeManagedResources() => teardownCoordinator?.DisposeSynchronously();
 
     private void ReportAsyncOperationError(string operationName, Exception error)
     {
@@ -478,16 +439,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         if (InvokeRequired)
         {
-            try
-            {
-                Invoke((Action)(() => ApplyAssetIconImageList(imageList)));
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
+            UiThreadMarshaler.Post(this, () => ApplyAssetIconImageList(imageList));
             return;
         }
 
@@ -499,31 +451,23 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (IsDisposed || Disposing || listViewAssets == null || listViewAssets.IsDisposed)
             return;
 
-        listViewAssets.SmallImageList = imageList != null && imageList.Images.Count > 0
-            ? imageList
-            : null;
+        listViewAssets.SmallImageList = imageList is { Images.Count: > 0 } ? imageList : null;
     }
 
     private void DisposeEditorUiResources()
     {
         AssetIconPackLoader.Shared.ImageListChanged -= HandleAssetIconImageListChanged;
-
         if (listViewAssets != null && !listViewAssets.IsDisposed)
             listViewAssets.SmallImageList = null;
-
         if (AssetListDocked)
             Program.MainForm?.UndockAssetList();
-
         if (verifyResult != null)
         {
             var verifyBox = verifyResult;
             verifyResult = null;
-            if (!verifyBox.IsDisposed)
-                verifyBox.Close();
-            if (!verifyBox.IsDisposed)
-                verifyBox.Dispose();
+            if (!verifyBox.IsDisposed) verifyBox.Close();
+            if (!verifyBox.IsDisposed) verifyBox.Dispose();
         }
-
         dockingController.Dispose();
     }
 
@@ -543,56 +487,12 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         operationRunner?.Dispose();
     }
 
-    public string GetCurrentFilePath()
-    {
-        if (string.IsNullOrWhiteSpace(archive?.CurrentFilePath))
-            return "Empty";
-        return archive.CurrentFilePath;
-    }
+    public string GetCurrentFilePath() =>
+        string.IsNullOrWhiteSpace(archive?.CurrentFilePath) ? "Empty" : archive.CurrentFilePath;
 
-    /// <summary>
-    /// Updates the status bar to display the archive's filesize.
-    /// </summary>
-    private void _updateFilesizeStatusBarItem()
-    {
-        _ = UpdateFilesizeStatusBarItemAsync();
-    }
-
-    private async Task UpdateFilesizeStatusBarItemAsync()
-    {
-        int generation = Interlocked.Increment(ref filesizeUpdateGeneration);
-        string currentPath = GetCurrentFilePath();
-        if (currentPath == "Empty")
-        {
-            if (!IsDisposed && !Disposing)
-                toolStripStatusLabelFileSize.Text = string.Empty;
-            return;
-        }
-
-        try
-        {
-            string formattedSize = await ArchiveFilesizeStatusHelper.FormatFilesizeStatusAsync(
-                currentPath,
-                fileMetadataReader);
-
-            if (IsDisposed || Disposing)
-                return;
-
-            if (generation != Volatile.Read(ref filesizeUpdateGeneration))
-                return;
-
-            if (!string.Equals(GetCurrentFilePath(), currentPath, StringComparison.Ordinal))
-                return;
-
-            toolStripStatusLabelFileSize.Text = formattedSize;
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-            if (!IsDisposed && !Disposing && generation == Volatile.Read(ref filesizeUpdateGeneration))
-                toolStripStatusLabelFileSize.Text = ArchiveFilesizeStatusHelper.DefaultUnavailableText;
-        }
-    }
+    private void _updateFilesizeStatusBarItem() =>
+        _ = filesizeStatusUpdater.UpdateAsync(
+            getCurrentFilePath: GetCurrentFilePath,
+            isDisposedOrDisposing: () => IsDisposed || Disposing,
+            setStatusText: text => toolStripStatusLabelFileSize.Text = text);
 }

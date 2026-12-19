@@ -72,3 +72,64 @@ public static class ArchiveFilesizeStatusHelper
             : (fallbackText ?? string.Empty);
     }
 }
+
+public sealed class ArchiveFilesizeStatusUpdater
+{
+    private readonly IArchiveFileMetadataReader metadataReader;
+    private int generation;
+
+    public ArchiveFilesizeStatusUpdater(IArchiveFileMetadataReader metadataReader = null)
+    {
+        this.metadataReader = metadataReader ?? FileSystemArchiveFileMetadataReader.Instance;
+    }
+
+    public int Invalidate() => Interlocked.Increment(ref generation);
+
+    public async Task UpdateAsync(
+        Func<string> getCurrentFilePath,
+        Func<bool> isDisposedOrDisposing,
+        Action<string> setStatusText,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(getCurrentFilePath);
+        ArgumentNullException.ThrowIfNull(setStatusText);
+
+        isDisposedOrDisposing ??= () => false;
+
+        int currentGeneration = Interlocked.Increment(ref generation);
+        string currentPath = getCurrentFilePath();
+        if (string.IsNullOrWhiteSpace(currentPath) || string.Equals(currentPath, "Empty", StringComparison.Ordinal))
+        {
+            if (!isDisposedOrDisposing())
+                setStatusText(string.Empty);
+            return;
+        }
+
+        try
+        {
+            string formattedSize = await ArchiveFilesizeStatusHelper.FormatFilesizeStatusAsync(
+                currentPath,
+                metadataReader,
+                cancellationToken: cancellationToken);
+
+            if (isDisposedOrDisposing())
+                return;
+
+            if (currentGeneration != Volatile.Read(ref generation))
+                return;
+
+            if (!string.Equals(getCurrentFilePath(), currentPath, StringComparison.Ordinal))
+                return;
+
+            setStatusText(formattedSize);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            if (!isDisposedOrDisposing() && currentGeneration == Volatile.Read(ref generation))
+                setStatusText(ArchiveFilesizeStatusHelper.DefaultUnavailableText);
+        }
+    }
+}

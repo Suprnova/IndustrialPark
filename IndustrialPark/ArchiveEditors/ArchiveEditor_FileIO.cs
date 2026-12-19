@@ -1,9 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
 using IndustrialPark.SoundUtility;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,64 +12,60 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class ArchiveEditor
 {
-    private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
+    private UnsavedChangesChoice PromptUnsavedChangesDialog() =>
+        MapYesNoCancel(MessageBox.Show(
+            "You have unsaved changes. Do you wish to save them before closing?",
+            "Warning",
+            MessageBoxButtons.YesNoCancel,
+            MessageBoxIcon.Warning));
+
+    private static UnsavedChangesChoice MapYesNoCancel(DialogResult result) => result switch
+    {
+        DialogResult.Yes => UnsavedChangesChoice.Save,
+        DialogResult.No => UnsavedChangesChoice.Discard,
+        _ => UnsavedChangesChoice.Cancel
+    };
 
     private async void newToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
-            return;
-
-        try
-        {
-            if (UnsavedChanges)
+        await fileLifecycleCoordinator.NewArchiveAsync(
+            hasUnsavedChanges: () => UnsavedChanges,
+            promptUnsavedChanges: PromptUnsavedChangesDialog,
+            saveAsync: () => SaveAsync(),
+            promptNewArchive: () =>
             {
-                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-
-                if (result == DialogResult.Cancel)
-                    return;
-                if (result == DialogResult.Yes && !await SaveAsync())
-                    return;
-            }
-
-            if (!CanContinueAsyncOperation())
-                return;
-
-            var getNewArchive = NewArchive.GetNewArchive();
-
-            if (!CanContinueAsyncOperation())
-                return;
-
-            if (getNewArchive.HasValue)
+                var result = NewArchive.GetNewArchive();
+                return result.HasValue
+                    ? new NewArchiveSpec(result.Value.platform, result.Value.game, result.Value.fileDate, result.Value.dateString, result.Value.autoLayers, result.Value.addDefaultAssets)
+                    : null;
+            },
+            disposeArchive: DisposeArchive,
+            createArchive: spec => new Archive(
+                spec.Platform,
+                spec.Game,
+                spec.FileDate,
+                spec.DateString,
+                spec.AutoLayers,
+                spec.AddDefaultAssets,
+                host: WinFormsArchiveHost.Instance),
+            initializeNewArchive: created =>
             {
-                DisposeArchive(true);
-
-                archive = new Archive(
-                    getNewArchive.Value.platform,
-                    getNewArchive.Value.game,
-                    getNewArchive.Value.fileDate,
-                    getNewArchive.Value.dateString,
-                    getNewArchive.Value.autoLayers,
-                    getNewArchive.Value.addDefaultAssets,
-                    host: WinFormsArchiveHost.Instance
-                );
-
                 historyManager?.Dispose();
-                historyManager = new AssetHistoryManager(archive);
-                foreach (var (assetID, data) in archive.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(archive.Game, archive.Platform).Data)))
+                historyManager = new AssetHistoryManager(created);
+                foreach (var (assetID, data) in created.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(created.Game, created.Platform).Data)))
                     historyManager.AddAsset(assetID, data);
 
                 ArchiveSubscriptions();
                 SetMenuItemsEnabled();
                 SetAutoLayers();
                 ResetEditorMetadata();
-            }
-        }
-        catch (Exception ex)
-        {
-            Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
-            if (CanContinueAsyncOperation())
-                MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+            },
+            onError: ex =>
+            {
+                Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
+                if (CanContinueAsyncOperation())
+                    MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
     }
 
     private bool CanContinueAsyncOperation(bool requireArchive = false) =>
@@ -91,90 +85,30 @@ public partial class ArchiveEditor
             archive: archive,
             expectedArchive: expectedArchive);
 
-    private bool TryPromptWithArchiveGuard<TResult>(
-        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
-        out Archive targetArchive,
-        out TResult dialogResult) =>
-        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
-            isBusy: () => asyncOperationHost.IsRunning,
-            isDisposed: () => IsDisposed,
-            isDisposing: () => Disposing,
-            isClosing: () => teardownCoordinator?.IsClosing ?? false,
-            getCurrentArchive: () => archive,
-            showDialog: showDialog,
-            out targetArchive,
-            out dialogResult);
-
-    private bool TryPromptWithArchiveGuard<TResult>(
-        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
-        Func<Archive, TResult, bool> confirmStep,
-        out Archive targetArchive,
-        out TResult dialogResult) =>
-        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
-            isBusy: () => asyncOperationHost.IsRunning,
-            isDisposed: () => IsDisposed,
-            isDisposing: () => Disposing,
-            isClosing: () => teardownCoordinator?.IsClosing ?? false,
-            getCurrentArchive: () => archive,
-            showDialog: showDialog,
-            confirmStep: confirmStep,
-            out targetArchive,
-            out dialogResult);
-
     private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await RunGuardedAsyncHandlerAsync("Open Archive", async () =>
-        {
-            if (UnsavedChanges)
-            {
-                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-
-                if (result == DialogResult.Cancel)
-                    return;
-                if (result == DialogResult.Yes && !await SaveAsync())
-                    return;
-            }
-
-            if (!CanContinueAsyncOperation())
-                return;
-
-            using OpenFileDialog openFile = new OpenFileDialog()
-            {
-                Filter = "HIP/HOP Files|*.hip;*.hop",
-                Title = "Please choose a HIP or HOP file"
-            };
-            if (openFile.ShowDialog(this) == DialogResult.OK)
-            {
-                if (!CanContinueAsyncOperation())
-                    return;
-
-                bool shouldOpenFile = true;
-
-                foreach (var archiveEditor in Program.ArchiveEditors)
+        await RunGuardedAsyncHandlerAsync("Open Archive", () =>
+            fileLifecycleCoordinator.OpenArchiveFlowAsync(
+                hasUnsavedChanges: () => UnsavedChanges,
+                promptUnsavedChanges: PromptUnsavedChangesDialog,
+                saveAsync: () => SaveAsync(),
+                selectFileToOpen: () =>
                 {
-                    if (Path.GetFileName(archiveEditor.GetCurrentFilePath()) ==
-                        Path.GetFileName(openFile.FileName))
+                    using OpenFileDialog openFile = new OpenFileDialog()
                     {
-                        var result = MessageBox.Show(
-                                        $"A file named {Path.GetFileName(openFile.FileName)} is already open. Would you still like to open it?",
-                                        "Duplicate file detected",
-                                        MessageBoxButtons.YesNo,
-                                        MessageBoxIcon.Warning);
-
-                        if (!CanContinueAsyncOperation())
-                            return;
-
-                        if (result != DialogResult.Yes)
-                            shouldOpenFile = false;
-                    }
-                }
-
-                if (shouldOpenFile)
-                    await OpenFileAsync(openFile.FileName);
-                if (CanContinueAsyncOperation())
-                    _updateFilesizeStatusBarItem();
-            }
-        });
+                        Filter = "HIP/HOP Files|*.hip;*.hop",
+                        Title = "Please choose a HIP or HOP file"
+                    };
+                    return openFile.ShowDialog(this) == DialogResult.OK ? openFile.FileName : null;
+                },
+                getOpenArchiveFilePaths: () => Program.ArchiveEditors.Select(ae => ae.GetCurrentFilePath()),
+                confirmDuplicateFile: fileName => MessageBox.Show(
+                    $"A file named {fileName} is already open. Would you still like to open it?",
+                    "Duplicate file detected",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) == DialogResult.Yes,
+                openFileAsync: fileName => OpenFileAsync(fileName),
+                updateFilesizeStatus: _updateFilesizeStatusBarItem));
     }
 
     private Task<bool> SaveArchiveAsGuardedAsync() =>
@@ -190,97 +124,50 @@ public partial class ArchiveEditor
 
     private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await RunGuardedAsyncHandlerAsync("Close Archive", async () =>
-        {
-            if (UnsavedChanges)
-            {
-                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-
-                if (result == DialogResult.Cancel)
-                    return;
-                if (result == DialogResult.Yes && !await SaveAsync())
-                    return;
-            }
-
-            if (!CanContinueAsyncOperation())
-                return;
-
-            await CloseArchiveEditorAsync();
-            if (Program.MainForm != null && !Program.MainForm.IsDisposed)
-                Program.MainForm.Activate();
-        });
+        await RunGuardedAsyncHandlerAsync("Close Archive", () =>
+            fileLifecycleCoordinator.CloseArchiveFlowAsync(
+                hasUnsavedChanges: () => UnsavedChanges,
+                promptUnsavedChanges: PromptUnsavedChangesDialog,
+                saveAsync: () => SaveAsync(),
+                closeArchiveEditorAsync: () => CloseArchiveEditorAsync(),
+                activateMainForm: () =>
+                {
+                    if (Program.MainForm != null && !Program.MainForm.IsDisposed)
+                        Program.MainForm.Activate();
+                }));
     }
 
-    public async Task<bool> OpenFileAsync(
+    public Task<bool> OpenFileAsync(
         string fileName,
         Platform? knownPlatform = null,
         bool notifyEditorUpdate = true,
         bool showErrorDialog = true,
-        CancellationToken cancellationToken = default)
-    {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
-            return false;
-
-        DisposeArchive(true);
-        var pauseScope = Program.Renderer?.Assets.BeginPauseMatrixRecalculation();
-
-        try
-        {
-            string displayName = Path.GetFileName(fileName);
-            AsyncOperationOutcome<ArchiveOpenResult> outcome = await asyncOperationHost.RunWithProgressAsync(
-                "Opening " + displayName,
-                (progress, ct) =>
+        CancellationToken cancellationToken = default) =>
+        fileLifecycleCoordinator.OpenFileAsync(
+            fileName: fileName,
+            notifyEditorUpdate: notifyEditorUpdate,
+            showErrorDialog: showErrorDialog,
+            disposeArchive: DisposeArchive,
+            beginPauseMatrixRecalculation: () => Program.Renderer?.Assets.BeginPauseMatrixRecalculation(),
+            openArchive: (path, progress, ct) =>
+            {
+                string displayName = Path.GetFileName(path);
+                var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
+                return Archive.Open(path, new ArchiveOpenOptions
                 {
-                    var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
-                    var result = Archive.Open(fileName, new ArchiveOpenOptions
-                    {
-                        Subscriptions = false,
-                        PreDecodeTextures = true,
-                        KnownPlatform = knownPlatform,
-                        ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates)),
-                        ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
-                        ProgressBar = progressAdapter,
-                        Host = WinFormsArchiveHost.Instance
-                    });
-                    return Task.FromResult(result);
-                },
-                cancellable: false,
-                initialProgress: OperationProgress.Indeterminate($"Opening {displayName}..."),
-                cancellationToken: cancellationToken);
-
-            if (!outcome.Executed || outcome.Canceled)
-            {
-                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
-                outcome.Result?.Archive?.Dispose();
-                return false;
-            }
-
-            if (outcome.Error != null)
-            {
-                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
-                outcome.Result?.Archive?.Dispose();
-                if (showErrorDialog && CanContinueAsyncOperation())
-                    MessageBox.Show($"There was an error opening the archive: {outcome.Error.Message}");
-                return false;
-            }
-
-            if (!CanContinueAsyncOperation())
-            {
-                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
-                outcome.Result?.Archive?.Dispose();
-                return false;
-            }
-
-            ApplyOpenResult(fileName, outcome.Result);
-            return true;
-        }
-        finally
-        {
-            pauseScope?.Dispose();
-            if (notifyEditorUpdate && CanContinueAsyncOperation())
-                OnEditorUpdate(EditorUpdateKind.All);
-        }
-    }
+                    Subscriptions = false,
+                    PreDecodeTextures = true,
+                    KnownPlatform = knownPlatform,
+                    ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates)),
+                    ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
+                    ProgressBar = progressAdapter,
+                    Host = WinFormsArchiveHost.Instance
+                });
+            },
+            applyOpenResult: ApplyOpenResult,
+            showOpenError: message => MessageBox.Show(message),
+            onEditorUpdate: OnEditorUpdate,
+            cancellationToken: cancellationToken);
 
     private void ApplyOpenResult(string fileName, ArchiveOpenResult openResult)
     {
@@ -290,17 +177,11 @@ public partial class ArchiveEditor
         archive = openResult.Archive;
         archive.AttachSubscriptionsAndDisplay(openResult.PreDecodedTextures);
 
-        var textureErrors = openResult.PreDecodedTextures?.Errors;
-        if (textureErrors is { Count: > 0 })
-        {
-            string message = textureErrors.Count == 1
-                ? textureErrors[0].Message
-                : $"{textureErrors.Count} texture(s) could not be added to texture display:\n{string.Join("\n", textureErrors.Select(e => e.Message))}";
-            archive.Host.Prompts.ShowMessage(message, "Texture Display Error", ArchivePromptIcon.Warning);
-        }
+        string textureErrorMessage = ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors(openResult.PreDecodedTextures?.Errors);
+        if (textureErrorMessage != null)
+            archive.Host.Prompts.ShowMessage(textureErrorMessage, "Texture Display Error", ArchivePromptIcon.Warning);
 
-        var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
-
+        var errors = ArchiveFileLifecycleCoordinator.FilterSignificantOpenErrors(openResult.Errors);
         if (errors.Count != 0)
             Program.Logger?.Log(this,
                 $"{errors.Count} asset(s) could not be fully interpreted. You can still edit the archive; these assets use a generic editor for binary data instead of a dedicated property editor.\n{string.Join("\n", errors)}",
@@ -325,55 +206,35 @@ public partial class ArchiveEditor
         Program.MainForm.SetRecentOpenedArchives(fileName);
     }
 
-    public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
-    {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
-            return false;
+    public Task<bool> SaveAsync(CancellationToken cancellationToken = default) =>
+        fileLifecycleCoordinator.SaveAsync(
+            stopSound: SoundUtility_vgmstream.StopSound,
+            saveAsAsync: SaveAsAsync,
+            saveArchiveAsync: SaveArchiveAsync,
+            onSaved: () =>
+            {
+                UnsavedChanges = false;
+                _updateFilesizeStatusBarItem();
+            },
+            cancellationToken: cancellationToken);
 
-        Archive targetArchive = archive;
-        SoundUtility_vgmstream.StopSound();
-
-        if (targetArchive.CurrentFilePath == null)
-            return await SaveAsAsync(cancellationToken);
-
-        if (!await SaveArchiveAsync(cancellationToken: cancellationToken))
-            return false;
-
-        if (CanContinueAsyncOperation(targetArchive))
-        {
-            UnsavedChanges = false;
-            _updateFilesizeStatusBarItem();
-        }
-
-        return true;
-    }
-
-    private async Task<bool> SaveAsAsync(CancellationToken cancellationToken = default)
-    {
-        if (!TryPromptWithArchiveGuard(
-                currentArchive =>
+    private Task<bool> SaveAsAsync(CancellationToken cancellationToken = default) =>
+        fileLifecycleCoordinator.SaveAsAsync(
+            selectSavePath: currentArchive =>
+            {
+                using SaveFileDialog saveFileDialog = new SaveFileDialog()
                 {
-                    using SaveFileDialog saveFileDialog = new SaveFileDialog()
-                    {
-                        FileName = currentArchive.CurrentFilePath,
-                        Filter = "HIP/HOP Files|*.hip;*.hop",
-                        Title = "Please choose a HIP or HOP file to save as"
-                    };
-                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
-                        ? (true, saveFileDialog.FileName)
-                        : (false, (string)null);
-                },
-                out Archive targetArchive,
-                out string fileName))
-            return false;
-
-        if (!await SaveArchiveAsync(fileName, cancellationToken))
-            return false;
-
-        if (CanContinueAsyncOperation(targetArchive))
-            ApplySaveAsUiUpdate(fileName);
-        return true;
-    }
+                    FileName = currentArchive.CurrentFilePath,
+                    Filter = "HIP/HOP Files|*.hip;*.hop",
+                    Title = "Please choose a HIP or HOP file to save as"
+                };
+                return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                    ? (true, saveFileDialog.FileName)
+                    : (false, (string)null);
+            },
+            saveArchiveAsync: SaveArchiveAsync,
+            applySaveAsUiUpdate: ApplySaveAsUiUpdate,
+            cancellationToken: cancellationToken);
 
     private void ApplySaveAsUiUpdate(string fileName)
     {
@@ -385,104 +246,35 @@ public partial class ArchiveEditor
         _updateFilesizeStatusBarItem();
     }
 
-    private bool TryResolveSaveTargetAndBackup(string path, out string target, out bool createBackup)
-    {
-        target = null;
-        createBackup = false;
-
-        if (!CanContinueAsyncOperation(requireArchive: true))
-            return false;
-
-        Archive targetArchive = archive;
-        target = path ?? targetArchive.CurrentFilePath;
-        bool? shouldCreateBackup = CreateBackupWhenSaving;
-        if (!File.Exists(target))
-            shouldCreateBackup ??= false;
-
-        if (!shouldCreateBackup.HasValue)
-        {
-            string localFileName = Path.GetFileName(target);
-            var result = System.Windows.Forms.MessageBox.Show(this,
+    private Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default) =>
+        fileLifecycleCoordinator.SaveArchiveAsync(
+            path: path,
+            createBackupSetting: CreateBackupWhenSaving,
+            fileExists: File.Exists,
+            promptBackupChoice: localFileName => MapYesNoCancel(System.Windows.Forms.MessageBox.Show(
+                this,
                 $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
-                "Create Backup", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
-            if (!CanContinueAsyncOperation(targetArchive))
-                return false;
-            if (result != DialogResult.Yes && result != DialogResult.No)
-                return false;
-            shouldCreateBackup = result == DialogResult.Yes;
-        }
-
-        createBackup = shouldCreateBackup.Value;
-        return true;
-    }
-
-    private async Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default)
-    {
-        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
-            return false;
-
-        Archive targetArchive = archive;
-        if (!CanContinueAsyncOperation(targetArchive))
-            return false;
-
-        ArchiveSaveSnapshot saveSnapshot;
-        try
-        {
-            saveSnapshot = targetArchive.CaptureSaveSnapshot(target, createBackup);
-        }
-        catch (Exception ex)
-        {
-            if (CanContinueAsyncOperation(targetArchive))
-                MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-
-        string fileName = Path.GetFileName(target);
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
-            $"Saving {fileName}",
-            (_, _) =>
-            {
-                Archive.WriteSaveSnapshot(saveSnapshot);
-                return Task.CompletedTask;
-            },
-            cancellable: false,
-            initialProgress: OperationProgress.Indeterminate($"Saving {fileName}..."),
+                "Create Backup",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button3)),
+            showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
             cancellationToken: cancellationToken);
-
-        if (outcome.Error != null)
-        {
-            if (CanContinueAsyncOperation(targetArchive))
-                MessageBox.Show($"Error saving archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-
-        if (outcome.Succeeded && CanContinueAsyncOperation(targetArchive))
-            targetArchive.ApplySavedSnapshot(saveSnapshot);
-
-        return outcome.Succeeded;
-    }
 
     public void DisposeArchive(bool showProgressBar = false)
     {
-        if (!IsDisposed && !Disposing)
-            findAssetDebounceTimer?.Stop();
-        CancelPendingSelectionUpdate();
-        Interlocked.Increment(ref filesizeUpdateGeneration);
-
-        var archiveToDispose = archive;
-        if (archiveToDispose == null)
-            return;
-
         var textureManager = Program.TextureManager;
-        bool canShowProgressBar = showProgressBar && !IsDisposed && !Disposing;
-        disposalCoordinator.Dispose(new ArchiveDisposalContext
-        {
-            ShowProgressBar = canShowProgressBar,
-            AssetCount = archiveToDispose.AssetCount,
-            CreateProgress = () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
-            SubscribeToAssetRemoved = onAssetRemoved =>
-                archiveToDispose.Subscriber.SubscribeToAssetRemoved((_, _) => onAssetRemoved()),
-            BeforeDispose = () =>
+        fileLifecycleCoordinator.DisposeArchive(
+            showProgressBar: showProgressBar,
+            stopPendingUiWork: () =>
+            {
+                if (!IsDisposed && !Disposing)
+                    findAssetDebounceTimer?.Stop();
+                CancelPendingSelectionUpdate();
+                filesizeStatusUpdater.Invalidate();
+            },
+            createProgress: () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
+            beforeDispose: () =>
             {
                 refreshCoordinator.ClearPending();
                 autocompleteTracker.Clear();
@@ -492,19 +284,16 @@ public partial class ArchiveEditor
                 ClearHostPropertySubscriptions(hostPropertySubscriptions);
                 Program.UndoBuffer?.RemoveActionsOfArchive(this);
             },
-            BeginTextureUpdates = textureManager != null ? textureManager.BeginTextureUpdates : null,
-            DisposeArchive = () => archiveToDispose.Dispose(),
-            EndTextureUpdates = textureManager != null ? textureManager.EndTextureUpdates : null,
-            AfterDisposeCleanup = () =>
+            beginTextureUpdates: textureManager != null ? textureManager.BeginTextureUpdates : null,
+            endTextureUpdates: textureManager != null ? textureManager.EndTextureUpdates : null,
+            afterDisposeCleanup: () =>
             {
-                archive = null;
                 historyManager?.Dispose();
                 historyManager = null;
                 if (!IsDisposed && !Disposing)
                     ResetUiToEmptyState();
                 Program.ArchiveManager?.NotifyAssetReferencesChanged();
-            }
-        });
+            });
     }
 
     private ArchiveEditorMetadataResetContext CreateMetadataResetContext() =>
@@ -536,17 +325,11 @@ public partial class ArchiveEditor
             },
             ClearAssetList = () =>
             {
-                listViewAssets.BeginUpdate();
-                try
+                listViewBatchAdapter.RunBatchedUpdate(() =>
                 {
                     listViewAssets.ListViewItemSorter = null;
                     listViewAssets.Items.Clear();
-                }
-                finally
-                {
-                    listViewAssets.EndUpdate();
-                }
-
+                });
                 listViewItemsByAssetId.Clear();
             },
             ClearLayerControls = () =>
