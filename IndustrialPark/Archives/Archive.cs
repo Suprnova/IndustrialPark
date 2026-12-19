@@ -304,10 +304,7 @@ public class Archive : IDisposable
 
     public void Dispose()
     {
-        if (disposed)
-            return;
         disposed = true;
-
         pendingJspInfos = null;
         layerRepository.DisposeSession();
         assetRepository.Dispose();
