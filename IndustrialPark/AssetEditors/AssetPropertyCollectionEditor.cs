@@ -94,6 +94,12 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             if (targetLists.Count > 0)
             {
                 Array unwrapped = CollectionElementWrapperAdapter.UnwrapEditedArray(result, originalElementType);
+                if (!CollectionCommitCoordinator.TryValidateMutableCollectionCommit(context, game, unwrapped, out string mutableValidationError))
+                {
+                    CollectionEditorErrorReporter.Report(provider, editorService, mutableValidationError);
+                    return value;
+                }
+
                 bool clonePerTarget = targetLists.Count > 1;
                 for (int i = 0; i < targetLists.Count; i++)
                 {

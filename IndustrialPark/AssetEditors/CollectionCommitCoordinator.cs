@@ -1,3 +1,5 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -122,6 +124,81 @@ internal static class CollectionCommitCoordinator
             result.Add(valueList);
 
         return result;
+    }
+
+    internal static bool TryValidateMutableCollectionCommit(
+        ITypeDescriptorContext context,
+        GameVersion game,
+        Array candidateItems,
+        out string errorMessage)
+    {
+        errorMessage = null;
+        if (candidateItems == null || !AnimationAssetWriteValidator.IsRevisedGame(game))
+            return true;
+
+        string propertyName = context?.PropertyDescriptor?.Name;
+        bool isTimes = string.Equals(propertyName, nameof(AnimationAsset.Times), StringComparison.Ordinal);
+        bool isKeys = !isTimes && string.Equals(propertyName, nameof(AnimationAsset.Keys), StringComparison.Ordinal);
+        if (!isTimes && !isKeys)
+            return true;
+
+        IReadOnlyList<object> unwrappedTargets = MultiTargetEditorHelper.UnwrapTargets(context);
+        if (unwrappedTargets.Count == 0)
+            return true;
+
+        IReadOnlyList<float> candidateTimes = null;
+        IReadOnlyList<AnimationAsset.Key> candidateKeys = null;
+        if (isTimes)
+        {
+            candidateTimes = ToTypedList<float>(candidateItems);
+            if (candidateTimes == null)
+                return true;
+        }
+        else
+        {
+            candidateKeys = ToTypedList<AnimationAsset.Key>(candidateItems);
+            if (candidateKeys == null)
+                return true;
+        }
+
+        for (int i = 0; i < unwrappedTargets.Count; i++)
+        {
+            AnimationAsset animTarget = unwrappedTargets[i] switch
+            {
+                AnimationAsset direct => direct,
+                AssetHost { EvilHopAsset: AnimationAsset hosted } => hosted,
+                _ => null
+            };
+
+            if (animTarget == null)
+                continue;
+
+            bool valid = isTimes
+                ? AnimationAssetWriteValidator.TryValidateCandidateTimes(animTarget, game, candidateTimes, out errorMessage)
+                : AnimationAssetWriteValidator.TryValidateCandidateKeys(animTarget, game, candidateKeys, out errorMessage);
+
+            if (!valid)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyList<T> ToTypedList<T>(Array array)
+    {
+        if (array is IReadOnlyList<T> typed)
+            return typed;
+
+        var list = new List<T>(array.Length);
+        for (int i = 0; i < array.Length; i++)
+        {
+            if (array.GetValue(i) is T item)
+                list.Add(item);
+            else
+                return null;
+        }
+
+        return list;
     }
 
     /// <summary>

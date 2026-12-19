@@ -323,6 +323,403 @@ public sealed class EvilHopAnimationAssetTests
         Assert.IsType<AssetGeneric>(legacy);
     }
 
+    [Theory]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void AnimationAssetWriteValidator_EnforcesAllRevisedBounds_AndAcceptsValidLimits(GameVersion game)
+    {
+        // Valid boundary animation: key at frame 32767, unreferenced time at frame 65535, Physical.KeyCount == ushort.MaxValue
+        var valid = CreateMinimalValidRevisedAnimation();
+        valid.Times.Clear();
+        valid.Times.Add(0f);
+        valid.Times.Add(32767f / AnimationAsset.FramesPerSecond);
+        valid.Times.Add(ushort.MaxValue / AnimationAsset.FramesPerSecond);
+        valid.Keys[0] = new AnimationAsset.Key { TimeIndex = 1, TranslationIndex = 0 };
+        valid.Physical.KeyCount = ushort.MaxValue;
+
+        var validErrors = new List<string>();
+        AnimationAssetWriteValidator.Validate(valid, game, validErrors);
+        Assert.Empty(validErrors);
+
+        static List<string> ValidateMutation(GameVersion g, Action<AnimationAsset> mutate)
+        {
+            var anim = CreateMinimalValidRevisedAnimation();
+            mutate(anim);
+            var errors = new List<string>();
+            AnimationAssetWriteValidator.Validate(anim, g, errors);
+            return errors;
+        }
+
+        Assert.Contains(ValidateMutation(game, a => a.Times[1] = -0.5f), e => e.Contains("non-negative"));
+        Assert.Contains(ValidateMutation(game, a => a.Times[1] = float.NaN), e => e.Contains("finite"));
+        Assert.Contains(ValidateMutation(game, a => a.Times[1] = float.PositiveInfinity), e => e.Contains("finite"));
+        Assert.Contains(ValidateMutation(game, a => a.Times[1] = float.NegativeInfinity), e => e.Contains("finite"));
+        Assert.Contains(
+            ValidateMutation(game, a => a.Times[1] = (ushort.MaxValue + 1) / AnimationAsset.FramesPerSecond),
+            e => e.Contains("65535"));
+        Assert.Contains(
+            ValidateMutation(game, a => a.Keys[0] = new AnimationAsset.Key { TimeIndex = (ushort)a.Times.Count }),
+            e => e.Contains("TimeIndex") && e.Contains("out of range"));
+        Assert.Contains(
+            ValidateMutation(game, a =>
+            {
+                a.Times[1] = 32768f / AnimationAsset.FramesPerSecond;
+                a.Keys[0] = new AnimationAsset.Key { TimeIndex = 1 };
+            }),
+            e => e.Contains("32767") || e.Contains("NegateW"));
+        Assert.Contains(
+            ValidateMutation(game, a => a.Physical.KeyCount = ushort.MaxValue + 1u),
+            e => e.Contains("KeyCount") && e.Contains("65535"));
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB)]
+    [InlineData(GameVersion.TSSM)]
+    [InlineData(GameVersion.Incredibles)]
+    [InlineData(GameVersion.N100F)]
+    public void AnimationAssetWriteValidator_IgnoresNonRevisedGames(GameVersion game)
+    {
+        var anim = CreateMinimalValidRevisedAnimation();
+        anim.Times[1] = -1.0f;
+        anim.Keys[0] = new AnimationAsset.Key { TimeIndex = 99 };
+        anim.Physical.KeyCount = ushort.MaxValue + 1u;
+
+        var errors = new List<string>();
+        AnimationAssetWriteValidator.Validate(anim, game, errors);
+        Assert.Empty(errors);
+
+        Assert.True(AnimationAssetWriteValidator.TryValidateCandidateTimes(anim, game, [-1f], out string timesErr));
+        Assert.Null(timesErr);
+
+        Assert.True(AnimationAssetWriteValidator.TryValidateCandidateKeys(anim, game, [new AnimationAsset.Key { TimeIndex = 99 }], out string keysErr));
+        Assert.Null(keysErr);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void CollectionEditor_SingleTarget_RejectsInvalidTimesAndKeys_AndAcceptsValidEdits(GameVersion game)
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var editor = new AssetPropertyCollectionEditor();
+
+        var anim = CreateMinimalValidRevisedAnimation();
+        anim.Keys[0] = new AnimationAsset.Key { TimeIndex = 1, TranslationIndex = 0 };
+        DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(anim);
+        PropertyDescriptor timesProp = wrapped.Properties[nameof(AnimationAsset.Times)];
+        PropertyDescriptor keysProp = wrapped.Properties[nameof(AnimationAsset.Keys)];
+
+        var timesContext = new SimpleTypeDescriptorContext(wrapped, timesProp);
+        var keysContext = new SimpleTypeDescriptorContext(wrapped, keysProp);
+
+        // 1. Negative time rejected: target unchanged, error reported, notifier skipped
+        var reporter = new RecordingErrorReporter();
+        var notifier = new CountingNotifier();
+        var provider = CreateEditorProvider(game, reporter, notifier, new[] { new PrimitiveValueWrapper<float>(0f), new PrimitiveValueWrapper<float>(-0.25f) });
+        editor.EditValue(timesContext, provider, anim.Times);
+
+        Assert.Equal([0f, 1.0f], anim.Times);
+        Assert.Equal(0, notifier.Count);
+        Assert.Contains("non-negative", Assert.Single(reporter.Messages));
+
+        // 2. Shrinking Times so existing Key.TimeIndex (1) becomes out of range is rejected
+        reporter.Messages.Clear();
+        provider = CreateEditorProvider(game, reporter, notifier, new[] { new PrimitiveValueWrapper<float>(0f) });
+        editor.EditValue(timesContext, provider, anim.Times);
+
+        Assert.Equal([0f, 1.0f], anim.Times);
+        Assert.Equal(0, notifier.Count);
+        Assert.Contains("out of range", Assert.Single(reporter.Messages));
+
+        // 3. Updating referenced time to >= 32768 frames is rejected
+        reporter.Messages.Clear();
+        provider = CreateEditorProvider(game, reporter, notifier, new[] { new PrimitiveValueWrapper<float>(0f), new PrimitiveValueWrapper<float>(32768f / AnimationAsset.FramesPerSecond) });
+        editor.EditValue(timesContext, provider, anim.Times);
+
+        Assert.Equal([0f, 1.0f], anim.Times);
+        Assert.Equal(0, notifier.Count);
+        Assert.Contains("32767", Assert.Single(reporter.Messages));
+
+        // 4. Invalid Keys (TimeIndex >= Times.Count) is rejected
+        reporter.Messages.Clear();
+        provider = CreateEditorProvider(game, reporter, notifier, new[] { new AnimationAsset.Key { TimeIndex = 2, TranslationIndex = 0 } });
+        editor.EditValue(keysContext, provider, anim.Keys);
+
+        Assert.Equal((ushort)1, Assert.Single(anim.Keys).TimeIndex);
+        Assert.Equal(0, notifier.Count);
+        Assert.Contains("out of range", Assert.Single(reporter.Messages));
+
+        // 5. Valid Times edit commits, reports no errors, and notifies once
+        reporter.Messages.Clear();
+        provider = CreateEditorProvider(game, reporter, notifier, new[]
+        {
+            new PrimitiveValueWrapper<float>(0f),
+            new PrimitiveValueWrapper<float>(2.0f),
+            new PrimitiveValueWrapper<float>(3.5f)
+        });
+        editor.EditValue(timesContext, provider, anim.Times);
+
+        Assert.Equal([0f, 2.0f, 3.5f], anim.Times);
+        Assert.Empty(reporter.Messages);
+        Assert.Equal(1, notifier.Count);
+
+        // 6. Valid Keys edit commits, reports no errors, and notifies once
+        provider = CreateEditorProvider(game, reporter, notifier, new[]
+        {
+            new AnimationAsset.Key { TimeIndex = 0, TranslationIndex = 0 },
+            new AnimationAsset.Key { TimeIndex = 2, TranslationIndex = 0 }
+        });
+        editor.EditValue(keysContext, provider, anim.Keys);
+
+        Assert.Equal(2, anim.Keys.Count);
+        Assert.Equal((ushort)2, anim.Keys[1].TimeIndex);
+        Assert.Empty(reporter.Messages);
+        Assert.Equal(2, notifier.Count);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void CollectionEditor_MultiTarget_ValidatesAllTargetsBeforeMutatingAnyList(GameVersion game)
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var editor = new AssetPropertyCollectionEditor();
+
+        var anim1 = CreateMinimalValidRevisedAnimation();
+        anim1.Keys[0] = new AnimationAsset.Key { TimeIndex = 0, TranslationIndex = 0 };
+
+        var anim2 = CreateMinimalValidRevisedAnimation();
+        anim2.Keys[0] = new AnimationAsset.Key { TimeIndex = 1, TranslationIndex = 0 };
+
+        DynamicTypeDescriptor wrapped1 = DynamicTypeDescriptor.Create(anim1);
+        DynamicTypeDescriptor wrapped2 = DynamicTypeDescriptor.Create(anim2);
+        PropertyDescriptor timesProp = wrapped1.Properties[nameof(AnimationAsset.Times)];
+        var multiContext = new SimpleTypeDescriptorContext(new object[] { wrapped1, wrapped2 }, timesProp);
+
+        // Shrinking Times to length 1 is valid for anim1 (TimeIndex 0) but invalid for anim2 (TimeIndex 1).
+        // Neither target may be mutated and notifier must not fire.
+        var reporter = new RecordingErrorReporter();
+        var notifier = new CountingNotifier();
+        var invalidProvider = CreateEditorProvider(game, reporter, notifier, new[] { new PrimitiveValueWrapper<float>(0f) });
+
+        editor.EditValue(multiContext, invalidProvider, null);
+
+        Assert.Equal([0f, 1.0f], anim1.Times);
+        Assert.Equal([0f, 1.0f], anim2.Times);
+        Assert.Equal(0, notifier.Count);
+        Assert.Contains("out of range", Assert.Single(reporter.Messages));
+
+        // Valid multi-target edit updates both targets and notifies once.
+        reporter.Messages.Clear();
+        var validProvider = CreateEditorProvider(game, reporter, notifier, new[]
+        {
+            new PrimitiveValueWrapper<float>(0f),
+            new PrimitiveValueWrapper<float>(1.5f)
+        });
+        editor.EditValue(multiContext, validProvider, null);
+
+        Assert.Equal([0f, 1.5f], anim1.Times);
+        Assert.Equal([0f, 1.5f], anim2.Times);
+        Assert.Empty(reporter.Messages);
+        Assert.Equal(1, notifier.Count);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB)]
+    [InlineData(GameVersion.TSSM)]
+    [InlineData(GameVersion.Incredibles)]
+    [InlineData(GameVersion.N100F)]
+    public void CollectionEditor_NonRevisedGames_DoNotApplyRevisedAnimationBounds(GameVersion game)
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var editor = new AssetPropertyCollectionEditor();
+
+        var anim = CreateMinimalValidRevisedAnimation();
+        DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(anim);
+        PropertyDescriptor timesProp = wrapped.Properties[nameof(AnimationAsset.Times)];
+        var context = new SimpleTypeDescriptorContext(wrapped, timesProp);
+
+        var reporter = new RecordingErrorReporter();
+        var notifier = new CountingNotifier();
+        var provider = CreateEditorProvider(game, reporter, notifier, new[] { new PrimitiveValueWrapper<float>(-1.0f) });
+
+        editor.EditValue(context, provider, anim.Times);
+
+        Assert.Equal([-1.0f], anim.Times);
+        Assert.Empty(reporter.Messages);
+        Assert.Equal(1, notifier.Count);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void DefaultAssetVerificationService_VerifyAsset_ReportsRevisedAnimationBoundErrors(GameVersion game)
+    {
+        var invalid = CreateMinimalValidRevisedAnimation();
+        invalid.Times[1] = -2.0f;
+        invalid.Keys[0] = new AnimationAsset.Key { TimeIndex = 5 };
+        invalid.Physical.KeyCount = ushort.MaxValue + 1u;
+
+        var verifier = new DefaultAssetVerificationService(HeadlessArchiveContext.Instance, game: game);
+        var errors = new List<string>();
+        verifier.VerifyAsset(invalid, errors);
+
+        Assert.Contains(errors, e => e.Contains("KeyCount"));
+        Assert.Contains(errors, e => e.Contains("Times[1]") && e.Contains("non-negative"));
+        Assert.Contains(errors, e => e.Contains("Keys[0].TimeIndex") && e.Contains("out of range"));
+
+        // Non-revised game and null game skip revised animation checks.
+        var bfbbVerifier = new DefaultAssetVerificationService(HeadlessArchiveContext.Instance, game: GameVersion.BFBB);
+        var bfbbErrors = new List<string>();
+        bfbbVerifier.VerifyAsset(invalid, bfbbErrors);
+        Assert.Empty(bfbbErrors);
+
+        var nullGameVerifier = new DefaultAssetVerificationService(HeadlessArchiveContext.Instance, game: null);
+        var nullGameErrors = new List<string>();
+        nullGameVerifier.VerifyAsset(invalid, nullGameErrors);
+        Assert.Empty(nullGameErrors);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void ArchiveTransformer_VerifyArchive_ReportsInvalidRevisedAnimationWithoutAbortingSnapshot(GameVersion game)
+    {
+        var archive = new IndustrialPark.Archives.Archive(
+            Platform.GameCube,
+            game,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        try
+        {
+            int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
+
+            var invalidAnim = CreateMinimalValidRevisedAnimation();
+            invalidAnim.Id = new AssetId(0x55000001u);
+            invalidAnim.Name = "BAD_ANIM";
+            invalidAnim.Times[1] = -0.5f;
+            invalidAnim.Keys[0] = new AnimationAsset.Key { TimeIndex = 3 };
+            invalidAnim.Physical.KeyCount = ushort.MaxValue + 1u;
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(invalidAnim, game, Platform.GameCube), layer);
+
+            var validAnim = CreateMinimalValidRevisedAnimation();
+            validAnim.Id = new AssetId(0x55000002u);
+            validAnim.Name = "GOOD_ANIM";
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(validAnim, game, Platform.GameCube), layer);
+
+            string liveReport = archive.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            string snapshotReport = ArchiveTransformer.VerifyArchive(snapshot, progress: null, TestContext.Current.CancellationToken);
+
+            foreach (string report in new[] { liveReport, snapshotReport })
+            {
+                Assert.DoesNotContain("Failed verification", report);
+                Assert.DoesNotContain("GOOD_ANIM", report);
+                Assert.Contains("BAD_ANIM", report);
+                Assert.Contains("KeyCount", report);
+                Assert.Contains("non-negative", report);
+                Assert.Contains("out of range", report);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB)]
+    [InlineData(GameVersion.TSSM)]
+    [InlineData(GameVersion.Incredibles)]
+    [InlineData(GameVersion.N100F)]
+    public void ArchiveTransformer_VerifyArchive_NonRevisedGames_DoNotReportRevisedAnimationErrors(GameVersion game)
+    {
+        var archive = new IndustrialPark.Archives.Archive(
+            Platform.GameCube,
+            game,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        try
+        {
+            int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
+
+            var anim = CreateMinimalValidRevisedAnimation();
+            anim.Id = new AssetId(0x56000001u);
+            anim.Name = $"ANIM_{game}";
+            anim.Times[1] = -0.5f;
+            anim.Keys[0] = new AnimationAsset.Key { TimeIndex = 3 };
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(anim, game, Platform.GameCube), layer);
+
+            string liveReport = archive.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            string snapshotReport = ArchiveTransformer.VerifyArchive(snapshot, progress: null, TestContext.Current.CancellationToken);
+
+            Assert.Equal(string.Empty, liveReport);
+            Assert.Equal(string.Empty, snapshotReport);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    private static DictionaryServiceProvider CreateEditorProvider(
+        GameVersion game,
+        ICollectionEditorErrorReporter reporter,
+        IAssetPropertyChangeNotifier notifier,
+        Array editedResult) =>
+        new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(game, LinkType.Normal, 0u, Platform: Platform.GameCube)))
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => editedResult))
+            .Register<ICollectionEditorErrorReporter>(reporter)
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+    private sealed class DictionaryServiceProvider : IServiceProvider
+    {
+        private readonly Dictionary<Type, object> services = new();
+
+        public DictionaryServiceProvider Register<T>(T service)
+        {
+            services[typeof(T)] = service;
+            return this;
+        }
+
+        public object GetService(Type serviceType) =>
+            services.TryGetValue(serviceType, out object service) ? service : null;
+    }
+
+    private sealed class StaticLinkContextProvider(LinkEditContext context) : ILinkContextProvider
+    {
+        public LinkEditContext GetLinkEditContext(string propertyName) => context;
+    }
+
+    private sealed class FakeCollectionEditorService(
+        Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> callback) : ICollectionEditorService
+    {
+        public Array EditCollection(GameVersion game, Type elementType, Array items, AssetPropertyCollectionOptionsAttribute options) =>
+            callback(game, elementType, items, options);
+    }
+
+    private sealed class RecordingErrorReporter : ICollectionEditorErrorReporter
+    {
+        public List<string> Messages { get; } = new();
+        public void ReportError(string message) => Messages.Add(message);
+    }
+
+    private sealed class CountingNotifier : IAssetPropertyChangeNotifier
+    {
+        public int Count { get; private set; }
+        public void NotifyPropertyChanged() => Count++;
+    }
+
     private sealed class SimpleTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor)
         : ITypeDescriptorContext
     {
