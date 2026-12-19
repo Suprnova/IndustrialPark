@@ -1174,7 +1174,8 @@ public sealed class EditorAsyncGenerationGuardTests
                           pictureBox.Image is Bitmap bmp &&
                           bmp.Width == 2 &&
                           bmp.Height == 3,
-                    TimeSpan.FromSeconds(10));
+                    TimeSpan.FromSeconds(10),
+                    "Rebound texture preview did not update to 2x3 bitmap.");
 
                 var reboundBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
                 Assert.Equal(2, reboundBitmap.Width);
@@ -1228,6 +1229,7 @@ public sealed class EditorAsyncGenerationGuardTests
         var initialAsset = new AssetRWTX("rebind_preview_tex", (byte[])initialTxdBytes.Clone());
         var editor = new InternalTextureEditor(initialAsset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
         editor.Show();
+        editor.RefreshPropertyGrid();
 
         var pictureBox = GetPrivateField<PictureBox>(editor, "pictureBox1");
         var previewController = GetPrivateField<TexturePreviewController>(editor, "previewController");
@@ -1237,7 +1239,8 @@ public sealed class EditorAsyncGenerationGuardTests
                   pictureBox.Image is Bitmap bmp &&
                   bmp.Width == expectedWidth &&
                   bmp.Height == expectedHeight,
-            TimeSpan.FromSeconds(10));
+            TimeSpan.FromSeconds(10),
+            "Initial texture preview did not render.");
 
         var initialBitmap = Assert.IsType<Bitmap>(pictureBox.Image);
         Assert.Equal(expectedWidth, initialBitmap.Width);
@@ -1326,7 +1329,7 @@ public sealed class EditorAsyncGenerationGuardTests
         return (T)field.GetValue(target);
     }
 
-    private static void WaitUntilWithDoEvents(Func<bool> condition, TimeSpan timeout)
+    private static void WaitUntilWithDoEvents(Func<bool> condition, TimeSpan timeout, string failureMessage = "Expected WinForms condition was not satisfied within timeout.")
     {
         var deadline = DateTime.UtcNow + timeout;
         while (!condition() && DateTime.UtcNow < deadline)
@@ -1335,7 +1338,7 @@ public sealed class EditorAsyncGenerationGuardTests
             Thread.Sleep(5);
         }
 
-        Assert.True(condition(), "Expected WinForms condition was not satisfied within timeout.");
+        Assert.True(condition(), failureMessage);
     }
 
     private static void WaitWithDoEvents(Task task, TimeSpan timeout)
