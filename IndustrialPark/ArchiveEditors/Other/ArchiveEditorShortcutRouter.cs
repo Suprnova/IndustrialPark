@@ -31,9 +31,10 @@ public static class ArchiveEditorShortcutRouter
         Keys modifiers,
         bool hasArchive,
         bool isSearchBoxFocused,
-        bool isHandled)
+        bool isHandled,
+        bool isBusyOrClosing = false)
     {
-        if (isHandled || isSearchBoxFocused)
+        if (isHandled || isSearchBoxFocused || isBusyOrClosing)
             return ArchiveEditorShortcutAction.None;
 
         Keys normalizedKey = keyCode & Keys.KeyCode;

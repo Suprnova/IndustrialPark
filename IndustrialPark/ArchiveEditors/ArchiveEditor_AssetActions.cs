@@ -30,7 +30,7 @@ public partial class ArchiveEditor
 
     private void buttonImportAsset_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (!CanMutateSynchronously())
             return;
 
         Archive targetArchive = archive;
@@ -38,7 +38,7 @@ public partial class ArchiveEditor
             return;
 
         AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
-            canContinue: () => !asyncOperationHost.IsRunning && CanContinueAsyncOperation(targetArchive),
+            canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
             showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform),
             requiresOverwriteConfirmation: r => targetArchive.ContainsAsset(r.AssetID),
             showOverwriteDialog: r => MessageBox.Show(
@@ -63,7 +63,7 @@ public partial class ArchiveEditor
 
     private void buttonDuplicate_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (!CanMutateSynchronously())
             return;
 
         if (selectionManager.SelectedAssetCount == 0)
@@ -88,7 +88,7 @@ public partial class ArchiveEditor
 
     private void buttonCopy_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (!CanMutateSynchronously())
             return;
 
         if (!HasSelectedAssets)
@@ -106,6 +106,9 @@ public partial class ArchiveEditor
 
     private void ButtonRemoveAsset_Click(object sender, EventArgs e)
     {
+        if (!CanMutateSynchronously())
+            return;
+
         using (BeginTransactionScope())
         {
             RemoveAssets(selectionManager.SelectedAssetIDs);
@@ -140,6 +143,9 @@ public partial class ArchiveEditor
 
     private void buttonEditHeader_Click(object sender, EventArgs e)
     {
+        if (!CanMutateSynchronously())
+            return;
+
         var host = selectionManager.SelectedHosts.FirstOrDefault();
         if (host != null)
             EditHeader(host);
@@ -147,11 +153,19 @@ public partial class ArchiveEditor
 
     private void buttonEditData_Click(object sender, EventArgs e) => OpenInternalEditors();
 
-    private void buttonMultiEdit_Click(object sender, EventArgs e) =>
+    private void buttonMultiEdit_Click(object sender, EventArgs e)
+    {
+        if (!CanMutateSynchronously())
+            return;
+
         Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedHosts, MousePosition, archive);
+    }
 
     private void TemplateToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (!CanMutateSynchronously())
+            return;
+
         var template = (AssetTemplate)((ToolStripItem)sender).Tag;
         Vector3 Position = Program.Renderer.Camera.Position + 3 * Program.Renderer.Camera.Forward;
         PlaceTemplateHosts(template, Position);
@@ -174,7 +188,7 @@ public partial class ArchiveEditor
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (!CanMutateSynchronously())
             return;
 
         AssetHost groupHost;
@@ -199,7 +213,7 @@ public partial class ArchiveEditor
 
     public void PasteAssets()
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
@@ -288,7 +302,7 @@ public partial class ArchiveEditor
 
     public void RemoveAssets(IEnumerable<uint> assetIDs)
     {
-        if (archive == null || assetIDs == null)
+        if (!CanMutateSynchronously() || assetIDs == null)
             return;
 
         var ids = assetIDs as HashSet<uint> ?? assetIDs.ToHashSet();
@@ -358,7 +372,7 @@ public partial class ArchiveEditor
 
     public Asset EditHeader(Asset asset)
     {
-        if (asset == null || asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (asset == null || !CanMutateSynchronously())
             return null;
 
         var host = archive.TryGetHost(asset.assetID, out var existingHost)
@@ -369,7 +383,7 @@ public partial class ArchiveEditor
 
     public AssetHost EditHeader(AssetHost host)
     {
-        if (host == null || asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (host == null || !CanMutateSynchronously())
             return null;
 
         Archive targetArchive = archive;
@@ -379,7 +393,7 @@ public partial class ArchiveEditor
             var oldAssetID = host.AssetID;
 
             AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
-                canContinue: () => !asyncOperationHost.IsRunning && CanContinueAsyncOperation(targetArchive),
+                canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
                 showInitialHeaderDialog: () => AssetHeader.GetAsset(
                     targetArchive.Game,
                     targetArchive.Platform,
@@ -429,17 +443,35 @@ public partial class ArchiveEditor
         return null;
     }
 
-    public void OpenInternalEditors() =>
+    public void OpenInternalEditors()
+    {
+        if (!CanMutateSynchronously())
+            return;
+
         Program.EditorManager.OpenAssetEditors(selectionManager.SelectedHosts, false, MousePosition);
+    }
 
-    public void OpenInternalEditors(IEnumerable<AssetHost> hosts, bool openAnyway) =>
+    public void OpenInternalEditors(IEnumerable<AssetHost> hosts, bool openAnyway)
+    {
+        if (!CanMutateSynchronously())
+            return;
+
         Program.EditorManager.OpenAssetEditors(hosts, openAnyway, MousePosition);
+    }
 
-    public void OpenInternalEditors(IEnumerable<Asset> assets, bool openAnyway) =>
+    public void OpenInternalEditors(IEnumerable<Asset> assets, bool openAnyway)
+    {
+        if (!CanMutateSynchronously())
+            return;
+
         Program.EditorManager.OpenAssetEditors(assets, openAnyway, MousePosition);
+    }
 
     public void DeleteSelectedAssets()
     {
+        if (!CanMutateSynchronously())
+            return;
+
         ButtonRemoveAsset_Click(null, null);
         SyncSelectionMutation(
             () => listViewAssets.SelectedIndices.Clear(),
@@ -452,7 +484,7 @@ public partial class ArchiveEditor
 
     public List<AssetHost> PlaceTemplateHostsAt(AssetTemplate template, IReadOnlyList<Vector3> positions)
     {
-        if (archive == null || positions == null || positions.Count == 0)
+        if (!CanMutateSynchronously() || positions == null || positions.Count == 0)
             return null;
 
         var coordinator = ClipboardAndTemplateCoordinatorOverride ?? clipboardAndTemplateCoordinator;

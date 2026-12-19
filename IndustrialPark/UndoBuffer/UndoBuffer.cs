@@ -19,6 +19,7 @@ public class UndoBuffer
     private List<IReversibleAction> nullArchiveTransactionActions;
     private int nullArchiveTransactionDepth;
     private readonly Action<string> diagnosticCallback;
+    private readonly Func<MultiAction, bool> isTargetBusyOrClosing;
     private int currentIndex = -1;
     private long currentSerializedBytes = 0;
 
@@ -27,8 +28,8 @@ public class UndoBuffer
     public int ActionCount => entries.Count;
     public long EstimatedSerializedBytes => currentSerializedBytes;
 
-    public bool CanUndo => currentIndex >= 0;
-    public bool CanRedo => currentIndex < entries.Count - 1;
+    public bool CanUndo => currentIndex >= 0 && !IsTargetBusyOrClosing(entries[currentIndex].Action);
+    public bool CanRedo => currentIndex < entries.Count - 1 && !IsTargetBusyOrClosing(entries[currentIndex + 1].Action);
 
     /// <summary>
     /// Raised whenever CanUndo or CanRedo may have changed.
@@ -42,6 +43,15 @@ public class UndoBuffer
         int maxActionCount = DefaultMaxActionCount,
         long maxSerializedBytes = DefaultMaxSerializedBytes,
         Action<string> diagnosticCallback = null)
+        : this(maxActionCount, maxSerializedBytes, diagnosticCallback, DefaultIsTargetBusyOrClosing)
+    {
+    }
+
+    internal UndoBuffer(
+        int maxActionCount,
+        long maxSerializedBytes,
+        Action<string> diagnosticCallback,
+        Func<MultiAction, bool> isTargetBusyOrClosing)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxActionCount, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxSerializedBytes, 0);
@@ -49,7 +59,14 @@ public class UndoBuffer
         MaxActionCount = maxActionCount;
         MaxSerializedBytes = maxSerializedBytes;
         this.diagnosticCallback = diagnosticCallback ?? (static message => Debug.WriteLine(message));
+        this.isTargetBusyOrClosing = isTargetBusyOrClosing ?? DefaultIsTargetBusyOrClosing;
     }
+
+    private static bool DefaultIsTargetBusyOrClosing(MultiAction action) =>
+        action?.archiveEditor?.IsBusyOrClosing == true;
+
+    private bool IsTargetBusyOrClosing(MultiAction action) =>
+        isTargetBusyOrClosing(action);
 
     public void Undo()
     {

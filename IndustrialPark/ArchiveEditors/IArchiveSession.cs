@@ -11,6 +11,7 @@ namespace IndustrialPark.ArchiveEditors;
 public interface IArchiveSession
 {
     bool HasArchive { get; }
+    bool IsBusyOrClosing => false;
     string CurrentFilePath { get; }
     string LevelName { get; }
     GameVersion Game { get; }

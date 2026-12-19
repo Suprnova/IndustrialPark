@@ -103,7 +103,9 @@ public class AssetEditorManager
         if (archiveManager?.ArchiveEditors == null)
             return;
 
-        OpenAssetEditors(archiveManager.ArchiveEditors.SelectMany(ae => ae.SelectedHosts), location: Control.MousePosition);
+        OpenAssetEditors(
+            archiveManager.ArchiveEditors.Where(ae => !ae.IsBusyOrClosing).SelectMany(ae => ae.SelectedHosts),
+            location: Control.MousePosition);
     }
 
     public void OpenAssetEditors(IEnumerable<Asset> assets, bool openAnyway = false, System.Drawing.Point? location = null, bool forceDock = false)

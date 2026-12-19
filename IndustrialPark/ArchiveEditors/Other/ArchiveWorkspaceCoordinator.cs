@@ -18,7 +18,8 @@ public sealed class ArchiveWorkspaceCoordinator
     public static TEditor GetTargetArchiveEditor<TEditor>(
         IEnumerable<TEditor> editors,
         Func<TEditor, bool> isTargeted,
-        Func<TEditor, bool> hasArchive)
+        Func<TEditor, bool> hasArchive,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(isTargeted);
@@ -27,7 +28,11 @@ public sealed class ArchiveWorkspaceCoordinator
         if (editors == null)
             return null;
 
-        return editors.FirstOrDefault(ae => ae != null && isTargeted(ae) && hasArchive(ae));
+        return editors.FirstOrDefault(ae =>
+            ae != null &&
+            isTargeted(ae) &&
+            hasArchive(ae) &&
+            (isBusyOrClosing == null || !isBusyOrClosing(ae)));
     }
 
     public static TEditor FindEditorContainingAsset<TEditor>(
@@ -215,7 +220,8 @@ public sealed class ArchiveWorkspaceCoordinator
     public static bool PasteToTargetEditor<TEditor>(
         Func<TEditor> getTargetEditor,
         Action<TEditor> pasteAssets,
-        Action showNoTargetWarning = null)
+        Action showNoTargetWarning = null,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(getTargetEditor);
@@ -228,6 +234,9 @@ public sealed class ArchiveWorkspaceCoordinator
             return false;
         }
 
+        if (isBusyOrClosing != null && isBusyOrClosing(targetEditor))
+            return false;
+
         pasteAssets(targetEditor);
         return true;
     }
@@ -236,7 +245,8 @@ public sealed class ArchiveWorkspaceCoordinator
         IEnumerable<TEditor> editors,
         Func<TEditor, bool> hasSelectedAssets,
         Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
-        Action<TEditor, AssetHost> editHeader)
+        Action<TEditor, AssetHost> editHeader,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(editors);
@@ -244,7 +254,10 @@ public sealed class ArchiveWorkspaceCoordinator
         ArgumentNullException.ThrowIfNull(getSelectedHosts);
         ArgumentNullException.ThrowIfNull(editHeader);
 
-        var editor = editors.FirstOrDefault(ae => ae != null && hasSelectedAssets(ae));
+        var editor = editors.FirstOrDefault(ae =>
+            ae != null &&
+            (isBusyOrClosing == null || !isBusyOrClosing(ae)) &&
+            hasSelectedAssets(ae));
         var host = editor != null ? getSelectedHosts(editor)?.FirstOrDefault(h => h != null) : null;
         if (host == null)
             return false;
@@ -257,7 +270,8 @@ public sealed class ArchiveWorkspaceCoordinator
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
-        Action<TArchive, IReadOnlyList<uint>> removeAssets)
+        Action<TArchive, IReadOnlyList<uint>> removeAssets,
+        Func<TArchive, bool> isBusyOrClosing = null)
         where TArchive : class
     {
         ArgumentNullException.ThrowIfNull(resolveArchive);
@@ -276,7 +290,7 @@ public sealed class ArchiveWorkspaceCoordinator
                 continue;
 
             var archive = resolveArchive(host);
-            if (archive == null)
+            if (archive == null || (isBusyOrClosing != null && isBusyOrClosing(archive)))
                 continue;
 
             if (!batches.TryGetValue(archive, out var batch))
@@ -304,7 +318,8 @@ public sealed class ArchiveWorkspaceCoordinator
         Func<TEditor, IDisposable> beginPropertyChangeBatch,
         Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
         Action<IEnumerable<AssetHost>> dropHosts,
-        Action invalidatePlacementCache = null)
+        Action invalidatePlacementCache = null,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(beginPropertyChangeBatch);
@@ -314,7 +329,10 @@ public sealed class ArchiveWorkspaceCoordinator
         if (editors == null)
             return;
 
-        var openEditors = editors.Where(ae => ae != null).ToList();
+        var openEditors = editors.Where(ae => ae != null && (isBusyOrClosing == null || !isBusyOrClosing(ae))).ToList();
+        if (openEditors.Count == 0)
+            return;
+
         var batchScopes = new List<IDisposable>(openEditors.Count);
         try
         {
@@ -360,9 +378,10 @@ public sealed class ArchiveWorkspaceCoordinator
         Func<TArchive, AssetHost, bool> containsHost,
         Action<TArchive, HashSet<AssetHost>> hideHosts,
         Action<TArchive, HashSet<AssetHost>> unhideHosts,
-        Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts)
+        Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts,
+        Func<TArchive, bool> isBusyOrClosing = null)
         where TArchive : class =>
-        ToggleHideSelectedHosts(editors, ref latestHiddenHosts, getSelectedHosts, containsHost, hideHosts, unhideHosts, setSelectedHosts);
+        ToggleHideSelectedHosts(editors, ref latestHiddenHosts, getSelectedHosts, containsHost, hideHosts, unhideHosts, setSelectedHosts, isBusyOrClosing);
 
     public void PruneClosedEditorHiddenHosts<TArchive>(
         IReadOnlyList<TArchive> openEditors,
@@ -378,7 +397,8 @@ public sealed class ArchiveWorkspaceCoordinator
         Func<TArchive, AssetHost, bool> containsHost,
         Action<TArchive, HashSet<AssetHost>> hideHosts,
         Action<TArchive, HashSet<AssetHost>> unhideHosts,
-        Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts)
+        Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts,
+        Func<TArchive, bool> isBusyOrClosing = null)
         where TArchive : class
     {
         ArgumentNullException.ThrowIfNull(editors);
@@ -388,24 +408,41 @@ public sealed class ArchiveWorkspaceCoordinator
         ArgumentNullException.ThrowIfNull(unhideHosts);
         ArgumentNullException.ThrowIfNull(setSelectedHosts);
 
-        var hosts = editors.Where(ae => ae != null).SelectMany(ae => getSelectedHosts(ae) ?? Enumerable.Empty<AssetHost>()).Where(h => h != null).ToHashSet();
+        var activeEditors = editors.Where(ae => ae != null && (isBusyOrClosing == null || !isBusyOrClosing(ae))).ToList();
+        var hosts = activeEditors.SelectMany(ae => getSelectedHosts(ae) ?? Enumerable.Empty<AssetHost>()).Where(h => h != null).ToHashSet();
         if (hosts.Count > 0)
         {
             foreach (var host in hosts) host.IsInvisible = true;
-            foreach (var ae in editors) if (ae != null) hideHosts(ae, hosts);
+            foreach (var ae in activeEditors) hideHosts(ae, hosts);
             latestHiddenHosts = hosts;
         }
         else if (latestHiddenHosts is { Count: > 0 })
         {
-            foreach (var host in latestHiddenHosts) host.IsInvisible = false;
-            foreach (var ae in editors)
+            HashSet<AssetHost> hostsToUnhide = isBusyOrClosing == null
+                ? latestHiddenHosts
+                : latestHiddenHosts.Where(host => activeEditors.Any(ae => containsHost(ae, host))).ToHashSet();
+
+            if (hostsToUnhide.Count == 0)
+                return;
+
+            foreach (var host in hostsToUnhide) host.IsInvisible = false;
+            foreach (var ae in activeEditors)
             {
-                if (ae == null) continue;
-                unhideHosts(ae, latestHiddenHosts);
-                var matchingHosts = latestHiddenHosts.Where(host => containsHost(ae, host)).ToList();
+                unhideHosts(ae, hostsToUnhide);
+                var matchingHosts = hostsToUnhide.Where(host => containsHost(ae, host)).ToList();
                 if (matchingHosts.Count > 0) setSelectedHosts(ae, matchingHosts);
             }
-            latestHiddenHosts = null;
+
+            if (isBusyOrClosing == null)
+            {
+                latestHiddenHosts = null;
+            }
+            else
+            {
+                latestHiddenHosts.ExceptWith(hostsToUnhide);
+                if (latestHiddenHosts.Count == 0)
+                    latestHiddenHosts = null;
+            }
         }
     }
 
@@ -432,7 +469,8 @@ public sealed class ArchiveWorkspaceCoordinator
     public static bool UnhideAllAssets<TEditor>(
         IEnumerable<TEditor> editors,
         Func<TEditor, bool> hasArchive,
-        Func<TEditor, bool> unhideAllAssets)
+        Func<TEditor, bool> unhideAllAssets,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(hasArchive);
@@ -443,7 +481,7 @@ public sealed class ArchiveWorkspaceCoordinator
 
         bool unhid = false;
         foreach (var ae in editors)
-            if (ae != null && hasArchive(ae))
+            if (ae != null && hasArchive(ae) && (isBusyOrClosing == null || !isBusyOrClosing(ae)))
                 unhid |= unhideAllAssets(ae);
         return unhid;
     }
@@ -456,7 +494,8 @@ public sealed class ArchiveWorkspaceCoordinator
         Action showNoTargetWarning,
         Func<TEditor, AssetTemplate, IReadOnlyList<Vector3>, List<AssetHost>> placeTemplateHostsAt,
         Func<TEditor, bool> hasArchive,
-        Action<TEditor> clearSelection)
+        Action<TEditor> clearSelection,
+        Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class
     {
         ArgumentNullException.ThrowIfNull(getTargetEditor);
@@ -474,6 +513,9 @@ public sealed class ArchiveWorkspaceCoordinator
             return false;
         }
 
+        if (isBusyOrClosing != null && isBusyOrClosing(targetEditor))
+            return false;
+
         List<AssetHost> placed = placeTemplateHostsAt(targetEditor, template, positions);
         if (placed == null || placed.Count == 0)
             return false;
@@ -482,8 +524,13 @@ public sealed class ArchiveWorkspaceCoordinator
         {
             foreach (TEditor editor in editors)
             {
-                if (editor != null && !ReferenceEquals(editor, targetEditor) && hasArchive(editor))
+                if (editor != null &&
+                    !ReferenceEquals(editor, targetEditor) &&
+                    hasArchive(editor) &&
+                    (isBusyOrClosing == null || !isBusyOrClosing(editor)))
+                {
                     clearSelection(editor);
+                }
             }
         }
 

@@ -30,14 +30,48 @@ public sealed class ArchiveEditorDockingController : IDisposable
 
     public bool IsDocked { get; private set; }
 
+    public bool IsContainerEnabled { get; private set; } = true;
+
     public TableLayoutPanel Container => assetListContainer;
 
-    public bool DockControls(Panel destination, Control assetTypesControl, Control findAssetControl, Control assetListControl)
+    internal static bool ResolveAndApplyEnabledState(
+        bool currentEnabled,
+        bool? requestedEnabled,
+        bool isContainerDisposed,
+        Action<bool> setContainerEnabled)
+    {
+        bool effectiveEnabled = requestedEnabled ?? currentEnabled;
+        if (!isContainerDisposed)
+            setContainerEnabled?.Invoke(effectiveEnabled);
+        return effectiveEnabled;
+    }
+
+    public void SetEnabled(bool enabled)
+    {
+        IsContainerEnabled = ResolveAndApplyEnabledState(
+            IsContainerEnabled,
+            enabled,
+            disposed || assetListContainer.IsDisposed,
+            value => assetListContainer.Enabled = value);
+    }
+
+    public bool DockControls(
+        Panel destination,
+        Control assetTypesControl,
+        Control findAssetControl,
+        Control assetListControl,
+        bool? isEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(assetTypesControl);
         ArgumentNullException.ThrowIfNull(findAssetControl);
         ArgumentNullException.ThrowIfNull(assetListControl);
+
+        IsContainerEnabled = ResolveAndApplyEnabledState(
+            IsContainerEnabled,
+            isEnabled,
+            disposed || assetListContainer.IsDisposed,
+            value => assetListContainer.Enabled = value);
 
         if (IsDocked)
             return false;
@@ -86,12 +120,23 @@ public sealed class ArchiveEditorDockingController : IDisposable
         return true;
     }
 
-    public bool UndockControls(Control origin, Control assetTypesControl, Control findAssetControl, Control assetListControl)
+    public bool UndockControls(
+        Control origin,
+        Control assetTypesControl,
+        Control findAssetControl,
+        Control assetListControl,
+        bool? isEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(assetTypesControl);
         ArgumentNullException.ThrowIfNull(findAssetControl);
         ArgumentNullException.ThrowIfNull(assetListControl);
+
+        IsContainerEnabled = ResolveAndApplyEnabledState(
+            IsContainerEnabled,
+            isEnabled,
+            disposed || assetListContainer.IsDisposed,
+            value => assetListContainer.Enabled = value);
 
         if (!IsDocked)
             return false;

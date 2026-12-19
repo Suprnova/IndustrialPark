@@ -24,6 +24,47 @@ internal static class ArchiveEditorAsyncGuard
         return !requireArchive || archive != null;
     }
 
+    internal static bool CanMutateSynchronously(
+        bool isBusyOrClosing,
+        bool requireArchive = true,
+        bool hasArchive = true)
+    {
+        if (isBusyOrClosing)
+            return false;
+
+        return !requireArchive || hasArchive;
+    }
+
+    internal static bool RunGuardedMutation(
+        bool isBusyOrClosing,
+        bool requireArchive,
+        bool hasArchive,
+        Action mutation)
+    {
+        if (mutation == null || !CanMutateSynchronously(isBusyOrClosing, requireArchive, hasArchive))
+            return false;
+
+        mutation();
+        return true;
+    }
+
+    internal static bool TryRunGuardedMutation<T>(
+        bool isBusyOrClosing,
+        bool requireArchive,
+        bool hasArchive,
+        Func<T> mutation,
+        out T result)
+    {
+        if (mutation == null || !CanMutateSynchronously(isBusyOrClosing, requireArchive, hasArchive))
+        {
+            result = default;
+            return false;
+        }
+
+        result = mutation();
+        return true;
+    }
+
     internal static async Task<bool> RunGuardedHandlerAsync(
         Func<bool> isBusy,
         Func<bool> canContinue,

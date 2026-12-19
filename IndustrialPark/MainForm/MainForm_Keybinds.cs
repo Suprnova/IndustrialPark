@@ -50,9 +50,9 @@ public partial class MainForm
         {
             Vector3 Position = GetScreenClickedPosition(ViewRectangle, e.X, e.Y);
 
-            if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor && archiveEditor.archive != null)
+            if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor && archiveEditor.HasArchive && !archiveEditor.IsBusyOrClosing)
                 archiveEditor.PlaceTemplate(CurrentAssetTemplate, Position);
-            else
+            else if (!ArchiveEditors.Any(ae => ae.Targeted && ae.HasArchive && ae.IsBusyOrClosing))
             {
                 _viewportInput.ClearTransientModifiers();
                 MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -60,17 +60,18 @@ public partial class MainForm
         }
         else if (e.Button == MouseButtons.Right)
         {
-            var selected = ArchiveEditors.Any(ae => ae.HasSelectedAssets);
+            var hasSelectedInIdleEditor = ArchiveEditors.Any(ae => !ae.IsBusyOrClosing && ae.HasSelectedAssets);
 
             contextUndoToolStripMenuItem.Enabled = Program.UndoBuffer.CanUndo;
             contextRedoToolStripMenuItem.Enabled = Program.UndoBuffer.CanRedo;
-            contextHideToolStripMenuItem.Enabled = selected;
-            contextCopyToolStripMenuItem.Enabled = selected;
+            contextHideToolStripMenuItem.Enabled = hasSelectedInIdleEditor;
+            contextCopyToolStripMenuItem.Enabled = hasSelectedInIdleEditor;
             contextPasteToolStripMenuItem.Enabled = Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor target
-                && target.archive != null
-                && (target.archive.AutoLayers || target.SelectedLayerIndex != -1);
-            contextEditDataToolStripMenuItem.Enabled = selected;
-            contextRemoveToolStripMenuItem.Enabled = selected;
+                && target.HasArchive
+                && !target.IsBusyOrClosing
+                && (target.AutoLayers || target.SelectedLayerIndex != -1);
+            contextEditDataToolStripMenuItem.Enabled = hasSelectedInIdleEditor;
+            contextRemoveToolStripMenuItem.Enabled = hasSelectedInIdleEditor;
 
             _viewportInput.ClearTransientModifiers();
             contextMenuStripMain.Show(renderPanel.PointToScreen(e.Location));
@@ -240,11 +241,13 @@ public partial class MainForm
         switch (MainFormKeybindPresets.ClassifyGlobalShortcut(e.KeyCode, e.Modifiers))
         {
             case GlobalShortcutAction.Redo:
-                Program.UndoBuffer.Redo();
+                if (Program.UndoBuffer.CanRedo)
+                    Program.UndoBuffer.Redo();
                 e.Handled = true;
                 return;
             case GlobalShortcutAction.Undo:
-                Program.UndoBuffer.Undo();
+                if (Program.UndoBuffer.CanUndo)
+                    Program.UndoBuffer.Undo();
                 e.Handled = true;
                 return;
             case GlobalShortcutAction.SaveAllOpenHips:

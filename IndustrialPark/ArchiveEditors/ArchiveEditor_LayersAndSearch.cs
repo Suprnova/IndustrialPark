@@ -14,7 +14,7 @@ public partial class ArchiveEditor
 
     private void autoLayersToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         using (BeginTransactionScope())
@@ -29,7 +29,7 @@ public partial class ArchiveEditor
 
     private void BuildLayersClick(bool legacy)
     {
-        if (archive == null || archive.AutoLayers)
+        if (!CanMutateSynchronously() || archive.AutoLayers)
             return;
 
         bool built;
@@ -48,12 +48,12 @@ public partial class ArchiveEditor
 
     private void renameLayerToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (archive == null || SelectedLayerIndex == -1)
+        if (!CanMutateSynchronously() || SelectedLayerIndex == -1)
             return;
 
         var index = SelectedLayerIndex;
         using var renameLayer = new RenameLayer(archive.GetLayerName(index));
-        if (renameLayer.ShowDialog() == DialogResult.OK)
+        if (renameLayer.ShowDialog() == DialogResult.OK && CanMutateSynchronously())
         {
             var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
             using (BeginTransactionScope())
@@ -65,7 +65,7 @@ public partial class ArchiveEditor
 
     private void legacySaveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         bool isLegacy = ((ToolStripMenuItem)sender).Checked;
@@ -125,7 +125,7 @@ public partial class ArchiveEditor
 
     private void comboBoxLayerTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff || archive == null || SelectedLayerIndex == -1)
+        if (programIsChangingStuff || !CanMutateSynchronously() || SelectedLayerIndex == -1)
             return;
 
         using (BeginTransactionScope())
@@ -137,7 +137,7 @@ public partial class ArchiveEditor
 
     private void buttonAddLayer_Click(object sender, EventArgs e)
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         try
@@ -158,13 +158,16 @@ public partial class ArchiveEditor
 
     private void buttonRemoveLayer_Click(object sender, EventArgs e)
     {
-        if (archive == null || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
+        if (!CanMutateSynchronously() || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
             return;
 
         int cnt = archive.GetLayerAssetIDs(SelectedLayerIndex).Count();
         if (cnt > 0 &&
             MessageBox.Show($"Are you sure you want to delete this layer with {cnt} assets?", "Warning",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No)
+            return;
+
+        if (!CanMutateSynchronously() || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
             return;
 
         var index = SelectedLayerIndex;
@@ -190,7 +193,7 @@ public partial class ArchiveEditor
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         using (BeginTransactionScope())
@@ -203,7 +206,7 @@ public partial class ArchiveEditor
 
     private void buttonArrowDown_Click(object sender, EventArgs e)
     {
-        if (archive == null)
+        if (!CanMutateSynchronously())
             return;
 
         using (BeginTransactionScope())

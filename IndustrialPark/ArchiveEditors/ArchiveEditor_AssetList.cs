@@ -343,8 +343,14 @@ public partial class ArchiveEditor
 
     private void listViewAssets_ItemCheck(object sender, ItemCheckEventArgs e)
     {
-        if (programIsChangingStuff || archive == null)
+        if (programIsChangingStuff)
             return;
+
+        if (!CanMutateSynchronously())
+        {
+            e.NewValue = e.CurrentValue;
+            return;
+        }
 
         if (archive.TryGetHost((uint)listViewAssets.Items[e.Index].Tag, out AssetHost host))
             host.IsInvisible = e.NewValue != CheckState.Checked;
@@ -358,6 +364,9 @@ public partial class ArchiveEditor
 
     private void listViewAssets_MouseDown(object sender, MouseEventArgs e)
     {
+        if (IsBusyOrClosing)
+            return;
+
         if (e.Button == MouseButtons.Right)
             contextMenuStrip_ListBoxAssets.Show(listViewAssets.PointToScreen(e.Location));
     }
