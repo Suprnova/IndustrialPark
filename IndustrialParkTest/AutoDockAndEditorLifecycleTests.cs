@@ -344,6 +344,101 @@ public class AutoDockAndEditorLifecycleTests
         Assert.Null(Record.Exception(() => AssetEditorLifecycleHelper.CloseFormProgrammatically(null)));
     }
 
+    private sealed class FakeCloseableEditor(string name, bool isMatch, bool isAlive = true)
+    {
+        public string Name { get; } = name;
+        public bool IsMatch { get; } = isMatch;
+        public bool IsAlive { get; set; } = isAlive;
+    }
+
+    [Fact]
+    public void CloseMatching_SnapshotsMatches_HandlesReentrantMultiItemRemovalAndSiblingDisposal()
+    {
+        var deadMatch = new FakeCloseableEditor("dead", isMatch: true, isAlive: false);
+        var liveMatchC = new FakeCloseableEditor("C", isMatch: true, isAlive: true);
+        var liveOtherD = new FakeCloseableEditor("D", isMatch: false, isAlive: true);
+        var liveMatchB = new FakeCloseableEditor("B", isMatch: true, isAlive: true);
+        var liveMatchA = new FakeCloseableEditor("A", isMatch: true, isAlive: true);
+
+        var editors = new List<FakeCloseableEditor> { deadMatch, liveMatchC, liveOtherD, liveMatchB, liveMatchA };
+        var closedNames = new List<string>();
+
+        int closedCount = AssetEditorLifecycleHelper.CloseMatching(
+            editors,
+            e => e.IsAlive,
+            e => e.IsMatch,
+            e =>
+            {
+                closedNames.Add(e.Name);
+                e.IsAlive = false;
+                editors.Remove(e);
+
+                if (ReferenceEquals(e, liveMatchA))
+                {
+                    // Simulate synchronous FormClosing callback removing multiple entries and disposing a sibling.
+                    liveMatchB.IsAlive = false;
+                    editors.Remove(liveMatchB);
+                    editors.Remove(liveOtherD);
+                }
+            });
+
+        Assert.Equal(2, closedCount);
+        Assert.Equal(["A", "C"], closedNames);
+        Assert.Empty(editors);
+    }
+
+    [Fact]
+    public void HandleEditorActivate_NullOrDisposedEditor_DoesNotThrow()
+    {
+        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorActivate(null)));
+
+        var disposedEditor = (ThrowingCloseInternalEditor)RuntimeHelpers.GetUninitializedObject(typeof(ThrowingCloseInternalEditor));
+        MarkControlDisposed(disposedEditor);
+        Assert.True(disposedEditor.IsDisposed);
+
+        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorActivate(disposedEditor)));
+    }
+
+    [Fact]
+    public void NullManagerSingletons_OpenInternalEditorAndInternalEditorHandlers_DoNotThrow()
+    {
+        var previousArchiveManager = Program.ArchiveManager;
+        var previousEditorManager = Program.EditorManager;
+        try
+        {
+            Program.ArchiveManager = null;
+            Program.EditorManager = null;
+
+            var manager = new AssetEditorManager();
+            Assert.Null(Record.Exception(() => manager.OpenInternalEditor(0x12345678u)));
+            Assert.Null(Record.Exception(() => manager.OpenInternalEditors()));
+
+            var editor = (ThrowingCloseInternalEditor)RuntimeHelpers.GetUninitializedObject(typeof(ThrowingCloseInternalEditor));
+            var host = CreateDockableTextHost(0x8C000001u, "NULL_MANAGER_TEST");
+            typeof(InternalEditor).GetField("assetHost", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, host);
+
+            var findCallers = typeof(InternalEditor).GetMethod("buttonFindCallers_Click", BindingFlags.Instance | BindingFlags.NonPublic);
+            var editHeader = typeof(InternalEditor).GetMethod("editHeaderToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(findCallers);
+            Assert.NotNull(editHeader);
+
+            Assert.Null(Record.Exception(() => findCallers.Invoke(editor, [null, EventArgs.Empty])));
+            Assert.Null(Record.Exception(() => editHeader.Invoke(editor, [null, EventArgs.Empty])));
+
+            var replacementHost = CreateDockableTextHost(0x8C000002u, "NULL_MANAGER_REPLACED");
+            bool edited = InternalEditor.TryEditHeader(
+                host,
+                _ => replacementHost,
+                newHost => Program.EditorManager?.OpenAssetEditor(newHost, default));
+            Assert.True(edited);
+        }
+        finally
+        {
+            Program.ArchiveManager = previousArchiveManager;
+            Program.EditorManager = previousEditorManager;
+        }
+    }
+
     #endregion
 
     #region STA WinForms lifecycle & docking hardening tests

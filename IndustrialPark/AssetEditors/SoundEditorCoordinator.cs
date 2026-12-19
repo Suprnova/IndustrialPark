@@ -56,6 +56,12 @@ namespace IndustrialPark.ArchiveEditors
         public static bool CanBeginSoundImport(bool isClosed, bool isDisposed, bool isOperationRunning) =>
             !isClosed && !isDisposed && !isOperationRunning;
 
+        public static bool CanBeginSoundPlayback(bool isClosed, bool isDisposed, bool isOperationRunning) =>
+            !isClosed && !isDisposed && !isOperationRunning;
+
+        public static bool ShouldRestoreSoundActionsAfterPlayback(bool isClosed, bool isDisposed, bool isOperationRunning) =>
+            !isClosed && !isDisposed && !isOperationRunning;
+
         public static bool ShouldRestoreImportLabels(bool isClosed, bool isDisposed, bool executed, bool onFinallyInvoked) =>
             !isClosed && !isDisposed && (!executed || !onFinallyInvoked);
 

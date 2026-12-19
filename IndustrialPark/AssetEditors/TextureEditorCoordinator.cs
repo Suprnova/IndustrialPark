@@ -117,6 +117,39 @@ namespace IndustrialPark.ArchiveEditors
             return lastDecodedQuickKey.Value.Equals(currentQuickKey);
         }
 
+        public static bool TryClonePreviewBitmap(
+            Bitmap previewBitmap,
+            out Bitmap bitmapCopy,
+            out Exception error,
+            Func<Bitmap, Bitmap> cloneBitmap = null)
+        {
+            if (previewBitmap == null)
+            {
+                bitmapCopy = null;
+                error = new InvalidOperationException("Texture preview bitmap is not available.");
+                return false;
+            }
+
+            try
+            {
+                bitmapCopy = cloneBitmap != null ? cloneBitmap(previewBitmap) : new Bitmap(previewBitmap);
+                if (bitmapCopy == null)
+                {
+                    error = new InvalidOperationException("Texture preview bitmap clone returned null.");
+                    return false;
+                }
+
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                bitmapCopy = null;
+                error = ex;
+                return false;
+            }
+        }
+
         public static bool CanStartPreviewDecode(bool isClosed, bool isDisposed, bool disposing) =>
             !isClosed && !isDisposed && !disposing;
 

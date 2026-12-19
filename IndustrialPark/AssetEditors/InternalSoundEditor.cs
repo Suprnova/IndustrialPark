@@ -194,7 +194,10 @@ namespace IndustrialPark.ArchiveEditors
             string fileName = saveFileDialog.FileName;
             string assetName = asset.assetName;
             Action<Exception> showExportError = ex =>
-                MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            {
+                if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
+                    MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
 
             await SoundEditorCoordinator.ExportRawSoundAsync(
                 () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
@@ -353,13 +356,21 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonPlay_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
+            if (!SoundEditorCoordinator.CanBeginSoundPlayback(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    operationRunner.IsRunning || progressCoordinator.IsRunning) ||
+                archiveEditor?.archive == null)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+            if (!SoundEditorCoordinator.CanBeginSoundPlayback(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    operationRunner.IsRunning || progressCoordinator.IsRunning) ||
+                archiveEditor?.archive == null)
                 return;
 
             uint assetId = asset.assetID;
@@ -408,7 +419,10 @@ namespace IndustrialPark.ArchiveEditors
             Func<IProgress<OperationProgress>, CancellationToken, Task> playAsync,
             Action<Exception> onError)
         {
-            if (Lifecycle.IsClosed || IsDisposed || Disposing)
+            if (!SoundEditorCoordinator.CanBeginSoundPlayback(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    operationRunner.IsRunning || progressCoordinator.IsRunning))
                 return;
 
             long capturedGeneration = AssetGeneration;
@@ -429,7 +443,13 @@ namespace IndustrialPark.ArchiveEditors
             }
             finally
             {
-                SetSoundActionsEnabled(true);
+                if (SoundEditorCoordinator.ShouldRestoreSoundActionsAfterPlayback(
+                        Lifecycle.IsClosed,
+                        IsDisposed || Disposing,
+                        operationRunner.IsRunning || progressCoordinator.IsRunning))
+                {
+                    SetSoundActionsEnabled(true);
+                }
             }
         }
 

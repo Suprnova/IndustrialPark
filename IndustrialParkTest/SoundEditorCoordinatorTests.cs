@@ -530,4 +530,64 @@ public class SoundEditorCoordinatorTests
             isDisposed: false,
             isOperationRunning: coordinator.IsRunning));
     }
+
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, true, true, false)]
+    public void CanBeginSoundPlayback_And_ShouldRestoreSoundActionsAfterPlayback_RejectClosedDisposedOrRunningState(
+        bool isClosed,
+        bool isDisposed,
+        bool isOperationRunning,
+        bool expected)
+    {
+        Assert.Equal(expected, SoundEditorCoordinator.CanBeginSoundPlayback(isClosed, isDisposed, isOperationRunning));
+        Assert.Equal(expected, SoundEditorCoordinator.ShouldRestoreSoundActionsAfterPlayback(isClosed, isDisposed, isOperationRunning));
+    }
+
+    [Fact]
+    public async Task PlaybackGuards_BlockStartAndActionRestoreWhileAsyncOperationRunnerIsBusy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task activeWork = runner.RunAsync(async (_, token) =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        }, cancellationToken: ct);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.True(runner.IsRunning);
+        Assert.True(coordinator.IsRunning);
+        Assert.False(SoundEditorCoordinator.CanBeginSoundPlayback(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: runner.IsRunning || coordinator.IsRunning));
+        Assert.False(SoundEditorCoordinator.ShouldRestoreSoundActionsAfterPlayback(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: runner.IsRunning || coordinator.IsRunning));
+
+        release.TrySetResult();
+        await activeWork;
+
+        Assert.False(runner.IsRunning);
+        Assert.False(coordinator.IsRunning);
+        Assert.True(SoundEditorCoordinator.CanBeginSoundPlayback(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: runner.IsRunning || coordinator.IsRunning));
+        Assert.True(SoundEditorCoordinator.ShouldRestoreSoundActionsAfterPlayback(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: runner.IsRunning || coordinator.IsRunning));
+    }
 }
