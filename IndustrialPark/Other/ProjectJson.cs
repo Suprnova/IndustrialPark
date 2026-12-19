@@ -86,6 +86,33 @@ namespace IndustrialPark
     public class ProjectJson
     {
         public static int getCurrentVersion => 7;
+
+        public static bool IsNetworkOrUncPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            string trimmed = path.Trim();
+            if (trimmed.Length >= 2 && IsDirectorySeparator(trimmed[0]) && IsDirectorySeparator(trimmed[1]))
+                return true;
+
+            if (trimmed.Length >= 8 &&
+                IsDirectorySeparator(trimmed[0]) &&
+                trimmed[1] == '?' &&
+                trimmed[2] == '?' &&
+                IsDirectorySeparator(trimmed[3]) &&
+                trimmed.AsSpan(4, 3).Equals("UNC", StringComparison.OrdinalIgnoreCase) &&
+                IsDirectorySeparator(trimmed[7]))
+                return true;
+
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri uri) && uri.IsUnc)
+                return true;
+
+            return false;
+        }
+
+        private static bool IsDirectorySeparator(char c) => c == '\\' || c == '/';
+
         public int version;
 
         public List<string> hipPaths;

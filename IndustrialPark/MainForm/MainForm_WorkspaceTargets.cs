@@ -359,6 +359,13 @@ public partial class MainForm
             CreateGameCubeBanner b = new CreateGameCubeBanner(bannerPath);
             b.Show(form);
         }
+
+        public void OnProjectNetworkPathBlocked(string projectPath) =>
+            MessageBox.Show(
+                $"Blocked loading project from network/UNC path \"{projectPath}\". Network paths are not allowed when loading projects.",
+                "Blocked Network Path",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
     }
 
     private sealed class MainFormProjectWorkspaceTarget(MainForm form) : IProjectWorkspaceTarget
@@ -395,6 +402,13 @@ public partial class MainForm
                 "File not Found",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+
+        public void OnArchiveNetworkPathBlocked(string path) =>
+            MessageBox.Show(
+                $"Blocked opening archive from network/UNC path \"{path}\". Network paths are not allowed when loading projects.",
+                "Blocked Network Path",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
 
         public SharpDX.Vector3 CameraPosition
         {

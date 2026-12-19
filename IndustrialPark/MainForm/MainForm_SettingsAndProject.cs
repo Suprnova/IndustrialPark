@@ -359,6 +359,17 @@ public partial class MainForm
     {
         try
         {
+            if (ProjectJson.IsNetworkOrUncPath(projectPath))
+            {
+                if (!IsDisposed && !Disposing && !IsShutdownRequested && !cancellationToken.IsCancellationRequested)
+                    MessageBox.Show(
+                        $"Blocked loading project from network/UNC path \"{projectPath}\". Network paths are not allowed when loading projects.",
+                        "Blocked Network Path",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                return;
+            }
+
             string json = await File.ReadAllTextAsync(projectPath, cancellationToken);
             if (IsDisposed || Disposing || IsShutdownRequested || cancellationToken.IsCancellationRequested)
                 return;
@@ -396,6 +407,9 @@ public partial class MainForm
 
     private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true, CancellationToken cancellationToken = default)
     {
+        if (project == null)
+            return;
+
         await settingsAndProjectCoordinator.ApplyProjectAsync(
             project,
             new MainFormProjectWorkspaceTarget(this),
