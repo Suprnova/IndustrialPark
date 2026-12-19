@@ -122,4 +122,79 @@ public static class ArchiveEditorShortcutRouter
             return false;
         }
     }
+
+    public static bool Dispatch(ArchiveEditorShortcutAction action, ArchiveEditorShortcutHandlers handlers)
+    {
+        ArgumentNullException.ThrowIfNull(handlers);
+
+        switch (action)
+        {
+            case ArchiveEditorShortcutAction.Redo:
+                handlers.Redo?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.Undo:
+                handlers.Undo?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.NewArchive:
+                handlers.NewArchive?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.OpenArchive:
+                handlers.OpenArchive?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.CloseArchive:
+                handlers.CloseArchive?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.RemoveSelectedAssets:
+                handlers.RemoveSelectedAssets?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.SaveArchive:
+                handlers.SaveArchive?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.ImportAsset:
+                handlers.ImportAsset?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.DuplicateSelectedAssets:
+                handlers.DuplicateSelectedAssets?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.CopySelectedAssets:
+                handlers.CopySelectedAssets?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.PasteAssets:
+                handlers.PasteAssets?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.OpenInternalEditors:
+                handlers.OpenInternalEditors?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.EditHeader:
+                handlers.EditHeader?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.SelectAllAssets:
+                handlers.SelectAllAssets?.Invoke();
+                return true;
+            case ArchiveEditorShortcutAction.FocusFindAsset:
+                handlers.FocusFindAsset?.Invoke();
+                return true;
+            default:
+                return false;
+        }
+    }
+}
+
+public sealed class ArchiveEditorShortcutHandlers
+{
+    public Action Redo { get; init; }
+    public Action Undo { get; init; }
+    public Action NewArchive { get; init; }
+    public Action OpenArchive { get; init; }
+    public Action CloseArchive { get; init; }
+    public Action RemoveSelectedAssets { get; init; }
+    public Action SaveArchive { get; init; }
+    public Action ImportAsset { get; init; }
+    public Action DuplicateSelectedAssets { get; init; }
+    public Action CopySelectedAssets { get; init; }
+    public Action PasteAssets { get; init; }
+    public Action OpenInternalEditors { get; init; }
+    public Action EditHeader { get; init; }
+    public Action SelectAllAssets { get; init; }
+    public Action FocusFindAsset { get; init; }
 }

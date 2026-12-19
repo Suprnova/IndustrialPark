@@ -19,45 +19,14 @@ public partial class ArchiveEditor
         Func<AssetRecord, bool> requiresOverwriteConfirmation,
         Func<AssetRecord, DialogResult> showOverwriteDialog,
         Func<AssetRecord, AssetRecord> showRetryHeaderDialog,
-        Func<AssetRecord, bool> confirmAssetTypes)
-    {
-        if (canContinue == null || !canContinue() || showInitialHeaderDialog == null)
-            return null;
-
-        AssetRecord record = showInitialHeaderDialog();
-        if (record == null || !canContinue())
-            return null;
-
-        while (requiresOverwriteConfirmation != null && requiresOverwriteConfirmation(record))
-        {
-            DialogResult result = showOverwriteDialog != null
-                ? showOverwriteDialog(record)
-                : DialogResult.Cancel;
-            if (!canContinue())
-                return null;
-
-            if (result == DialogResult.Yes)
-                break;
-            if (result == DialogResult.No)
-            {
-                record = showRetryHeaderDialog != null ? showRetryHeaderDialog(record) : null;
-                if (record == null || !canContinue())
-                    return null;
-            }
-            else
-            {
-                return null;
-            }
-        }
-
-        if (confirmAssetTypes != null)
-        {
-            if (!confirmAssetTypes(record) || !canContinue())
-                return null;
-        }
-
-        return record;
-    }
+        Func<AssetRecord, bool> confirmAssetTypes) =>
+        ArchiveEditorAsyncGuard.ResolveAssetHeaderWithArchiveGuard(
+            canContinue,
+            showInitialHeaderDialog,
+            requiresOverwriteConfirmation,
+            showOverwriteDialog,
+            showRetryHeaderDialog,
+            confirmAssetTypes);
 
     private void buttonImportAsset_Click(object sender, EventArgs e)
     {

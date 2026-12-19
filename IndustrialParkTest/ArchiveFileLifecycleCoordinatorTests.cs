@@ -1,0 +1,354 @@
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class ArchiveFileLifecycleCoordinatorTests
+{
+    private static Archive CreateArchive() =>
+        new(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false);
+
+    private static ArchiveFileLifecycleCoordinator CreateCoordinator(
+        AsyncProgressOperationHost host,
+        Func<Archive> getArchive,
+        Action<Archive> setArchive,
+        Func<bool> isDisposed = null,
+        Func<bool> isClosing = null,
+        IArchiveDisposalCoordinator disposalCoordinator = null) =>
+        new(
+            host,
+            disposalCoordinator ?? new ArchiveDisposalCoordinator(),
+            isDisposed ?? (() => false),
+            () => false,
+            isClosing ?? (() => false),
+            getArchive,
+            setArchive);
+
+    [Fact]
+    public async Task ConfirmUnsavedChangesAsync_CoversAllChoicesAndSaveFailure()
+    {
+        Assert.True(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => false, () => UnsavedChangesChoice.Cancel, () => Task.FromResult(false), () => true));
+
+        Assert.True(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => true, () => UnsavedChangesChoice.Discard, () => Task.FromResult(false), () => true));
+
+        Assert.False(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => true, () => UnsavedChangesChoice.Cancel, () => Task.FromResult(true), () => true));
+
+        Assert.True(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => true, () => UnsavedChangesChoice.Save, () => Task.FromResult(true), () => true));
+
+        Assert.False(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => true, () => UnsavedChangesChoice.Save, () => Task.FromResult(false), () => true));
+
+        Assert.False(await ArchiveFileLifecycleCoordinator.ConfirmUnsavedChangesAsync(
+            () => true, () => UnsavedChangesChoice.Save, () => Task.FromResult(true), () => false));
+    }
+
+    [Fact]
+    public void ConfirmDuplicateOpenFile_DetectsCaseInsensitiveFileNameMatches()
+    {
+        bool prompted = false;
+        Assert.True(ArchiveFileLifecycleCoordinator.ConfirmDuplicateOpenFile(
+            "/dir/level.hip",
+            ["/other/other.hip"],
+            _ => { prompted = true; return false; },
+            () => true));
+        Assert.False(prompted);
+
+        Assert.False(ArchiveFileLifecycleCoordinator.ConfirmDuplicateOpenFile(
+            "/dir/level.hip",
+            ["/other/level.hip"],
+            _ => { prompted = true; return false; },
+            () => true));
+        Assert.True(prompted);
+
+        Assert.True(ArchiveFileLifecycleCoordinator.ConfirmDuplicateOpenFile(
+            "/dir/level.hip",
+            ["/other/level.hip"],
+            _ => true,
+            () => true));
+    }
+
+    [Fact]
+    public async Task NewArchiveAsync_HappyPathCancelAndError()
+    {
+        Archive current = null;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool disposedOld = false;
+            Archive initialized = null;
+            bool ok = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => false,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                saveAsync: () => Task.FromResult(true),
+                promptNewArchive: () => new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false),
+                disposeArchive: _ => disposedOld = true,
+                createArchive: _ => CreateArchive(),
+                initializeNewArchive: a => initialized = a,
+                onError: _ => { });
+
+            Assert.True(ok);
+            Assert.True(disposedOld);
+            Assert.NotNull(current);
+            Assert.Same(current, initialized);
+
+            bool canceled = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => false,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                saveAsync: () => Task.FromResult(true),
+                promptNewArchive: () => null,
+                disposeArchive: _ => { },
+                createArchive: _ => CreateArchive(),
+                initializeNewArchive: _ => { },
+                onError: _ => { });
+
+            Assert.False(canceled);
+
+            Exception reported = null;
+            bool errored = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => false,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                saveAsync: () => Task.FromResult(true),
+                promptNewArchive: () => new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false),
+                disposeArchive: _ => { },
+                createArchive: _ => throw new InvalidOperationException("create boom"),
+                initializeNewArchive: _ => { },
+                onError: ex => reported = ex);
+
+            Assert.False(errored);
+            Assert.Equal("create boom", reported?.Message);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenFileAsync_HappyPathErrorAndDisposedCleanup()
+    {
+        Archive current = null;
+        bool isDisposed = false;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a, isDisposed: () => isDisposed);
+
+            int pauseDisposed = 0;
+            bool applied = false;
+            EditorUpdateKind? updateKind = null;
+
+            bool ok = await coordinator.OpenFileAsync(
+                fileName: "hb01.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => pauseDisposed++),
+                openArchive: (_, _, _) => new ArchiveOpenResult
+                {
+                    Archive = CreateArchive(),
+                    Errors = []
+                },
+                applyOpenResult: (_, result) =>
+                {
+                    current = result.Archive;
+                    applied = true;
+                },
+                showOpenError: _ => { },
+                onEditorUpdate: kind => updateKind = kind,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.True(applied);
+            Assert.Equal(1, pauseDisposed);
+            Assert.Equal(EditorUpdateKind.All, updateKind);
+
+            string shownError = null;
+            bool failed = await coordinator.OpenFileAsync(
+                fileName: "bad.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => pauseDisposed++),
+                openArchive: (_, _, _) => throw new InvalidOperationException("corrupt hip"),
+                applyOpenResult: (_, _) => { },
+                showOpenError: msg => shownError = msg,
+                onEditorUpdate: _ => { },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(failed);
+            Assert.Contains("corrupt hip", shownError);
+            Assert.Equal(2, pauseDisposed);
+
+            // Simulate form becoming disposed during async load: archive must be released, not applied
+            Archive leakedArchive = CreateArchive();
+            bool appliedAfterDispose = false;
+            bool disposedResult = await coordinator.OpenFileAsync(
+                fileName: "late.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => pauseDisposed++),
+                openArchive: (_, _, _) =>
+                {
+                    isDisposed = true;
+                    return new ArchiveOpenResult { Archive = leakedArchive, Errors = [] };
+                },
+                applyOpenResult: (_, _) => appliedAfterDispose = true,
+                showOpenError: _ => { },
+                onEditorUpdate: _ => { },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(disposedResult);
+            Assert.False(appliedAfterDispose);
+            Assert.Equal(3, pauseDisposed);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TryResolveSaveTargetAndBackup_HandlesPromptYesNoCancelAndNonExistentFile()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+
+            Assert.True(coordinator.TryResolveSaveTargetAndBackup(
+                "level.hip", null, _ => false, _ => UnsavedChangesChoice.Cancel, out string target, out bool backup));
+            Assert.Equal("level.hip", target);
+            Assert.False(backup);
+
+            Assert.True(coordinator.TryResolveSaveTargetAndBackup(
+                "level.hip", null, _ => true, _ => UnsavedChangesChoice.Save, out _, out backup));
+            Assert.True(backup);
+
+            Assert.True(coordinator.TryResolveSaveTargetAndBackup(
+                "level.hip", null, _ => true, _ => UnsavedChangesChoice.Discard, out _, out backup));
+            Assert.False(backup);
+
+            Assert.False(coordinator.TryResolveSaveTargetAndBackup(
+                "level.hip", null, _ => true, _ => UnsavedChangesChoice.Cancel, out _, out _));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_HappyPathAndError()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+
+            bool wrote = false;
+            bool applied = false;
+            bool ok = await coordinator.SaveArchiveAsync(
+                path: "/tmp/test.hip",
+                createBackupSetting: false,
+                fileExists: _ => false,
+                promptBackupChoice: _ => UnsavedChangesChoice.Discard,
+                showError: _ => { },
+                captureSnapshot: (a, p, b) => a.CaptureSaveSnapshot(p, b),
+                writeSnapshot: _ => wrote = true,
+                applySavedSnapshot: (_, _) => applied = true,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.True(wrote);
+            Assert.True(applied);
+
+            string error = null;
+            bool failed = await coordinator.SaveArchiveAsync(
+                path: "/tmp/test.hip",
+                createBackupSetting: false,
+                fileExists: _ => false,
+                promptBackupChoice: _ => UnsavedChangesChoice.Discard,
+                showError: msg => error = msg,
+                captureSnapshot: (a, p, b) => a.CaptureSaveSnapshot(p, b),
+                writeSnapshot: _ => throw new InvalidOperationException("disk error"),
+                applySavedSnapshot: (_, _) => { },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(failed);
+            Assert.Contains("disk error", error);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void DisposeArchive_ClearsReferenceAndRunsLifecycleCallbacks()
+    {
+        Archive current = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+        var order = new List<string>();
+        coordinator.DisposeArchive(
+            showProgressBar: false,
+            stopPendingUiWork: () => order.Add("stop"),
+            createProgress: () => null,
+            beforeDispose: () => order.Add("before"),
+            beginTextureUpdates: () => order.Add("texBegin"),
+            endTextureUpdates: () => order.Add("texEnd"),
+            afterDisposeCleanup: () => order.Add("after"));
+
+        Assert.Null(current);
+        Assert.Equal(["stop", "before", "texBegin", "texEnd", "after"], order);
+    }
+
+    [Fact]
+    public void FilterSignificantOpenErrorsAndFormatTextureDisplayErrors_FilterAndFormatCorrectly()
+    {
+        var filtered = ArchiveFileLifecycleCoordinator.FilterSignificantOpenErrors([
+            new AssetError { assetID = 1u, assetName = "ok", assetType = new AssetKind(AssetType.Marker), reason = ErrorReason.NoError, exception = "" },
+            new AssetError { assetID = 2u, assetName = "nodata", assetType = new AssetKind(AssetType.Marker), reason = ErrorReason.NoData, exception = "" },
+            new AssetError { assetID = 3u, assetName = "broken", assetType = new AssetKind(AssetType.Marker), reason = ErrorReason.ParseException, exception = "boom" }
+        ]);
+        Assert.Single(filtered);
+        Assert.Equal(3u, filtered[0].assetID);
+
+        Assert.Null(ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors(null));
+        Assert.Null(ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors([]));
+        Assert.Equal("single error", ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors([
+            new TextureDecodeError(1u, "tex1", "single error")
+        ]));
+
+        string multi = ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors([
+            new TextureDecodeError(1u, "tex1", "err1"),
+            new TextureDecodeError(2u, "tex2", "err2")
+        ]);
+        Assert.Contains("2 texture(s)", multi);
+        Assert.Contains("err1", multi);
+        Assert.Contains("err2", multi);
+    }
+
+    private sealed class TrackingScope(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
+}

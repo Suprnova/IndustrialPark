@@ -11,12 +11,8 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class ArchiveEditor
 {
-    private void CancelPendingSelectionUpdate()
-    {
-        selectionUpdatePending = false;
-        pendingClearOtherEditors = true;
-        selectionUpdateGeneration++;
-    }
+    private void CancelPendingSelectionUpdate() =>
+        selectionCoordinator.CancelPendingSelectionUpdate();
 
     private void listViewAssets_SelectedIndexChanged(object sender, EventArgs e)
     {
@@ -24,31 +20,16 @@ public partial class ArchiveEditor
             return;
 
         bool shouldClearOthers = ArchiveEditorShortcutRouter.ShouldClearOtherEditorsOnSelection(Control.ModifierKeys);
-        if (!selectionUpdatePending)
-        {
-            selectionUpdatePending = true;
-            pendingClearOtherEditors = shouldClearOthers;
-            int generation = selectionUpdateGeneration;
-
-            if (IsHandleCreated)
-                BeginInvoke(() => ApplyListViewSelectionChanged(generation));
-            else
-                ApplyListViewSelectionChanged(generation);
-        }
-        else if (!shouldClearOthers)
-        {
-            pendingClearOtherEditors = false;
-        }
+        selectionCoordinator.QueueSelectionChanged(
+            shouldClearOthers,
+            scheduleDeferred: IsHandleCreated ? action => BeginInvoke(action) : null,
+            applySelectionChanged: ApplyListViewSelectionChanged);
     }
 
     private void ApplyListViewSelectionChanged(int generation)
     {
-        if (generation != selectionUpdateGeneration)
+        if (!selectionCoordinator.TryConsumePendingSelectionUpdate(generation, out bool clearOtherEditors))
             return;
-
-        selectionUpdatePending = false;
-        bool clearOtherEditors = pendingClearOtherEditors;
-        pendingClearOtherEditors = true;
 
         if (IsDisposed || archive == null)
             return;
@@ -60,7 +41,6 @@ public partial class ArchiveEditor
                 ae.ClearSelectedAssets();
 
         selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
-
         SetMenuItemsEnabled();
     }
 
@@ -71,20 +51,9 @@ public partial class ArchiveEditor
         bool useBeginUpdate = true)
     {
         CancelPendingSelectionUpdate();
-        using (BeginUiMutation())
-        {
-            if (useBeginUpdate)
-                listViewAssets.BeginUpdate();
-            try
-            {
-                mutateListView?.Invoke();
-            }
-            finally
-            {
-                if (useBeginUpdate)
-                    listViewAssets.EndUpdate();
-            }
-        }
+        listViewBatchAdapter.RunBatchedUiMutation(
+            () => mutateListView?.Invoke(),
+            useBeginUpdate: useBeginUpdate);
 
         if (clearSelection)
             selectionManager.UnselectAll();
@@ -97,58 +66,33 @@ public partial class ArchiveEditor
         SetMenuItemsEnabled();
     }
 
-    public void ClearSelectedAssets()
-    {
+    public void ClearSelectedAssets() =>
         SyncSelectionMutation(
             () => listViewAssets.SelectedIndices.Clear(),
             clearSelection: true,
             useBeginUpdate: false);
-    }
 
     public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
 
-    public void SetSelectedHost(AssetHost host, bool addToSelection = false, bool toggleSelection = false)
-    {
-        var selected = new List<AssetHost>();
-        if (addToSelection || toggleSelection)
-            selected.AddRange(selectionManager.SelectedHosts);
-        if (host != null)
-        {
-            if (toggleSelection && selected.Contains(host))
-                selected.Remove(host);
-            else
-                selected.Add(host);
-        }
-        SetSelectedHosts(selected);
-    }
+    public void SetSelectedHost(AssetHost host, bool addToSelection = false, bool toggleSelection = false) =>
+        SetSelectedHosts(ArchiveSelectionCoordinator.BuildUpdatedSelection(
+            selectionManager.SelectedHosts,
+            host,
+            addToSelection,
+            toggleSelection));
 
-    public void SetSelectedAsset(Asset asset, bool addToSelection = false, bool toggleSelection = false)
-    {
-        AssetHost host = asset == null
-            ? null
-            : archive != null && archive.TryGetHost(asset.assetID, out var existingHost)
-                ? existingHost
-                : AssetHost.FromLegacy(asset, archive?.Platform ?? Platform.GameCube, asset.alignment);
-        SetSelectedHost(host, addToSelection, toggleSelection);
-    }
+    public void SetSelectedAsset(Asset asset, bool addToSelection = false, bool toggleSelection = false) =>
+        SetSelectedHost(
+            ArchiveSelectionCoordinator.ResolveLegacyHost(archive, asset),
+            addToSelection,
+            toggleSelection);
 
     internal static bool TryBuildSelectionWithoutAsset(
         Archive archive,
         uint? assetID,
         IEnumerable<AssetHost> selectedHosts,
-        out List<AssetHost> updatedSelection)
-    {
-        updatedSelection = null;
-        if (archive == null || !assetID.HasValue || !archive.ContainsAsset(assetID.Value))
-            return false;
-
-        var hosts = selectedHosts?.ToList() ?? [];
-        if (hosts.RemoveAll(h => h != null && h.AssetID == assetID.Value) == 0)
-            return false;
-
-        updatedSelection = hosts;
-        return true;
-    }
+        out List<AssetHost> updatedSelection) =>
+        ArchiveSelectionCoordinator.TryBuildSelectionWithoutAsset(archive, assetID, selectedHosts, out updatedSelection);
 
     public void RemoveFromSelection(uint? assetID)
     {
@@ -164,17 +108,10 @@ public partial class ArchiveEditor
             return;
         }
 
-        var hosts = new List<AssetHost>();
-        if (assets != null)
-        {
-            foreach (Asset a in assets)
-            {
-                if (a != null && archive.TryGetHost(a.assetID, out var existingHost) && ReferenceEquals(existingHost.LegacyAsset, a))
-                    hosts.Add(existingHost);
-            }
-        }
-
-        SetSelectedHosts(hosts, clearIfEmpty, dontChangeType);
+        SetSelectedHosts(
+            ArchiveSelectionCoordinator.ResolveOwnedLegacyHosts(archive, assets),
+            clearIfEmpty,
+            dontChangeType);
     }
 
     internal int SetSelectedHostsCallCount { get; private set; }
@@ -203,14 +140,11 @@ public partial class ArchiveEditor
             host => archive.TryGetHost(host.AssetID, out var existingHost) && ReferenceEquals(existingHost, host),
             archive.GetLayerFromAssetID,
             isSearchActive: assetListController.IsSearchActive,
-            currentlyListedIds: new ListedAssetIdSet(listViewItemsByAssetId));
+            currentlyListedIds: new ListedAssetIdSet<ListViewItem>(listViewItemsByAssetId));
 
         if (target.Action == AssetSelectionAction.ClearSelection)
         {
-            SyncSelectionMutation(
-                () => listViewAssets.SelectedIndices.Clear(),
-                clearSelection: true,
-                useBeginUpdate: false);
+            ClearSelectedAssets();
             return;
         }
 
@@ -240,9 +174,6 @@ public partial class ArchiveEditor
         SetMenuItemsEnabled();
     }
 
-    /// <summary>
-    /// Selects <paramref name="hosts"/> among the rows in the asset list.
-    /// </summary>
     private bool SelectListedHosts(IReadOnlyList<AssetHost> hosts, bool addMissingAssets = false)
     {
         if (hosts == null || hosts.Count == 0)
@@ -295,7 +226,6 @@ public partial class ArchiveEditor
             listViewAssets.EnsureVisible(firstRowIndex);
 
         Program.EditorManager?.OpenAutoDockedEditors(hosts, this);
-
         return true;
     }
 
@@ -303,10 +233,9 @@ public partial class ArchiveEditor
 
     private void checkBoxTemplateFocus_CheckedChanged(object sender, EventArgs e)
     {
-        if (checkBoxTemplateFocus.Checked)
-            checkBoxTemplateFocus.BackColor = Program.IsDarkMode ? Color.DarkGreen : Color.LightGreen;
-        else
-            checkBoxTemplateFocus.BackColor = Program.IsDarkMode ? SystemColors.Control : SystemColors.ActiveBorder;
+        checkBoxTemplateFocus.BackColor = checkBoxTemplateFocus.Checked
+            ? (Program.IsDarkMode ? Color.DarkGreen : Color.LightGreen)
+            : (Program.IsDarkMode ? SystemColors.Control : SystemColors.ActiveBorder);
     }
 
     public void SetTargetedOff() => checkBoxTemplateFocus.Checked = false;
@@ -345,18 +274,8 @@ public partial class ArchiveEditor
         });
     }
 
-    public void HideAssets(HashSet<Asset> assets)
-    {
-        if (assets == null || assets.Count == 0 || archive == null)
-            return;
-
-        var hosts = new HashSet<AssetHost>();
-        foreach (var asset in assets)
-            if (asset != null && archive.TryGetHost(asset.assetID, out var host))
-                hosts.Add(host);
-
-        HideAssets(hosts);
-    }
+    public void HideAssets(HashSet<Asset> assets) =>
+        HideAssets(ArchiveSelectionCoordinator.ResolveLegacyHostSet(archive, assets));
 
     public void Unhide(HashSet<AssetHost> hosts)
     {
@@ -389,35 +308,12 @@ public partial class ArchiveEditor
         });
     }
 
-    public void Unhide(HashSet<Asset> assets)
-    {
-        if (assets == null || assets.Count == 0 || archive == null)
-            return;
-
-        var hosts = new HashSet<AssetHost>();
-        foreach (var asset in assets)
-            if (asset != null && archive.TryGetHost(asset.assetID, out var host))
-                hosts.Add(host);
-
-        Unhide(hosts);
-    }
+    public void Unhide(HashSet<Asset> assets) =>
+        Unhide(ArchiveSelectionCoordinator.ResolveLegacyHostSet(archive, assets));
 
     public void HideAssets(IEnumerable<uint> assetIDs)
     {
-        if (archive == null || assetIDs == null)
-            return;
-
-        HashSet<uint> hiddenIDs = null;
-        foreach (var u in assetIDs)
-        {
-            if (archive.TryGetHost(u, out AssetHost host))
-            {
-                if (!host.IsInvisible)
-                    host.IsInvisible = true;
-                (hiddenIDs ??= []).Add(u);
-            }
-        }
-
+        HashSet<uint> hiddenIDs = ArchiveSelectionCoordinator.HideArchiveHostsById(archive, assetIDs);
         if (hiddenIDs == null || hiddenIDs.Count == 0)
             return;
 
@@ -431,17 +327,11 @@ public partial class ArchiveEditor
         if (itemsToUncheck.Count == 0)
             return;
 
-        using var _ = BeginUiMutation();
-        listViewAssets.BeginUpdate();
-        try
+        listViewBatchAdapter.RunBatchedUiMutation(() =>
         {
             foreach (ListViewItem item in itemsToUncheck)
                 item.Checked = false;
-        }
-        finally
-        {
-            listViewAssets.EndUpdate();
-        }
+        });
     }
 
     public bool UnhideAllAssets()
@@ -449,28 +339,13 @@ public partial class ArchiveEditor
         if (archive == null)
             return false;
 
-        bool unhid = false;
-        foreach (var host in archive.Hosts)
-            if (host.IsInvisible)
-            {
-                host.IsInvisible = false;
-                unhid = true;
-            }
-
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        listViewAssets.BeginUpdate();
-        try
+        bool unhid = ArchiveSelectionCoordinator.UnhideAllArchiveHosts(archive);
+        listViewBatchAdapter.RunBatchedUiMutation(() =>
         {
             foreach (ListViewItem item in listViewAssets.Items)
                 if (!item.Checked)
                     item.Checked = true;
-        }
-        finally
-        {
-            listViewAssets.EndUpdate();
-            programIsChangingStuff = prevChanging;
-        }
+        });
         return unhid;
     }
 

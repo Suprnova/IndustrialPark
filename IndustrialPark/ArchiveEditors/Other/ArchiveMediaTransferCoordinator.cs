@@ -1,0 +1,463 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public sealed partial class ArchiveMediaTransferCoordinator
+{
+    private readonly AsyncProgressOperationHost asyncOperationHost;
+    private readonly Func<bool> isDisposed;
+    private readonly Func<bool> isDisposing;
+    private readonly Func<bool> isClosing;
+    private readonly Func<Archive> getCurrentArchive;
+    private readonly Func<IDisposable> beginTransactionScope;
+
+    public ArchiveMediaTransferCoordinator(
+        AsyncProgressOperationHost asyncOperationHost,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<Archive> getCurrentArchive,
+        Func<IDisposable> beginTransactionScope)
+    {
+        ArgumentNullException.ThrowIfNull(asyncOperationHost);
+        ArgumentNullException.ThrowIfNull(getCurrentArchive);
+        ArgumentNullException.ThrowIfNull(beginTransactionScope);
+
+        this.asyncOperationHost = asyncOperationHost;
+        this.isDisposed = isDisposed ?? (() => false);
+        this.isDisposing = isDisposing ?? (() => false);
+        this.isClosing = isClosing ?? (() => false);
+        this.getCurrentArchive = getCurrentArchive;
+        this.beginTransactionScope = beginTransactionScope;
+    }
+
+    internal static List<ArchiveEditor.RawAssetExportItem> CaptureRawAssetExportSnapshot(
+        IEnumerable<AssetHost> hosts,
+        GameVersion game,
+        Platform platform)
+    {
+        var items = new List<ArchiveEditor.RawAssetExportItem>();
+        if (hosts == null)
+            return items;
+
+        foreach (var host in hosts)
+        {
+            string fileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
+            try
+            {
+                byte[] raw = host.ToAssetRecord(game, platform).Data;
+                byte[] detached = raw != null ? (byte[])raw.Clone() : [];
+                items.Add(new ArchiveEditor.RawAssetExportItem(fileName, detached));
+            }
+            catch (Exception ex)
+            {
+                items.Add(new ArchiveEditor.RawAssetExportItem(fileName, null, $"Unable to export {fileName}: {ex.Message}"));
+            }
+        }
+        return items;
+    }
+
+    internal static List<string> ExportRawAssetSnapshot(
+        IReadOnlyList<ArchiveEditor.RawAssetExportItem> exportItems,
+        string outputFolder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default,
+        Action<string, byte[]> writeBytes = null)
+    {
+        writeBytes ??= File.WriteAllBytes;
+        var errors = new List<string>();
+        for (int i = 0; i < exportItems.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = exportItems[i];
+            progress?.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
+            if (item.CaptureError != null)
+            {
+                errors.Add(item.CaptureError);
+            }
+            else
+            {
+                try
+                {
+                    writeBytes(Path.Combine(outputFolder, item.FileName), item.Data ?? []);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"Unable to export {item.FileName}: {ex.Message}");
+                }
+            }
+            progress?.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
+        }
+        return errors;
+    }
+
+    public async Task<bool> ImportTexturesAsync(
+        Func<Archive, Task<(List<AssetRecord> Records, bool Overwrite)>> getAssetsAsync,
+        Func<int> getSelectedLayerIndex,
+        Action populateLayerComboBox,
+        Func<int> getLayerComboItemCount,
+        Action<int, string> updateLayerLabel,
+        Action<int> setRequestedAndSelectedLayerIndex,
+        Action<EditorUpdateKind> onEditorUpdate,
+        Action<List<AssetHost>> setSelectedHosts,
+        Action<bool> setSkipNextSelectionRefresh,
+        Action showNewLayerCreatedNotice)
+    {
+        ArgumentNullException.ThrowIfNull(getAssetsAsync);
+        ArgumentNullException.ThrowIfNull(getSelectedLayerIndex);
+
+        if (!TryCaptureArchive(out Archive targetArchive))
+            return false;
+
+        bool imported = false;
+        await asyncOperationHost.RunGuardedAsync(async () =>
+        {
+            var (records, overwrite) = await getAssetsAsync(targetArchive);
+            if (records == null || !CanContinue(targetArchive))
+                return;
+
+            var (hosts, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
+                targetArchive.AutoLayers,
+                getSelectedLayerIndex(),
+                targetArchive.LayerCount,
+                targetArchive.GetLayerTypeGeneric,
+                targetArchive.CreateNewTextureLayer,
+                beginTransactionScope,
+                targetLayerIndex => targetArchive.ImportAssetHosts(records, targetLayerIndex, overwrite),
+                populateLayerComboBox ?? (() => { }),
+                getLayerComboItemCount ?? (() => 0),
+                targetLayerIndex => updateLayerLabel?.Invoke(targetLayerIndex, targetArchive.LayerToString(targetLayerIndex)));
+
+            if (!CanContinue(targetArchive))
+                return;
+
+            if (!targetArchive.AutoLayers &&
+                ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                    targetArchive.AutoLayers,
+                    layerIndex,
+                    getLayerComboItemCount?.Invoke() ?? 0,
+                    out int safeLayerIndex))
+            {
+                setRequestedAndSelectedLayerIndex?.Invoke(safeLayerIndex);
+            }
+
+            onEditorUpdate?.Invoke(EditorUpdateKind.WorkspaceUi);
+            setSelectedHosts?.Invoke(hosts);
+            setSkipNextSelectionRefresh?.Invoke(hosts.Count != 0);
+            if (newLayerCreated && CanContinue(targetArchive))
+                showNewLayerCreatedNotice?.Invoke();
+            imported = true;
+        }, operationName: "Import Textures");
+
+        return imported;
+    }
+
+    public async Task<bool> ExportAllTexturesAsync(
+        Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder,
+        Action<string> showError,
+        Action<IReadOnlyList<string>> showWarnings,
+        Func<Archive, TexturePngExportSnapshot> captureSnapshot = null,
+        Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportPngs = null)
+    {
+        ArgumentNullException.ThrowIfNull(selectOutputFolder);
+
+        if (!TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
+            return false;
+
+        captureSnapshot ??= arch => TextureConverter.CapturePngExportSnapshot(arch.Assets.OfType<AssetRWTX>());
+        exportPngs ??= TextureConverter.ExportTexturesAsPng;
+
+        TexturePngExportSnapshot textureSnapshot = captureSnapshot(targetArchive);
+
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All Textures",
+            (progress, ct) =>
+            {
+                exportPngs(textureSnapshot, outputFolder, progress, ct);
+                return Task.CompletedTask;
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, textureSnapshot.Count, "Exporting textures..."));
+
+        if (!CanContinue(targetArchive))
+            return false;
+
+        if (outcome.Error != null)
+        {
+            showError?.Invoke($"Error exporting textures: {outcome.Error.Message}");
+            return false;
+        }
+
+        if (outcome.Succeeded && textureSnapshot.Warnings.Count > 0)
+            showWarnings?.Invoke(textureSnapshot.Warnings);
+
+        return outcome.Succeeded;
+    }
+
+    public async Task<bool> ImportTxdAsync(
+        Func<Archive, (bool Confirmed, string FileName)> selectTxdFile,
+        Func<int> getSelectedLayerIndex,
+        Action<int> setRequestedLayerIndex,
+        Action<IEnumerable<uint>> requestSelection,
+        Action<EditorUpdateKind> onEditorUpdate,
+        Action<string> showError,
+        Func<string, GameVersion, List<AssetRWTX>> importTxd = null)
+    {
+        ArgumentNullException.ThrowIfNull(selectTxdFile);
+        ArgumentNullException.ThrowIfNull(getSelectedLayerIndex);
+
+        if (!TryPromptWithGuard(selectTxdFile, out Archive targetArchive, out string fileName))
+            return false;
+
+        importTxd ??= TextureConverter.ImportTXD;
+        GameVersion game = targetArchive.Game;
+
+        AsyncOperationOutcome<List<AssetRWTX>> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Import TXD",
+            (_, _) => Task.FromResult(importTxd(fileName, game)),
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(fileName)}..."));
+
+        if (!outcome.Executed || outcome.Canceled || !CanContinue(targetArchive))
+            return false;
+
+        if (outcome.Error != null)
+        {
+            showError?.Invoke($"Error importing TXD: {outcome.Error.Message}");
+            return false;
+        }
+
+        if (outcome.Result == null)
+            return false;
+
+        try
+        {
+            List<AssetHost> hosts;
+            using (beginTransactionScope())
+            {
+                hosts = targetArchive.AddMultipleAssetHosts(
+                    outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, targetArchive.Game, targetArchive.Platform, targetArchive.FormatProfile)),
+                    getSelectedLayerIndex(),
+                    true);
+            }
+
+            if (hosts.Count > 0 && CanContinue(targetArchive))
+            {
+                if (!targetArchive.AutoLayers)
+                {
+                    int targetLayerIndex = targetArchive.GetLayerFromAssetID(hosts[0].AssetID);
+                    if (targetLayerIndex < 0)
+                    {
+                        int selected = getSelectedLayerIndex();
+                        targetLayerIndex = selected >= 0 ? selected : 0;
+                    }
+
+                    if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        targetArchive.AutoLayers,
+                        targetLayerIndex,
+                        targetArchive.LayerCount,
+                        out int safeLayerIndex))
+                    {
+                        setRequestedLayerIndex?.Invoke(safeLayerIndex);
+                    }
+                }
+
+                requestSelection?.Invoke(hosts.Select(host => host.AssetID));
+                onEditorUpdate?.Invoke(EditorUpdateKind.WorkspaceUi);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (CanContinue(targetArchive))
+                showError?.Invoke($"Error importing TXD: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task<bool> ExportTxdAsync(
+        Func<Archive, (bool Confirmed, string FileName)> selectOutputFile,
+        Action<string> showError,
+        Action<IReadOnlyList<string>> showWarnings,
+        Func<Archive, TextureTxdExportSnapshot> captureSnapshot = null,
+        Action<TextureTxdExportSnapshot, string, IArchivePromptService> exportTxd = null)
+    {
+        ArgumentNullException.ThrowIfNull(selectOutputFile);
+
+        if (!TryPromptWithGuard(selectOutputFile, out Archive targetArchive, out string fileName))
+            return false;
+
+        captureSnapshot ??= arch => TextureConverter.CaptureTxdExportSnapshot(arch.Assets.OfType<AssetRWTX>());
+        exportTxd ??= TextureConverter.ExportTXD;
+
+        TextureTxdExportSnapshot txdSnapshot = captureSnapshot(targetArchive);
+        var promptCollector = new CollectingPromptService();
+
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export TXD",
+            (_, _) =>
+            {
+                exportTxd(txdSnapshot, fileName, promptCollector);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+
+        if (!CanContinue(targetArchive))
+            return false;
+
+        if (outcome.Error != null)
+        {
+            showError?.Invoke($"Error exporting TXD: {outcome.Error.Message}");
+            return false;
+        }
+
+        if (promptCollector.Messages.Count > 0)
+            showWarnings?.Invoke(promptCollector.Messages);
+
+        return outcome.Succeeded;
+    }
+
+    public async Task<bool> ExportRawAssetsAsync(
+        IReadOnlyList<AssetHost> selectedHosts,
+        Func<Archive, string, (bool Confirmed, string FileName)> selectSingleSaveFile,
+        Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder,
+        Action<string> showError,
+        Action<IReadOnlyList<string>> showWarnings,
+        Action<string, byte[]> writeBytes = null)
+    {
+        if (selectedHosts == null || selectedHosts.Count == 0)
+            return false;
+
+        writeBytes ??= File.WriteAllBytes;
+
+        if (selectedHosts.Count == 1)
+        {
+            var host = selectedHosts[0];
+            string assetFileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
+
+            if (!TryPromptWithGuard(arch => selectSingleSaveFile(arch, assetFileName), out Archive targetArchive, out string targetFileName))
+                return false;
+
+            byte[] detachedData;
+            try
+            {
+                byte[] raw = host.ToAssetRecord(targetArchive.Game, targetArchive.Platform).Data;
+                detachedData = raw != null ? (byte[])raw.Clone() : [];
+            }
+            catch (Exception ex)
+            {
+                if (CanContinue(targetArchive))
+                    showError?.Invoke("Unable to export asset raw data: " + ex.Message);
+                return false;
+            }
+
+            AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+                "Export Raw Asset",
+                (_, _) =>
+                {
+                    writeBytes(targetFileName, detachedData);
+                    return Task.CompletedTask;
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetFileName}..."));
+
+            if (outcome.Error != null && CanContinue(targetArchive))
+            {
+                showError?.Invoke("Unable to export asset raw data: " + outcome.Error.Message);
+                return false;
+            }
+
+            return outcome.Succeeded;
+        }
+        else
+        {
+            if (!TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
+                return false;
+
+            List<ArchiveEditor.RawAssetExportItem> exportItems =
+                CaptureRawAssetExportSnapshot(selectedHosts, targetArchive.Game, targetArchive.Platform);
+
+            AsyncOperationOutcome<List<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
+                "Export Raw Assets",
+                (progress, ct) => Task.FromResult(ExportRawAssetSnapshot(exportItems, outputFolder, progress, ct, writeBytes)),
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
+
+            if (!CanContinue(targetArchive))
+                return false;
+
+            if (outcome.Error != null)
+            {
+                showError?.Invoke("Unable to export asset raw data: " + outcome.Error.Message);
+                return false;
+            }
+
+            if (outcome.Succeeded && outcome.Result is { Count: > 0 })
+                showWarnings?.Invoke(outcome.Result);
+
+            return outcome.Succeeded;
+        }
+    }
+
+    private bool TryCaptureArchive(out Archive targetArchive)
+    {
+        targetArchive = null;
+        if (asyncOperationHost.IsRunning)
+            return false;
+
+        Archive current = getCurrentArchive();
+        if (!ArchiveEditorAsyncGuard.CanContinue(isDisposed(), isDisposing(), isClosing(), requireArchive: true, archive: current))
+            return false;
+
+        targetArchive = current;
+        return true;
+    }
+
+    private bool TryPromptWithGuard<TResult>(
+        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
+        out Archive targetArchive,
+        out TResult dialogResult) =>
+        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => asyncOperationHost.IsRunning,
+            isDisposed: isDisposed,
+            isDisposing: isDisposing,
+            isClosing: isClosing,
+            getCurrentArchive: getCurrentArchive,
+            showDialog: showDialog,
+            out targetArchive,
+            out dialogResult);
+
+    private bool TryPromptWithGuard<TResult>(
+        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
+        Func<Archive, TResult, bool> confirmStep,
+        out Archive targetArchive,
+        out TResult dialogResult) =>
+        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => asyncOperationHost.IsRunning,
+            isDisposed: isDisposed,
+            isDisposing: isDisposing,
+            isClosing: isClosing,
+            getCurrentArchive: getCurrentArchive,
+            showDialog: showDialog,
+            confirmStep: confirmStep,
+            out targetArchive,
+            out dialogResult);
+
+    private bool CanContinue(Archive expectedArchive) =>
+        ArchiveEditorAsyncGuard.CanContinue(
+            isDisposed(),
+            isDisposing(),
+            isClosing(),
+            requireArchive: true,
+            archive: getCurrentArchive(),
+            expectedArchive: expectedArchive);
+}
