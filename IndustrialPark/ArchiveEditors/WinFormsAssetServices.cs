@@ -1,4 +1,5 @@
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
@@ -118,8 +119,17 @@ internal static class WinFormsAssetServicesInitializer
             linkEditorService: WinFormsLinkEditorService.Instance,
             renderInvalidator: WinFormsAssetRenderInvalidator.Instance,
             isDarkModeProvider: static () => Program.IsDarkMode,
-            warningNotifier: static message => MessageBox.Show(message));
+            warningNotifier: ShowWarning);
 
         AssetMetadataRegistration.EnsureRegistered();
+    }
+
+    internal static void ShowWarning(string message)
+    {
+        var mainForm = Program.MainForm;
+        if (mainForm != null)
+            UiThreadMarshaler.Invoke(mainForm, () => MessageBox.Show(message));
+        else
+            MessageBox.Show(message);
     }
 }

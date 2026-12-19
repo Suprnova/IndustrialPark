@@ -35,8 +35,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
                     MessageBox.Show(message, title ?? string.Empty, MessageBoxButtons.OK, ToMessageBoxIcon(icon));
             }
 
-            if (Program.MainForm != null && Program.MainForm.InvokeRequired)
-                UiThreadMarshaler.Invoke(Program.MainForm, Show);
+            var mainForm = Program.MainForm;
+            if (mainForm != null)
+                UiThreadMarshaler.Invoke(mainForm, Show);
             else
                 Show();
         }
@@ -49,8 +50,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
                 MessageBoxButtons.YesNo,
                 ToMessageBoxIcon(icon)) == DialogResult.Yes;
 
-            return Program.MainForm != null && Program.MainForm.InvokeRequired
-                ? UiThreadMarshaler.InvokeOrDefault(Program.MainForm, Show)
+            var mainForm = Program.MainForm;
+            return mainForm != null
+                ? UiThreadMarshaler.InvokeOrDefault(mainForm, Show)
                 : Show();
         }
 
@@ -78,8 +80,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
                     pack.Value.dateString);
             }
 
-            return Program.MainForm != null && Program.MainForm.InvokeRequired
-                ? UiThreadMarshaler.InvokeOrDefault(Program.MainForm, Show)
+            var mainForm = Program.MainForm;
+            return mainForm != null
+                ? UiThreadMarshaler.InvokeOrDefault(mainForm, Show)
                 : Show();
         }
 
@@ -89,7 +92,31 @@ public sealed class WinFormsArchiveHost : IArchiveHost
             ref RWVersion? targetVersion,
             ref bool rememberForAll)
         {
-            return ChangeRWVersion.ChangeVersion(assetName, data, ref targetVersion, ref rememberForAll);
+            var mainForm = Program.MainForm;
+            if (mainForm == null)
+                return ChangeRWVersion.ChangeVersion(assetName, data, ref targetVersion, ref rememberForAll);
+
+            RWVersion? localTargetVersion = targetVersion;
+            bool localRememberForAll = rememberForAll;
+            bool executed = false;
+
+            byte[] result = UiThreadMarshaler.InvokeOrDefault(
+                mainForm,
+                () =>
+                {
+                    executed = true;
+                    return ChangeRWVersion.ChangeVersion(assetName, data, ref localTargetVersion, ref localRememberForAll);
+                },
+                defaultValue: data);
+
+            if (executed)
+            {
+                targetVersion = localTargetVersion;
+                rememberForAll = localRememberForAll;
+                return result;
+            }
+
+            return data;
         }
 
         private static MessageBoxIcon ToMessageBoxIcon(ArchivePromptIcon icon) => icon switch

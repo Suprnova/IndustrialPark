@@ -18,7 +18,15 @@ namespace IndustrialPark.ArchiveEditors
         {
             InitializeComponent();
             Text = assetName;
-            labelCurVersion.Text = new RWVersion(BitConverter.ToInt32(data.Skip(8).Take(4).ToArray())).ToString();
+            labelCurVersion.Text = ParseHeaderVersion(data).ToString();
+        }
+
+        internal static RWVersion ParseHeaderVersion(byte[] data)
+        {
+            if (data == null || data.Length < 12)
+                return RWVersion.Undefined;
+
+            return new RWVersion(BitConverter.ToInt32(data, 8));
         }
 
         public static byte[] ChangeVersion(string assetName, byte[] data, ref RWVersion? targetVersion, ref bool rememberForAll)
@@ -47,25 +55,57 @@ namespace IndustrialPark.ArchiveEditors
 
         private RWVersion TargetRWVersion => new RWVersion((byte)numericUpDownRenderware.Value, (byte)numericUpDownMajor.Value, (byte)numericUpDownMinor.Value, (byte)numericUpDownBinary.Value);
 
-        private static byte[] ModifyVersion(byte[] file, RWVersion? version)
+        internal static byte[] ModifyVersion(byte[] file, RWVersion? version) =>
+            ModifyVersion(file, version, ReadFileMethods.ReadRenderWareFile, ReadFileMethods.ExportRenderWareFile);
+
+        internal static byte[] ModifyVersion(
+            byte[] file,
+            RWVersion? version,
+            Func<byte[], RWSection[]> readSections,
+            Func<RWSection[], RWVersion, byte[]> exportSections)
         {
-            if (version == null || version == RWVersion.Undefined)
+            if (file == null || file.Length < 12 || version == null || version == RWVersion.Undefined || readSections == null || exportSections == null)
                 return file;
 
             ReadFileMethods.treatStuffAsByteArray = true;
             try
             {
-                RWSection[] rws = ReadFileMethods.ReadRenderWareFile(file);
+                RWSection[] rws = readSections(file);
+                if (rws == null || rws.Length == 0)
+                    return file;
 
-                if (rws[0] is Clump_0010 clump)
-                    foreach (var gl in clump.geometryList.geometryList)
-                        gl.geometryExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+                StripClumpCollisionExtensions(rws);
 
-                return ReadFileMethods.ExportRenderWareFile(rws, version.Value);
+                return exportSections(rws, version.Value);
+            }
+            catch (Exception)
+            {
+                return file;
             }
             finally
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
+            }
+        }
+
+        internal static void StripClumpCollisionExtensions(RWSection[] sections)
+        {
+            if (sections == null || sections.Length == 0)
+                return;
+
+            if (sections[0] is not Clump_0010 clump)
+                return;
+
+            var geometries = clump.geometryList?.geometryList;
+            if (geometries == null)
+                return;
+
+            foreach (var geometry in geometries)
+            {
+                if (geometry?.geometryExtension?.extensionSectionList == null)
+                    continue;
+
+                geometry.geometryExtension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
             }
         }
 
