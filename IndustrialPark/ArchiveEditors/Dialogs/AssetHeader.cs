@@ -22,11 +22,15 @@ namespace IndustrialPark.ArchiveEditors
         private bool programIsChangingStuff = false;
         private bool isLoadingRawData;
         private bool loadCtsDisposed;
-        private bool canConfirm;
+        private bool hasRawData;
+        private bool hasSelectedAssetType;
         System.Drawing.Color defaultColor;
         private int normalClientHeight;
         private string originalCustomCode;
         private bool isCustomType;
+
+        internal bool IsLoadCtsDisposed => loadCtsDisposed;
+        internal CancellationToken LoadCancellationToken => loadCts.Token;
 
         public AssetHeader() : this(GameVersion.BFBB, Platform.GameCube, null)
         {
@@ -52,8 +56,9 @@ namespace IndustrialPark.ArchiveEditors
                 comboBoxAssetTypes.EndUpdate();
             }
 
-            canConfirm = false;
-            buttonOK.Enabled = false;
+            hasRawData = false;
+            hasSelectedAssetType = false;
+            UpdateConfirmButtonState();
             defaultColor = textBoxAssetID.BackColor;
             InitializeCustomTypeEditor(null);
         }
@@ -70,7 +75,8 @@ namespace IndustrialPark.ArchiveEditors
             this.rawAssetFileLoader = rawAssetFileLoader ?? FileSystemRawAssetFileLoader.Instance;
 
             InitializeComponent();
-            canConfirm = true;
+            hasRawData = true;
+            hasSelectedAssetType = true;
 
             programIsChangingStuff = true;
 
@@ -123,6 +129,7 @@ namespace IndustrialPark.ArchiveEditors
             programIsChangingStuff = false;
             isCustomType = !record.AssetKind.IsDynamic && !record.AssetKind.IsJspInfo && !record.AssetType.IsKnownAssetType();
             InitializeCustomTypeEditor(record.CustomAssetTypeCode ?? (isCustomType ? record.AssetType.GetCode().TrimEnd(' ') : null));
+            UpdateConfirmButtonState();
         }
 
         internal static AssetFlags ExtractPreservedFlags(AssetFlags flags) =>
@@ -208,15 +215,26 @@ namespace IndustrialPark.ArchiveEditors
             if (comboBoxAssetTypes.SelectedItem is AssetTypeContainer container && container.assetType.HasValue)
             {
                 assetKind = container.assetType.Value;
+                hasSelectedAssetType = true;
                 isCustomType = !assetKind.IsDynamic && !assetKind.IsJspInfo && !assetKind.AssetType.IsKnownAssetType();
+            }
+            else if (Equals(comboBoxAssetTypes.SelectedItem, CustomOptionLabel))
+            {
+                assetKind = default;
+                hasSelectedAssetType = true;
+                isCustomType = true;
             }
             else
             {
-                isCustomType = true;
+                assetKind = default;
+                hasSelectedAssetType = false;
+                isCustomType = false;
             }
             UpdateCustomTypeEditor();
 
-            AssetFlags flags = isCustomType ? AssetFlags.None : AssetService.AssetFlagsFromAssetType(assetKind, game, platform);
+            AssetFlags flags = !hasSelectedAssetType || isCustomType
+                ? AssetFlags.None
+                : AssetService.AssetFlagsFromAssetType(assetKind, game, platform);
             preservedNonCheckboxFlags = ExtractPreservedFlags(flags);
 
             checkSourceFile.Checked = (flags & AssetFlags.SourceFile) != 0;
@@ -225,6 +243,7 @@ namespace IndustrialPark.ArchiveEditors
             checkWriteT.Checked = (flags & AssetFlags.WriteTransform) != 0;
 
             label1.Visible = flags == AssetFlags.None;
+            UpdateConfirmButtonState();
         }
 
         private void textBoxAssetID_TextChanged(object sender, EventArgs e)
@@ -253,19 +272,42 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (!loadCtsDisposed)
-            {
-                loadCtsDisposed = true;
-                loadCts.Dispose();
-            }
+            DisposeLoadCts();
             base.OnFormClosed(e);
+        }
+
+        private void DisposeLoadCts()
+        {
+            if (loadCtsDisposed)
+                return;
+
+            loadCtsDisposed = true;
+            try
+            {
+                loadCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            loadCts.Dispose();
+        }
+
+        internal static bool HasValidAssetTypeSelection(bool hasSelectedAssetType, AssetKind assetKind, bool isCustomType) =>
+            hasSelectedAssetType && (isCustomType || assetKind.AssetType != default);
+
+        internal static bool CanConfirmSelection(bool hasRawData, bool hasSelectedAssetType, AssetKind assetKind, bool isCustomType) =>
+            hasRawData && HasValidAssetTypeSelection(hasSelectedAssetType, assetKind, isCustomType);
+
+        private void UpdateConfirmButtonState()
+        {
+            buttonOK.Enabled = !isLoadingRawData && CanConfirmSelection(hasRawData, hasSelectedAssetType, assetKind, isCustomType);
         }
 
         private void SetLoadingState(bool loading)
         {
             isLoadingRawData = loading;
             buttonImportRawData.Enabled = !loading;
-            buttonOK.Enabled = !loading && canConfirm;
+            UpdateConfirmButtonState();
             UseWaitCursor = loading;
         }
 
@@ -313,8 +355,8 @@ namespace IndustrialPark.ArchiveEditors
                     data = entry.Data;
                     textBoxAssetName.Text = Path.GetFileName(entry.FilePath);
                     labelRawDataSize.Text = "Raw Data Size: " + data.Length.ToString();
-                    canConfirm = true;
-                    buttonOK.Enabled = true;
+                    hasRawData = true;
+                    UpdateConfirmButtonState();
                 }
                 else if (loadResult.Errors.Count > 0)
                 {
@@ -391,6 +433,12 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonOK_Click(object sender, EventArgs e)
         {
+            if (!HasValidAssetTypeSelection(hasSelectedAssetType, assetKind, isCustomType))
+            {
+                MessageBox.Show("Select a valid asset type before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DialogResult = DialogResult.None;
+                return;
+            }
             if (isCustomType && !IsValidCustomTypeCode(customTypeText.Text, originalCustomCode))
             {
                 MessageBox.Show("Enter an unrecognized asset type code of 1 to 4 printable single-byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);

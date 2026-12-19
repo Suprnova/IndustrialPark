@@ -110,20 +110,53 @@ public class DialogValidationTests
     {
         var state = new AddMultipleAssets.AddMultipleAssetsState();
         Assert.False(state.CanConfirm);
+        Assert.False(state.HasValidAssetType);
 
-        // Import before selecting Animation: extension stripped initially.
+        // Import before selecting a type: extension stripped initially, but confirmation remains blocked.
         state.AddFile(Path.Combine("C:", "models", "walk.anm"), [1, 2]);
         state.AddFile(Path.Combine("C:", "models", "idle.anm"), [3, 4]);
+        Assert.False(state.CanConfirm);
+        Assert.Equal(["walk", "idle"], state.AssetNames);
+
+        // Selecting default (zero) AssetType must still block confirmation.
+        state.SetAssetType(default(AssetType));
+        Assert.False(state.HasValidAssetType);
+        Assert.False(state.CanConfirm);
+
+        // Switching to Animation enables confirmation and restores ".anm" extension in assetNames.
+        state.SetAssetType(AssetType.Animation);
+        Assert.True(state.HasValidAssetType);
+        Assert.False(state.IsCustomType);
+        Assert.True(state.CanConfirm);
+        Assert.Equal(["walk.anm", "idle.anm"], state.AssetNames);
+
+        // Switching to Custom mode keeps confirmation enabled and strips ".anm" extension.
+        state.SetCustomType();
+        Assert.True(state.IsCustomType);
+        Assert.Null(state.AssetType);
+        Assert.True(state.HasValidAssetType);
         Assert.True(state.CanConfirm);
         Assert.Equal(["walk", "idle"], state.AssetNames);
 
-        // Switching to Animation restores ".anm" extension in assetNames.
+        // Switching back to Animation restores ".anm" extension and clears Custom mode.
         state.SetAssetType(AssetType.Animation);
+        Assert.False(state.IsCustomType);
+        Assert.True(state.CanConfirm);
         Assert.Equal(["walk.anm", "idle.anm"], state.AssetNames);
 
-        // Switching back to SimpleObject strips extension again.
+        // Switching to SimpleObject strips extension again and keeps confirmation enabled.
         state.SetAssetType(AssetType.SimpleObject);
+        Assert.False(state.IsCustomType);
+        Assert.True(state.CanConfirm);
         Assert.Equal(["walk", "idle"], state.AssetNames);
+
+        // Clearing asset type disables confirmation again.
+        state.SetAssetType(null);
+        Assert.False(state.HasValidAssetType);
+        Assert.False(state.CanConfirm);
+
+        state.SetAssetType(AssetType.SimpleObject);
+        Assert.True(state.CanConfirm);
 
         // Deleting items keeps CanConfirm accurate; deleting the last item disables OK.
         Assert.True(state.RemoveAt(0));
@@ -137,6 +170,21 @@ public class DialogValidationTests
         // Out-of-bounds removal is a safe no-op.
         Assert.False(state.RemoveAt(0));
         Assert.False(state.RemoveAt(-1));
+    }
+
+    [Fact]
+    public void AssetHeader_CanConfirmSelection_RequiresRawDataAndValidAssetTypeOrCustomType()
+    {
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: false, hasSelectedAssetType: false, default, isCustomType: false));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: false, default, isCustomType: false));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, default(AssetType), isCustomType: false));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: false, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: false, hasSelectedAssetType: true, default, isCustomType: true));
+
+        Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false));
+        Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetKind.FromDynamic(DynamicKind.TextBox), isCustomType: false));
+        Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetKind.JspInfo, isCustomType: false));
+        Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, default, isCustomType: true));
     }
 
     [Fact]

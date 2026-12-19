@@ -20,6 +20,9 @@ namespace IndustrialPark.ArchiveEditors
         private bool isLoadingFiles;
         private bool loadCtsDisposed;
 
+        internal bool IsLoadCtsDisposed => loadCtsDisposed;
+        internal CancellationToken LoadCancellationToken => loadCts.Token;
+
         public AddMultipleAssets() : this(GameVersion.BFBB, Platform.GameCube, null)
         {
         }
@@ -46,9 +49,12 @@ namespace IndustrialPark.ArchiveEditors
             private readonly List<byte[]> assetData = [];
 
             public AssetType? AssetType { get; private set; }
+            public bool IsCustomType { get; private set; }
+            public bool HasValidAssetType =>
+                IsCustomType || (AssetType.HasValue && AssetType.Value != default);
             public IReadOnlyList<string> AssetNames => assetNames;
             public IReadOnlyList<byte[]> AssetData => assetData;
-            public bool CanConfirm => assetNames.Count > 0;
+            public bool CanConfirm => assetNames.Count > 0 && HasValidAssetType;
 
             public static string FormatAssetName(string filePath, AssetType? assetType) =>
                 assetType == global::EvilHop.Common.AssetType.Animation
@@ -66,6 +72,14 @@ namespace IndustrialPark.ArchiveEditors
             public void SetAssetType(AssetType? newAssetType)
             {
                 AssetType = newAssetType;
+                IsCustomType = false;
+                SyncAssetNames();
+            }
+
+            public void SetCustomType()
+            {
+                AssetType = null;
+                IsCustomType = true;
                 SyncAssetNames();
             }
 
@@ -89,7 +103,6 @@ namespace IndustrialPark.ArchiveEditors
         }
 
         private readonly AddMultipleAssetsState state = new();
-        bool isCustomType = false;
         AssetFlags assetFlags = AssetFlags.None;
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -101,12 +114,24 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (!loadCtsDisposed)
-            {
-                loadCtsDisposed = true;
-                loadCts.Dispose();
-            }
+            DisposeLoadCts();
             base.OnFormClosed(e);
+        }
+
+        private void DisposeLoadCts()
+        {
+            if (loadCtsDisposed)
+                return;
+
+            loadCtsDisposed = true;
+            try
+            {
+                loadCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            loadCts.Dispose();
         }
 
         private void SetLoadingState(bool loading)
@@ -211,16 +236,20 @@ namespace IndustrialPark.ArchiveEditors
             if (comboBoxAssetTypes.SelectedItem is AssetType selectedType)
             {
                 state.SetAssetType(selectedType);
-                isCustomType = false;
                 assetFlags = AssetService.AssetFlagsFromAssetType(selectedType, game, platform);
+            }
+            else if (Equals(comboBoxAssetTypes.SelectedItem, CustomOptionLabel))
+            {
+                state.SetCustomType();
+                assetFlags = AssetFlags.None;
             }
             else
             {
                 state.SetAssetType(null);
-                isCustomType = true;
                 assetFlags = AssetFlags.None;
             }
 
+            bool isCustomType = state.IsCustomType;
             customTypeGroup.Visible = isCustomType;
             ClientSize = new System.Drawing.Size(ClientSize.Width, normalClientHeight + (isCustomType ? customTypeGroup.Height + 7 : 0));
             label1.Visible = assetFlags == AssetFlags.None;
@@ -238,7 +267,13 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonOK_Click(object sender, EventArgs e)
         {
-            if (isCustomType && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
+            if (!state.CanConfirm)
+            {
+                MessageBox.Show("Select a valid asset type and import at least one file before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DialogResult = DialogResult.None;
+                return;
+            }
+            if (state.IsCustomType && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
             {
                 MessageBox.Show("Enter a custom asset type code of 1 to 4 single byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
@@ -247,11 +282,22 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        private List<AssetRecord> BuildRecords(GameVersion game, Platform platform)
+        internal List<AssetRecord> BuildRecords(GameVersion game, Platform platform)
         {
-            var resolvedType = isCustomType
-                ? EvilHopExtensions.AssetTypeFromCode(customTypeText.Text)
-                : state.AssetType ?? AssetType.SimpleObject;
+            AssetType resolvedType;
+            if (state.IsCustomType)
+            {
+                resolvedType = EvilHopExtensions.AssetTypeFromCode(customTypeText.Text);
+            }
+            else if (state.AssetType is AssetType selectedType && selectedType != default)
+            {
+                resolvedType = selectedType;
+            }
+            else
+            {
+                throw new InvalidOperationException("Cannot build asset records without a valid selected asset type.");
+            }
+
             List<AssetRecord> records = new List<AssetRecord>();
             for (int i = 0; i < state.AssetNames.Count; i++)
             {
@@ -262,7 +308,7 @@ namespace IndustrialPark.ArchiveEditors
                     state.AssetData[i],
                     game,
                     platform,
-                    customAssetTypeCode: isCustomType ? customTypeText.Text : null));
+                    customAssetTypeCode: state.IsCustomType ? customTypeText.Text : null));
             }
             return records;
         }
