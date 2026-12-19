@@ -75,10 +75,32 @@ public class MultiAction : IReversibleAction
         actions = ConsolidateActions(archiveEditor?.archive, actions);
     }
 
+    private readonly record struct TrackedAssetAction(
+        int Index,
+        IReversibleAction Action,
+        int PairedRemovedIndex = -1,
+        AssetAddedAction PairedRemovedAction = null)
+    {
+        public bool HasPairedRemoved => PairedRemovedAction != null;
+    }
+
+    private static bool HasMatchingMetadata(AssetRecord first, AssetRecord second) =>
+        first != null &&
+        second != null &&
+        first.AssetKind == second.AssetKind &&
+        first.Flags == second.Flags &&
+        string.Equals(first.AssetName, second.AssetName, StringComparison.Ordinal) &&
+        string.Equals(first.AssetFileName, second.AssetFileName, StringComparison.Ordinal) &&
+        first.Checksum == second.Checksum &&
+        string.Equals(first.CustomAssetTypeCode, second.CustomAssetTypeCode, StringComparison.Ordinal) &&
+        first.Alignment == second.Alignment &&
+        first.Game == second.Game &&
+        first.Platform == second.Platform;
+
     internal static List<IReversibleAction> ConsolidateActions(Archive archive, List<IReversibleAction> actions)
     {
         var result = new List<IReversibleAction>();
-        var assetActions = new Dictionary<uint, (int Index, IReversibleAction Action)>();
+        var assetActions = new Dictionary<uint, TrackedAssetAction>();
 
         foreach (var action in actions)
         {
@@ -97,42 +119,57 @@ public class MultiAction : IReversibleAction
 
             if (!assetActions.TryGetValue(assetID, out var previous))
             {
-                assetActions[assetID] = (result.Count, action);
+                assetActions[assetID] = new TrackedAssetAction(result.Count, action);
                 result.Add(action);
                 continue;
             }
 
             switch (previous.Action, action)
             {
-                // Added -> Removed: discard both.
+                // Added -> Removed: discard both (or clear added and revert to paired removed).
                 case (AssetAddedAction { AssetRemoved: false }, AssetAddedAction { AssetRemoved: true }):
                     result[previous.Index] = null;
-                    assetActions.Remove(assetID);
+                    if (previous.HasPairedRemoved)
+                        assetActions[assetID] = new TrackedAssetAction(previous.PairedRemovedIndex, previous.PairedRemovedAction);
+                    else
+                        assetActions.Remove(assetID);
                     break;
 
-                // Added -> Added: replace with the newer addition.
+                // Added -> Added: replace active addition, or collapse paired overwrite into a data swap
+                // if archive is available and the newer addition matches the original removed metadata.
                 case (AssetAddedAction { AssetRemoved: false }, AssetAddedAction { AssetRemoved: false } added):
-                    result[previous.Index] = added;
-                    assetActions[assetID] = (previous.Index, added);
-                    break;
-
-                // Removed -> Added: replace with a data swap when archive is available;
-                // otherwise keep the removal followed by the addition.
-                case (AssetAddedAction { AssetRemoved: true } removed, AssetAddedAction { AssetRemoved: false } added):
-                    if (archive != null)
+                    if (previous.HasPairedRemoved && archive != null && HasMatchingMetadata(previous.PairedRemovedAction.Record, added.Record))
                     {
-                        var swap = new AssetDataSwappedAction(archive, assetID, removed.AssetData, added.AssetData, archive.Game, archive.Platform);
-                        result[previous.Index] = swap;
-                        assetActions[assetID] = (previous.Index, swap);
+                        var swap = new AssetDataSwappedAction(archive, assetID, previous.PairedRemovedAction.AssetData, added.AssetData, archive.Game, archive.Platform);
+                        result[previous.Index] = null;
+                        result[previous.PairedRemovedIndex] = swap;
+                        assetActions[assetID] = new TrackedAssetAction(previous.PairedRemovedIndex, swap);
                     }
                     else
                     {
-                        assetActions[assetID] = (result.Count, added);
-                        result.Add(added);
+                        result[previous.Index] = added;
+                        assetActions[assetID] = previous with { Action = added };
                     }
                     break;
 
-                // Added -> Modified: keep addition with final data.
+                // Removed -> Added: collapse into a data swap only when archive is available and
+                // all AssetRecord metadata matches; otherwise keep [removed, added] paired.
+                case (AssetAddedAction { AssetRemoved: true } removed, AssetAddedAction { AssetRemoved: false } added):
+                    if (archive != null && HasMatchingMetadata(removed.Record, added.Record))
+                    {
+                        var swap = new AssetDataSwappedAction(archive, assetID, removed.AssetData, added.AssetData, archive.Game, archive.Platform);
+                        result[previous.Index] = swap;
+                        assetActions[assetID] = new TrackedAssetAction(previous.Index, swap);
+                    }
+                    else
+                    {
+                        int addedIndex = result.Count;
+                        result.Add(added);
+                        assetActions[assetID] = new TrackedAssetAction(addedIndex, added, previous.Index, removed);
+                    }
+                    break;
+
+                // Added -> Modified (including paired Removed -> Added -> Modified): keep addition with final data.
                 case (AssetAddedAction { AssetRemoved: false } added, AssetDataSwappedAction swapped):
                     added.UpdateAssetData(swapped.NewData);
                     break;
@@ -150,7 +187,7 @@ public class MultiAction : IReversibleAction
                 case (AssetDataSwappedAction previousSwap, AssetAddedAction { AssetRemoved: true } removed):
                     removed.UpdateAssetData(previousSwap.PreviousData);
                     result[previous.Index] = removed;
-                    assetActions[assetID] = (previous.Index, removed);
+                    assetActions[assetID] = new TrackedAssetAction(previous.Index, removed);
                     break;
 
                 // Modified -> Added: replace with a data swap.
