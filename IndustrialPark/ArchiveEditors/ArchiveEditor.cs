@@ -70,18 +70,52 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     void IArchiveSession.CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) =>
         CollectReferencedTransformHosts(movedAssetIDs, movedMarkerIDs, destination);
 
+    private bool unsavedChanges;
+
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool UnsavedChanges
     {
-        get;
+        get => unsavedChanges;
         set
         {
-            field = value;
-            ChangesMade?.Invoke();
+            if (unsavedChanges == value)
+                return;
+
+            unsavedChanges = value;
+            if (value && refreshCoordinator != null)
+                refreshCoordinator.RecordArchiveMutation(InvokeChangesMade);
+            else
+                InvokeChangesMade();
         }
     }
 
     public event Action ChangesMade;
+
+    public IDisposable BeginMutationBatch() =>
+        refreshCoordinator != null
+            ? refreshCoordinator.BeginMutationBatch(
+                FlushArchiveChangesMade,
+                selectionManager != null ? selectionManager.BeginSelectionUpdate : null)
+            : selectionManager?.BeginSelectionUpdate();
+
+    internal void MarkArchiveChanged()
+    {
+        if (refreshCoordinator != null)
+        {
+            refreshCoordinator.RecordArchiveMutation(FlushArchiveChangesMade);
+            return;
+        }
+
+        FlushArchiveChangesMade();
+    }
+
+    private void FlushArchiveChangesMade()
+    {
+        unsavedChanges = true;
+        InvokeChangesMade();
+    }
+
+    private void InvokeChangesMade() => ChangesMade?.Invoke();
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int SelectedLayerIndex

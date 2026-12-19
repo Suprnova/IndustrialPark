@@ -56,7 +56,10 @@ public class UndoBuffer
         if (CanUndo)
         {
             var action = entries[currentIndex--].Action;
-            action.Undo();
+            using (action.archiveEditor?.BeginMutationBatch())
+            {
+                action.Undo();
+            }
             Changed?.Invoke();
             ActionUndone?.Invoke(action);
         }
@@ -67,7 +70,10 @@ public class UndoBuffer
         if (CanRedo)
         {
             var action = entries[++currentIndex].Action;
-            action.Redo();
+            using (action.archiveEditor?.BeginMutationBatch())
+            {
+                action.Redo();
+            }
             Changed?.Invoke();
             ActionRedone?.Invoke(action);
         }
