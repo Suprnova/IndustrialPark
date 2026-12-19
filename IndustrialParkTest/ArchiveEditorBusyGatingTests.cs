@@ -595,5 +595,21 @@ public class ArchiveEditorBusyGatingTests
         Assert.True(undoBuffer.CanRedo);
     }
 
+    [Fact]
+    public void ArchiveEditor_IsBusyOrClosing_DoesNotThrowOnUninitializedInstance_InUndoBuffer()
+    {
+        var uninitializedEditor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+
+        Assert.False(uninitializedEditor.IsBusyOrClosing);
+
+        var undoBuffer = new UndoBuffer();
+        undoBuffer.AddAction(new MultiAction(
+            uninitializedEditor,
+            [new RecordingReversibleAction(() => { }, () => { })]));
+
+        Assert.True(undoBuffer.CanUndo);
+        Assert.False(undoBuffer.CanRedo);
+    }
+
     #endregion
 }

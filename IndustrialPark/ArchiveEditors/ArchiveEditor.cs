@@ -55,8 +55,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Disposing ||
         (teardownCoordinator?.IsClosing ?? false) ||
         (asyncOperationHost?.IsRunning ?? false) ||
-        operationRunner.IsRunning ||
-        operationRunner.HasActiveOperation;
+        (operationRunner?.IsRunning ?? false) ||
+        (operationRunner?.HasActiveOperation ?? false);
     public string CurrentFilePath => GetCurrentFilePath();
     public string LevelName => archive?.LevelName;
     public GameVersion Game => archive?.Game ?? default;
@@ -389,7 +389,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (!IsDisposed && !Disposing)
             Enabled = effectiveEnabled;
 
-        dockingController.SetEnabled(effectiveEnabled);
+        dockingController?.SetEnabled(effectiveEnabled);
     }
 
     private void DismissAssetListContextMenu()
