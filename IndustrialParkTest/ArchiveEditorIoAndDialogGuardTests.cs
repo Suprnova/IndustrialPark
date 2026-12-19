@@ -547,6 +547,153 @@ public class ArchiveEditorIoAndDialogGuardTests
     }
 
     [Fact]
+    public void AssetHeader_Dispose_CancelsAndDisposesLoadCtsIdempotentlyForUnshownAndClosedDialogs()
+    {
+        RunOnSta(() =>
+        {
+            var loader = new DelegateRawAssetFileLoader((_, _) => Task.FromResult<byte[]>([0x01]));
+
+            // Unshown dialog disposed directly must cancel and dispose loadCts, and tolerate repeated Dispose().
+            var unshown = new TestableAssetHeader(loader);
+            CancellationToken unshownToken = unshown.LoadCancellationToken;
+            Assert.False(unshownToken.IsCancellationRequested);
+            Assert.False(unshown.IsLoadCtsDisposed);
+
+            unshown.Dispose();
+            Assert.True(unshownToken.IsCancellationRequested);
+            Assert.True(unshown.IsLoadCtsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => _ = unshown.LoadCancellationToken);
+            Assert.Null(Record.Exception(() => unshown.Dispose()));
+
+            // Dialog closed via OnFormClosed and then disposed via using must not throw ObjectDisposedException.
+            var closed = new TestableAssetHeader(loader);
+            CancellationToken closedToken = closed.LoadCancellationToken;
+            closed.SimulateClose();
+            Assert.True(closedToken.IsCancellationRequested);
+            Assert.True(closed.IsLoadCtsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => _ = closed.LoadCancellationToken);
+            Assert.Null(Record.Exception(() => closed.Dispose()));
+        });
+    }
+
+    [Fact]
+    public void AddMultipleAssets_Dispose_CancelsAndDisposesLoadCtsIdempotentlyForUnshownAndClosedDialogs()
+    {
+        RunOnSta(() =>
+        {
+            var loader = new DelegateRawAssetFileLoader((_, _) => Task.FromResult<byte[]>([0x01]));
+
+            // Unshown dialog disposed directly must cancel and dispose loadCts, and tolerate repeated Dispose().
+            var unshown = new TestableAddMultipleAssets(loader);
+            CancellationToken unshownToken = unshown.LoadCancellationToken;
+            Assert.False(unshownToken.IsCancellationRequested);
+            Assert.False(unshown.IsLoadCtsDisposed);
+
+            unshown.Dispose();
+            Assert.True(unshownToken.IsCancellationRequested);
+            Assert.True(unshown.IsLoadCtsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => _ = unshown.LoadCancellationToken);
+            Assert.Null(Record.Exception(() => unshown.Dispose()));
+
+            // Dialog closed via OnFormClosed and then disposed via using must not throw ObjectDisposedException.
+            var closed = new TestableAddMultipleAssets(loader);
+            CancellationToken closedToken = closed.LoadCancellationToken;
+            closed.SimulateClose();
+            Assert.True(closedToken.IsCancellationRequested);
+            Assert.True(closed.IsLoadCtsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => _ = closed.LoadCancellationToken);
+            Assert.Null(Record.Exception(() => closed.Dispose()));
+        });
+    }
+
+    [Fact]
+    public void AssetHeader_ConfirmationState_RequiresValidAssetTypeForNewAssetAndPreservesEditMode()
+    {
+        RunOnSta(() =>
+        {
+            var loader = new DelegateRawAssetFileLoader((_, _) => Task.FromResult<byte[]>([0xAA, 0xBB]));
+            using (var dialog = new TestableAssetHeader(loader))
+            {
+                var buttonOK = (Button)dialog.Controls.Find("buttonOK", true).Single();
+                var comboBox = (ComboBox)dialog.Controls.Find("comboBoxAssetTypes", true).Single();
+
+                Assert.False(buttonOK.Enabled);
+
+                // Importing raw data without selecting an asset type must keep OK disabled.
+                dialog.ImportRawDataFileAsync("C:\\raw\\asset.bin").GetAwaiter().GetResult();
+                Assert.False(buttonOK.Enabled);
+
+                // Selecting a valid known asset type enables OK.
+                comboBox.SelectedItem = comboBox.Items.OfType<AssetTypeContainer>().First(c => c.assetType?.AssetType == AssetType.SimpleObject);
+                Assert.True(buttonOK.Enabled);
+
+                // Clearing selection disables OK again without entering Custom mode.
+                comboBox.SelectedIndex = -1;
+                Assert.False(buttonOK.Enabled);
+
+                // Switching to Custom mode enables OK.
+                comboBox.SelectedItem = "Custom";
+                Assert.True(buttonOK.Enabled);
+            }
+
+            // Existing-record edit mode must keep OK enabled on open.
+            var existingRecord = new AssetRecord("existing_simp", AssetType.SimpleObject, AssetFlags.SourceFile, [0x01, 0x02], GameVersion.BFBB, Platform.GameCube);
+            using (var editDialog = new AssetHeader(existingRecord, GameVersion.BFBB, Platform.GameCube))
+            {
+                var buttonOK = (Button)editDialog.Controls.Find("buttonOK", true).Single();
+                Assert.True(buttonOK.Enabled);
+            }
+        });
+    }
+
+    [Fact]
+    public void AddMultipleAssets_BuildRecords_ThrowsWithoutValidTypeAndKeepsButtonOkSyncedAcrossTypeChanges()
+    {
+        RunOnSta(() =>
+        {
+            var loader = new DelegateRawAssetFileLoader((_, _) => Task.FromResult<byte[]>([0x10, 0x20]));
+            using var dialog = new TestableAddMultipleAssets(loader);
+
+            var buttonOK = (Button)dialog.Controls.Find("buttonOK", true).Single();
+            var comboBox = (ComboBox)dialog.Controls.Find("comboBoxAssetTypes", true).Single();
+            var listBox = (ListBox)dialog.Controls.Find("listBox1", true).Single();
+            var customTypeText = (TextBox)dialog.Controls.Find("customTypeText", true).Single();
+
+            Assert.False(buttonOK.Enabled);
+
+            // Importing files without selecting a type must keep OK disabled and reject BuildRecords.
+            dialog.ImportRawDataFilesAsync(["C:\\raw\\walk.anm"]).GetAwaiter().GetResult();
+            Assert.False(buttonOK.Enabled);
+            Assert.Equal(["walk"], listBox.Items.Cast<string>().ToArray());
+            Assert.Throws<InvalidOperationException>(() => dialog.BuildRecords(GameVersion.BFBB, Platform.GameCube));
+
+            // Selecting Animation enables OK, restores extension, and builds Animation records.
+            comboBox.SelectedItem = AssetType.Animation;
+            Assert.True(buttonOK.Enabled);
+            Assert.Equal(["walk.anm"], listBox.Items.Cast<string>().ToArray());
+            List<AssetRecord> animRecords = dialog.BuildRecords(GameVersion.BFBB, Platform.GameCube);
+            Assert.Single(animRecords);
+            Assert.Equal(AssetType.Animation, animRecords[0].AssetType);
+            Assert.Equal("walk.anm", animRecords[0].AssetName);
+
+            // Clearing selection disables OK and rejects BuildRecords again.
+            comboBox.SelectedIndex = -1;
+            Assert.False(buttonOK.Enabled);
+            Assert.Throws<InvalidOperationException>(() => dialog.BuildRecords(GameVersion.BFBB, Platform.GameCube));
+
+            // Switching to Custom mode enables OK, strips extension, and builds custom-type records.
+            comboBox.SelectedItem = "Custom";
+            customTypeText.Text = "TEST";
+            Assert.True(buttonOK.Enabled);
+            Assert.Equal(["walk"], listBox.Items.Cast<string>().ToArray());
+            List<AssetRecord> customRecords = dialog.BuildRecords(GameVersion.BFBB, Platform.GameCube);
+            Assert.Single(customRecords);
+            Assert.Equal("TEST", customRecords[0].CustomAssetTypeCode);
+            Assert.Equal("walk", customRecords[0].AssetName);
+        });
+    }
+
+    [Fact]
     public void ApplyVertexColors_ComputePreviewColor_ScalesAndClampsIncludingExtremeDecimalBounds()
     {
         Assert.Equal(System.Drawing.Color.FromArgb(255, 0, 0, 0), ApplyVertexColors.ComputePreviewColor(0m, 0m, 0m));
