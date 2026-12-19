@@ -343,9 +343,38 @@ public static class Assimp_IO
                 meshInstances.Add((i, SharpDX.Matrix.Identity));
         }
 
-        if (multiAtomic
-            ? meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].VertexCount > TRI_AND_VERTEX_LIMIT || scene.Meshes[inst.MeshIndex].FaceCount > TRI_AND_VERTEX_LIMIT)
-            : meshInstances.Sum(inst => (long)scene.Meshes[inst.MeshIndex].VertexCount) > TRI_AND_VERTEX_LIMIT || meshInstances.Sum(inst => (long)scene.Meshes[inst.MeshIndex].FaceCount) > TRI_AND_VERTEX_LIMIT)
+        long totalSceneVertices = 0;
+        long totalSceneFaces = 0;
+        int maxMeshVertices = 0;
+        int maxMeshFaces = 0;
+        bool anyHasNormals = false;
+        bool anyHasTexCoords1 = false;
+        bool anyHasTexCoords2 = false;
+        bool anyHasVertexColors = false;
+
+        for (int i = 0; i < meshInstances.Count; i++)
+        {
+            var mesh = scene.Meshes[meshInstances[i].MeshIndex];
+            int meshVertexCount = mesh.VertexCount;
+            int meshFaceCount = mesh.FaceCount;
+
+            if (multiAtomic && (meshVertexCount > TRI_AND_VERTEX_LIMIT || meshFaceCount > TRI_AND_VERTEX_LIMIT))
+                throw new ArgumentException($"Model has too many vertices or triangles. The vertex and triangle count limit for this format is {TRI_AND_VERTEX_LIMIT}");
+
+            totalSceneVertices += meshVertexCount;
+            totalSceneFaces += meshFaceCount;
+            if (meshVertexCount > maxMeshVertices)
+                maxMeshVertices = meshVertexCount;
+            if (meshFaceCount > maxMeshFaces)
+                maxMeshFaces = meshFaceCount;
+
+            anyHasNormals |= mesh.HasNormals;
+            anyHasTexCoords1 |= mesh.HasTextureCoords(0);
+            anyHasTexCoords2 |= mesh.HasTextureCoords(1);
+            anyHasVertexColors |= mesh.HasVertexColors(0);
+        }
+
+        if (!multiAtomic && (totalSceneVertices > TRI_AND_VERTEX_LIMIT || totalSceneFaces > TRI_AND_VERTEX_LIMIT))
             throw new ArgumentException($"Model has too many vertices or triangles. The vertex and triangle count limit for this format is {TRI_AND_VERTEX_LIMIT}");
 
         if (geoTriangles && !binMesh) // Force trilist when bin mesh is disabled
@@ -394,6 +423,9 @@ public static class Assimp_IO
 
         List<Geometry_000F> geometries = new List<Geometry_000F>();
 
+        int initialVertexCapacity = multiAtomic ? maxMeshVertices : (int)totalSceneVertices;
+        int initialFaceCapacity = multiAtomic ? maxMeshFaces : (int)totalSceneFaces;
+
         List<Vertex3> vertices = new();
         List<Vertex3> Normals = new();
         List<Vertex2> textCoords = new();
@@ -405,10 +437,24 @@ public static class Assimp_IO
         List<BinMesh> binMeshes = new();
         List<(int MaterialIndex, int[] Indices)> geometryListMeshes = new();
 
-        bool singleAtomicHasAnyNormals = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasNormals);
-        bool singleAtomicHasAnyTexCoords1 = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasTextureCoords(0));
-        bool singleAtomicHasAnyTexCoords2 = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasTextureCoords(1));
-        bool singleAtomicHasAnyVertexColors = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasVertexColors(0));
+        vertices.EnsureCapacity(initialVertexCapacity);
+        if (anyHasNormals)
+            Normals.EnsureCapacity(initialVertexCapacity);
+        if (texcoords || anyHasTexCoords1 || anyHasTexCoords2)
+            textCoords.EnsureCapacity(initialVertexCapacity);
+        if (anyHasTexCoords2)
+            textCoords2.EnsureCapacity(initialVertexCapacity);
+        if (vertexcolors || anyHasVertexColors)
+            vertexColors.EnsureCapacity(initialVertexCapacity);
+        if (binMesh)
+            indices.EnsureCapacity(maxMeshFaces * 3);
+        if (geoTriangles)
+            triangles.EnsureCapacity(initialFaceCapacity);
+
+        bool singleAtomicHasAnyNormals = !multiAtomic && anyHasNormals;
+        bool singleAtomicHasAnyTexCoords1 = !multiAtomic && anyHasTexCoords1;
+        bool singleAtomicHasAnyTexCoords2 = !multiAtomic && anyHasTexCoords2;
+        bool singleAtomicHasAnyVertexColors = !multiAtomic && anyHasVertexColors;
 
         bool geometryTristrip = requestedTristrip;
         for (int instanceIndex = 0; instanceIndex < meshInstances.Count; instanceIndex++)
@@ -426,16 +472,23 @@ public static class Assimp_IO
 
             var normalMatrix = ComputeNormalTransformMatrix(transform);
 
-            var transformedVertices = m.Vertices.Select(v => SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), transform));
-            vertices.AddRange(transformedVertices.Select(v => new Vertex3(v.X, v.Y, v.Z)).ToList());
+            var meshVertices = m.Vertices;
+            for (int i = 0; i < meshVertices.Count; i++)
+            {
+                var v = meshVertices[i];
+                var tv = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), transform);
+                vertices.Add(new Vertex3(tv.X, tv.Y, tv.Z));
+            }
 
             if (m.HasNormals)
             {
-                Normals.AddRange(m.Normals.Select(n =>
+                var meshNormals = m.Normals;
+                for (int i = 0; i < meshNormals.Count; i++)
                 {
+                    var n = meshNormals[i];
                     var nt = TransformNormalWithMatrix(new SharpDX.Vector3(n.X, n.Y, n.Z), normalMatrix);
-                    return new Vertex3(nt.X, nt.Y, nt.Z);
-                }));
+                    Normals.Add(new Vertex3(nt.X, nt.Y, nt.Z));
+                }
             }
             else if (geometryHasNormals)
             {
@@ -444,113 +497,175 @@ public static class Assimp_IO
             }
 
             if (m.HasTextureCoords(0))
-                textCoords.AddRange(m.TextureCoordinateChannels[0].Select(t => new Vertex2(t.X, t.Y)).ToList());
+            {
+                var uv0 = m.TextureCoordinateChannels[0];
+                for (int i = 0; i < uv0.Count; i++)
+                {
+                    var t = uv0[i];
+                    textCoords.Add(new Vertex2(t.X, t.Y));
+                }
+            }
             else if (geometryHasTexCoords1)
                 for (int i = 0; i < m.VertexCount; i++)
                     textCoords.Add(new Vertex2(1f, 1f));
 
             if (m.HasTextureCoords(1))
-                textCoords2.AddRange(m.TextureCoordinateChannels[1].Select(t => new Vertex2(t.X, t.Y)).ToList());
+            {
+                var uv1 = m.TextureCoordinateChannels[1];
+                for (int i = 0; i < uv1.Count; i++)
+                {
+                    var t = uv1[i];
+                    textCoords2.Add(new Vertex2(t.X, t.Y));
+                }
+            }
             else if (geometryHasTexCoords2)
                 for (int i = 0; i < m.VertexCount; i++)
                     textCoords2.Add(new Vertex2(0f, 0f));
 
             if (m.HasVertexColors(0))
-                vertexColors.AddRange(m.VertexColorChannels[0].Select(c => new RenderWareFile.Color(c.X, c.Y, c.Z, c.W)).ToList());
+            {
+                var colors0 = m.VertexColorChannels[0];
+                for (int i = 0; i < colors0.Count; i++)
+                {
+                    var c = colors0[i];
+                    vertexColors.Add(new RenderWareFile.Color(c.X, c.Y, c.Z, c.W));
+                }
+            }
             else if (geometryHasVertexColors)
                 for (int i = 0; i < m.VertexCount; i++)
                     vertexColors.Add(new RenderWareFile.Color(1f, 1f, 1f, 1f));
 
-            foreach (var t in m.Faces)
+            if (binMesh)
             {
-                if (t.IndexCount != 3)
-                    continue;
-                indices.AddRange([t.Indices[0] + totalVertices, t.Indices[1] + totalVertices, t.Indices[2] + totalVertices]);
-            }
-
-            int[] listIndices = indices.ToArray();
-            geometryListMeshes.Add((materialIndex, listIndices));
-
-            ushort[] inputIndices = indices.ConvertAll(i => (ushort)i).ToArray();
-            bool stripified;
-            int[] stripifiedIndices;
-            if (tryGenerateStrips != null)
-            {
-                stripified = tryGenerateStrips(inputIndices, !geometryTristrip, out stripifiedIndices);
-            }
-            else
-            {
-                var stripifier = new NvTriStripDotNet.NvStripifier()
+                var faces = m.Faces;
+                for (int i = 0; i < faces.Count; i++)
                 {
-                    StitchStrips = true,
-                    CacheSize = 16,
-                    ListsOnly = !geometryTristrip,
-                    UseRestart = false,
-                };
+                    var t = faces[i];
+                    if (t.IndexCount != 3)
+                        continue;
+                    var faceIndices = t.Indices;
+                    indices.Add(faceIndices[0] + totalVertices);
+                    indices.Add(faceIndices[1] + totalVertices);
+                    indices.Add(faceIndices[2] + totalVertices);
+                }
 
-                if (stripifier.GenerateStrips(inputIndices, out NvTriStripDotNet.PrimitiveGroup[] primitives, true))
+                int[] listIndices = indices.ToArray();
+                geometryListMeshes.Add((materialIndex, listIndices));
+
+                ushort[] inputIndices = new ushort[indices.Count];
+                for (int i = 0; i < indices.Count; i++)
+                    inputIndices[i] = (ushort)indices[i];
+
+                bool stripified;
+                int[] stripifiedIndices;
+                if (tryGenerateStrips != null)
                 {
-                    stripified = true;
-                    stripifiedIndices = primitives.SelectMany(p => p.Indices.Select(i => (int)i)).ToArray();
+                    stripified = tryGenerateStrips(inputIndices, !geometryTristrip, out stripifiedIndices);
                 }
                 else
                 {
-                    stripified = false;
-                    stripifiedIndices = [];
-                }
-            }
-
-            if (stripified)
-            {
-                binMeshes.Add(new BinMesh()
-                {
-                    materialIndex = materialIndex,
-                    indexCount = stripifiedIndices.Length,
-                    vertexIndices = stripifiedIndices,
-                });
-            }
-            else
-            {
-                if (geometryTristrip)
-                {
-                    geometryTristrip = false;
-                    binMeshes.Clear();
-                    foreach (var listMesh in geometryListMeshes)
+                    var stripifier = new NvTriStripDotNet.NvStripifier()
                     {
-                        binMeshes.Add(new BinMesh()
+                        StitchStrips = true,
+                        CacheSize = 16,
+                        ListsOnly = !geometryTristrip,
+                        UseRestart = false,
+                    };
+
+                    if (stripifier.GenerateStrips(inputIndices, out NvTriStripDotNet.PrimitiveGroup[] primitives, true))
+                    {
+                        stripified = true;
+                        int totalStripIndices = 0;
+                        for (int p = 0; p < primitives.Length; p++)
+                            totalStripIndices += primitives[p].Indices.Length;
+
+                        stripifiedIndices = new int[totalStripIndices];
+                        int writePos = 0;
+                        for (int p = 0; p < primitives.Length; p++)
                         {
-                            materialIndex = listMesh.MaterialIndex,
-                            indexCount = listMesh.Indices.Length,
-                            vertexIndices = listMesh.Indices,
-                        });
+                            var groupIndices = primitives[p].Indices;
+                            for (int j = 0; j < groupIndices.Length; j++)
+                                stripifiedIndices[writePos++] = groupIndices[j];
+                        }
+                    }
+                    else
+                    {
+                        stripified = false;
+                        stripifiedIndices = [];
                     }
                 }
-                else
+
+                if (stripified)
                 {
                     binMeshes.Add(new BinMesh()
                     {
                         materialIndex = materialIndex,
-                        indexCount = listIndices.Length,
-                        vertexIndices = listIndices,
+                        indexCount = stripifiedIndices.Length,
+                        vertexIndices = stripifiedIndices,
                     });
+                }
+                else
+                {
+                    if (geometryTristrip)
+                    {
+                        geometryTristrip = false;
+                        binMeshes.Clear();
+                        foreach (var listMesh in geometryListMeshes)
+                        {
+                            binMeshes.Add(new BinMesh()
+                            {
+                                materialIndex = listMesh.MaterialIndex,
+                                indexCount = listMesh.Indices.Length,
+                                vertexIndices = listMesh.Indices,
+                            });
+                        }
+                    }
+                    else
+                    {
+                        binMeshes.Add(new BinMesh()
+                        {
+                            materialIndex = materialIndex,
+                            indexCount = listIndices.Length,
+                            vertexIndices = listIndices,
+                        });
+                    }
+                }
+
+                if (geoTriangles)
+                {
+                    var filteredTriangles = geometryTristrip
+                        ? RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex)
+                        : RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex);
+                    foreach (PickingTriangle tri in filteredTriangles)
+                        if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
+                            triangles.Add(rwTri);
+                }
+
+                indices.Clear();
+            }
+            else if (geoTriangles && (uint)materialIndex <= ushort.MaxValue)
+            {
+                ushort rwMaterialIndex = (ushort)materialIndex;
+                var faces = m.Faces;
+                for (int i = 0; i < faces.Count; i++)
+                {
+                    var t = faces[i];
+                    if (t.IndexCount != 3)
+                        continue;
+                    var faceIndices = t.Indices;
+                    int v1 = faceIndices[0] + totalVertices;
+                    int v2 = faceIndices[1] + totalVertices;
+                    int v3 = faceIndices[2] + totalVertices;
+                    if ((uint)v1 > ushort.MaxValue ||
+                        (uint)v2 > ushort.MaxValue ||
+                        (uint)v3 > ushort.MaxValue)
+                        continue;
+                    triangles.Add(new RenderWareFile.Triangle(rwMaterialIndex, (ushort)v1, (ushort)v2, (ushort)v3));
                 }
             }
 
-            var filteredTriangles = geometryTristrip
-                ? RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex)
-                : RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex);
-            foreach (PickingTriangle tri in filteredTriangles)
-                if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
-                    triangles.Add(rwTri);
-
-            indices.Clear();
             if (!multiAtomic && instanceIndex < (meshInstances.Count - 1))
                 continue;
-
-            if (!geoTriangles)
-                triangles.Clear();
-            if (!binMesh)
-                binMeshes.Clear();
 
             var geometry = ToGeometry(multiAtomic ? [materials[m.MaterialIndex]] : materials.ToArray(),
                 vertices.ToArray(), Normals.ToArray(), textCoords.ToArray(), textCoords2.ToArray(), vertexColors.ToArray(),
