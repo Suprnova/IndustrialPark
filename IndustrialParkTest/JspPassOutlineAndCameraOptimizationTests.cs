@@ -365,18 +365,20 @@ public class JspPassOutlineAndCameraOptimizationTests
         Assert.Same(jspPs, ctx.Binder.PixelShaders[2]);
         Assert.Single(ctx.Binder.VertexShaders); // VS identical for jspShader and jspDualShader
 
-        // Depth transitions: DefaultDepth (atomic 0), ReadOnlyDepth (atomic 2), DualPassDepth (dual pass), ReadOnlyDepth (restored after dual pass).
+        // Depth transitions: DefaultDepth (atomic 0), ReadOnlyDepth (atomic 2), DualPassDepth (dual pass), ReadOnlyDepth (restored after dual pass), DefaultDepth (EndJspPass).
         // Atomic 1 and Atomic 3 had unchanged depth flags so they issued zero depth binds!
-        Assert.Equal(4, ctx.Binder.DepthStencilStates.Count);
+        Assert.Equal(5, ctx.Binder.DepthStencilStates.Count);
         Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[0]);
         Assert.Same(ctx.ReadOnlyDepth, ctx.Binder.DepthStencilStates[1]);
         Assert.Same(ctx.DualPassDepth, ctx.Binder.DepthStencilStates[2]);
         Assert.Same(ctx.ReadOnlyDepth, ctx.Binder.DepthStencilStates[3]);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[4]);
 
-        // Rasterizer transitions: RasterBack (atomic 0), RasterNone (atomic 3). Atomics 1 and 2 issued zero raster binds!
-        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        // Rasterizer transitions: RasterBack (atomic 0), RasterNone (atomic 3), RasterBack (EndJspPass). Atomics 1 and 2 issued zero raster binds!
+        Assert.Equal(3, ctx.Binder.RasterizerStates.Count);
         Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
         Assert.Same(ctx.RasterNone, ctx.Binder.RasterizerStates[1]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[2]);
 
         // Blend transitions: AlphaBlend (pass start), custom dual blend (dual pass), AlphaBlend (restored after dual pass).
         Assert.Equal(3, ctx.Binder.BlendStates.Count);

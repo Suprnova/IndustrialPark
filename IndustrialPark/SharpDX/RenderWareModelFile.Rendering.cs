@@ -129,6 +129,15 @@ public partial class RenderWareModelFile
         return default;
     }
 
+    internal static void EndJspPass(SharpRenderer renderer)
+    {
+        renderer.device.SetPixelShaderResource(1, null);
+        renderer.device.SetDefaultDepthState();
+        renderer.device.ApplyDepthState();
+        renderer.device.SetCullModeDefault();
+        renderer.device.ApplyRasterState();
+    }
+
     public void RenderJsp(SharpRenderer renderer, Matrix world, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
         int? atomicIndex = null)
     {
@@ -145,7 +154,7 @@ public partial class RenderWareModelFile
         }
         finally
         {
-            renderer.device.SetPixelShaderResource(1, null);
+            EndJspPass(renderer);
         }
     }
 

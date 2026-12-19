@@ -27,6 +27,11 @@ public class SharpMesh : IDisposable
         Device.SetPrimitiveTopology(primitiveTopology);
         Device.SetVertexBuffer(VertexBuffer, VertexSize, 0);
         Device.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
+        if (Device.TestDrawCallback != null)
+        {
+            Device.TestDrawCallback(this, 0);
+            return;
+        }
         Device.DeviceContext.DrawIndexed(IndexCount, 0, 0);
 #if DEBUG
         SharpRenderer.TotalVerticesDrawn += VerticesAmount;

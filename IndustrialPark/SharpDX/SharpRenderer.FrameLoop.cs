@@ -306,7 +306,7 @@ public partial class SharpRenderer
         finally
         {
             if (passStarted)
-                device.SetPixelShaderResource(1, null);
+                RenderWareModelFile.EndJspPass(this);
         }
     }
 
@@ -327,6 +327,7 @@ public partial class SharpRenderer
         device.ApplyRasterState();
         device.SetDefaultDepthState();
         device.SetBlendStateAlphaBlend();
+        device.SetDefaultSamplerState();
         device.UpdateAllStates();
     }
 
