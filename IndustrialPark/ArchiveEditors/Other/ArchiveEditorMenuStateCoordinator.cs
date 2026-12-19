@@ -17,13 +17,16 @@ internal readonly record struct ArchiveEditorMenuStateInput(
     bool HasSounds,
     bool HasModels,
     GameVersion Game,
-    bool HasArchive = true);
+    bool HasArchive = true,
+    bool LegacySave = false);
 
 internal readonly record struct ArchiveEditorMenuState(
     bool HasArchive,
     bool CanCreateNewArchive,
     bool CanOpenArchive,
     bool CanCloseArchive,
+    bool AutoLayersEnabled,
+    bool CanRenameLayer,
     bool CanImportAssetsToLayer,
     bool CanExportTextures,
     bool CanExportSounds,
@@ -43,6 +46,8 @@ internal static class ArchiveEditorMenuStateCoordinator
         CanCreateNewArchive: true,
         CanOpenArchive: true,
         CanCloseArchive: true,
+        AutoLayersEnabled: false,
+        CanRenameLayer: false,
         CanImportAssetsToLayer: false,
         CanExportTextures: false,
         CanExportSounds: false,
@@ -63,6 +68,8 @@ internal static class ArchiveEditorMenuStateCoordinator
             return EmptyMenuState;
 
         var value = input.Value;
+        bool autoLayersEnabled = !value.LegacySave;
+        bool canRenameLayer = !value.LegacySave && !value.AutoLayers && value.SelectedLayerIndex != -1;
         bool canImportAssetsToLayer = value.AutoLayers || value.SelectedLayerIndex != -1;
         bool canRemoveLayer = !value.AutoLayers && value.SelectedLayerIndex != -1;
         bool canMoveLayerUp = !value.AutoLayers && value.LayerCount > 1 && value.SelectedLayerIndex > 0;
@@ -76,6 +83,8 @@ internal static class ArchiveEditorMenuStateCoordinator
             CanCreateNewArchive: true,
             CanOpenArchive: true,
             CanCloseArchive: true,
+            AutoLayersEnabled: autoLayersEnabled,
+            CanRenameLayer: canRenameLayer,
             CanImportAssetsToLayer: canImportAssetsToLayer,
             CanExportTextures: value.HasTextures,
             CanExportSounds: value.HasSounds,

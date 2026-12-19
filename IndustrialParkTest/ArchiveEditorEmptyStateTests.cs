@@ -32,6 +32,8 @@ public class ArchiveEditorEmptyStateTests
             Assert.True(state.CanOpenArchive);
             Assert.True(state.CanCloseArchive);
 
+            Assert.False(state.AutoLayersEnabled);
+            Assert.False(state.CanRenameLayer);
             Assert.False(state.CanImportAssetsToLayer);
             Assert.False(state.CanExportTextures);
             Assert.False(state.CanExportSounds);
@@ -66,6 +68,8 @@ public class ArchiveEditorEmptyStateTests
         Assert.True(loaded.CanOpenArchive);
         Assert.True(loaded.CanCloseArchive);
 
+        Assert.True(loaded.AutoLayersEnabled);
+        Assert.True(loaded.CanRenameLayer);
         Assert.True(loaded.CanImportAssetsToLayer);
         Assert.True(loaded.CanExportTextures);
         Assert.True(loaded.CanExportSounds);
