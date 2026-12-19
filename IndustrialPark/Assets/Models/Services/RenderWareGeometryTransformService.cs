@@ -1,0 +1,219 @@
+using RenderWareFile;
+using RenderWareFile.Sections;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+namespace IndustrialPark.Assets;
+
+public static class RenderWareGeometryTransformService
+{
+    public static (byte[] Data, RWVersion RenderWareVersion) ApplyScaleData(
+        byte[] data,
+        Vector3 factor,
+        CancellationToken cancellationToken = default)
+    {
+        var matrix = Matrix.Scaling(factor);
+        var transform = new Func<float, float, float, Vertex3>((float x, float y, float z) =>
+        {
+            var vector = Vector3.Transform(new Vector3(x, y, z), matrix);
+            return new Vertex3(vector.X, vector.Y, vector.Z);
+        });
+        return ApplyTransformationData(data, transform, cancellationToken);
+    }
+
+    public static (byte[] Data, RWVersion RenderWareVersion) ApplyRotationData(
+        byte[] data,
+        float yaw,
+        float pitch,
+        float roll,
+        CancellationToken cancellationToken = default)
+    {
+        var matrix = Matrix.RotationYawPitchRoll(yaw, pitch, roll);
+        var transform = new Func<float, float, float, Vertex3>((float x, float y, float z) =>
+        {
+            var vector = Vector3.Transform(new Vector3(x, y, z), matrix);
+            return new Vertex3(vector.X, vector.Y, vector.Z);
+        });
+        return ApplyTransformationData(data, transform, cancellationToken);
+    }
+
+    public static (byte[] Data, RWVersion RenderWareVersion) ApplyTransformationData(
+        byte[] data,
+        Func<float, float, float, Vertex3> transform,
+        CancellationToken cancellationToken = default)
+    {
+        var (sections, renderWareVersion) = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, cancellationToken);
+
+        foreach (RWSection rws in sections)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (rws is Clump_0010 clump)
+            {
+                StripClump(clump);
+                if (clump.geometryList?.geometryList != null)
+                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ApplyTransformation(transform, geo);
+                    }
+            }
+            else if (rws is World_000B world)
+            {
+                if (world.firstWorldChunk is AtomicSector_0009 atomic)
+                    ApplyTransformation(transform, atomic);
+                else if (world.firstWorldChunk is PlaneSector_000A plane)
+                    ApplyTransformation(transform, plane);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+    }
+
+    public static void StripClump(Clump_0010 clump)
+    {
+        if (clump == null)
+            return;
+
+        if (clump.frameList?.extensions != null)
+            foreach (var extension in clump.frameList.extensions)
+                if (extension?.extensionSectionList != null)
+                    extension.RemoveAll(ex => ex != null && ex.sectionIdentifier == RenderWareFile.Section.HAnimPLG);
+        if (clump.geometryList?.geometryList != null)
+            foreach (var geo in clump.geometryList.geometryList)
+                if (geo?.geometryExtension?.extensionSectionList != null)
+                    geo.geometryExtension.RemoveAll(ex => ex != null && (ex.sectionIdentifier == RenderWareFile.Section.MorphPLG || ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG));
+    }
+
+    public static void ApplyTransformation(Func<float, float, float, Vertex3> transform, Geometry_000F geo)
+    {
+        if (geo?.geometryStruct == null)
+            return;
+
+        var allVertices = new List<Vector3>();
+
+        if ((geo.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) == 0)
+        {
+            ApplyTransformation(transform, geo.geometryStruct, ref allVertices);
+        }
+        else if (geo.geometryExtension?.extensionSectionList != null)
+        {
+            foreach (var ex in geo.geometryExtension.extensionSectionList)
+                if (ex is NativeDataPLG_0510 { nativeDataStruct.nativeDataType: NativeDataType.GameCube } nativeData)
+                    ApplyTransformation(transform, nativeData, ref allVertices);
+        }
+
+        if (allVertices.Count > 0)
+        {
+            var boundingSphere = BoundingSphere.FromPoints(allVertices.ToArray());
+
+            geo.geometryStruct.sphereCenterX = boundingSphere.Center.X;
+            geo.geometryStruct.sphereCenterY = boundingSphere.Center.Y;
+            geo.geometryStruct.sphereCenterZ = boundingSphere.Center.Z;
+            geo.geometryStruct.sphereRadius = boundingSphere.Radius;
+        }
+    }
+
+    public static void ApplyTransformation(Func<float, float, float, Vertex3> transform, GeometryStruct_0001 geometryStruct, ref List<Vector3> allVertices)
+    {
+        if (geometryStruct?.morphTargets == null)
+            return;
+
+        for (int i = 0; i < geometryStruct.morphTargets.Length; i++)
+        {
+            BoundingSphere localBounds = new BoundingSphere();
+            Vertex3[] vertices = geometryStruct.morphTargets[i].vertices;
+            if (geometryStruct.morphTargets[i].hasVertices != 0 && vertices != null && vertices.Length > 0)
+            {
+                for (int j = 0; j < vertices.Length; j++)
+                    vertices[j] = transform(vertices[j].X, vertices[j].Y, vertices[j].Z);
+                var points = vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+                if (points.Length > 0)
+                {
+                    localBounds = BoundingSphere.FromPoints(points);
+                    allVertices.AddRange(points);
+                }
+            }
+            geometryStruct.morphTargets[i].sphereCenter = new Vertex3(localBounds.Center.X, localBounds.Center.Y, localBounds.Center.Z);
+            geometryStruct.morphTargets[i].radius = localBounds.Radius;
+        }
+    }
+
+    public static void ApplyTransformation(Func<float, float, float, Vertex3> transform, NativeDataPLG_0510 nativeData, ref List<Vector3> allVertices)
+    {
+        VertexAttribute[] attributes = nativeData?.nativeDataStruct?.nativeData?.attr;
+        if (attributes == null)
+            return;
+
+        for (int i = 0; i < attributes.Length; i++)
+            if (attributes[i] is VertexAttribute<Vertex3> { attr: rwGCNVertexAttribute.rwGCNVA_POS, entries: { } entries })
+            {
+                for (int j = 0; j < entries.Count; j++)
+                    entries[j] = transform(entries[j].X, entries[j].Y, entries[j].Z);
+
+                allVertices.AddRange(entries.Select(v => new Vector3(v.X, v.Y, v.Z)));
+            }
+    }
+
+    public static void ApplyTransformation(Func<float, float, float, Vertex3> transform, AtomicSector_0009 atomic)
+    {
+        if (atomic?.atomicSectorStruct == null)
+            return;
+
+        BoundingBox boundingBox = default;
+        bool hasTransformedVertices = false;
+
+        if (atomic.atomicSectorStruct.isNativeData)
+        {
+            var allVertices = new List<Vector3>();
+
+            if (atomic.atomicSectorExtension?.extensionSectionList != null)
+                foreach (var ex in atomic.atomicSectorExtension.extensionSectionList)
+                    if (ex is NativeDataPLG_0510 { nativeDataStruct.nativeDataType: NativeDataType.GameCube } nativeData)
+                        ApplyTransformation(transform, nativeData, ref allVertices);
+
+            if (allVertices.Count > 0)
+            {
+                boundingBox = BoundingBox.FromPoints(allVertices.ToArray());
+                hasTransformedVertices = true;
+            }
+        }
+        else
+        {
+            Vertex3[] vertexArray = atomic.atomicSectorStruct.vertexArray;
+            if (vertexArray != null && vertexArray.Length > 0)
+            {
+                for (int i = 0; i < vertexArray.Length; i++)
+                    vertexArray[i] = transform(vertexArray[i].X, vertexArray[i].Y, vertexArray[i].Z);
+
+                boundingBox = BoundingBox.FromPoints(vertexArray.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray());
+                hasTransformedVertices = true;
+            }
+        }
+
+        if (hasTransformedVertices)
+        {
+            atomic.atomicSectorStruct.boxMaximum = new Vertex3(boundingBox.Maximum.X, boundingBox.Maximum.Y, boundingBox.Maximum.Z);
+            atomic.atomicSectorStruct.boxMinimum = new Vertex3(boundingBox.Minimum.X, boundingBox.Minimum.Y, boundingBox.Minimum.Z);
+        }
+    }
+
+    public static void ApplyTransformation(Func<float, float, float, Vertex3> transform, PlaneSector_000A plane)
+    {
+        if (plane == null)
+            return;
+
+        if (plane.leftSection is AtomicSector_0009 atomicL)
+            ApplyTransformation(transform, atomicL);
+        else if (plane.leftSection is PlaneSector_000A planeL)
+            ApplyTransformation(transform, planeL);
+        if (plane.rightSection is AtomicSector_0009 atomicR)
+            ApplyTransformation(transform, atomicR);
+        else if (plane.rightSection is PlaneSector_000A planeR)
+            ApplyTransformation(transform, planeR);
+    }
+}
