@@ -36,6 +36,7 @@ public class RenderWareModelServicesTests
             new MaterialStruct_0001
             {
                 color = new RwColor(255, 255, 255, 255),
+                isTextured = tex != null ? 1 : 0,
                 ambient = 1f,
                 specular = 1f,
                 diffuse = 1f
