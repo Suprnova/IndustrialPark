@@ -14,14 +14,9 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalTextureEditor : InternalEditor
     {
-        private readonly AsyncOperationRunner previewRunner = new();
         private readonly AsyncOperationRunner importRunner = new();
         private readonly AsyncProgressCoordinator importCoordinator;
-        private byte[] lastDecodedFingerprint;
-        private TexturePreviewQuickKey? lastDecodedQuickKey;
-        private bool previewDirty = true;
-        private int previewRequestVersion;
-        private bool previewRefreshPending;
+        private readonly TexturePreviewController previewController;
 
         private sealed class AssetRwtxEditorSource(AssetRWTX asset, ArchiveEditor archiveEditor) : ITextureEditorAssetSource
         {
@@ -42,14 +37,25 @@ namespace IndustrialPark.ArchiveEditors
         internal InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive, IProgressDialogFactory progressDialogFactory) : base(asset, archive)
         {
             InitializeComponent();
+            previewController = Lifecycle.Track(new TexturePreviewController(
+                isClosed: () => Lifecycle.IsClosed,
+                isDisposed: () => IsDisposed,
+                isDisposing: () => Disposing,
+                getLatestNative: () => asset.Native,
+                postToUi: action => UiThreadMarshaler.Post(this, action),
+                applyPreviewImage: bitmap =>
+                {
+                    pictureBox1.Image = bitmap;
+                    if (bitmap != null)
+                    {
+                        tableLayoutPanel1.RowStyles[1].SizeType = SizeType.Absolute;
+                        tableLayoutPanel1.RowStyles[1].Height = bitmap.Height + 16;
+                    }
+                },
+                clearPreviewImage: () => pictureBox1.Image = null));
             importCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, importRunner, dialogFactory: progressDialogFactory));
-            Lifecycle.Track(previewRunner);
             Lifecycle.Track(importRunner);
-            Lifecycle.OnConfirmedClose(() =>
-            {
-                previewRefreshPending = false;
-                InvalidateCachedPreview();
-            });
+            Lifecycle.OnConfirmedClose(previewController.HandleClose);
 
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
 
@@ -69,211 +75,17 @@ namespace IndustrialPark.ArchiveEditors
                     return;
 
                 propertyGridAsset.Refresh();
-
-                var native = asset.Native;
-                TexturePreviewQuickKey currentQuickKey = TextureEditorCoordinator.CapturePreviewQuickKey(native);
-                if (!previewRunner.IsRunning &&
-                    !TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
-                        b != null,
-                        lastDecodedFingerprint,
-                        lastDecodedQuickKey,
-                        currentQuickKey,
-                        previewDirty))
-                {
-                    return;
-                }
-
-                StartPreviewDecodeAsync(native, currentQuickKey);
+                _ = previewController.RequestRefreshAsync();
             });
-        }
-
-        private async void StartPreviewDecodeAsync(TextureNative_0015 native, TexturePreviewQuickKey quickKey)
-        {
-            if (!TextureEditorCoordinator.CanStartPreviewDecode(Lifecycle.IsClosed, IsDisposed, Disposing))
-                return;
-
-            int requestVersion = ++previewRequestVersion;
-
-            if (previewRunner.IsRunning)
-            {
-                previewDirty = true;
-                previewRefreshPending = true;
-                previewRunner.Cancel();
-                return;
-            }
-
-            previewRefreshPending = false;
-            bool hasExistingBitmap = b != null;
-            byte[] previousFingerprint = lastDecodedFingerprint;
-
-            try
-            {
-                byte[] nativeSnapshotBytes = TextureEditorCoordinator.CaptureTextureNativeBytes(native);
-                TexturePreviewDecodeResult result = await previewRunner.RunAsync(
-                    (_, ct) => TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
-                        nativeSnapshotBytes,
-                        hasExistingBitmap,
-                        previousFingerprint,
-                        TextureConverter.GetTextureAsBitmapAsync,
-                        ct));
-
-                if (result.SkippedDecode)
-                {
-                    ApplyUnchangedPreviewMetadata(requestVersion, result.Fingerprint, quickKey);
-                }
-                else
-                {
-                    ApplyDecodedPreview(result.Bitmap, requestVersion, result.Fingerprint, quickKey);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            catch
-            {
-                ClearDecodedPreview(requestVersion);
-            }
-            finally
-            {
-                if (previewRefreshPending &&
-                    TextureEditorCoordinator.CanStartPreviewDecode(Lifecycle.IsClosed, IsDisposed, Disposing))
-                {
-                    previewRefreshPending = false;
-                    var latestNative = asset.Native;
-                    StartPreviewDecodeAsync(latestNative, TextureEditorCoordinator.CapturePreviewQuickKey(latestNative));
-                }
-            }
-        }
-
-        private void ApplyUnchangedPreviewMetadata(int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
-        {
-            if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                Lifecycle.IsClosed,
-                IsDisposed,
-                Disposing,
-                requestVersion,
-                previewRequestVersion))
-            {
-                return;
-            }
-
-            MarshalToUiThread(() =>
-            {
-                if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                    Lifecycle.IsClosed,
-                    IsDisposed,
-                    Disposing,
-                    requestVersion,
-                    previewRequestVersion))
-                {
-                    return;
-                }
-
-                lastDecodedFingerprint = fingerprint;
-                lastDecodedQuickKey = quickKey;
-                previewDirty = false;
-            });
-        }
-
-        private void ApplyDecodedPreview(Bitmap bitmap, int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
-        {
-            if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                Lifecycle.IsClosed,
-                IsDisposed,
-                Disposing,
-                requestVersion,
-                previewRequestVersion))
-            {
-                bitmap?.Dispose();
-                return;
-            }
-
-            bool posted = UiThreadMarshaler.Post(this, () =>
-            {
-                if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                    Lifecycle.IsClosed,
-                    IsDisposed,
-                    Disposing,
-                    requestVersion,
-                    previewRequestVersion))
-                {
-                    bitmap?.Dispose();
-                    return;
-                }
-
-                pictureBox1.Image = bitmap;
-                b?.Dispose();
-                b = bitmap;
-                lastDecodedFingerprint = fingerprint;
-                lastDecodedQuickKey = quickKey;
-                previewDirty = false;
-
-                if (b != null)
-                {
-                    tableLayoutPanel1.RowStyles[1].SizeType = SizeType.Absolute;
-                    tableLayoutPanel1.RowStyles[1].Height = b.Height + 16;
-                }
-            });
-
-            if (!posted)
-                bitmap?.Dispose();
-        }
-
-        private void ClearDecodedPreview(int requestVersion)
-        {
-            if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                Lifecycle.IsClosed,
-                IsDisposed,
-                Disposing,
-                requestVersion,
-                previewRequestVersion))
-            {
-                return;
-            }
-
-            MarshalToUiThread(() =>
-            {
-                if (!TextureEditorCoordinator.ShouldApplyPreviewResult(
-                    Lifecycle.IsClosed,
-                    IsDisposed,
-                    Disposing,
-                    requestVersion,
-                    previewRequestVersion))
-                {
-                    return;
-                }
-
-                pictureBox1.Image = null;
-                b?.Dispose();
-                b = null;
-                lastDecodedFingerprint = null;
-                lastDecodedQuickKey = null;
-                previewDirty = true;
-            });
-        }
-
-        private void InvalidateCachedPreview()
-        {
-            previewRequestVersion++;
-            pictureBox1.Image = null;
-            b?.Dispose();
-            b = null;
-            lastDecodedFingerprint = null;
-            lastDecodedQuickKey = null;
-            previewDirty = true;
         }
 
         protected override void OnAssetReplaced()
         {
-            InvalidateCachedPreview();
+            previewController.Invalidate();
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
         }
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;
-        private Bitmap b;
 
         private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
@@ -336,23 +148,15 @@ namespace IndustrialPark.ArchiveEditors
                 }
 
                 TextureNative_0015 native = source.Native;
-                TexturePreviewQuickKey currentQuickKey = TextureEditorCoordinator.CapturePreviewQuickKey(native);
-                if (TextureEditorCoordinator.CanReusePreviewBitmapForExport(
-                    b != null,
-                    previewDirty,
-                    previewRunner.IsRunning,
-                    lastDecodedQuickKey,
-                    currentQuickKey))
+                if (!previewController.TryCloneForExport(native, out bitmapCopy, out Exception cloneError))
                 {
-                    if (!TextureEditorCoordinator.TryClonePreviewBitmap(b, out bitmapCopy, out Exception cloneError))
+                    if (cloneError != null)
                     {
                         if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
                             MessageBox.Show($"Unable to export texture: {cloneError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
-                }
-                else
-                {
+
                     try
                     {
                         nativeSnapshotBytes = TextureEditorCoordinator.CaptureTextureNativeBytes(native)
@@ -472,7 +276,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     if (data != null)
                     {
-                        InvalidateCachedPreview();
+                        previewController.Invalidate();
                         targetSource.ReplaceDictionary(data);
                         asset.InvokePropertyChanged(true);
                     }
