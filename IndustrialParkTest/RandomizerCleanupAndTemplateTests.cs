@@ -440,6 +440,164 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
     }
 
     [Fact]
+    public void RandomizeSoundInfoLegacyFallback_PlayStation2Mixed_PreservesStreamsAndUnaliasesHeaders()
+    {
+        var effects = new List<AssetWithData>();
+        var streams = new List<AssetWithData>();
+        var effectEntries = new List<EntrySoundInfo_PS2>();
+        var streamEntries = new List<EntrySoundInfo_PS2>();
+
+        for (int i = 0; i < 6; i++)
+        {
+            var snd = new AssetWithData($"LEGACY_PS2_SND_{i:D2}", AssetType.Sound, [(byte)(0x10 + i), 0xA1, 0x00, 0x00]);
+            effects.Add(snd);
+            effectEntries.Add(new EntrySoundInfo_PS2
+            {
+                Version = 0x20,
+                SoundAssetID = snd.assetID,
+                DataSize = (uint)snd.Data.Length,
+                SampleRate = (uint)(22050 + i * 10),
+                StreamInterleaveSize = 0,
+                StreamInterleaveCount = 0,
+                reserved2 = (uint)(10 + i),
+                TrackName = $"lsfx_{i:D2}"
+            });
+
+            var snds = new AssetWithData($"LEGACY_PS2_SNDS_{i:D2}", AssetType.StreamingSound, [(byte)(0x80 + i), 0xC3, 0x00, 0x00]);
+            streams.Add(snds);
+            streamEntries.Add(new EntrySoundInfo_PS2
+            {
+                Version = 0x20,
+                SoundAssetID = snds.assetID,
+                DataSize = (uint)snds.Data.Length,
+                SampleRate = (uint)(48000 + i * 10),
+                StreamInterleaveSize = (uint)(0x800 + i * 0x10),
+                StreamInterleaveCount = (uint)(2 + i),
+                reserved2 = (uint)(100 + i),
+                TrackName = $"lstrm_{i:D2}"
+            });
+        }
+
+        var ps2Path = Path.Combine(tempRoot, "snd_fallback_ps2_mixed.hip");
+        WriteSyntheticHip(ps2Path, GameVersion.BFBB, Platform.PlayStation2, [.. effects, .. streams]);
+
+        var archive = OpenRandomizable(ps2Path, GameVersion.BFBB, Platform.PlayStation2, 303);
+        var sndi = new AssetSNDI_PS2("LEGACY_SNDI_PS2")
+        {
+            Entries_SND = effectEntries.ToArray(),
+            Entries_SNDS = streamEntries.ToArray()
+        };
+        sndi.SetGame(GameVersion.BFBB);
+        var host = AssetHost.FromLegacy(sndi, Platform.PlayStation2);
+        archive.AddNewAssetHost(host, -1);
+
+        var originalEffectIds = sndi.Entries_SND.Select(e => (uint)e.SoundAssetID).ToArray();
+        var originalStreams = sndi.Entries_SNDS
+            .Select(e => (
+                Magic: (byte[])e.magic.Clone(),
+                e.Version,
+                SoundAssetID: (uint)e.SoundAssetID,
+                e.DataSize,
+                e.SampleRate,
+                e.StreamInterleaveSize,
+                e.StreamInterleaveCount,
+                e.reserved2,
+                e.TrackName))
+            .ToArray();
+
+        var modifiedHosts = new List<AssetHost>();
+        Assert.True(archive.RandomizeSoundInfoLegacyFallback(host, mixTypes: true, scoobyBoot: false, limited: false, modifiedHosts));
+
+        // Effects retain their target SoundAssetIDs and draw at least one stream entry.
+        Assert.Equal(originalEffectIds, sndi.Entries_SND.Select(e => (uint)e.SoundAssetID).ToArray());
+        Assert.Contains(sndi.Entries_SND, e => e.SampleRate >= 48000);
+
+        // Streams retain all original IDs and metadata and share no references with Effects.
+        Assert.Equal(originalStreams.Length, sndi.Entries_SNDS.Length);
+        for (int i = 0; i < originalStreams.Length; i++)
+        {
+            var actual = sndi.Entries_SNDS[i];
+            var expected = originalStreams[i];
+            Assert.Equal(expected.Magic, actual.magic);
+            Assert.Equal(expected.Version, actual.Version);
+            Assert.Equal(expected.SoundAssetID, (uint)actual.SoundAssetID);
+            Assert.Equal(expected.DataSize, actual.DataSize);
+            Assert.Equal(expected.SampleRate, actual.SampleRate);
+            Assert.Equal(expected.StreamInterleaveSize, actual.StreamInterleaveSize);
+            Assert.Equal(expected.StreamInterleaveCount, actual.StreamInterleaveCount);
+            Assert.Equal(expected.reserved2, actual.reserved2);
+            Assert.Equal(expected.TrackName, actual.TrackName);
+
+            foreach (var effect in sndi.Entries_SND)
+            {
+                Assert.False(ReferenceEquals(effect, actual));
+                Assert.False(ReferenceEquals(effect.magic, actual.magic));
+            }
+        }
+
+        // OrderEntries and saving produce valid sorted stream lookup tables.
+        archive.CommitAssetHost(host);
+        var outPath = Path.Combine(tempRoot, "snd_fallback_ps2_mixed_out.hip");
+        archive.Save(outPath);
+
+        var expectedSortedStreamIds = originalStreams.Select(s => s.SoundAssetID).OrderBy(id => id).ToArray();
+        Assert.Equal(expectedSortedStreamIds, sndi.Entries_SNDS.Select(e => (uint)e.SoundAssetID).ToArray());
+
+        var reloaded = OpenRandomizable(outPath, GameVersion.BFBB, Platform.PlayStation2, 303);
+        var reloadedSndiHost = reloaded.Hosts.Single(h => h.AssetType == AssetType.SoundInfo);
+        Assert.True(reloadedSndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var reloadedSndi));
+        Assert.Equal(expectedSortedStreamIds, reloadedSndi.Streams.Select(h => h.SoundAssetId.Value).ToArray());
+    }
+
+    [Fact]
+    public void EntrySoundInfo_PS2_Clone_DeepCopiesFieldsAndHandlesNullOrShortMagic()
+    {
+        var original = new EntrySoundInfo_PS2
+        {
+            magic = [(byte)'V', (byte)'A', (byte)'G', (byte)'p'],
+            Version = 0x20,
+            SoundAssetID = 0x12345678u,
+            DataSize = 0x400,
+            SampleRate = 48000,
+            StreamInterleaveSize = 0x800,
+            StreamInterleaveCount = 4,
+            reserved2 = 99,
+            TrackName = "track_01"
+        };
+
+        var cloned = original.Clone();
+        Assert.False(ReferenceEquals(original, cloned));
+        Assert.False(ReferenceEquals(original.magic, cloned.magic));
+        Assert.Equal(original.magic, cloned.magic);
+        Assert.Equal(original.Version, cloned.Version);
+        Assert.Equal(original.SoundAssetID, cloned.SoundAssetID);
+        Assert.Equal(original.DataSize, cloned.DataSize);
+        Assert.Equal(original.SampleRate, cloned.SampleRate);
+        Assert.Equal(original.StreamInterleaveSize, cloned.StreamInterleaveSize);
+        Assert.Equal(original.StreamInterleaveCount, cloned.StreamInterleaveCount);
+        Assert.Equal(original.reserved2, cloned.reserved2);
+        Assert.Equal(original.TrackName, cloned.TrackName);
+
+        original.magic[0] = (byte)'X';
+        original.SoundAssetID = 0xCAFEBABEu;
+        original.TrackName = "mutated";
+        Assert.Equal((byte)'V', cloned.magic[0]);
+        Assert.Equal(0x12345678u, (uint)cloned.SoundAssetID);
+        Assert.Equal("track_01", cloned.TrackName);
+
+        var nullMagic = new EntrySoundInfo_PS2 { magic = null, SoundAssetID = 0x11111111u };
+        var clonedNullMagic = nullMagic.Clone();
+        Assert.Null(clonedNullMagic.magic);
+        Assert.Equal(0x11111111u, (uint)clonedNullMagic.SoundAssetID);
+
+        var shortMagic = new EntrySoundInfo_PS2 { magic = [(byte)'V', (byte)'A'], SoundAssetID = 0x22222222u };
+        var clonedShortMagic = shortMagic.Clone();
+        Assert.False(ReferenceEquals(shortMagic.magic, clonedShortMagic.magic));
+        Assert.Equal([(byte)'V', (byte)'A'], clonedShortMagic.magic);
+        Assert.Equal(0x22222222u, (uint)clonedShortMagic.SoundAssetID);
+    }
+
+    [Fact]
     public void PortInToSkip_HasOnlyStringOverload_And_FiltersPortalsByGameAndSkipList()
     {
         var portInToSkipMethods = typeof(RandomizerHelper)
