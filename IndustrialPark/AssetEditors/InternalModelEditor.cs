@@ -33,15 +33,15 @@ namespace IndustrialPark.ArchiveEditors
         private readonly ModelCollTableController collController;
         private readonly SingleEntryTableController<EntrySHDW> shdwController;
         private readonly ModelTableSyncCoordinator tableSyncCoordinator;
-        private readonly RwAnalyzeWindowController rwAnalyzeController;
-        private RWAnalyze rwAnalyze;
+        private readonly RwAnalyzeWindowController rwAnalyzeController = new();
         private bool atomicsEditorOpen;
         private bool modelImportInProgress;
+
+        internal RWAnalyze CurrentRwAnalyzeWindow => rwAnalyzeController.CurrentForm;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
             InitializeComponent();
-            rwAnalyzeController = new RwAnalyzeWindowController(onWindowChanged: window => rwAnalyze = (window as RwAnalyzeFormAdapter)?.Form);
             progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(
                 this,
                 operationRunner,

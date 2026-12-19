@@ -284,7 +284,7 @@ public class ModelEditorLifecycleGuardTests
             var rwAnalyzeButton = GetPrivateField<Button>(editor, "buttonRWanalyze");
             rwAnalyzeButton.PerformClick();
 
-            var firstWindow = GetPrivateField<RWAnalyze>(editor, "rwAnalyze");
+            var firstWindow = editor.CurrentRwAnalyzeWindow;
             Assert.NotNull(firstWindow);
             Assert.False(firstWindow.IsDisposed);
             var initialClump = Assert.IsType<Clump_0010>(Assert.Single(firstWindow.Data));
@@ -312,7 +312,7 @@ public class ModelEditorLifecycleGuardTests
             var replacement = new AssetMODL("rwanalyze_lifecycle_modl", oneAtomicBytes);
             editor.SetAsset(replacement);
 
-            Assert.Same(firstWindow, GetPrivateField<RWAnalyze>(editor, "rwAnalyze"));
+            Assert.Same(firstWindow, editor.CurrentRwAnalyzeWindow);
             var replacedClump = Assert.IsType<Clump_0010>(Assert.Single(firstWindow.Data));
             Assert.Single(replacedClump.atomicList);
 
@@ -320,14 +320,14 @@ public class ModelEditorLifecycleGuardTests
             firstWindow.Close();
             Application.DoEvents();
             Assert.True(firstWindow.IsDisposed);
-            Assert.Null(GetPrivateField<RWAnalyze>(editor, "rwAnalyze"));
+            Assert.Null(editor.CurrentRwAnalyzeWindow);
 
             // Calling SetData on a disposed RWAnalyze is a safe no-op.
             Assert.Null(Record.Exception((Action)(() => firstWindow.SetData(replacement.ModelAsRWSections))));
 
             // Re-opening RWAnalyze and closing the parent InternalModelEditor closes/disposes RWAnalyze cleanly.
             rwAnalyzeButton.PerformClick();
-            var secondWindow = GetPrivateField<RWAnalyze>(editor, "rwAnalyze");
+            var secondWindow = editor.CurrentRwAnalyzeWindow;
             Assert.NotNull(secondWindow);
             Assert.False(secondWindow.IsDisposed);
 
@@ -335,7 +335,7 @@ public class ModelEditorLifecycleGuardTests
             Application.DoEvents();
 
             Assert.True(secondWindow.IsDisposed);
-            Assert.Null(GetPrivateField<RWAnalyze>(editor, "rwAnalyze"));
+            Assert.Null(editor.CurrentRwAnalyzeWindow);
         });
     }
 

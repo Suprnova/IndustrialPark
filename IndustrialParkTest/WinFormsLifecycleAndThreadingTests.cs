@@ -442,20 +442,18 @@ public class WinFormsLifecycleAndThreadingTests
             {
                 editor.Show();
 
-                var playingField = typeof(InternalFlyEditor).GetField("playing", BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.NotNull(playingField);
-                playingField.SetValue(editor, true);
+                editor.SetSessionState(playing: true, recording: false);
 
                 // Standard user Close() while playing should cancel and keep the editor open.
                 editor.Close();
                 Assert.False(editor.IsDisposed);
-                Assert.True((bool)playingField.GetValue(editor));
+                Assert.True(editor.IsPlaying);
 
                 // ForceClose() should stop playback and close/dispose the editor.
                 editor.ForceClose();
                 Application.DoEvents();
                 Assert.True(editor.IsDisposed);
-                Assert.False((bool)playingField.GetValue(editor));
+                Assert.False(editor.IsPlaying);
 
                 // Calling ForceClose() again on an already-disposed editor must no-op without throwing.
                 editor.ForceClose();

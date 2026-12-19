@@ -45,24 +45,16 @@ internal sealed class RwAnalyzeFormAdapter : IRwAnalyzeWindow
 internal sealed class RwAnalyzeWindowController
 {
     private readonly Func<RWSection[], IRwAnalyzeWindow> windowFactory;
-    private readonly Action<IRwAnalyzeWindow> onWindowChanged;
     private IRwAnalyzeWindow currentWindow;
 
-    public RwAnalyzeWindowController(
-        Func<RWSection[], IRwAnalyzeWindow> windowFactory = null,
-        Action<IRwAnalyzeWindow> onWindowChanged = null)
+    public RwAnalyzeWindowController(Func<RWSection[], IRwAnalyzeWindow> windowFactory = null)
     {
         this.windowFactory = windowFactory ?? (sections => new RwAnalyzeFormAdapter(sections));
-        this.onWindowChanged = onWindowChanged;
     }
 
     public bool IsOpen => currentWindow != null && !currentWindow.IsDisposed && !currentWindow.Disposing;
-
-    private void SetCurrentWindow(IRwAnalyzeWindow window)
-    {
-        currentWindow = window;
-        onWindowChanged?.Invoke(window);
-    }
+    public IRwAnalyzeWindow CurrentWindow => currentWindow;
+    public RWAnalyze CurrentForm => (currentWindow as RwAnalyzeFormAdapter)?.Form;
 
     public void Open(RWSection[] sections, IWin32Window owner)
     {
@@ -71,7 +63,7 @@ internal sealed class RwAnalyzeWindowController
         Close();
         var window = windowFactory(sections);
         window.FormClosed += OnWindowFormClosed;
-        SetCurrentWindow(window);
+        currentWindow = window;
         window.Show(owner);
     }
 
@@ -83,7 +75,7 @@ internal sealed class RwAnalyzeWindowController
         if (currentWindow.IsDisposed || currentWindow.Disposing)
         {
             currentWindow.FormClosed -= OnWindowFormClosed;
-            SetCurrentWindow(null);
+            currentWindow = null;
             return false;
         }
 
@@ -102,7 +94,7 @@ internal sealed class RwAnalyzeWindowController
     public void Close()
     {
         var window = currentWindow;
-        SetCurrentWindow(null);
+        currentWindow = null;
         if (window == null)
             return;
 
@@ -121,7 +113,7 @@ internal sealed class RwAnalyzeWindowController
         if (window != null && (window.MatchesSender(sender) || window.IsDisposed || window.Disposing))
         {
             window.FormClosed -= OnWindowFormClosed;
-            SetCurrentWindow(null);
+            currentWindow = null;
         }
         else if (sender is IRwAnalyzeWindow closedWindow)
         {
