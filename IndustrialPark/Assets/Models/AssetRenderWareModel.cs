@@ -115,6 +115,15 @@ namespace IndustrialPark.Assets
             }
         }
 
+        internal (bool HasValidSections, string[] Textures) CaptureVerificationMetadata()
+        {
+            CachedRenderWareMetadata metadata = GetCachedMetadata();
+            string[] textures = metadata.Textures.Length == 0
+                ? Array.Empty<string>()
+                : (string[])metadata.Textures.Clone();
+            return (metadata.HasValidSections, textures);
+        }
+
         public static string[] ExtractTextureNames(RWSection[] sections)
         {
             if (sections == null || sections.Length == 0)

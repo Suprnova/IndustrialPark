@@ -431,15 +431,33 @@ public class ArchiveEditorTeardownAndSnapshotTests
         var archive = CreateHeadlessArchive();
         var referencedTex = CreatePcTextureAsset("referenced_tex.RW3", r: 10, g: 20, b: 30);
         var unusedTex = CreatePcTextureAsset("unused_tex.RW3", r: 40, g: 50, b: 60);
+        var soundAsset = new AssetSound("snapshot_sound", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, [1, 2, 3, 4]);
+        var modelAsset = new AssetMODL("snapshot_model", [0x01, 0x02, 0x03, 0x04]) { assetID = 0x55000001u };
+        var evilPlat = new PlatformAsset
+        {
+            Id = new AssetId(0x55000002u),
+            Name = "SNAPSHOT_PLAT"
+        };
+        ((IHasModel)evilPlat).ModelId = new AssetId(0x44444444u);
+
         archive.AddNewAsset(referencedTex, 0);
         archive.AddNewAsset(unusedTex, 0);
+        archive.AddNewAsset(soundAsset, 0);
+        archive.AddNewAsset(modelAsset, 0);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube), 0);
 
         ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(
             archive,
-            hasReferencesTo: id => id == referencedTex.assetID);
+            hasReferencesTo: id => id == referencedTex.assetID || id == modelAsset.assetID);
 
-        // Mutate live archive after snapshot capture by removing unusedTex and adding another
+        // Mutate live archive and live assets after snapshot capture
         archive.RemoveAsset(unusedTex.assetID);
+        referencedTex.assetName = "mutated_referenced_tex.RW3";
+        modelAsset.assetName = "mutated_model";
+        modelAsset.Data = [];
+        soundAsset.assetName = "mutated_sound";
+        soundAsset.Data = [0xAA, 0xBB];
+        ((IHasModel)evilPlat).ModelId = new AssetId(0x99999999u);
         var addedLaterTex = CreatePcTextureAsset("added_later_tex.RW3", r: 70, g: 80, b: 90);
         archive.AddNewAsset(addedLaterTex, 0);
 
@@ -449,8 +467,14 @@ public class ArchiveEditorTeardownAndSnapshotTests
 
         Assert.Contains("unused_tex.RW3", result, StringComparison.Ordinal);
         Assert.Contains("Texture appears unused", result, StringComparison.Ordinal);
+        Assert.Contains("snapshot_model", result, StringComparison.Ordinal);
+        Assert.Contains("Library failed to read model asset.", result, StringComparison.Ordinal);
+        Assert.Contains("0x44444444", result, StringComparison.Ordinal);
         Assert.DoesNotContain("referenced_tex.RW3", result, StringComparison.Ordinal);
         Assert.DoesNotContain("added_later_tex.RW3", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("mutated_model", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("mutated_sound", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("0x99999999", result, StringComparison.Ordinal);
         archive.Dispose();
     }
 
