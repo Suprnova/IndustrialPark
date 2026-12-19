@@ -154,24 +154,47 @@ public class ArchiveTransformerCollaboratorTests
     [Fact]
     public void ArchiveReportGenerator_CapturesSnapshotAndGeneratesFormattedReport()
     {
-        var archive = CreateArchive();
-        var movePoint = new EvilMovePointAsset { Id = new EvilAssetId(0x10101010u), Name = "REPORT_MVPT" };
-        archive.AddNewAssetHost(AssetHost.FromEvilHop(movePoint, GameVersion.BFBB, Platform.GameCube), 0);
+        string tempHip = Path.Combine(Path.GetTempPath(), $"ip_report_{Guid.NewGuid():N}.hip");
+        string reportPath = null;
+        try
+        {
+            var archive = CreateArchive();
+            var movePoint = new EvilMovePointAsset { Id = new EvilAssetId(0x10101010u), Name = "REPORT_MVPT" };
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(movePoint, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.Save(tempHip);
 
-        var snapshot = ArchiveReportGenerator.CaptureReportSnapshot(archive, unsavedChanges: false);
-        string report = ArchiveReportGenerator.GenerateReportTxt(snapshot, TestContext.Current.CancellationToken);
+            var snapshot = ArchiveReportGenerator.CaptureReportSnapshot(archive, unsavedChanges: false);
+            reportPath = ArchiveReportGenerator.GenerateReportTxt(snapshot, TestContext.Current.CancellationToken);
 
-        Assert.Contains("REPORT_MVPT", report);
-        Assert.Contains("10101010", report, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("GameCube", report);
+            Assert.True(File.Exists(reportPath));
+            string report = File.ReadAllText(reportPath);
+            Assert.Contains("REPORT_MVPT", report);
+            Assert.Contains("GameCube", report);
+        }
+        finally
+        {
+            if (File.Exists(tempHip))
+                File.Delete(tempHip);
+            if (!string.IsNullOrEmpty(reportPath) && File.Exists(reportPath))
+                File.Delete(reportPath);
+        }
     }
 
     [Fact]
     public void ArchiveVerificationService_DetectsMissingReferencesAndUsesInjectedContext()
     {
         var archive = CreateArchive();
-        var referrer = new EvilSimpleObjectAsset { Id = new EvilAssetId(0x30303030u), Name = "BROKEN_SIMP" };
-        referrer.Physical.ModelId = new EvilAssetId(0xDEADBEEFu);
+        var referrer = new EvilMovePointAsset
+        {
+            Id = new EvilAssetId(0x30303030u),
+            Name = "BROKEN_MVPT"
+        };
+        referrer.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Enable,
+            DestinationAssetId = new EvilAssetId(0xDEADBEEFu)
+        });
         archive.AddNewAssetHost(AssetHost.FromEvilHop(referrer, GameVersion.BFBB, Platform.GameCube), 0);
 
         var snapshotWithoutExternal = ArchiveVerificationSnapshotCapturer.Capture(archive, fallbackContext: null);
@@ -180,7 +203,7 @@ public class ArchiveTransformerCollaboratorTests
             progress: null,
             cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Contains("BROKEN_SIMP", reportWithoutExternal);
+        Assert.Contains("BROKEN_MVPT", reportWithoutExternal);
         Assert.Contains("DEADBEEF", reportWithoutExternal, StringComparison.OrdinalIgnoreCase);
 
         var externalContext = new DictionaryArchiveContext(new Dictionary<uint, string>

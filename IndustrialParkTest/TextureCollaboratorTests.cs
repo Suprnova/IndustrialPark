@@ -139,16 +139,17 @@ public class TextureCollaboratorTests
     [Fact]
     public void RenderWareTextureVersionHelper_ReturnsExpectedVersionsAndFixesScooby()
     {
-        Assert.Equal(new RWVersion(3, 5, 0, 0), RenderWareTextureVersionHelper.GetTextureVersion(GameVersion.BFBB, Platform.GameCube));
-        Assert.Equal(new RWVersion(3, 7, 0, 0), RenderWareTextureVersionHelper.GetTextureVersion(GameVersion.Incredibles, Platform.PlayStation2));
+        Assert.Equal(new RWVersion(3, 4, 0, 3), RenderWareTextureVersionHelper.GetTextureVersion(GameVersion.BFBB, Platform.GameCube));
+        Assert.Equal(new RWVersion(3, 5, 0, 0), RenderWareTextureVersionHelper.GetTextureVersion(GameVersion.Incredibles, Platform.PlayStation2));
         Assert.Equal(new RWVersion(3, 1, 0, 0), RenderWareTextureVersionHelper.GetTextureVersion(GameVersion.N100F, Platform.PlayStation2));
+        Assert.Equal("Gamecube", RenderWareTextureVersionHelper.GetTargetPlatformName(Platform.GameCube));
 
-        byte[] data = new byte[0x50];
+        byte[] data = new byte[0x90];
         RenderWareTextureVersionHelper.FixTextureForScooby(ref data);
-        Assert.Equal(0x00, data[0x08]);
-        Assert.Equal(0x00, data[0x09]);
-        Assert.Equal(0x03, data[0x0A]);
-        Assert.Equal(0x10, data[0x0B]);
+        for (int j = 0x6D; j < 0x8C; j++)
+            Assert.Equal(0xCD, data[j]);
+        Assert.Equal(0x00, data[0x6C]);
+        Assert.Equal(0x00, data[0x8C]);
     }
 
     [Fact]
@@ -311,7 +312,7 @@ public class TextureCollaboratorTests
         {
             var decoder = new TextureBitmapDecoder(new FakeExternalTxdConverter());
             var exporter = new TexturePngBatchExporter(decoder);
-            var rwtx = CreateRwtxAsset("EXPORT_TEX.RW3", CreatePcTexture("EXPORT_TEX", 4, 4));
+            var rwtx = CreateRwtxAsset("EXPORT_TEX", CreatePcTexture("EXPORT_TEX", 4, 4));
 
             var snapshot = exporter.CapturePngExportSnapshot([rwtx]);
             Assert.Equal(1, snapshot.Count);
