@@ -451,10 +451,9 @@ public static class TextureConverter
         return CreateBitmap(decoded.Value);
     }
 
-    private static TextureNative_0015 CloneTexture(TextureNative_0015 texture)
+    internal static TextureNative_0015 CloneTexture(TextureNative_0015 texture, bool baseMipOnly = false)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        return new TextureNative_0015(texture.GetBytes(texture.renderWareVersion));
+        return TextureNativeCloner.Clone(texture, baseMipOnly);
     }
 
     private static DecodedTexture? DecodeNative(TextureNative_0015 texture, bool allMipmaps)
@@ -705,6 +704,23 @@ public static class TextureConverter
         }
     }
 
+    private readonly record struct TextureLookupKey(string Name, uint Rw3Id, uint PlainId);
+
+    private static TextureLookupKey[] PrecomputeTextureLookupKeys(IEnumerable<string> textureNames)
+    {
+        var seen = new HashSet<string>();
+        var keys = new List<TextureLookupKey>();
+        foreach (string name in textureNames)
+        {
+            if (name == null || !seen.Add(name))
+                continue;
+
+            keys.Add(new TextureLookupKey(name, new AssetID(name + ".RW3"), new AssetID(name)));
+        }
+
+        return keys.ToArray();
+    }
+
     public static TexturePngExportSnapshot CapturePngExportSnapshot(IEnumerable<AssetRWTX> assets)
     {
         var entries = new List<TexturePngExportEntry>();
@@ -719,7 +735,7 @@ public static class TextureConverter
 
                 try
                 {
-                    var cloned = CloneTexture(asset.Native);
+                    var cloned = CloneTexture(asset.Native, baseMipOnly: true);
                     entries.Add(new TexturePngExportEntry(asset.assetName, cloned));
                 }
                 catch (Exception ex)
@@ -742,45 +758,48 @@ public static class TextureConverter
         if (archives == null || textureNames == null)
             return new TexturePngExportSnapshot(entries, warnings);
 
-        var names = textureNames as IList<string> ?? textureNames.ToList();
-        if (names.Count == 0)
+        TextureLookupKey[] keys = PrecomputeTextureLookupKeys(textureNames);
+        if (keys.Length == 0)
             return new TexturePngExportSnapshot(entries, warnings);
 
-        var seenNames = new HashSet<string>();
+        bool[] resolved = new bool[keys.Length];
+        int remaining = keys.Length;
+
         foreach (var archive in archives)
         {
             if (archive == null)
                 continue;
 
-            foreach (string t in names)
+            for (int i = 0; i < keys.Length; i++)
             {
-                if (t == null || seenNames.Contains(t))
+                if (resolved[i])
                     continue;
 
+                TextureLookupKey key = keys[i];
                 AssetRWTX rwtx;
-                uint assetID = new AssetID(t + ".RW3");
-                if (archive.TryGetAsset(assetID, out Asset asset) && asset is AssetRWTX rwtx1)
+                if (archive.TryGetAsset(key.Rw3Id, out Asset asset) && asset is AssetRWTX rwtx1)
                     rwtx = rwtx1;
+                else if (archive.TryGetAsset(key.PlainId, out asset) && asset is AssetRWTX rwtx2)
+                    rwtx = rwtx2;
                 else
-                {
-                    assetID = new AssetID(t);
-                    if (archive.TryGetAsset(assetID, out asset) && asset is AssetRWTX rwtx2)
-                        rwtx = rwtx2;
-                    else
-                        continue;
-                }
+                    continue;
 
                 try
                 {
-                    var cloned = CloneTexture(rwtx.Native);
-                    entries.Add(new TexturePngExportEntry(t, cloned));
-                    seenNames.Add(t);
+                    var cloned = CloneTexture(rwtx.Native, baseMipOnly: true);
+                    entries.Add(new TexturePngExportEntry(key.Name, cloned));
+                    resolved[i] = true;
+                    if (--remaining == 0)
+                        break;
                 }
                 catch (Exception ex)
                 {
-                    warnings.Add($"Unable to export texture {t}: {ex.Message}");
+                    warnings.Add($"Unable to export texture {key.Name}: {ex.Message}");
                 }
             }
+
+            if (remaining == 0)
+                break;
         }
 
         return new TexturePngExportSnapshot(entries, warnings);
@@ -823,42 +842,45 @@ public static class TextureConverter
         if (archiveTextures == null || archiveTextures.Count == 0 || textureNames == null)
             return new TexturePngExportSnapshot(entries, warnings);
 
-        var names = textureNames as IList<string> ?? textureNames.ToList();
-        if (names.Count == 0)
+        TextureLookupKey[] keys = PrecomputeTextureLookupKeys(textureNames);
+        if (keys.Length == 0)
             return new TexturePngExportSnapshot(entries, warnings);
 
-        var seenNames = new HashSet<string>();
+        bool[] resolved = new bool[keys.Length];
+        int remaining = keys.Length;
+
         foreach (var archiveMap in archiveTextures.ArchiveMaps)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            foreach (string t in names)
+            for (int i = 0; i < keys.Length; i++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (t == null || seenNames.Contains(t))
+                if (resolved[i])
                     continue;
 
-                TextureNative_0015 native;
-                uint assetID = new AssetID(t + ".RW3");
-                if (!archiveMap.TryGetValue(assetID, out native))
-                {
-                    assetID = new AssetID(t);
-                    if (!archiveMap.TryGetValue(assetID, out native))
-                        continue;
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+
+                TextureLookupKey key = keys[i];
+                if (!archiveMap.TryGetValue(key.Rw3Id, out TextureNative_0015 native) &&
+                    !archiveMap.TryGetValue(key.PlainId, out native))
+                    continue;
 
                 try
                 {
-                    var cloned = CloneTexture(native);
-                    entries.Add(new TexturePngExportEntry(t, cloned));
-                    seenNames.Add(t);
+                    var cloned = CloneTexture(native, baseMipOnly: true);
+                    entries.Add(new TexturePngExportEntry(key.Name, cloned));
+                    resolved[i] = true;
+                    if (--remaining == 0)
+                        break;
                 }
                 catch (Exception ex)
                 {
-                    warnings.Add($"Unable to export texture {t}: {ex.Message}");
+                    warnings.Add($"Unable to export texture {key.Name}: {ex.Message}");
                 }
             }
+
+            if (remaining == 0)
+                break;
         }
 
         return new TexturePngExportSnapshot(entries, warnings);
