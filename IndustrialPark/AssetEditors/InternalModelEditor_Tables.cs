@@ -7,6 +7,60 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalModelEditor
     {
+        private void OnTrackedTableChanged(AssetType tableType)
+        {
+            if (asset.assetType != AssetType.Model)
+                return;
+
+            MarshalToUiThread(() =>
+            {
+                if (Lifecycle.IsClosed || IsDisposed)
+                    return;
+
+                ReloadTableBox(tableType);
+            });
+        }
+
+        private IDisposable SuppressTableSync(AssetType tableType) =>
+            tableSyncCoordinator?.SuppressNotifications(tableType);
+
+        private void ReloadAllTableBoxes()
+        {
+            RefreshPiptBox();
+            SetupLodtBox();
+            SetupCollBox();
+            SetupShdwBox();
+        }
+
+        private void ReloadTableBox(AssetType tableType)
+        {
+            switch (tableType)
+            {
+                case AssetType.PipeInfoTable:
+                    RefreshPiptBox();
+                    RefreshGridIfAlive(propertyGridPipeInfo);
+                    break;
+                case AssetType.LODTable:
+                    SetupLodtBox();
+                    RefreshGridIfAlive(propertyGridLevelOfDetail);
+                    break;
+                case AssetType.CollisionTable:
+                    SetupCollBox();
+                    RefreshGridIfAlive(propertyGridCollision);
+                    break;
+                case AssetType.SimpleShadowTable:
+                    SetupShdwBox();
+                    RefreshGridIfAlive(propertyGridShadow);
+                    break;
+            }
+        }
+
+        private static void RefreshGridIfAlive(PropertyGrid grid)
+        {
+            if (grid != null && !grid.IsDisposed && !grid.Disposing)
+                grid.Refresh();
+        }
+
         private void ApplyPiptViewState(PiptEditorViewState state)
         {
             if (state.CurrentEntry != null)

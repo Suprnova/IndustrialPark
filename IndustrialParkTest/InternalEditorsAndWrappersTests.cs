@@ -496,8 +496,8 @@ public class InternalEditorsAndWrappersTests
     [Fact]
     public void InternalSoundEditor_SampleRateHelper_NonModalRefreshError_AndTransactionBeforeMutation()
     {
-        Assert.Equal(0, InternalSoundEditor.ResolveImportSampleRate(false, 44100));
-        Assert.Equal(32000, InternalSoundEditor.ResolveImportSampleRate(true, 32000));
+        Assert.Equal(0, SoundEditorCoordinator.ResolveImportSampleRate(false, 44100));
+        Assert.Equal(32000, SoundEditorCoordinator.ResolveImportSampleRate(true, 32000));
 
         RunOnSta(() =>
         {

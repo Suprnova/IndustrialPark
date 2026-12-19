@@ -3,7 +3,6 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -11,6 +10,7 @@ namespace IndustrialPark.ArchiveEditors
     public partial class InternalFlyEditor : InternalEditor
     {
         private readonly FlyPlaybackController playbackController = new();
+        private readonly FlyEditorSessionController sessionController = new();
         private bool suppressHostRefresh;
 
         public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive)
@@ -35,7 +35,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (IsDisposed || Disposing || !IsControlAlive(listBoxFlyEntries) || !IsControlAlive(propertyGridSpecific))
                     return;
 
-                if (!suppressHostRefresh && !recording)
+                if (!suppressHostRefresh && !sessionController.IsRecording)
                 {
                     int previousSelectedIndex = listBoxFlyEntries.SelectedIndex;
                     UpdateListbox();
@@ -47,88 +47,25 @@ namespace IndustrialPark.ArchiveEditors
             });
         }
 
-        internal static FlyFrame[] ToFlyFrames(IList<FlyAsset.Key> keys)
-        {
-            if (keys == null || keys.Count == 0)
-                return Array.Empty<FlyFrame>();
+        internal static FlyFrame[] ToFlyFrames(IList<FlyAsset.Key> keys) =>
+            FlyFrameHostCodec.ToFlyFrames(keys);
 
-            var frames = new FlyFrame[keys.Count];
-            for (int i = 0; i < keys.Count; i++)
-            {
-                var key = keys[i];
-                frames[i] = new FlyFrame
-                {
-                    FrameNumber = key.Frame,
-                    CameraNormalizedRight = new WireVector(key.Right.X, key.Right.Y, key.Right.Z),
-                    CameraNormalizedUp = new WireVector(key.Up.X, key.Up.Y, key.Up.Z),
-                    CameraNormalizedBackward = new WireVector(key.At.X, key.At.Y, key.At.Z),
-                    CameraPosition = new WireVector(key.Position.X, key.Position.Y, key.Position.Z),
-                    ApertureX = key.Aperture.X,
-                    ApertureY = key.Aperture.Y,
-                    Focal = key.FocalLength,
-                };
-            }
-            return frames;
-        }
+        internal static List<FlyAsset.Key> ToFlyKeys(IEnumerable<FlyFrame> frames) =>
+            FlyFrameHostCodec.ToFlyKeys(frames);
 
-        internal static List<FlyAsset.Key> ToFlyKeys(IEnumerable<FlyFrame> frames)
-        {
-            var keys = new List<FlyAsset.Key>();
-            if (frames == null)
-                return keys;
-
-            foreach (var frame in frames)
-            {
-                if (frame == null)
-                    continue;
-
-                keys.Add(new FlyAsset.Key
-                {
-                    Frame = Math.Max(0, frame.FrameNumber),
-                    Right = new Vector3(frame.CameraNormalizedRight.X, frame.CameraNormalizedRight.Y, frame.CameraNormalizedRight.Z),
-                    Up = new Vector3(frame.CameraNormalizedUp.X, frame.CameraNormalizedUp.Y, frame.CameraNormalizedUp.Z),
-                    At = new Vector3(frame.CameraNormalizedBackward.X, frame.CameraNormalizedBackward.Y, frame.CameraNormalizedBackward.Z),
-                    Position = new Vector3(frame.CameraPosition.X, frame.CameraPosition.Y, frame.CameraPosition.Z),
-                    Aperture = new Vector2(frame.ApertureX, frame.ApertureY),
-                    FocalLength = frame.Focal,
-                });
-            }
-            return keys;
-        }
-
-        internal FlyFrame[] GetFrames()
-        {
-            if (assetHost?.EvilHopAsset is FlyAsset evilFly)
-                return ToFlyFrames(evilFly.Keys);
-
-            if (base.asset is AssetFLY legacyFly)
-                return legacyFly.Frames ?? Array.Empty<FlyFrame>();
-
-            return Array.Empty<FlyFrame>();
-        }
+        internal FlyFrame[] GetFrames() =>
+            FlyFrameHostCodec.GetFrames(assetHost, base.asset);
 
         internal void SaveFrames(IEnumerable<FlyFrame> frames, bool renumber = true)
         {
-            var entries = new List<FlyFrame>();
-            int count = 0;
-            if (frames != null)
-            {
-                foreach (var entry in frames)
-                {
-                    if (entry == null)
-                        continue;
-                    if (renumber)
-                        entry.FrameNumber = count++;
-                    entries.Add(entry);
-                }
-            }
+            var entries = FlyFrameHostCodec.PrepareFramesForSave(frames, renumber);
 
             bool previousSuppress = suppressHostRefresh;
             suppressHostRefresh = true;
             try
             {
-                WriteFramesToHost(entries);
-                NotifyHostChanged();
+                FlyFrameHostCodec.WriteFramesToHost(entries, assetHost, base.asset);
+                FlyFrameHostCodec.NotifyHostChanged(assetHost, base.asset);
             }
             finally
             {
@@ -138,23 +75,8 @@ namespace IndustrialPark.ArchiveEditors
 
         internal int EditorFrameCount => listBoxFlyEntries.Items.Count + playbackController.BufferedRecordingCount;
 
-        private void WriteFramesToHost(IList<FlyFrame> entries) =>
-            WriteFramesToHost(entries, assetHost, base.asset);
-
-        internal static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
-        {
-            if (assetHost?.EvilHopAsset is FlyAsset evilFly)
-            {
-                var keys = ToFlyKeys(entries);
-                evilFly.Keys.Clear();
-                foreach (var key in keys)
-                    evilFly.Keys.Add(key);
-            }
-            else if (legacyAsset is AssetFLY legacyFly)
-            {
-                legacyFly.Frames = entries is FlyFrame[] arr ? arr : [.. entries];
-            }
-        }
+        internal static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset) =>
+            FlyFrameHostCodec.WriteFramesToHost(entries, assetHost, legacyAsset);
 
         private void SyncListBoxFramesToHost()
         {
@@ -166,7 +88,7 @@ namespace IndustrialPark.ArchiveEditors
             suppressHostRefresh = true;
             try
             {
-                SyncFramesToHost(entries, assetHost, base.asset, playbackController);
+                FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, base.asset, playbackController);
             }
             finally
             {
@@ -178,32 +100,15 @@ namespace IndustrialPark.ArchiveEditors
             IList<FlyFrame> entries,
             AssetHost assetHost,
             IndustrialPark.Assets.Asset legacyAsset,
-            FlyPlaybackController playbackController)
-        {
-            WriteFramesToHost(entries, assetHost, legacyAsset);
-            playbackController?.Rebuild(entries);
-            NotifyHostChanged(assetHost, legacyAsset);
-        }
-
-        private void NotifyHostChanged() =>
-            NotifyHostChanged(assetHost, base.asset);
-
-        private static void NotifyHostChanged(AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
-        {
-            if (assetHost?.EvilHopAsset is FlyAsset)
-                assetHost.NotifyAssetChanged(true);
-            else if (legacyAsset is AssetFLY legacyFly)
-                legacyFly.InvokePropertyChanged(true);
-        }
+            FlyPlaybackController playbackController) =>
+            FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, legacyAsset, playbackController);
 
         protected override void OnAssetReplaced()
         {
-            bool wasPlaying = playing;
-            bool wasRecording = recording;
-            if (wasPlaying || wasRecording)
+            if (sessionController.IsPlaying || sessionController.IsRecording)
             {
-                Stop();
-                RestoreIdleButtonStates(wasPlaying, wasRecording);
+                var stopResult = Stop(drainRecordedFrames: false);
+                ApplyButtonState(stopResult.ButtonState);
             }
             else
             {
@@ -235,13 +140,13 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalFlyEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
-            switch (FlyPlaybackController.EvaluateCloseAction(playing, recording, e.CloseReason, forceClose))
+            switch (sessionController.EvaluateCloseAction(e.CloseReason, forceClose))
             {
                 case FlyEditorCloseAction.CancelClose:
                     e.Cancel = true;
                     break;
                 case FlyEditorCloseAction.StopAndClose:
-                    Stop();
+                    Stop(drainRecordedFrames: false);
                     break;
                 default:
                     Program.Renderer?.StopFly(this);
@@ -328,20 +233,6 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        private void UpdateAssetEntries()
-        {
-            int selectedIndex = listBoxFlyEntries.SelectedIndex;
-
-            List<FlyFrame> entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
-            foreach (FlyFrame entry in listBoxFlyEntries.Items)
-                entries.Add(entry);
-
-            SaveFrames(entries, renumber: true);
-
-            UpdateListbox();
-            ApplyClampedSelection(selectedIndex);
-        }
-
         private void listBoxFlyEntries_SelectedIndexChanged(object sender, EventArgs e)
         {
             propertyGridSpecific.SelectedObject = (FlyFrame)listBoxFlyEntries.SelectedItem;
@@ -418,58 +309,36 @@ namespace IndustrialPark.ArchiveEditors
                 Program.Renderer?.Camera?.SetPositionFlyEntry(flyEntry);
         }
 
-        private bool playing = false;
-
         private void buttonPlay_Click(object sender, EventArgs e)
         {
             var renderer = Program.Renderer;
-            switch (FlyPlaybackController.EvaluateToggleAction(playing, renderer != null))
+            switch (sessionController.EvaluatePlayToggle(renderer != null))
             {
                 case FlyToggleAction.Stop:
-                    Stop();
-                    RestoreIdleButtonStates(wasPlaying: true, wasRecording: false);
+                    var stopResult = Stop(drainRecordedFrames: false);
+                    ApplyButtonState(stopResult.ButtonState);
                     break;
                 case FlyToggleAction.Start:
-                    playing = true;
-
-                    buttonPlay.Text = "Stop Preview";
-
-                    buttonAdd.Enabled = false;
-                    buttonRemove.Enabled = false;
-                    buttonRecord.Enabled = false;
-                    buttonGetPos.Enabled = false;
-                    buttonView.Enabled = false;
-
+                    ApplyButtonState(sessionController.StartPlaying());
                     renderer.PlayFly(this);
                     break;
             }
         }
 
-        private bool recording = false;
-
         private void buttonRecord_Click(object sender, EventArgs e)
         {
             var renderer = Program.Renderer;
-            switch (FlyPlaybackController.EvaluateToggleAction(recording, renderer != null))
+            switch (sessionController.EvaluateRecordToggle(renderer != null))
             {
                 case FlyToggleAction.Stop:
-                    var bufferedFrames = playbackController.DrainRecordedFrames();
-                    Stop();
-                    CommitRecordedFrames(bufferedFrames);
-                    RestoreIdleButtonStates(wasPlaying: false, wasRecording: true);
+                    var stopResult = Stop(drainRecordedFrames: true);
+                    CommitRecordedFrames(stopResult.BufferedFrames);
+                    ApplyButtonState(stopResult.ButtonState);
                     break;
                 case FlyToggleAction.Start:
                     BeginRecordingSession();
-
-                    buttonAdd.Enabled = false;
-                    buttonRemove.Enabled = false;
-                    buttonGetPos.Enabled = false;
-                    buttonPlay.Enabled = false;
-                    buttonView.Enabled = false;
-
-                    recording = true;
+                    ApplyButtonState(sessionController.StartRecording());
                     renderer.RecordFly(this);
-                    buttonRecord.Text = "Stop Recording";
                     break;
             }
         }
@@ -477,39 +346,31 @@ namespace IndustrialPark.ArchiveEditors
         private static bool IsControlAlive(Control control) =>
             control != null && !control.IsDisposed && !control.Disposing;
 
-        private void RestoreIdleButtonStates(bool wasPlaying, bool wasRecording)
+        private void ApplyButtonState(FlyEditorButtonState state)
         {
-            if (wasPlaying && IsControlAlive(buttonPlay))
-                buttonPlay.Text = "Preview";
+            if (state.PlayButtonText != null && IsControlAlive(buttonPlay))
+                buttonPlay.Text = state.PlayButtonText;
 
-            if (wasRecording && IsControlAlive(buttonRecord))
-                buttonRecord.Text = "Start Recording";
+            if (state.RecordButtonText != null && IsControlAlive(buttonRecord))
+                buttonRecord.Text = state.RecordButtonText;
 
             if (IsControlAlive(buttonAdd))
-                buttonAdd.Enabled = true;
+                buttonAdd.Enabled = state.AddEnabled;
             if (IsControlAlive(buttonRemove))
-                buttonRemove.Enabled = true;
+                buttonRemove.Enabled = state.RemoveEnabled;
             if (IsControlAlive(buttonGetPos))
-                buttonGetPos.Enabled = true;
+                buttonGetPos.Enabled = state.GetPosEnabled;
             if (IsControlAlive(buttonPlay))
-                buttonPlay.Enabled = true;
+                buttonPlay.Enabled = state.PlayEnabled;
             if (IsControlAlive(buttonRecord))
-                buttonRecord.Enabled = true;
+                buttonRecord.Enabled = state.RecordEnabled;
             if (IsControlAlive(buttonView))
-                buttonView.Enabled = true;
+                buttonView.Enabled = state.ViewEnabled;
         }
 
         internal void StopFromRenderer()
         {
-            bool wasPlaying = playing;
-            bool wasRecording = recording;
-            var bufferedFrames = wasRecording
-                ? playbackController.DrainRecordedFrames()
-                : Array.Empty<FlyFrame>();
-
-            playing = false;
-            recording = false;
-            playbackController.Reset();
+            var stopResult = sessionController.Stop(playbackController, drainRecordedFrames: true);
 
             if (IsDisposed || Disposing)
                 return;
@@ -517,22 +378,20 @@ namespace IndustrialPark.ArchiveEditors
             if (IsControlAlive(labelFrame))
                 labelFrame.Text = "";
 
-            if (wasRecording && IsControlAlive(listBoxFlyEntries))
-                CommitRecordedFrames(bufferedFrames);
+            if (stopResult.WasRecording && IsControlAlive(listBoxFlyEntries))
+                CommitRecordedFrames(stopResult.BufferedFrames);
 
-            if (wasPlaying || wasRecording)
-                RestoreIdleButtonStates(wasPlaying, wasRecording);
+            if (stopResult.WasPlaying || stopResult.WasRecording)
+                ApplyButtonState(stopResult.ButtonState);
         }
 
-        private void Stop()
+        private FlySessionStopResult Stop(bool drainRecordedFrames)
         {
-            playing = false;
-            recording = false;
-
-            playbackController.Reset();
+            var stopResult = sessionController.Stop(playbackController, drainRecordedFrames);
             if (IsControlAlive(labelFrame))
                 labelFrame.Text = "";
             Program.Renderer?.StopFly(this);
+            return stopResult;
         }
 
         public void Play()

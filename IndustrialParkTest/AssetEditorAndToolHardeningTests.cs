@@ -30,50 +30,50 @@ public class AssetEditorAndToolHardeningTests
     [Fact]
     public void TryCalculateDuration_RejectsZeroNegativeNonFiniteAndOverflow()
     {
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(1000, 0));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(1000, -44100));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(-1, 44100));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(double.NaN, 44100));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(1000, double.NaN));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(double.PositiveInfinity, 44100));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(1000, double.PositiveInfinity));
-        Assert.Null(InternalSoundEditor.TryCalculateDuration(double.MaxValue, 1));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(1000, 0));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(1000, -44100));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(-1, 44100));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(double.NaN, 44100));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(1000, double.NaN));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(double.PositiveInfinity, 44100));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(1000, double.PositiveInfinity));
+        Assert.Null(SoundEditorCoordinator.TryCalculateDuration(double.MaxValue, 1));
 
-        Assert.Equal("Length: Unknown", InternalSoundEditor.FormatSoundLength(null));
+        Assert.Equal("Length: Unknown", SoundEditorCoordinator.FormatSoundLength(null));
     }
 
     [Fact]
     public void CalculateSoundDuration_AllFourAudioEntryTypes_HandleZeroNegativeNullAndValidRates()
     {
         // Null entries
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration((EntrySoundInfo_XBOX)null));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration((EntrySoundInfo_PS2)null));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration((EntrySoundInfo_GCN_V1)null));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration((FSB3_SampleHeader)null));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration((EntrySoundInfo_XBOX)null));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration((EntrySoundInfo_PS2)null));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration((EntrySoundInfo_GCN_V1)null));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration((FSB3_SampleHeader)null));
 
         // XBOX
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 44100, nAvgBytesPerSec = 0 }));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 44100, nAvgBytesPerSec = -100 }));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = -10, nAvgBytesPerSec = 44100 }));
-        var xboxValid = InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 88200, nAvgBytesPerSec = 44100 });
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 44100, nAvgBytesPerSec = 0 }));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 44100, nAvgBytesPerSec = -100 }));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = -10, nAvgBytesPerSec = 44100 }));
+        var xboxValid = SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_XBOX { dataSize = 88200, nAvgBytesPerSec = 44100 });
         Assert.Equal(TimeSpan.FromSeconds(2), xboxValid);
-        Assert.Equal("Length: 00:02.000", InternalSoundEditor.FormatSoundLength(xboxValid));
+        Assert.Equal("Length: 00:02.000", SoundEditorCoordinator.FormatSoundLength(xboxValid));
 
         // PS2
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_PS2 { DataSize = 0x100, SampleRate = 0 }));
-        var ps2Valid = InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_PS2 { DataSize = 0x10 * 1000, SampleRate = 28000 });
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_PS2 { DataSize = 0x100, SampleRate = 0 }));
+        var ps2Valid = SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_PS2 { DataSize = 0x10 * 1000, SampleRate = 28000 });
         Assert.Equal(TimeSpan.FromSeconds(1), ps2Valid);
 
         // GCN V1
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_GCN_V1 { num_samples = 32000, sample_rate = 0 }));
-        var gcnValid = InternalSoundEditor.CalculateSoundDuration(new EntrySoundInfo_GCN_V1 { num_samples = 48000, sample_rate = 32000 });
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_GCN_V1 { num_samples = 32000, sample_rate = 0 }));
+        var gcnValid = SoundEditorCoordinator.CalculateSoundDuration(new EntrySoundInfo_GCN_V1 { num_samples = 48000, sample_rate = 32000 });
         Assert.Equal(TimeSpan.FromSeconds(1.5), gcnValid);
 
         // FSB3
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 44100, Frequency = 0 }));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 44100, Frequency = -44100 }));
-        Assert.Null(InternalSoundEditor.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = -1, Frequency = 44100 }));
-        var fsbValid = InternalSoundEditor.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 22050, Frequency = 44100 });
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 44100, Frequency = 0 }));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 44100, Frequency = -44100 }));
+        Assert.Null(SoundEditorCoordinator.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = -1, Frequency = 44100 }));
+        var fsbValid = SoundEditorCoordinator.CalculateSoundDuration(new FSB3_SampleHeader { LengthSamples = 22050, Frequency = 44100 });
         Assert.Equal(TimeSpan.FromSeconds(0.5), fsbValid);
     }
 
