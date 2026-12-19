@@ -10,6 +10,16 @@ using PipeInfoTableAsset = EvilHop.Assets.PipeInfoTableAsset;
 
 namespace IndustrialPark.Archives;
 
+public sealed record ArchiveConversionSnapshot(
+    ArchiveHeaderEditResult Header,
+    Platform SourcePlatform,
+    GameVersion SourceGame,
+    IReadOnlyList<AssetHost> Hosts);
+
+public sealed record PreparedArchiveConversion(
+    ArchiveHeaderEditResult Header,
+    IReadOnlyList<string> Unconvertable);
+
 public class ArchiveTransformer
 {
     private readonly ArchiveSession session;
@@ -29,29 +39,64 @@ public class ArchiveTransformer
         this.host = host ?? HeadlessArchiveHost.Instance;
     }
 
+    public ArchiveHeaderEditResult? PromptEditArchiveHeader() =>
+        host.Prompts.PromptEditArchiveHeader(
+            session.Platform,
+            session.Game,
+            session.Package.CreatedDate,
+            session.Package.CreatedDateString);
+
+    public ArchiveConversionSnapshot CaptureEditPackSnapshot(ArchiveHeaderEditResult headerEdit) =>
+        new(
+            headerEdit,
+            session.Platform,
+            session.Game,
+            assetRepository.Hosts.ToArray());
+
+    public static PreparedArchiveConversion PrepareEditPack(ArchiveConversionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        IReadOnlyList<string> unconvertable =
+            snapshot.SourcePlatform != snapshot.Header.Platform || snapshot.SourceGame != snapshot.Header.Game
+                ? AssetService.GetUnconvertableAssetHosts(snapshot.Hosts).ToArray()
+                : Array.Empty<string>();
+
+        return new PreparedArchiveConversion(snapshot.Header, unconvertable);
+    }
+
+    public IReadOnlyList<string> ApplyPreparedEditPack(PreparedArchiveConversion prepared)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+
+        ArchiveHeaderEditResult header = prepared.Header;
+        session.SetArchiveHeader(header.Platform, header.Game, header.FileDate, header.DateString);
+
+        foreach (var assetHost in assetRepository.Hosts)
+        {
+            assetHost.SetArchiveTarget(header.Game, header.Platform, session.FormatProfile);
+            host.Workspace.CloseAssetEditor(assetHost);
+        }
+
+        return prepared.Unconvertable ?? Array.Empty<string>();
+    }
+
     public bool EditPack(out IEnumerable<string> unconvertable)
     {
         unconvertable = null;
 
-        var pack = host.Prompts.PromptEditArchiveHeader(session.Platform, session.Game, session.Package.CreatedDate, session.Package.CreatedDateString);
+        var pack = PromptEditArchiveHeader();
+        if (pack == null)
+            return false;
 
-        if (pack != null)
-        {
-            if (session.Platform != pack.Value.Platform || session.Game != pack.Value.Game)
-                unconvertable = AssetService.GetUnconvertableAssetHosts(assetRepository.Hosts);
+        var snapshot = CaptureEditPackSnapshot(pack.Value);
+        var prepared = PrepareEditPack(snapshot);
+        bool targetChanged = snapshot.SourcePlatform != pack.Value.Platform || snapshot.SourceGame != pack.Value.Game;
+        var result = ApplyPreparedEditPack(prepared);
+        if (targetChanged)
+            unconvertable = result;
 
-            session.SetArchiveHeader(pack.Value.Platform, pack.Value.Game, pack.Value.FileDate, pack.Value.DateString);
-
-            foreach (var assetHost in assetRepository.Hosts)
-            {
-                assetHost.SetArchiveTarget(pack.Value.Game, pack.Value.Platform, session.FormatProfile);
-                host.Workspace.CloseAssetEditor(assetHost);
-            }
-
-            return true;
-        }
-
-        return false;
+        return true;
     }
 
     public bool BuildLayers(bool singleLayerOfEachType)

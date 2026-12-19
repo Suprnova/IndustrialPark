@@ -15,11 +15,10 @@ public partial class ArchiveEditor
     private async void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
         await bulkTransformCoordinator.ConvertArchiveAsync(
-            convertArchive: targetArchive =>
-            {
-                bool converted = targetArchive.Transformer.EditPack(out IEnumerable<string> unconvertable);
-                return (converted, unconvertable);
-            },
+            promptArchiveHeader: targetArchive => targetArchive.Transformer.PromptEditArchiveHeader(),
+            captureSnapshot: (targetArchive, headerEdit) => targetArchive.Transformer.CaptureEditPackSnapshot(headerEdit),
+            prepareConversion: ArchiveTransformer.PrepareEditPack,
+            applyPreparedConversion: (targetArchive, prepared) => targetArchive.Transformer.ApplyPreparedEditPack(prepared),
             onConverted: (targetArchive, unconvertable) =>
             {
                 OnEditorUpdate();
@@ -132,7 +131,7 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Apply Scale", async () =>
         {
-            var promptCollector = new CollectingPromptService();
+            IReadOnlyList<string> collectedMessages = Array.Empty<string>();
             AsyncOperationOutcome<bool> outcome = await bulkTransformCoordinator.ApplyScaleAsync(
                 promptScale: targetArchive =>
                 {
@@ -150,36 +149,33 @@ public partial class ArchiveEditor
                         applyScale.Value.Item3,
                         applyScale.Value.Item4);
                 },
-                applyScale: (targetArchive, request) => ArchiveModelTransformer.ApplyScale(
+                captureSnapshot: (targetArchive, request) => ArchiveModelTransformer.CaptureApplyScaleSnapshot(
                     targetArchive,
                     request.Scale,
                     request.AssetTypes,
                     request.BakeEntityUnproportionalScales,
                     request.BakeNpcVilScales,
-                    host: new PromptCollectingArchiveHost(targetArchive.Host, promptCollector),
+                    host: targetArchive.Host),
+                prepareScale: ArchiveModelTransformer.PrepareApplyScale,
+                applyPreparedScale: (targetArchive, prepared) => ArchiveModelTransformer.ApplyPreparedScale(
+                    targetArchive,
+                    prepared,
                     notifyPerHost: false),
                 commitAssetPropertyChanges: mutatedHosts => CommitAssetPropertyChanges(mutatedHosts, hard: false),
-                recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer));
+                recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer),
+                onCompleted: prepared => collectedMessages = prepared.Messages);
 
-            if (outcome.Succeeded && promptCollector.Messages.Count > 0 && CanContinueAsyncOperation())
-                MessageBox.Show(string.Join("\n", promptCollector.Messages));
+            if (outcome.Succeeded && collectedMessages.Count > 0 && CanContinueAsyncOperation())
+                MessageBox.Show(string.Join("\n", collectedMessages));
         }, requireArchive: true);
-    }
-
-    private sealed class PromptCollectingArchiveHost(IArchiveHost inner, IArchivePromptService prompts) : IArchiveHost
-    {
-        public IArchivePromptService Prompts => prompts;
-        public IArchiveWorkspaceHost Workspace => inner.Workspace;
-        public IArchiveDisplaySink Display => inner.Display;
-        public IRaycastProvider Raycast => inner.Raycast;
-        public IUndoTransactionHost Undo => inner.Undo;
-        public IResourcePathProvider Resources => inner.Resources;
     }
 
     private async void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         await bulkTransformCoordinator.MergeSimilarAssetsAsync(
-            targetArchive => targetArchive.TableManager.MergeTableAssets());
+            captureSnapshot: targetArchive => targetArchive.TableManager.CaptureMergeTableAssetsSnapshot(),
+            prepareMerge: TableAssetManager.PrepareMergeTableAssets,
+            applyPreparedMerge: (targetArchive, prepared) => targetArchive.TableManager.ApplyPreparedMergeTableAssets(prepared));
     }
 
     internal static List<AssetMODL> ApplyBuiltCollisionTrees(

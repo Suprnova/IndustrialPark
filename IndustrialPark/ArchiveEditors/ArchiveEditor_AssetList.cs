@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -150,28 +151,41 @@ public partial class ArchiveEditor
         if (host == null)
             return;
 
-        if (listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
+        UiThreadMarshaler.Post(this, () =>
         {
-            var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
-            item.SubItems[3].Text = assetInfo;
-            item.SubItems[4].Text = assetInfoLinks;
-        }
+            if (listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
+            {
+                var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
+                item.SubItems[3].Text = assetInfo;
+                item.SubItems[4].Text = assetInfoLinks;
+            }
+        });
     }
 
     public void UpdateListView(Asset asset) =>
         UpdateListView(ArchiveSelectionCoordinator.ResolveLegacyHost(archive, asset));
 
-    public void UpdateListView(IEnumerable<AssetHost> hosts) =>
-        listViewBatchAdapter.UpdateBatch(
-            hosts,
-            static host => host.AssetID,
-            listViewItemsByAssetId,
-            static (item, host) =>
-            {
-                var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
-                item.SubItems[3].Text = assetInfo;
-                item.SubItems[4].Text = assetInfoLinks;
-            });
+    public void UpdateListView(IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+            return;
+
+        IReadOnlyCollection<AssetHost> materializedHosts = hosts as IReadOnlyCollection<AssetHost> ?? hosts.ToList();
+        if (materializedHosts.Count == 0)
+            return;
+
+        UiThreadMarshaler.Post(this, () =>
+            listViewBatchAdapter.UpdateBatch(
+                materializedHosts,
+                static host => host.AssetID,
+                listViewItemsByAssetId,
+                static (item, host) =>
+                {
+                    var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
+                    item.SubItems[3].Text = assetInfo;
+                    item.SubItems[4].Text = assetInfoLinks;
+                }));
+    }
 
     public void UpdateListView(IEnumerable<Asset> assets) =>
         UpdateListView(ArchiveSelectionCoordinator.ResolveAnyLegacyHosts(archive, assets));

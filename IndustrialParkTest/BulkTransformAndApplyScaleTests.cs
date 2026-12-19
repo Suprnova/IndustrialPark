@@ -13,7 +13,11 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
 using EvilAssetId = EvilHop.Common.AssetId;
+using EvilCollisionTableAsset = EvilHop.Assets.CollisionTableAsset;
+using EvilModelInfoAsset = EvilHop.Assets.ModelInfoAsset;
 using EvilMovePointAsset = EvilHop.Assets.MovePointAsset;
+using EvilSimpleObjectAsset = EvilHop.Assets.SimpleObjectAsset;
+using EvilSoundInfoAsset = EvilHop.Assets.SoundInfoAsset;
 using EvilTriggerAsset = EvilHop.Assets.TriggerAsset;
 using NumVector3 = System.Numerics.Vector3;
 
@@ -296,24 +300,33 @@ public class BulkTransformAndApplyScaleTests
                             BakeEntityUnproportionalScales: true,
                             BakeNpcVilScales: false);
                     },
-                    applyScale: (targetArchive, request) =>
+                    captureSnapshot: (targetArchive, request) =>
                     {
-                        events.Add("apply-scale");
-                        return ArchiveModelTransformer.ApplyScale(
+                        events.Add("capture");
+                        return ArchiveModelTransformer.CaptureApplyScaleSnapshot(
                             targetArchive,
                             request.Scale,
                             request.AssetTypes,
                             request.BakeEntityUnproportionalScales,
                             request.BakeNpcVilScales,
-                            host: HeadlessArchiveHost.Instance,
-                            notifyPerHost: false);
+                            host: HeadlessArchiveHost.Instance);
+                    },
+                    prepareScale: snapshot =>
+                    {
+                        events.Add("prepare");
+                        return ArchiveModelTransformer.PrepareApplyScale(snapshot);
+                    },
+                    applyPreparedScale: (targetArchive, prepared) =>
+                    {
+                        events.Add("apply");
+                        return ArchiveModelTransformer.ApplyPreparedScale(targetArchive, prepared, notifyPerHost: false);
                     },
                     commitAssetPropertyChanges: mutatedHosts => events.Add($"commit:{mutatedHosts.Count}"),
                     recalculateAllMatrices: () => events.Add("recalculate"));
 
                 Assert.True(outcome.Succeeded);
                 Assert.True(outcome.Result);
-                Assert.Equal(["prompt", "begin-tx", "apply-scale", "commit:4", "end-tx", "recalculate"], events);
+                Assert.Equal(["prompt", "capture", "prepare", "begin-tx", "apply", "commit:4", "end-tx", "recalculate"], events);
                 Assert.Equal([false, true], uiTransitions);
             }
         }
@@ -357,7 +370,9 @@ public class BulkTransformAndApplyScaleTests
                 // Canceled dialog
                 AsyncOperationOutcome<bool> canceled = await coordinator.ApplyScaleAsync(
                     promptScale: _ => null,
-                    applyScale: (_, _) => { applyCalls++; return []; },
+                    captureSnapshot: (_, _) => { applyCalls++; return 0; },
+                    prepareScale: s => s,
+                    applyPreparedScale: (_, _) => { applyCalls++; return []; },
                     commitAssetPropertyChanges: _ => commits++,
                     recalculateAllMatrices: () => recalculates++);
 
@@ -371,15 +386,16 @@ public class BulkTransformAndApplyScaleTests
                 // Unit scale (1, 1, 1)
                 AsyncOperationOutcome<bool> unitScale = await coordinator.ApplyScaleAsync(
                     promptScale: _ => new ApplyScaleRequest(Vector3.One, [AssetType.MovePoint], true, false),
-                    applyScale: (targetArchive, request) =>
+                    captureSnapshot: (targetArchive, request) => ArchiveModelTransformer.CaptureApplyScaleSnapshot(
+                        targetArchive,
+                        request.Scale,
+                        request.AssetTypes,
+                        host: HeadlessArchiveHost.Instance),
+                    prepareScale: ArchiveModelTransformer.PrepareApplyScale,
+                    applyPreparedScale: (targetArchive, prepared) =>
                     {
                         applyCalls++;
-                        return ArchiveModelTransformer.ApplyScale(
-                            targetArchive,
-                            request.Scale,
-                            request.AssetTypes,
-                            host: HeadlessArchiveHost.Instance,
-                            notifyPerHost: false);
+                        return ArchiveModelTransformer.ApplyPreparedScale(targetArchive, prepared, notifyPerHost: false);
                     },
                     commitAssetPropertyChanges: _ => commits++,
                     recalculateAllMatrices: () => recalculates++);
@@ -434,16 +450,23 @@ public class BulkTransformAndApplyScaleTests
 
                 AsyncOperationOutcome<bool> scaleOutcome = await coordinator.ApplyScaleAsync(
                     promptScale: _ => { callbacks++; return new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false); },
-                    applyScale: (_, _) => { callbacks++; return []; },
+                    captureSnapshot: (_, _) => { callbacks++; return 0; },
+                    prepareScale: s => { callbacks++; return s; },
+                    applyPreparedScale: (_, _) => { callbacks++; return []; },
                     commitAssetPropertyChanges: _ => callbacks++,
                     recalculateAllMatrices: () => callbacks++);
 
                 AsyncOperationOutcome<bool> convertOutcome = await coordinator.ConvertArchiveAsync(
-                    convertArchive: _ => { callbacks++; return (true, Array.Empty<string>()); },
+                    promptArchiveHeader: _ => { callbacks++; return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST"); },
+                    captureSnapshot: (_, _) => { callbacks++; return 0; },
+                    prepareConversion: s => { callbacks++; return s; },
+                    applyPreparedConversion: (_, _) => { callbacks++; return Array.Empty<string>(); },
                     onConverted: (_, _) => callbacks++);
 
                 AsyncOperationOutcome<bool> mergeOutcome = await coordinator.MergeSimilarAssetsAsync(
-                    mergeSimilarAssets: _ => callbacks++);
+                    captureSnapshot: _ => { callbacks++; return 0; },
+                    prepareMerge: s => { callbacks++; return s; },
+                    applyPreparedMerge: (_, _) => callbacks++);
 
                 Assert.False(scaleOutcome.Executed);
                 Assert.False(convertOutcome.Executed);
@@ -499,12 +522,20 @@ public class BulkTransformAndApplyScaleTests
 
                 Assert.False((await coordinator.ApplyScaleAsync(
                     _ => { callbacks++; return null; },
+                    (_, _) => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
                     (_, _) => { callbacks++; return []; },
                     _ => callbacks++)).Executed);
                 Assert.False((await coordinator.ConvertArchiveAsync(
-                    _ => { callbacks++; return (true, null); },
+                    _ => { callbacks++; return null; },
+                    (_, _) => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
+                    (_, _) => { callbacks++; return Array.Empty<string>(); },
                     (_, _) => callbacks++)).Executed);
-                Assert.False((await coordinator.MergeSimilarAssetsAsync(_ => callbacks++)).Executed);
+                Assert.False((await coordinator.MergeSimilarAssetsAsync(
+                    _ => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
+                    (_, _) => callbacks++)).Executed);
                 Assert.Equal(0, callbacks);
 
                 ioRelease.TrySetResult();
@@ -523,12 +554,20 @@ public class BulkTransformAndApplyScaleTests
 
                 Assert.False((await coordinator.ApplyScaleAsync(
                     _ => { callbacks++; return null; },
+                    (_, _) => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
                     (_, _) => { callbacks++; return []; },
                     _ => callbacks++)).Executed);
                 Assert.False((await coordinator.ConvertArchiveAsync(
-                    _ => { callbacks++; return (true, null); },
+                    _ => { callbacks++; return null; },
+                    (_, _) => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
+                    (_, _) => { callbacks++; return Array.Empty<string>(); },
                     (_, _) => callbacks++)).Executed);
-                Assert.False((await coordinator.MergeSimilarAssetsAsync(_ => callbacks++)).Executed);
+                Assert.False((await coordinator.MergeSimilarAssetsAsync(
+                    _ => { callbacks++; return 0; },
+                    s => { callbacks++; return s; },
+                    (_, _) => callbacks++)).Executed);
                 Assert.Equal(0, callbacks);
 
                 hostRelease.TrySetResult();
@@ -576,7 +615,9 @@ public class BulkTransformAndApplyScaleTests
                         currentArchive = archiveB;
                         return new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false);
                     },
-                    applyScale: (_, _) => { mutations++; return []; },
+                    captureSnapshot: (_, _) => { mutations++; return 0; },
+                    prepareScale: s => { mutations++; return s; },
+                    applyPreparedScale: (_, _) => { mutations++; return []; },
                     commitAssetPropertyChanges: _ => commits++,
                     recalculateAllMatrices: () => recalculates++);
 
@@ -594,7 +635,9 @@ public class BulkTransformAndApplyScaleTests
                         currentArchive = null;
                         return new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false);
                     },
-                    applyScale: (_, _) => { mutations++; return []; },
+                    captureSnapshot: (_, _) => { mutations++; return 0; },
+                    prepareScale: s => { mutations++; return s; },
+                    applyPreparedScale: (_, _) => { mutations++; return []; },
                     commitAssetPropertyChanges: _ => commits++,
                     recalculateAllMatrices: () => recalculates++);
 
@@ -604,18 +647,22 @@ public class BulkTransformAndApplyScaleTests
                 Assert.Equal(0, commits);
                 Assert.Equal(0, recalculates);
 
-                // ConvertArchive: archive swapped while convert dialog is open -> post-dialog onConverted skipped.
+                // ConvertArchive: archive swapped while convert dialog is open -> no prepare, no commit, no onConverted.
                 currentArchive = archiveA;
                 AsyncOperationOutcome<bool> swappedConvert = await coordinator.ConvertArchiveAsync(
-                    convertArchive: _ =>
+                    promptArchiveHeader: _ =>
                     {
                         currentArchive = archiveB;
-                        return (true, ["UNCONVERTABLE"]);
+                        return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST");
                     },
+                    captureSnapshot: (_, _) => { mutations++; return 0; },
+                    prepareConversion: s => { mutations++; return s; },
+                    applyPreparedConversion: (_, _) => { mutations++; return ["UNCONVERTABLE"]; },
                     onConverted: (_, _) => onConvertedCalls++);
 
                 Assert.True(swappedConvert.Succeeded);
-                Assert.True(swappedConvert.Result);
+                Assert.False(swappedConvert.Result);
+                Assert.Equal(0, mutations);
                 Assert.Equal(0, onConvertedCalls);
             }
         }
@@ -712,26 +759,37 @@ public class BulkTransformAndApplyScaleTests
                             stepThreads.Add(("prompt", Environment.CurrentManagedThreadId));
                             return new ApplyScaleRequest(new Vector3(2f, 2f, 2f), [AssetType.MovePoint], true, false);
                         },
-                        applyScale: (targetArchive, request) =>
+                        captureSnapshot: (targetArchive, request) =>
                         {
-                            stepThreads.Add(("apply-scale", Environment.CurrentManagedThreadId));
-                            return ArchiveModelTransformer.ApplyScale(
+                            stepThreads.Add(("capture", Environment.CurrentManagedThreadId));
+                            return ArchiveModelTransformer.CaptureApplyScaleSnapshot(
                                 targetArchive,
                                 request.Scale,
                                 request.AssetTypes,
-                                host: HeadlessArchiveHost.Instance,
-                                notifyPerHost: false);
+                                host: HeadlessArchiveHost.Instance);
+                        },
+                        prepareScale: snapshot =>
+                        {
+                            stepThreads.Add(("prepare", Environment.CurrentManagedThreadId));
+                            return ArchiveModelTransformer.PrepareApplyScale(snapshot);
+                        },
+                        applyPreparedScale: (targetArchive, prepared) =>
+                        {
+                            stepThreads.Add(("apply", Environment.CurrentManagedThreadId));
+                            return ArchiveModelTransformer.ApplyPreparedScale(targetArchive, prepared, notifyPerHost: false);
                         },
                         commitAssetPropertyChanges: mutatedHosts => stepThreads.Add(($"commit:{mutatedHosts.Count}", Environment.CurrentManagedThreadId)),
                         recalculateAllMatrices: () => stepThreads.Add(("recalculate", Environment.CurrentManagedThreadId)));
 
                     Assert.True(outcome.Succeeded);
                     Assert.True(outcome.Result);
-                    Assert.Equal(["prompt", "begin-tx", "apply-scale", "commit:1", "end-tx", "recalculate"], stepThreads.Select(s => s.Step).ToArray());
+                    Assert.Equal(["prompt", "capture", "prepare", "begin-tx", "apply", "commit:1", "end-tx", "recalculate"], stepThreads.Select(s => s.Step).ToArray());
 
                     Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "prompt").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "capture").ThreadId);
+                    Assert.NotEqual(uiThreadId, stepThreads.Single(s => s.Step == "prepare").ThreadId);
                     Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "begin-tx").ThreadId);
-                    Assert.NotEqual(uiThreadId, stepThreads.Single(s => s.Step == "apply-scale").ThreadId);
+                    Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "apply").ThreadId);
                     Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "commit:1").ThreadId);
                     Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "end-tx").ThreadId);
                     Assert.Equal(uiThreadId, stepThreads.Single(s => s.Step == "recalculate").ThreadId);
@@ -788,10 +846,25 @@ public class BulkTransformAndApplyScaleTests
                         });
 
                     AsyncOperationOutcome<bool> convertOutcome = await coordinator.ConvertArchiveAsync(
-                        convertArchive: _ =>
+                        promptArchiveHeader: _ =>
                         {
-                            convertSteps.Add(("convert", Environment.CurrentManagedThreadId));
-                            return (true, ["TEST_ASSET"]);
+                            convertSteps.Add(("prompt", Environment.CurrentManagedThreadId));
+                            return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST");
+                        },
+                        captureSnapshot: (_, header) =>
+                        {
+                            convertSteps.Add(("capture", Environment.CurrentManagedThreadId));
+                            return header;
+                        },
+                        prepareConversion: header =>
+                        {
+                            convertSteps.Add(("prepare", Environment.CurrentManagedThreadId));
+                            return (header, (IReadOnlyList<string>)["TEST_ASSET"]);
+                        },
+                        applyPreparedConversion: (_, prepared) =>
+                        {
+                            convertSteps.Add(("apply", Environment.CurrentManagedThreadId));
+                            return prepared.Item2;
                         },
                         onConverted: (_, unconvertable) =>
                         {
@@ -801,21 +874,36 @@ public class BulkTransformAndApplyScaleTests
 
                     Assert.True(convertOutcome.Succeeded);
                     Assert.True(convertOutcome.Result);
-                    Assert.Equal(["begin-tx", "convert", "end-tx", "on-converted"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(["prompt", "capture", "prepare", "begin-tx", "apply", "end-tx", "on-converted"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "prompt").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "capture").ThreadId);
+                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "prepare").ThreadId);
                     Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "begin-tx").ThreadId);
-                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "convert").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "apply").ThreadId);
                     Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "end-tx").ThreadId);
                     Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "on-converted").ThreadId);
 
                     convertSteps.Clear();
                     AsyncOperationOutcome<bool> mergeOutcome = await coordinator.MergeSimilarAssetsAsync(
-                        mergeSimilarAssets: _ => convertSteps.Add(("merge", Environment.CurrentManagedThreadId)));
+                        captureSnapshot: _ =>
+                        {
+                            convertSteps.Add(("capture", Environment.CurrentManagedThreadId));
+                            return 1;
+                        },
+                        prepareMerge: s =>
+                        {
+                            convertSteps.Add(("prepare", Environment.CurrentManagedThreadId));
+                            return s;
+                        },
+                        applyPreparedMerge: (_, _) => convertSteps.Add(("apply", Environment.CurrentManagedThreadId)));
 
                     Assert.True(mergeOutcome.Succeeded);
                     Assert.True(mergeOutcome.Result);
-                    Assert.Equal(["begin-tx", "merge", "end-tx"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(["capture", "prepare", "begin-tx", "apply", "end-tx"], convertSteps.Select(s => s.Step).ToArray());
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "capture").ThreadId);
+                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "prepare").ThreadId);
                     Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "begin-tx").ThreadId);
-                    Assert.NotEqual(uiThreadId, convertSteps.Single(s => s.Step == "merge").ThreadId);
+                    Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "apply").ThreadId);
                     Assert.Equal(uiThreadId, convertSteps.Single(s => s.Step == "end-tx").ThreadId);
 
                     Assert.Equal(2, createdBars.Count);
@@ -859,23 +947,36 @@ public class BulkTransformAndApplyScaleTests
 
                 AsyncOperationOutcome<bool> scaleError = await coordinator.ApplyScaleAsync(
                     promptScale: _ => new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false),
-                    applyScale: (_, _) => throw new InvalidOperationException("scale boom"),
+                    captureSnapshot: (_, _) => 0,
+                    prepareScale: _ => (int)throwScale(),
+                    applyPreparedScale: (_, _) => { Assert.Fail("Apply should not run after scale failure"); return []; },
                     commitAssetPropertyChanges: _ => Assert.Fail("Commit should not run after scale failure"));
+
+                static int throwScale() => throw new InvalidOperationException("scale boom");
 
                 Assert.True(scaleError.Executed);
                 Assert.False(scaleError.Succeeded);
                 Assert.Equal("scale boom", scaleError.Error?.Message);
 
                 AsyncOperationOutcome<bool> convertError = await coordinator.ConvertArchiveAsync(
-                    convertArchive: _ => throw new InvalidOperationException("convert boom"),
+                    promptArchiveHeader: _ => new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST"),
+                    captureSnapshot: (_, _) => 0,
+                    prepareConversion: _ => (int)throwConvert(),
+                    applyPreparedConversion: (_, _) => { Assert.Fail("Apply should not run after convert failure"); return Array.Empty<string>(); },
                     onConverted: (_, _) => Assert.Fail("onConverted should not run after convert failure"));
+
+                static int throwConvert() => throw new InvalidOperationException("convert boom");
 
                 Assert.True(convertError.Executed);
                 Assert.False(convertError.Succeeded);
                 Assert.Equal("convert boom", convertError.Error?.Message);
 
                 AsyncOperationOutcome<bool> mergeError = await coordinator.MergeSimilarAssetsAsync(
-                    mergeSimilarAssets: _ => throw new InvalidOperationException("merge boom"));
+                    captureSnapshot: _ => 0,
+                    prepareMerge: _ => (int)throwMerge(),
+                    applyPreparedMerge: (_, _) => Assert.Fail("Apply should not run after merge failure"));
+
+                static int throwMerge() => throw new InvalidOperationException("merge boom");
 
                 Assert.True(mergeError.Executed);
                 Assert.False(mergeError.Succeeded);
@@ -921,11 +1022,16 @@ public class BulkTransformAndApplyScaleTests
                     getCurrentArchive: () => archive,
                     beginTransactionScope: () => new ActionDisposable(() => { }));
 
-                AsyncOperationOutcome<bool> closingOutcome = await coordinator1.MergeSimilarAssetsAsync(_ =>
-                {
-                    isClosing = true;
-                    throw new InvalidOperationException("closing mid-run");
-                });
+                AsyncOperationOutcome<bool> closingOutcome = await coordinator1.MergeSimilarAssetsAsync(
+                    captureSnapshot: _ => 0,
+                    prepareMerge: _ =>
+                    {
+                        isClosing = true;
+                        return throwClosing();
+                    },
+                    applyPreparedMerge: (_, _) => Assert.Fail("Apply should not run after error"));
+
+                static int throwClosing() => throw new InvalidOperationException("closing mid-run");
 
                 Assert.True(closingOutcome.Executed);
                 Assert.IsType<InvalidOperationException>(closingOutcome.Error);
@@ -949,11 +1055,17 @@ public class BulkTransformAndApplyScaleTests
                     getCurrentArchive: () => archive,
                     beginTransactionScope: () => new ActionDisposable(() => { }));
 
-                AsyncOperationOutcome<bool> disposedOutcome = await coordinator2.ConvertArchiveAsync(_ =>
-                {
-                    host2.Dispose();
-                    throw new InvalidOperationException("host disposed mid-run");
-                });
+                AsyncOperationOutcome<bool> disposedOutcome = await coordinator2.ConvertArchiveAsync(
+                    promptArchiveHeader: _ => new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST"),
+                    captureSnapshot: (_, _) => 0,
+                    prepareConversion: _ =>
+                    {
+                        host2.Dispose();
+                        return throwHostDisposed();
+                    },
+                    applyPreparedConversion: (_, _) => { Assert.Fail("Apply should not run after error"); return Array.Empty<string>(); });
+
+                static int throwHostDisposed() => throw new InvalidOperationException("host disposed mid-run");
 
                 Assert.True(disposedOutcome.Executed);
                 Assert.IsType<InvalidOperationException>(disposedOutcome.Error);
@@ -963,6 +1075,416 @@ public class BulkTransformAndApplyScaleTests
         finally
         {
             archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ConvertArchiveAsync_CanceledPrompt_NeverShowsProgressOrOpensTransaction()
+    {
+        var archive = CreateHeadlessArchive();
+        try
+        {
+            int progressBarsCreated = 0;
+            int transactionsOpened = 0;
+            int prepareCalls = 0;
+            int applyCalls = 0;
+            int onConvertedCalls = 0;
+
+            var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                createProgressBar: (title, cancellable) =>
+                {
+                    progressBarsCreated++;
+                    return new FakeBulkProgressBar(title, cancellable);
+                });
+
+            using (runner)
+            using (ioCoordinator)
+            using (host)
+            {
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () =>
+                    {
+                        transactionsOpened++;
+                        return new ActionDisposable(() => { });
+                    });
+
+                AsyncOperationOutcome<bool> outcome = await coordinator.ConvertArchiveAsync(
+                    promptArchiveHeader: _ => null,
+                    captureSnapshot: (arch, header) => arch.Transformer.CaptureEditPackSnapshot(header),
+                    prepareConversion: snap =>
+                    {
+                        prepareCalls++;
+                        return ArchiveTransformer.PrepareEditPack(snap);
+                    },
+                    applyPreparedConversion: (arch, prepared) =>
+                    {
+                        applyCalls++;
+                        return arch.Transformer.ApplyPreparedEditPack(prepared);
+                    },
+                    onConverted: (_, _) => onConvertedCalls++);
+
+                Assert.True(outcome.Succeeded);
+                Assert.False(outcome.Result);
+                Assert.Equal(0, progressBarsCreated);
+                Assert.Equal(0, transactionsOpened);
+                Assert.Equal(0, prepareCalls);
+                Assert.Equal(0, applyCalls);
+                Assert.Equal(0, onConvertedCalls);
+                Assert.Equal(Platform.GameCube, archive.Platform);
+                Assert.Equal(GameVersion.BFBB, archive.Game);
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ConvertArchiveAsync_EndToEnd_PromptsBeforeProgressAndCommitsOnUiThread()
+    {
+        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        {
+            var archive = CreateHeadlessArchive();
+            try
+            {
+                var sndi = new EvilSoundInfoAsset { Id = new EvilAssetId(0x63000001u), Name = "SNDI_UNCONV" };
+                archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube), 0);
+
+                var headerSetThreads = new List<int>();
+                archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) =>
+                    headerSetThreads.Add(Environment.CurrentManagedThreadId));
+
+                FakeBulkProgressBar createdBar = null;
+                bool progressBarExistedDuringPrompt = false;
+                Platform platformDuringPrepare = default;
+                int prepareThreadId = -1;
+                int txBeginThreadId = -1;
+                int txEndThreadId = -1;
+                IReadOnlyList<string> reportedUnconvertable = null;
+
+                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                    createProgressBar: (title, cancellable) =>
+                    {
+                        createdBar = new FakeBulkProgressBar(title, cancellable);
+                        return createdBar;
+                    });
+
+                using (runner)
+                using (ioCoordinator)
+                using (host)
+                {
+                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                        asyncOperationHost: host,
+                        isIoRunning: () => ioCoordinator.IsRunning,
+                        isDisposed: () => false,
+                        isDisposing: () => false,
+                        isClosing: () => teardown.IsClosing,
+                        getCurrentArchive: () => archive,
+                        beginTransactionScope: () =>
+                        {
+                            txBeginThreadId = Environment.CurrentManagedThreadId;
+                            return new ActionDisposable(() => txEndThreadId = Environment.CurrentManagedThreadId);
+                        });
+
+                    AsyncOperationOutcome<bool> outcome = await coordinator.ConvertArchiveAsync(
+                        promptArchiveHeader: _ =>
+                        {
+                            progressBarExistedDuringPrompt = createdBar != null;
+                            return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.Incredibles, DateTime.UnixEpoch, "CONVERTED");
+                        },
+                        captureSnapshot: (arch, header) => arch.Transformer.CaptureEditPackSnapshot(header),
+                        prepareConversion: snap =>
+                        {
+                            prepareThreadId = Environment.CurrentManagedThreadId;
+                            platformDuringPrepare = archive.Platform;
+                            return ArchiveTransformer.PrepareEditPack(snap);
+                        },
+                        applyPreparedConversion: (arch, prepared) => arch.Transformer.ApplyPreparedEditPack(prepared),
+                        onConverted: (_, unconvertable) => reportedUnconvertable = unconvertable);
+
+                    Assert.True(outcome.Succeeded);
+                    Assert.True(outcome.Result);
+                    Assert.False(progressBarExistedDuringPrompt);
+                    Assert.NotEqual(uiThreadId, prepareThreadId);
+                    Assert.Equal(Platform.GameCube, platformDuringPrepare);
+                    Assert.Equal(uiThreadId, txBeginThreadId);
+                    Assert.Equal(uiThreadId, txEndThreadId);
+                    Assert.Single(headerSetThreads);
+                    Assert.Equal(uiThreadId, headerSetThreads[0]);
+                    Assert.Equal(Platform.PlayStation2, archive.Platform);
+                    Assert.Equal(GameVersion.Incredibles, archive.Game);
+                    Assert.NotNull(reportedUnconvertable);
+                    Assert.Contains(reportedUnconvertable, s => s.Contains("SNDI_UNCONV"));
+                }
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_MergeSimilarAssetsAsync_EndToEnd_PreparesOffThreadAndCommitsOnUiThread()
+    {
+        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        {
+            var archive = CreateHeadlessArchive();
+            try
+            {
+                var coll1 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000001u), Name = "COLL_1" };
+                coll1.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x11111111u), CollisionModelId = new EvilAssetId(0x22222222u) });
+                var coll2 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000002u), Name = "COLL_2" };
+                coll2.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x33333333u), CollisionModelId = new EvilAssetId(0x44444444u) });
+
+                AssetHost host1 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll1, GameVersion.BFBB, Platform.GameCube), 0);
+                AssetHost host2 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll2, GameVersion.BFBB, Platform.GameCube), 0);
+
+                var hostRemovedThreads = new List<int>();
+                var hostChangedThreads = new List<int>();
+                archive.Subscriber.SubscribeToHostRemoved((_, _) => hostRemovedThreads.Add(Environment.CurrentManagedThreadId));
+                host1.AssetPropertyChanged += _ => hostChangedThreads.Add(Environment.CurrentManagedThreadId);
+
+                int prepareThreadId = -1;
+                bool duplicatePresentDuringPrepare = false;
+                int txBeginThreadId = -1;
+
+                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
+                using (runner)
+                using (ioCoordinator)
+                using (host)
+                {
+                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                        asyncOperationHost: host,
+                        isIoRunning: () => ioCoordinator.IsRunning,
+                        isDisposed: () => false,
+                        isDisposing: () => false,
+                        isClosing: () => teardown.IsClosing,
+                        getCurrentArchive: () => archive,
+                        beginTransactionScope: () =>
+                        {
+                            txBeginThreadId = Environment.CurrentManagedThreadId;
+                            return new ActionDisposable(() => { });
+                        });
+
+                    AsyncOperationOutcome<bool> outcome = await coordinator.MergeSimilarAssetsAsync(
+                        captureSnapshot: arch => arch.TableManager.CaptureMergeTableAssetsSnapshot(),
+                        prepareMerge: snap =>
+                        {
+                            prepareThreadId = Environment.CurrentManagedThreadId;
+                            duplicatePresentDuringPrepare = archive.ContainsAsset(host2.AssetID);
+                            return TableAssetManager.PrepareMergeTableAssets(snap);
+                        },
+                        applyPreparedMerge: (arch, prepared) => arch.TableManager.ApplyPreparedMergeTableAssets(prepared));
+
+                    Assert.True(outcome.Succeeded);
+                    Assert.True(outcome.Result);
+                    Assert.NotEqual(uiThreadId, prepareThreadId);
+                    Assert.True(duplicatePresentDuringPrepare);
+                    Assert.Equal(uiThreadId, txBeginThreadId);
+
+                    Assert.Single(hostRemovedThreads);
+                    Assert.Equal(uiThreadId, hostRemovedThreads[0]);
+                    Assert.Single(hostChangedThreads);
+                    Assert.Equal(uiThreadId, hostChangedThreads[0]);
+
+                    Assert.True(archive.ContainsAsset(host1.AssetID));
+                    Assert.False(archive.ContainsAsset(host2.AssetID));
+                    Assert.Equal(2, coll1.Entries.Count);
+                }
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ApplyScaleAsync_EndToEndWithModelBake_PreparesOffThreadAndCommitsOnUiThread()
+    {
+        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        {
+            var archive = CreateHeadlessArchive();
+            try
+            {
+                var minf = new EvilModelInfoAsset { Id = new EvilAssetId(0x65000001u), Name = "MINF_BAKE" };
+                archive.AddNewAssetHost(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), 0);
+
+                var simp = new EvilSimpleObjectAsset
+                {
+                    Id = new EvilAssetId(0x65000002u),
+                    Name = "SIMP_BAKE",
+                    Position = new NumVector3(1f, 2f, 3f)
+                };
+                simp.Physical.ModelId = new EvilAssetId(minf.Id.Value);
+                archive.AddNewAssetHost(AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube), 0);
+
+                var workspaceHost = new SingleArchiveWorkspaceHost(archive);
+                var hostAddedThreads = new List<int>();
+                archive.Subscriber.SubscribeToHostAdded(_ => hostAddedThreads.Add(Environment.CurrentManagedThreadId));
+
+                int prepareThreadId = -1;
+                int hostCountDuringPrepare = -1;
+                NumVector3 positionDuringPrepare = default;
+                int txBeginThreadId = -1;
+                int commitThreadId = -1;
+
+                var (runner, teardown, ioCoordinator, opHost) = CreateWiredCoordinators();
+                using (runner)
+                using (ioCoordinator)
+                using (opHost)
+                {
+                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                        asyncOperationHost: opHost,
+                        isIoRunning: () => ioCoordinator.IsRunning,
+                        isDisposed: () => false,
+                        isDisposing: () => false,
+                        isClosing: () => teardown.IsClosing,
+                        getCurrentArchive: () => archive,
+                        beginTransactionScope: () =>
+                        {
+                            txBeginThreadId = Environment.CurrentManagedThreadId;
+                            return new ActionDisposable(() => { });
+                        });
+
+                    AsyncOperationOutcome<bool> outcome = await coordinator.ApplyScaleAsync(
+                        promptScale: _ => new ApplyScaleRequest(
+                            new Vector3(2f, 3f, 4f),
+                            [AssetType.SimpleObject],
+                            BakeEntityUnproportionalScales: true,
+                            BakeNpcVilScales: false),
+                        captureSnapshot: (arch, req) => ArchiveModelTransformer.CaptureApplyScaleSnapshot(
+                            arch,
+                            req.Scale,
+                            req.AssetTypes,
+                            req.BakeEntityUnproportionalScales,
+                            req.BakeNpcVilScales,
+                            host: workspaceHost),
+                        prepareScale: snap =>
+                        {
+                            prepareThreadId = Environment.CurrentManagedThreadId;
+                            hostCountDuringPrepare = archive.Hosts.Count();
+                            positionDuringPrepare = simp.Position;
+                            return ArchiveModelTransformer.PrepareApplyScale(snap);
+                        },
+                        applyPreparedScale: (arch, prepared) => ArchiveModelTransformer.ApplyPreparedScale(arch, prepared, notifyPerHost: false),
+                        commitAssetPropertyChanges: _ => commitThreadId = Environment.CurrentManagedThreadId);
+
+                    Assert.True(outcome.Succeeded);
+                    Assert.True(outcome.Result);
+                    Assert.NotEqual(uiThreadId, prepareThreadId);
+                    Assert.Equal(2, hostCountDuringPrepare);
+                    Assert.Equal(new NumVector3(1f, 2f, 3f), positionDuringPrepare);
+                    Assert.Equal(uiThreadId, txBeginThreadId);
+                    Assert.Equal(uiThreadId, commitThreadId);
+
+                    Assert.Single(hostAddedThreads);
+                    Assert.Equal(uiThreadId, hostAddedThreads[0]);
+                    Assert.Equal(3, archive.Hosts.Count());
+                    Assert.Equal(new NumVector3(2f, 6f, 12f), simp.Position);
+                    Assert.NotEqual(minf.Id.Value, simp.Physical.ModelId.Value);
+                    Assert.True(archive.ContainsAsset(simp.Physical.ModelId.Value));
+                }
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task BulkTransformCoordinator_ArchiveSwappedDuringBackgroundPrepare_SkipsTransactionAndCommit()
+    {
+        var archiveA = CreateHeadlessArchive();
+        var archiveB = CreateHeadlessArchive();
+        try
+        {
+            var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
+            using (runner)
+            using (ioCoordinator)
+            using (host)
+            {
+                Archive currentArchive = archiveA;
+                int transactions = 0;
+                int applies = 0;
+
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => currentArchive,
+                    beginTransactionScope: () =>
+                    {
+                        transactions++;
+                        return new ActionDisposable(() => { });
+                    });
+
+                AsyncOperationOutcome<bool> scaleOutcome = await coordinator.ApplyScaleAsync(
+                    promptScale: _ => new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false),
+                    captureSnapshot: (_, _) => 0,
+                    prepareScale: s => { currentArchive = archiveB; return s; },
+                    applyPreparedScale: (_, _) => { applies++; return []; },
+                    commitAssetPropertyChanges: _ => applies++);
+
+                currentArchive = archiveA;
+                AsyncOperationOutcome<bool> convertOutcome = await coordinator.ConvertArchiveAsync(
+                    promptArchiveHeader: _ => new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST"),
+                    captureSnapshot: (_, _) => 0,
+                    prepareConversion: s => { currentArchive = archiveB; return s; },
+                    applyPreparedConversion: (_, _) => { applies++; return Array.Empty<string>(); },
+                    onConverted: (_, _) => applies++);
+
+                currentArchive = archiveA;
+                AsyncOperationOutcome<bool> mergeOutcome = await coordinator.MergeSimilarAssetsAsync(
+                    captureSnapshot: _ => 0,
+                    prepareMerge: s => { currentArchive = archiveB; return s; },
+                    applyPreparedMerge: (_, _) => applies++);
+
+                Assert.True(scaleOutcome.Succeeded);
+                Assert.False(scaleOutcome.Result);
+                Assert.True(convertOutcome.Succeeded);
+                Assert.False(convertOutcome.Result);
+                Assert.True(mergeOutcome.Succeeded);
+                Assert.False(mergeOutcome.Result);
+                Assert.Equal(0, transactions);
+                Assert.Equal(0, applies);
+            }
+        }
+        finally
+        {
+            archiveA.Dispose();
+            archiveB.Dispose();
+        }
+    }
+
+    private sealed class SingleArchiveWorkspaceHost(Archive archive) : IArchiveHost
+    {
+        public IArchivePromptService Prompts => HeadlessArchiveHost.Instance.Prompts;
+        public IArchiveWorkspaceHost Workspace { get; } = new WorkspaceImpl(archive);
+        public IArchiveDisplaySink Display => HeadlessArchiveHost.Instance.Display;
+        public IRaycastProvider Raycast => HeadlessArchiveHost.Instance.Raycast;
+        public IUndoTransactionHost Undo => HeadlessArchiveHost.Instance.Undo;
+        public IResourcePathProvider Resources => HeadlessArchiveHost.Instance.Resources;
+
+        private sealed class WorkspaceImpl(Archive archive) : IArchiveWorkspaceHost
+        {
+            public IEnumerable<Archive> OpenArchives => [archive];
+            public Archive FindArchiveContainingAsset(uint assetID) => archive.ContainsAsset(assetID) ? archive : null;
+            public Archive FindArchiveContainingAsset(Asset asset) => asset != null && archive.ContainsAsset(asset.assetID) ? archive : null;
+            public void CloseAssetEditor(Asset asset) { }
+            public void CloseAssetEditor(AssetHost host) { }
+            public void RegisterArchiveSubscriptions(Archive a) { }
         }
     }
 

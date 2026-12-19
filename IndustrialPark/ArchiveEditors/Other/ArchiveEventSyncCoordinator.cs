@@ -152,32 +152,34 @@ public sealed class ArchiveEventSyncCoordinator
         archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => notify(ArchiveRefreshKind.LayerMetadata, assetID, false, null));
 
         archive.Subscriber.SubscribeToHostAdded(host =>
-        {
-            var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
-            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
-            if (adapter != null && adapter.IsPositionable)
+            MarshalToUiThread(adapters.RunOnUiThread, () =>
             {
-                adapters.RecordTransformMutation?.Invoke(host.AssetID, adapter.IsMarker);
-                refreshKind |= ArchiveRefreshKind.ReferencedTransforms;
-            }
+                var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
+                var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+                if (adapter != null && adapter.IsPositionable)
+                {
+                    adapters.RecordTransformMutation?.Invoke(host.AssetID, adapter.IsMarker);
+                    refreshKind |= ArchiveRefreshKind.ReferencedTransforms;
+                }
 
-            notify(refreshKind, host.AssetID, true, host.AssetName);
-            adapters.RunOnUiThread?.Invoke(() => adapters.TryRebindAssetEditor?.Invoke(archive, host));
-            adapters.AddAssetToHistory?.Invoke(host);
-            TrackHostPropertySubscription(subscriptions, host, adapters.OnHostPropertyChanged);
-        });
+                notify(refreshKind, host.AssetID, true, host.AssetName);
+                adapters.TryRebindAssetEditor?.Invoke(archive, host);
+                adapters.AddAssetToHistory?.Invoke(host);
+                TrackHostPropertySubscription(subscriptions, host, adapters.OnHostPropertyChanged);
+            }));
 
         archive.Subscriber.SubscribeToHostRemoved((host, _) =>
-        {
-            UntrackHostPropertySubscription(subscriptions, host);
-            notify(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
-            adapters.UnselectHost?.Invoke(host);
-            adapters.RemoveAssetFromHistory?.Invoke(host.AssetID);
-            if (host.LegacyAsset is AssetRWTX rwtx)
-                adapters.RemoveTexture?.Invoke(rwtx.Name, archive, rwtx.assetID);
-            if (adapters.IsAssetDataSwap?.Invoke(archive, host) != true)
-                adapters.RunOnUiThread?.Invoke(() => adapters.CloseAssetEditor?.Invoke(host));
-        });
+            MarshalToUiThread(adapters.RunOnUiThread, () =>
+            {
+                UntrackHostPropertySubscription(subscriptions, host);
+                notify(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
+                adapters.UnselectHost?.Invoke(host);
+                adapters.RemoveAssetFromHistory?.Invoke(host.AssetID);
+                if (host.LegacyAsset is AssetRWTX rwtx)
+                    adapters.RemoveTexture?.Invoke(rwtx.Name, archive, rwtx.assetID);
+                if (adapters.IsAssetDataSwap?.Invoke(archive, host) != true)
+                    adapters.CloseAssetEditor?.Invoke(host);
+            }));
 
         foreach (var host in archive.Hosts)
             TrackHostPropertySubscription(subscriptions, host, adapters.OnHostPropertyChanged);
@@ -309,21 +311,36 @@ public sealed class ArchiveEventSyncCoordinator
         Action<AssetRWTX> enableTextureDisplay,
         Action<AssetHost> refreshReferencedTransforms,
         Action<AssetHost> updateListView,
-        Action notifyStateChanged)
+        Action notifyStateChanged,
+        Action<Action> runOnUiThread = null)
     {
-        if (suppressAssetPropertyChanged || host == null)
+        if (host == null)
             return;
 
-        flushHistory?.Invoke(host, hard);
-        if (host.LegacyAsset is AssetRWTX rwtx)
-            enableTextureDisplay?.Invoke(rwtx);
+        MarshalToUiThread(runOnUiThread, () =>
+        {
+            if (suppressAssetPropertyChanged)
+                return;
 
-        if (propertyChangeBatch.TryRecord(host))
-            return;
+            flushHistory?.Invoke(host, hard);
+            if (host.LegacyAsset is AssetRWTX rwtx)
+                enableTextureDisplay?.Invoke(rwtx);
 
-        refreshReferencedTransforms?.Invoke(host);
-        updateListView?.Invoke(host);
-        notifyStateChanged?.Invoke();
+            if (propertyChangeBatch.TryRecord(host))
+                return;
+
+            refreshReferencedTransforms?.Invoke(host);
+            updateListView?.Invoke(host);
+            notifyStateChanged?.Invoke();
+        });
+    }
+
+    private static void MarshalToUiThread(Action<Action> runOnUiThread, Action action)
+    {
+        if (runOnUiThread != null)
+            runOnUiThread(action);
+        else
+            action();
     }
 
     public void CommitAssetPropertyChanges(
