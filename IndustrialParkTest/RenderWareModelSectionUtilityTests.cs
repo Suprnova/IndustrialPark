@@ -258,5 +258,209 @@ namespace IndustrialParkTest
             Assert.Equal(255, colors[0].A);
             Assert.Equal(128, colors[1].A);
         }
+
+        private sealed class ExportSafeMaterialList_0008 : MaterialList_0008
+        {
+            public ExportSafeMaterialList_0008(Material_0007[] materials)
+                : base(materials.Where(m => m?.materialStruct != null).ToArray())
+            {
+                materialList = materials;
+            }
+
+            public override void SetListBytes(RWVersion fileVersion, ref List<byte> listBytes)
+            {
+                var original = materialList;
+                try
+                {
+                    materialList = original.Where(m => m?.materialStruct != null).ToArray();
+                    base.SetListBytes(fileVersion, ref listBytes);
+                }
+                finally
+                {
+                    materialList = original;
+                }
+            }
+        }
+
+        private static (Clump_0010 Clump, int RenderWareVersion) BuildClumpWithMaterials(Material_0007[] materials, bool exportSafe = false)
+        {
+            byte[] baseClumpBytes = BuildTestClumpBytes();
+            RWSection[] parsed = RenderWareModelSectionUtility.ReadSections(baseClumpBytes, out int rwVersion, treatStuffAsByteArray: true);
+            var clump = Assert.IsType<Clump_0010>(parsed[0]);
+            clump.geometryList.geometryList[0].materialList = exportSafe
+                ? new ExportSafeMaterialList_0008(materials)
+                : new MaterialList_0008(materials);
+            return (clump, rwVersion);
+        }
+
+        [Fact]
+        public void ReadSections_IntVersion_ReturnsEmptyAndZero_OnNullOrEmptyData()
+        {
+            RWSection[] fromNull = RenderWareModelSectionUtility.ReadSections(null, out int versionFromNull, treatStuffAsByteArray: true);
+            Assert.Empty(fromNull);
+            Assert.Equal(0, versionFromNull);
+
+            RWSection[] fromEmpty = RenderWareModelSectionUtility.ReadSections(Array.Empty<byte>(), out int versionFromEmpty, treatStuffAsByteArray: true);
+            Assert.Empty(fromEmpty);
+            Assert.Equal(0, versionFromEmpty);
+        }
+
+        [Fact]
+        public void TryApplyMaterialColors_ThrowsArgumentNullException_WhenDelegatesAreNull()
+        {
+            Assert.Throws<ArgumentNullException>(() =>
+            {
+                RenderWareModelSectionUtility.TryApplyMaterialColors(
+                    Array.Empty<byte>(),
+                    null,
+                    out _);
+            });
+
+            Assert.Throws<ArgumentNullException>(() =>
+            {
+                RenderWareModelSectionUtility.TryApplyMaterialColors(
+                    Array.Empty<byte>(),
+                    null,
+                    _ => (Array.Empty<RWSection>(), TestRwVersion),
+                    out _);
+            });
+
+            Assert.Throws<ArgumentNullException>(() =>
+            {
+                RenderWareModelSectionUtility.TryApplyMaterialColors(
+                    Array.Empty<byte>(),
+                    () => Vector3.One,
+                    null,
+                    out _);
+            });
+        }
+
+        [Fact]
+        public void TryApplyMaterialColors_ReturnsFalseAndNullData_WhenParseModelReturnsNullOrEmptySections()
+        {
+            int colorCalls = 0;
+
+            bool fromNull = RenderWareModelSectionUtility.TryApplyMaterialColors(
+                Array.Empty<byte>(),
+                () =>
+                {
+                    colorCalls++;
+                    return Vector3.One;
+                },
+                _ => (null, TestRwVersion),
+                out byte[] updatedFromNull);
+
+            Assert.False(fromNull);
+            Assert.Null(updatedFromNull);
+
+            bool fromEmpty = RenderWareModelSectionUtility.TryApplyMaterialColors(
+                Array.Empty<byte>(),
+                () =>
+                {
+                    colorCalls++;
+                    return Vector3.One;
+                },
+                _ => (Array.Empty<RWSection>(), TestRwVersion),
+                out byte[] updatedFromEmpty);
+
+            Assert.False(fromEmpty);
+            Assert.Null(updatedFromEmpty);
+            Assert.Equal(0, colorCalls);
+        }
+
+        [Fact]
+        public void TryApplyMaterialColors_SkipsNullMaterialAndNullStruct_WithoutConsumingColorVectors()
+        {
+            var validMat1 = new Material_0007(
+                materialStruct: new MaterialStruct_0001
+                {
+                    color = new RenderWareFile.Color(10, 20, 30, 111),
+                    isTextured = 0,
+                    ambient = 1f,
+                    specular = 0f,
+                    diffuse = 1f
+                },
+                texture: null,
+                materialExtension: new Extension_0003());
+
+            var nullStructMat = new Material_0007(
+                materialStruct: null,
+                texture: null,
+                materialExtension: new Extension_0003());
+
+            var validMat2 = new Material_0007(
+                materialStruct: new MaterialStruct_0001
+                {
+                    color = new RenderWareFile.Color(40, 50, 60, 222),
+                    isTextured = 0,
+                    ambient = 1f,
+                    specular = 0f,
+                    diffuse = 1f
+                },
+                texture: null,
+                materialExtension: new Extension_0003());
+
+            var (clump, rwVersion) = BuildClumpWithMaterials([validMat1, null, nullStructMat, validMat2], exportSafe: true);
+            var palette = new Queue<Vector3>([new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0.5f)]);
+            int colorCalls = 0;
+
+            bool applied = RenderWareModelSectionUtility.TryApplyMaterialColors(
+                Array.Empty<byte>(),
+                () =>
+                {
+                    colorCalls++;
+                    return palette.Dequeue();
+                },
+                _ => ([clump], rwVersion),
+                out byte[] updatedBytes);
+
+            Assert.True(applied);
+            Assert.NotNull(updatedBytes);
+            Assert.Equal(2, colorCalls);
+            Assert.Empty(palette);
+
+            Assert.Equal(255, validMat1.materialStruct.color.R);
+            Assert.Equal(0, validMat1.materialStruct.color.G);
+            Assert.Equal(0, validMat1.materialStruct.color.B);
+            Assert.Equal(111, validMat1.materialStruct.color.A);
+
+            Assert.Equal(0, validMat2.materialStruct.color.R);
+            Assert.Equal(255, validMat2.materialStruct.color.G);
+            Assert.Equal(127, validMat2.materialStruct.color.B);
+            Assert.Equal(222, validMat2.materialStruct.color.A);
+
+            var exportedSections = RenderWareModelSectionUtility.ReadSections(updatedBytes, out int _, treatStuffAsByteArray: false);
+            var exportedClump = Assert.IsType<Clump_0010>(exportedSections[0]);
+            var exportedMaterials = exportedClump.geometryList.geometryList[0].materialList.materialList;
+            Assert.Equal(2, exportedMaterials.Length);
+            Assert.Equal(111, exportedMaterials[0].materialStruct.color.A);
+            Assert.Equal(222, exportedMaterials[1].materialStruct.color.A);
+        }
+
+        [Fact]
+        public void TryApplyMaterialColors_ReturnsFalseAndNullData_WhenAllMaterialsAreNullOrMissingStruct()
+        {
+            var nullStructMat = new Material_0007(
+                materialStruct: null,
+                texture: null,
+                materialExtension: new Extension_0003());
+
+            var (clump, rwVersion) = BuildClumpWithMaterials([null, nullStructMat]);
+            int colorCalls = 0;
+
+            bool applied = RenderWareModelSectionUtility.TryApplyMaterialColors(
+                Array.Empty<byte>(),
+                () =>
+                {
+                    colorCalls++;
+                    return Vector3.One;
+                },
+                _ => ([clump], rwVersion),
+                out byte[] updatedBytes);
+
+            Assert.False(applied);
+            Assert.Null(updatedBytes);
+            Assert.Equal(0, colorCalls);
+        }
     }
 }

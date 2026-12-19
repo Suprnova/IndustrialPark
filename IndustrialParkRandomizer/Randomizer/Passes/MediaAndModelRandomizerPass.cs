@@ -691,6 +691,8 @@ namespace IndustrialPark.Randomizer
                         continue;
 
                     RWSection[] sections = RenderWareModelSectionUtility.ReadSections(data, out int renderWareVersion, treatStuffAsByteArray: true);
+                    if (sections.Length == 0)
+                        continue;
 
                     foreach (var rws in sections)
                         if (rws is Clump_0010 clump)

@@ -51,12 +51,21 @@ public static class RenderWareModelSectionUtility
 
     public static RWSection[] ReadSections(byte[] data, out int renderWareVersion, bool treatStuffAsByteArray = true)
     {
+        if (data == null || data.Length == 0)
+        {
+            renderWareVersion = 0;
+            return Array.Empty<RWSection>();
+        }
+
         RWSection[] sections = ExecuteWithTreatStuffAsByteArray(
             treatStuffAsByteArray,
             () => ReadFileMethods.ReadRenderWareFile(data));
 
-        renderWareVersion = sections[0].renderWareVersion;
-        return sections;
+        renderWareVersion = sections != null && sections.Length > 0 && sections[0] != null
+            ? sections[0].renderWareVersion
+            : 0;
+
+        return sections ?? Array.Empty<RWSection>();
     }
 
     public static (RWSection[] Sections, RWVersion RenderWareVersion) ReadValidatedSections(
@@ -266,8 +275,17 @@ public static class RenderWareModelSectionUtility
         Func<byte[], (RWSection[] Sections, int RenderWareVersion)> parseModel,
         out byte[] updatedData)
     {
+        ArgumentNullException.ThrowIfNull(nextColorVector);
+        ArgumentNullException.ThrowIfNull(parseModel);
+
         const float max = 255f;
         var (sections, renderWareVersion) = parseModel(data);
+        if (sections == null || sections.Length == 0)
+        {
+            updatedData = null;
+            return false;
+        }
+
         bool hasMaterials = false;
 
         foreach (RWSection rws in sections)
@@ -276,6 +294,9 @@ public static class RenderWareModelSectionUtility
                     if (geo?.materialList?.materialList != null)
                         foreach (Material_0007 mat in geo.materialList.materialList)
                         {
+                            if (mat?.materialStruct == null)
+                                continue;
+
                             var color = nextColorVector();
                             mat.materialStruct.color = new RenderWareFile.Color(
                                 (byte)(color.X * max),

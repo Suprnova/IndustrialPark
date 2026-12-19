@@ -223,10 +223,18 @@ public sealed class RandomizerMaterialColorTests : IDisposable
         Assert.IsType<EmptyAsset>(savedAssets[emptyJsp.assetID]);
         Assert.Equal(corruptBytes, ReadPayloadBytes(savedAssets[corruptJsp.assetID]));
 
-        // Also verify TryApplyMaterialColorsToRwModel with an empty payload throws and resets treatStuffAsByteArray.
-        Assert.ThrowsAny<Exception>(() =>
+        // Empty payload safely returns false with null output; corrupt payload throws and resets treatStuffAsByteArray.
+        Assert.False(
             RandomizableArchive.TryApplyMaterialColorsToRwModel(
                 Array.Empty<byte>(),
+                () => new Vector3(1f, 1f, 1f),
+                out var emptyUpdated));
+        Assert.Null(emptyUpdated);
+        Assert.False(ReadFileMethods.treatStuffAsByteArray);
+
+        Assert.ThrowsAny<Exception>(() =>
+            RandomizableArchive.TryApplyMaterialColorsToRwModel(
+                corruptBytes,
                 () => new Vector3(1f, 1f, 1f),
                 out _));
         Assert.False(ReadFileMethods.treatStuffAsByteArray);
