@@ -6,7 +6,6 @@ using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace IndustrialPark;
 
@@ -253,175 +252,214 @@ public sealed class RenderWareGeometryBuilder
             _model.AddToMeshList(null, bounds);
     }
 
+    internal static VertexColoredTexturedNormalized[] BuildGeometryVertices(
+        GeometryStruct_0001 geometryStruct,
+        Matrix transformMatrix,
+        List<Vector3> vertexListG)
+    {
+        Vertex3[] rawVertices = geometryStruct.morphTargets != null &&
+            geometryStruct.morphTargets.Length > 0 &&
+            geometryStruct.morphTargets[0].hasVertices != 0
+            ? geometryStruct.morphTargets[0].vertices
+            : null;
+        int vertexCount = rawVertices?.Length ?? 0;
+        if (vertexCount == 0)
+            return Array.Empty<VertexColoredTexturedNormalized>();
+
+        Vertex3[] normals = geometryStruct.morphTargets[0].hasNormals != 0
+            ? geometryStruct.morphTargets[0].normals
+            : null;
+
+        RenderWareFile.Color[] vertexColors = (geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0
+            ? geometryStruct.vertexColors
+            : null;
+
+        Vertex2[] textCoords = (geometryStruct.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0
+            ? geometryStruct.textCoords
+            : null;
+
+        Vertex2[] textCoords2 = (geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0
+            ? geometryStruct.textCoords2
+            : null;
+
+        vertexListG.EnsureCapacity(vertexListG.Count + vertexCount);
+        VertexColoredTexturedNormalized[] vertices = new VertexColoredTexturedNormalized[vertexCount];
+
+        for (int i = 0; i < vertexCount; i++)
+        {
+            Vertex3 v = rawVertices[i];
+            Vector3 pos = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
+            vertexListG.Add(pos);
+
+            Vector3 normal = normals != null && i < normals.Length
+                ? RenderWareTriangleHelpers.TransformNormal(new Vector3(normals[i].X, normals[i].Y, normals[i].Z), transformMatrix)
+                : Vector3.Zero;
+
+            SharpDX.Color color = vertexColors != null && i < vertexColors.Length
+                ? new SharpDX.Color(vertexColors[i].R, vertexColors[i].G, vertexColors[i].B, vertexColors[i].A)
+                : SharpDX.Color.White;
+
+            Vector2 uv1 = textCoords != null && i < textCoords.Length
+                ? new Vector2(textCoords[i].X, textCoords[i].Y)
+                : Vector2.Zero;
+
+            Vector2 uv2 = textCoords2 != null && i < textCoords2.Length
+                ? new Vector2(textCoords2[i].X, textCoords2[i].Y)
+                : uv1;
+
+            vertices[i] = new VertexColoredTexturedNormalized(pos, uv1, color, normal, uv2);
+        }
+
+        return vertices;
+    }
+
     private void AddGeometry(SharpDevice device, Geometry_000F g, Matrix transformMatrix)
     {
         if (g?.geometryStruct == null)
             return;
 
-        List<Material_0007> materialList = g.materialList?.materialList?.ToList() ?? new List<Material_0007>();
+        Material_0007[] materialArray = g.materialList?.materialList;
 
         if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) != 0)
         {
-            AddNativeData(device, g.geometryExtension, materialList, transformMatrix, g);
+            List<Material_0007> nativeMaterials = materialArray != null
+                ? new List<Material_0007>(materialArray)
+                : new List<Material_0007>();
+            AddNativeData(device, g.geometryExtension, nativeMaterials, transformMatrix, g);
             return;
         }
 
+        int materialCount = materialArray?.Length ?? 0;
         int vertexStart = _model.vertexListG.Count;
         int triangleStart = _model.triangleList.Count;
 
         _model.vertexAmount += (uint)g.geometryStruct.numVertices;
         _model.triangleAmount += (uint)g.geometryStruct.numTriangles;
 
-        int parsedVertexCount = 0;
-        if (g.geometryStruct.morphTargets != null &&
-            g.geometryStruct.morphTargets.Length > 0 &&
-            g.geometryStruct.morphTargets[0].hasVertices != 0 &&
-            g.geometryStruct.morphTargets[0].vertices != null)
+        VertexColoredTexturedNormalized[] vertices = null;
+        int vertexCount;
+        if (device != null)
         {
-            parsedVertexCount = g.geometryStruct.morphTargets[0].vertices.Length;
-        }
-        else if (g.geometryStruct.numVertices > 0)
-        {
-            parsedVertexCount = g.geometryStruct.numVertices;
-        }
-
-        bool hasTextCoords2 = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0;
-        Vertex2[] textCoords2 = hasTextCoords2 ? g.geometryStruct.textCoords2 : null;
-
-        List<Vector3> vertexList1 = new List<Vector3>(parsedVertexCount);
-        List<Vector3> normalList = new List<Vector3>(parsedVertexCount);
-        List<Vector2> textCoordList = new List<Vector2>(parsedVertexCount);
-        List<Vector2> textCoordList2 = textCoords2 != null ? new List<Vector2>(parsedVertexCount) : new List<Vector2>(0);
-        List<SharpDX.Color> colorList = new List<SharpDX.Color>(parsedVertexCount);
-
-        if (g.geometryStruct.morphTargets != null && g.geometryStruct.morphTargets.Length > 0)
-        {
-            MorphTarget m = g.geometryStruct.morphTargets[0];
-            if (m.hasVertices != 0 && m.vertices != null)
-                foreach (Vertex3 v in m.vertices)
-                {
-                    Vector3 pos = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
-                    vertexList1.Add(pos);
-                    _model.vertexListG.Add(pos);
-                }
-        }
-
-        Vertex3[] normals = g.geometryStruct.morphTargets != null &&
-            g.geometryStruct.morphTargets.Length > 0 &&
-            g.geometryStruct.morphTargets[0].hasNormals != 0
-            ? g.geometryStruct.morphTargets[0].normals
-            : null;
-        if (normals != null)
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-            {
-                if (i < normals.Length)
-                {
-                    Vertex3 normal = normals[i];
-                    normalList.Add(RenderWareTriangleHelpers.TransformNormal(new Vector3(normal.X, normal.Y, normal.Z), transformMatrix));
-                }
-                else
-                {
-                    normalList.Add(Vector3.Zero);
-                }
-            }
+            vertices = BuildGeometryVertices(g.geometryStruct, transformMatrix, _model.vertexListG);
+            vertexCount = vertices.Length;
         }
         else
         {
-            for (int i = 0; i < vertexList1.Count; i++)
-                normalList.Add(Vector3.Zero);
-        }
-
-        RenderWareFile.Color[] vertexColors = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0
-            ? g.geometryStruct.vertexColors
-            : null;
-        if (vertexColors != null)
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
+            Vertex3[] rawVertices = g.geometryStruct.morphTargets != null &&
+                g.geometryStruct.morphTargets.Length > 0 &&
+                g.geometryStruct.morphTargets[0].hasVertices != 0
+                ? g.geometryStruct.morphTargets[0].vertices
+                : null;
+            vertexCount = rawVertices?.Length ?? 0;
+            if (vertexCount > 0)
             {
-                if (i < vertexColors.Length)
+                _model.vertexListG.EnsureCapacity(vertexStart + vertexCount);
+                for (int i = 0; i < vertexCount; i++)
                 {
-                    RenderWareFile.Color c = vertexColors[i];
-                    colorList.Add(new SharpDX.Color(c.R, c.G, c.B, c.A));
-                }
-                else
-                {
-                    colorList.Add(SharpDX.Color.White);
+                    Vertex3 v = rawVertices[i];
+                    _model.vertexListG.Add(Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix));
                 }
             }
         }
-        else
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-                colorList.Add(SharpDX.Color.White);
-        }
 
-        Vertex2[] textCoords = (g.geometryStruct.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0
-            ? g.geometryStruct.textCoords
-            : null;
-        if (textCoords != null)
+        bool hasBinMeshes = false;
+        List<BinMesh>[] binMeshesByMaterial = null;
+        RWSection[] extensionSections = g.geometryExtension?.extensionSectionList;
+        if (extensionSections != null)
         {
-            for (int i = 0; i < vertexList1.Count; i++)
+            for (int s = 0; s < extensionSections.Length; s++)
             {
-                if (i < textCoords.Length)
+                if (extensionSections[s] is BinMeshPLG_050E binMeshPlg &&
+                    binMeshPlg.sectionIdentifier == Section.BinMeshPLG &&
+                    binMeshPlg.binMeshList != null &&
+                    binMeshPlg.binMeshList.Length > 0)
                 {
-                    Vertex2 tc = textCoords[i];
-                    textCoordList.Add(new Vector2(tc.X, tc.Y));
-                }
-                else
-                {
-                    textCoordList.Add(Vector2.Zero);
+                    if (!hasBinMeshes)
+                    {
+                        hasBinMeshes = true;
+                        if (materialCount > 0)
+                            binMeshesByMaterial = new List<BinMesh>[materialCount];
+                    }
+
+                    if (binMeshesByMaterial != null)
+                    {
+                        BinMesh[] meshes = binMeshPlg.binMeshList;
+                        for (int m = 0; m < meshes.Length; m++)
+                        {
+                            BinMesh binMesh = meshes[m];
+                            int materialIndex = binMesh.materialIndex;
+                            if (materialIndex < 0 || materialIndex >= materialCount)
+                                continue;
+
+                            binMeshesByMaterial[materialIndex] ??= new List<BinMesh>();
+                            binMeshesByMaterial[materialIndex].Add(binMesh);
+                        }
+                    }
                 }
             }
         }
-        else
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-                textCoordList.Add(Vector2.Zero);
-        }
 
-        if (textCoords2 != null)
+        bool isTriStrip = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0;
+
+        if (device == null)
         {
-            for (int i = 0; i < vertexList1.Count; i++)
+            if (hasBinMeshes)
             {
-                if (i < textCoords2.Length)
+                for (int i = 0; i < materialCount; i++)
                 {
-                    Vertex2 tc = textCoords2[i];
-                    textCoordList2.Add(new Vector2(tc.X, tc.Y));
-                }
-                else
-                {
-                    textCoordList2.Add(textCoordList[i]);
+                    RenderWareTriangleHelpers.AppendBinMeshIndices(
+                        indexList: null,
+                        _model.triangleList,
+                        subsetStartIndex: 0,
+                        binMeshesByMaterial[i],
+                        isTriStrip,
+                        materialIndex: i,
+                        triangleListOffset: _triangleListOffset);
                 }
             }
-        }
-        else
-        {
-            textCoordList2 = textCoordList;
+            else
+            {
+                List<Triangle>[] trianglesByMaterial = GroupTrianglesByMaterial(g.geometryStruct.triangles, materialCount);
+                for (int i = 0; i < materialCount; i++)
+                {
+                    List<Triangle> materialTriangles = trianglesByMaterial[i];
+                    if (materialTriangles == null)
+                        continue;
+
+                    for (int j = 0; j < materialTriangles.Count; j++)
+                    {
+                        Triangle t = materialTriangles[j];
+                        if (RenderWareTriangleHelpers.TryToInt32Index(t.vertex1, _triangleListOffset, out int v1) &&
+                            RenderWareTriangleHelpers.TryToInt32Index(t.vertex2, _triangleListOffset, out int v2) &&
+                            RenderWareTriangleHelpers.TryToInt32Index(t.vertex3, _triangleListOffset, out int v3))
+                        {
+                            _model.triangleList.Add(new PickingTriangle(0, v1, v2, v3));
+                        }
+                    }
+                }
+            }
+
+            _triangleListOffset += vertexCount;
+
+            RenderWareModelFile.AtomicBounds headlessBounds = RenderWareModelFile.ComputeAtomicBounds(
+                _model.vertexListG,
+                vertexStart,
+                _model.vertexListG.Count - vertexStart,
+                triangleStart,
+                _model.triangleList.Count - triangleStart);
+            _model.AddToMeshList(null, headlessBounds);
+            return;
         }
 
-        bool hasLightmapCoordinates = g.geometryStruct.textCoords2 != null && g.geometryStruct.textCoords2.Length == vertexList1.Count;
+        bool hasLightmapCoordinates = g.geometryStruct.textCoords2 != null && g.geometryStruct.textCoords2.Length == vertexCount;
         List<SharpSubSet> subsetList = new List<SharpSubSet>();
         List<int> indexList = new List<int>();
         int previousIndexCount = 0;
-
-        BinMesh[] binmeshes = g.geometryExtension?.extensionSectionList?
-            .Where(b => b != null && b.sectionIdentifier == Section.BinMeshPLG)
-            .OfType<BinMeshPLG_050E>()
-            .Where(b => b.binMeshList != null)
-            .SelectMany(b => b.binMeshList)
-            .ToArray() ?? Array.Empty<BinMesh>();
-
-        bool hasBinMeshes = binmeshes.Length > 0;
-        bool isTriStrip = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0;
-        List<BinMesh>[] binMeshesByMaterial = hasBinMeshes
-            ? GroupBinMeshesByMaterial(binmeshes, materialList.Count)
-            : null;
-        List<Triangle>[] trianglesByMaterial = !hasBinMeshes
-            ? GroupTrianglesByMaterial(g.geometryStruct.triangles, materialList.Count)
+        List<Triangle>[] nonBinMeshTriangles = !hasBinMeshes
+            ? GroupTrianglesByMaterial(g.geometryStruct.triangles, materialCount)
             : null;
 
-        for (int i = 0; i < materialList.Count; i++)
+        for (int i = 0; i < materialCount; i++)
         {
             if (hasBinMeshes)
             {
@@ -436,7 +474,7 @@ public sealed class RenderWareGeometryBuilder
             }
             else
             {
-                List<Triangle> materialTriangles = trianglesByMaterial[i];
+                List<Triangle> materialTriangles = nonBinMeshTriangles[i];
                 if (materialTriangles != null)
                 {
                     for (int j = 0; j < materialTriangles.Count; j++)
@@ -451,16 +489,17 @@ public sealed class RenderWareGeometryBuilder
 
             if (indexList.Count - previousIndexCount > 0)
             {
-                var (dualTexture, jspDualTexture) = GetDualTextureEffects(materialList[i]);
-                string lightmapName = GetJspLightmapName(materialList[i], hasLightmapCoordinates);
+                Material_0007 material = materialArray[i];
+                var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
+                string lightmapName = GetJspLightmapName(material, hasLightmapCoordinates);
                 subsetList.Add(new SharpSubSet(
                     previousIndexCount,
                     indexList.Count - previousIndexCount,
-                    _textureProvider?.GetTextureFromDictionary(materialList[i]),
-                    materialList[i] != null && (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0 ? ((AssetColor)materialList[i]?.materialStruct.color).ToVector4() : Vector4.One,
-                    materialList[i]?.texture?.DiffuseTextureName ?? DefaultTexture,
-                    materialList[i]?.materialStruct.diffuse ?? 1f,
-                    materialList[i]?.materialStruct.ambient ?? 1f,
+                    _textureProvider?.GetTextureFromDictionary(material),
+                    material != null && (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0 ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
+                    material?.texture?.DiffuseTextureName ?? DefaultTexture,
+                    material?.materialStruct.diffuse ?? 1f,
+                    material?.materialStruct.ambient ?? 1f,
                     (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0,
                     (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0)
                 {
@@ -478,9 +517,9 @@ public sealed class RenderWareGeometryBuilder
 
         int[] indices = indexList.ToArray();
         if (!hasBinMeshes)
-            _model.triangleList.AddRange(FilterTriangleList(indices, offset: _triangleListOffset));
+            RenderWareTriangleHelpers.AppendFilteredTriangleList(_model.triangleList, indices, offset: _triangleListOffset);
 
-        _triangleListOffset += vertexList1.Count;
+        _triangleListOffset += vertexCount;
 
         RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
             _model.vertexListG,
@@ -489,17 +528,14 @@ public sealed class RenderWareGeometryBuilder
             triangleStart,
             _model.triangleList.Count - triangleStart);
 
-        if (device != null && subsetList.Count > 0)
+        if (subsetList.Count > 0)
         {
-            VertexColoredTexturedNormalized[] vertices = new VertexColoredTexturedNormalized[vertexList1.Count];
-            for (int i = 0; i < vertices.Length; i++)
-                vertices[i] = new VertexColoredTexturedNormalized(vertexList1[i], textCoordList[i], colorList[i], normalList[i], textCoordList2[i]);
             _model.AddToMeshList(SharpMesh.Create(
                 device,
                 vertices,
                 indices,
                 subsetList,
-                (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip : SharpDX.Direct3D.PrimitiveTopology.TriangleList), bounds);
+                isTriStrip ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip : SharpDX.Direct3D.PrimitiveTopology.TriangleList), bounds);
         }
         else
             _model.AddToMeshList(null, bounds);

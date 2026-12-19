@@ -2,6 +2,7 @@ using IndustrialPark.Assets.Colors;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -203,61 +204,32 @@ internal sealed class RenderWareNativeDataDecoder
         }
     }
 
-    public void AddGameCubeNativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> materialStream, Matrix transformMatrix, NativeDataGC n, RWSection geo)
+    private static List<T> CombineAttributeEntries<T>(List<T> existing, List<T> incoming, ref bool copied)
     {
-        var model = _builder.Model;
-        int vertexStart = model.vertexListG.Count;
-        int triangleStart = model.triangleList.Count;
+        if (incoming == null || incoming.Count == 0)
+            return existing;
 
-        List<Vertex3> vertexList1 = new List<Vertex3>();
-        List<Vertex3> normalList = new List<Vertex3>();
-        List<RenderWareFile.Color> colorList = new List<RenderWareFile.Color>();
-        List<Vertex2> textCoordList = new List<Vertex2>();
-        List<Vertex2> lightmapCoordList = new List<Vertex2>();
+        if (existing == null)
+            return incoming;
 
-        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
-        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
-        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
-
-        foreach (VertexAttribute d in n.attr)
+        if (!copied)
         {
-            if (d.attr == rwGCNVertexAttribute.rwGCNVA_POS)
-            {
-                var dec = (VertexAttribute<Vertex3>)d;
-                foreach (var v in dec.entries)
-                    vertexList1.Add(v);
-            }
-            else if (d.attr == rwGCNVertexAttribute.rwGCNVA_NRM)
-            {
-                var dec = (VertexAttribute<Vertex3>)d;
-                foreach (var v in dec.entries)
-                    normalList.Add(v);
-            }
-            else if (d.attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
-            {
-                var dec = (VertexAttribute<RenderWareFile.Color>)d;
-                foreach (var c in dec.entries)
-                    colorList.Add(c);
-            }
-            else if (d.attr == rwGCNVertexAttribute.rwGCNVA_TEX0)
-            {
-                var dec = (VertexAttribute<Vertex2>)d;
-                foreach (var v in dec.entries)
-                    textCoordList.Add(v);
-            }
-            else if (d.attr == rwGCNVertexAttribute.rwGCNVA_TEX1)
-            {
-                var dec = (VertexAttribute<Vertex2>)d;
-                foreach (var v in dec.entries)
-                    lightmapCoordList.Add(v);
-            }
+            var combined = new List<T>(existing.Count + incoming.Count);
+            combined.AddRange(existing);
+            existing = combined;
+            copied = true;
         }
 
-        List<VertexColoredTexturedNormalized> vertexList = new();
-        List<SharpSubSet> subSetList = new List<SharpSubSet>();
+        existing.AddRange(incoming);
+        return existing;
+    }
 
+    private static (Dictionary<int, List<TriangleStrip>> StripsByMaterial, List<int> MaterialOrder, int EstimatedVertexCount) GroupGameCubeStrips(NativeDataGC n)
+    {
         var stripsByMaterial = new Dictionary<int, List<TriangleStrip>>();
         var materialOrder = new List<int>();
+        int estimatedVertexCount = 0;
+
         foreach (TriangleDeclaration td in n.displayList)
         {
             if (td.strips == null || td.strips.Count == 0)
@@ -265,16 +237,98 @@ internal sealed class RenderWareNativeDataDecoder
 
             if (!stripsByMaterial.TryGetValue(td.MaterialIndex, out List<TriangleStrip> materialStrips))
             {
-                materialStrips = new List<TriangleStrip>();
+                materialStrips = new List<TriangleStrip>(td.strips.Count);
                 stripsByMaterial[td.MaterialIndex] = materialStrips;
                 materialOrder.Add(td.MaterialIndex);
             }
-            materialStrips.AddRange(td.strips);
+
+            for (int s = 0; s < td.strips.Count; s++)
+            {
+                TriangleStrip strip = td.strips[s];
+                materialStrips.Add(strip);
+                if (strip.indices != null)
+                    estimatedVertexCount += strip.indices.Count + 3;
+            }
         }
 
+        return (stripsByMaterial, materialOrder, estimatedVertexCount);
+    }
+
+    internal static List<VertexColoredTexturedNormalized> DecodeGameCubeNativeVertices(
+        NativeDataGC n,
+        Matrix transformMatrix,
+        List<Vector3> vertexListG,
+        List<PickingTriangle> triangleList,
+        ref int triangleListOffset,
+        out List<(int MaterialIndex, int StartIndex, int VertexCount)> subsets,
+        out bool hasLightmapCoords)
+    {
+        int vertexStart = vertexListG.Count;
+
+        List<Vertex3> rawPositions = null;
+        List<Vertex3> rawNormals = null;
+        List<RenderWareFile.Color> colorList = null;
+        List<Vertex2> textCoordList = null;
+        List<Vertex2> lightmapCoordList = null;
+
+        bool copiedPositions = false;
+        bool copiedNormals = false;
+        bool copiedColors = false;
+        bool copiedTexCoords = false;
+        bool copiedLightmapCoords = false;
+
+        foreach (VertexAttribute d in n.attr)
+        {
+            switch (d.attr)
+            {
+                case rwGCNVertexAttribute.rwGCNVA_POS:
+                    rawPositions = CombineAttributeEntries(rawPositions, ((VertexAttribute<Vertex3>)d).entries, ref copiedPositions);
+                    break;
+                case rwGCNVertexAttribute.rwGCNVA_NRM:
+                    rawNormals = CombineAttributeEntries(rawNormals, ((VertexAttribute<Vertex3>)d).entries, ref copiedNormals);
+                    break;
+                case rwGCNVertexAttribute.rwGCNVA_CLR0:
+                    colorList = CombineAttributeEntries(colorList, ((VertexAttribute<RenderWareFile.Color>)d).entries, ref copiedColors);
+                    break;
+                case rwGCNVertexAttribute.rwGCNVA_TEX0:
+                    textCoordList = CombineAttributeEntries(textCoordList, ((VertexAttribute<Vertex2>)d).entries, ref copiedTexCoords);
+                    break;
+                case rwGCNVertexAttribute.rwGCNVA_TEX1:
+                    lightmapCoordList = CombineAttributeEntries(lightmapCoordList, ((VertexAttribute<Vertex2>)d).entries, ref copiedLightmapCoords);
+                    break;
+            }
+        }
+
+        Vector3[] transformedPositions = rawPositions != null && rawPositions.Count > 0
+            ? new Vector3[rawPositions.Count]
+            : Array.Empty<Vector3>();
+        for (int i = 0; i < transformedPositions.Length; i++)
+        {
+            Vertex3 v = rawPositions[i];
+            transformedPositions[i] = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
+        }
+
+        Vector3[] transformedNormals = rawNormals != null && rawNormals.Count > 0
+            ? new Vector3[rawNormals.Count]
+            : Array.Empty<Vector3>();
+        for (int i = 0; i < transformedNormals.Length; i++)
+        {
+            Vertex3 v = rawNormals[i];
+            transformedNormals[i] = RenderWareTriangleHelpers.TransformNormal(new Vector3(v.X, v.Y, v.Z), transformMatrix);
+        }
+
+        var (stripsByMaterial, materialOrder, estimatedVertexCount) = GroupGameCubeStrips(n);
+
+        List<VertexColoredTexturedNormalized> vertexList = new(estimatedVertexCount);
+        subsets = new List<(int MaterialIndex, int StartIndex, int VertexCount)>(materialOrder.Count);
         List<VertexColoredTexturedNormalized> stripVertices = new();
-        bool hasLightmapCoords = lightmapCoordList.Count > 0;
-        int triangleIndexOffset = _builder.TriangleListOffset - vertexStart;
+        hasLightmapCoords = lightmapCoordList != null && lightmapCoordList.Count > 0;
+        int triangleIndexOffset = triangleListOffset - vertexStart;
+
+        if (estimatedVertexCount > 0)
+            vertexListG.EnsureCapacity(vertexStart + estimatedVertexCount);
+
+        VertexAttribute[] attributes = n.attr;
 
         foreach (int materialIndex in materialOrder)
         {
@@ -285,45 +339,45 @@ internal sealed class RenderWareNativeDataDecoder
             {
                 TriangleStrip tl = materialStrips[s];
                 stripVertices.Clear();
+                if (tl.indices.Count > stripVertices.Capacity)
+                    stripVertices.Capacity = tl.indices.Count;
 
-                foreach (ushort[] objectList in tl.indices)
+                for (int idx = 0; idx < tl.indices.Count; idx++)
                 {
-                    Vector3 position = new Vector3();
+                    ushort[] objectList = tl.indices[idx];
+                    Vector3 position = Vector3.Zero;
                     SharpDX.Color color = new SharpDX.Color(255, 255, 255, 255);
-                    Vector2 textureCoordinate = new Vector2();
-                    Vector2 lightmapCoordinate = new Vector2();
-                    Vector3 normal = new Vector3();
+                    Vector2 textureCoordinate = Vector2.Zero;
+                    Vector2 lightmapCoordinate = Vector2.Zero;
+                    Vector3 normal = Vector3.Zero;
 
                     for (int j = 0; j < objectList.Length; j++)
                     {
-                        switch (n.attr[j].attr)
+                        switch (attributes[j].attr)
                         {
                             case rwGCNVertexAttribute.rwGCNVA_POS:
-                                position = Vector3.TransformCoordinate(
-                                    new Vector3(
-                                        vertexList1[objectList[j]].X,
-                                        vertexList1[objectList[j]].Y,
-                                        vertexList1[objectList[j]].Z),
-                                    transformMatrix);
+                                position = transformedPositions[objectList[j]];
                                 break;
                             case rwGCNVertexAttribute.rwGCNVA_CLR0:
-                                color = new SharpDX.Color(colorList[objectList[j]].R, colorList[objectList[j]].G, colorList[objectList[j]].B, colorList[objectList[j]].A);
+                            {
+                                RenderWareFile.Color c = colorList[objectList[j]];
+                                color = new SharpDX.Color(c.R, c.G, c.B, c.A);
                                 break;
+                            }
                             case rwGCNVertexAttribute.rwGCNVA_TEX0:
-                                textureCoordinate.X = textCoordList[objectList[j]].X;
-                                textureCoordinate.Y = textCoordList[objectList[j]].Y;
+                            {
+                                Vertex2 tc = textCoordList[objectList[j]];
+                                textureCoordinate = new Vector2(tc.X, tc.Y);
                                 break;
+                            }
                             case rwGCNVertexAttribute.rwGCNVA_TEX1:
-                                lightmapCoordinate.X = lightmapCoordList[objectList[j]].X;
-                                lightmapCoordinate.Y = lightmapCoordList[objectList[j]].Y;
+                            {
+                                Vertex2 lc = lightmapCoordList[objectList[j]];
+                                lightmapCoordinate = new Vector2(lc.X, lc.Y);
                                 break;
+                            }
                             case rwGCNVertexAttribute.rwGCNVA_NRM:
-                                normal = RenderWareTriangleHelpers.TransformNormal(
-                                    new Vector3(
-                                        normalList[objectList[j]].X,
-                                        normalList[objectList[j]].Y,
-                                        normalList[objectList[j]].Z),
-                                    transformMatrix);
+                                normal = transformedNormals[objectList[j]];
                                 break;
                         }
                     }
@@ -342,16 +396,151 @@ internal sealed class RenderWareNativeDataDecoder
                 continue;
 
             for (int v = subsetStartIndex; v < vertexList.Count; v++)
-                model.vertexListG.Add((Vector3)vertexList[v].Position);
+                vertexListG.Add((Vector3)vertexList[v].Position);
 
             RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
-                model.triangleList,
-                model.vertexListG,
+                triangleList,
+                vertexListG,
                 vertexStart + subsetStartIndex,
                 subsetVertexCount,
                 triangleIndexOffset,
                 materialIndex: materialIndex);
 
+            subsets.Add((materialIndex, subsetStartIndex, subsetVertexCount));
+        }
+
+        if (vertexList.Count > 0)
+            triangleListOffset += vertexList.Count;
+
+        return vertexList;
+    }
+
+    public void AddGameCubeNativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> materialStream, Matrix transformMatrix, NativeDataGC n, RWSection geo)
+    {
+        var model = _builder.Model;
+        int vertexStart = model.vertexListG.Count;
+        int triangleStart = model.triangleList.Count;
+
+        if (device == null)
+        {
+            List<Vertex3> rawPositions = null;
+            bool copiedPositions = false;
+            int singlePosAttrIndex = -1;
+            int posAttrCount = 0;
+
+            VertexAttribute[] attributes = n.attr;
+            for (int a = 0; a < attributes.Length; a++)
+            {
+                if (attributes[a].attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                {
+                    rawPositions = CombineAttributeEntries(rawPositions, ((VertexAttribute<Vertex3>)attributes[a]).entries, ref copiedPositions);
+                    singlePosAttrIndex = a;
+                    posAttrCount++;
+                }
+            }
+
+            Vector3[] transformedPositions = rawPositions != null && rawPositions.Count > 0
+                ? new Vector3[rawPositions.Count]
+                : Array.Empty<Vector3>();
+            for (int i = 0; i < transformedPositions.Length; i++)
+            {
+                Vertex3 v = rawPositions[i];
+                transformedPositions[i] = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
+            }
+
+            var (stripsByMaterial, materialOrder, estimatedVertexCount) = GroupGameCubeStrips(n);
+            if (estimatedVertexCount > 0)
+                model.vertexListG.EnsureCapacity(vertexStart + estimatedVertexCount);
+
+            List<Vector3> stripPositions = new();
+            int triangleIndexOffset = _builder.TriangleListOffset - vertexStart;
+            bool useSinglePosSlot = posAttrCount == 1;
+
+            foreach (int materialIndex in materialOrder)
+            {
+                int subsetVertexStart = model.vertexListG.Count;
+                List<TriangleStrip> materialStrips = stripsByMaterial[materialIndex];
+
+                for (int s = 0; s < materialStrips.Count; s++)
+                {
+                    TriangleStrip tl = materialStrips[s];
+                    stripPositions.Clear();
+                    if (tl.indices.Count > stripPositions.Capacity)
+                        stripPositions.Capacity = tl.indices.Count;
+
+                    for (int idx = 0; idx < tl.indices.Count; idx++)
+                    {
+                        ushort[] objectList = tl.indices[idx];
+                        Vector3 position = Vector3.Zero;
+
+                        if (useSinglePosSlot)
+                        {
+                            if ((uint)singlePosAttrIndex < (uint)objectList.Length)
+                                position = transformedPositions[objectList[singlePosAttrIndex]];
+                        }
+                        else
+                        {
+                            for (int j = 0; j < objectList.Length; j++)
+                            {
+                                if (attributes[j].attr == rwGCNVertexAttribute.rwGCNVA_POS)
+                                    position = transformedPositions[objectList[j]];
+                            }
+                        }
+
+                        stripPositions.Add(position);
+                    }
+
+                    RenderWareTriangleHelpers.AppendGameCubeTriangleStrip(model.vertexListG, subsetVertexStart, stripPositions);
+                }
+
+                int subsetVertexCount = model.vertexListG.Count - subsetVertexStart;
+                if (subsetVertexCount == 0)
+                    continue;
+
+                RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
+                    model.triangleList,
+                    model.vertexListG,
+                    subsetVertexStart,
+                    subsetVertexCount,
+                    triangleIndexOffset,
+                    materialIndex: materialIndex);
+
+                RenderWareTriangleHelpers.GetMaterialAt(materialStream, materialIndex, "GameCube native data");
+            }
+
+            int totalVertexCount = model.vertexListG.Count - vertexStart;
+            if (totalVertexCount > 0)
+                _builder.TriangleListOffset += totalVertexCount;
+
+            RenderWareModelFile.AtomicBounds headlessBounds = RenderWareModelFile.ComputeAtomicBounds(
+                model.vertexListG,
+                vertexStart,
+                totalVertexCount,
+                triangleStart,
+                model.triangleList.Count - triangleStart);
+            model.AddToMeshList(null, headlessBounds);
+            return;
+        }
+
+        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
+        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
+        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
+
+        int triangleListOffset = _builder.TriangleListOffset;
+        List<VertexColoredTexturedNormalized> vertexList = DecodeGameCubeNativeVertices(
+            n,
+            transformMatrix,
+            model.vertexListG,
+            model.triangleList,
+            ref triangleListOffset,
+            out List<(int MaterialIndex, int StartIndex, int VertexCount)> subsets,
+            out bool hasLightmapCoords);
+        _builder.TriangleListOffset = triangleListOffset;
+
+        List<SharpSubSet> subSetList = new List<SharpSubSet>(subsets.Count);
+        for (int i = 0; i < subsets.Count; i++)
+        {
+            var (materialIndex, subsetStartIndex, subsetVertexCount) = subsets[i];
             Material_0007 material = RenderWareTriangleHelpers.GetMaterialAt(materialStream, materialIndex, "GameCube native data");
             var (dualTexture, jspDualTexture) = RenderWareTriangleHelpers.GetDualTextureEffects(material);
             string lightmapName = RenderWareTriangleHelpers.GetJspLightmapName(material, hasLightmapCoords);
@@ -375,34 +564,20 @@ internal sealed class RenderWareNativeDataDecoder
             });
         }
 
+        RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
+            model.vertexListG,
+            vertexStart,
+            model.vertexListG.Count - vertexStart,
+            triangleStart,
+            model.triangleList.Count - triangleStart);
+
         if (vertexList.Count > 0)
         {
-            _builder.TriangleListOffset += vertexList.Count;
-
-            RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
-                model.vertexListG,
-                vertexStart,
-                model.vertexListG.Count - vertexStart,
-                triangleStart,
-                model.triangleList.Count - triangleStart);
-            if (device != null)
-            {
-                VertexColoredTexturedNormalized[] vertices = vertexList.ToArray();
-                model.AddToMeshList(SharpMesh.Create(device, vertices, subSetList), bounds);
-            }
-            else
-            {
-                model.AddToMeshList(null, bounds);
-            }
+            VertexColoredTexturedNormalized[] vertices = vertexList.ToArray();
+            model.AddToMeshList(SharpMesh.Create(device, vertices, subSetList), bounds);
         }
         else
         {
-            RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
-                model.vertexListG,
-                vertexStart,
-                model.vertexListG.Count - vertexStart,
-                triangleStart,
-                model.triangleList.Count - triangleStart);
             model.AddToMeshList(null, bounds);
         }
     }
