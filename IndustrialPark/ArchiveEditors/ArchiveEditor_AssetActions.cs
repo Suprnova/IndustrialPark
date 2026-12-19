@@ -298,7 +298,23 @@ public partial class ArchiveEditor
         using (BeginUiMutation())
         using (BeginMutationBatch())
         {
-            archive.RemoveAssets(ids);
+            var textureManager = Program.TextureManager;
+            bool textureUpdatesBegun = false;
+            try
+            {
+                if (textureManager != null)
+                {
+                    textureManager.BeginTextureUpdates();
+                    textureUpdatesBegun = true;
+                }
+
+                archive.RemoveAssets(ids);
+            }
+            finally
+            {
+                if (textureUpdatesBegun)
+                    textureManager.EndTextureUpdates();
+            }
 
             if (!archive.AutoLayers && SelectedLayerIndex != -1)
                 comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);

@@ -300,4 +300,177 @@ public class ModelMeshRegistryTests
             Assert.Equal(1, buffer.DisposeCount);
         }
     }
+
+    [Fact]
+    public void ModelMeshRegistry_RepeatedEnumerations_ReuseCachedSnapshotWithoutPerEnumerationArrayAllocations()
+    {
+        using var registry = new ModelMeshRegistry();
+        const int meshCount = 1000;
+        var meshes = new SharpMesh[meshCount];
+        for (int i = 0; i < meshCount; i++)
+        {
+            var (mesh, _) = CreateTrackedTestMesh(20000 + i);
+            meshes[i] = mesh;
+            registry.Track(mesh);
+        }
+
+        // Prime the cached snapshot and JIT/tiering before measuring allocations.
+        int warmupCount = 0;
+        foreach (SharpMesh _ in registry)
+            warmupCount++;
+        Assert.Equal(meshCount, warmupCount);
+
+        // No-op mutations must not invalidate the cached snapshot.
+        Assert.False(registry.Track(meshes[0]));
+        var (untrackedMesh, _) = CreateTrackedTestMesh(30000);
+        Assert.False(registry.Untrack(untrackedMesh));
+        registry.ExceptWith([untrackedMesh]);
+        registry.IntersectWith(meshes);
+        registry.UnionWith([meshes[0]]);
+
+        const int iterations = 50;
+        long bytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        int totalSeen = 0;
+        for (int iter = 0; iter < iterations; iter++)
+        {
+            foreach (SharpMesh _ in registry)
+                totalSeen++;
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - bytesBefore;
+
+        Assert.Equal(meshCount * iterations, totalSeen);
+        // Uncached enumeration of 1,000 references allocates ~8,024 B per call (>400 KB across 50 calls).
+        // With a cached snapshot, only the lightweight array enumerator is allocated (~32 B per call).
+        Assert.True(allocated < 8000, $"Expected cached snapshot reuse (<8,000 B across {iterations} enumerations), but allocated {allocated:N0} B.");
+
+        untrackedMesh.Dispose();
+        registry.DisposeAll();
+    }
+
+    [Fact]
+    public void ModelMeshRegistry_AllMutatingSetOperations_InvalidateCachedSnapshotWhilePreservingInFlightEnumerators()
+    {
+        using var registry = new ModelMeshRegistry();
+        var (m1, _) = CreateTrackedTestMesh(40001);
+        var (m2, _) = CreateTrackedTestMesh(40002);
+        var (m3, _) = CreateTrackedTestMesh(40003);
+        var (m4, _) = CreateTrackedTestMesh(40004);
+
+        static HashSet<SharpMesh> EnumerateToSet(ModelMeshRegistry r)
+        {
+            var set = new HashSet<SharpMesh>();
+            foreach (SharpMesh m in r)
+                set.Add(m);
+            return set;
+        }
+
+        // Initial empty snapshot.
+        Assert.Empty(EnumerateToSet(registry));
+
+        // Track invalidates empty snapshot.
+        Assert.True(registry.Track(m1));
+        Assert.Equal([m1], EnumerateToSet(registry));
+
+        // Hold an in-flight enumerator across Track; it must keep seeing only {m1}.
+        using (var inFlight = registry.GetEnumerator())
+        {
+            Assert.True(registry.Track(m2));
+            var seen = new HashSet<SharpMesh>();
+            while (inFlight.MoveNext())
+                seen.Add(inFlight.Current);
+            Assert.Equal([m1], seen);
+        }
+        Assert.Equal([m1, m2], EnumerateToSet(registry));
+
+        // Untrack invalidates snapshot.
+        Assert.True(registry.Untrack(m1));
+        Assert.Equal([m2], EnumerateToSet(registry));
+
+        // UnionWith invalidates snapshot.
+        registry.UnionWith([m2, m3, m4]);
+        Assert.Equal([m2, m3, m4], EnumerateToSet(registry));
+
+        // ExceptWith invalidates snapshot.
+        registry.ExceptWith([m4]);
+        Assert.Equal([m2, m3], EnumerateToSet(registry));
+
+        // IntersectWith invalidates snapshot.
+        registry.IntersectWith([m3, m4]);
+        Assert.Equal([m3], EnumerateToSet(registry));
+
+        // SymmetricExceptWith with same-count element swap ({m3} ^ {m3, m1} = {m1}) must invalidate snapshot.
+        registry.SymmetricExceptWith([m3, m1]);
+        Assert.Equal([m1], EnumerateToSet(registry));
+
+        // Clear invalidates snapshot.
+        registry.Clear();
+        Assert.Empty(EnumerateToSet(registry));
+
+        // DisposeAll invalidates snapshot and disposes remaining meshes.
+        registry.Track(m2);
+        Assert.Equal([m2], EnumerateToSet(registry));
+        registry.DisposeAll();
+        Assert.Empty(EnumerateToSet(registry));
+
+        m1.Dispose();
+        m3.Dispose();
+        m4.Dispose();
+    }
+
+    [Fact]
+    public async Task ModelMeshRegistry_ConcurrentSetMutationsAndEnumeration_ThrowsNoExceptions()
+    {
+        using var registry = new ModelMeshRegistry();
+        var exceptions = new ConcurrentQueue<Exception>();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var pool = new SharpMesh[64];
+        for (int i = 0; i < pool.Length; i++)
+            pool[i] = CreateTrackedTestMesh(50000 + i).Mesh;
+
+        using var done = new ManualResetEventSlim(false);
+
+        Task mutator = Task.Run(() =>
+        {
+            try
+            {
+                for (int round = 0; round < 100; round++)
+                {
+                    registry.UnionWith(pool[..32]);
+                    registry.SymmetricExceptWith(pool[16..48]);
+                    registry.ExceptWith(pool[..16]);
+                    registry.IntersectWith(pool[24..64]);
+                    registry.Clear();
+                }
+            }
+            catch (Exception ex)
+            {
+                exceptions.Enqueue(ex);
+            }
+        }, ct);
+
+        Task enumerator = Task.Run(() =>
+        {
+            try
+            {
+                while (!done.IsSet)
+                {
+                    foreach (SharpMesh mesh in registry)
+                        Assert.NotNull(mesh);
+                }
+            }
+            catch (Exception ex)
+            {
+                exceptions.Enqueue(ex);
+            }
+        }, ct);
+
+        await mutator;
+        done.Set();
+        await enumerator;
+
+        Assert.Empty(exceptions);
+        registry.Clear();
+        foreach (SharpMesh mesh in pool)
+            mesh.Dispose();
+    }
 }

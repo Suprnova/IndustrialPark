@@ -1331,4 +1331,171 @@ public class AssetRendererAndTextureBatchTests
             renderContext.TrackedMeshes.Remove(mesh);
         }
     }
+
+    private sealed class RegistryBackedRenderContext : IRenderContext
+    {
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+        public ModelMeshRegistry Registry { get; } = new();
+        public ISet<SharpMesh> TrackedMeshes => Registry;
+        public AssetFOG Fog { get; set; }
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+        public void CalculateTransformation(IRenderableAsset asset) { }
+        public void CalculateTransformation(IAssetRenderAdapter adapter) { }
+        public void SetupAsset(ISetupableAsset asset) { }
+        public void SetupAsset(Action<SharpRenderer> setupAction) { }
+    }
+
+    private static SharpMesh CreateMeshWithSubSets(List<SharpSubSet> subsets)
+    {
+        var mesh = (SharpMesh)RuntimeHelpers.GetUninitializedObject(typeof(SharpMesh));
+        typeof(SharpMesh)
+            .GetProperty(nameof(SharpMesh.SubSets), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .SetValue(mesh, subsets);
+        return mesh;
+    }
+
+    [Fact]
+    public void TextureManager_BatchedDisposeTextureAndAnimation_WithModelMeshRegistry_CoalescesReapplyAndAvoidsSnapshotAllocations()
+    {
+        const int meshCount = 1000;
+        const int subsetsPerMesh = 4;
+        const int textureCount = 500;
+        const int removeCount = 100;
+
+        using var whiteDefault = new FakeShaderResourceView(10000);
+        var renderContext = new RegistryBackedRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var textureNames = new string[textureCount];
+        var textures = new FakeShaderResourceView[textureCount];
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < textureCount; i++)
+        {
+            textureNames[i] = $"batch_tex_{i:D4}";
+            textures[i] = new FakeShaderResourceView(20000 + i);
+            manager.ReplaceTexture(textureNames[i], textures[i]);
+        }
+        manager.EndTextureUpdates();
+
+        var allSubsets = new List<SharpSubSet>(meshCount * subsetsPerMesh);
+        for (int m = 0; m < meshCount; m++)
+        {
+            var subsets = new List<SharpSubSet>(subsetsPerMesh);
+            for (int s = 0; s < subsetsPerMesh; s++)
+            {
+                int ti = (m * subsetsPerMesh + s) % textureCount;
+                var sub = new SharpSubSet(0, 3, textures[ti], Vector4.One, textureNames[ti]);
+                subsets.Add(sub);
+                allSubsets.Add(sub);
+            }
+            renderContext.Registry.Track(CreateMeshWithSubSets(subsets));
+        }
+
+        // Warmup snapshot cache and JIT for SetTextureForAnimation before measuring allocations.
+        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount + 1]);
+        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount]);
+
+        const int animOps = 50;
+        long animBytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < animOps; i++)
+            manager.SetTextureForAnimation(textureNames[removeCount + i], textureNames[removeCount + i + 1]);
+        long animAllocated = GC.GetAllocatedBytesForCurrentThread() - animBytesBefore;
+
+        // Without snapshot caching, 50 calls over 1,000 meshes allocate >400 KB; with caching, only ~1.6 KB.
+        Assert.True(animAllocated < 8000, $"Expected cached mesh snapshot reuse during SetTextureForAnimation (<8,000 B), but allocated {animAllocated:N0} B.");
+
+        // Batched removal of 100 textures must coalesce into a single ReapplyTextures pass and dispose all 100 textures.
+        int reapplyBefore = manager.ReapplyTexturesCallCount;
+        manager.BeginTextureUpdates();
+        for (int k = 0; k < removeCount; k++)
+            manager.DisposeTexture(textureNames[k]);
+
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+        for (int k = 0; k < removeCount; k++)
+            Assert.False(textures[k].IsDisposed);
+
+        manager.EndTextureUpdates();
+
+        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+        for (int k = 0; k < removeCount; k++)
+            Assert.True(textures[k].IsDisposed);
+        for (int k = removeCount; k < textureCount; k++)
+            Assert.False(textures[k].IsDisposed);
+
+        foreach (SharpSubSet sub in allSubsets)
+        {
+            int idx = int.Parse(sub.DiffuseMapName.AsSpan("batch_tex_".Length));
+            if (idx < removeCount)
+                Assert.Same(whiteDefault, sub.DiffuseMap);
+            else
+                Assert.NotSame(whiteDefault, sub.DiffuseMap);
+        }
+
+        for (int k = removeCount; k < textureCount; k++)
+            textures[k].Dispose();
+    }
+
+    [Fact]
+    public void TextureManager_BatchedDisposeTexture_MidBatchExceptionStillFlushesAndDoesNotLeakUpdateDepth()
+    {
+        using var whiteDefault = new FakeShaderResourceView(30000);
+        using var tex1 = new FakeShaderResourceView(30001);
+        using var tex2 = new FakeShaderResourceView(30002);
+
+        var renderContext = new RegistryBackedRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subset1 = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "err_tex_1");
+        var subset2 = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "err_tex_2");
+        renderContext.Registry.Track(CreateMeshWithSubSets([subset1, subset2]));
+
+        manager.ReplaceTexture("err_tex_1", tex1);
+        manager.ReplaceTexture("err_tex_2", tex2);
+
+        int reapplyBefore = manager.ReapplyTexturesCallCount;
+
+        // Simulate ArchiveEditor.RemoveAssets try/finally pattern when removal throws mid-batch.
+        bool textureUpdatesBegun = false;
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+        {
+            try
+            {
+                manager.BeginTextureUpdates();
+                textureUpdatesBegun = true;
+                manager.DisposeTexture("err_tex_1");
+                throw new InvalidOperationException("Simulated mid-batch removal failure");
+            }
+            finally
+            {
+                if (textureUpdatesBegun)
+                    manager.EndTextureUpdates();
+            }
+        }));
+
+        // The finally block must have flushed the pending removal and restored updateDepth to 0.
+        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+        Assert.Same(whiteDefault, subset1.DiffuseMap);
+        Assert.True(tex1.IsDisposed);
+        Assert.False(tex2.IsDisposed);
+
+        // Verify updateDepth is back to 0: extra EndTextureUpdates throws and subsequent unbatched DisposeTexture runs immediately.
+        Assert.Throws<InvalidOperationException>((Action)(() => manager.EndTextureUpdates()));
+        manager.DisposeTexture("err_tex_2");
+        Assert.Equal(reapplyBefore + 2, manager.ReapplyTexturesCallCount);
+        Assert.Same(whiteDefault, subset2.DiffuseMap);
+        Assert.True(tex2.IsDisposed);
+    }
 }
