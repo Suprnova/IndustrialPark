@@ -438,7 +438,7 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void buttonFindCallers_Click(object sender, EventArgs e)
     {
-        Program.EditorManager.OpenWhoTargetsAssetEditors(GetAssetID());
+        Program.EditorManager?.OpenWhoTargetsAssetEditors(GetAssetID());
     }
 
     protected void buttonHelp_Click(object sender, EventArgs e)
@@ -493,7 +493,7 @@ public abstract class InternalEditor : OwnerFocusForm
         TryEditHeader(
             assetHost,
             host => archiveEditor?.EditHeader(host),
-            newHost => Program.EditorManager.OpenAssetEditor(newHost, MousePosition));
+            newHost => Program.EditorManager?.OpenAssetEditor(newHost, MousePosition));
     }
 
     protected void viewToolStripMenuItem_Click(object sender, EventArgs e)

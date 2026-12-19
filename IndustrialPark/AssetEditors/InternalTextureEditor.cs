@@ -344,7 +344,12 @@ namespace IndustrialPark.ArchiveEditors
                     lastDecodedQuickKey,
                     currentQuickKey))
                 {
-                    bitmapCopy = new Bitmap(b);
+                    if (!TextureEditorCoordinator.TryClonePreviewBitmap(b, out bitmapCopy, out Exception cloneError))
+                    {
+                        if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
+                            MessageBox.Show($"Unable to export texture: {cloneError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
                 }
                 else
                 {

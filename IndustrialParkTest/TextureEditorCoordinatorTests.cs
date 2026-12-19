@@ -9,6 +9,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -958,6 +960,57 @@ public class TextureEditorCoordinatorTests
             if (Directory.Exists(existingDirectory))
                 Directory.Delete(existingDirectory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void TryClonePreviewBitmap_ReturnsCloneOnSuccess_AndCapturesExceptionsWithoutThrowing()
+    {
+        var source = (Bitmap)RuntimeHelpers.GetUninitializedObject(typeof(Bitmap));
+        var cloned = (Bitmap)RuntimeHelpers.GetUninitializedObject(typeof(Bitmap));
+
+        bool ok = TextureEditorCoordinator.TryClonePreviewBitmap(
+            source,
+            out Bitmap actual,
+            out Exception error,
+            cloneBitmap: input =>
+            {
+                Assert.Same(source, input);
+                return cloned;
+            });
+
+        Assert.True(ok);
+        Assert.Same(cloned, actual);
+        Assert.Null(error);
+
+        bool failed = TextureEditorCoordinator.TryClonePreviewBitmap(
+            source,
+            out Bitmap failedCopy,
+            out Exception failedError,
+            cloneBitmap: _ => throw new ExternalException("GDI+ generic error"));
+
+        Assert.False(failed);
+        Assert.Null(failedCopy);
+        var externalEx = Assert.IsType<ExternalException>(failedError);
+        Assert.Equal("GDI+ generic error", externalEx.Message);
+
+        bool nullSource = TextureEditorCoordinator.TryClonePreviewBitmap(
+            null,
+            out Bitmap nullSourceCopy,
+            out Exception nullSourceError);
+
+        Assert.False(nullSource);
+        Assert.Null(nullSourceCopy);
+        Assert.IsType<InvalidOperationException>(nullSourceError);
+
+        bool nullClone = TextureEditorCoordinator.TryClonePreviewBitmap(
+            source,
+            out Bitmap nullCloneCopy,
+            out Exception nullCloneError,
+            cloneBitmap: _ => null);
+
+        Assert.False(nullClone);
+        Assert.Null(nullCloneCopy);
+        Assert.IsType<InvalidOperationException>(nullCloneError);
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

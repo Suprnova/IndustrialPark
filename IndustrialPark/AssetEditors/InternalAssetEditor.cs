@@ -58,7 +58,7 @@ public partial class InternalAssetEditor : InternalEditor
 
         AddRow();
 
-        AddTool("Find who targets me", (_, _) => Program.EditorManager.OpenWhoTargetsAssetEditors(GetAssetID()));
+        AddTool("Find who targets me", (_, _) => Program.EditorManager?.OpenWhoTargetsAssetEditors(GetAssetID()));
         AddTool("Open wiki page", (_, _) => OpenWikiPage());
 
         for (int i = 1; i < tableLayoutPanel1.RowCount; i++)
