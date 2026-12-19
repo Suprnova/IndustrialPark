@@ -55,6 +55,12 @@ internal sealed class FlyEditorSessionController
     public bool IsPlaying { get; private set; }
     public bool IsRecording { get; private set; }
 
+    public void SyncState(bool isPlaying, bool isRecording)
+    {
+        IsPlaying = isPlaying;
+        IsRecording = isRecording;
+    }
+
     public FlyToggleAction EvaluatePlayToggle(bool hasRenderer) =>
         FlyPlaybackController.EvaluateToggleAction(IsPlaying, hasRenderer);
 

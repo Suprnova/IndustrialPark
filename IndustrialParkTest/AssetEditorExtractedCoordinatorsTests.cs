@@ -333,6 +333,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
 
     private sealed class FakeRwAnalyzeWindow : IRwAnalyzeWindow
     {
+        public object InnerSender { get; } = new();
         public bool IsDisposed { get; set; }
         public bool Disposing { get; set; }
         public int ShowCount { get; private set; }
@@ -342,6 +343,8 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         public bool ThrowOnSetData { get; set; }
 
         public event FormClosedEventHandler FormClosed;
+
+        public bool MatchesSender(object sender) => ReferenceEquals(this, sender) || ReferenceEquals(InnerSender, sender);
 
         public void SetData(RWSection[] sections)
         {
@@ -364,9 +367,9 @@ public sealed class AssetEditorExtractedCoordinatorsTests
             IsDisposed = true;
         }
 
-        public void RaiseFormClosed()
+        public void RaiseFormClosed(object sender = null)
         {
-            FormClosed?.Invoke(this, new FormClosedEventArgs(CloseReason.UserClosing));
+            FormClosed?.Invoke(sender ?? this, new FormClosedEventArgs(CloseReason.UserClosing));
         }
     }
 
@@ -407,12 +410,25 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.False(controller.IsOpen);
         Assert.Equal(1, created[1].CloseCount);
 
-        // FormClosed detaches window without throwing
-        controller.Open([], owner: null);
-        Assert.True(controller.IsOpen);
-        created[2].RaiseFormClosed();
-        Assert.False(controller.IsOpen);
-        controller.Close();
+        // FormClosed detaches window without throwing (including when sender is the wrapped inner Form before disposal)
+        IRwAnalyzeWindow observedWindow = null;
+        var trackedController = new RwAnalyzeWindowController(
+            sections =>
+            {
+                var win = new FakeRwAnalyzeWindow();
+                win.SetData(sections);
+                created.Add(win);
+                return win;
+            },
+            onWindowChanged: w => observedWindow = w);
+
+        trackedController.Open([], owner: null);
+        Assert.True(trackedController.IsOpen);
+        Assert.Same(created[2], observedWindow);
+        created[2].RaiseFormClosed(created[2].InnerSender);
+        Assert.False(trackedController.IsOpen);
+        Assert.Null(observedWindow);
+        trackedController.Close();
         Assert.Equal(0, created[2].CloseCount);
     }
 
@@ -658,6 +674,30 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.Single(stopRec.BufferedFrames);
         Assert.Equal("Start Recording", stopRec.ButtonState.RecordButtonText);
         Assert.False(session.IsRecording);
+
+        // SyncState reflects externally updated flags (e.g. from InternalFlyEditor fields)
+        session.SyncState(isPlaying: true, isRecording: false);
+        Assert.True(session.IsPlaying);
+        Assert.Equal(FlyEditorCloseAction.CancelClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: false));
+        Assert.Equal(FlyEditorCloseAction.StopAndClose, session.EvaluateCloseAction(CloseReason.UserClosing, forceClose: true));
+    }
+
+    [Fact]
+    public void RefactoredEditors_PreserveReflectedPrivateFieldsExpectedByLifecycleTests()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+        var playingField = typeof(InternalFlyEditor).GetField("playing", flags);
+        Assert.NotNull(playingField);
+        Assert.Equal(typeof(bool), playingField.FieldType);
+
+        var recordingField = typeof(InternalFlyEditor).GetField("recording", flags);
+        Assert.NotNull(recordingField);
+        Assert.Equal(typeof(bool), recordingField.FieldType);
+
+        var rwAnalyzeField = typeof(InternalModelEditor).GetField("rwAnalyze", flags);
+        Assert.NotNull(rwAnalyzeField);
+        Assert.Equal(typeof(RWAnalyze), rwAnalyzeField.FieldType);
     }
 
     #endregion
