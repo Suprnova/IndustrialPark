@@ -1154,8 +1154,8 @@ public class AutoDockAndEditorLifecycleTests
 
                 Assert.Equal(MainForm.MaxDockedEditors, tabControlRight.TabPages.Count);
                 Assert.True(flyEditor.IsDisposed);
-                Assert.False(GetFlyEditorFlag(flyEditor, "playing"));
-                Assert.False(GetFlyEditorFlag(flyEditor, "recording"));
+                Assert.False(flyEditor.IsPlaying);
+                Assert.False(flyEditor.IsRecording);
             }
             finally
             {
@@ -1199,9 +1199,9 @@ public class AutoDockAndEditorLifecycleTests
                 Application.DoEvents();
 
                 Assert.True(flyToClose.IsDisposed);
-                Assert.False(GetFlyEditorFlag(flyToClose, "playing"));
+                Assert.False(flyToClose.IsPlaying);
                 Assert.False(flyToKeep.IsDisposed);
-                Assert.True(GetFlyEditorFlag(flyToKeep, "recording"));
+                Assert.True(flyToKeep.IsRecording);
                 Assert.Single(tabControlRight.TabPages);
                 Assert.True(tabControlRight.TabPages[0].Controls.Contains(flyToKeep));
             }
@@ -1244,9 +1244,9 @@ public class AutoDockAndEditorLifecycleTests
                 Application.DoEvents();
 
                 Assert.True(flyToClose.IsDisposed);
-                Assert.False(GetFlyEditorFlag(flyToClose, "recording"));
+                Assert.False(flyToClose.IsRecording);
                 Assert.False(flyToKeep.IsDisposed);
-                Assert.True(GetFlyEditorFlag(flyToKeep, "playing"));
+                Assert.True(flyToKeep.IsPlaying);
                 Assert.Single(tabControlRight.TabPages);
                 Assert.True(tabControlRight.TabPages[0].Controls.Contains(flyToKeep));
             }
@@ -1293,8 +1293,8 @@ public class AutoDockAndEditorLifecycleTests
                 Application.DoEvents();
 
                 Assert.False(flyEditor.IsDisposed);
-                Assert.Equal(isPlaying, GetFlyEditorFlag(flyEditor, "playing"));
-                Assert.Equal(isRecording, GetFlyEditorFlag(flyEditor, "recording"));
+                Assert.Equal(isPlaying, flyEditor.IsPlaying);
+                Assert.Equal(isRecording, flyEditor.IsRecording);
                 Assert.Single(tabControlRight.TabPages);
             }
             finally
@@ -1330,22 +1330,8 @@ public class AutoDockAndEditorLifecycleTests
         return list;
     }
 
-    private static void SetFlyEditorState(InternalFlyEditor editor, bool playing, bool recording)
-    {
-        var playingField = typeof(InternalFlyEditor).GetField("playing", BindingFlags.Instance | BindingFlags.NonPublic);
-        var recordingField = typeof(InternalFlyEditor).GetField("recording", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(playingField);
-        Assert.NotNull(recordingField);
-        playingField.SetValue(editor, playing);
-        recordingField.SetValue(editor, recording);
-    }
-
-    private static bool GetFlyEditorFlag(InternalFlyEditor editor, string fieldName)
-    {
-        var field = typeof(InternalFlyEditor).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return (bool)field.GetValue(editor)!;
-    }
+    private static void SetFlyEditorState(InternalFlyEditor editor, bool playing, bool recording) =>
+        editor.SetSessionState(playing, recording);
 
     private static AssetHost CreateNonDockableHost(uint id, EvilHop.Common.AssetType evilType, AssetType ipType, string name) =>
         AssetHost.FromEvilHop(

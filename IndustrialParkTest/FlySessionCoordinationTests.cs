@@ -70,7 +70,7 @@ public class FlySessionCoordinationTests
                 buttonRecordA.PerformClick();
                 Assert.Equal(SharpRenderer.FlySessionMode.Recording, renderer.ActiveFlySessionMode);
                 Assert.Same(editorA, renderer.ActiveFlyEditor);
-                Assert.True(GetPrivateField<bool>(editorA, "recording"));
+                Assert.True(editorA.IsRecording);
 
                 renderer.StepFlySession();
                 Assert.Equal(1, editorA.EditorFrameCount);
@@ -84,8 +84,8 @@ public class FlySessionCoordinationTests
                 Assert.Same(editorB, renderer.ActiveFlyEditor);
 
                 // Displaced editor A must be stopped, committed, and have its UI restored.
-                Assert.False(GetPrivateField<bool>(editorA, "recording"));
-                Assert.False(GetPrivateField<bool>(editorA, "playing"));
+                Assert.False(editorA.IsRecording);
+                Assert.False(editorA.IsPlaying);
                 Assert.Equal("Start Recording", buttonRecordA.Text);
                 Assert.Equal("", labelFrameA.Text);
                 Assert.True(buttonAddA.Enabled);
@@ -163,8 +163,8 @@ public class FlySessionCoordinationTests
 
                 Assert.Equal(SharpRenderer.FlySessionMode.Recording, renderer.ActiveFlySessionMode);
                 Assert.Same(editorB, renderer.ActiveFlyEditor);
-                Assert.False(GetPrivateField<bool>(editorA, "playing"));
-                Assert.False(GetPrivateField<bool>(editorA, "recording"));
+                Assert.False(editorA.IsPlaying);
+                Assert.False(editorA.IsRecording);
                 Assert.Equal("Preview", buttonPlayA.Text);
                 Assert.Equal("", labelFrameA.Text);
                 Assert.True(buttonAddA.Enabled);
@@ -320,7 +320,7 @@ public class FlySessionCoordinationTests
                 renderer.PlayFly(editorA);
                 Assert.Same(editorA, renderer.ActiveFlyEditor);
                 Assert.Equal(SharpRenderer.FlySessionMode.Playing, renderer.ActiveFlySessionMode);
-                Assert.True(GetPrivateField<bool>(editorA, "playing"));
+                Assert.True(editorA.IsPlaying);
 
                 // Switching mode on the same owner updates mode without clearing ownership.
                 renderer.RecordFly(editorA);
@@ -480,7 +480,7 @@ public class FlySessionCoordinationTests
                 buttonRecord.PerformClick();
                 renderer.StepFlySession();
 
-                Assert.True(GetPrivateField<bool>(editor, "recording"));
+                Assert.True(editor.IsRecording);
                 Assert.Equal(1, editor.EditorFrameCount);
                 Assert.Empty(fly.Frames);
 
@@ -488,7 +488,7 @@ public class FlySessionCoordinationTests
                 fly.InvokePropertyChanged(false);
                 editor.RefreshPropertyGrid();
 
-                Assert.True(GetPrivateField<bool>(editor, "recording"));
+                Assert.True(editor.IsRecording);
                 Assert.Equal(1, editor.EditorFrameCount);
             }
             finally
@@ -548,8 +548,8 @@ public class FlySessionCoordinationTests
                 // Rebinding the editor must stop playback, clear renderer ownership, reset UI and controller, and reload host2.
                 editor.SetAsset(host2);
 
-                Assert.False(GetPrivateField<bool>(editor, "playing"));
-                Assert.False(GetPrivateField<bool>(editor, "recording"));
+                Assert.False(editor.IsPlaying);
+                Assert.False(editor.IsRecording);
                 Assert.Equal(SharpRenderer.FlySessionMode.None, renderer.ActiveFlySessionMode);
                 Assert.Null(renderer.ActiveFlyEditor);
                 Assert.Equal("Preview", buttonPlay.Text);
@@ -623,8 +623,8 @@ public class FlySessionCoordinationTests
                 // Rebinding during recording must stop recording, discard uncommitted frames, and leave host2 intact.
                 editor.SetAsset(host2);
 
-                Assert.False(GetPrivateField<bool>(editor, "recording"));
-                Assert.False(GetPrivateField<bool>(editor, "playing"));
+                Assert.False(editor.IsRecording);
+                Assert.False(editor.IsPlaying);
                 Assert.Equal(SharpRenderer.FlySessionMode.None, renderer.ActiveFlySessionMode);
                 Assert.Null(renderer.ActiveFlyEditor);
                 Assert.Equal("Start Recording", buttonRecord.Text);
