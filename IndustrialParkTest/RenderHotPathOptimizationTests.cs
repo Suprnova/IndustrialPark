@@ -279,23 +279,18 @@ public class RenderHotPathOptimizationTests
             }
         }
 
-        // Warm up JIT, then verify zero bytes allocated on steady-state calls.
-        _ = nearAdapter.CallInstanceShouldDrawWidget(renderer, false, false, false, ref inBox, 50f);
-        _ = nearAdapter.CallInstanceShouldDrawSphereWidget(renderer, false, false, false, ref inSphere, 50f);
-        _ = nearAdapter.CallInstanceShouldDrawCameraWidget(renderer, false, false, false, ref inBox, 10f, 50f);
-        _ = nearAdapter.CallInstanceShouldDrawEntity(renderer, false, false, false, false, modelId, ref inBox);
-
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 64; i++)
-        {
-            _ = nearAdapter.CallInstanceShouldDrawWidget(renderer, false, false, false, ref inBox, 50f);
-            _ = nearAdapter.CallInstanceShouldDrawSphereWidget(renderer, false, false, false, ref inSphere, 50f);
-            _ = nearAdapter.CallInstanceShouldDrawCameraWidget(renderer, false, false, false, ref inBox, 10f, 50f);
-            _ = nearAdapter.CallInstanceShouldDrawEntity(renderer, false, false, false, false, modelId, ref inBox);
-        }
-        long after = GC.GetAllocatedBytesForCurrentThread();
-
-        Assert.Equal(0L, after - before);
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    _ = nearAdapter.CallInstanceShouldDrawWidget(renderer, false, false, false, ref inBox, 50f);
+                    _ = nearAdapter.CallInstanceShouldDrawSphereWidget(renderer, false, false, false, ref inSphere, 50f);
+                    _ = nearAdapter.CallInstanceShouldDrawCameraWidget(renderer, false, false, false, ref inBox, 10f, 50f);
+                    _ = nearAdapter.CallInstanceShouldDrawEntity(renderer, false, false, false, false, modelId, ref inBox);
+                }
+            },
+            warmupIterations: 2);
     }
 
     [Fact]
@@ -332,17 +327,18 @@ public class RenderHotPathOptimizationTests
         Assert.Null(adapterB.GetRenderWareModelFile(assetRenderer));
         Assert.Null(adapterB.ResolveExportableModl(assetRenderer));
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++)
-        {
-            adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            _ = adapterA.SpecialBlendMode(sharpRenderer);
-            _ = adapterA.GetRenderWareModelFile(assetRenderer);
-            _ = adapterA.ResolveExportableModl(assetRenderer);
-        }
-        long after = GC.GetAllocatedBytesForCurrentThread();
-
-        Assert.Equal(0L, after - before);
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+                    _ = adapterA.SpecialBlendMode(sharpRenderer);
+                    _ = adapterA.GetRenderWareModelFile(assetRenderer);
+                    _ = adapterA.ResolveExportableModl(assetRenderer);
+                }
+            },
+            warmupIterations: 2);
     }
 
     [Fact]
@@ -372,17 +368,18 @@ public class RenderHotPathOptimizationTests
         Assert.Null(adapterB.GetRenderWareModelFile(assetRenderer));
         Assert.Null(adapterB.ResolveExportableModl(assetRenderer));
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++)
-        {
-            adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            _ = adapterA.SpecialBlendMode(sharpRenderer);
-            _ = adapterA.GetRenderWareModelFile(assetRenderer);
-            _ = adapterA.ResolveExportableModl(assetRenderer);
-        }
-        long after = GC.GetAllocatedBytesForCurrentThread();
-
-        Assert.Equal(0L, after - before);
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+                    _ = adapterA.SpecialBlendMode(sharpRenderer);
+                    _ = adapterA.GetRenderWareModelFile(assetRenderer);
+                    _ = adapterA.ResolveExportableModl(assetRenderer);
+                }
+            },
+            warmupIterations: 2);
     }
 
     [Fact]
@@ -403,30 +400,34 @@ public class RenderHotPathOptimizationTests
         // Warm cache once.
         Assert.Equal(expected, adapter.TransformMatrix);
 
-        long beforeWarm = GC.GetAllocatedBytesForCurrentThread();
         Matrix last = default;
-        for (int i = 0; i < 1024; i++)
-            last = adapter.TransformMatrix;
-        long afterWarm = GC.GetAllocatedBytesForCurrentThread();
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 1024; i++)
+                    last = adapter.TransformMatrix;
+            },
+            warmupIterations: 2);
 
         Assert.Equal(expected, last);
-        Assert.Equal(0L, afterWarm - beforeWarm);
 
         // Also verify cache-miss reparsing via ReadOnlySpan<char> allocates 0 bytes.
         string scaleA = "{1.25, 1.5, 2.0}";
         string scaleB = "{2.5, 3.0, 4.0}";
         Matrix expectedB = Matrix.Scaling(2.5f, 3.0f, 4.0f);
 
-        long beforeCold = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 64; i++)
-        {
-            scaleParam.Value = (i & 1) == 0 ? scaleB : scaleA;
-            last = adapter.TransformMatrix;
-        }
-        long afterCold = GC.GetAllocatedBytesForCurrentThread();
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    scaleParam.Value = (i & 1) == 0 ? scaleB : scaleA;
+                    last = adapter.TransformMatrix;
+                }
+            },
+            warmupIterations: 2);
 
         Assert.Equal(expected, last);
-        Assert.Equal(0L, afterCold - beforeCold);
 
         scaleParam.Value = scaleB;
         Assert.Equal(expectedB, adapter.TransformMatrix);
@@ -502,19 +503,20 @@ public class RenderHotPathOptimizationTests
             Assert.True(float.IsFinite(evilWarmA.M41) && float.IsFinite(evilWarmB.M41));
 
             // Repeated calls must return identical results (no leaked visited IDs) and allocate 0 bytes.
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 32; i++)
-            {
-                Matrix m1 = legacyAdapterA.LocalWorld(sharpRenderer);
-                Matrix m2 = legacyAdapterB.LocalWorld(sharpRenderer);
-                Matrix m3 = evilAdapterA.LocalWorld(sharpRenderer);
-                Matrix m4 = evilAdapterB.LocalWorld(sharpRenderer);
-                if (m1 != legacyWarmA || m2 != legacyWarmB || m3 != evilWarmA || m4 != evilWarmB)
-                    throw new InvalidOperationException("Driver traversal result drifted across calls.");
-            }
-            long after = GC.GetAllocatedBytesForCurrentThread();
-
-            Assert.Equal(0L, after - before);
+            AllocationAssert.ZeroBytes(
+                () =>
+                {
+                    for (int i = 0; i < 32; i++)
+                    {
+                        Matrix m1 = legacyAdapterA.LocalWorld(sharpRenderer);
+                        Matrix m2 = legacyAdapterB.LocalWorld(sharpRenderer);
+                        Matrix m3 = evilAdapterA.LocalWorld(sharpRenderer);
+                        Matrix m4 = evilAdapterB.LocalWorld(sharpRenderer);
+                        if (m1 != legacyWarmA || m2 != legacyWarmB || m3 != evilWarmA || m4 != evilWarmB)
+                            throw new InvalidOperationException("Driver traversal result drifted across calls.");
+                    }
+                },
+                warmupIterations: 2);
         }
         finally
         {
@@ -554,15 +556,19 @@ public class RenderHotPathOptimizationTests
         Assert.False(pass.IsDrawingSelectionMask);
 
         // Steady-state calls for renderer1 reuse the same backend and allocate 0 bytes.
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++)
-            pass.Draw(renderer1, assets);
-        long after = GC.GetAllocatedBytesForCurrentThread();
+        int expectedDrawCalls = 1;
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 32; i++)
+                    pass.Draw(renderer1, assets);
+                expectedDrawCalls += 32;
+            },
+            warmupIterations: 2);
 
-        Assert.Equal(0L, after - before);
         Assert.Equal(1, factoryCalls);
-        Assert.Equal(33, adapter.DrawCalls);
-        Assert.Equal(33, createdBackends[0].DrawFullscreenOutlineCalls);
+        Assert.Equal(expectedDrawCalls, adapter.DrawCalls);
+        Assert.Equal(expectedDrawCalls, createdBackends[0].DrawFullscreenOutlineCalls);
 
         // Switching renderer creates and caches a new backend for renderer2.
         pass.Draw(renderer2, assets);

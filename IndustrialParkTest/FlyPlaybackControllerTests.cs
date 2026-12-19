@@ -68,16 +68,14 @@ public class FlyPlaybackControllerTests
         var controller = new FlyPlaybackController();
         controller.Rebuild(frames);
 
-        // Warm up
-        controller.StepPlayback(out _, out _, out _);
-        controller.Reset();
-
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 500; i++)
-            controller.StepPlayback(out _, out _, out _);
-        long after = GC.GetAllocatedBytesForCurrentThread();
-
-        Assert.Equal(0, after - before);
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 500; i++)
+                    controller.StepPlayback(out _, out _, out _);
+            },
+            beforeEach: () => controller.Reset(),
+            warmupIterations: 2);
     }
 
     [Theory]

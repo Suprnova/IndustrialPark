@@ -445,19 +445,22 @@ public class LayerRepositoryTests
         for (uint id = 1; id <= assetCount; id++)
             repo.AddAsset((int)((id - 1) % layerCount), id);
 
-        // Warmup JIT and branch prediction
         long warmupSum = 0;
         for (uint id = 1; id <= assetCount; id++)
             warmupSum += repo.GetLayerFromAssetID(id);
 
-        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
         long sum = 0;
-        for (uint id = 1; id <= assetCount; id++)
-            sum += repo.GetLayerFromAssetID(id);
-        long afterBytes = GC.GetAllocatedBytesForCurrentThread();
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                long localSum = 0;
+                for (uint id = 1; id <= assetCount; id++)
+                    localSum += repo.GetLayerFromAssetID(id);
+                sum = localSum;
+            },
+            warmupIterations: 2);
 
         Assert.Equal(warmupSum, sum);
         Assert.Equal(22500L, sum);
-        Assert.Equal(0L, afterBytes - beforeBytes);
     }
 }
