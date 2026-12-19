@@ -255,7 +255,7 @@ public sealed class Collis_36 : Collis_Shared
 
             if (FindDividingPlane(data, ref plane, ref value))
             {
-                SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+                SetClipCodes(data, plane, value);
                 GetClipStats(data, plane, value, out stats);
                 SortPolygons(data);
             }
