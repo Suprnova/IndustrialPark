@@ -12,6 +12,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
 {
     private readonly object _syncRoot = new();
     private readonly HashSet<SharpMesh> _meshes = new();
+    private SharpMesh[] _cachedSnapshot = Array.Empty<SharpMesh>();
 
     public int Count
     {
@@ -30,7 +31,13 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             return false;
 
         lock (_syncRoot)
-            return _meshes.Add(mesh);
+        {
+            if (!_meshes.Add(mesh))
+                return false;
+
+            _cachedSnapshot = null;
+            return true;
+        }
     }
 
     public bool Untrack(SharpMesh mesh)
@@ -39,7 +46,13 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             return false;
 
         lock (_syncRoot)
-            return _meshes.Remove(mesh);
+        {
+            if (!_meshes.Remove(mesh))
+                return false;
+
+            _cachedSnapshot = null;
+            return true;
+        }
     }
 
     public void DisposeAll()
@@ -50,9 +63,14 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             if (_meshes.Count == 0)
                 return;
 
-            snapshot = new SharpMesh[_meshes.Count];
-            _meshes.CopyTo(snapshot);
+            snapshot = _cachedSnapshot;
+            if (snapshot == null)
+            {
+                snapshot = new SharpMesh[_meshes.Count];
+                _meshes.CopyTo(snapshot);
+            }
             _meshes.Clear();
+            _cachedSnapshot = Array.Empty<SharpMesh>();
         }
 
         foreach (SharpMesh mesh in snapshot)
@@ -68,7 +86,13 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
     public void Clear()
     {
         lock (_syncRoot)
+        {
+            if (_meshes.Count == 0)
+                return;
+
             _meshes.Clear();
+            _cachedSnapshot = Array.Empty<SharpMesh>();
+        }
     }
 
     public bool Contains(SharpMesh item)
@@ -97,14 +121,36 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
     {
         IEnumerable<SharpMesh> resolved = SnapshotIfDistinctRegistry(other);
         lock (_syncRoot)
-            _meshes.ExceptWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+        {
+            int countBefore = _meshes.Count;
+            try
+            {
+                _meshes.ExceptWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+            }
+            finally
+            {
+                if (_meshes.Count != countBefore)
+                    _cachedSnapshot = null;
+            }
+        }
     }
 
     public void IntersectWith(IEnumerable<SharpMesh> other)
     {
         IEnumerable<SharpMesh> resolved = SnapshotIfDistinctRegistry(other);
         lock (_syncRoot)
-            _meshes.IntersectWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+        {
+            int countBefore = _meshes.Count;
+            try
+            {
+                _meshes.IntersectWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+            }
+            finally
+            {
+                if (_meshes.Count != countBefore)
+                    _cachedSnapshot = null;
+            }
+        }
     }
 
     public bool IsProperSubsetOf(IEnumerable<SharpMesh> other)
@@ -153,25 +199,52 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
     {
         IEnumerable<SharpMesh> resolved = SnapshotIfDistinctRegistry(other);
         lock (_syncRoot)
-            _meshes.SymmetricExceptWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+        {
+            try
+            {
+                _meshes.SymmetricExceptWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+            }
+            finally
+            {
+                _cachedSnapshot = null;
+            }
+        }
     }
 
     public void UnionWith(IEnumerable<SharpMesh> other)
     {
         IEnumerable<SharpMesh> resolved = SnapshotIfDistinctRegistry(other);
         lock (_syncRoot)
-            _meshes.UnionWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+        {
+            int countBefore = _meshes.Count;
+            try
+            {
+                _meshes.UnionWith(ReferenceEquals(resolved, this) ? _meshes : resolved);
+            }
+            finally
+            {
+                if (_meshes.Count != countBefore)
+                    _cachedSnapshot = null;
+            }
+        }
     }
 
     private SharpMesh[] CreateSnapshot()
     {
         lock (_syncRoot)
         {
+            if (_cachedSnapshot != null)
+                return _cachedSnapshot;
+
             if (_meshes.Count == 0)
-                return Array.Empty<SharpMesh>();
+            {
+                _cachedSnapshot = Array.Empty<SharpMesh>();
+                return _cachedSnapshot;
+            }
 
             var snapshot = new SharpMesh[_meshes.Count];
             _meshes.CopyTo(snapshot);
+            _cachedSnapshot = snapshot;
             return snapshot;
         }
     }
