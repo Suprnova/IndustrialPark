@@ -44,17 +44,20 @@ public sealed partial class ArchiveMediaTransferCoordinator
         GameVersion game,
         Platform platform)
     {
-        var items = new List<ArchiveEditor.RawAssetExportItem>();
         if (hosts == null)
-            return items;
+            return [];
+
+        var items = hosts.TryGetNonEnumeratedCount(out int count)
+            ? new List<ArchiveEditor.RawAssetExportItem>(count)
+            : new List<ArchiveEditor.RawAssetExportItem>();
 
         foreach (var host in hosts)
         {
             string fileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
             try
             {
-                byte[] raw = host.ToAssetRecord(game, platform).Data;
-                byte[] detached = raw != null ? (byte[])raw.Clone() : [];
+                // AssetHost.ToAssetRecord always allocates a fresh detached byte[] payload.
+                byte[] detached = host.ToAssetRecord(game, platform).Data ?? [];
                 items.Add(new ArchiveEditor.RawAssetExportItem(fileName, detached));
             }
             catch (Exception ex)
@@ -352,8 +355,8 @@ public sealed partial class ArchiveMediaTransferCoordinator
             byte[] detachedData;
             try
             {
-                byte[] raw = host.ToAssetRecord(targetArchive.Game, targetArchive.Platform).Data;
-                detachedData = raw != null ? (byte[])raw.Clone() : [];
+                // AssetHost.ToAssetRecord always allocates a fresh detached byte[] payload.
+                detachedData = host.ToAssetRecord(targetArchive.Game, targetArchive.Platform).Data ?? [];
             }
             catch (Exception ex)
             {

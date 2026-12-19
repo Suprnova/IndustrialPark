@@ -9,6 +9,16 @@ namespace IndustrialPark.Archives;
 
 public readonly record struct ArchiveAssetKey(uint AssetID, AssetType AssetType);
 
+/// <summary>
+/// Immutable point-in-time snapshot of an <see cref="Archive"/> used for archive comparison and delta creation.
+/// </summary>
+/// <remarks>
+/// Snapshot <see cref="AssetRecord"/> instances own their detached <see cref="AssetRecord.Data"/> payloads
+/// allocated by <see cref="AssetHost.ToAssetRecord"/>; callers must treat snapshot <see cref="AssetRecord.Data"/>
+/// arrays as read-only. If a caller builds a delta archive from a snapshot and subsequently mutates a
+/// non-payload-backed legacy <see cref="AssetGeneric.Data"/> buffer in place, that caller must not reuse the
+/// same snapshot.
+/// </remarks>
 public sealed class ArchiveComparisonSnapshot
 {
     public GameVersion Game { get; }
@@ -38,13 +48,13 @@ public sealed class ArchiveComparisonSnapshot
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        var records = new List<AssetRecord>();
+        var records = archive.Hosts.TryGetNonEnumeratedCount(out int count)
+            ? new List<AssetRecord>(count)
+            : new List<AssetRecord>();
         foreach (AssetHost host in archive.Hosts)
         {
-            AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
-            if (record.Data != null)
-                record = record with { Data = (byte[])record.Data.Clone() };
-            records.Add(record);
+            // AssetHost.ToAssetRecord always allocates a fresh detached byte[] payload.
+            records.Add(host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true));
         }
 
         return new ArchiveComparisonSnapshot(
@@ -63,6 +73,7 @@ public class ArchiveComparer
     private readonly Archive destination;
     private readonly ArchiveComparisonSnapshot sourceSnapshot;
     private readonly ArchiveComparisonSnapshot destinationSnapshot;
+    private ArchiveComparisonResult cachedSnapshotComparison;
 
     public ArchiveComparer(Archive source, Archive destination)
     {
@@ -88,10 +99,33 @@ public class ArchiveComparer
     public static Archive CreateDeltaArchive(ArchiveComparisonSnapshot source, ArchiveComparisonSnapshot destination) =>
         new ArchiveComparer(source, destination).CreateDeltaArchive();
 
+    /// <summary>
+    /// Creates a delta archive from a precomputed <see cref="ArchiveComparisonResult"/> and destination snapshot
+    /// metadata without re-running <see cref="Compare"/>.
+    /// </summary>
+    /// <remarks>
+    /// Snapshot <see cref="AssetRecord.Data"/> payloads are passed directly to storage without cloning; callers must
+    /// treat snapshot payloads as read-only and must not reuse a snapshot after mutating a non-payload-backed
+    /// legacy <see cref="AssetGeneric.Data"/> buffer in place on the resulting delta archive.
+    /// </remarks>
+    public static Archive CreateDeltaArchive(ArchiveComparisonSnapshot destination, ArchiveComparisonResult comparison)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(comparison);
+
+        return BuildDeltaArchive(
+            comparison,
+            destination.Platform,
+            destination.Game,
+            destination.FileDate,
+            destination.DateString,
+            destination.FormatProfile);
+    }
+
     public ArchiveComparisonResult Compare()
     {
         if (sourceSnapshot != null && destinationSnapshot != null)
-            return CompareFromSnapshots(sourceSnapshot, destinationSnapshot);
+            return cachedSnapshotComparison ??= CompareFromSnapshots(sourceSnapshot, destinationSnapshot);
 
         var sourceHosts = source.Hosts.ToDictionary(GetAssetKey);
         var destinationHosts = destination.Hosts.ToDictionary(GetAssetKey);
@@ -175,15 +209,38 @@ public class ArchiveComparer
         return new ArchiveComparisonResult(sourceOnly, destinationOnly, identical, modified);
     }
 
-    public Archive CreateDeltaArchive()
+    public Archive CreateDeltaArchive() => CreateDeltaArchive(Compare());
+
+    /// <summary>
+    /// Creates a delta archive from a precomputed <see cref="ArchiveComparisonResult"/> without re-running
+    /// <see cref="Compare"/>.
+    /// </summary>
+    /// <remarks>
+    /// Snapshot <see cref="AssetRecord.Data"/> payloads are passed directly to storage without cloning; callers must
+    /// treat snapshot payloads as read-only and must not reuse a snapshot after mutating a non-payload-backed
+    /// legacy <see cref="AssetGeneric.Data"/> buffer in place on the resulting delta archive.
+    /// </remarks>
+    public Archive CreateDeltaArchive(ArchiveComparisonResult comparison)
     {
-        var comparison = Compare();
+        ArgumentNullException.ThrowIfNull(comparison);
+
         Platform dstPlatform = destinationSnapshot?.Platform ?? destination.Platform;
         GameVersion dstGame = destinationSnapshot?.Game ?? destination.Game;
         DateTime dstFileDate = destinationSnapshot?.FileDate ?? destination.FileDate;
         string dstDateString = destinationSnapshot?.DateString ?? destination.DateString;
         FormatProfile dstFormatProfile = destinationSnapshot?.FormatProfile ?? destination.FormatProfile;
 
+        return BuildDeltaArchive(comparison, dstPlatform, dstGame, dstFileDate, dstDateString, dstFormatProfile);
+    }
+
+    private static Archive BuildDeltaArchive(
+        ArchiveComparisonResult comparison,
+        Platform dstPlatform,
+        GameVersion dstGame,
+        DateTime dstFileDate,
+        string dstDateString,
+        FormatProfile dstFormatProfile)
+    {
         var delta = new Archive(
             dstPlatform,
             dstGame,
@@ -198,11 +255,8 @@ public class ArchiveComparer
         {
             if (assetComparison.DestinationRecord != null)
             {
-                var record = assetComparison.DestinationRecord;
-                if (record.Data != null)
-                    record = record with { Data = (byte[])record.Data.Clone() };
                 var clonedHost = Archive.CreateAssetHostForStorage(
-                    record,
+                    assetComparison.DestinationRecord,
                     dstGame,
                     dstPlatform,
                     testBuild: false,
