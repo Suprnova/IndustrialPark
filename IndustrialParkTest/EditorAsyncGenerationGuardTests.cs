@@ -1206,6 +1206,12 @@ public sealed class EditorAsyncGenerationGuardTests
                 Assert.Null(staleExportCopy);
                 Assert.Null(staleCloneError);
 
+                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridAsset");
+                propertyGrid.Invalidate(invalidateChildren: true);
+                foreach (Control child in propertyGrid.Controls)
+                    child.Update();
+                propertyGrid.Update();
+
                 for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
                 {
                     Application.DoEvents();
