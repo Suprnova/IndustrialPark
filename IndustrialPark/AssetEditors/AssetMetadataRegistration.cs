@@ -41,6 +41,7 @@ public static class AssetMetadataRegistration
             RegisterProviderForType(typeof(EvilAsset));
             RegisterProviderForType(typeof(EvilBaseAsset));
             RegisterProviderForType(typeof(EvilEntityAsset));
+            RegisterProviderForType(typeof(EvilHop.Assets.PayloadAsset));
             RegisterProviderForType(typeof(EvilHop.Assets.Physical.IParticleSystemAsset));
             RegisterEvilHopCollectionAndPhysicalProviders();
             foreach (Type registeredType in AssetMetadataRegistry.Default.GetRegisteredTypes())

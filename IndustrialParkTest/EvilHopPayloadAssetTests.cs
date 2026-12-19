@@ -2,10 +2,13 @@ using EvilHop.Assets;
 using EvilHop.Blocks;
 using EvilHop.Serialization;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using Xunit;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -482,5 +485,162 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
 
         var nullCutscene = new AssetGeneric("null_cutscene", AssetType.Cutscene, null);
         Assert.Null(nullCutscene.Data);
+    }
+
+    [Fact]
+    public void PayloadAsset_DynamicTypeDescriptor_ExposesEditableDataAndPreservesHeaderRules()
+    {
+        byte[] initial = [0x42, 0x49, 0x4B, 0x69, 0x10, 0x20, 0x30, 0x40];
+        var record = new AssetRecord
+        {
+            AssetID = BKDRHash.Calculate("EDITOR_BINK"),
+            AssetType = AssetType.BinkVideo,
+            AssetName = "EDITOR_BINK",
+            Data = initial,
+            FileSize = initial.Length,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+
+        var host = Archive.CreateDefaultAssetHost(record, GameVersion.BFBB, Platform.GameCube, out var error);
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        var payload = Assert.IsAssignableFrom<PayloadAsset>(host.EvilHopAsset);
+
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(payload);
+        Assert.True(AssetMetadataRegistration.IsProviderRegisteredForType(typeof(PayloadAsset)));
+
+        PropertyDescriptorCollection props = ((ICustomTypeDescriptor)descriptor).GetProperties();
+        PropertyDescriptor dataProp = props["Data"];
+        Assert.NotNull(dataProp);
+        Assert.Equal(typeof(byte[]), dataProp.PropertyType);
+        Assert.Equal("Generic Asset", dataProp.Category);
+        Assert.False(dataProp.IsReadOnly);
+        Assert.True(dataProp.IsBrowsable);
+
+        // Existing read-only EvilAsset header fields remain read-only; Layer and Physical remain hidden.
+        foreach (string headerName in new[] { nameof(EvilAsset.Id), nameof(EvilAsset.Type), nameof(EvilAsset.Name), nameof(EvilAsset.FileName), nameof(EvilAsset.Support) })
+        {
+            PropertyDescriptor headerProp = props[headerName];
+            Assert.NotNull(headerProp);
+            Assert.True(headerProp.IsReadOnly);
+        }
+        Assert.Null(props[nameof(EvilAsset.Layer)]);
+        Assert.Null(props[nameof(EvilAsset.Physical)]);
+
+        // Reading and editing Data persists through AssetHost.ToAssetRecord().
+        Assert.Equal(initial, Assert.IsType<byte[]>(dataProp.GetValue(payload)));
+
+        byte[] updated = [0x42, 0x49, 0x4B, 0x69, 0xFE, 0xED];
+        dataProp.SetValue(payload, updated);
+        Assert.Equal(updated, Assert.IsType<byte[]>(dataProp.GetValue(payload)));
+        Assert.Equal(updated, host.ToAssetRecord().Data);
+
+        // Setting Data to null or an empty array writes zero bytes without throwing.
+        dataProp.SetValue(payload, null);
+        Assert.Empty(Assert.IsType<byte[]>(dataProp.GetValue(payload)));
+        Assert.Empty(host.ToAssetRecord().Data);
+
+        dataProp.SetValue(payload, updated);
+        Assert.Equal(updated, host.ToAssetRecord().Data);
+
+        dataProp.SetValue(payload, Array.Empty<byte>());
+        Assert.Empty(Assert.IsType<byte[]>(dataProp.GetValue(payload)));
+        Assert.Empty(host.ToAssetRecord().Data);
+
+        // EvilHopPayloadAsset subclass also exposes editable Data cleanly.
+        var managedPayload = new EvilHopPayloadAsset(AssetType.BinkVideo, initial) { Id = new AssetId(42), Name = "MANAGED_BINK" };
+        DynamicTypeDescriptor managedDescriptor = DynamicTypeDescriptor.Create(managedPayload);
+        PropertyDescriptor managedDataProp = ((ICustomTypeDescriptor)managedDescriptor).GetProperties()["Data"];
+        Assert.NotNull(managedDataProp);
+        Assert.Equal("Generic Asset", managedDataProp.Category);
+        Assert.False(managedDataProp.IsReadOnly);
+        Assert.Equal(initial, Assert.IsType<byte[]>(managedDataProp.GetValue(managedPayload)));
+
+        managedDataProp.SetValue(managedPayload, null);
+        Assert.Empty(Assert.IsType<byte[]>(managedDataProp.GetValue(managedPayload)));
+        Assert.Equal(0, managedPayload.ByteLength);
+    }
+
+    [Fact]
+    public void PayloadAsset_InternalMultiAssetEditor_CreateDescriptors_ExposesEditableDataAndPersistsEdits()
+    {
+        byte[] firstBytes = [0x42, 0x49, 0x4B, 0x69, 0x01, 0x02];
+        byte[] secondBytes = [0x42, 0x49, 0x4B, 0x69, 0x03, 0x04, 0x05];
+
+        var firstHost = Archive.CreateDefaultAssetHost(
+            new AssetRecord
+            {
+                AssetID = BKDRHash.Calculate("MULTI_BINK_1"),
+                AssetType = AssetType.BinkVideo,
+                AssetName = "MULTI_BINK_1",
+                Data = firstBytes,
+                FileSize = firstBytes.Length,
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            out _);
+
+        var secondHost = Archive.CreateDefaultAssetHost(
+            new AssetRecord
+            {
+                AssetID = BKDRHash.Calculate("MULTI_BINK_2"),
+                AssetType = AssetType.BinkVideo,
+                AssetName = "MULTI_BINK_2",
+                Data = secondBytes,
+                FileSize = secondBytes.Length,
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            out _);
+
+        object[] descriptors = InternalMultiAssetEditor.CreateDescriptors([firstHost, secondHost]);
+        Assert.Equal(2, descriptors.Length);
+
+        byte[] replacement = [0x42, 0x49, 0x4B, 0x69, 0xAA, 0xBB];
+        for (int i = 0; i < descriptors.Length; i++)
+        {
+            var dtd = Assert.IsType<DynamicTypeDescriptor>(descriptors[i]);
+            PropertyDescriptor dataProp = ((ICustomTypeDescriptor)dtd).GetProperties()["Data"];
+            Assert.NotNull(dataProp);
+            Assert.Equal(typeof(byte[]), dataProp.PropertyType);
+            Assert.Equal("Generic Asset", dataProp.Category);
+            Assert.False(dataProp.IsReadOnly);
+
+            dataProp.SetValue(dtd.Component, replacement);
+        }
+
+        Assert.Equal(replacement, firstHost.ToAssetRecord().Data);
+        Assert.Equal(replacement, secondHost.ToAssetRecord().Data);
+    }
+
+    [Fact]
+    public void NonPayloadEvilAsset_DoesNotExposeSyntheticDataProperty()
+    {
+        var group = new GroupAsset { Id = new AssetId(100), Name = "TEST_GROUP" };
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(group);
+        PropertyDescriptorCollection props = ((ICustomTypeDescriptor)descriptor).GetProperties();
+
+        Assert.Null(props["Data"]);
+    }
+
+    [Fact]
+    public void CustomPayloadAssetWithDeclaredDataProperty_DoesNotDuplicateDataDescriptor()
+    {
+        var custom = new CustomDeclaredDataPayloadAsset(AssetType.BinkVideo) { Id = new AssetId(101), Name = "CUSTOM_PAYLOAD" };
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(custom);
+        PropertyDescriptorCollection props = ((ICustomTypeDescriptor)descriptor).GetProperties();
+
+        PropertyDescriptor[] dataProps = props.Cast<PropertyDescriptor>().Where(p => p.Name == "Data").ToArray();
+        Assert.Single(dataProps);
+        Assert.Equal(typeof(string), dataProps[0].PropertyType);
+    }
+
+    private sealed class CustomDeclaredDataPayloadAsset(AssetType type) : PayloadAsset(type)
+    {
+        public string Data { get; set; } = "custom";
     }
 }
