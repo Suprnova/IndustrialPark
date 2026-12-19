@@ -1,14 +1,12 @@
 using IndustrialPark.Async;
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace IndustrialPark.Archives;
 
-public sealed class ExternalTxdConverter : IExternalTxdConverter
+public sealed class ExternalTxdConverter : IExternalTxdConverter, IDisposable
 {
     public static ExternalTxdConverter Default { get; } = new ExternalTxdConverter();
 
@@ -17,13 +15,21 @@ public sealed class ExternalTxdConverter : IExternalTxdConverter
     internal Func<bool, bool, string, int, CancellationToken, Task> AsyncOverride;
 
     private readonly Func<string> resourcesFolderProvider;
-    private Process txdgenProcess;
-    private bool converterInitialized;
-    private bool converterStarted;
+    private readonly IExternalProcessRunner processRunner;
+    private readonly object lifecycleLock = new();
+    private CancellationTokenSource shutdownCts = new();
+    private bool disposed;
+    private long lifecycleGeneration;
+    private int? lastExitCode;
+    private string lastStandardError;
+    private bool lastTimedOut;
 
-    public ExternalTxdConverter(Func<string> resourcesFolderProvider = null)
+    public ExternalTxdConverter(
+        Func<string> resourcesFolderProvider = null,
+        IExternalProcessRunner processRunner = null)
     {
         this.resourcesFolderProvider = resourcesFolderProvider ?? (() => ArchiveHostDefaults.Current.Resources.ResourcesFolder);
+        this.processRunner = processRunner ?? ExternalProcessRunner.Default;
     }
 
     public string TxdGenFolder => Path.Combine(resourcesFolderProvider(), "txdgen_1.0");
@@ -202,53 +208,9 @@ public sealed class ExternalTxdConverter : IExternalTxdConverter
             return;
         }
 
-        if (!converterInitialized || converterStarted)
-            Initialize();
-
-        string ini = BuildIniContent(compress, generateMipmaps, customOutput);
-        File.WriteAllText(Path.Combine(TxdGenFolder, "txdgen.ini"), ini);
-
-        var errors = new StringBuilder();
-        DataReceivedEventHandler onError = (_, e) =>
-        {
-            if (e.Data != null && errors.Length < 8192)
-                errors.AppendLine(e.Data.Substring(0, Math.Min(e.Data.Length, 8192 - errors.Length)));
-        };
-        txdgenProcess.ErrorDataReceived += onError;
-        try
-        {
-            txdgenProcess.Start();
-            converterStarted = true;
-            txdgenProcess.BeginOutputReadLine();
-            txdgenProcess.BeginErrorReadLine();
-            if (!txdgenProcess.WaitForExit(waitMilliseconds))
-            {
-                if (!txdgenProcess.HasExited)
-                {
-                    try { txdgenProcess.Kill(); }
-                    catch (InvalidOperationException) when (txdgenProcess.HasExited) { }
-                }
-                txdgenProcess.WaitForExit();
-                throw new TimeoutException("Texture conversion timed out.");
-            }
-            txdgenProcess.WaitForExit();
-            if (txdgenProcess.ExitCode != 0)
-                throw new IOException($"Texture conversion failed with exit code {txdgenProcess.ExitCode}: {errors}");
-        }
-        catch
-        {
-            if (converterStarted && !txdgenProcess.HasExited)
-            {
-                try { txdgenProcess.Kill(); }
-                catch (InvalidOperationException) when (txdgenProcess.HasExited) { }
-                txdgenProcess.WaitForExit();
-            }
-            throw;
-        }
-        finally
-        {
-            txdgenProcess.ErrorDataReceived -= onError;
-        }
+        RunTxdGenAsync(compress, generateMipmaps, customOutput, waitMilliseconds, CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
     }
 
     internal async Task ConvertAsyncUnlocked(
@@ -265,51 +227,176 @@ public sealed class ExternalTxdConverter : IExternalTxdConverter
             return;
         }
 
-        string ini = BuildIniContent(compress, generateMipmaps, customOutput);
-        await File.WriteAllTextAsync(Path.Combine(TxdGenFolder, "txdgen.ini"), ini, cancellationToken).ConfigureAwait(false);
+        await RunTxdGenAsync(compress, generateMipmaps, customOutput, waitMilliseconds, cancellationToken).ConfigureAwait(false);
+    }
 
-        var result = await ExternalProcessRunner.Default.RunAsync(
-            new ExternalProcessRequest(
-                FileName: Path.Combine(TxdGenFolder, "txdgen.exe"),
-                WorkingDirectory: TxdGenFolder,
-                Timeout: TimeSpan.FromMilliseconds(waitMilliseconds)),
-            cancellationToken).ConfigureAwait(false);
+    private async Task RunTxdGenAsync(
+        bool compress,
+        bool generateMipmaps,
+        string customOutput,
+        int waitMilliseconds,
+        CancellationToken cancellationToken)
+    {
+        using var linkedCts = CreateLinkedExecutionCts(cancellationToken, out long runGeneration);
+        CancellationToken executionToken = linkedCts.Token;
+
+        Directory.CreateDirectory(TxdGenFolder);
+        string ini = BuildIniContent(compress, generateMipmaps, customOutput);
+        await File.WriteAllTextAsync(Path.Combine(TxdGenFolder, "txdgen.ini"), ini, executionToken).ConfigureAwait(false);
+
+        ExternalProcessResult result;
+        try
+        {
+            result = await processRunner.RunAsync(
+                new ExternalProcessRequest(
+                    FileName: Path.Combine(TxdGenFolder, "txdgen.exe"),
+                    WorkingDirectory: TxdGenFolder,
+                    Timeout: TimeSpan.FromMilliseconds(waitMilliseconds)),
+                executionToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            lock (lifecycleLock)
+            {
+                if (lifecycleGeneration == runGeneration)
+                {
+                    lastTimedOut = true;
+                    lastExitCode = null;
+                    lastStandardError = null;
+                }
+            }
+            throw;
+        }
+
+        lock (lifecycleLock)
+        {
+            if (lifecycleGeneration == runGeneration)
+            {
+                lastTimedOut = false;
+                lastExitCode = result.ExitCode;
+                lastStandardError = result.StandardError;
+            }
+        }
 
         if (result.ExitCode != 0)
-            throw new IOException($"Texture conversion failed with exit code {result.ExitCode}: {result.StandardError}");
+        {
+            string stderr = result.StandardError?.Trim();
+            string message = string.IsNullOrEmpty(stderr)
+                ? $"Texture conversion failed with exit code {result.ExitCode}."
+                : $"Texture conversion failed with exit code {result.ExitCode}: {stderr}";
+            throw new IOException(message);
+        }
+    }
+
+    private CancellationTokenSource CreateLinkedExecutionCts(CancellationToken callerToken, out long runGeneration)
+    {
+        lock (lifecycleLock)
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(ExternalTxdConverter));
+
+            if (shutdownCts == null || shutdownCts.IsCancellationRequested)
+                shutdownCts = new CancellationTokenSource();
+
+            lastTimedOut = false;
+            lastExitCode = null;
+            lastStandardError = null;
+            runGeneration = lifecycleGeneration;
+
+            return CancellationTokenSource.CreateLinkedTokenSource(callerToken, shutdownCts.Token);
+        }
     }
 
     public void Initialize()
     {
-        txdgenProcess?.Dispose();
-        txdgenProcess = new Process();
-        txdgenProcess.StartInfo.FileName = Path.Combine(TxdGenFolder, "txdgen.exe");
-        txdgenProcess.StartInfo.WorkingDirectory = TxdGenFolder;
-        txdgenProcess.StartInfo.CreateNoWindow = true;
-        txdgenProcess.StartInfo.RedirectStandardOutput = true;
-        txdgenProcess.StartInfo.RedirectStandardError = true;
-        txdgenProcess.StartInfo.UseShellExecute = false;
-        txdgenProcess.EnableRaisingEvents = true;
-        converterInitialized = true;
-        converterStarted = false;
+        CancellationTokenSource oldCts = null;
+        lock (lifecycleLock)
+        {
+            if (disposed)
+                return;
+
+            lifecycleGeneration++;
+            lastTimedOut = false;
+            lastExitCode = null;
+            lastStandardError = null;
+
+            if (shutdownCts == null || shutdownCts.IsCancellationRequested)
+            {
+                oldCts = shutdownCts;
+                shutdownCts = new CancellationTokenSource();
+            }
+        }
+
+        oldCts?.Dispose();
     }
 
     public void Close()
     {
-        if (converterInitialized && converterStarted && txdgenProcess != null && !txdgenProcess.HasExited)
-            txdgenProcess.Kill();
+        CancelAndResetShutdownCts(markDisposed: false);
+    }
+
+    public void Dispose()
+    {
+        CancelAndResetShutdownCts(markDisposed: true);
+    }
+
+    private void CancelAndResetShutdownCts(bool markDisposed)
+    {
+        CancellationTokenSource ctsToCancel;
+        lock (lifecycleLock)
+        {
+            if (markDisposed)
+                disposed = true;
+
+            lifecycleGeneration++;
+            lastTimedOut = false;
+            lastExitCode = null;
+            lastStandardError = null;
+
+            ctsToCancel = shutdownCts;
+            shutdownCts = null;
+        }
+
+        if (ctsToCancel == null)
+            return;
+
+        try
+        {
+            ctsToCancel.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            ctsToCancel.Dispose();
+        }
     }
 
     public void CheckProcessState()
     {
-        if (!txdgenProcess.HasExited)
+        bool timedOut;
+        int? exitCode;
+        string stderr;
+
+        lock (lifecycleLock)
         {
-            txdgenProcess.Kill();
-            txdgenProcess.WaitForExit();
-            throw new TimeoutException("Texture conversion timed out.");
+            timedOut = lastTimedOut;
+            exitCode = lastExitCode;
+            stderr = lastStandardError;
         }
-        if (txdgenProcess.ExitCode != 0)
-            throw new IOException($"Texture conversion failed with exit code {txdgenProcess.ExitCode}.");
+
+        if (timedOut)
+            throw new TimeoutException("Texture conversion timed out.");
+
+        if (exitCode is int code && code != 0)
+        {
+            string trimmedError = stderr?.Trim();
+            string message = string.IsNullOrEmpty(trimmedError)
+                ? $"Texture conversion failed with exit code {code}."
+                : $"Texture conversion failed with exit code {code}: {trimmedError}";
+            throw new IOException(message);
+        }
     }
 
     private void EnsureTempDirectories()
