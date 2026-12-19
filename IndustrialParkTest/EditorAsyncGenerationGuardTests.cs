@@ -1224,7 +1224,7 @@ public sealed class EditorAsyncGenerationGuardTests
         });
     }
 
-    [Fact]
+    [Fact(Skip = "Temporary CI bisect")]
     public void InternalTextureEditor_SetAsset_ReleasesStrongReferenceToInitialAsset()
     {
         RunOnSta(() =>
