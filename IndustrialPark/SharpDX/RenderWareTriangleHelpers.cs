@@ -80,13 +80,14 @@ public static class RenderWareTriangleHelpers
 
             if (isTriStrip)
             {
-                AppendTriangleStrip(indexList, subsetStartIndex, stripIndices);
-                triangleList?.AddRange(FilterTriangleStrip(stripIndices, materialIndex: materialIndex, offset: triangleListOffset));
+                if (indexList != null)
+                    AppendTriangleStrip(indexList, subsetStartIndex, stripIndices);
+                AppendFilteredTriangleStrip(triangleList, stripIndices, materialIndex: materialIndex, offset: triangleListOffset);
             }
             else
             {
-                indexList.AddRange(stripIndices);
-                triangleList?.AddRange(FilterTriangleList(stripIndices, materialIndex: materialIndex, offset: triangleListOffset));
+                indexList?.AddRange(stripIndices);
+                AppendFilteredTriangleList(triangleList, stripIndices, materialIndex: materialIndex, offset: triangleListOffset);
             }
         }
     }
@@ -201,11 +202,10 @@ public static class RenderWareTriangleHelpers
     public static bool IsDegenerate(int i1, int i2, int i3) =>
         i1 == i2 || i2 == i3 || i1 == i3;
 
-    public static List<PickingTriangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0)
+    internal static void AppendFilteredTriangleList(List<PickingTriangle> target, int[] indices, int materialIndex = 0, int offset = 0)
     {
-        List<PickingTriangle> triangles = new();
-        if (indices == null)
-            return triangles;
+        if (target == null || indices == null)
+            return;
 
         for (int i = 0; i + 2 < indices.Length; i += 3)
         {
@@ -214,17 +214,14 @@ public static class RenderWareTriangleHelpers
                 !TryToInt32Index(indices[i + 2], offset, out int v3))
                 continue;
 
-            triangles.Add(new PickingTriangle(materialIndex, v1, v2, v3));
+            target.Add(new PickingTriangle(materialIndex, v1, v2, v3));
         }
-
-        return triangles;
     }
 
-    public static List<PickingTriangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0)
+    internal static void AppendFilteredTriangleStrip(List<PickingTriangle> target, int[] indices, int materialIndex = 0, int offset = 0)
     {
-        List<PickingTriangle> triangles = new();
-        if (indices == null)
-            return triangles;
+        if (target == null || indices == null)
+            return;
 
         for (int i = 2; i < indices.Length; i++)
         {
@@ -240,11 +237,23 @@ public static class RenderWareTriangleHelpers
                 continue;
 
             if (i % 2 == 0)
-                triangles.Add(new PickingTriangle(materialIndex, v0, v1, v2));
+                target.Add(new PickingTriangle(materialIndex, v0, v1, v2));
             else
-                triangles.Add(new PickingTriangle(materialIndex, v1, v0, v2));
+                target.Add(new PickingTriangle(materialIndex, v1, v0, v2));
         }
+    }
 
+    public static List<PickingTriangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0)
+    {
+        List<PickingTriangle> triangles = new();
+        AppendFilteredTriangleList(triangles, indices, materialIndex, offset);
+        return triangles;
+    }
+
+    public static List<PickingTriangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0)
+    {
+        List<PickingTriangle> triangles = new();
+        AppendFilteredTriangleStrip(triangles, indices, materialIndex, offset);
         return triangles;
     }
 
