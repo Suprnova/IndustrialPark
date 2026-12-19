@@ -1171,6 +1171,7 @@ public sealed class EditorAsyncGenerationGuardTests
                 WaitUntilWithDoEvents(
                     () => !previewController.IsPreviewDirty &&
                           !previewController.IsRunning &&
+                          !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
                           pictureBox.Image is Bitmap bmp &&
                           bmp.Width == 2 &&
                           bmp.Height == 3,
@@ -1211,6 +1212,8 @@ public sealed class EditorAsyncGenerationGuardTests
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                     GC.WaitForPendingFinalizers();
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    if (initialAssetRef.TryGetTarget(out _))
+                        Thread.Sleep(10);
                 }
 
                 Assert.False(initialAssetRef.TryGetTarget(out _));
@@ -1236,6 +1239,7 @@ public sealed class EditorAsyncGenerationGuardTests
         WaitUntilWithDoEvents(
             () => !previewController.IsPreviewDirty &&
                   !previewController.IsRunning &&
+                  !GetPrivateField<bool>(previewController, "decodeLoopActive") &&
                   pictureBox.Image is Bitmap bmp &&
                   bmp.Width == expectedWidth &&
                   bmp.Height == expectedHeight,
