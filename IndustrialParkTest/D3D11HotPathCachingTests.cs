@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
+using DxTextureAddressMode = SharpDX.Direct3D11.TextureAddressMode;
 
 namespace IndustrialParkTest;
 
@@ -179,8 +180,14 @@ public class D3D11HotPathCachingTests
 
         var solidRaster = CreateStub<RasterizerState>();
         var wireframeRaster = CreateStub<RasterizerState>();
+        var wrapSampler = CreateStub<SamplerState>();
         device.RegisterCachedRasterState(CullMode.None, FillMode.Solid, true, solidRaster);
         device.RegisterCachedRasterState(CullMode.None, FillMode.Wireframe, true, wireframeRaster);
+        device.RegisterCachedSamplerState(
+            new SharpDevice.SamplerSettings(DxTextureAddressMode.Wrap, DxTextureAddressMode.Wrap),
+            anisotropic: false,
+            maximumAnisotropy: 1,
+            wrapSampler);
 
         var basicShader = CreateStubShader(device, CreateStub<InputLayout>(), CreateStub<VertexShader>(), CreateStub<PixelShader>());
         var tintedShader = CreateStubShader(device, CreateStub<InputLayout>(), CreateStub<VertexShader>(), CreateStub<PixelShader>());

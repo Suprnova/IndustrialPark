@@ -348,13 +348,14 @@ public sealed class WidgetMeshRenderer : IDisposable
     public void DrawPlane(SharpRenderer renderer, Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset)
     {
         InvalidateWidgetPassState();
+        renderer.PrepareUiFrameState();
 
         UvAnimRenderData renderData;
         renderData.worldViewProjection = world * renderer.viewProjection;
         renderData.Color = isSelected ? renderer.selectedColor : Vector4.One;
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
 
-        renderer.tintedBuffer.UpdateValue(renderData);
+        renderer.UpdateTintedBuffer(in renderData);
         renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
         renderer.tintedShader.Apply();
 
@@ -366,13 +367,14 @@ public sealed class WidgetMeshRenderer : IDisposable
     public void DrawPlaneText(SharpRenderer renderer, Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null)
     {
         InvalidateWidgetPassState();
+        renderer.PrepareUiFrameState();
 
         UvAnimRenderData renderData;
         renderData.worldViewProjection = world * renderer.viewProjection;
         renderData.Color = isSelected ? renderer.selectedColor : Vector4.One;
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
 
-        renderer.tintedBuffer.UpdateValue(renderData);
+        renderer.UpdateTintedBuffer(in renderData);
         renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
         renderer.tintedShader.Apply();
 
