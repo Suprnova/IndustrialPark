@@ -209,7 +209,7 @@ namespace IndustrialPark.Randomizer
                     for (int i = 0; i < settings.TikiProbabilities.WoodenTiki; i++)
                         setTo.Add(EnemySupplyCrateType.crate_wood_bind);
                     for (int i = 0; i < settings.TikiProbabilities.FloatingTiki; i++)
-                        setTo.Add(EnemySupplyCrateType.crate_wood_bind);
+                        setTo.Add(EnemySupplyCrateType.crate_hover_bind);
                     for (int i = 0; i < settings.TikiProbabilities.ThunderTiki; i++)
                         setTo.Add(EnemySupplyCrateType.crate_explode_bind);
                     for (int i = 0; i < settings.TikiProbabilities.ShhhTiki; i++)
@@ -297,8 +297,6 @@ namespace IndustrialPark.Randomizer
                 {
                     List<EnemyStandardType> chooseFrom = new List<EnemyStandardType>(24);
 
-                    if (settings.EnemyProbabilitiesMovie.Flinger_Desert >= 0)
-                        chooseFrom.Add(EnemyStandardType.flinger_v1_bind);
                     if (settings.EnemyProbabilitiesMovie.Flinger_Desert >= 0)
                         chooseFrom.Add(EnemyStandardType.flinger_v1_bind);
                     if (settings.EnemyProbabilitiesMovie.Flinger_Trench >= 0)
@@ -482,7 +480,7 @@ namespace IndustrialPark.Randomizer
 
         public void ImportCrateType(EnemySupplyCrateType v, bool unimport)
         {
-            if (ContainsAsset(new AssetID(v.ToString() + ".MINF")))
+            if (ContainsAsset(new AssetID(v.ToString() + ".MINF")) != unimport)
                 return;
 
             string hipFileName;
@@ -515,7 +513,7 @@ namespace IndustrialPark.Randomizer
 
         public void ImportDynaEnemyTypes(EnemyStandardType v, bool unimport)
         {
-            if (ContainsAsset(new AssetID(v.ToString() + ".MINF")))
+            if (ContainsAsset(new AssetID(v.ToString() + ".MINF")) != unimport)
                 return;
 
             string hipFileName;
