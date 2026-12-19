@@ -838,7 +838,7 @@ namespace IndustrialPark.Randomizer
             if (items.Count == 0)
                 return true;
             for (int i = 0; i < items.Count; i++)
-                if (!string.Equals(items[i], LevelName, StringComparison.OrdinalIgnoreCase))
+                if (!RandomizerHelper.IsWarpToSameLevel(LevelName, items[i]))
                     return false;
             return true;
         }

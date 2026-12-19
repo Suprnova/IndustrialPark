@@ -626,6 +626,23 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
         Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOBB01", "bb01", ["bb01"]));
     }
 
+    [Fact]
+    public void PortInToSkip_MatchesReversedDestinationIds_And_SkipsNullOrEmptySkipEntries()
+    {
+        // Reversed 4-character destination IDs match toSkip case-insensitively
+        Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOHB00", "00bh", ["hb00"]));
+        Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOHB00", "00BH", ["HB00"]));
+        Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "jf01", "TOBB01", "10bb", ["bb01"]));
+
+        // Non-matching destination IDs (forward and reversed) return false
+        Assert.False(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOGL01", "10lg", ["hb00", "jf01"]));
+        Assert.False(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOGL01", "gl01", ["hb00", "jf01"]));
+
+        // Null and empty toSkip entries are skipped without throwing or matching everything
+        Assert.False(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOGL01", "gl01", [null, "", "hb00"]));
+        Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb02", "TOHB00", "00bh", [null, "", "hb00"]));
+    }
+
     private static byte[] CreateGcnHeader(uint sampleRate)
     {
         var header = new byte[0x60];
