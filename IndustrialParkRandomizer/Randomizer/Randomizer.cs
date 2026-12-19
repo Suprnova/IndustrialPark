@@ -243,7 +243,8 @@ namespace IndustrialPark.Randomizer
                 detectedGame,
                 pickEntries,
                 OpenHipFile,
-                progressBar);
+                progressBar,
+                cancellationToken);
 
             var batchResult = LevelBatchRunner.RunBatch(
                 hipPaths,

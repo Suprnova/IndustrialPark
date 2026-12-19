@@ -44,6 +44,8 @@ namespace IndustrialPark.Randomizer
     public sealed class RandomizerRunCoordinator
     {
         private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator;
+        private readonly object runCtsLock = new();
+        private CancellationTokenSource activeRunCts;
 
         public RandomizerRunCoordinator(MainFormAsyncLifecycleCoordinator lifecycleCoordinator)
         {
@@ -52,6 +54,27 @@ namespace IndustrialPark.Randomizer
         }
 
         public bool IsRunning => lifecycleCoordinator.IsWorkspaceActionRunning;
+
+        public void RequestCancel()
+        {
+            CancellationTokenSource cts;
+            lock (runCtsLock)
+            {
+                cts = activeRunCts;
+            }
+
+            if (cts == null)
+                return;
+
+            try
+            {
+                if (!cts.IsCancellationRequested)
+                    cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         public static RandomizerRunResult MapEditorFilesPreflightStatus(UpdateStatus status) =>
             status switch
@@ -69,19 +92,30 @@ namespace IndustrialPark.Randomizer
             Action<bool> setUiEnabled = null,
             Action<RandomizerRunResult> onCompleted = null,
             Func<bool> isUiDisposed = null,
-            Func<CancellationToken, Task<RandomizerRunResult>> preflightAsync = null)
+            Func<CancellationToken, Task<RandomizerRunResult>> preflightAsync = null,
+            Func<CancellationTokenSource, IProgressBar> createCancellableProgress = null,
+            Func<bool> isCloseDeferred = null)
         {
             ArgumentNullException.ThrowIfNull(executeRandomizer);
 
             RandomizerRunResult finalResult = null;
             bool IsDisposedOrShuttingDown() =>
-                lifecycleCoordinator.IsShutdownRequested || isUiDisposed?.Invoke() == true;
+                lifecycleCoordinator.IsShutdownRequested ||
+                isUiDisposed?.Invoke() == true ||
+                isCloseDeferred?.Invoke() == true;
 
             WorkspaceActionStatus workspaceStatus = await lifecycleCoordinator.RunWorkspaceActionAsync(
                 async ct =>
                 {
                     IProgressBar progressBar = null;
                     bool uiDisabled = false;
+                    CancellationTokenSource runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    CancellationToken runToken = runCts.Token;
+                    lock (runCtsLock)
+                    {
+                        activeRunCts = runCts;
+                    }
+
                     try
                     {
                         if (IsDisposedOrShuttingDown())
@@ -94,10 +128,14 @@ namespace IndustrialPark.Randomizer
                         {
                             try
                             {
-                                RandomizerRunResult preflightResult = await preflightAsync(ct);
-                                if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                RandomizerRunResult preflightResult = await preflightAsync(runToken);
+                                if (IsDisposedOrShuttingDown())
                                 {
                                     finalResult = RandomizerRunResult.Disposed();
+                                }
+                                else if (runToken.IsCancellationRequested)
+                                {
+                                    finalResult = RandomizerRunResult.Canceled();
                                 }
                                 else if (preflightResult != null)
                                 {
@@ -128,21 +166,30 @@ namespace IndustrialPark.Randomizer
                             {
                                 finalResult = RandomizerRunResult.Disposed();
                             }
+                            else if (runToken.IsCancellationRequested)
+                            {
+                                finalResult = RandomizerRunResult.Canceled();
+                            }
                             else
                             {
-                                progressBar = createProgress?.Invoke() ?? NullProgressBar.Instance;
+                                progressBar = createCancellableProgress?.Invoke(runCts)
+                                    ?? createProgress?.Invoke()
+                                    ?? NullProgressBar.Instance;
                                 setUiEnabled?.Invoke(false);
                                 uiDisabled = true;
 
                                 finalResult = await Task.Run(() =>
                                 {
-                                    if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                    if (IsDisposedOrShuttingDown())
                                         return RandomizerRunResult.Disposed();
+
+                                    if (runToken.IsCancellationRequested)
+                                        return RandomizerRunResult.Canceled();
 
                                     RandomizerRunResult runResult;
                                     try
                                     {
-                                        runResult = executeRandomizer(progressBar, ct)
+                                        runResult = executeRandomizer(progressBar, runToken)
                                             ?? RandomizerRunResult.Failed("Randomization returned no result.");
                                     }
                                     catch (OperationCanceledException)
@@ -162,8 +209,13 @@ namespace IndustrialPark.Randomizer
                                             : RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
                                     }
 
-                                    if (ct.IsCancellationRequested || IsDisposedOrShuttingDown())
+                                    if (IsDisposedOrShuttingDown())
                                         return RandomizerRunResult.Disposed();
+
+                                    if (runToken.IsCancellationRequested)
+                                        return runResult.Status == RandomizerRunStatus.Canceled
+                                            ? runResult
+                                            : RandomizerRunResult.Canceled();
 
                                     if (runResult.Status == RandomizerRunStatus.Succeeded && runResult.Ini != null)
                                     {
@@ -207,6 +259,13 @@ namespace IndustrialPark.Randomizer
                         catch (InvalidOperationException)
                         {
                         }
+
+                        lock (runCtsLock)
+                        {
+                            if (ReferenceEquals(activeRunCts, runCts))
+                                activeRunCts = null;
+                        }
+                        runCts.Dispose();
 
                         if (uiDisabled && !IsDisposedOrShuttingDown())
                         {

@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.Randomizer
@@ -34,6 +35,10 @@ namespace IndustrialPark.Randomizer
         IArchiveHost ArchiveHost { get; }
         string EditorFilesFolder { get; }
         UpdateStatus CheckForUpdatesOnEditorFiles();
+        Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? Task.FromResult(UpdateStatus.UserDeclined)
+                : Task.FromResult(CheckForUpdatesOnEditorFiles());
         GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates);
         Platform? ResolveUnknownPlatform();
         void ReportDiagnostic(RandomizerDiagnostic diagnostic);
@@ -83,6 +88,11 @@ namespace IndustrialPark.Randomizer
 
         public UpdateStatus CheckForUpdatesOnEditorFiles() => editorFilesUpdateStatus;
 
+        public Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? Task.FromResult(UpdateStatus.UserDeclined)
+                : Task.FromResult(editorFilesUpdateStatus);
+
         public GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates) =>
             resolveUnknownGame != null
                 ? resolveUnknownGame(candidates)
@@ -107,6 +117,7 @@ namespace IndustrialPark.Randomizer
         private readonly CancellationToken cancellationToken;
         private readonly UpdateStatus? preflightEditorFilesUpdateStatus;
         private readonly Func<UpdateStatus> checkForUpdatesOnEditorFiles;
+        private readonly Func<CancellationToken, Task<UpdateStatus>> checkForUpdatesOnEditorFilesAsync;
         private readonly Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGameDialog;
         private readonly Func<Platform?> resolveUnknownPlatformDialog;
         private readonly Action<string> showDiagnosticMessage;
@@ -132,7 +143,8 @@ namespace IndustrialPark.Randomizer
                 resolveUnknownGameDialog: null,
                 marshalGame: null,
                 preflightEditorFilesUpdateStatus: preflightEditorFilesUpdateStatus,
-                checkForUpdatesOnEditorFiles: null)
+                checkForUpdatesOnEditorFiles: null,
+                checkForUpdatesOnEditorFilesAsync: null)
         {
         }
 
@@ -148,15 +160,17 @@ namespace IndustrialPark.Randomizer
             Func<IReadOnlyList<GameVersion>, GameVersion?> resolveUnknownGameDialog = null,
             Func<Control, Func<GameVersion?>, CancellationToken, GameVersion?> marshalGame = null,
             UpdateStatus? preflightEditorFilesUpdateStatus = null,
-            Func<UpdateStatus> checkForUpdatesOnEditorFiles = null)
+            Func<UpdateStatus> checkForUpdatesOnEditorFiles = null,
+            Func<CancellationToken, Task<UpdateStatus>> checkForUpdatesOnEditorFilesAsync = null)
         {
             this.archiveHost = archiveHost;
             this.editorFilesFolder = editorFilesFolder;
             this.owner = owner;
             this.cancellationToken = cancellationToken;
             this.preflightEditorFilesUpdateStatus = preflightEditorFilesUpdateStatus;
-            this.checkForUpdatesOnEditorFiles = checkForUpdatesOnEditorFiles
-                ?? (() => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, cancellationToken, owner: owner).GetAwaiter().GetResult());
+            this.checkForUpdatesOnEditorFiles = checkForUpdatesOnEditorFiles;
+            this.checkForUpdatesOnEditorFilesAsync = checkForUpdatesOnEditorFilesAsync
+                ?? (ct => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct, owner: owner));
             this.resolveUnknownGameDialog = resolveUnknownGameDialog ?? ChooseGame.GetGame;
             this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? ChoosePlatformDialog.GetPlatform;
             this.showDiagnosticMessage = showDiagnosticMessage ?? (message => MessageBox.Show(message));
@@ -179,7 +193,35 @@ namespace IndustrialPark.Randomizer
             if (preflightEditorFilesUpdateStatus.HasValue)
                 return preflightEditorFilesUpdateStatus.Value;
 
-            return checkForUpdatesOnEditorFiles();
+            if (checkForUpdatesOnEditorFiles != null)
+                return checkForUpdatesOnEditorFiles();
+
+            return UpdateStatus.AlreadyUpToDate;
+        }
+
+        public async Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(CancellationToken cancellationToken = default)
+        {
+            if (this.cancellationToken.IsCancellationRequested || cancellationToken.IsCancellationRequested)
+                return UpdateStatus.UserDeclined;
+
+            if (preflightEditorFilesUpdateStatus.HasValue)
+                return preflightEditorFilesUpdateStatus.Value;
+
+            using CancellationTokenSource linkedCts =
+                this.cancellationToken.CanBeCanceled && cancellationToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(this.cancellationToken, cancellationToken)
+                    : null;
+            CancellationToken effectiveToken = linkedCts?.Token
+                ?? (cancellationToken.CanBeCanceled ? cancellationToken : this.cancellationToken);
+
+            try
+            {
+                return await checkForUpdatesOnEditorFilesAsync(effectiveToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (effectiveToken.IsCancellationRequested)
+            {
+                return UpdateStatus.UserDeclined;
+            }
         }
 
         public GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates)
