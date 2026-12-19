@@ -15,13 +15,20 @@ namespace IndustrialPark.Randomizer
     {
         private readonly Random random;
         private readonly string editorFilesFolder;
+        private readonly UnimportManifestCache unimportManifestCache;
 
-        private RandomizableArchive(ArchiveLoadContext context, Random random, string editorFilesFolder, out List<AssetError> errors) : base(context, out errors)
+        private RandomizableArchive(
+            ArchiveLoadContext context,
+            Random random,
+            string editorFilesFolder,
+            UnimportManifestCache unimportManifestCache,
+            out List<AssetError> errors) : base(context, out errors)
         {
             this.random = random ?? new Random();
             this.editorFilesFolder = string.IsNullOrEmpty(editorFilesFolder)
                 ? AutomaticUpdater.editorFilesFolder
                 : editorFilesFolder;
+            this.unimportManifestCache = unimportManifestCache;
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
         }
@@ -30,9 +37,17 @@ namespace IndustrialPark.Randomizer
             => Open(path, options, random: null, editorFilesFolder: null);
 
         public static RandomizableArchive Open(string path, ArchiveOpenOptions options, Random random, string editorFilesFolder = null)
+            => Open(path, options, random, editorFilesFolder, unimportManifestCache: null);
+
+        internal static RandomizableArchive Open(
+            string path,
+            ArchiveOpenOptions options,
+            Random random,
+            string editorFilesFolder,
+            UnimportManifestCache unimportManifestCache)
         {
             var result = Open(path, options, (ArchiveLoadContext context, out List<AssetError> errors) =>
-                new RandomizableArchive(context, random, editorFilesFolder, out errors));
+                new RandomizableArchive(context, random, editorFilesFolder, unimportManifestCache, out errors));
             return (RandomizableArchive)result.Archive;
         }
 
@@ -816,18 +831,18 @@ namespace IndustrialPark.Randomizer
 
         public void UnimportHip(string hipFileName)
         {
+            if (unimportManifestCache != null)
+            {
+                uint[] removableAssetIds = unimportManifestCache.GetRemovableAssetIds(hipFileName);
+                for (int i = 0; i < removableAssetIds.Length; i++)
+                    RemoveIfContains(removableAssetIds[i]);
+                return;
+            }
+
             foreach (var entry in Archive.InspectManifest(hipFileName))
             {
-                switch (entry.AssetType.AssetType)
-                {
-                    case AssetType.CollisionTable:
-                    case AssetType.JawDataTable:
-                    case AssetType.LODTable:
-                    case AssetType.SimpleShadowTable:
-                    case AssetType.PipeInfoTable:
-                    case AssetType.SoundInfo:
-                        continue;
-                }
+                if (UnimportManifestCache.IsPreservedAssetType(entry.AssetType.AssetType))
+                    continue;
 
                 RemoveIfContains(entry.AssetID);
             }

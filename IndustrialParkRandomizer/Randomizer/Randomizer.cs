@@ -176,6 +176,8 @@ namespace IndustrialPark.Randomizer
                     ? new Dictionary<string, Dictionary<uint, System.Numerics.Vector3>>(StringComparer.OrdinalIgnoreCase)
                     : null;
 
+            var unimportManifestCache = new UnimportManifestCache(UnimportManifestLoaderForTesting);
+
             RandomizableArchive OpenHipFile(string hipPath, Func<AssetKind, bool> assetTypeFilter = null)
             {
                 var archive = RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
@@ -203,7 +205,7 @@ namespace IndustrialPark.Randomizer
                         scoobyPlatform = resolved;
                         return resolved;
                     }
-                }, random, host.EditorFilesFolder);
+                }, random, host.EditorFilesFolder, unimportManifestCache);
                 OnArchiveOpenedForTesting?.Invoke(archive);
                 return archive;
             }
@@ -700,6 +702,9 @@ namespace IndustrialPark.Randomizer
 
         [JsonIgnore]
         internal Action<RandomizableArchive> OnArchiveOpenedForTesting { get; set; }
+
+        [JsonIgnore]
+        internal Func<string, IReadOnlyList<AssetManifestEntry>> UnimportManifestLoaderForTesting { get; set; }
 
         [JsonIgnore]
         public string INI { get; private set; }
