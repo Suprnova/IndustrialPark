@@ -66,4 +66,5 @@ public sealed class ArchiveVerificationSnapshot
     public IReadOnlySet<uint> KnownAssetIds { get; init; }
     public IReadOnlyDictionary<uint, string> KnownAssetNames { get; init; }
     public IReadOnlySet<uint> ReferencedAssetIds { get; init; }
+    public IReadOnlyDictionary<int, IReadOnlyList<string>> PreCapturedErrorsByRecordIndex { get; init; }
 }

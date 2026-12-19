@@ -704,15 +704,34 @@ public class ArchiveTransformer
         var knownAssetIds = new HashSet<uint>();
         var knownAssetNames = new Dictionary<uint, string>();
         var referencedAssetIds = new HashSet<uint>();
+        Dictionary<int, IReadOnlyList<string>> preCapturedErrors = null;
 
         foreach (AssetHost host in orderedHosts)
         {
             knownAssetIds.Add(host.AssetID);
             knownAssetNames[host.AssetID] = host.AssetName;
 
-            AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
-            if (record.Data != null && !host.IsEvilHopBacked)
-                record = record with { Data = (byte[])record.Data.Clone() };
+            List<string> animationErrors = null;
+            if (host.EvilHopAsset is EvilHop.Assets.AnimationAsset animationAsset &&
+                AnimationAssetWriteValidator.IsRevisedGame(archive.Game))
+            {
+                animationErrors = new List<string>();
+                AnimationAssetWriteValidator.Validate(animationAsset, archive.Game, animationErrors);
+            }
+
+            AssetRecord record;
+            if (animationErrors != null && animationErrors.Count > 0)
+            {
+                record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: false);
+                preCapturedErrors ??= new Dictionary<int, IReadOnlyList<string>>();
+                preCapturedErrors[orderedRecords.Count] = animationErrors;
+            }
+            else
+            {
+                record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
+                if (record.Data != null && !host.IsEvilHopBacked)
+                    record = record with { Data = (byte[])record.Data.Clone() };
+            }
             orderedRecords.Add(record);
 
             if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
@@ -768,7 +787,8 @@ public class ArchiveTransformer
             OrderedRecords = orderedRecords,
             KnownAssetIds = knownAssetIds,
             KnownAssetNames = knownAssetNames,
-            ReferencedAssetIds = referencedAssetIds
+            ReferencedAssetIds = referencedAssetIds,
+            PreCapturedErrorsByRecordIndex = preCapturedErrors
         };
     }
 
@@ -878,6 +898,16 @@ public class ArchiveTransformer
             cancellationToken.ThrowIfCancellationRequested();
 
             AssetRecord record = snapshot.OrderedRecords[i];
+            if (snapshot.PreCapturedErrorsByRecordIndex != null &&
+                snapshot.PreCapturedErrorsByRecordIndex.TryGetValue(i, out IReadOnlyList<string> preCapturedErrors))
+            {
+                foreach (string s in preCapturedErrors)
+                    result.Add($"[{AssetTypeContainer.AssetTypeToString(record.AssetType)}] {record.AssetName}: " + s);
+
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, record.AssetName));
+                continue;
+            }
+
             try
             {
                 AssetHost detachedHost = Archive.CreateAssetHostForStorage(

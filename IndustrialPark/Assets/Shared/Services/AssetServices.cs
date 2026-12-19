@@ -200,6 +200,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         if (viewType == null)
         {
             VerifyEvilHopEvents(instance, result);
+            VerifyAnimationAsset(instance, result);
 
             if (instance is EvilHop.Assets.IHasModel hasModel)
             {
@@ -395,6 +396,12 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         {
             LinkEventValidation.VerifySendEvent(game, progressEvent.ParamEvent, result);
         }
+    }
+
+    private void VerifyAnimationAsset(object instance, List<string> result)
+    {
+        if (game.HasValue && instance is EvilHop.Assets.AnimationAsset animationAsset)
+            AnimationAssetWriteValidator.Validate(animationAsset, game.Value, result);
     }
 
     private static readonly ConcurrentDictionary<Type, Type> EnumerableElementTypeCache = new();
