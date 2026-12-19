@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilPayloadAsset = EvilHop.Assets.PayloadAsset;
 
 namespace IndustrialPark;
 
@@ -257,7 +258,9 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
     private PropertyDescriptor[] BuildUnfilteredProperties(ICustomTypeDescriptor baseDescriptor, Type targetType)
     {
         PropertyDescriptorCollection baseProps = baseDescriptor.GetProperties();
-        var result = new PropertyDescriptor[baseProps.Count];
+        bool appendPayloadData = typeof(EvilPayloadAsset).IsAssignableFrom(targetType) &&
+            baseProps.Find(PayloadDataPropertyDescriptor.PropertyName, ignoreCase: false) == null;
+        var result = new PropertyDescriptor[baseProps.Count + (appendPayloadData ? 1 : 0)];
         bool isEvilHopTarget = IsEvilHopType(targetType);
         bool isEvilHopAsset = typeof(EvilAsset).IsAssignableFrom(targetType);
 
@@ -303,6 +306,21 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             result[i] = (hasPropOverride || hasPropTypeOverride)
                 ? new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride, this, targetType)
                 : prop;
+        }
+
+        if (appendPayloadData)
+        {
+            PropertyDescriptor payloadDataProp = new PayloadDataPropertyDescriptor();
+            bool hasPropOverride = registry.TryGetPropertyOverrideWithOwner(
+                targetType,
+                payloadDataProp.Name,
+                out var propOverride,
+                out _);
+            bool hasPropTypeOverride = registry.TryGetTypeOverride(payloadDataProp.PropertyType, out var propTypeOverride);
+
+            result[baseProps.Count] = (hasPropOverride || hasPropTypeOverride)
+                ? new MetadataOverlayPropertyDescriptor(payloadDataProp, propOverride, propTypeOverride, this, targetType)
+                : payloadDataProp;
         }
 
         return result;
