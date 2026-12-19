@@ -98,64 +98,11 @@ public partial class AssetRenderer
         }
     }
 
-    private AssetJSP[] GetRenderableJSPsArray()
-    {
-        var adapters = GetJspRenderAdaptersArray();
-        var cached = renderableJspsCache;
-        if (cached != null && ReferenceEquals(cached.Source, adapters))
-            return cached.Values;
+    private AssetJSP[] GetRenderableJSPsArray() =>
+        jspRegistry.GetRenderableJspsArray();
 
-        lock (renderableJSPs)
-        {
-            adapters = GetJspRenderAdaptersArray();
-            cached = renderableJspsCache;
-            if (cached != null && ReferenceEquals(cached.Source, adapters))
-                return cached.Values;
-
-            AssetJSP[] projected;
-            if (adapters.Length == 0)
-            {
-                projected = Array.Empty<AssetJSP>();
-            }
-            else
-            {
-                projected = new AssetJSP[adapters.Length];
-                for (int i = 0; i < adapters.Length; i++)
-                    projected[i] = adapters[i].JspAsset;
-            }
-
-            renderableJspsCache = new DerivedSnapshotCache<JspRenderAdapter, AssetJSP>(adapters, projected);
-            RenderableJSPsSnapshotRebuilds++;
-            return projected;
-        }
-    }
-
-    private JspRenderAdapter[] GetJspRenderAdaptersArray()
-    {
-        var snapshot = jspRenderAdaptersSnapshot;
-        if (snapshot != null)
-            return snapshot;
-
-        lock (renderableJSPs)
-        {
-            snapshot = jspRenderAdaptersSnapshot;
-            if (snapshot != null)
-                return snapshot;
-
-            if (renderableJSPs.Count == 0)
-                snapshot = Array.Empty<JspRenderAdapter>();
-            else
-            {
-                snapshot = new JspRenderAdapter[renderableJSPs.Count];
-                int index = 0;
-                for (var node = renderableJSPs.First; node != null; node = node.Next)
-                    snapshot[index++] = GetOrCreateJspRenderAdapterForSnapshotLocked(node.Value);
-            }
-            jspRenderAdaptersSnapshot = snapshot;
-            JspRenderAdaptersSnapshotRebuilds++;
-            return snapshot;
-        }
-    }
+    private JspRenderAdapter[] GetJspRenderAdaptersArray() =>
+        jspRegistry.GetAdaptersArray();
 
     public ImmutableArray<IAssetRenderAdapter> GetRenderAdaptersSnapshot() =>
         ImmutableCollectionsMarshal.AsImmutableArray(GetRenderAdaptersArray());

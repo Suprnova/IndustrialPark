@@ -1,11 +1,31 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Runtime.CompilerServices;
 
 namespace IndustrialPark;
 
 public partial class AssetRenderer
 {
+    private readonly struct HostSubscriptionKey : IEquatable<HostSubscriptionKey>
+    {
+        public Archive Archive { get; }
+        public AssetHost Host { get; }
+
+        public HostSubscriptionKey(Archive archive, AssetHost host)
+        {
+            Archive = archive;
+            Host = host;
+        }
+
+        public bool Equals(HostSubscriptionKey other) =>
+            ReferenceEquals(Archive, other.Archive) && ReferenceEquals(Host, other.Host);
+
+        public override bool Equals(object obj) => obj is HostSubscriptionKey other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(Archive), RuntimeHelpers.GetHashCode(Host));
+    }
     public void SetupAssetById(Asset asset)
     {
         if (asset == null)
