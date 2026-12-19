@@ -129,7 +129,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
     internal static void NotifyAssetsChanged<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
-        Func<TArchive, IDisposable> beginTransactionScope)
+        Func<TArchive, IDisposable> beginTransactionScope,
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null)
         where TArchive : class
     {
         if (hosts == null)
@@ -163,7 +164,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
         foreach (var archive in archiveOrder)
         {
-            using (beginTransactionScope(archive))
+            using (beginTransactionScope?.Invoke(archive))
+            using (beginPropertyChangeBatch?.Invoke(archive))
             {
                 foreach (var host in groupedHosts[archive])
                 {
@@ -184,26 +186,55 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         }
     }
 
-    private ArchiveEditor ResolveArchiveEditorForSlotHost(AssetHost host)
+    private static Dictionary<Archive, ArchiveEditor> BuildArchiveEditorMap(ArchiveEditorManager archiveManager)
+    {
+        var editors = archiveManager?.ArchiveEditors;
+        if (editors == null)
+            return null;
+
+        var map = new Dictionary<Archive, ArchiveEditor>(editors.Count, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < editors.Count; i++)
+        {
+            var editor = editors[i];
+            if (editor?.archive != null)
+                map.TryAdd(editor.archive, editor);
+        }
+
+        return map;
+    }
+
+    private Func<AssetHost, ArchiveEditor> CreatePerCallArchiveEditorResolver()
     {
         var archiveManager = Program.ArchiveManager;
+        if (archiveManager == null)
+            return static _ => null;
+
+        var editorByArchive = BuildArchiveEditorMap(archiveManager);
+        return host => ResolveArchiveEditorForSlotHost(host, archiveManager, editorByArchive);
+    }
+
+    private ArchiveEditor ResolveArchiveEditorForSlotHost(
+        AssetHost host,
+        ArchiveEditorManager archiveManager,
+        IReadOnlyDictionary<Archive, ArchiveEditor> editorByArchive)
+    {
         if (archiveManager == null || host == null)
             return null;
 
-        if (session.TryGetOwnerArchive(host, out var ownerArchive))
+        if (session.TryGetOwnerArchive(host, out var ownerArchive) &&
+            editorByArchive != null &&
+            editorByArchive.TryGetValue(ownerArchive, out var matched))
         {
-            var matched = archiveManager.ArchiveEditors.FirstOrDefault(ae => ReferenceEquals(ae.archive, ownerArchive));
-            if (matched != null)
-                return matched;
+            return matched;
         }
 
         return archiveManager.ArchiveEditorContainingAsset(host);
     }
 
     private IAssetPropertyChangeNotifier CreatePropertyChangeNotifierForGrid() =>
-        CreatePropertyChangeNotifier(
+        new MultiAssetPropertyChangeNotifier<ArchiveEditor>(
             session.AssetHosts,
-            ResolveArchiveEditorForSlotHost,
+            CreatePerCallArchiveEditorResolver,
             ae => ae.BeginTransactionScope(),
             () => Program.MainForm?.gizmoManager?.InvalidatePlacementCache(),
             () =>
@@ -211,7 +242,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
                 if (!IsDisposed && !Disposing && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
                     propertyGridAsset.Refresh();
             },
-            session.SuppressNotifications);
+            session.SuppressNotifications,
+            ae => ae.BeginPropertyChangeBatch());
 
     internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
@@ -219,30 +251,34 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         Func<TArchive, IDisposable> beginTransactionScope,
         Action invalidatePlacementCache = null,
         Action refreshGrid = null,
-        Func<IDisposable> suppressSelfRefresh = null)
+        Func<IDisposable> suppressSelfRefresh = null,
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null)
         where TArchive : class =>
         new MultiAssetPropertyChangeNotifier<TArchive>(
             hosts,
-            resolveArchive,
+            () => resolveArchive,
             beginTransactionScope,
             invalidatePlacementCache,
             refreshGrid,
-            suppressSelfRefresh);
+            suppressSelfRefresh,
+            beginPropertyChangeBatch);
 
     private sealed class MultiAssetPropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
-        Func<AssetHost, TArchive> resolveArchive,
+        Func<Func<AssetHost, TArchive>> createArchiveResolver,
         Func<TArchive, IDisposable> beginTransactionScope,
         Action invalidatePlacementCache,
         Action refreshGrid,
-        Func<IDisposable> suppressSelfRefresh) : IAssetPropertyChangeNotifier
+        Func<IDisposable> suppressSelfRefresh,
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null) : IAssetPropertyChangeNotifier
         where TArchive : class
     {
         public void NotifyPropertyChanged()
         {
+            var resolveArchive = createArchiveResolver?.Invoke();
             using (suppressSelfRefresh?.Invoke())
             {
-                NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope);
+                NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope, beginPropertyChangeBatch);
             }
 
             invalidatePlacementCache?.Invoke();
@@ -252,12 +288,14 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
     private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
     {
+        var resolveArchive = CreatePerCallArchiveEditorResolver();
         using (session.SuppressNotifications())
         {
             NotifyAssetsChanged(
                 session.AssetHosts,
-                ResolveArchiveEditorForSlotHost,
-                ae => ae.BeginTransactionScope());
+                resolveArchive,
+                ae => ae.BeginTransactionScope(),
+                ae => ae.BeginPropertyChangeBatch());
         }
 
         Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
