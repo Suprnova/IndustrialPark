@@ -154,29 +154,29 @@ public class ArchiveWorkspaceCoordinatorTests
     [Fact]
     public void TryWriteClipboardPayload_AndPasteToTargetEditor_HandleEmptyErrorAndNoTarget()
     {
-        Assert.True(ArchiveWorkspaceCoordinator.TryWriteClipboardPayload([], out string emptyErr, _ => throw new InvalidOperationException("should not write")));
+        Assert.True(ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload([], out string emptyErr, _ => throw new InvalidOperationException("should not write")));
         Assert.Null(emptyErr);
 
         string written = null;
         var record = new AssetRecord("clip_mrkr", new AssetKind(AssetType.Marker), AssetFlags.None, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
         var clip = new AssetClipboard(record, null, null, GameVersion.BFBB);
-        Assert.True(ArchiveWorkspaceCoordinator.TryWriteClipboardPayload([clip], out string okErr, s => written = s));
+        Assert.True(ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload([clip], out string okErr, s => written = s));
         Assert.Null(okErr);
         Assert.NotNull(written);
 
-        Assert.False(ArchiveWorkspaceCoordinator.TryWriteClipboardPayload(
+        Assert.False(ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload(
             [clip],
             out string failErr,
             _ => throw new InvalidOperationException("clipboard locked")));
         Assert.Contains("clipboard locked", failErr);
 
         bool warned = false;
-        Assert.False(ArchiveWorkspaceCoordinator.PasteToTargetEditor<FakeEditor>(
+        Assert.False(ArchiveWorkspaceMutationCoordinator.PasteToTargetEditor<FakeEditor>(
             () => null, _ => { }, () => warned = true));
         Assert.True(warned);
 
         var editor = new FakeEditor("e");
-        Assert.True(ArchiveWorkspaceCoordinator.PasteToTargetEditor(
+        Assert.True(ArchiveWorkspaceMutationCoordinator.PasteToTargetEditor(
             () => editor, e => e.PasteCount++, () => { }));
         Assert.Equal(1, editor.PasteCount);
     }
@@ -194,7 +194,7 @@ public class ArchiveWorkspaceCoordinatorTests
             var e1 = new FakeEditor("e1", a1);
             var e2 = new FakeEditor("e2", a2);
 
-            ArchiveWorkspaceCoordinator.DeleteHosts(
+            ArchiveWorkspaceMutationCoordinator.DeleteHosts(
                 [h1, h3, h2, h1],
                 h => ContainsHost(a1, h) ? e1 : e2,
                 e => { e.TransactionCount++; return new TrackingScope(() => { }); },
@@ -225,7 +225,7 @@ public class ArchiveWorkspaceCoordinatorTests
             e1.Selected.Add(h1);
 
             bool invalidated = false;
-            ArchiveWorkspaceCoordinator.DropSelectedAssets(
+            ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(
                 [e1, e2],
                 e => { e.PropertyBatchCount++; return new TrackingScope(() => e.PropertyBatchDisposedCount++); },
                 e => e.Selected,
@@ -238,7 +238,7 @@ public class ArchiveWorkspaceCoordinatorTests
             Assert.Equal(1, e2.PropertyBatchDisposedCount);
 
             Assert.Throws<InvalidOperationException>((Action)(() =>
-                ArchiveWorkspaceCoordinator.DropSelectedAssets(
+                ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(
                     [e1, e2],
                     e => { e.PropertyBatchCount++; return new TrackingScope(() => e.PropertyBatchDisposedCount++); },
                     e => e.Selected,
@@ -268,8 +268,8 @@ public class ArchiveWorkspaceCoordinatorTests
             e1.Selected.Add(h1);
             e2.Selected.Add(h2);
 
-            var workspace = new ArchiveWorkspaceCoordinator();
-            workspace.ToggleHideSelectedHosts(
+            var visibility = new ArchiveWorkspaceVisibilityCoordinator();
+            visibility.ToggleHideSelectedHosts(
                 [e1, e2],
                 e => e.Selected,
                 (e, h) => ContainsHost(e.Archive, h),
@@ -277,15 +277,15 @@ public class ArchiveWorkspaceCoordinatorTests
                 (e, hosts) => { foreach (var h in hosts) e.Hidden.Remove(h); },
                 (e, hosts) => { e.Selected.Clear(); e.Selected.AddRange(hosts); });
 
-            Assert.True(workspace.HasLatestHiddenHosts);
+            Assert.True(visibility.HasLatestHiddenHosts);
             Assert.Contains(h1, e1.Hidden);
             Assert.Contains(h2, e2.Hidden);
 
             // Closing e2 prunes h2 so unhiding only restores h1
-            workspace.PruneClosedEditorHiddenHosts([e1], e2, (e, h) => ContainsHost(e.Archive, h));
-            Assert.True(workspace.HasLatestHiddenHosts);
+            visibility.PruneClosedEditorHiddenHosts([e1], e2, (e, h) => ContainsHost(e.Archive, h));
+            Assert.True(visibility.HasLatestHiddenHosts);
 
-            workspace.ToggleHideSelectedHosts(
+            visibility.ToggleHideSelectedHosts(
                 [e1],
                 e => e.Selected,
                 (e, h) => ContainsHost(e.Archive, h),
@@ -293,7 +293,7 @@ public class ArchiveWorkspaceCoordinatorTests
                 (e, hosts) => { foreach (var h in hosts) e.Hidden.Remove(h); },
                 (e, hosts) => { e.Selected.Clear(); e.Selected.AddRange(hosts); });
 
-            Assert.False(workspace.HasLatestHiddenHosts);
+            Assert.False(visibility.HasLatestHiddenHosts);
             Assert.Empty(e1.Hidden);
             Assert.Equal([h1], e1.Selected);
         }
@@ -316,14 +316,14 @@ public class ArchiveWorkspaceCoordinatorTests
             var e2 = new FakeEditor("e2", a2);
             e1.Selected.Add(h1);
 
-            Assert.True(ArchiveWorkspaceCoordinator.OpenHeaderEditor(
+            Assert.True(ArchiveWorkspaceMutationCoordinator.OpenHeaderEditor(
                 [e1, e2], e => e.Selected.Count > 0, e => e.Selected, (e, _) => e.HeaderEdits++));
             Assert.Equal(1, e1.HeaderEdits);
 
-            Assert.True(ArchiveWorkspaceCoordinator.UnhideAllAssets([e1, e2], e => e.Archive != null, e => ReferenceEquals(e, e2)));
+            Assert.True(ArchiveWorkspaceVisibilityCoordinator.UnhideAllAssets([e1, e2], e => e.Archive != null, e => ReferenceEquals(e, e2)));
 
             bool e2Cleared = false;
-            bool placed = ArchiveWorkspaceCoordinator.PlaceTemplatesAt(
+            bool placed = ArchiveWorkspaceMutationCoordinator.PlaceTemplatesAt(
                 [e1, e2],
                 AssetTemplate.Marker,
                 [new Vector3(1, 2, 3)],
