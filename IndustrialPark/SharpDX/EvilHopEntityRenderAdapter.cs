@@ -181,6 +181,23 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             shouldDraw: true);
     }
 
+    float? IAssetPickAdapter.GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray) =>
+        GetIntersectionPositionAfterBoxCheck(renderer, ray);
+
+    internal virtual float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        return EntityRenderAdapterHelpers.RaycastModelOrCubeAfterBoxCheck(
+            renderer,
+            ray,
+            ResolveRenderModelId(renderer),
+            pickWorld,
+            shouldDraw: true);
+    }
+
     public override float GetDistanceFrom(Vector3 cameraPosition) =>
         BoundingBoxMath.DistanceToBoundingBoxOrOrigin(cameraPosition, in boundingBox, PositionVector);
 

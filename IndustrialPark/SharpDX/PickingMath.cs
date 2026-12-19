@@ -1,13 +1,33 @@
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace IndustrialPark;
 
 public static class PickingMath
 {
     private const float SingularEpsilon = 1e-24f;
+    private const int StackAllocAtomicLimit = 64;
+
+    private readonly struct AtomicCandidate : IComparable<AtomicCandidate>
+    {
+        public readonly float BoxDistance;
+        public readonly int Start;
+        public readonly int End;
+
+        public AtomicCandidate(float boxDistance, int start, int end)
+        {
+            BoxDistance = boxDistance;
+            Start = start;
+            End = end;
+        }
+
+        public int CompareTo(AtomicCandidate other) => BoxDistance.CompareTo(other.BoxDistance);
+    }
 
     public static float GetMaxPickDistance(bool isDrawingUI, float farPlane) =>
         isDrawingUI ? 2f * farPlane + 1f : farPlane + 1f;
@@ -126,73 +146,85 @@ public static class PickingMath
             return null;
 
         float? smallestLocalDistance = null;
-        int vertexCount = vertices.Count;
+        int triangleCount = triangles.Count;
 
         if (atomicBounds == null || atomicBounds.Count == 0)
         {
-            for (int i = 0; i < triangles.Count; i++)
+            if (vertices is List<Vector3> vertexList && triangles is List<PickingTriangle> triangleList)
             {
-                PickingTriangle t = triangles[i];
-                if ((uint)t.Vertex1 >= (uint)vertexCount ||
-                    (uint)t.Vertex2 >= (uint)vertexCount ||
-                    (uint)t.Vertex3 >= (uint)vertexCount)
-                    continue;
-
-                Vector3 v1 = vertices[t.Vertex1];
-                Vector3 v2 = vertices[t.Vertex2];
-                Vector3 v3 = vertices[t.Vertex3];
-
-                if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) &&
-                    (!smallestLocalDistance.HasValue || distance < smallestLocalDistance.Value))
-                {
-                    smallestLocalDistance = distance;
-                }
+                RaycastTriangleRange(
+                    localRay,
+                    CollectionsMarshal.AsSpan(vertexList),
+                    CollectionsMarshal.AsSpan(triangleList),
+                    0,
+                    triangleCount,
+                    ref smallestLocalDistance);
+            }
+            else
+            {
+                RaycastTriangleRange(localRay, vertices, triangles, 0, triangleCount, ref smallestLocalDistance);
             }
         }
         else
         {
-            for (int a = 0; a < atomicBounds.Count; a++)
+            int atomicCount = atomicBounds.Count;
+            AtomicCandidate[] rented = atomicCount > StackAllocAtomicLimit
+                ? ArrayPool<AtomicCandidate>.Shared.Rent(atomicCount)
+                : null;
+            Span<AtomicCandidate> candidates = rented != null
+                ? rented.AsSpan(0, atomicCount)
+                : stackalloc AtomicCandidate[StackAllocAtomicLimit];
+
+            try
             {
-                var bounds = atomicBounds[a];
-                if (!bounds.HasGeometry || bounds.TriangleCount <= 0)
-                    continue;
-
-                BoundingBox atomicBox = bounds.BoundingBox;
-                if (IsValidBoundingBox(in atomicBox))
+                int candidateCount = 0;
+                if (atomicBounds is List<RenderWareModelFile.AtomicBounds> atomicList)
                 {
-                    if (!localRay.Intersects(ref atomicBox, out float boxDistance))
-                        continue;
-
-                    if (smallestLocalDistance.HasValue && boxDistance >= smallestLocalDistance.Value)
-                        continue;
+                    ReadOnlySpan<RenderWareModelFile.AtomicBounds> atomicSpan = CollectionsMarshal.AsSpan(atomicList);
+                    for (int a = 0; a < atomicSpan.Length; a++)
+                        TryCollectTransformedAtomicCandidate(in atomicSpan[a], localRay, triangleCount, candidates, ref candidateCount);
                 }
-
-                long rawStart = bounds.TriangleStart;
-                long rawEnd = rawStart + bounds.TriangleCount;
-                if (rawEnd <= 0 || rawStart >= triangles.Count)
-                    continue;
-
-                int start = rawStart < 0 ? 0 : (int)rawStart;
-                int end = rawEnd > triangles.Count ? triangles.Count : (int)rawEnd;
-
-                for (int i = start; i < end; i++)
+                else
                 {
-                    PickingTriangle t = triangles[i];
-                    if ((uint)t.Vertex1 >= (uint)vertexCount ||
-                        (uint)t.Vertex2 >= (uint)vertexCount ||
-                        (uint)t.Vertex3 >= (uint)vertexCount)
-                        continue;
-
-                    Vector3 v1 = vertices[t.Vertex1];
-                    Vector3 v2 = vertices[t.Vertex2];
-                    Vector3 v3 = vertices[t.Vertex3];
-
-                    if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) &&
-                        (!smallestLocalDistance.HasValue || distance < smallestLocalDistance.Value))
+                    for (int a = 0; a < atomicCount; a++)
                     {
-                        smallestLocalDistance = distance;
+                        RenderWareModelFile.AtomicBounds bounds = atomicBounds[a];
+                        TryCollectTransformedAtomicCandidate(in bounds, localRay, triangleCount, candidates, ref candidateCount);
                     }
                 }
+
+                if (candidateCount > 1)
+                    candidates.Slice(0, candidateCount).Sort();
+
+                if (vertices is List<Vector3> vertexList && triangles is List<PickingTriangle> triangleList)
+                {
+                    ReadOnlySpan<Vector3> vertexSpan = CollectionsMarshal.AsSpan(vertexList);
+                    ReadOnlySpan<PickingTriangle> triangleSpan = CollectionsMarshal.AsSpan(triangleList);
+                    for (int i = 0; i < candidateCount; i++)
+                    {
+                        ref readonly AtomicCandidate candidate = ref candidates[i];
+                        if (smallestLocalDistance.HasValue && candidate.BoxDistance >= smallestLocalDistance.Value)
+                            break;
+
+                        RaycastTriangleRange(localRay, vertexSpan, triangleSpan, candidate.Start, candidate.End, ref smallestLocalDistance);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < candidateCount; i++)
+                    {
+                        ref readonly AtomicCandidate candidate = ref candidates[i];
+                        if (smallestLocalDistance.HasValue && candidate.BoxDistance >= smallestLocalDistance.Value)
+                            break;
+
+                        RaycastTriangleRange(localRay, vertices, triangles, candidate.Start, candidate.End, ref smallestLocalDistance);
+                    }
+                }
+            }
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<AtomicCandidate>.Shared.Return(rented);
             }
         }
 
@@ -203,6 +235,98 @@ public static class PickingMath
         Vector3 worldHit = Vector3.TransformCoordinate(localHit, worldTransform);
         float worldDistance = Vector3.Distance(worldRay.Position, worldHit);
         return float.IsFinite(worldDistance) ? worldDistance : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void TryCollectTransformedAtomicCandidate(
+        in RenderWareModelFile.AtomicBounds bounds,
+        Ray localRay,
+        int triangleCount,
+        Span<AtomicCandidate> candidates,
+        ref int candidateCount)
+    {
+        if (!bounds.HasGeometry || bounds.TriangleCount <= 0)
+            return;
+
+        float boxDistance;
+        BoundingBox atomicBox = bounds.BoundingBox;
+        if (IsValidBoundingBox(in atomicBox))
+        {
+            if (!localRay.Intersects(ref atomicBox, out boxDistance))
+                return;
+        }
+        else
+        {
+            boxDistance = float.NegativeInfinity;
+        }
+
+        long rawStart = bounds.TriangleStart;
+        long rawEnd = rawStart + bounds.TriangleCount;
+        if (rawEnd <= 0 || rawStart >= triangleCount)
+            return;
+
+        int start = rawStart < 0 ? 0 : (int)rawStart;
+        int end = rawEnd > triangleCount ? triangleCount : (int)rawEnd;
+        candidates[candidateCount++] = new AtomicCandidate(boxDistance, start, end);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void RaycastTriangleRange(
+        Ray ray,
+        ReadOnlySpan<Vector3> vertices,
+        ReadOnlySpan<PickingTriangle> triangles,
+        int start,
+        int end,
+        ref float? smallestDistance)
+    {
+        uint vertexCount = (uint)vertices.Length;
+        for (int i = start; i < end; i++)
+        {
+            PickingTriangle t = triangles[i];
+            if ((uint)t.Vertex1 >= vertexCount ||
+                (uint)t.Vertex2 >= vertexCount ||
+                (uint)t.Vertex3 >= vertexCount)
+                continue;
+
+            Vector3 v1 = vertices[t.Vertex1];
+            Vector3 v2 = vertices[t.Vertex2];
+            Vector3 v3 = vertices[t.Vertex3];
+
+            if (ray.Intersects(ref v1, ref v2, ref v3, out float distance) &&
+                (!smallestDistance.HasValue || distance < smallestDistance.Value))
+            {
+                smallestDistance = distance;
+            }
+        }
+    }
+
+    internal static void RaycastTriangleRange(
+        Ray ray,
+        IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<PickingTriangle> triangles,
+        int start,
+        int end,
+        ref float? smallestDistance)
+    {
+        uint vertexCount = (uint)vertices.Count;
+        for (int i = start; i < end; i++)
+        {
+            PickingTriangle t = triangles[i];
+            if ((uint)t.Vertex1 >= vertexCount ||
+                (uint)t.Vertex2 >= vertexCount ||
+                (uint)t.Vertex3 >= vertexCount)
+                continue;
+
+            Vector3 v1 = vertices[t.Vertex1];
+            Vector3 v2 = vertices[t.Vertex2];
+            Vector3 v3 = vertices[t.Vertex3];
+
+            if (ray.Intersects(ref v1, ref v2, ref v3, out float distance) &&
+                (!smallestDistance.HasValue || distance < smallestDistance.Value))
+            {
+                smallestDistance = distance;
+            }
+        }
     }
 
     private static bool IsFinite(Vector3 value) =>

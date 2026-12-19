@@ -188,6 +188,21 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
             shouldDraw: true,
             fallbackScale: 1f);
     }
+
+    internal override float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        return EntityRenderAdapterHelpers.RaycastModelOrPyramidAfterBoxCheck(
+            renderer,
+            ray,
+            ResolveRenderModelId(renderer),
+            pickWorld,
+            shouldDraw: true,
+            fallbackScale: 1f);
+    }
 }
 
 public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapter

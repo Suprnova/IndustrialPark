@@ -113,6 +113,24 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
         return null;
     }
 
+    internal override float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        if (trigger.Kind == TriggerAsset.Shape.Box)
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
+
+        if (trigger.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere)
+        {
+            if (ray.Intersects(ref boundingSphere))
+                return RenderGeometryMath.TriangleIntersection(ray, renderer?.sphereTriangles, renderer?.sphereVertices, world);
+            return null;
+        }
+
+        return RenderGeometryMath.TriangleIntersection(ray, renderer?.cylinderTriangles, renderer?.cylinderVertices, world);
+    }
+
     public override float GetDistanceFrom(Vector3 cameraPosition)
     {
         if (trigger.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere)

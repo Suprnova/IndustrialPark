@@ -256,6 +256,21 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
             shouldDraw: true,
             fallbackScale: 1f);
     }
+
+    internal override float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = MovementPreview ? LocalWorld(renderer) : world;
+        return EntityRenderAdapterHelpers.RaycastModelOrPyramidAfterBoxCheck(
+            renderer,
+            ray,
+            ResolveRenderModelId(renderer),
+            pickWorld,
+            shouldDraw: true,
+            fallbackScale: 1f);
+    }
 }
 
 public sealed class TrigEntityRenderAdapter : EntityRenderAdapter
@@ -352,6 +367,24 @@ public sealed class TrigEntityRenderAdapter : EntityRenderAdapter
         }
 
         return null;
+    }
+
+    internal override float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        if (trig.Shape == TriggerShape.Box)
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
+
+        if (trig.Shape == TriggerShape.Sphere)
+        {
+            if (ray.Intersects(ref boundingSphere))
+                return RenderGeometryMath.TriangleIntersection(ray, renderer?.sphereTriangles, renderer?.sphereVertices, world);
+            return null;
+        }
+
+        return RenderGeometryMath.TriangleIntersection(ray, renderer?.cylinderTriangles, renderer?.cylinderVertices, world);
     }
 
     public override float GetDistanceFrom(Vector3 cameraPosition)
