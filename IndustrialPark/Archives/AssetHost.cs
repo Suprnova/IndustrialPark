@@ -675,7 +675,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
                 EvilHopAsset.Physical.Alignment = Alignment;
                 EvilHopSelfIdSync.Sync(EvilHopAsset, assetIdValue, preserveExistingSpecialIds: true);
-                EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(EvilHopAsset);
+                EvilHopEffectDynamicSync.SyncPolymorphicDiscriminators(EvilHopAsset);
 
                 var profile = ResolveProfile(FormatProfile, game, platform);
                 data = AssetCodec.Write(EvilHopAsset, profile);

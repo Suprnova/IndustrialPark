@@ -133,4 +133,214 @@ internal static class EvilHopEffectDynamicSync
         if (TryGetSystemType(pg.Settings, out byte systemType))
             physical.SystemType = systemType;
     }
+
+    internal static bool TryGetPlatformType(Motion motion, out PlatformType platformType)
+    {
+        switch (motion)
+        {
+            case EntityMotion.ExtendRetract:
+                platformType = PlatformType.ExtendRetract;
+                return true;
+            case EntityMotion.Orbit:
+                platformType = PlatformType.Orbit;
+                return true;
+            case EntityMotion.Spline:
+                platformType = PlatformType.Spline;
+                return true;
+            case EntityMotion.MovePoint:
+                platformType = PlatformType.MovePoint;
+                return true;
+            case EntityMotion.Mechanism:
+                platformType = PlatformType.Mechanism;
+                return true;
+            case EntityMotion.Pendulum:
+                platformType = PlatformType.Pendulum;
+                return true;
+            case PlatformMotion.ConveyorBelt:
+                platformType = PlatformType.ConveyorBelt;
+                return true;
+            case PlatformMotion.Falling:
+                platformType = PlatformType.Falling;
+                return true;
+            case PlatformMotion.ForwardReturn:
+                platformType = PlatformType.ForwardReturn;
+                return true;
+            case PlatformMotion.Breakaway:
+                platformType = PlatformType.Breakaway;
+                return true;
+            case PlatformMotion.Springboard:
+                platformType = PlatformType.Springboard;
+                return true;
+            case PlatformMotion.TeeterTotter:
+                platformType = PlatformType.TeeterTotter;
+                return true;
+            case PlatformMotion.Paddle:
+                platformType = PlatformType.Paddle;
+                return true;
+            case PlatformMotion.FullyManipulable:
+                platformType = PlatformType.FullyManipulable;
+                return true;
+            default:
+                platformType = default;
+                return false;
+        }
+    }
+
+    internal static bool IsCompatibleParticleEmitterKind(ParticleEmitterAsset.ShapeKind kind, ParticleEmitterShape shape) =>
+        (kind, shape) switch
+        {
+            (ParticleEmitterAsset.ShapeKind.Point, ParticleEmitterShape.Point) => true,
+            (ParticleEmitterAsset.ShapeKind.CircleEdge or ParticleEmitterAsset.ShapeKind.Circle or ParticleEmitterAsset.ShapeKind.OCircleEdge or ParticleEmitterAsset.ShapeKind.OCircle, ParticleEmitterShape.Circle) => true,
+            (ParticleEmitterAsset.ShapeKind.RectEdge or ParticleEmitterAsset.ShapeKind.Rect, ParticleEmitterShape.Rectangle) => true,
+            (ParticleEmitterAsset.ShapeKind.Line, ParticleEmitterShape.Line) => true,
+            (ParticleEmitterAsset.ShapeKind.Volume, ParticleEmitterShape.Volume) => true,
+            (ParticleEmitterAsset.ShapeKind.SphereEdge1 or ParticleEmitterAsset.ShapeKind.Sphere or ParticleEmitterAsset.ShapeKind.SphereEdge2 or ParticleEmitterAsset.ShapeKind.SphereEdge3, ParticleEmitterShape.Sphere) => true,
+            (ParticleEmitterAsset.ShapeKind.OffsetPoint, ParticleEmitterShape.OffsetPoint) => true,
+            (ParticleEmitterAsset.ShapeKind.VCylEdge, ParticleEmitterShape.Cylinder) => true,
+            (ParticleEmitterAsset.ShapeKind.EntityBone, ParticleEmitterShape.EntityBone) => true,
+            (ParticleEmitterAsset.ShapeKind.EntityBound, ParticleEmitterShape.EntityBound) => true,
+            _ => false
+        };
+
+    internal static bool TryGetDefaultParticleEmitterKind(ParticleEmitterShape shape, out ParticleEmitterAsset.ShapeKind kind)
+    {
+        switch (shape)
+        {
+            case ParticleEmitterShape.Point:
+                kind = ParticleEmitterAsset.ShapeKind.Point;
+                return true;
+            case ParticleEmitterShape.Circle:
+                kind = ParticleEmitterAsset.ShapeKind.Circle;
+                return true;
+            case ParticleEmitterShape.Rectangle:
+                kind = ParticleEmitterAsset.ShapeKind.Rect;
+                return true;
+            case ParticleEmitterShape.Line:
+                kind = ParticleEmitterAsset.ShapeKind.Line;
+                return true;
+            case ParticleEmitterShape.Volume:
+                kind = ParticleEmitterAsset.ShapeKind.Volume;
+                return true;
+            case ParticleEmitterShape.Sphere:
+                kind = ParticleEmitterAsset.ShapeKind.Sphere;
+                return true;
+            case ParticleEmitterShape.OffsetPoint:
+                kind = ParticleEmitterAsset.ShapeKind.OffsetPoint;
+                return true;
+            case ParticleEmitterShape.Cylinder:
+                kind = ParticleEmitterAsset.ShapeKind.VCylEdge;
+                return true;
+            case ParticleEmitterShape.EntityBone:
+                kind = ParticleEmitterAsset.ShapeKind.EntityBone;
+                return true;
+            case ParticleEmitterShape.EntityBound:
+                kind = ParticleEmitterAsset.ShapeKind.EntityBound;
+                return true;
+            default:
+                kind = default;
+                return false;
+        }
+    }
+
+    internal static bool TryCreateParticleEmitterShapeForKind(ParticleEmitterAsset.ShapeKind kind, out ParticleEmitterShape shape)
+    {
+        switch (kind)
+        {
+            case ParticleEmitterAsset.ShapeKind.Point:
+                shape = new ParticleEmitterShape.Point();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.CircleEdge:
+            case ParticleEmitterAsset.ShapeKind.Circle:
+            case ParticleEmitterAsset.ShapeKind.OCircleEdge:
+            case ParticleEmitterAsset.ShapeKind.OCircle:
+                shape = new ParticleEmitterShape.Circle();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.RectEdge:
+            case ParticleEmitterAsset.ShapeKind.Rect:
+                shape = new ParticleEmitterShape.Rectangle();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.Line:
+                shape = new ParticleEmitterShape.Line();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.Volume:
+                shape = new ParticleEmitterShape.Volume();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.SphereEdge1:
+            case ParticleEmitterAsset.ShapeKind.Sphere:
+            case ParticleEmitterAsset.ShapeKind.SphereEdge2:
+            case ParticleEmitterAsset.ShapeKind.SphereEdge3:
+                shape = new ParticleEmitterShape.Sphere();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.OffsetPoint:
+                shape = new ParticleEmitterShape.OffsetPoint();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.VCylEdge:
+                shape = new ParticleEmitterShape.Cylinder();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.EntityBone:
+                shape = new ParticleEmitterShape.EntityBone();
+                return true;
+            case ParticleEmitterAsset.ShapeKind.EntityBound:
+                shape = new ParticleEmitterShape.EntityBound();
+                return true;
+            default:
+                shape = null;
+                return false;
+        }
+    }
+
+    internal static void SyncPlatformDiscriminator(PlatformAsset platform)
+    {
+        if (platform == null)
+            return;
+
+        if (TryGetPlatformType(platform.Motion, out PlatformType platformType))
+            platform.Physical.PlatformType = platformType;
+    }
+
+    internal static void SyncParticleEmitterKindFromShape(ParticleEmitterAsset emitter)
+    {
+        if (emitter?.Shape == null)
+            return;
+
+        if (!IsCompatibleParticleEmitterKind(emitter.Kind, emitter.Shape) &&
+            TryGetDefaultParticleEmitterKind(emitter.Shape, out ParticleEmitterAsset.ShapeKind defaultKind))
+        {
+            emitter.Kind = defaultKind;
+        }
+    }
+
+    internal static void SyncParticleEmitterShapeFromKind(ParticleEmitterAsset emitter)
+    {
+        if (emitter == null)
+            return;
+
+        if (emitter.Shape != null && IsCompatibleParticleEmitterKind(emitter.Kind, emitter.Shape))
+            return;
+
+        if (TryCreateParticleEmitterShapeForKind(emitter.Kind, out ParticleEmitterShape shape))
+            emitter.Shape = shape;
+    }
+
+    /// <summary>
+    /// Synchronizes writable discriminators on polymorphic EvilHop assets
+    /// (<see cref="EffectParticleGeneratorDynamicAsset"/>, <see cref="PlatformAsset"/>, and
+    /// <see cref="ParticleEmitterAsset"/>) from their active concrete subtypes before serialization.
+    /// Null polymorphic properties leave their corresponding discriminators unchanged.
+    /// </summary>
+    internal static void SyncPolymorphicDiscriminators(EvilAsset asset)
+    {
+        switch (asset)
+        {
+            case EffectParticleGeneratorDynamicAsset:
+                SyncParticleGeneratorDiscriminators(asset);
+                break;
+            case PlatformAsset platform:
+                SyncPlatformDiscriminator(platform);
+                break;
+            case ParticleEmitterAsset emitter:
+                SyncParticleEmitterKindFromShape(emitter);
+                break;
+        }
+    }
 }

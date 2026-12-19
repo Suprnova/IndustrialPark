@@ -161,3 +161,54 @@ public sealed class EvilHopParticleSystemSettingsConverter : EvilHopPolymorphicS
     {
     }
 }
+
+public sealed class EvilHopPlatformMotionConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.Motion>
+{
+    public EvilHopPlatformMotionConverter()
+        : base(
+            new("ExtendRetract", typeof(EvilHop.Assets.EntityMotion.ExtendRetract), static () => new EvilHop.Assets.EntityMotion.ExtendRetract()),
+            new("Orbit", typeof(EvilHop.Assets.EntityMotion.Orbit), static () => new EvilHop.Assets.EntityMotion.Orbit()),
+            new("Spline", typeof(EvilHop.Assets.EntityMotion.Spline), static () => new EvilHop.Assets.EntityMotion.Spline()),
+            new("MovePoint", typeof(EvilHop.Assets.EntityMotion.MovePoint), static () => new EvilHop.Assets.EntityMotion.MovePoint()),
+            new("Mechanism", typeof(EvilHop.Assets.EntityMotion.Mechanism), static () => new EvilHop.Assets.EntityMotion.Mechanism()),
+            new("Pendulum", typeof(EvilHop.Assets.EntityMotion.Pendulum), static () => new EvilHop.Assets.EntityMotion.Pendulum()),
+            new("ConveyorBelt", typeof(EvilHop.Assets.PlatformMotion.ConveyorBelt), static () => new EvilHop.Assets.PlatformMotion.ConveyorBelt()),
+            new("Falling", typeof(EvilHop.Assets.PlatformMotion.Falling), static () => new EvilHop.Assets.PlatformMotion.Falling()),
+            new("ForwardReturn", typeof(EvilHop.Assets.PlatformMotion.ForwardReturn), static () => new EvilHop.Assets.PlatformMotion.ForwardReturn()),
+            new("Breakaway", typeof(EvilHop.Assets.PlatformMotion.Breakaway), static () => new EvilHop.Assets.PlatformMotion.Breakaway()),
+            new("Springboard", typeof(EvilHop.Assets.PlatformMotion.Springboard), static () => new EvilHop.Assets.PlatformMotion.Springboard()),
+            new("TeeterTotter", typeof(EvilHop.Assets.PlatformMotion.TeeterTotter), static () => new EvilHop.Assets.PlatformMotion.TeeterTotter()),
+            new("Paddle", typeof(EvilHop.Assets.PlatformMotion.Paddle), static () => new EvilHop.Assets.PlatformMotion.Paddle()),
+            new("FullyManipulable", typeof(EvilHop.Assets.PlatformMotion.FullyManipulable), static () => new EvilHop.Assets.PlatformMotion.FullyManipulable()))
+    {
+    }
+}
+
+public sealed class EvilHopParticleEmitterShapeConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.ParticleEmitterShape>
+{
+    public EvilHopParticleEmitterShapeConverter()
+        : base(
+            new("Point", typeof(EvilHop.Assets.ParticleEmitterShape.Point), static () => new EvilHop.Assets.ParticleEmitterShape.Point()),
+            new("Circle", typeof(EvilHop.Assets.ParticleEmitterShape.Circle), static () => new EvilHop.Assets.ParticleEmitterShape.Circle()),
+            new("Rectangle", typeof(EvilHop.Assets.ParticleEmitterShape.Rectangle), static () => new EvilHop.Assets.ParticleEmitterShape.Rectangle()),
+            new("Line", typeof(EvilHop.Assets.ParticleEmitterShape.Line), static () => new EvilHop.Assets.ParticleEmitterShape.Line()),
+            new("Volume", typeof(EvilHop.Assets.ParticleEmitterShape.Volume), static () => new EvilHop.Assets.ParticleEmitterShape.Volume()),
+            new("Sphere", typeof(EvilHop.Assets.ParticleEmitterShape.Sphere), static () => new EvilHop.Assets.ParticleEmitterShape.Sphere()),
+            new("OffsetPoint", typeof(EvilHop.Assets.ParticleEmitterShape.OffsetPoint), static () => new EvilHop.Assets.ParticleEmitterShape.OffsetPoint()),
+            new("Cylinder", typeof(EvilHop.Assets.ParticleEmitterShape.Cylinder), static () => new EvilHop.Assets.ParticleEmitterShape.Cylinder()),
+            new("EntityBone", typeof(EvilHop.Assets.ParticleEmitterShape.EntityBone), static () => new EvilHop.Assets.ParticleEmitterShape.EntityBone()),
+            new("EntityBound", typeof(EvilHop.Assets.ParticleEmitterShape.EntityBound), static () => new EvilHop.Assets.ParticleEmitterShape.EntityBound()))
+    {
+    }
+}
+
+public sealed class EvilHopVolumeBoundConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.VolumeAsset.Bound>
+{
+    public EvilHopVolumeBoundConverter()
+        : base(
+            new("Box", typeof(EvilHop.Assets.VolumeAsset.Bound.Box), static () => new EvilHop.Assets.VolumeAsset.Bound.Box()),
+            new("Sphere", typeof(EvilHop.Assets.VolumeAsset.Bound.Sphere), static () => new EvilHop.Assets.VolumeAsset.Bound.Sphere()),
+            new("Cylinder", typeof(EvilHop.Assets.VolumeAsset.Bound.Cylinder), static () => new EvilHop.Assets.VolumeAsset.Bound.Cylinder()))
+    {
+    }
+}

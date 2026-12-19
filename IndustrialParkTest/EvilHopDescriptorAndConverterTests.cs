@@ -435,11 +435,11 @@ public sealed class EvilHopDescriptorAndConverterTests
         var platform = new PlatformAsset { Motion = new EntityMotion.Mechanism() };
         PropertyDescriptor platMotionProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(platform))[nameof(PlatformAsset.Motion)];
         Assert.NotNull(platMotionProp);
-        Assert.IsType<EvilHopExpandableObjectConverter>(platMotionProp.Converter);
+        Assert.IsType<EvilHopPlatformMotionConverter>(platMotionProp.Converter);
         Assert.True(platMotionProp.Converter.GetPropertiesSupported());
         Assert.NotEmpty(platMotionProp.Converter.GetProperties(null, platform.Motion, [BrowsableAttribute.Yes]));
         Assert.Empty(platMotionProp.Converter.GetProperties(null, null, [BrowsableAttribute.Yes]));
-        Assert.Equal("(null)", platMotionProp.Converter.ConvertToString(null));
+        Assert.Equal(EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.Motion>.NullDisplayLabel, platMotionProp.Converter.ConvertToString(null));
 
         // ButtonAsset.Motion
         var button = new ButtonAsset();
@@ -459,7 +459,7 @@ public sealed class EvilHopDescriptorAndConverterTests
         var volume = new VolumeAsset { Shape = new VolumeAsset.Bound.Box() };
         PropertyDescriptor shapeProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(volume))[nameof(VolumeAsset.Shape)];
         Assert.NotNull(shapeProp);
-        Assert.IsType<EvilHopExpandableObjectConverter>(shapeProp.Converter);
+        Assert.IsType<EvilHopVolumeBoundConverter>(shapeProp.Converter);
         PropertyDescriptorCollection boxProps = shapeProp.Converter.GetProperties(null, volume.Shape, [BrowsableAttribute.Yes]);
         Assert.NotEmpty(boxProps);
         PropertyDescriptor vectorChild = boxProps.Cast<PropertyDescriptor>().FirstOrDefault(p => p.PropertyType == typeof(Vector3));

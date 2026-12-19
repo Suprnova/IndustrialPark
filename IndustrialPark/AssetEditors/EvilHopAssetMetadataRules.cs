@@ -116,12 +116,18 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterProperty(typeof(EvilHop.Assets.EffectScreenWarpDynamicAsset), nameof(EvilHop.Assets.EffectScreenWarpDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset), nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
 
-        // Polymorphic subtype converters for EffectParticleGeneratorDynamicAsset with RefreshProperties.All
-        // and automatic Physical.*Type discriminator byte synchronization
-        static void SyncParticleGeneratorDiscriminators(object component, object _)
+        // Polymorphic subtype converters for EffectParticleGeneratorDynamicAsset, PlatformAsset,
+        // ParticleEmitterAsset, and VolumeAsset with RefreshProperties.All and discriminator sync
+        static void SyncPolymorphicDiscriminators(object component, object _)
         {
             if (component is EvilAsset evilAsset)
-                EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(evilAsset);
+                EvilHopEffectDynamicSync.SyncPolymorphicDiscriminators(evilAsset);
+        }
+
+        static void SyncParticleEmitterShapeFromKind(object component, object _)
+        {
+            if (component is EvilHop.Assets.ParticleEmitterAsset emitter)
+                EvilHopEffectDynamicSync.SyncParticleEmitterShapeFromKind(emitter);
         }
 
         var refreshAllAttributes = new Attribute[] { new RefreshPropertiesAttribute(RefreshProperties.All) };
@@ -129,6 +135,9 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.MotionData), typeof(EvilHopParticleMotionDataConverter));
         registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.VolumeData), typeof(EvilHopParticleVolumeDataConverter));
         registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.SystemSettings), typeof(EvilHopParticleSystemSettingsConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.Motion), typeof(EvilHopPlatformMotionConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.ParticleEmitterShape), typeof(EvilHopParticleEmitterShapeConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.VolumeAsset.Bound), typeof(EvilHopVolumeBoundConverter));
 
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -137,7 +146,7 @@ internal static class EvilHopAssetMetadataRules
             {
                 TypeConverterType = typeof(EvilHopParticleAttachDataConverter),
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncParticleGeneratorDiscriminators
+                AfterSetValue = SyncPolymorphicDiscriminators
             });
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -146,7 +155,7 @@ internal static class EvilHopAssetMetadataRules
             {
                 TypeConverterType = typeof(EvilHopParticleMotionDataConverter),
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncParticleGeneratorDiscriminators
+                AfterSetValue = SyncPolymorphicDiscriminators
             });
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -155,7 +164,7 @@ internal static class EvilHopAssetMetadataRules
             {
                 TypeConverterType = typeof(EvilHopParticleVolumeDataConverter),
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncParticleGeneratorDiscriminators
+                AfterSetValue = SyncPolymorphicDiscriminators
             });
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -164,7 +173,41 @@ internal static class EvilHopAssetMetadataRules
             {
                 TypeConverterType = typeof(EvilHopParticleSystemSettingsConverter),
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncParticleGeneratorDiscriminators
+                AfterSetValue = SyncPolymorphicDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.PlatformAsset),
+            nameof(EvilHop.Assets.PlatformAsset.Motion),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopPlatformMotionConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncPolymorphicDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ParticleEmitterAsset),
+            nameof(EvilHop.Assets.ParticleEmitterAsset.Shape),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleEmitterShapeConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncPolymorphicDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ParticleEmitterAsset),
+            nameof(EvilHop.Assets.ParticleEmitterAsset.Kind),
+            new PropertyMetadataOverride
+            {
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleEmitterShapeFromKind
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.VolumeAsset),
+            nameof(EvilHop.Assets.VolumeAsset.Shape),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopVolumeBoundConverter),
+                AdditionalAttributes = refreshAllAttributes
             });
 
         RegisterPhysicalVisibilityOverrides(registry);
@@ -248,6 +291,10 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
             nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.SystemType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IPlatformAsset),
+            nameof(EvilHop.Assets.Physical.IPlatformAsset.PlatformType),
             explicitPhysicalHidden);
     }
 }
