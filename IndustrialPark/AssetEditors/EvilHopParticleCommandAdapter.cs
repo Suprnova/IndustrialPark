@@ -144,7 +144,7 @@ internal static class EvilHopParticleCommandAdapter
             ParticleCommandType.Alpha3rdPolyReg => new ParticleCommand_Alpha3rdPolyReg(reader),
             ParticleCommandType.Tex => new ParticleCommand_Tex(reader),
             ParticleCommandType.TexAnim => new ParticleCommand_TexAnim(reader),
-            ParticleCommandType.PlayerCollision => new ParticleCommand_Scale3rdPolyReg(reader),
+            ParticleCommandType.PlayerCollision => new ParticleCommand_PlayerCollision(reader),
             ParticleCommandType.RotPar => new ParticleCommand_RotPar(reader),
             ParticleCommandType.RandomVelocityPar => new ParticleCommand_RandomVelocityPar(reader),
             ParticleCommandType.Custom => new ParticleCommand_Custom(reader),
