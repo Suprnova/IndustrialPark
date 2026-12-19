@@ -41,6 +41,7 @@ internal sealed class EvilHopVolumeTransformAdapter : EvilHopTransformAdapterBas
                     NumVector3 delta = num - midpoint;
                     box.Lower += delta;
                     box.Upper += delta;
+                    box.Center = (box.Lower + box.Upper) * 0.5f;
                     break;
                 }
                 case VolumeAsset.Bound.Sphere sphere:
@@ -84,6 +85,7 @@ internal sealed class EvilHopVolumeTransformAdapter : EvilHopTransformAdapterBas
         ApplyAxisBounds(ref min, ref max, axis, newMin, newMax);
         box.Lower = min;
         box.Upper = max;
+        box.Center = (box.Lower + box.Upper) * 0.5f;
     }
 
     public override BoundingBox GetFallbackBoundingBox()
