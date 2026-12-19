@@ -136,37 +136,56 @@ public class LayerRepository
         return index;
     }
 
-    public void Add(params IEnumerable<Layer> layers)
+    public int Insert(int index, Layer layer)
     {
-        if (AutoLayers)
-            return;
+        if (AutoLayers || layer == null)
+            return -1;
 
-        foreach (var layer in layers)
+        if (index < 0 || index > Layers.Count)
+            index = Layers.Count;
+
+        layer.AssetIDs ??= [];
+        Layers.Insert(index, layer);
+        if (index < Layers.Count - 1)
         {
-            int index = Layers.Count;
-            Layers.Add(layer);
+            RebuildAssetLayerIndex();
+        }
+        else
+        {
             var assetIds = layer.AssetIDs;
             for (int j = 0; j < assetIds.Count; j++)
             {
                 if (!assetLayerIndex.TryAdd(assetIds[j], index))
                     hasDuplicateAssetIds = true;
             }
-
-            if (assetSession != null)
-            {
-                var evilLayer = assetSession.InsertLayer(index, layer.Type);
-                evilLayer.DebugValue = unchecked((uint)-1);
-                if (hipbBlock != null)
-                {
-                    if (string.IsNullOrWhiteSpace(layer.LayerName))
-                        hipbBlock.LayerNames.Remove(index);
-                    else
-                        hipbBlock.LayerNames[index] = layer.LayerName;
-                }
-            }
-
-            LayerAdded?.Invoke(Layers.Count - 1);
         }
+
+        if (assetSession != null)
+        {
+            var evilLayer = assetSession.InsertLayer(index, layer.Type);
+            evilLayer.DebugValue = unchecked((uint)-1);
+            if (hipbBlock != null)
+            {
+                if (string.IsNullOrWhiteSpace(layer.LayerName))
+                    hipbBlock.LayerNames.Remove(index);
+                else
+                    hipbBlock.LayerNames[index] = layer.LayerName;
+            }
+            SyncLayerNamesFromHipb();
+        }
+
+        LayerAdded?.Invoke(index);
+
+        return index;
+    }
+
+    public void Add(params IEnumerable<Layer> layers)
+    {
+        if (AutoLayers || layers == null)
+            return;
+
+        foreach (var layer in layers)
+            Insert(Layers.Count, layer);
     }
 
     public void RemoveLayer(int index)

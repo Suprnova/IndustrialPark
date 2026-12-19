@@ -6,6 +6,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Randomizer;
+using IndustrialPark.Undo;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -1039,6 +1040,241 @@ public class AssetSessionLifecycleTests : IDisposable
                 Assert.Equal(-1, reloaded.Layers[i].DebugValue);
                 Assert.Equal(expectedLayerNames[i], reloaded.Hipb.GetLayerName(i));
             }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    private sealed class HeadlessUndoHost(UndoBuffer undoBuffer) : IUndoTransactionHost
+    {
+        public object GetTransactionOwner(Asset asset) => null;
+        public object GetTransactionOwner(AssetHost host) => null;
+        public void BeginTransaction(object owner) => undoBuffer.BeginTransaction(null);
+        public void EndTransaction(object owner) => undoBuffer.EndTransaction(null);
+        public void AddActionToTransaction(object owner, IReversibleAction action) => undoBuffer.AddActionToTransaction(null, action);
+    }
+
+    [Fact]
+    public void LayerAddedAction_NonTailRemoveAndInsert_SyncsAttachedAssetSessionAndHipbLayerNames()
+    {
+        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
+        using var session = evilArchive.OpenAssets(Platform.GameCube);
+
+        var repo = new LayerRepository(autoLayers: false);
+        repo.AttachSession(session, hipb);
+
+        repo.Add(LayerType.Texture); // 0 - named
+        repo.Add(LayerType.Model);   // 1 - named
+        repo.Add(LayerType.BSP);     // 2 - unnamed
+        repo.Add(LayerType.Default); // 3 - named
+        repo.RenameLayer(0, "Textures");
+        repo.RenameLayer(1, "Models");
+        repo.RenameLayer(3, "Objects");
+        repo.AddAsset(0, 1u);
+        repo.AddAsset(1, 2u);
+        repo.AddAsset(2, 3u);
+        repo.AddAsset(3, 4u);
+
+        // 1. Remove named non-tail layer at index 1 ("Models"), then Undo and Redo
+        LayerAddedAction removeNamed = null;
+        void CaptureNamedRemove(int idx) => removeNamed = new LayerAddedAction(repo, idx, layerRemoved: true);
+        repo.LayerRemoved += CaptureNamedRemove;
+        repo.RemoveLayer(1);
+        repo.LayerRemoved -= CaptureNamedRemove;
+
+        Assert.Equal([LayerType.Texture, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Textures", hipb.LayerNames[0]);
+        Assert.False(hipb.LayerNames.ContainsKey(1));
+        Assert.Equal("Objects", hipb.LayerNames[2]);
+
+        removeNamed.Undo();
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal(unchecked((uint)-1), session.Layers[1].DebugValue);
+        Assert.Equal("Textures", repo.GetLayerName(0));
+        Assert.Equal("Models", repo.GetLayerName(1));
+        Assert.Null(repo.GetLayerName(2));
+        Assert.Equal("Objects", repo.GetLayerName(3));
+        Assert.Equal("Textures", hipb.LayerNames[0]);
+        Assert.Equal("Models", hipb.LayerNames[1]);
+        Assert.False(hipb.LayerNames.ContainsKey(2));
+        Assert.Equal("Objects", hipb.LayerNames[3]);
+        Assert.Equal([1u, 2u, 3u, 4u], [repo.GetLayerAssetIDs(0)[0], repo.GetLayerAssetIDs(1)[0], repo.GetLayerAssetIDs(2)[0], repo.GetLayerAssetIDs(3)[0]]);
+        Assert.Equal(1, repo.GetLayerFromAssetID(2u));
+        Assert.Equal(3, repo.GetLayerFromAssetID(4u));
+
+        // 2. Remove unnamed non-tail layer at index 2 (BSP), then Undo
+        LayerAddedAction removeUnnamed = null;
+        void CaptureUnnamedRemove(int idx) => removeUnnamed = new LayerAddedAction(repo, idx, layerRemoved: true);
+        repo.LayerRemoved += CaptureUnnamedRemove;
+        repo.RemoveLayer(2);
+        repo.LayerRemoved -= CaptureUnnamedRemove;
+
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Objects", hipb.LayerNames[2]);
+
+        removeUnnamed.Undo();
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Textures", repo.GetLayerName(0));
+        Assert.Equal("Models", repo.GetLayerName(1));
+        Assert.Null(repo.GetLayerName(2));
+        Assert.Equal("Objects", repo.GetLayerName(3));
+        Assert.False(hipb.LayerNames.ContainsKey(2));
+        Assert.Equal("Objects", hipb.LayerNames[3]);
+
+        // 3. Non-tail Add(LayerType.JSPInfo, 1) -> Undo -> Redo -> Undo
+        LayerAddedAction addNonTail = null;
+        void CaptureAdd(int idx) => addNonTail = new LayerAddedAction(repo, idx, layerRemoved: false);
+        repo.LayerAdded += CaptureAdd;
+        int inserted = repo.Add(LayerType.JSPInfo, 1);
+        repo.LayerAdded -= CaptureAdd;
+
+        Assert.Equal(1, inserted);
+        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+
+        addNonTail.Undo();
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Models", hipb.LayerNames[1]);
+        Assert.Equal("Objects", hipb.LayerNames[3]);
+
+        addNonTail.Redo();
+        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal(unchecked((uint)-1), session.Layers[1].DebugValue);
+        Assert.Equal("Textures", repo.GetLayerName(0));
+        Assert.Null(repo.GetLayerName(1));
+        Assert.Equal("Models", repo.GetLayerName(2));
+        Assert.Null(repo.GetLayerName(3));
+        Assert.Equal("Objects", repo.GetLayerName(4));
+        Assert.False(hipb.LayerNames.ContainsKey(1));
+        Assert.Equal("Models", hipb.LayerNames[2]);
+        Assert.False(hipb.LayerNames.ContainsKey(3));
+        Assert.Equal("Objects", hipb.LayerNames[4]);
+
+        addNonTail.Undo();
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Models", repo.GetLayerName(1));
+        Assert.Equal("Objects", repo.GetLayerName(3));
+
+        repo.DisposeSession();
+    }
+
+    [Fact]
+    public void ArchiveUndoRedo_NonTailLayerRemovalAndInsertion_PreservesOrderNamesAssetsAcrossSaveReload()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            var undoBuffer = new UndoBuffer();
+            var undoHost = new HeadlessUndoHost(undoBuffer);
+            archive.Subscriber.SetupUndoBuffer(owner: null, undoHost);
+
+            int l0 = archive.AddLayer(LayerType.Texture);
+            int l1 = archive.AddLayer(LayerType.Model);
+            int l2 = archive.AddLayer(LayerType.Default);
+            archive.RenameLayer(l0, "Textures");
+            archive.RenameLayer(l1, "Models");
+
+            var texAsset = new AssetRecord("tex_undo", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            var modAsset = new AssetRecord("mod_undo", AssetType.Text, AssetFlags.SourceFile, [5, 6, 7, 8], GameVersion.BFBB, Platform.PlayStation2);
+            var defAsset = new AssetRecord("def_undo", AssetType.Text, AssetFlags.SourceFile, [9, 10, 11, 12], GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(texAsset, l0);
+            archive.AddNewAsset(modAsset, l1);
+            archive.AddNewAsset(defAsset, l2);
+
+            // 1. Remove non-tail layer 1 ("Models") inside an undo transaction
+            undoHost.BeginTransaction(null);
+            archive.RemoveLayer(1);
+            undoHost.EndTransaction(null);
+
+            Assert.Equal(2, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("Textures", archive.GetLayerName(0));
+            Assert.Null(archive.GetLayerName(1));
+            Assert.Equal(1, archive.GetLayerFromAssetID(defAsset.AssetID));
+
+            // Undo restores "Models" and its asset at index 1
+            undoBuffer.Undo();
+            Assert.Equal(3, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("Textures", archive.GetLayerName(0));
+            Assert.Equal("Models", archive.GetLayerName(1));
+            Assert.Null(archive.GetLayerName(2));
+            Assert.Equal(0, archive.GetLayerFromAssetID(texAsset.AssetID));
+            Assert.Equal(1, archive.GetLayerFromAssetID(modAsset.AssetID));
+            Assert.Equal(2, archive.GetLayerFromAssetID(defAsset.AssetID));
+
+            string afterUndoRemovePath = Path.Combine(directory, "undo_remove_nontail.hip");
+            archive.Save(afterUndoRemovePath);
+            var reloadedAfterUndoRemove = ArchiveContainerAdapter.Default.Load(afterUndoRemovePath);
+            Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], reloadedAfterUndoRemove.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal([texAsset.AssetID], reloadedAfterUndoRemove.Layers[0].AssetIds.ToArray());
+            Assert.Equal([modAsset.AssetID], reloadedAfterUndoRemove.Layers[1].AssetIds.ToArray());
+            Assert.Equal([defAsset.AssetID], reloadedAfterUndoRemove.Layers[2].AssetIds.ToArray());
+            Assert.Equal("Textures", reloadedAfterUndoRemove.Hipb.GetLayerName(0));
+            Assert.Equal("Models", reloadedAfterUndoRemove.Hipb.GetLayerName(1));
+            Assert.Null(reloadedAfterUndoRemove.Hipb.GetLayerName(2));
+
+            // Redo removes index 1 again; Undo restores it again
+            undoBuffer.Redo();
+            Assert.Equal(2, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            undoBuffer.Undo();
+            Assert.Equal(3, archive.LayerCount);
+            Assert.Equal("Models", archive.GetLayerName(1));
+
+            // 2. Insert non-tail layer (JSPInfo) at index 1 inside an undo transaction
+            undoHost.BeginTransaction(null);
+            int insertedIndex = archive.AddLayer(LayerType.JSPInfo, 1);
+            undoHost.EndTransaction(null);
+            Assert.Equal(1, insertedIndex);
+
+            undoBuffer.Undo();
+            Assert.Equal(3, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("Models", archive.GetLayerName(1));
+
+            undoBuffer.Redo();
+            Assert.Equal(4, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("Textures", archive.GetLayerName(0));
+            Assert.Null(archive.GetLayerName(1));
+            Assert.Equal("Models", archive.GetLayerName(2));
+            Assert.Null(archive.GetLayerName(3));
+            Assert.Equal(0, archive.GetLayerFromAssetID(texAsset.AssetID));
+            Assert.Equal(2, archive.GetLayerFromAssetID(modAsset.AssetID));
+            Assert.Equal(3, archive.GetLayerFromAssetID(defAsset.AssetID));
+
+            string afterRedoInsertPath = Path.Combine(directory, "redo_insert_nontail.hip");
+            archive.Save(afterRedoInsertPath);
+            var reloadedAfterRedoInsert = ArchiveContainerAdapter.Default.Load(afterRedoInsertPath);
+            Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.Default], reloadedAfterRedoInsert.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal([texAsset.AssetID], reloadedAfterRedoInsert.Layers[0].AssetIds.ToArray());
+            Assert.Empty(reloadedAfterRedoInsert.Layers[1].AssetIds);
+            Assert.Equal([modAsset.AssetID], reloadedAfterRedoInsert.Layers[2].AssetIds.ToArray());
+            Assert.Equal([defAsset.AssetID], reloadedAfterRedoInsert.Layers[3].AssetIds.ToArray());
+            Assert.Equal("Textures", reloadedAfterRedoInsert.Hipb.GetLayerName(0));
+            Assert.Null(reloadedAfterRedoInsert.Hipb.GetLayerName(1));
+            Assert.Equal("Models", reloadedAfterRedoInsert.Hipb.GetLayerName(2));
+            Assert.Null(reloadedAfterRedoInsert.Hipb.GetLayerName(3));
+
+            // Subsequent Undo removes JSPInfo at index 1 without corrupting Models or Default
+            undoBuffer.Undo();
+            Assert.Equal(3, archive.LayerCount);
+            Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], archive.LiveAssetSession.Layers.Select(l => l.Type).ToArray());
+            Assert.Equal("Textures", archive.GetLayerName(0));
+            Assert.Equal("Models", archive.GetLayerName(1));
+            Assert.Null(archive.GetLayerName(2));
         }
         finally
         {

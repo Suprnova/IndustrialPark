@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
+using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -462,5 +463,205 @@ public class LayerRepositoryTests
 
         Assert.Equal(warmupSum, sum);
         Assert.Equal(22500L, sum);
+    }
+
+    [Fact]
+    public void InsertLayer_AtHeadMiddleTailAndOutOfRange_UpdatesReverseIndexAndRaisesExactIndex()
+    {
+        var repo = new LayerRepository(autoLayers: false);
+        repo.Add(LayerType.Default);
+        repo.AddAsset(0, 10u);
+        repo.RenameLayer(0, "Base");
+
+        var events = new List<(int Index, int Lookup10, int Lookup20, int Lookup30, int Lookup40, int Lookup50, int Lookup60)>();
+        repo.LayerAdded += idx => events.Add((
+            idx,
+            repo.GetLayerFromAssetID(10u),
+            repo.GetLayerFromAssetID(20u),
+            repo.GetLayerFromAssetID(30u),
+            repo.GetLayerFromAssetID(40u),
+            repo.GetLayerFromAssetID(50u),
+            repo.GetLayerFromAssetID(60u)));
+
+        // Insert at head (index 0)
+        var headLayer = new Layer(LayerType.Texture) { LayerName = "Head", AssetIDs = [20u] };
+        Assert.Equal(0, repo.Insert(0, headLayer));
+
+        // Insert at middle (index 1) -> [Head(20), Middle(30), Base(10)]
+        var middleLayer = new Layer(LayerType.Model) { LayerName = "Middle", AssetIDs = [30u] };
+        Assert.Equal(1, repo.Insert(1, middleLayer));
+
+        // Insert at tail (index == LayerCount == 3) -> [Head(20), Middle(30), Base(10), Tail(40)]
+        var tailLayer = new Layer(LayerType.BSP) { LayerName = "Tail", AssetIDs = [40u] };
+        Assert.Equal(3, repo.Insert(3, tailLayer));
+
+        // Out-of-range negative index clamps to tail (index 4)
+        var negLayer = new Layer(LayerType.Animation) { LayerName = "Neg", AssetIDs = [50u] };
+        Assert.Equal(4, repo.Insert(-5, negLayer));
+
+        // Out-of-range high index clamps to tail (index 5)
+        var highLayer = new Layer(LayerType.SRAM) { LayerName = "High", AssetIDs = [60u] };
+        Assert.Equal(5, repo.Insert(99, highLayer));
+
+        Assert.Equal(6, repo.LayerCount);
+        Assert.Equal(
+            [LayerType.Texture, LayerType.Model, LayerType.Default, LayerType.BSP, LayerType.Animation, LayerType.SRAM],
+            Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        Assert.Equal(
+            ["Head", "Middle", "Base", "Tail", "Neg", "High"],
+            Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerName).ToArray());
+
+        Assert.Equal(0, repo.GetLayerFromAssetID(20u));
+        Assert.Equal(1, repo.GetLayerFromAssetID(30u));
+        Assert.Equal(2, repo.GetLayerFromAssetID(10u));
+        Assert.Equal(3, repo.GetLayerFromAssetID(40u));
+        Assert.Equal(4, repo.GetLayerFromAssetID(50u));
+        Assert.Equal(5, repo.GetLayerFromAssetID(60u));
+
+        Assert.Equal(
+            [
+                (0, 1, 0, -1, -1, -1, -1),
+                (1, 2, 0, 1, -1, -1, -1),
+                (3, 2, 0, 1, 3, -1, -1),
+                (4, 2, 0, 1, 3, 4, -1),
+                (5, 2, 0, 1, 3, 4, 5)
+            ],
+            events);
+    }
+
+    [Fact]
+    public void InsertLayer_WithCrossLayerDuplicates_RebuildsLowestIndexBeforeEventAndPromotesOnRemove()
+    {
+        var repo = new LayerRepository(autoLayers: false);
+        repo.Add(LayerType.Default); // 0
+        repo.Add(LayerType.Texture); // 1
+        repo.AddAsset(0, 100u);
+        repo.AddAsset(1, 200u);
+
+        var observations = new List<(int Index, int Lookup100, int Lookup200)>();
+        repo.LayerAdded += idx => observations.Add((idx, repo.GetLayerFromAssetID(100u), repo.GetLayerFromAssetID(200u)));
+
+        // Non-tail insert at index 0 containing duplicate 100u
+        var dupHead = new Layer(LayerType.Model) { AssetIDs = [100u] };
+        Assert.Equal(0, repo.Insert(0, dupHead));
+
+        // Tail insert containing duplicate 200u
+        var dupTail = new Layer(LayerType.BSP) { AssetIDs = [200u] };
+        Assert.Equal(3, repo.Insert(3, dupTail));
+
+        Assert.Equal([(0, 0, 2), (3, 0, 2)], observations);
+
+        // Removing 100u removes from layer 0 and promotes to layer 1
+        Assert.True(repo.RemoveAsset(100u));
+        Assert.Equal(1, repo.GetLayerFromAssetID(100u));
+
+        // Removing 200u removes from layer 2 and promotes to tail layer 3
+        Assert.True(repo.RemoveAsset(200u));
+        Assert.Equal(3, repo.GetLayerFromAssetID(200u));
+    }
+
+    [Fact]
+    public void InsertLayer_GuardsAutoLayersAndNullLayer()
+    {
+        var repo = new LayerRepository(autoLayers: false);
+        repo.Add(LayerType.Default);
+
+        int eventCount = 0;
+        repo.LayerAdded += _ => eventCount++;
+
+        Assert.Equal(-1, repo.Insert(0, null));
+        Assert.Equal(1, repo.LayerCount);
+        Assert.Equal(0, eventCount);
+
+        repo.AutoLayers = true;
+        Assert.Equal(-1, repo.Insert(0, new Layer(LayerType.Model)));
+        Assert.Equal(1, repo.LayerCount);
+        Assert.Equal(0, eventCount);
+    }
+
+    [Fact]
+    public void LayerAddedAction_UndoAndRedoNonTailRemovalAndInsertion_RestoresExactIndexAndAssets()
+    {
+        var repo = new LayerRepository(autoLayers: false);
+        repo.Add(LayerType.Texture);
+        repo.Add(LayerType.Model);
+        repo.Add(LayerType.Default);
+        repo.RenameLayer(0, "Textures");
+        repo.RenameLayer(1, "Models");
+        repo.RenameLayer(2, "Objects");
+        repo.AddAsset(0, 10u);
+        repo.AddAsset(1, 20u);
+        repo.AddAsset(1, 21u);
+        repo.AddAsset(2, 30u);
+
+        // Non-tail RemoveLayer(1) undo and redo
+        LayerAddedAction removeAction = null;
+        void OnRemoved(int idx) => removeAction = new LayerAddedAction(repo, idx, layerRemoved: true);
+        repo.LayerRemoved += OnRemoved;
+        repo.RemoveLayer(1);
+        repo.LayerRemoved -= OnRemoved;
+
+        Assert.NotNull(removeAction);
+        Assert.Equal(2, repo.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1)]);
+        Assert.Equal(1, repo.GetLayerFromAssetID(30u));
+
+        removeAction.Undo();
+        Assert.Equal(3, repo.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1), repo.GetLayerType(2)]);
+        Assert.Equal(["Textures", "Models", "Objects"], [repo.GetLayerName(0), repo.GetLayerName(1), repo.GetLayerName(2)]);
+        Assert.Equal([20u, 21u], repo.GetLayerAssetIDs(1));
+        Assert.Equal(0, repo.GetLayerFromAssetID(10u));
+        Assert.Equal(1, repo.GetLayerFromAssetID(20u));
+        Assert.Equal(1, repo.GetLayerFromAssetID(21u));
+        Assert.Equal(2, repo.GetLayerFromAssetID(30u));
+
+        removeAction.Redo();
+        Assert.Equal(2, repo.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1)]);
+        Assert.Equal(["Textures", "Objects"], [repo.GetLayerName(0), repo.GetLayerName(1)]);
+        Assert.Equal(-1, repo.GetLayerFromAssetID(20u));
+        Assert.Equal(1, repo.GetLayerFromAssetID(30u));
+
+        removeAction.Undo();
+        Assert.Equal(3, repo.LayerCount);
+        Assert.Equal(LayerType.Model, repo.GetLayerType(1));
+        Assert.Equal("Models", repo.GetLayerName(1));
+
+        // Non-tail insertion via CreateNewTextureLayer() (inserts at index 1 before Models and Objects)
+        LayerAddedAction addAction = null;
+        void OnAdded(int idx) => addAction = new LayerAddedAction(repo, idx, layerRemoved: false);
+        repo.LayerAdded += OnAdded;
+        int insertedTexIndex = repo.CreateNewTextureLayer();
+        repo.LayerAdded -= OnAdded;
+
+        Assert.Equal(1, insertedTexIndex);
+        Assert.NotNull(addAction);
+        Assert.Equal(4, repo.LayerCount);
+        Assert.Equal(
+            [LayerType.Texture, LayerType.Texture, LayerType.Model, LayerType.Default],
+            Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+
+        addAction.Undo();
+        Assert.Equal(3, repo.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1), repo.GetLayerType(2)]);
+        Assert.Equal(["Textures", "Models", "Objects"], [repo.GetLayerName(0), repo.GetLayerName(1), repo.GetLayerName(2)]);
+        Assert.Equal(1, repo.GetLayerFromAssetID(20u));
+        Assert.Equal(2, repo.GetLayerFromAssetID(30u));
+
+        addAction.Redo();
+        Assert.Equal(4, repo.LayerCount);
+        Assert.Equal(
+            [LayerType.Texture, LayerType.Texture, LayerType.Model, LayerType.Default],
+            Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        Assert.Equal(["Textures", null, "Models", "Objects"], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerName).ToArray());
+        Assert.Equal(2, repo.GetLayerFromAssetID(20u));
+        Assert.Equal(3, repo.GetLayerFromAssetID(30u));
+
+        // Second Undo must remove the restored texture layer at index 1, not Objects
+        addAction.Undo();
+        Assert.Equal(3, repo.LayerCount);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], [repo.GetLayerType(0), repo.GetLayerType(1), repo.GetLayerType(2)]);
+        Assert.Equal(["Textures", "Models", "Objects"], [repo.GetLayerName(0), repo.GetLayerName(1), repo.GetLayerName(2)]);
     }
 }
