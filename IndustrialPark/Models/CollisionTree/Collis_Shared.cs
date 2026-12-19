@@ -444,7 +444,9 @@ public abstract class Collis_Shared
     {
         if (data.bspDepth >= rpCOLLTREE_MAXDEPTH || data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT)
         {
-            return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            return new BuildPolySector(
+                ToUInt16Checked(data.numPolygons, nameof(data.numPolygons)),
+                ToUInt16Checked(data.polygonOffset, nameof(data.polygonOffset)));
         }
 
         int plane = 0;
@@ -454,7 +456,9 @@ public abstract class Collis_Shared
 
         if (!FindDividingPlane(data, ref plane, ref value))
         {
-            return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            return new BuildPolySector(
+                ToUInt16Checked(data.numPolygons, nameof(data.numPolygons)),
+                ToUInt16Checked(data.polygonOffset, nameof(data.polygonOffset)));
         }
         else
         {
@@ -697,6 +701,13 @@ public abstract class Collis_Shared
             }
         }
     }
+    protected static ushort ToUInt16Checked(int value, string name)
+    {
+        if ((uint)value > ushort.MaxValue)
+            throw new OverflowException($"{name} ({value}) must be between 0 and {ushort.MaxValue}.");
+        return (ushort)value;
+    }
+
     protected void Assert(bool condition)
     {
         if (!condition)

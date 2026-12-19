@@ -3,6 +3,7 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace IndustrialPark.Models;
@@ -22,8 +23,10 @@ public sealed class Collis_JSPINFO : Collis_Shared
             throw new ArgumentOutOfRangeException("Only 1 or 3 clump(s) are accepted");
 
         var vertices = InitVertices(clumps);
+        ToUInt16Checked(vertices.Length, "vertexCount");
 
         var tris = InitTriangles(clumps);
+        ToUInt16Checked(tris.Item1.Length, "triangleCount");
         triangles = new xClumpCollBSPTriangle[tris.Item1.Length];
 
         BuildTree(vertices, tris);
@@ -44,7 +47,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
         ushort[] triangleMap = new ushort[triangles.Item2.Length];
         for (int iTri = 0; iTri < triangles.Item2.Length; iTri++)
-            triangleMap[iTri] = (ushort)data.polygons[iTri].origIndex;
+            triangleMap[iTri] = ToUInt16Checked(data.polygons[iTri].origIndex, "triangleMapIndex");
 
         int iBranch = 0;
         int numTotalPolygons = 0;
@@ -73,7 +76,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
             int triIndex = numTotalPolygons;
             numTotalPolygons += polySector.numPolygons;
 
-            return (ushort)triIndex;
+            return ToUInt16Checked(triIndex, nameof(triIndex));
         }
         else
         {
@@ -87,7 +90,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
             branch.LeftType = (planeSector.leftSubTree.type < 0) ? ClumpCollType.Leaf : ClumpCollType.Branch;
             branch.RightType = (planeSector.rightSubTree.type < 0) ? ClumpCollType.Leaf : ClumpCollType.Branch;
 
-            ushort currentIndex = (ushort)iBranch++;
+            ushort currentIndex = ToUInt16Checked(iBranch++, nameof(iBranch));
 
             branch.LeftIndex = ConvertNode(planeSector.leftSubTree, tri, triangleMap, ref iBranch, ref numTotalPolygons);
             branch.RightIndex = ConvertNode(planeSector.rightSubTree, tri, triangleMap, ref iBranch, ref numTotalPolygons);
@@ -123,8 +126,11 @@ public sealed class Collis_JSPINFO : Collis_Shared
             {
                 Atomic_0014 atomic = clump.atomicList[atomIndex];
                 Geometry_000F geometry = clump.geometryList.geometryList[atomic.atomicStruct.geometryIndex];
-                BinMeshPLG_050E binMeshPLG = geometry.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().FirstOrDefault();
-                tri.atomIndex = (ushort)atomicOffset--;
+                BinMeshPLG_050E binMeshPLG = geometry?.geometryExtension?.extensionSectionList?.OfType<BinMeshPLG_050E>().FirstOrDefault();
+                if (binMeshPLG == null)
+                    throw new InvalidDataException("Geometry is missing a BinMeshPLG_050E extension section.");
+
+                tri.atomIndex = ToUInt16Checked(atomicOffset--, nameof(atomicOffset));
 
                 if ((atomic.atomicStruct.flags & AtomicFlags.Render) != 0)
                     tri.flags |= ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISVISIBLE;
@@ -137,26 +143,29 @@ public sealed class Collis_JSPINFO : Collis_Shared
                     tri.flags &= ~ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISSOLID;
 
                 int meshVertOffset = 0;
-                for (int meshIndex = 0; meshIndex < binMeshPLG.numMeshes; meshIndex++)
+                BinMesh[] binMeshList = binMeshPLG.binMeshList;
+                int meshCount = binMeshList != null ? Math.Min(binMeshPLG.numMeshes, binMeshList.Length) : 0;
+                for (int meshIndex = 0; meshIndex < meshCount; meshIndex++)
                 {
-                    BinMesh mesh = binMeshPLG.binMeshList[meshIndex];
+                    BinMesh mesh = binMeshList[meshIndex];
                     tri.matIndex = (short)(mesh.materialIndex);
 
                     bool isTristrip = (binMeshPLG.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0;
                     int step = isTristrip ? 1 : 3;
-                    for (int vertIndex = 0; vertIndex < (isTristrip ? mesh.indexCount - 2 : mesh.indexCount); vertIndex += step)
+                    int indexCount = mesh.vertexIndices != null ? Math.Min(mesh.indexCount, mesh.vertexIndices.Length) : 0;
+                    for (int vertIndex = 0; vertIndex + 2 < indexCount; vertIndex += step)
                     {
                         if (isTristrip && RenderWareModelFile.IsDegenerate(mesh.vertexIndices[vertIndex], mesh.vertexIndices[vertIndex + 1], mesh.vertexIndices[vertIndex + 2]))
                             continue;
-                        tri.meshVertIndex = (ushort)(meshVertOffset + vertIndex);
+                        tri.meshVertIndex = ToUInt16Checked(meshVertOffset + vertIndex, nameof(tri.meshVertIndex));
                         tri.rawIdx = clumpVertOffset + vertIndex;
 
                         binTris.Add(new RenderWareFile.Triangle()
                         {
-                            materialIndex = (ushort)mesh.materialIndex,
-                            vertex1 = (ushort)(mesh.vertexIndices[vertIndex] + stripVecOffset),
-                            vertex2 = (ushort)(mesh.vertexIndices[vertIndex + 1] + stripVecOffset),
-                            vertex3 = (ushort)(mesh.vertexIndices[vertIndex + 2] + stripVecOffset),
+                            materialIndex = ToUInt16Checked(mesh.materialIndex, nameof(mesh.materialIndex)),
+                            vertex1 = ToUInt16Checked(mesh.vertexIndices[vertIndex] + stripVecOffset, "vertex1"),
+                            vertex2 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 1] + stripVecOffset, "vertex2"),
+                            vertex3 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 2] + stripVecOffset, "vertex3"),
                         });
 
                         if (isTristrip && (vertIndex & 1) != 0)
