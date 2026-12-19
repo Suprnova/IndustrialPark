@@ -9,6 +9,7 @@ internal sealed class MultiAssetEditorSession
 {
     private readonly AssetHost[] hosts;
     private readonly Archive[] ownerArchives;
+    private readonly Dictionary<AssetHost, Archive> ownerByHost;
     private readonly Action onExternalHostChanged;
     private bool isSubscribed;
     private int suppressionDepth;
@@ -56,6 +57,8 @@ internal sealed class MultiAssetEditorSession
             this.ownerArchives = (Archive[])ownerArchives.Clone();
         }
 
+        this.ownerByHost = new Dictionary<AssetHost, Archive>(this.hosts.Length, ReferenceEqualityComparer.Instance);
+        RebuildOwnerIndex();
         this.onExternalHostChanged = onExternalHostChanged;
         AttachAll();
     }
@@ -71,6 +74,9 @@ internal sealed class MultiAssetEditorSession
     {
         if (host != null)
         {
+            if (ownerByHost.TryGetValue(host, out archive))
+                return archive != null;
+
             for (int i = 0; i < hosts.Length; i++)
             {
                 if (HostMatches(hosts[i], host))
@@ -193,7 +199,20 @@ internal sealed class MultiAssetEditorSession
             replaced = true;
         }
 
+        if (replaced)
+            RebuildOwnerIndex();
+
         return replaced;
+    }
+
+    private void RebuildOwnerIndex()
+    {
+        ownerByHost.Clear();
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i] != null)
+                ownerByHost.TryAdd(hosts[i], ownerArchives[i]);
+        }
     }
 
     public IDisposable SuppressNotifications()
