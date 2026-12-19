@@ -314,20 +314,38 @@ public class TableAssetManager
         }
     }
 
-    private static void MergeEntriesByKey<TEntry, TKey>(
+    internal static void MergeEntriesByKey<TEntry, TKey>(
         ICollection<TEntry> targetEntries,
         IEnumerable<TEntry> incomingEntries,
         Func<TEntry, TKey> keySelector)
     {
-        var incomingList = incomingEntries.ToList();
+        var incomingList = ReferenceEquals(targetEntries, incomingEntries)
+            ? incomingEntries.ToList()
+            : incomingEntries as IReadOnlyCollection<TEntry> ?? incomingEntries.ToList();
         if (incomingList.Count == 0)
             return;
 
-        var incomingKeys = new HashSet<TKey>(incomingList.Select(keySelector));
-        var existingToRemove = targetEntries.Where(e => incomingKeys.Contains(keySelector(e))).ToList();
-        foreach (var entry in existingToRemove)
-            targetEntries.Remove(entry);
+        var incomingKeys = new HashSet<TKey>(incomingList.Count);
+        foreach (var entry in incomingList)
+            incomingKeys.Add(keySelector(entry));
 
+        if (targetEntries is List<TEntry> targetList)
+        {
+            targetList.RemoveAll(e => incomingKeys.Contains(keySelector(e)));
+            targetList.AddRange(incomingList);
+            return;
+        }
+
+        var retained = new List<TEntry>(targetEntries.Count);
+        foreach (var entry in targetEntries)
+        {
+            if (!incomingKeys.Contains(keySelector(entry)))
+                retained.Add(entry);
+        }
+
+        targetEntries.Clear();
+        foreach (var entry in retained)
+            targetEntries.Add(entry);
         foreach (var entry in incomingList)
             targetEntries.Add(entry);
     }
@@ -348,14 +366,34 @@ public class TableAssetManager
 
         if (incoming.Sounds.Count > 0)
         {
-            var incomingSoundIds = new HashSet<uint>(incoming.Sounds.Select(s => s.SoundAssetId.Value));
-            var existingSoundsToRemove = target.Sounds.Where(s => incomingSoundIds.Contains(s.SoundAssetId.Value)).ToList();
-            foreach (var existing in existingSoundsToRemove)
-                target.Sounds.Remove(existing);
+            var incomingSoundIds = new HashSet<uint>(incoming.Sounds.Count);
+            foreach (var sound in incoming.Sounds)
+                incomingSoundIds.Add(sound.SoundAssetId.Value);
 
+            ICollection<SoundInfoAsset.Sound> targetSounds = target.Sounds;
+            if (targetSounds is List<SoundInfoAsset.Sound> targetSoundsList)
+            {
+                targetSoundsList.RemoveAll(s => incomingSoundIds.Contains(s.SoundAssetId.Value));
+                targetSoundsList.EnsureCapacity(targetSoundsList.Count + incoming.Sounds.Count);
+            }
+            else
+            {
+                var retainedSounds = new List<SoundInfoAsset.Sound>(targetSounds.Count);
+                foreach (var existing in targetSounds)
+                {
+                    if (!incomingSoundIds.Contains(existing.SoundAssetId.Value))
+                        retainedSounds.Add(existing);
+                }
+
+                targetSounds.Clear();
+                foreach (var retained in retainedSounds)
+                    targetSounds.Add(retained);
+            }
+
+            bool hasIncomingBanks = incoming.SoundBanks.Count > 0;
             foreach (var sound in incoming.Sounds)
             {
-                byte bankIndex = incoming.SoundBanks.Count > 0
+                byte bankIndex = hasIncomingBanks
                     ? checked((byte)(sound.SoundBankIndex + bankOffset))
                     : sound.SoundBankIndex;
                 target.Sounds.Add(new SoundInfoAsset.Sound

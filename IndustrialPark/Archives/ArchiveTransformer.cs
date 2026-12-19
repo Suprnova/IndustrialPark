@@ -120,15 +120,12 @@ public class ArchiveTransformer
         var hipGame = hip.Game.Value;
         var hipPlatform = hip.Platform ?? session.Platform;
 
-        void RemoveAssetFromImportedLayers(uint assetID)
-        {
-            foreach (ArchiveLayerEntry layer in hip.Layers)
-                layer.AssetIds.Remove(assetID);
-        }
-
         var assetIDs = new List<uint>();
         var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
         var importProfile = hip.FormatProfile ?? session.FormatProfile;
+        HashSet<uint> excludedAssetIds = null;
+        Dictionary<uint, int> firstLayerIndexByAssetId = null;
+        Dictionary<uint, AssetRecord> assetsById = null;
 
         foreach (AssetRecord record in hip.Assets)
         {
@@ -139,7 +136,7 @@ public class ArchiveTransformer
 
             if (assetRepository.ContainsType(assetHost.AssetType) && tableManager.TryMergeHost(assetHost))
             {
-                RemoveAssetFromImportedLayers(assetHost.AssetID);
+                (excludedAssetIds ??= new HashSet<uint>()).Add(assetHost.AssetID);
                 continue;
             }
 
@@ -150,9 +147,7 @@ public class ArchiveTransformer
 
                 if (!shouldOverwrite)
                 {
-                    foreach (ArchiveLayerEntry layer in hip.Layers)
-                        layer.AssetIds.Remove(record.AssetID);
-
+                    (excludedAssetIds ??= new HashSet<uint>()).Add(record.AssetID);
                     continue;
                 }
 
@@ -165,7 +160,36 @@ public class ArchiveTransformer
             assetIDs.Add(assetHost.AssetID);
 
             if (assetHost.LegacyAsset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, hip.Layers.FindIndex(layer => layer.AssetIds.Contains(assetHost.AssetID)));
+            {
+                if (firstLayerIndexByAssetId == null)
+                {
+                    firstLayerIndexByAssetId = new Dictionary<uint, int>(hip.Assets.Count);
+                    for (int i = 0; i < hip.Layers.Count; i++)
+                    {
+                        foreach (uint id in hip.Layers[i].AssetIds)
+                            firstLayerIndexByAssetId.TryAdd(id, i);
+                    }
+                }
+
+                if (assetsById == null)
+                {
+                    assetsById = new Dictionary<uint, AssetRecord>(hip.Assets.Count);
+                    foreach (AssetRecord hipRecord in hip.Assets)
+                        assetsById[hipRecord.AssetID] = hipRecord;
+                }
+
+                int jspInfoLayerIndex = firstLayerIndexByAssetId.TryGetValue(assetHost.AssetID, out int layerIndex)
+                    ? layerIndex
+                    : -1;
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, jspInfoLayerIndex, assetsById, excludedAssetIds);
+            }
+        }
+
+        if (excludedAssetIds != null && excludedAssetIds.Count > 0)
+        {
+            Predicate<uint> isExcluded = excludedAssetIds.Contains;
+            foreach (ArchiveLayerEntry layer in hip.Layers)
+                layer.AssetIds.RemoveAll(isExcluded);
         }
 
         if (!layerRepository.AutoLayers)

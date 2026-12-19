@@ -102,18 +102,39 @@ public static class JSPService
 
     public static AssetID[] GetDefaultJspAssetIds(ArchiveContainer container, int jspInfoLayerIndex)
     {
-        var result = new List<AssetID>();
+        ArgumentNullException.ThrowIfNull(container);
+        if (jspInfoLayerIndex <= 0)
+            return [];
+
         var assetsById = new Dictionary<uint, AssetRecord>(container.Assets.Count);
         foreach (var record in container.Assets)
             assetsById[record.AssetID] = record;
 
+        return GetDefaultJspAssetIds(container, jspInfoLayerIndex, assetsById, excludedAssetIds: null);
+    }
+
+    public static AssetID[] GetDefaultJspAssetIds(
+        ArchiveContainer container,
+        int jspInfoLayerIndex,
+        IReadOnlyDictionary<uint, AssetRecord> assetsById,
+        IReadOnlySet<uint> excludedAssetIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        ArgumentNullException.ThrowIfNull(assetsById);
+
+        if (jspInfoLayerIndex <= 0)
+            return [];
+
+        var result = new List<AssetID>();
         for (int j = jspInfoLayerIndex - 3; j < jspInfoLayerIndex; j++)
             if (j >= 0 && j < container.Layers.Count)
             {
                 if (container.Layers[j].Type == LayerType.BSP)
                 {
                     foreach (var u in container.Layers[j].AssetIds)
-                        if (assetsById.TryGetValue(u, out var record) && record.AssetKind == AssetType.JSP)
+                        if ((excludedAssetIds == null || !excludedAssetIds.Contains(u)) &&
+                            assetsById.TryGetValue(u, out var record) &&
+                            record.AssetKind == AssetType.JSP)
                             result.Add(u);
                 }
                 else
