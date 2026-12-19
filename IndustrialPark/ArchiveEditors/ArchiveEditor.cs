@@ -450,6 +450,21 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
+    private Task<bool> RunGuardedAsyncHandlerAsync(
+        string operationName,
+        Func<Task> action,
+        bool requireArchive = false) =>
+        ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+            isBusy: () => asyncOperationHost.IsRunning,
+            canContinue: () => CanContinueAsyncOperation(requireArchive: requireArchive),
+            action: action,
+            onError: ex =>
+            {
+                Program.Logger?.Log(this, $"Unexpected error during {operationName}: {ex.Message}", true);
+                ReportAsyncOperationError(operationName, ex);
+            },
+            isClosingOrDisposed: () => !CanContinueAsyncOperation());
+
     private void CancelAllAsyncOperations()
     {
         asyncOperationHost?.Cancel();
