@@ -1,0 +1,175 @@
+using Assimp;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using System.Collections.Generic;
+
+namespace IndustrialPark.Models;
+
+/// <summary>
+/// Converts RenderWare World, PlaneSector, and AtomicSector hierarchies into Assimp scene meshes and materials.
+/// </summary>
+internal static class AssimpWorldSceneBuilder
+{
+    internal static void WorldToScene(Scene scene, World_000B world, string textureExtension, SharpDX.Matrix worldTransform)
+    {
+        int materialOffset = scene.Materials.Count;
+        var matList = world.materialList?.materialList ?? [];
+        Mesh[] meshes = new Mesh[matList.Length];
+        string[] meshNames = new string[matList.Length];
+
+        for (int i = 0; i < matList.Length; i++)
+        {
+            Material matdest = AssimpMathAndMaterialHelpers.CreateAssimpMaterial(
+                matList[i],
+                textureExtension,
+                "mat_" + i.ToString(),
+                out string textureName);
+
+            scene.Materials.Add(matdest);
+
+            meshNames[i] = "mesh_" + (textureName != null ? textureName : ("default_" + i.ToString()));
+        }
+
+        if (world.firstWorldChunk is AtomicSector_0009 atomicChunk)
+            AtomicToScene(scene, atomicChunk, meshes, meshNames, materialOffset, worldTransform);
+        else if (world.firstWorldChunk is PlaneSector_000A planeChunk)
+            PlaneToScene(scene, planeChunk, meshes, meshNames, materialOffset, worldTransform);
+
+        for (int i = 0; i < meshes.Length; i++)
+        {
+            if (meshes[i] != null && meshes[i].FaceCount > 0)
+                scene.Meshes.Add(meshes[i]);
+        }
+    }
+
+    private static void PlaneToScene(Scene scene, PlaneSector_000A planeSection, Mesh[] meshes, string[] meshNames, int materialOffset, SharpDX.Matrix worldTransform)
+    {
+        if (planeSection.leftSection is AtomicSector_0009 a1)
+            AtomicToScene(scene, a1, meshes, meshNames, materialOffset, worldTransform);
+        else if (planeSection.leftSection is PlaneSector_000A p1)
+            PlaneToScene(scene, p1, meshes, meshNames, materialOffset, worldTransform);
+
+        if (planeSection.rightSection is AtomicSector_0009 a2)
+            AtomicToScene(scene, a2, meshes, meshNames, materialOffset, worldTransform);
+        else if (planeSection.rightSection is PlaneSector_000A p2)
+            PlaneToScene(scene, p2, meshes, meshNames, materialOffset, worldTransform);
+    }
+
+    private static void AtomicToScene(Scene scene, AtomicSector_0009 atomic, Mesh[] meshes, string[] meshNames, int materialOffset, SharpDX.Matrix worldTransform)
+    {
+        if (atomic?.atomicSectorStruct == null)
+            return;
+
+        if (atomic.atomicSectorStruct.isNativeData)
+        {
+            RWSection[] extensionSections = atomic.atomicSectorExtension?.extensionSectionList;
+            if (extensionSections == null)
+                return;
+
+            NativeDataGC n = null;
+            foreach (RWSection rws in extensionSections)
+                if (rws is NativeDataPLG_0510 native)
+                    n = native.nativeDataStruct?.nativeData;
+
+            if (n == null)
+                return;
+
+            AssimpNativeDataExporter.GetNativeTriangleList(scene, n, materialOffset, worldTransform);
+            return;
+        }
+
+        var sector = atomic.atomicSectorStruct;
+        if (sector.triangleArray == null || sector.triangleArray.Length == 0 || meshes.Length == 0)
+            return;
+
+        Vertex3[] sectorVertices = sector.vertexArray ?? [];
+        Vertex2[] sectorUvs = sector.uvArray ?? [];
+        RenderWareFile.Color[] sectorColors = sector.colorArray ?? [];
+
+        int[] faceCounts = new int[meshes.Length];
+        for (int i = 0; i < sector.triangleArray.Length; i++)
+        {
+            RenderWareFile.Triangle t = sector.triangleArray[i];
+            if ((uint)t.materialIndex >= (uint)meshes.Length)
+                continue;
+            if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
+                continue;
+
+            faceCounts[t.materialIndex]++;
+        }
+
+        Dictionary<int, int>[] vertexMaps = new Dictionary<int, int>[meshes.Length];
+        for (int i = 0; i < faceCounts.Length; i++)
+        {
+            if (faceCounts[i] <= 0)
+                continue;
+
+            Mesh mesh = meshes[i];
+            if (mesh == null)
+            {
+                mesh = new Mesh(PrimitiveType.Triangle)
+                {
+                    MaterialIndex = materialOffset + i,
+                    Name = meshNames[i]
+                };
+                mesh.Faces.Capacity = faceCounts[i];
+                meshes[i] = mesh;
+            }
+            else
+            {
+                mesh.Faces.EnsureCapacity(mesh.Faces.Count + faceCounts[i]);
+            }
+
+            vertexMaps[i] = new Dictionary<int, int>();
+        }
+
+        int RemapVertex(Mesh mesh, Dictionary<int, int> vertexMap, int sectorVertexIndex)
+        {
+            if (vertexMap.TryGetValue(sectorVertexIndex, out int mappedIndex))
+                return mappedIndex;
+
+            mappedIndex = mesh.VertexCount;
+            vertexMap[sectorVertexIndex] = mappedIndex;
+
+            Vertex3 v = sectorVertices[sectorVertexIndex];
+            var vt = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), worldTransform);
+            mesh.Vertices.Add(new System.Numerics.Vector3(vt.X, vt.Y, vt.Z));
+
+            if (sectorVertexIndex < sectorUvs.Length)
+            {
+                Vertex2 uv = sectorUvs[sectorVertexIndex];
+                mesh.TextureCoordinateChannels[0].Add(new System.Numerics.Vector3(uv.X, uv.Y, 0f));
+            }
+
+            if (sectorVertexIndex < sectorColors.Length)
+            {
+                RenderWareFile.Color c = sectorColors[sectorVertexIndex];
+                mesh.VertexColorChannels[0].Add(new System.Numerics.Vector4(
+                    c.R / 255f,
+                    c.G / 255f,
+                    c.B / 255f,
+                    c.A / 255f));
+            }
+
+            return mappedIndex;
+        }
+
+        for (int i = 0; i < sector.triangleArray.Length; i++)
+        {
+            RenderWareFile.Triangle t = sector.triangleArray[i];
+            if ((uint)t.materialIndex >= (uint)meshes.Length)
+                continue;
+            if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
+                continue;
+
+            Mesh mesh = meshes[t.materialIndex];
+            Dictionary<int, int> vertexMap = vertexMaps[t.materialIndex];
+
+            int v1 = RemapVertex(mesh, vertexMap, t.vertex1);
+            int v2 = RemapVertex(mesh, vertexMap, t.vertex2);
+            int v3 = RemapVertex(mesh, vertexMap, t.vertex3);
+
+            mesh.Faces.Add(AssimpSceneExporter.CreateTriangleFace(v1, v2, v3));
+        }
+    }
+}
