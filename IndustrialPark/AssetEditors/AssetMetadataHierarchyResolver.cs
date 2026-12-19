@@ -39,6 +39,13 @@ internal static class AssetMetadataHierarchyResolver
             if (typeOverrides.TryGetValue(current, out var candidate) &&
                 (candidate.TypeConverterType != null || candidate.EditorType != null))
             {
+                if (current != type &&
+                    candidate.TypeConverterType != null &&
+                    typeof(IEvilHopPolymorphicSubtypeConverter).IsAssignableFrom(candidate.TypeConverterType))
+                {
+                    continue;
+                }
+
                 typeOverride = candidate;
                 return true;
             }
