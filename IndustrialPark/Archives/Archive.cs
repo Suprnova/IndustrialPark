@@ -9,12 +9,14 @@ using System.Linq;
 
 namespace IndustrialPark.Archives;
 
-public class Archive
+public class Archive : IDisposable
 {
+    private bool disposed;
     protected readonly ArchiveSession session;
     protected readonly AssetRepository assetRepository;
     protected readonly LayerRepository layerRepository;
     private EvilHop.Archive evilArchive;
+    internal bool IsDisposed => disposed;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
     internal EvilHop.Archive EvilHopArchive => evilArchive;
     internal EvilHop.Assets.AssetSession LiveAssetSession => layerRepository.AssetSession;
@@ -302,6 +304,7 @@ public class Archive
 
     public void Dispose()
     {
+        disposed = true;
         pendingJspInfos = null;
         layerRepository.DisposeSession();
         assetRepository.Dispose();

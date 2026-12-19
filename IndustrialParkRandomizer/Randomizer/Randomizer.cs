@@ -116,22 +116,14 @@ namespace IndustrialPark.Randomizer
 
         private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random, CancellationToken cancellationToken)
         {
-            if (settings.PlayerCharacters)
-                settings.UnlockCharacters = true;
+            var runSettings = RandomizerRunSettings.From(settings);
 
-            if (settings.UnlockCharacters)
-            {
-                var skipFiles = settings.skipFiles.ToList();
-                skipFiles.Add("hb05");
-                settings.skipFiles = skipFiles.ToArray();
-            }
-
-            string firstDir = string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir;
+            string firstDir = RandomizerPathMapper.ResolveSourceRoot(backupDir, destinationDir);
             List<string> hipPaths = new List<string>();
             foreach (string dir in Directory.GetDirectories(firstDir))
                 foreach (string hipPath in Directory.GetFiles(dir))
                 {
-                    if (Path.GetExtension(hipPath).ToLower() != ".hip" || FileInFirstBox(hipPath) || Path.GetFileNameWithoutExtension(hipPath).ToLower().Contains("us"))
+                    if (Path.GetExtension(hipPath).ToLower() != ".hip" || FileInFirstBox(hipPath, runSettings.SkipFiles) || Path.GetFileNameWithoutExtension(hipPath).ToLower().Contains("us"))
                         continue;
                     hipPaths.Add(hipPath);
                 }
@@ -147,13 +139,14 @@ namespace IndustrialPark.Randomizer
             GameVersion? game = null;
             Platform? scoobyPlatform = null;
 
-            List<string> toSkip = [.. settings.skipFiles, .. settings.skipFilesWarps]; // Uses these to skip warps that shouldn't be randomized
+            List<string> toSkip = [.. runSettings.CombinedWarpSkipFiles]; // Uses these to skip warps that shouldn't be randomized
 
             Dictionary<uint, List<AssetHost>> tokens = null;
             var pickEntries = new Dictionary<uint, uint>();
 
-            RandomizableArchive OpenHipFile(string hipPath) =>
-                RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
+            RandomizableArchive OpenHipFile(string hipPath)
+            {
+                var archive = RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
                 {
                     Subscriptions = false,
                     Host = host.ArchiveHost,
@@ -178,6 +171,9 @@ namespace IndustrialPark.Randomizer
                         return resolved;
                     }
                 }, random, host.EditorFilesFolder);
+                OnArchiveOpenedForTesting?.Invoke(archive);
+                return archive;
+            }
 
             if (settings.bootLevelMode == BootLevelMode.Random)
             {
@@ -197,7 +193,7 @@ namespace IndustrialPark.Randomizer
                 foreach (string hipPath in hipPaths)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var hip = OpenHipFile(hipPath);
+                    using var hip = OpenHipFile(hipPath);
 
                     progressBar.PerformStep($" | Opening {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
 
@@ -213,7 +209,7 @@ namespace IndustrialPark.Randomizer
 
                     string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
 
-                    if (settings.Warps && !FileInSecondBox(hipPath))
+                    if (settings.Warps && !FileInSecondBox(hipPath, runSettings.SkipFilesWarps))
                     {
                         warpNames.AddRange(hip.GetWarpNames(toSkip));
                         var localMarkerNames =
@@ -235,7 +231,7 @@ namespace IndustrialPark.Randomizer
             else if (hipPaths.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var probe = OpenHipFile(hipPaths[0]);
+                using var probe = OpenHipFile(hipPaths[0]);
                 game = probe.Game;
                 scoobyPlatform = probe.Platform;
                 if (game == GameVersion.N100F)
@@ -254,11 +250,11 @@ namespace IndustrialPark.Randomizer
             progressBar.PerformStep(" | Patching boot.hip...");
 
             // Perform things on boot.hip
-            string bootPath = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/boot.hip";
+            string bootPath = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "boot.hip");
 
             if (File.Exists(bootPath))
             {
-                var boot = OpenHipFile(bootPath);
+                using var boot = OpenHipFile(bootPath);
                 boot.GetPickEntries(pickEntries);
 
                 bool shouldSave = false;
@@ -274,7 +270,7 @@ namespace IndustrialPark.Randomizer
                 if (settings.bootHipLodtMulti)
                     shouldSave |= boot.MultiplyLODT(settings.lodtValue);
 
-                if (settings.UnlockCharacters)
+                if (runSettings.UnlockCharacters)
                 {
                     boot.ProgImportHip("Utility", "patrick.hip");
                     boot.ProgImportHip("Utility", "sandy.hip");
@@ -297,7 +293,7 @@ namespace IndustrialPark.Randomizer
 
                 if (shouldSave)
                 {
-                    var destPath = boot.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, boot.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -308,14 +304,14 @@ namespace IndustrialPark.Randomizer
             if (settings.PlayerSounds)
             {
                 // Randomize sppa
-                string sppaPath = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/sp/sppa.hop";
+                string sppaPath = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "sp", "sppa.hop");
                 if (File.Exists(sppaPath))
                 {
-                    var sppa = OpenHipFile(sppaPath);
+                    using var sppa = OpenHipFile(sppaPath);
 
                     sppa.RandomizeSounds(false, limited: true);
 
-                    var destPath = sppa.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, sppa.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -323,14 +319,14 @@ namespace IndustrialPark.Randomizer
                 }
 
                 // Randomize spsb
-                string spsbPath = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/sp/spsb.hop";
+                string spsbPath = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "sp", "spsb.hop");
                 if (File.Exists(spsbPath))
                 {
-                    var spsb = OpenHipFile(spsbPath);
+                    using var spsb = OpenHipFile(spsbPath);
 
                     spsb.RandomizeSounds(false, limited: true);
 
-                    var destPath = spsb.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, spsb.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -338,14 +334,14 @@ namespace IndustrialPark.Randomizer
                 }
 
                 // Randomize spsc
-                string spscPath = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/sp/spsc.hop";
+                string spscPath = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "sp", "spsc.hop");
                 if (File.Exists(spscPath))
                 {
-                    var spsc = OpenHipFile(spscPath);
+                    using var spsc = OpenHipFile(spscPath);
 
                     spsc.RandomizeSounds(false, limited: true);
 
-                    var destPath = spsc.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, spsc.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -357,10 +353,10 @@ namespace IndustrialPark.Randomizer
 
             if (settings.restoreRobotLaugh || settings.PlayerSounds)
             {
-                string mnu5path = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/mn/mnu5.hip";
+                string mnu5path = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "mn", "mnu5.hip");
                 if (File.Exists(mnu5path))
                 {
-                    var mnu5 = OpenHipFile(mnu5path);
+                    using var mnu5 = OpenHipFile(mnu5path);
 
                     if (settings.restoreRobotLaugh)
                         mnu5.RestoreRobotLaugh();
@@ -368,7 +364,7 @@ namespace IndustrialPark.Randomizer
                     if (settings.PlayerSounds)
                         mnu5.RandomizeSounds(false, limited: true);
 
-                    var destPath = mnu5.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, mnu5.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -380,10 +376,10 @@ namespace IndustrialPark.Randomizer
 
             if (settings.widescreen || settings.PlayerSounds)
             {
-                string mnu4path = (string.IsNullOrEmpty(backupDir) ? destinationDir : backupDir) + "/mn/mnu4.hip";
+                string mnu4path = RandomizerPathMapper.ResolveSourceFile(backupDir, destinationDir, "mn", "mnu4.hip");
                 if (File.Exists(mnu4path))
                 {
-                    var mnu4 = OpenHipFile(mnu4path);
+                    using var mnu4 = OpenHipFile(mnu4path);
 
                     if (settings.widescreen)
                         mnu4.WidescreenMenu();
@@ -391,7 +387,7 @@ namespace IndustrialPark.Randomizer
                     if (settings.PlayerSounds)
                         mnu4.RandomizeSounds(false, limited: true);
 
-                    var destPath = mnu4.CurrentFilePath.Replace(backupDir, destinationDir);
+                    var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, mnu4.CurrentFilePath);
                     var destDir = Path.GetDirectoryName(destPath);
                     if (!Directory.Exists(destDir))
                         Directory.CreateDirectory(destDir);
@@ -404,6 +400,7 @@ namespace IndustrialPark.Randomizer
             List<(string, string, string)> warpRandomizerOutput = new List<(string, string, string)>();
 
             var hops = new List<string>();
+            bool isInPlace = RandomizerPathMapper.IsInPlace(backupDir, destinationDir);
 
             var scoobyPowerups = RandomizerHelper.ScoobyPowerupsFrom(
                 !settings.Skip_Slippers_Lampshade,
@@ -416,7 +413,7 @@ namespace IndustrialPark.Randomizer
             foreach (string hipPath in hipPaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var hip = OpenHipFile(hipPath);
+                using var hip = OpenHipFile(hipPath);
 
                 progressBar.PerformStep($" | Randomizing {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
 
@@ -425,17 +422,17 @@ namespace IndustrialPark.Randomizer
                 if (File.Exists(hopPath))
                 {
                     hip.Transformer.ImportHip(hopPath, true, knownGame: hip.Game);
-                    hops.Add(hopPath.Replace(backupDir, "").Substring(1));
+                    hops.Add(RandomizerPathMapper.GetRelativePathFromSource(backupDir, destinationDir, hopPath));
                 }
 
-                if (settings.UnlockCharacters)
+                if (runSettings.UnlockCharacters)
                 {
                     hip.UnimportCharacters();
                     hip.FixTreedome();
                 }
-                if (game == GameVersion.BFBB && (settings.UnlockCharacters || settings.disableCutscenes))
+                if (game == GameVersion.BFBB && (runSettings.UnlockCharacters || settings.disableCutscenes))
                     hip.KillFinalBossCutscenes();
-                if (settings.Warps && !FileInSecondBox(hip.CurrentFilePath))
+                if (settings.Warps && !FileInSecondBox(hip.CurrentFilePath, runSettings.SkipFilesWarps))
                     hip.SetWarpNames(toSkip, ref warpNames, ref warpRandomizerOutput, uniqueWarpNames, ref markerNames);
 
                 if (game == GameVersion.N100F)
@@ -466,13 +463,13 @@ namespace IndustrialPark.Randomizer
 
                 progressBar.PerformStep($" | Saving {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
 
-                var destPath = hip.CurrentFilePath.Replace(backupDir, destinationDir);
+                var destPath = RandomizerPathMapper.MapToDestination(backupDir, destinationDir, hip.CurrentFilePath);
                 var destDir = Path.GetDirectoryName(destPath);
                 if (!Directory.Exists(destDir))
                     Directory.CreateDirectory(destDir);
                 hip.Save(destPath);
 
-                if (backupDir == destinationDir)
+                if (isInPlace && File.Exists(hopPath))
                     File.Delete(hopPath);
             }
 
@@ -489,7 +486,7 @@ namespace IndustrialPark.Randomizer
 
             RemoveFiles = string.Join("\n", hops);
 
-            ApplyINISettings(namesForBoot, game ?? GameVersion.BFBB, random);
+            ApplyINISettings(namesForBoot, game ?? GameVersion.BFBB, random, runSettings.UnlockCharacters);
 
             if (warpRandomizerOutput.Count != 0)
                 WriteLog(warpRandomizerOutput, destinationDir);
@@ -506,7 +503,8 @@ namespace IndustrialPark.Randomizer
             if (warpRandomizerOutput)
                 message += "\n* A warps_log.txt file with the result of the Warps randomizer was saved to your root folder. Don't look at that file, it spoils the fun.";
 
-            File.WriteAllText(destinationDir + "/settings.json", JsonConvert.SerializeObject(this, Formatting.Indented));
+            Directory.CreateDirectory(destinationDir);
+            File.WriteAllText(Path.Combine(destinationDir, "settings.json"), JsonConvert.SerializeObject(this, Formatting.Indented));
             message += "\n* The settings.json file with the settings used was saved to your root folder.";
 
             return message;
@@ -514,35 +512,27 @@ namespace IndustrialPark.Randomizer
 
         private readonly string[] skipHips = new string[] { "mn", "sp", "pl" };
 
-        private bool FileInFirstBox(string levelName)
+        private bool FileInFirstBox(string levelName, IReadOnlyList<string> skipFiles)
         {
             foreach (string s in skipHips)
                 if (Path.GetFileNameWithoutExtension(levelName).ToLower().Contains(s.ToLower()))
                     return true;
-            foreach (string s in settings.skipFiles)
+            foreach (string s in skipFiles)
                 if (Path.GetFileNameWithoutExtension(levelName).ToLower().Contains(s.ToLower()))
                     return true;
             return false;
         }
 
-        private bool FileInSecondBox(string levelName)
+        private bool FileInSecondBox(string levelName, IReadOnlyList<string> skipFilesWarps)
         {
-            foreach (string s in settings.skipFilesWarps)
+            foreach (string s in skipFilesWarps)
                 if (Path.GetFileNameWithoutExtension(levelName).ToLower().Contains(s.ToLower()))
                     return true;
             return false;
         }
 
-        private void ApplyINISettings(List<string> namesForBoot, GameVersion game, Random random)
+        private void ApplyINISettings(List<string> namesForBoot, GameVersion game, Random random, bool effectiveUnlockCharacters)
         {
-            namesForBoot.Remove("BC05");
-            namesForBoot.Remove("GY04");
-            namesForBoot.Remove("B302");
-            namesForBoot.Remove("B303");
-            namesForBoot.Remove("PG12");
-            namesForBoot.Remove("S005");
-            namesForBoot.Remove("S006");
-
             var replacements = new Dictionary<string, string>();
             replacements["ShowMenuOnBoot"] = settings.dontShowMenuOnBoot ? "0" : "1";
             if (settings.cheatInvincible)
@@ -589,22 +579,15 @@ namespace IndustrialPark.Randomizer
             foreach (var entry in replacements)
                 ini.Add($"{entry.Key}={entry.Value}");
 
-            if (game == GameVersion.BFBB && settings.bootLevelMode == BootLevelMode.Default && settings.UnlockCharacters)
-            {
-                ini.Add("BOOT=HB02");
-                settings.BootLevel = "HB02";
-            }
-            else if (settings.bootLevelMode == BootLevelMode.Random && namesForBoot.Count > 0)
-                ini.Add("BOOT=" + namesForBoot[random.Next(0, namesForBoot.Count)]);
-            else if (settings.bootLevelMode == BootLevelMode.Set)
-            {
-                if (settings.BootLevel == "HB00")
-                    settings.BootLevel = "HB02";
-                if (game.IsIncrediblesOrTssm() && settings.BootLevel == "HB01")
-                    settings.BootLevel = "BB02";
-                if (settings.BootLevel != "HB01" || game == GameVersion.BFBB)
-                    ini.Add("BOOT=" + settings.BootLevel);
-            }
+            string bootIniLine = RandomizerBootLevelResolver.ResolveBootIniLine(
+                settings.bootLevelMode,
+                settings.BootLevel,
+                game,
+                effectiveUnlockCharacters,
+                namesForBoot,
+                random);
+            if (!string.IsNullOrEmpty(bootIniLine))
+                ini.Add(bootIniLine);
 
             if (settings.allMenuWarpsHB01 && game == GameVersion.BFBB)
                 for (int i = 1; i <= 15; i++)
@@ -612,6 +595,9 @@ namespace IndustrialPark.Randomizer
 
             INI = string.Join("\n", ini);
         }
+
+        [JsonIgnore]
+        internal Action<RandomizableArchive> OnArchiveOpenedForTesting { get; set; }
 
         [JsonIgnore]
         public string INI { get; private set; }
@@ -626,7 +612,8 @@ namespace IndustrialPark.Randomizer
 
         private void WriteLog(List<(string, string, string)> warpRandomizerOutput, string destinationDir)
         {
-            using StreamWriter streamWriter = new StreamWriter(new FileStream(destinationDir + "/warps_log.txt", FileMode.Create));
+            Directory.CreateDirectory(destinationDir);
+            using StreamWriter streamWriter = new StreamWriter(new FileStream(Path.Combine(destinationDir, "warps_log.txt"), FileMode.Create));
             HashSet<string> uniqueNames = new HashSet<string>();
             foreach (var s in warpRandomizerOutput)
                 uniqueNames.Add(s.Item1);
