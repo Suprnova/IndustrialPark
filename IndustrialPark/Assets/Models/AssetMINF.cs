@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Globalization;
 using System.Linq;
 
 namespace IndustrialPark.Assets;
@@ -194,7 +195,7 @@ public class AssetMINF : Asset
         get => _parameters;
         set
         {
-            _parameters = value;
+            _parameters = value ?? Array.Empty<MinfParam>();
             CalculateTransformation();
         }
     }
@@ -203,6 +204,7 @@ public class AssetMINF : Asset
     {
         References = new MinfReference[0];
         _parameters = new MinfParam[0];
+        TransformMatrix = Matrix.Identity;
     }
 
     public AssetMINF(AssetRecord record, EndianReader reader) : base(record)
@@ -262,18 +264,49 @@ public class AssetMINF : Asset
 
     private Vector3 GetScaleParameter()
     {
+        if (_parameters == null)
+            return Vector3.One;
+
         foreach (var param in _parameters)
-            if (param.Type_Enum == EMinfParamType.ScaleModel)
+            if (param != null && param.Type_Enum == EMinfParamType.ScaleModel)
                 return ParamToVector(param.Value);
         return Vector3.One;
     }
 
     private static Vector3 ParamToVector(string paramValue)
     {
-        var tokens = paramValue.Trim('{', '}', ' ').Replace(" ", "").Split(',');
-        var prevScale = new Vector3(Convert.ToSingle(tokens[0]), Convert.ToSingle(tokens[1]), Convert.ToSingle(tokens[2]));
-        return prevScale;
+        if (string.IsNullOrWhiteSpace(paramValue))
+            return Vector3.One;
+
+        ReadOnlySpan<char> span = paramValue.AsSpan().Trim().Trim("{}");
+        int firstComma = span.IndexOf(',');
+        if (firstComma < 0)
+            return Vector3.One;
+
+        ReadOnlySpan<char> firstToken = span.Slice(0, firstComma);
+        ReadOnlySpan<char> rest = span.Slice(firstComma + 1);
+        int secondComma = rest.IndexOf(',');
+        if (secondComma < 0)
+            return Vector3.One;
+
+        ReadOnlySpan<char> secondToken = rest.Slice(0, secondComma);
+        ReadOnlySpan<char> afterSecond = rest.Slice(secondComma + 1);
+        int thirdComma = afterSecond.IndexOf(',');
+        ReadOnlySpan<char> thirdToken = thirdComma >= 0 ? afterSecond.Slice(0, thirdComma) : afterSecond;
+
+        if (!TryParseFiniteFloat(firstToken, out float x) ||
+            !TryParseFiniteFloat(secondToken, out float y) ||
+            !TryParseFiniteFloat(thirdToken, out float z))
+        {
+            return Vector3.One;
+        }
+
+        return new Vector3(x, y, z);
     }
+
+    private static bool TryParseFiniteFloat(ReadOnlySpan<char> token, out float value) =>
+        float.TryParse(token.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+        float.IsFinite(value);
 
     public override void SetDynamicProperties(DynamicTypeDescriptor dt)
     {
@@ -299,13 +332,14 @@ public class AssetMINF : Asset
 
     public void ApplyScale(Vector3 scale)
     {
-        string VectorToParam(Vector3 v) => $"{{ {v.X:.0###########}, {v.Y:.0###########}, {v.Z:.0###########} }}";
+        static string VectorToParam(Vector3 v) =>
+            string.Format(CultureInfo.InvariantCulture, "{{ {0:.0###########}, {1:.0###########}, {2:.0###########} }}", v.X, v.Y, v.Z);
 
-        var mparams = _parameters.ToList();
+        var mparams = _parameters != null ? _parameters.ToList() : new List<MinfParam>();
 
         var sparamIndex = -1;
         for (int i = 0; i < mparams.Count; i++)
-            if (mparams[i].Type_Enum == EMinfParamType.ScaleModel)
+            if (mparams[i] != null && mparams[i].Type_Enum == EMinfParamType.ScaleModel)
             {
                 sparamIndex = i;
                 break;
