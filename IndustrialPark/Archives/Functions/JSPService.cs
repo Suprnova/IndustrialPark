@@ -122,6 +122,18 @@ public static class JSPService
         return [.. result];
     }
 
+    private static BinMeshPLG_050E FindBinMeshPLG(Geometry_000F geometry)
+    {
+        RWSection[] sections = geometry.geometryExtension.extensionSectionList;
+        for (int i = 0; i < sections.Length; i++)
+        {
+            if (sections[i] is BinMeshPLG_050E binMeshPLG)
+                return binMeshPLG;
+        }
+
+        throw new NullReferenceException("BinMesh PLG not present");
+    }
+
     /// <summary>
     /// Converts a BFBB JSPInfo to the newer version 5 (TSSM and beyond) format.
     /// </summary>
@@ -137,32 +149,40 @@ public static class JSPService
         if (clumps == null || clumps.Length == 0)
             throw new NullReferenceException("No clumps found - JSPInfo has no useful JSP references");
 
+        int totalAtomics = 0;
+        for (int c = 0; c < clumps.Length; c++)
+            totalAtomics += clumps[c].atomicList.Length;
+
+        int[] vertOffsetsByAtomic = new int[totalAtomics];
         int clumpVertOffset = 0;
-        int atomicOffset = clumps.Sum(c => c.atomicList.Length) - 1;
-        foreach (var clump in clumps.Reverse())
+        int atomicOffset = totalAtomics - 1;
+        for (int c = clumps.Length - 1; c >= 0; c--)
         {
-            Geometry_000F[] geometries = clump.geometryList.geometryList.ToArray();
+            Geometry_000F[] geometries = clumps[c].geometryList.geometryList;
             for (int geo = geometries.Length - 1; geo >= 0; geo--)
             {
-                BinMeshPLG_050E binMeshPLG = geometries[geo].geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().FirstOrDefault();
-                if (binMeshPLG == null)
-                    throw new NullReferenceException("BinMesh PLG not present");
+                BinMeshPLG_050E binMeshPLG = FindBinMeshPLG(geometries[geo]);
+                if (atomicOffset >= 0)
+                    vertOffsetsByAtomic[atomicOffset] = clumpVertOffset;
 
-                for (int i = 0; i < jspInfo.Section1.triangles.Length; i++)
-                {
-                    ref xClumpCollBSPTriangle tri = ref jspInfo.Section1.triangles[i];
-
-                    if ((tri.atomIndex & 0x8000) != 0)
-                        continue;
-
-                    if (tri.atomIndex == atomicOffset)
-                    {
-                        tri.rawIdx = clumpVertOffset + tri.meshVertIndex;
-                        tri.atomIndex = 0x8000; // Mark triangle as processed
-                    }
-                }
                 clumpVertOffset += binMeshPLG.totalIndexCount;
                 atomicOffset--;
+            }
+        }
+
+        int minAtomicOffset = Math.Max(0, atomicOffset + 1);
+        xClumpCollBSPTriangle[] triangles = jspInfo.Section1.triangles;
+        for (int i = 0; i < triangles.Length; i++)
+        {
+            ref xClumpCollBSPTriangle tri = ref triangles[i];
+
+            if ((tri.atomIndex & 0x8000) != 0)
+                continue;
+
+            if (tri.atomIndex >= minAtomicOffset && tri.atomIndex < totalAtomics)
+            {
+                tri.rawIdx = vertOffsetsByAtomic[tri.atomIndex] + tri.meshVertIndex;
+                tri.atomIndex = 0x8000; // Mark triangle as processed
             }
         }
 
@@ -187,38 +207,51 @@ public static class JSPService
         jspInfo.Section1?.RemoveTSSMFlags();
         Clump_0010[] clumps = jspInfo.JSP_AssetIDs.Select(i => ((AssetJSP)GetFromAssetID(i)).GetClump()).ToArray();
 
+        int totalGeometries = 0;
+        for (int c = 0; c < clumps.Length; c++)
+            totalGeometries += clumps[c].geometryList.geometryList.Length;
+
+        int[] startOffsets = new int[totalGeometries];
+        ushort[] geoIndices = new ushort[totalGeometries];
+        int rangeCount = 0;
         int clumpVertOffset = 0;
-        foreach (var clump in clumps.Reverse())
+        for (int c = clumps.Length - 1; c >= 0; c--)
         {
-            Geometry_000F[] geometries = clump.geometryList.geometryList.ToArray();
+            Geometry_000F[] geometries = clumps[c].geometryList.geometryList;
             for (int geo = geometries.Length - 1; geo >= 0; geo--)
             {
-                BinMeshPLG_050E binMeshPLG = geometries[geo].geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().FirstOrDefault();
-                if (binMeshPLG == null)
-                    throw new NullReferenceException("BinMesh PLG not present");
-
-                for (int i = 0; i < jspInfo.Section1?.triangles.Length; i++)
+                BinMeshPLG_050E binMeshPLG = FindBinMeshPLG(geometries[geo]);
+                if (binMeshPLG.totalIndexCount > 0)
                 {
-                    ref xClumpCollBSPTriangle tri = ref jspInfo.Section1.triangles[i];
-
-                    if ((tri.atomIndex & 0x8000) != 0)
-                        continue;
-
-                    if (tri.meshVertIndex >= clumpVertOffset && tri.meshVertIndex < (binMeshPLG.totalIndexCount + clumpVertOffset))
-                    {
-                        tri.atomIndex = (ushort)(geo | 0x8000); // Mark triangle as processed, remove later
-                        tri.meshVertIndex -= (ushort)clumpVertOffset;
-                    }
+                    startOffsets[rangeCount] = clumpVertOffset;
+                    geoIndices[rangeCount] = (ushort)geo;
+                    rangeCount++;
                 }
+
                 clumpVertOffset += binMeshPLG.totalIndexCount;
             }
         }
 
-        // Reset processed flag
-        for (int i = 0; i < jspInfo.Section1.triangles.Length; i++)
+        xClumpCollBSPTriangle[] triangles = jspInfo.Section1.triangles;
+        for (int i = 0; i < triangles.Length; i++)
         {
-            ref xClumpCollBSPTriangle tri = ref jspInfo.Section1.triangles[i];
-            unchecked { tri.atomIndex &= (ushort)~0x8000; }
+            ref xClumpCollBSPTriangle tri = ref triangles[i];
+
+            if ((tri.atomIndex & 0x8000) != 0)
+            {
+                unchecked { tri.atomIndex &= (ushort)~0x8000; }
+                continue;
+            }
+
+            if (tri.meshVertIndex < clumpVertOffset)
+            {
+                int idx = Array.BinarySearch(startOffsets, 0, rangeCount, (int)tri.meshVertIndex);
+                if (idx < 0)
+                    idx = (~idx) - 1;
+
+                unchecked { tri.atomIndex = (ushort)(geoIndices[idx] & ~0x8000); }
+                tri.meshVertIndex -= (ushort)startOffsets[idx];
+            }
         }
 
         jspInfo.Section2.Version = 3;
