@@ -2,7 +2,10 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -315,6 +318,153 @@ public class ArchiveEventSyncCoordinatorTests
                 updateListView: _ => called++,
                 notifyStateChanged: () => called++);
             Assert.Equal(3, called);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_MarshalsHostAddedAndRemovedThroughRunOnUiThreadWhenInvokedOffThread()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            var subscriptions = new Dictionary<AssetHost, Action>();
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var uiQueue = new ConcurrentQueue<Action>();
+            int runOnUiThreadCalls = 0;
+
+            var observedThreads = new List<(string EventName, int ThreadId)>();
+
+            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (kind, _, _, _) => observedThreads.Add(($"notify:{kind}", Environment.CurrentManagedThreadId)),
+                    RecordTransformMutation = (_, _) => observedThreads.Add(("transform", Environment.CurrentManagedThreadId)),
+                    RunOnUiThread = action =>
+                    {
+                        Interlocked.Increment(ref runOnUiThreadCalls);
+                        uiQueue.Enqueue(action);
+                    },
+                    TryRebindAssetEditor = (_, _) => observedThreads.Add(("rebind", Environment.CurrentManagedThreadId)),
+                    IsAssetDataSwap = (_, _) => false,
+                    CloseAssetEditor = _ => observedThreads.Add(("close-editor", Environment.CurrentManagedThreadId)),
+                    AddAssetToHistory = _ => observedThreads.Add(("history-add", Environment.CurrentManagedThreadId)),
+                    RemoveAssetFromHistory = _ => observedThreads.Add(("history-remove", Environment.CurrentManagedThreadId)),
+                    UnselectHost = _ => observedThreads.Add(("unselect", Environment.CurrentManagedThreadId)),
+                    RemoveTexture = (_, _, _) => { },
+                    OnHostPropertyChanged = (_, _) => { },
+                    ResetAndBindUndoTransactions = () => { },
+                    SetupArchiveUndoBuffer = () => { },
+                    NotifyAssetReferencesChanged = () => { }
+                });
+
+            int uiThreadId = Environment.CurrentManagedThreadId;
+            int workerThreadId = -1;
+            AssetHost addedHost = null;
+
+            var addWorker = new Thread(() =>
+            {
+                workerThreadId = Environment.CurrentManagedThreadId;
+                addedHost = AddTestHost(archive, "mrkr_bg_marshal");
+            });
+            addWorker.Start();
+            addWorker.Join();
+
+            // Nothing should have mutated subscriptions or editor callbacks on the worker thread yet.
+            Assert.NotEqual(uiThreadId, workerThreadId);
+            Assert.Equal(1, runOnUiThreadCalls);
+            Assert.Empty(subscriptions);
+            Assert.DoesNotContain(observedThreads, e => e.EventName is "rebind" or "history-add");
+
+            // Drain queued UI actions on the UI thread.
+            while (uiQueue.TryDequeue(out Action uiAction))
+                uiAction();
+
+            Assert.True(subscriptions.ContainsKey(addedHost));
+            Assert.Contains(observedThreads, e => e.EventName == "rebind" && e.ThreadId == uiThreadId);
+            Assert.Contains(observedThreads, e => e.EventName == "history-add" && e.ThreadId == uiThreadId);
+            Assert.Contains(observedThreads, e => e.EventName.StartsWith("notify:", StringComparison.Ordinal) && e.ThreadId == uiThreadId);
+
+            // Now remove from a worker thread and verify removal updates are also marshaled.
+            var removeWorker = new Thread(() => archive.RemoveAsset(addedHost.AssetID));
+            removeWorker.Start();
+            removeWorker.Join();
+
+            Assert.Equal(2, runOnUiThreadCalls);
+            Assert.True(subscriptions.ContainsKey(addedHost));
+            Assert.DoesNotContain(observedThreads, e => e.EventName is "unselect" or "history-remove" or "close-editor");
+
+            while (uiQueue.TryDequeue(out Action uiAction))
+                uiAction();
+
+            Assert.False(subscriptions.ContainsKey(addedHost));
+            Assert.Contains(observedThreads, e => e.EventName == "unselect" && e.ThreadId == uiThreadId);
+            Assert.Contains(observedThreads, e => e.EventName == "history-remove" && e.ThreadId == uiThreadId);
+            Assert.Contains(observedThreads, e => e.EventName == "close-editor" && e.ThreadId == uiThreadId);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void HandleAssetPropertyChanged_MarshalsThroughRunOnUiThreadWhenInvokedOffThread()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            AssetHost host = AddTestHost(archive, "mrkr_prop_bg");
+            var coordinator = new ArchiveEventSyncCoordinator();
+            var uiQueue = new ConcurrentQueue<Action>();
+            int runOnUiThreadCalls = 0;
+            var callbackThreads = new List<(string Name, int ThreadId)>();
+
+            int uiThreadId = Environment.CurrentManagedThreadId;
+            int workerThreadId = -1;
+
+            var worker = new Thread(() =>
+            {
+                workerThreadId = Environment.CurrentManagedThreadId;
+                coordinator.HandleAssetPropertyChanged(
+                    host,
+                    hard: false,
+                    flushHistory: (_, _) => callbackThreads.Add(("flush-history", Environment.CurrentManagedThreadId)),
+                    enableTextureDisplay: _ => { },
+                    refreshReferencedTransforms: _ => callbackThreads.Add(("refresh-transforms", Environment.CurrentManagedThreadId)),
+                    updateListView: _ => callbackThreads.Add(("update-listview", Environment.CurrentManagedThreadId)),
+                    notifyStateChanged: () => callbackThreads.Add(("notify-state", Environment.CurrentManagedThreadId)),
+                    runOnUiThread: action =>
+                    {
+                        Interlocked.Increment(ref runOnUiThreadCalls);
+                        uiQueue.Enqueue(action);
+                    });
+            });
+            worker.Start();
+            worker.Join();
+
+            Assert.NotEqual(uiThreadId, workerThreadId);
+            Assert.Equal(1, runOnUiThreadCalls);
+            Assert.Empty(callbackThreads);
+
+            while (uiQueue.TryDequeue(out Action uiAction))
+                uiAction();
+
+            Assert.Equal(
+                [
+                    ("flush-history", uiThreadId),
+                    ("refresh-transforms", uiThreadId),
+                    ("update-listview", uiThreadId),
+                    ("notify-state", uiThreadId)
+                ],
+                callbackThreads);
         }
         finally
         {

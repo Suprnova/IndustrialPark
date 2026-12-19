@@ -189,7 +189,8 @@ public partial class ArchiveEditor
             enableTextureDisplay: rwtx => TextureConverter.EnableTextureForDisplay(rwtx),
             refreshReferencedTransforms: RefreshReferencedTransformMatrices,
             updateListView: UpdateListView,
-            notifyStateChanged: () => NotifyArchiveStateChanged());
+            notifyStateChanged: () => NotifyArchiveStateChanged(),
+            runOnUiThread: RunOnUiThreadIfNeeded);
 
     internal void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard = false)
     {

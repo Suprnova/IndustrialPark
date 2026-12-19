@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -57,6 +58,436 @@ public static class ArchiveModelTransformer
             (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO) ||
             asset is AssetLODT ||
             asset is AssetFLY;
+    }
+
+    public sealed record BakeModelWorkItem(
+        Archive OwnerArchive,
+        uint SourceModelAssetId,
+        int LayerIndex,
+        bool SourceIsEvilHop,
+        AssetType SourceAssetType,
+        FormatProfile SourceFormatProfile,
+        GameVersion OwnerGame,
+        Platform OwnerPlatform,
+        FormatProfile OwnerFormatProfile,
+        string NewAssetName,
+        uint NewAssetId,
+        AssetRecord DetachedRecord);
+
+    public sealed record JspScaleWorkItem(
+        uint AssetId,
+        string AssetName,
+        Platform Platform,
+        bool IsJspInfo,
+        byte[] RawData,
+        AssetRecord DetachedRecord);
+
+    public sealed record ApplyScaleSnapshot(
+        Vector3 Factor,
+        bool BakeEntityUnproportionalScales,
+        bool BakeNpcsVilScales,
+        IReadOnlyList<AssetHost> CandidateHosts,
+        IReadOnlyList<BakeModelWorkItem> BakeWorkItems,
+        IReadOnlyDictionary<uint, uint> BakedModelIdByHostId,
+        IReadOnlyList<JspScaleWorkItem> JspWorkItems,
+        IReadOnlyList<string> Messages);
+
+    public sealed record PreparedBakedModel(
+        Archive OwnerArchive,
+        int LayerIndex,
+        uint NewAssetId,
+        AssetHost NewHost);
+
+    public sealed record PreparedApplyScale(
+        Vector3 Factor,
+        bool BakeEntityUnproportionalScales,
+        bool BakeNpcsVilScales,
+        IReadOnlyList<AssetHost> CandidateHosts,
+        IReadOnlyList<PreparedBakedModel> BakedModels,
+        IReadOnlyDictionary<uint, uint> BakedModelIdByHostId,
+        IReadOnlyDictionary<uint, byte[]> ScaledJspPayloads,
+        IReadOnlyList<string> Messages);
+
+    public static ApplyScaleSnapshot CaptureApplyScaleSnapshot(
+        Archive archive,
+        Vector3 factor,
+        IEnumerable<AssetType> assetTypes = null,
+        bool bakeEntityUnproportionalScales = true,
+        bool bakeNpcsVilScales = false,
+        IArchiveHost host = null)
+    {
+        host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+        var messages = new List<string>();
+
+        if (archive == null)
+        {
+            return new ApplyScaleSnapshot(
+                factor,
+                bakeEntityUnproportionalScales,
+                bakeNpcsVilScales,
+                Array.Empty<AssetHost>(),
+                Array.Empty<BakeModelWorkItem>(),
+                new Dictionary<uint, uint>(),
+                Array.Empty<JspScaleWorkItem>(),
+                messages);
+        }
+
+        if (factor.X == 1f && factor.Y == 1f && factor.Z == 1f)
+        {
+            messages.Add("Scale not applied as the scale vector is (1, 1, 1).");
+            return new ApplyScaleSnapshot(
+                factor,
+                bakeEntityUnproportionalScales,
+                bakeNpcsVilScales,
+                Array.Empty<AssetHost>(),
+                Array.Empty<BakeModelWorkItem>(),
+                new Dictionary<uint, uint>(),
+                Array.Empty<JspScaleWorkItem>(),
+                messages);
+        }
+
+        HashSet<AssetType> assetTypeFilter = assetTypes != null
+            ? new HashSet<AssetType>(assetTypes)
+            : null;
+
+        if (assetTypeFilter != null && assetTypeFilter.Count == 0)
+        {
+            return new ApplyScaleSnapshot(
+                factor,
+                bakeEntityUnproportionalScales,
+                bakeNpcsVilScales,
+                Array.Empty<AssetHost>(),
+                Array.Empty<BakeModelWorkItem>(),
+                new Dictionary<uint, uint>(),
+                Array.Empty<JspScaleWorkItem>(),
+                messages);
+        }
+
+        AssetHost[] candidateHosts = assetTypeFilter == null
+            ? archive.Hosts.ToArray()
+            : archive.Hosts.Where(h => assetTypeFilter.Contains(h.AssetType)).ToArray();
+
+        bool isUnproportional = factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z;
+        var bakeWorkItems = new List<BakeModelWorkItem>();
+        var bakedModelIdByHostId = new Dictionary<uint, uint>();
+        var queuedBakes = new HashSet<(Archive OwnerArchive, uint NewAssetId)>();
+        var jspWorkItems = new List<JspScaleWorkItem>();
+        IReadOnlyList<Archive> openArchives = null;
+
+        foreach (AssetHost assetHost in candidateHosts)
+        {
+            if (TryGetModelIdRequiringBake(assetHost, isUnproportional, bakeEntityUnproportionalScales, bakeNpcsVilScales, out uint modelAssetId))
+            {
+                openArchives ??= host.Workspace?.OpenArchives?.Where(a => a != null).ToArray() ?? Array.Empty<Archive>();
+                (Archive ownerArchive, AssetHost modelHost) match = (null, null);
+                int count = 0;
+
+                foreach (Archive openArchive in openArchives)
+                {
+                    if (openArchive.TryGetHost(modelAssetId, out AssetHost candidate) && IsBakeableModelHost(candidate))
+                    {
+                        match = (openArchive, candidate);
+                        count++;
+                        if (count > 1)
+                        {
+                            messages.Add($"Unable to bake scale for asset {assetHost.AssetName}: model 0x{modelAssetId:X8} found in more than one open archive.");
+                            break;
+                        }
+                    }
+                }
+
+                if (count == 0)
+                {
+                    messages.Add($"Unable to bake scale for asset {assetHost.AssetName}: model 0x{modelAssetId:X8} not found in open archives.");
+                }
+                else if (count == 1)
+                {
+                    Archive ownerArchive = match.ownerArchive;
+                    AssetHost modelHost = match.modelHost;
+                    bool sourceIsEvilHop = modelHost.IsEvilHopBacked || modelHost.LegacyAsset == null;
+                    AssetRecord sourceRecord = sourceIsEvilHop
+                        ? modelHost.ToAssetRecord()
+                        : AssetService.BuildAssetRecord(modelHost.LegacyAsset, ownerArchive.Platform);
+
+                    string newAssetName = sourceRecord.AssetName + $"_{factor.X:.0###########}_{factor.Y:.0###########}_{factor.Z:.0###########}";
+                    uint newAssetId = AssetRecord.BKDRHash(newAssetName);
+                    bakedModelIdByHostId[assetHost.AssetID] = newAssetId;
+
+                    if (!ownerArchive.ContainsAsset(newAssetId) && queuedBakes.Add((ownerArchive, newAssetId)))
+                    {
+                        byte[] clonedData = sourceRecord.Data != null ? (byte[])sourceRecord.Data.Clone() : Array.Empty<byte>();
+                        AssetRecord detachedRecord = sourceRecord with
+                        {
+                            AssetName = newAssetName,
+                            AssetID = newAssetId,
+                            Data = clonedData,
+                            FileSize = clonedData.Length
+                        };
+
+                        bakeWorkItems.Add(new BakeModelWorkItem(
+                            ownerArchive,
+                            modelHost.AssetID,
+                            ownerArchive.GetLayerFromAssetID(modelHost.AssetID),
+                            sourceIsEvilHop,
+                            modelHost.AssetType,
+                            modelHost.FormatProfile,
+                            ownerArchive.Game,
+                            ownerArchive.Platform,
+                            ownerArchive.FormatProfile,
+                            newAssetName,
+                            newAssetId,
+                            detachedRecord));
+                    }
+                }
+            }
+
+            if (assetHost.IsEvilHopBacked && assetHost.EvilHopAsset is PayloadAsset payload && assetHost.AssetType == AssetType.JSP)
+            {
+                byte[] data = payload.GetPayloadBytes();
+                if (data.Length > 0)
+                {
+                    if (assetHost.AssetKind.IsJspInfo)
+                    {
+                        AssetRecord record = assetHost.ToAssetRecord();
+                        byte[] clonedData = record.Data != null ? (byte[])record.Data.Clone() : Array.Empty<byte>();
+                        jspWorkItems.Add(new JspScaleWorkItem(
+                            assetHost.AssetID,
+                            assetHost.AssetName,
+                            assetHost.Platform,
+                            IsJspInfo: true,
+                            RawData: null,
+                            DetachedRecord: record with { Data = clonedData, FileSize = clonedData.Length }));
+                    }
+                    else
+                    {
+                        jspWorkItems.Add(new JspScaleWorkItem(
+                            assetHost.AssetID,
+                            assetHost.AssetName,
+                            assetHost.Platform,
+                            IsJspInfo: false,
+                            RawData: (byte[])data.Clone(),
+                            DetachedRecord: null));
+                    }
+                }
+            }
+            else if (!assetHost.IsEvilHopBacked && assetHost.LegacyAsset is AssetJSP legacyJsp && legacyJsp.Data is { Length: > 0 })
+            {
+                jspWorkItems.Add(new JspScaleWorkItem(
+                    assetHost.AssetID,
+                    assetHost.AssetName,
+                    assetHost.Platform,
+                    IsJspInfo: false,
+                    RawData: (byte[])legacyJsp.Data.Clone(),
+                    DetachedRecord: null));
+            }
+        }
+
+        return new ApplyScaleSnapshot(
+            factor,
+            bakeEntityUnproportionalScales,
+            bakeNpcsVilScales,
+            candidateHosts,
+            bakeWorkItems,
+            bakedModelIdByHostId,
+            jspWorkItems,
+            messages);
+    }
+
+    public static PreparedApplyScale PrepareApplyScale(ApplyScaleSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var preparedBakes = new List<PreparedBakedModel>(snapshot.BakeWorkItems.Count);
+        foreach (BakeModelWorkItem item in snapshot.BakeWorkItems)
+        {
+            AssetHost newHost = BuildDetachedBakedModelHost(item, snapshot.Factor);
+            if (newHost != null)
+                preparedBakes.Add(new PreparedBakedModel(item.OwnerArchive, item.LayerIndex, item.NewAssetId, newHost));
+        }
+
+        var scaledJspPayloads = new Dictionary<uint, byte[]>(snapshot.JspWorkItems.Count);
+        foreach (JspScaleWorkItem item in snapshot.JspWorkItems)
+        {
+            if (item.IsJspInfo)
+            {
+                if (AssetService.ConvertRecordToAsset(item.DetachedRecord, testBuild: false, out _) is AssetJSP_INFO legacyJspInfo)
+                {
+                    legacyJspInfo.ApplyScale(snapshot.Factor);
+                    AssetRecord scaledRecord = AssetService.BuildAssetRecord(legacyJspInfo, item.Platform);
+                    scaledJspPayloads[item.AssetId] = scaledRecord.Data;
+                }
+            }
+            else if (item.RawData is { Length: > 0 })
+            {
+                var tempJsp = new AssetJSP(item.AssetName, AssetType.JSP, item.RawData);
+                tempJsp.ApplyScale(snapshot.Factor);
+                scaledJspPayloads[item.AssetId] = tempJsp.Data;
+            }
+        }
+
+        return new PreparedApplyScale(
+            snapshot.Factor,
+            snapshot.BakeEntityUnproportionalScales,
+            snapshot.BakeNpcsVilScales,
+            snapshot.CandidateHosts,
+            preparedBakes,
+            snapshot.BakedModelIdByHostId,
+            scaledJspPayloads,
+            snapshot.Messages);
+    }
+
+    public static List<AssetHost> ApplyPreparedScale(
+        Archive archive,
+        PreparedApplyScale prepared,
+        bool notifyPerHost = false)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+
+        if (archive == null || prepared.CandidateHosts.Count == 0)
+            return new List<AssetHost>();
+
+        foreach (PreparedBakedModel baked in prepared.BakedModels)
+        {
+            if (!baked.OwnerArchive.ContainsAsset(baked.NewAssetId))
+                baked.OwnerArchive.AddNewAssetHost(baked.NewHost, baked.LayerIndex);
+        }
+
+        Vector3 factor = prepared.Factor;
+        float singleFactor = (factor.X + factor.Y + factor.Z) / 3;
+        var numFactor = new NumVector3(factor.X, factor.Y, factor.Z);
+
+        uint ResolveBakedModelId(uint hostId, uint fallbackModelId) =>
+            prepared.BakedModelIdByHostId.TryGetValue(hostId, out uint bakedId) ? bakedId : fallbackModelId;
+
+        var mutatedHosts = new List<AssetHost>(prepared.CandidateHosts.Count);
+        foreach (AssetHost assetHost in prepared.CandidateHosts)
+        {
+            if (!archive.ContainsAsset(assetHost.AssetID))
+                continue;
+
+            bool mutated = assetHost.IsEvilHopBacked
+                ? ApplyScaleEvilHopHost(
+                    assetHost,
+                    factor,
+                    numFactor,
+                    singleFactor,
+                    prepared.BakeEntityUnproportionalScales,
+                    prepared.BakeNpcsVilScales,
+                    host: null,
+                    resolveBakedModelId: ResolveBakedModelId,
+                    scaledJspPayloads: prepared.ScaledJspPayloads)
+                : ApplyScaleLegacyAsset(
+                    assetHost.LegacyAsset,
+                    factor,
+                    singleFactor,
+                    prepared.BakeEntityUnproportionalScales,
+                    prepared.BakeNpcsVilScales,
+                    host: null,
+                    resolveBakedModelId: ResolveBakedModelId,
+                    scaledJspPayloads: prepared.ScaledJspPayloads);
+
+            if (mutated)
+            {
+                mutatedHosts.Add(assetHost);
+                if (notifyPerHost)
+                    assetHost.NotifyAssetChanged(false);
+            }
+        }
+
+        return mutatedHosts;
+    }
+
+    private static bool TryGetModelIdRequiringBake(
+        AssetHost assetHost,
+        bool isUnproportional,
+        bool bakeEntityUnproportionalScales,
+        bool bakeNpcsVilScales,
+        out uint modelAssetId)
+    {
+        modelAssetId = 0;
+
+        if (assetHost.IsEvilHopBacked)
+        {
+            if (assetHost.EvilHopAsset is EvilEntityAsset placeable && placeable is not (PlayerAsset or UIAsset or UIFontAsset))
+            {
+                if (placeable is NPCAsset or VillainAsset)
+                {
+                    if (bakeNpcsVilScales)
+                    {
+                        modelAssetId = placeable.Physical.ModelId.Value;
+                        return true;
+                    }
+                }
+                else if (isUnproportional && bakeEntityUnproportionalScales)
+                {
+                    modelAssetId = placeable.Physical.ModelId.Value;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if (assetHost.LegacyAsset is LegacyEntityAsset legacyPlaceable && legacyPlaceable is not (AssetPLYR or AssetUI or AssetUIFT))
+        {
+            if (legacyPlaceable is AssetNPC or AssetVIL)
+            {
+                if (bakeNpcsVilScales)
+                {
+                    modelAssetId = legacyPlaceable.Model;
+                    return true;
+                }
+            }
+            else if (isUnproportional && bakeEntityUnproportionalScales)
+            {
+                modelAssetId = legacyPlaceable.Model;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static AssetHost BuildDetachedBakedModelHost(BakeModelWorkItem item, Vector3 scale)
+    {
+        AssetRecord record = item.DetachedRecord;
+
+        if (item.SourceIsEvilHop)
+        {
+            if (item.SourceAssetType == AssetType.Model && record.Data.Length > 0)
+            {
+                var tempModl = new AssetMODL(item.NewAssetName, record.Data);
+                tempModl.ApplyScale(scale);
+                record = record with { Data = tempModl.Data, FileSize = tempModl.Data.Length };
+            }
+
+            var newHost = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: item.SourceFormatProfile);
+            if (item.NewAssetId != item.SourceModelAssetId)
+                newHost.SyncEmbeddedSelfIds(force: true);
+
+            if (newHost.IsEvilHopBacked && newHost.TryGetEvilHopAsset(out ModelInfoAsset minf))
+                ApplyScaleToModelInfoAsset(minf, scale);
+
+            return newHost;
+        }
+
+        var legacyOrPromotedHost = Archive.CreateAssetHostForStorage(
+            record,
+            item.OwnerGame,
+            item.OwnerPlatform,
+            testBuild: false,
+            out _,
+            item.OwnerFormatProfile);
+
+        if (legacyOrPromotedHost.IsEvilHopBacked && legacyOrPromotedHost.TryGetEvilHopAsset(out ModelInfoAsset evilMinf))
+            ApplyScaleToModelInfoAsset(evilMinf, scale);
+        else if (legacyOrPromotedHost.LegacyAsset is AssetMODL modl)
+            modl.ApplyScale(scale);
+        else if (legacyOrPromotedHost.LegacyAsset is AssetMINF minf)
+            minf.ApplyScale(scale);
+        else if (legacyOrPromotedHost.LegacyAsset is IAssetWithModel withModel)
+            withModel.ApplyScale(scale);
+
+        return legacyOrPromotedHost;
     }
 
     public static List<AssetHost> ApplyScale(
@@ -118,7 +549,9 @@ public static class ArchiveModelTransformer
         float singleFactor,
         bool bakeEntityUnproportionalScales,
         bool bakeNpcsVilScales,
-        IArchiveHost host)
+        IArchiveHost host,
+        Func<uint, uint, uint> resolveBakedModelId = null,
+        IReadOnlyDictionary<uint, byte[]> scaledJspPayloads = null)
     {
         EvilAsset evil = assetHost.EvilHopAsset;
         if (evil == null)
@@ -238,12 +671,24 @@ public static class ArchiveModelTransformer
             if (placeable is NPCAsset or VillainAsset)
             {
                 if (bakeNpcsVilScales)
-                    placeable.Physical.ModelId = new AssetId(ApplyBakeScale(assetHost.AssetName, placeable.Physical.ModelId.Value, factor, host));
+                {
+                    uint modelId = placeable.Physical.ModelId.Value;
+                    uint bakedId = resolveBakedModelId != null
+                        ? resolveBakedModelId(assetHost.AssetID, modelId)
+                        : ApplyBakeScale(assetHost.AssetName, modelId, factor, host);
+                    placeable.Physical.ModelId = new AssetId(bakedId);
+                }
             }
             else if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
             {
                 if (bakeEntityUnproportionalScales)
-                    placeable.Physical.ModelId = new AssetId(ApplyBakeScale(assetHost.AssetName, placeable.Physical.ModelId.Value, factor, host));
+                {
+                    uint modelId = placeable.Physical.ModelId.Value;
+                    uint bakedId = resolveBakedModelId != null
+                        ? resolveBakedModelId(assetHost.AssetID, modelId)
+                        : ApplyBakeScale(assetHost.AssetName, modelId, factor, host);
+                    placeable.Physical.ModelId = new AssetId(bakedId);
+                }
             }
             else
             {
@@ -424,6 +869,12 @@ public static class ArchiveModelTransformer
 
         if (evil is PayloadAsset payload && assetHost.AssetType == AssetType.JSP)
         {
+            if (scaledJspPayloads != null && scaledJspPayloads.TryGetValue(assetHost.AssetID, out byte[] preScaledData))
+            {
+                payload.SetPayloadBytes(preScaledData);
+                return true;
+            }
+
             byte[] data = payload.GetPayloadBytes();
             if (data.Length == 0)
                 return false;
@@ -457,7 +908,9 @@ public static class ArchiveModelTransformer
         float singleFactor,
         bool bakeEntityUnproportionalScales,
         bool bakeNpcsVilScales,
-        IArchiveHost host)
+        IArchiveHost host,
+        Func<uint, uint, uint> resolveBakedModelId = null,
+        IReadOnlyDictionary<uint, byte[]> scaledJspPayloads = null)
     {
         if (a == null)
             return false;
@@ -523,12 +976,16 @@ public static class ArchiveModelTransformer
             if (placeable is AssetNPC || placeable is AssetVIL)
             {
                 if (bakeNpcsVilScales)
-                    placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
+                    placeable.Model = resolveBakedModelId != null
+                        ? resolveBakedModelId(placeable.assetID, placeable.Model)
+                        : ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
             }
             else if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
             {
                 if (bakeEntityUnproportionalScales)
-                    placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
+                    placeable.Model = resolveBakedModelId != null
+                        ? resolveBakedModelId(placeable.assetID, placeable.Model)
+                        : ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
             }
             else
             {
@@ -563,7 +1020,10 @@ public static class ArchiveModelTransformer
         }
         else if (a is AssetJSP jsp)
         {
-            jsp.ApplyScale(factor);
+            if (scaledJspPayloads != null && scaledJspPayloads.TryGetValue(jsp.assetID, out byte[] preScaledData))
+                jsp.Data = preScaledData;
+            else
+                jsp.ApplyScale(factor);
         }
         else if (a is AssetJSP_INFO jspinfo)
         {
