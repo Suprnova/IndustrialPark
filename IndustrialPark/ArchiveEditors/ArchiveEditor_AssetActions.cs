@@ -1,6 +1,5 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -21,12 +20,8 @@ public partial class ArchiveEditor
         Func<AssetRecord, AssetRecord> showRetryHeaderDialog,
         Func<AssetRecord, bool> confirmAssetTypes) =>
         ArchiveEditorAsyncGuard.ResolveAssetHeaderWithArchiveGuard(
-            canContinue,
-            showInitialHeaderDialog,
-            requiresOverwriteConfirmation,
-            showOverwriteDialog,
-            showRetryHeaderDialog,
-            confirmAssetTypes);
+            canContinue, showInitialHeaderDialog, requiresOverwriteConfirmation,
+            showOverwriteDialog, showRetryHeaderDialog, confirmAssetTypes);
 
     private void buttonImportAsset_Click(object sender, EventArgs e)
     {
@@ -34,56 +29,37 @@ public partial class ArchiveEditor
             return;
 
         Archive targetArchive = archive;
-        if (!targetArchive.AutoLayers && SelectedLayerIndex == -1)
-            return;
-
-        AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
+        AssetHost host = ArchiveAssetMutationCoordinator.ExecuteImportAsset(
+            targetArchive,
+            SelectedLayerIndex,
             canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
             showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform),
-            requiresOverwriteConfirmation: r => targetArchive.ContainsAsset(r.AssetID),
             showOverwriteDialog: r => MessageBox.Show(
                 $"Archive already contains asset with id [{r.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.",
                 "Asset already exists",
                 MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Warning),
             showRetryHeaderDialog: r => AssetHeader.GetAsset(r.Game ?? targetArchive.Game, r.Platform ?? targetArchive.Platform, r),
-            confirmAssetTypes: r => ConfirmAssetTypes([r.AssetKind]));
+            confirmAssetType: kind => ConfirmAssetTypes([kind]),
+            beginTransactionScope: BeginTransactionScope);
 
-        if (record == null)
-            return;
-
-        AssetHost host;
-        using (BeginTransactionScope())
-        {
-            host = targetArchive.AddNewAssetHost(record, SelectedLayerIndex);
-        }
-
-        SetSelectedHost(host);
+        if (host != null)
+            SetSelectedHost(host);
     }
 
     private void buttonDuplicate_Click(object sender, EventArgs e)
     {
-        if (!CanMutateSynchronously())
+        if (!CanMutateSynchronously() || selectionManager.SelectedAssetCount == 0)
             return;
 
-        if (selectionManager.SelectedAssetCount == 0)
-            return;
-
-        var duplicated = clipboardAndTemplateCoordinator.PrepareDuplicateAssetHosts(
+        ArchiveAssetMutationCoordinator.ExecuteDuplicateAssetHosts(
+            archive,
+            clipboardAndTemplateCoordinator,
             selectionManager.SelectedHosts,
-            archive.GetLayerFromAssetID,
-            archive.ContainsAsset,
-            UpdateReferencesOnCopy);
-
-        using (BeginMutationBatch())
-        {
-            using (BeginTransactionScope())
-            {
-                foreach (var (host, layerIndex) in duplicated)
-                    archive.AddNewAssetHost(host, layerIndex);
-            }
-            SetSelectedHosts(duplicated.Select(d => d.host));
-        }
+            UpdateReferencesOnCopy,
+            BeginMutationBatch,
+            BeginTransactionScope,
+            hosts => SetSelectedHosts(hosts));
     }
 
     private void buttonCopy_Click(object sender, EventArgs e)
@@ -115,30 +91,16 @@ public partial class ArchiveEditor
         }
     }
 
-    internal static bool IsViewablePositionableHost(AssetHost host)
-    {
-        if (host == null)
-            return false;
-        if (host.LegacyAsset is AssetSFX { PlayIn3D: false })
-            return false;
-        if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
-            return false;
-
-        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
-        return adapter != null && adapter.IsPositionable;
-    }
+    internal static bool IsViewablePositionableHost(AssetHost host) =>
+        ArchiveAssetMutationCoordinator.IsViewablePositionableHost(host);
 
     private void buttonView_Click(object sender, EventArgs e)
     {
-        var hosts = selectionManager.SelectedHosts
-            .Where(IsViewablePositionableHost)
-            .ToArray();
-        if (hosts.Length == 0)
-            return;
-        currentView++;
-        if (currentView >= hosts.Length)
-            currentView = 0;
-        Program.Renderer.Camera.ShowAssetOnViewport(hosts[currentView], Program.Renderer.Assets);
+        AssetHost host = ArchiveAssetMutationCoordinator.GetNextViewableHost(
+            selectionManager.SelectedHosts,
+            ref currentView);
+        if (host != null)
+            Program.Renderer.Camera.ShowAssetOnViewport(host, Program.Renderer.Assets);
     }
 
     private void buttonEditHeader_Click(object sender, EventArgs e)
@@ -171,20 +133,8 @@ public partial class ArchiveEditor
         PlaceTemplateHosts(template, Position);
     }
 
-    internal static AssetHost CreateGroupHost(Archive archive, int layerIndex, IEnumerable<uint> selectedAssetIds)
-    {
-        ArgumentNullException.ThrowIfNull(archive);
-
-        Asset groupTemplate = AssetFactory.GenerateTemplate(
-            archive.Game,
-            archive.Platform,
-            archive.ContainsAsset,
-            AssetTemplate.Group,
-            position: new Vector3())[0];
-        AssetHost groupHost = Archive.CreateAssetHostForStorage(groupTemplate, archive.Game, archive.Platform, archive.FormatProfile);
-        EvilHopAddSelectedAdapter.AddItems(groupHost, selectedAssetIds);
-        return archive.AddNewAssetHost(groupHost, layerIndex);
-    }
+    internal static AssetHost CreateGroupHost(Archive archive, int layerIndex, IEnumerable<uint> selectedAssetIds) =>
+        ArchiveAssetMutationCoordinator.CreateGroupHost(archive, layerIndex, selectedAssetIds);
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
@@ -217,24 +167,15 @@ public partial class ArchiveEditor
             return;
 
         PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
-            archive.AutoLayers,
-            SelectedLayerIndex,
-            archive.Platform,
-            archive.Game,
-            UpdateReferencesOnCopy,
-            ReplaceAssetsOnPaste,
-            archive.ContainsAsset,
-            () =>
+            archive.AutoLayers, SelectedLayerIndex, archive.Platform, archive.Game,
+            UpdateReferencesOnCopy, ReplaceAssetsOnPaste, archive.ContainsAsset,
+            () => System.Windows.Forms.MessageBox.Show(this,
+                "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
+                "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3) switch
             {
-                var answer = System.Windows.Forms.MessageBox.Show(this,
-                    "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
-                    "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
-                return answer switch
-                {
-                    DialogResult.Yes => OverwritePromptChoice.Yes,
-                    DialogResult.No => OverwritePromptChoice.No,
-                    _ => OverwritePromptChoice.Cancel,
-                };
+                DialogResult.Yes => OverwritePromptChoice.Yes,
+                DialogResult.No => OverwritePromptChoice.No,
+                _ => OverwritePromptChoice.Cancel,
             },
             formatProfile: archive.FormatProfile);
 
@@ -270,29 +211,15 @@ public partial class ArchiveEditor
     private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting = false) =>
         AddMultipleAssetHosts(hosts, replaceExisting, out _);
 
-    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting, out List<AssetHost> addedHosts)
+    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting, out List<AssetHost> addedHosts) =>
+        ArchiveAssetMutationCoordinator.TryAddMultipleAssetHosts(
+            archive, hosts, SelectedLayerIndex, replaceExisting, ConfirmAssetTypes,
+            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, out addedHosts);
+
+    private void OnHostsAdded(List<AssetHost> result)
     {
-        var hostList = hosts.ToList();
-        if (!ConfirmAssetTypes(hostList.Select(host => host.AssetKind)))
-        {
-            addedHosts = null;
-            return false;
-        }
-
-        List<AssetHost> result;
-        using (BeginMutationBatch())
-        {
-            using (BeginTransactionScope())
-            {
-                result = archive.AddMultipleAssetHosts(hostList, SelectedLayerIndex, replaceExisting);
-            }
-
-            SetSelectedHosts(result);
-            refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
-        }
-
-        addedHosts = result;
-        return true;
+        SetSelectedHosts(result);
+        refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
     }
 
     private bool AddMultipleAssets(IEnumerable<Asset> assets, bool replaceExisting = false) =>
@@ -305,35 +232,24 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously() || assetIDs == null)
             return;
 
-        var ids = assetIDs as HashSet<uint> ?? assetIDs.ToHashSet();
-        if (ids.Count == 0)
-            return;
-
+        var textureManager = Program.TextureManager;
         using (BeginUiMutation())
         using (BeginMutationBatch())
         {
-            var textureManager = Program.TextureManager;
-            bool textureUpdatesBegun = false;
-            try
+            if (!ArchiveAssetMutationCoordinator.TryRemoveAssetHosts(
+                assetIDs,
+                ids => archive.RemoveAssets(ids),
+                out HashSet<uint> removedIds,
+                beginTextureUpdates: textureManager != null ? textureManager.BeginTextureUpdates : null,
+                endTextureUpdates: textureManager != null ? textureManager.EndTextureUpdates : null))
             {
-                if (textureManager != null)
-                {
-                    textureManager.BeginTextureUpdates();
-                    textureUpdatesBegun = true;
-                }
-
-                archive.RemoveAssets(ids);
-            }
-            finally
-            {
-                if (textureUpdatesBegun)
-                    textureManager.EndTextureUpdates();
+                return;
             }
 
             if (!archive.AutoLayers && SelectedLayerIndex != -1)
                 comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
 
-            ClearListItems(ids);
+            ClearListItems(removedIds);
         }
     }
 
@@ -344,31 +260,10 @@ public partial class ArchiveEditor
         AssetRecord record,
         bool updateReferences = false,
         IEnumerable<Archive> referenceArchives = null,
-        Func<Archive, IDisposable> beginPropertyChangeBatchForArchive = null)
-    {
-        archive.RemoveAsset(oldAssetID, false);
-
-        var result = archive.AddNewAssetHost(record, layerIndex);
-
-        if (oldAssetID != result.AssetID)
-            result.SyncEmbeddedSelfIds(force: true);
-
-        if (updateReferences && oldAssetID != result.AssetID && referenceArchives != null)
-        {
-            foreach (var targetArchive in referenceArchives)
-            {
-                if (targetArchive == null)
-                    continue;
-
-                using (beginPropertyChangeBatchForArchive?.Invoke(targetArchive))
-                {
-                    targetArchive.Transformer.ReplaceReferences(oldAssetID, result.AssetID);
-                }
-            }
-        }
-
-        return result;
-    }
+        Func<Archive, IDisposable> beginPropertyChangeBatchForArchive = null) =>
+        ArchiveAssetMutationCoordinator.ApplyHeaderEditRecord(
+            archive, oldAssetID, layerIndex, record, updateReferences,
+            referenceArchives, beginPropertyChangeBatchForArchive);
 
     public Asset EditHeader(Asset asset)
     {
@@ -389,50 +284,43 @@ public partial class ArchiveEditor
         Archive targetArchive = archive;
         try
         {
-            var oldLayer = targetArchive.GetLayerFromAssetID(host.AssetID);
-            var oldAssetID = host.AssetID;
-
-            AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
+            List<ArchiveEditor> openEditors = null;
+            HeaderEditResult? editResult = ArchiveAssetMutationCoordinator.ExecuteHeaderEdit(
+                targetArchive,
+                host,
                 canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
-                showInitialHeaderDialog: () => AssetHeader.GetAsset(
+                showInitialHeaderDialog: initialRecord => AssetHeader.GetAsset(
                     targetArchive.Game,
                     targetArchive.Platform,
-                    host.ToAssetRecord(targetArchive.Game, targetArchive.Platform)),
-                requiresOverwriteConfirmation: r => oldAssetID != r.AssetID && targetArchive.ContainsAsset(r.AssetID),
+                    initialRecord),
                 showOverwriteDialog: r => MessageBox.Show(
                     $"Archive already contains asset with id [{r.AssetID:X8}]: {targetArchive.GetHost(r.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.",
                     "Asset already exists",
                     MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Warning),
                 showRetryHeaderDialog: r => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, r),
-                confirmAssetTypes: r => r.AssetKind == host.AssetKind || ConfirmAssetTypes([r.AssetKind]));
+                confirmAssetType: kind => ConfirmAssetTypes([kind]),
+                beginTransactionScope: BeginTransactionScope,
+                updateReferences: UpdateReferencesOnCopy,
+                getReferenceArchives: () =>
+                {
+                    openEditors = Program.ArchiveEditors.Where(ae => ae?.archive != null).ToList();
+                    return openEditors.Select(ae => ae.archive);
+                },
+                beginPropertyChangeBatchForArchive: target =>
+                    openEditors?.FirstOrDefault(ae => ReferenceEquals(ae.archive, target))?.BeginPropertyChangeBatch());
 
-            if (record == null)
+            if (editResult is not { } result)
                 return null;
 
-            AssetHost result;
-            var openEditors = Program.ArchiveEditors.Where(ae => ae?.archive != null).ToList();
-            using (BeginTransactionScope())
-            {
-                result = ApplyHeaderEditRecord(
-                    targetArchive,
-                    oldAssetID,
-                    oldLayer,
-                    record,
-                    UpdateReferencesOnCopy,
-                    openEditors.Select(ae => ae.archive),
-                    target => openEditors.FirstOrDefault(ae => ReferenceEquals(ae.archive, target))?.BeginPropertyChangeBatch());
-            }
-
-            if (listViewItemsByAssetId.Remove(oldAssetID, out ListViewItem oldItem))
+            if (listViewItemsByAssetId.Remove(result.OldAssetID, out ListViewItem oldItem))
             {
                 using (BeginUiMutation())
                     listViewAssets.Items.Remove(oldItem);
             }
 
-            SetSelectedHost(result);
-
-            return result;
+            SetSelectedHost(result.UpdatedHost);
+            return result.UpdatedHost;
         }
         catch (Exception ex)
         {
@@ -445,26 +333,20 @@ public partial class ArchiveEditor
 
     public void OpenInternalEditors()
     {
-        if (!CanMutateSynchronously())
-            return;
-
-        Program.EditorManager.OpenAssetEditors(selectionManager.SelectedHosts, false, MousePosition);
+        if (CanMutateSynchronously())
+            Program.EditorManager.OpenAssetEditors(selectionManager.SelectedHosts, false, MousePosition);
     }
 
     public void OpenInternalEditors(IEnumerable<AssetHost> hosts, bool openAnyway)
     {
-        if (!CanMutateSynchronously())
-            return;
-
-        Program.EditorManager.OpenAssetEditors(hosts, openAnyway, MousePosition);
+        if (CanMutateSynchronously())
+            Program.EditorManager.OpenAssetEditors(hosts, openAnyway, MousePosition);
     }
 
     public void OpenInternalEditors(IEnumerable<Asset> assets, bool openAnyway)
     {
-        if (!CanMutateSynchronously())
-            return;
-
-        Program.EditorManager.OpenAssetEditors(assets, openAnyway, MousePosition);
+        if (CanMutateSynchronously())
+            Program.EditorManager.OpenAssetEditors(assets, openAnyway, MousePosition);
     }
 
     public void DeleteSelectedAssets()
@@ -487,38 +369,21 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously() || positions == null || positions.Count == 0)
             return null;
 
-        var coordinator = ClipboardAndTemplateCoordinatorOverride ?? clipboardAndTemplateCoordinator;
-        TemplateHostPlacementResult placement = coordinator.PrepareTemplatePlacementHostsBatch(
-            template,
-            positions,
-            archive.AutoLayers,
-            comboBoxLayers.SelectedIndex,
-            archive.Game,
-            archive.Platform,
-            archive.ContainsAsset,
-            formatProfile: archive.FormatProfile);
+        return ArchiveAssetMutationCoordinator.ExecuteTemplatePlacement(
+            archive,
+            ClipboardAndTemplateCoordinatorOverride ?? clipboardAndTemplateCoordinator,
+            template, positions, comboBoxLayers.SelectedIndex, ConfirmAssetTypes,
+            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, ShowPlacementError);
+    }
 
-        if (!placement.Succeeded)
-        {
-            if (ShowPlacementErrorOverride != null)
-            {
-                ShowPlacementErrorOverride(placement.ErrorMessage, placement.ErrorTitle);
-            }
-            else if (!string.IsNullOrEmpty(placement.ErrorTitle))
-            {
-                MessageBox.Show(placement.ErrorMessage, placement.ErrorTitle, MessageBoxButtons.OK);
-            }
-            else if (!string.IsNullOrEmpty(placement.ErrorMessage))
-            {
-                MessageBox.Show(placement.ErrorMessage);
-            }
-            return null;
-        }
-
-        if (placement.Hosts == null || placement.Hosts.Count == 0 || !AddMultipleAssetHosts(placement.Hosts, replaceExisting: false, out List<AssetHost> addedHosts))
-            return null;
-
-        return addedHosts;
+    private void ShowPlacementError(string errorMessage, string errorTitle)
+    {
+        if (ShowPlacementErrorOverride != null)
+            ShowPlacementErrorOverride(errorMessage, errorTitle);
+        else if (!string.IsNullOrEmpty(errorTitle))
+            MessageBox.Show(errorMessage, errorTitle, MessageBoxButtons.OK);
+        else if (!string.IsNullOrEmpty(errorMessage))
+            MessageBox.Show(errorMessage);
     }
 
     public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position) =>

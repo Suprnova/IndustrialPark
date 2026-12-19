@@ -11,7 +11,7 @@ namespace IndustrialPark.ArchiveEditors;
 public class ArchiveEditorManager : IAssetReferenceNotifier
 {
     public readonly List<ArchiveEditor> ArchiveEditors;
-    private readonly ArchiveWorkspaceCoordinator workspaceCoordinator = new();
+    private readonly ArchiveWorkspaceVisibilityCoordinator visibilityCoordinator = new();
     public event Action AssetReferencesChanged;
 
     internal void NotifyAssetReferencesChanged() => AssetReferencesChanged?.Invoke();
@@ -135,13 +135,13 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         if (hierarchy)
             hosts = [.. AssetService.GetAssetHostsAndHierarchy(hosts, WinFormsArchiveHost.Instance.Workspace)];
 
-        var clipboard = ArchiveWorkspaceCoordinator.BuildClipboardForHosts(
+        var clipboard = ArchiveWorkspaceMutationCoordinator.BuildClipboardForHosts(
             hosts,
             host => ArchiveEditorContainingAsset(host)?.archive,
             archive => archive.Platform,
             archive => archive.GetSoundData);
 
-        if (!ArchiveWorkspaceCoordinator.TryWriteClipboardPayload(clipboard, out string errorMessage))
+        if (!ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload(clipboard, out string errorMessage))
         {
             Program.Logger?.Log($"Unable to copy selected assets: {errorMessage}");
             MessageBox.Show("Unable to copy selected assets: " + errorMessage);
@@ -152,7 +152,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         IReadOnlyCollection<AssetClipboard> clipboard,
         out string errorMessage,
         Action<string> clipboardSetter = null) =>
-        ArchiveWorkspaceCoordinator.TryWriteClipboardPayload(clipboard, out errorMessage, clipboardSetter);
+        ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload(clipboard, out errorMessage, clipboardSetter);
 
     internal static List<AssetClipboard> BuildClipboardForHosts<TArchive>(
         IEnumerable<AssetHost> hosts,
@@ -160,7 +160,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Func<TArchive, Platform> getPlatform,
         Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
         where TArchive : class =>
-        ArchiveWorkspaceCoordinator.BuildClipboardForHosts(hosts, resolveArchive, getPlatform, getSoundDataProvider);
+        ArchiveWorkspaceMutationCoordinator.BuildClipboardForHosts(hosts, resolveArchive, getPlatform, getSoundDataProvider);
 
     private bool HasBusyTargetedArchiveEditor() =>
         ArchiveEditors.Any(ae => ae.Targeted && ae.HasArchive && ae.IsBusyOrClosing);
@@ -170,7 +170,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         if (HasBusyTargetedArchiveEditor())
             return;
 
-        ArchiveWorkspaceCoordinator.PasteToTargetEditor(
+        ArchiveWorkspaceMutationCoordinator.PasteToTargetEditor(
             GetTargetArchiveEditor,
             ae => ae.PasteAssets(),
             () => MessageBox.Show("Nothing was pasted because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
@@ -185,7 +185,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
     }
 
     public void OpenHeaderEditor() =>
-        ArchiveWorkspaceCoordinator.OpenHeaderEditor(
+        ArchiveWorkspaceMutationCoordinator.OpenHeaderEditor(
             ArchiveEditors,
             ae => ae.HasSelectedAssets,
             ae => ae.SelectedHosts,
@@ -199,7 +199,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Action<TEditor, AssetHost> editHeader,
         Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class =>
-        ArchiveWorkspaceCoordinator.OpenHeaderEditor(editors, hasSelectedAssets, getSelectedHosts, editHeader, isBusyOrClosing);
+        ArchiveWorkspaceMutationCoordinator.OpenHeaderEditor(editors, hasSelectedAssets, getSelectedHosts, editHeader, isBusyOrClosing);
 
     public void DeleteSelectedAssets()
     {
@@ -209,7 +209,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
     }
 
     public void DeleteHosts(IEnumerable<AssetHost> hosts) =>
-        ArchiveWorkspaceCoordinator.DeleteHosts(
+        ArchiveWorkspaceMutationCoordinator.DeleteHosts(
             hosts,
             ArchiveEditorContainingAsset,
             ae => ae.BeginTransactionScope(),
@@ -223,13 +223,13 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Action<TArchive, IReadOnlyList<uint>> removeAssets,
         Func<TArchive, bool> isBusyOrClosing = null)
         where TArchive : class =>
-        ArchiveWorkspaceCoordinator.DeleteHosts(hosts, resolveArchive, beginTransactionScope, removeAssets, isBusyOrClosing);
+        ArchiveWorkspaceMutationCoordinator.DeleteHosts(hosts, resolveArchive, beginTransactionScope, removeAssets, isBusyOrClosing);
 
     public void DropSelectedAssets()
     {
         try
         {
-            ArchiveWorkspaceCoordinator.DropSelectedAssets(
+            ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(
                 ArchiveEditors,
                 ae => ae.BeginPropertyChangeBatch(),
                 ae => ae.SelectedHosts,
@@ -254,10 +254,10 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Action invalidatePlacementCache = null,
         Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class =>
-        ArchiveWorkspaceCoordinator.DropSelectedAssets(editors, beginPropertyChangeBatch, getSelectedHosts, dropHosts, invalidatePlacementCache, isBusyOrClosing);
+        ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(editors, beginPropertyChangeBatch, getSelectedHosts, dropHosts, invalidatePlacementCache, isBusyOrClosing);
 
     public void HideSelectedAssets() =>
-        workspaceCoordinator.ToggleHideSelectedHosts(
+        visibilityCoordinator.ToggleHideSelectedHosts(
             ArchiveEditors,
             ae => ae.SelectedHosts,
             EditorContainsExactHost,
@@ -267,7 +267,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
             ae => ae.IsBusyOrClosing);
 
     public void OnArchiveEditorClosed(ArchiveEditor closedEditor) =>
-        workspaceCoordinator.PruneClosedEditorHiddenHosts(
+        visibilityCoordinator.PruneClosedEditorHiddenHosts(
             ArchiveEditors,
             closedEditor,
             EditorContainsExactHost);
@@ -282,7 +282,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts,
         Func<TArchive, bool> isBusyOrClosing = null)
         where TArchive : class =>
-        ArchiveWorkspaceCoordinator.ToggleHideSelectedHosts(editors, ref latestHiddenHosts, getSelectedHosts, containsHost, hideHosts, unhideHosts, setSelectedHosts, isBusyOrClosing);
+        ArchiveWorkspaceVisibilityCoordinator.ToggleHideSelectedHosts(editors, ref latestHiddenHosts, getSelectedHosts, containsHost, hideHosts, unhideHosts, setSelectedHosts, isBusyOrClosing);
 
     internal static void PruneClosedEditorHiddenHosts<TArchive>(
         IReadOnlyList<TArchive> openEditors,
@@ -290,10 +290,10 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         ref HashSet<AssetHost> latestHiddenHosts,
         Func<TArchive, AssetHost, bool> containsHost)
         where TArchive : class =>
-        ArchiveWorkspaceCoordinator.PruneClosedEditorHiddenHosts(openEditors, closedEditor, ref latestHiddenHosts, containsHost);
+        ArchiveWorkspaceVisibilityCoordinator.PruneClosedEditorHiddenHosts(openEditors, closedEditor, ref latestHiddenHosts, containsHost);
 
     public bool UnhideAllAssets() =>
-        ArchiveWorkspaceCoordinator.UnhideAllAssets(
+        ArchiveWorkspaceVisibilityCoordinator.UnhideAllAssets(
             ArchiveEditors,
             ae => ae.HasArchive,
             ae => ae.UnhideAllAssets(),
@@ -315,7 +315,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         if (HasBusyTargetedArchiveEditor())
             return false;
 
-        return ArchiveWorkspaceCoordinator.PlaceTemplatesAt(
+        return ArchiveWorkspaceMutationCoordinator.PlaceTemplatesAt(
             ArchiveEditors,
             template,
             positions,
@@ -338,5 +338,5 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Action<TEditor> clearSelection,
         Func<TEditor, bool> isBusyOrClosing = null)
         where TEditor : class =>
-        ArchiveWorkspaceCoordinator.PlaceTemplatesAt(editors, template, positions, getTargetEditor, showNoTargetWarning, placeTemplateHostsAt, hasArchive, clearSelection, isBusyOrClosing);
+        ArchiveWorkspaceMutationCoordinator.PlaceTemplatesAt(editors, template, positions, getTargetEditor, showNoTargetWarning, placeTemplateHostsAt, hasArchive, clearSelection, isBusyOrClosing);
 }

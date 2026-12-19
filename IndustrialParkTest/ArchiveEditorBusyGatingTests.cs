@@ -281,7 +281,7 @@ public class ArchiveEditorBusyGatingTests
         var busyTarget = new FakeWorkspaceEditor { Name = "busy", Targeted = true, IsBusyOrClosing = true };
         bool warningShown = false;
 
-        bool pasted = ArchiveWorkspaceCoordinator.PasteToTargetEditor(
+        bool pasted = ArchiveWorkspaceMutationCoordinator.PasteToTargetEditor(
             () => busyTarget,
             e => e.PasteCount++,
             () => warningShown = true,
@@ -304,7 +304,7 @@ public class ArchiveEditorBusyGatingTests
         var idleEditor = new FakeWorkspaceEditor { Name = "idle", IsBusyOrClosing = false };
         idleEditor.SelectedHosts.Add(hostIdle);
 
-        bool opened = ArchiveWorkspaceCoordinator.OpenHeaderEditor(
+        bool opened = ArchiveWorkspaceMutationCoordinator.OpenHeaderEditor(
             [busyEditor, idleEditor],
             e => e.SelectedHosts.Count > 0,
             e => e.SelectedHosts,
@@ -328,7 +328,7 @@ public class ArchiveEditorBusyGatingTests
         var idleEditor = new FakeWorkspaceEditor { Name = "idle", IsBusyOrClosing = false };
         idleEditor.Hosts.Add(hostIdle);
 
-        ArchiveWorkspaceCoordinator.DeleteHosts(
+        ArchiveWorkspaceMutationCoordinator.DeleteHosts(
             [hostBusy, hostIdle],
             host => ReferenceEquals(host, hostBusy) ? busyEditor : idleEditor,
             e => e.BeginTransaction(),
@@ -356,7 +356,7 @@ public class ArchiveEditorBusyGatingTests
         var dropped = new List<AssetHost>();
         int invalidateCalls = 0;
 
-        ArchiveWorkspaceCoordinator.DropSelectedAssets(
+        ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(
             [busyEditor, idleEditor],
             e => e.BeginPropertyBatch(),
             e => e.SelectedHosts,
@@ -371,7 +371,7 @@ public class ArchiveEditorBusyGatingTests
 
         // When only busy editors exist, DropSelectedAssets must be a complete no-op.
         dropped.Clear();
-        ArchiveWorkspaceCoordinator.DropSelectedAssets(
+        ArchiveWorkspaceMutationCoordinator.DropSelectedAssets(
             [busyEditor],
             e => e.BeginPropertyBatch(),
             e => e.SelectedHosts,
@@ -400,7 +400,7 @@ public class ArchiveEditorBusyGatingTests
         HashSet<AssetHost> latestHidden = null;
 
         // Hide: only idleEditor's host is hidden.
-        ArchiveWorkspaceCoordinator.ToggleHideSelectedHosts(
+        ArchiveWorkspaceVisibilityCoordinator.ToggleHideSelectedHosts(
             [busyEditor, idleEditor],
             ref latestHidden,
             e => e.SelectedHosts,
@@ -424,7 +424,7 @@ public class ArchiveEditorBusyGatingTests
         hostBusy.IsInvisible = true;
         latestHidden.Add(hostBusy);
 
-        ArchiveWorkspaceCoordinator.ToggleHideSelectedHosts(
+        ArchiveWorkspaceVisibilityCoordinator.ToggleHideSelectedHosts(
             [busyEditor, idleEditor],
             ref latestHidden,
             e => e.SelectedHosts,
@@ -448,7 +448,7 @@ public class ArchiveEditorBusyGatingTests
         var busyEditor = new FakeWorkspaceEditor { Name = "busy", Targeted = true, HasArchive = true, IsBusyOrClosing = true };
         var idleEditor = new FakeWorkspaceEditor { Name = "idle", Targeted = false, HasArchive = true, IsBusyOrClosing = false };
 
-        bool unhid = ArchiveWorkspaceCoordinator.UnhideAllAssets(
+        bool unhid = ArchiveWorkspaceVisibilityCoordinator.UnhideAllAssets(
             [busyEditor, idleEditor],
             e => e.HasArchive,
             e =>
@@ -465,7 +465,7 @@ public class ArchiveEditorBusyGatingTests
         // PlaceTemplatesAt targeting a busy editor is blocked without warning.
         bool warningShown = false;
         int placeCalls = 0;
-        bool placedOnBusy = ArchiveWorkspaceCoordinator.PlaceTemplatesAt(
+        bool placedOnBusy = ArchiveWorkspaceMutationCoordinator.PlaceTemplatesAt(
             [busyEditor, idleEditor],
             AssetTemplate.Marker,
             [Vector3.Zero],
@@ -486,7 +486,7 @@ public class ArchiveEditorBusyGatingTests
         Assert.Equal(0, idleEditor.ClearSelectionCount);
 
         // PlaceTemplatesAt targeting idleEditor succeeds and does not clear selection on busyEditor.
-        bool placedOnIdle = ArchiveWorkspaceCoordinator.PlaceTemplatesAt(
+        bool placedOnIdle = ArchiveWorkspaceMutationCoordinator.PlaceTemplatesAt(
             [busyEditor, idleEditor],
             AssetTemplate.Marker,
             [Vector3.Zero],
