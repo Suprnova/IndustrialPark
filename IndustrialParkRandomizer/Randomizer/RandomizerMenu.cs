@@ -20,6 +20,7 @@ namespace IndustrialPark.Randomizer
         private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
         private readonly RandomizerRunCoordinator runCoordinator;
         private ProgressBar activeProgressBar;
+        private bool closeAfterRunCompletes;
         private Randomizer randomizer;
         private string pathToSettings => Path.Combine(MainForm.PathToUserFolder, "randomizer_settings.json");
         private string heavyModManagerPath;
@@ -81,6 +82,25 @@ namespace IndustrialPark.Randomizer
 
         private void RandomizerMenu_FormClosing(object sender, FormClosingEventArgs e)
         {
+            switch (RandomizerMenuClosePolicy.EvaluateCloseAction(runCoordinator.IsRunning, e.CloseReason))
+            {
+                case RandomizerCloseAction.CancelRunAndDeferClose:
+                    e.Cancel = true;
+                    closeAfterRunCompletes = true;
+                    runCoordinator.RequestCancel();
+                    return;
+
+                case RandomizerCloseAction.CancelRunAndAllowClose:
+                    closeAfterRunCompletes = false;
+                    runCoordinator.RequestCancel();
+                    break;
+
+                case RandomizerCloseAction.AllowClose:
+                default:
+                    closeAfterRunCompletes = false;
+                    break;
+            }
+
             lifecycleCoordinator.CancelShutdown();
             CloseProgressBarSafe(Interlocked.Exchange(ref activeProgressBar, null));
             RandomizerIoResult saveResult = RandomizerSettingsStore.SaveMenuSettings(
@@ -167,7 +187,7 @@ namespace IndustrialPark.Randomizer
 
         private async void buttonPerform_Click(object sender, EventArgs e)
         {
-            if (runCoordinator.IsRunning || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+            if (runCoordinator.IsRunning || closeAfterRunCompletes || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
                 return;
 
             RandomizerLaunchPlanResult planResult = RandomizerLaunchPlanner.CreatePlan(
@@ -188,45 +208,64 @@ namespace IndustrialPark.Randomizer
 
             UpdateStatus? preflightUpdateStatus = null;
 
-            await runCoordinator.RunAsync(
-                executeRandomizer: (progressBar, ct) =>
+            try
+            {
+                await runCoordinator.RunAsync(
+                    executeRandomizer: (progressBar, ct) =>
+                    {
+                        var host = new WinFormsRandomizerHost(
+                            owner: this,
+                            cancellationToken: ct,
+                            preflightEditorFilesUpdateStatus: preflightUpdateStatus);
+                        return randomizer.PerformWithResult(plan.BackupDir, plan.DestinationDir, progressBar, host, ct);
+                    },
+                    writeOutputs: result => RandomizerRunCoordinator.TryWriteOutputs(
+                        result,
+                        plan.IsHmm,
+                        plan.Mod,
+                        plan.ModDir,
+                        plan.DestinationDir,
+                        plan.GameIniName),
+                    createCancellableProgress: runCts =>
+                    {
+                        var progressBar = new ProgressBar("Randomizing...", runCts);
+                        activeProgressBar = progressBar;
+                        progressBar.Show(this);
+                        return progressBar;
+                    },
+                    closeProgress: progressBar => CloseProgressBarSafe(progressBar as ProgressBar),
+                    setUiEnabled: enabled => UiThreadMarshaler.Invoke(
+                        this,
+                        () => Enabled = enabled,
+                        lifecycleCoordinator.GetShutdownToken()),
+                    onCompleted: result => UiThreadMarshaler.Invoke(
+                        this,
+                        () => HandleRunCompleted(result),
+                        lifecycleCoordinator.GetShutdownToken()),
+                    isUiDisposed: () => IsDisposed || Disposing,
+                    isCloseDeferred: () => closeAfterRunCompletes,
+                    preflightAsync: async ct =>
+                    {
+                        var preflightHost = new WinFormsRandomizerHost(owner: this, cancellationToken: ct);
+                        UpdateStatus status = await preflightHost.CheckForUpdatesOnEditorFilesAsync(ct);
+                        preflightUpdateStatus = status;
+                        return RandomizerRunCoordinator.MapEditorFilesPreflightStatus(status);
+                    });
+            }
+            finally
+            {
+                if (closeAfterRunCompletes && !IsDisposed && !Disposing)
                 {
-                    var host = new WinFormsRandomizerHost(
-                        owner: this,
-                        cancellationToken: ct,
-                        preflightEditorFilesUpdateStatus: preflightUpdateStatus);
-                    return randomizer.PerformWithResult(plan.BackupDir, plan.DestinationDir, progressBar, host, ct);
-                },
-                writeOutputs: result => RandomizerRunCoordinator.TryWriteOutputs(
-                    result,
-                    plan.IsHmm,
-                    plan.Mod,
-                    plan.ModDir,
-                    plan.DestinationDir,
-                    plan.GameIniName),
-                createProgress: () =>
-                {
-                    var progressBar = new ProgressBar("Randomizing...");
-                    activeProgressBar = progressBar;
-                    progressBar.Show(this);
-                    return progressBar;
-                },
-                closeProgress: progressBar => CloseProgressBarSafe(progressBar as ProgressBar),
-                setUiEnabled: enabled => UiThreadMarshaler.Invoke(
-                    this,
-                    () => Enabled = enabled,
-                    lifecycleCoordinator.GetShutdownToken()),
-                onCompleted: result => UiThreadMarshaler.Invoke(
-                    this,
-                    () => HandleRunCompleted(result),
-                    lifecycleCoordinator.GetShutdownToken()),
-                isUiDisposed: () => IsDisposed || Disposing,
-                preflightAsync: async ct =>
-                {
-                    UpdateStatus status = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct, owner: this);
-                    preflightUpdateStatus = status;
-                    return RandomizerRunCoordinator.MapEditorFilesPreflightStatus(status);
-                });
+                    closeAfterRunCompletes = false;
+                    try
+                    {
+                        Close();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
+            }
         }
 
         private void CloseProgressBarSafe(ProgressBar progressBar)
@@ -273,7 +312,7 @@ namespace IndustrialPark.Randomizer
 
         private void HandleRunCompleted(RandomizerRunResult result)
         {
-            if (result == null || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+            if (result == null || closeAfterRunCompletes || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
                 return;
 
             UpdateInterfaceFromRandomizer();

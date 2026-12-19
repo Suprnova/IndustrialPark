@@ -137,7 +137,8 @@ namespace IndustrialParkTest
                     GameVersion.BFBB,
                     new Dictionary<uint, uint>(),
                     (_, _) => { openCalls++; throw new InvalidOperationException("Should not open missing files"); },
-                    NullProgressBar.Instance);
+                    NullProgressBar.Instance,
+                    TestContext.Current.CancellationToken);
 
                 Assert.Equal(0, openCalls);
             }
@@ -145,6 +146,178 @@ namespace IndustrialParkTest
             {
                 Directory.Delete(emptyDir, true);
             }
+        }
+
+        [Fact]
+        public void SpecialArchivePatcher_RespectsPreCanceledToken_WithoutOpeningArchives()
+        {
+            string root = CreateTempDir();
+            try
+            {
+                File.WriteAllBytes(Path.Combine(root, "boot.hip"), []);
+                Directory.CreateDirectory(Path.Combine(root, "sp"));
+                File.WriteAllBytes(Path.Combine(root, "sp", "sppa.hop"), []);
+                Directory.CreateDirectory(Path.Combine(root, "mn"));
+                File.WriteAllBytes(Path.Combine(root, "mn", "mnu5.hip"), []);
+                File.WriteAllBytes(Path.Combine(root, "mn", "mnu4.hip"), []);
+
+                var patcher = new RandomizerSpecialArchivePatcher();
+                var settings = new RandomizerSettings();
+                settings.ResetToDefault(1);
+                settings.PlayerSounds = true;
+                settings.restoreRobotLaugh = true;
+                settings.widescreen = true;
+                var runSettings = RandomizerRunSettings.From(settings);
+
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+
+                int openCalls = 0;
+                RandomizableArchive NeverOpen(string _, Func<AssetKind, bool> __)
+                {
+                    openCalls++;
+                    throw new InvalidOperationException("Should not open archives when canceled.");
+                }
+
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchAll(root, root, settings, runSettings, GameVersion.BFBB, new Dictionary<uint, uint>(), NeverOpen, NullProgressBar.Instance, cts.Token));
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchBootHip(root, root, settings, runSettings, GameVersion.BFBB, new Dictionary<uint, uint>(), NeverOpen, cts.Token));
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchPlayerSoundHops(root, root, NeverOpen, cts.Token));
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchMnu5Hip(root, root, settings, NeverOpen, cts.Token));
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchMnu4Hip(root, root, settings, NeverOpen, cts.Token));
+
+                Assert.Equal(0, openCalls);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void SpecialArchivePatcher_PatchPlayerSoundHops_CancelsBeforeSaveAndBeforeNextArchive()
+        {
+            string backupDir = CreateTempDir();
+            string destDir = CreateTempDir();
+            try
+            {
+                string spDir = Path.Combine(backupDir, "sp");
+                Directory.CreateDirectory(spDir);
+                string sppaPath = Path.Combine(spDir, "sppa.hop");
+                string spsbPath = Path.Combine(spDir, "spsb.hop");
+                WriteMinimalHip(sppaPath);
+                WriteMinimalHip(spsbPath);
+
+                var patcher = new RandomizerSpecialArchivePatcher();
+                using var cts = new CancellationTokenSource();
+                var openedPaths = new List<string>();
+
+                RandomizableArchive OpenAndCancelOnFirst(string path, Func<AssetKind, bool> filter)
+                {
+                    openedPaths.Add(Path.GetFileName(path));
+                    var archive = RandomizableArchive.Open(path, new ArchiveOpenOptions
+                    {
+                        Subscriptions = false,
+                        Host = HeadlessArchiveHost.Instance,
+                        KnownGame = GameVersion.BFBB,
+                        KnownPlatform = Platform.GameCube,
+                        AssetTypeFilter = filter
+                    }, new Random(1), backupDir);
+
+                    // Cancel after opening sppa.hop so SaveToDestination and spsb.hop must be skipped.
+                    cts.Cancel();
+                    return archive;
+                }
+
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchPlayerSoundHops(backupDir, destDir, OpenAndCancelOnFirst, cts.Token));
+
+                Assert.Equal(["sppa.hop"], openedPaths);
+                Assert.False(File.Exists(Path.Combine(destDir, "sp", "sppa.hop")));
+                Assert.False(File.Exists(Path.Combine(destDir, "sp", "spsb.hop")));
+            }
+            finally
+            {
+                Directory.Delete(backupDir, true);
+                Directory.Delete(destDir, true);
+            }
+        }
+
+        [Fact]
+        public void SpecialArchivePatcher_PatchMnu5AndMnu4_CancelBeforeSaveToDestination()
+        {
+            string backupDir = CreateTempDir();
+            string destDir = CreateTempDir();
+            try
+            {
+                string mnDir = Path.Combine(backupDir, "mn");
+                Directory.CreateDirectory(mnDir);
+                WriteMinimalHip(Path.Combine(mnDir, "mnu5.hip"));
+                WriteMinimalHip(Path.Combine(mnDir, "mnu4.hip"));
+
+                var patcher = new RandomizerSpecialArchivePatcher();
+                var settings = new RandomizerSettings();
+                settings.SetAllFalse();
+                settings.PlayerSounds = true;
+
+                using var mnu5Cts = new CancellationTokenSource();
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchMnu5Hip(backupDir, destDir, settings, (path, filter) =>
+                    {
+                        var archive = RandomizableArchive.Open(path, new ArchiveOpenOptions
+                        {
+                            Subscriptions = false,
+                            Host = HeadlessArchiveHost.Instance,
+                            KnownGame = GameVersion.BFBB,
+                            KnownPlatform = Platform.GameCube,
+                            AssetTypeFilter = filter
+                        }, new Random(1), backupDir);
+                        mnu5Cts.Cancel();
+                        return archive;
+                    }, mnu5Cts.Token));
+                Assert.False(File.Exists(Path.Combine(destDir, "mn", "mnu5.hip")));
+
+                using var mnu4Cts = new CancellationTokenSource();
+                Assert.Throws<OperationCanceledException>(() =>
+                    patcher.PatchMnu4Hip(backupDir, destDir, settings, (path, filter) =>
+                    {
+                        var archive = RandomizableArchive.Open(path, new ArchiveOpenOptions
+                        {
+                            Subscriptions = false,
+                            Host = HeadlessArchiveHost.Instance,
+                            KnownGame = GameVersion.BFBB,
+                            KnownPlatform = Platform.GameCube,
+                            AssetTypeFilter = filter
+                        }, new Random(1), backupDir);
+                        mnu4Cts.Cancel();
+                        return archive;
+                    }, mnu4Cts.Token));
+                Assert.False(File.Exists(Path.Combine(destDir, "mn", "mnu4.hip")));
+            }
+            finally
+            {
+                Directory.Delete(backupDir, true);
+                Directory.Delete(destDir, true);
+            }
+        }
+
+        private static void WriteMinimalHip(string path)
+        {
+            var archive = new Archive(
+                Platform.GameCube,
+                GameVersion.BFBB,
+                new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+                "2004-05-01",
+                autoLayers: false,
+                addDefaultAssets: false,
+                subscriptions: false,
+                host: HeadlessArchiveHost.Instance);
+            archive.AddLayer(LayerType.Default);
+            archive.Save(path);
         }
 
         [Fact]

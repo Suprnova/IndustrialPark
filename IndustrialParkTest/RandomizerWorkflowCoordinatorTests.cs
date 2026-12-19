@@ -239,6 +239,224 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
         Assert.Same(result, completedResult);
     }
 
+    [Fact]
+    public async Task RunAsync_RequestCancel_CancelsOnlyActiveRun_ReEnablesUi_InvokesOnCompleted_AndAllowsSubsequentRun()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        using var workStarted = new ManualResetEventSlim(false);
+        using var releaseWork = new ManualResetEventSlim(false);
+        int progressClosed = 0;
+        int outputsWritten = 0;
+        var enabledTransitions = new List<bool>();
+        RandomizerRunResult completedResult = null;
+        bool observedCancellation = false;
+
+        Task<RandomizerRunResult> firstRun = coordinator.RunAsync(
+            executeRandomizer: (_, ct) =>
+            {
+                workStarted.Set();
+                releaseWork.Wait(TestContext.Current.CancellationToken);
+                observedCancellation = ct.IsCancellationRequested;
+                ct.ThrowIfCancellationRequested();
+                return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+            },
+            writeOutputs: _ => outputsWritten++,
+            createCancellableProgress: runCts =>
+            {
+                Assert.NotNull(runCts);
+                return NullProgressBar.Instance;
+            },
+            closeProgress: _ => progressClosed++,
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onCompleted: r => completedResult = r,
+            isUiDisposed: () => false);
+
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        coordinator.RequestCancel();
+        releaseWork.Set();
+
+        RandomizerRunResult firstResult = await firstRun;
+
+        Assert.Equal(RandomizerRunStatus.Canceled, firstResult.Status);
+        Assert.True(observedCancellation);
+        Assert.False(lifecycle.IsShutdownRequested);
+        Assert.Equal(1, progressClosed);
+        Assert.Equal(0, outputsWritten);
+        Assert.Equal([false, true], enabledTransitions);
+        Assert.Same(firstResult, completedResult);
+        Assert.False(coordinator.IsRunning);
+
+        // A subsequent run must still succeed because RequestCancel did not trigger permanent shutdown.
+        RandomizerRunResult secondResult = await coordinator.RunAsync(
+            executeRandomizer: (_, ct) =>
+            {
+                Assert.False(ct.IsCancellationRequested);
+                return RandomizerRunResult.Success("Second ok", "BOOT=HB03", "");
+            });
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, secondResult.Status);
+        Assert.Equal("Second ok", secondResult.Message);
+    }
+
+    [Fact]
+    public async Task RunAsync_ProgressBarCtsCancel_CancelsActiveRunWithoutShuttingDownLifecycle()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        using var workStarted = new ManualResetEventSlim(false);
+        CancellationTokenSource boundProgressCts = null;
+        RandomizerRunResult completedResult = null;
+        var enabledTransitions = new List<bool>();
+
+        Task<RandomizerRunResult> runTask = coordinator.RunAsync(
+            executeRandomizer: (_, ct) =>
+            {
+                workStarted.Set();
+                SpinWait.SpinUntil(() => ct.IsCancellationRequested, TimeSpan.FromSeconds(5));
+                ct.ThrowIfCancellationRequested();
+                return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+            },
+            createCancellableProgress: runCts =>
+            {
+                boundProgressCts = runCts;
+                return NullProgressBar.Instance;
+            },
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onCompleted: r => completedResult = r);
+
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.NotNull(boundProgressCts);
+
+        // Simulates clicking Cancel on ProgressBar(text, runCts).
+        boundProgressCts.Cancel();
+
+        RandomizerRunResult result = await runTask;
+
+        Assert.Equal(RandomizerRunStatus.Canceled, result.Status);
+        Assert.False(lifecycle.IsShutdownRequested);
+        Assert.Equal([false, true], enabledTransitions);
+        Assert.Same(result, completedResult);
+    }
+
+    [Fact]
+    public async Task RunAsync_DeferredCloseDuringRun_ReturnsDisposed_SkipsOutputsUiReEnableAndOnCompleted()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        using var workStarted = new ManualResetEventSlim(false);
+        using var releaseWork = new ManualResetEventSlim(false);
+        bool closeDeferred = false;
+        int progressClosed = 0;
+        int outputsWritten = 0;
+        int completedCalls = 0;
+        var enabledTransitions = new List<bool>();
+        bool observedCancellation = false;
+
+        Task<RandomizerRunResult> runTask = coordinator.RunAsync(
+            executeRandomizer: (_, ct) =>
+            {
+                workStarted.Set();
+                releaseWork.Wait(TestContext.Current.CancellationToken);
+                observedCancellation = ct.IsCancellationRequested;
+                ct.ThrowIfCancellationRequested();
+                return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+            },
+            writeOutputs: _ => outputsWritten++,
+            createCancellableProgress: _ => NullProgressBar.Instance,
+            closeProgress: _ => progressClosed++,
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onCompleted: _ => completedCalls++,
+            isUiDisposed: () => false,
+            isCloseDeferred: () => Volatile.Read(ref closeDeferred));
+
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Simulates RandomizerMenu_FormClosing with CloseReason.UserClosing while IsRunning == true.
+        Volatile.Write(ref closeDeferred, true);
+        coordinator.RequestCancel();
+        releaseWork.Set();
+
+        RandomizerRunResult result = await runTask;
+
+        Assert.Equal(RandomizerRunStatus.Disposed, result.Status);
+        Assert.True(observedCancellation);
+        Assert.False(lifecycle.IsShutdownRequested);
+        Assert.Equal(1, progressClosed);
+        Assert.Equal(0, outputsWritten);
+        Assert.Equal(0, completedCalls);
+        Assert.Equal([false], enabledTransitions);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestCancelDuringPreflight_CancelsCleanlyWithoutCreatingProgressOrShuttingDown()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        var preflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int progressCreated = 0;
+        int executeCalls = 0;
+        RandomizerRunResult completedResult = null;
+
+        Task<RandomizerRunResult> runTask = coordinator.RunAsync(
+            executeRandomizer: (_, _) =>
+            {
+                executeCalls++;
+                return RandomizerRunResult.Success("ok", "BOOT=HB02", "");
+            },
+            createCancellableProgress: _ =>
+            {
+                progressCreated++;
+                return NullProgressBar.Instance;
+            },
+            onCompleted: r => completedResult = r,
+            preflightAsync: async ct =>
+            {
+                preflightEntered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return null;
+            });
+
+        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        coordinator.RequestCancel();
+
+        RandomizerRunResult result = await runTask;
+
+        Assert.Equal(RandomizerRunStatus.Canceled, result.Status);
+        Assert.Equal(0, progressCreated);
+        Assert.Equal(0, executeCalls);
+        Assert.Same(result, completedResult);
+        Assert.False(lifecycle.IsShutdownRequested);
+    }
+
+    [Theory]
+    [InlineData(false, CloseReason.None, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.WindowsShutDown, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.MdiFormClosing, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.UserClosing, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.TaskManagerClosing, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.FormOwnerClosing, RandomizerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.ApplicationExitCall, RandomizerCloseAction.AllowClose)]
+    [InlineData(true, CloseReason.UserClosing, RandomizerCloseAction.CancelRunAndDeferClose)]
+    [InlineData(true, CloseReason.WindowsShutDown, RandomizerCloseAction.CancelRunAndAllowClose)]
+    [InlineData(true, CloseReason.TaskManagerClosing, RandomizerCloseAction.CancelRunAndAllowClose)]
+    [InlineData(true, CloseReason.ApplicationExitCall, RandomizerCloseAction.CancelRunAndAllowClose)]
+    [InlineData(true, CloseReason.FormOwnerClosing, RandomizerCloseAction.CancelRunAndAllowClose)]
+    [InlineData(true, CloseReason.MdiFormClosing, RandomizerCloseAction.CancelRunAndAllowClose)]
+    [InlineData(true, CloseReason.None, RandomizerCloseAction.CancelRunAndAllowClose)]
+    public void RandomizerMenuClosePolicy_EvaluateCloseAction_MatchesExpectedPolicy(
+        bool isRunning,
+        CloseReason closeReason,
+        RandomizerCloseAction expected)
+    {
+        Assert.Equal(expected, RandomizerMenuClosePolicy.EvaluateCloseAction(isRunning, closeReason));
+    }
+
     #endregion
 
     #region Canceled & failed run output guards
@@ -625,6 +843,85 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
 
         Assert.Equal("https://www.heavyironmodding.org/wiki/Randomizer", startInfo.FileName);
         Assert.True(startInfo.UseShellExecute);
+    }
+
+    [Fact]
+    public async Task WinFormsRandomizerHost_CheckForUpdatesOnEditorFilesAsync_ExecutesAsynchronouslyAndRespectsPreflightAndCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        int asyncCalls = 0;
+
+        var host = new WinFormsRandomizerHost(
+            archiveHost: HeadlessArchiveHost.Instance,
+            editorFilesFolder: tempRoot,
+            owner: null,
+            cancellationToken: CancellationToken.None,
+            resolveUnknownPlatformDialog: () => Platform.GameCube,
+            showDiagnosticMessage: _ => { },
+            marshalPlatform: (_, fn, _) => fn(),
+            marshalAction: (_, act, _) => { act(); return true; },
+            checkForUpdatesOnEditorFilesAsync: async token =>
+            {
+                asyncCalls++;
+                await Task.Yield();
+                token.ThrowIfCancellationRequested();
+                return UpdateStatus.Downloaded;
+            });
+
+        // Synchronous call without preflight or explicit sync delegate never blocks on async delegate.
+        Assert.Equal(UpdateStatus.AlreadyUpToDate, host.CheckForUpdatesOnEditorFiles());
+        Assert.Equal(0, asyncCalls);
+
+        // Async path invokes the async delegate cleanly.
+        Assert.Equal(UpdateStatus.Downloaded, await host.CheckForUpdatesOnEditorFilesAsync(ct));
+        Assert.Equal(1, asyncCalls);
+
+        // Preflight status short-circuits async delegate too.
+        var preflightHost = new WinFormsRandomizerHost(
+            archiveHost: HeadlessArchiveHost.Instance,
+            editorFilesFolder: tempRoot,
+            owner: null,
+            cancellationToken: CancellationToken.None,
+            resolveUnknownPlatformDialog: () => Platform.GameCube,
+            showDiagnosticMessage: _ => { },
+            marshalPlatform: (_, fn, _) => fn(),
+            marshalAction: (_, act, _) => { act(); return true; },
+            preflightEditorFilesUpdateStatus: UpdateStatus.Error,
+            checkForUpdatesOnEditorFilesAsync: _ =>
+            {
+                asyncCalls++;
+                return Task.FromResult(UpdateStatus.AlreadyUpToDate);
+            });
+
+        Assert.Equal(UpdateStatus.Error, await preflightHost.CheckForUpdatesOnEditorFilesAsync(ct));
+        Assert.Equal(1, asyncCalls);
+
+        // Canceled method token returns UserDeclined without invoking delegate.
+        using var canceledCts = new CancellationTokenSource();
+        canceledCts.Cancel();
+        Assert.Equal(UpdateStatus.UserDeclined, await host.CheckForUpdatesOnEditorFilesAsync(canceledCts.Token));
+        Assert.Equal(1, asyncCalls);
+
+        // Mid-flight cancellation inside async delegate maps to UserDeclined.
+        using var midFlightCts = new CancellationTokenSource();
+        var cancelingHost = new WinFormsRandomizerHost(
+            archiveHost: HeadlessArchiveHost.Instance,
+            editorFilesFolder: tempRoot,
+            owner: null,
+            cancellationToken: CancellationToken.None,
+            resolveUnknownPlatformDialog: () => Platform.GameCube,
+            showDiagnosticMessage: _ => { },
+            marshalPlatform: (_, fn, _) => fn(),
+            marshalAction: (_, act, _) => { act(); return true; },
+            checkForUpdatesOnEditorFilesAsync: async token =>
+            {
+                midFlightCts.Cancel();
+                await Task.Yield();
+                token.ThrowIfCancellationRequested();
+                return UpdateStatus.AlreadyUpToDate;
+            });
+
+        Assert.Equal(UpdateStatus.UserDeclined, await cancelingHost.CheckForUpdatesOnEditorFilesAsync(midFlightCts.Token));
     }
 
     #endregion
