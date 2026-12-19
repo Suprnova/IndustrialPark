@@ -1253,11 +1253,17 @@ public sealed class EditorAsyncGenerationGuardTests
                     TimeSpan.FromSeconds(10),
                     "Preview decode loop did not settle after SetAsset.");
 
-                // Dispose PropertyGrid so WinForms internal GridEntry caches do not pin the replaced wrapper
-                // while editor and previewController remain alive.
-                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridAsset");
+                // Detach and dispose PropertyGrid so WinForms internal GridEntry fields cannot pin
+                // the replaced DynamicTypeDescriptor while editor and previewController remain alive.
+                var propertyGridField = typeof(InternalTextureEditor).GetField("propertyGridAsset", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(propertyGridField);
+                var propertyGrid = (PropertyGrid)propertyGridField.GetValue(editor);
+                var layoutPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanel1");
                 propertyGrid.SelectedObject = null;
+                layoutPanel.Controls.Remove(propertyGrid);
+                propertyGridField.SetValue(editor, null);
                 propertyGrid.Dispose();
+                propertyGrid = null;
 
                 for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
                 {
