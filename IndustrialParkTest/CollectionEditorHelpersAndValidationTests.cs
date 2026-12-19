@@ -514,6 +514,160 @@ public class CollectionEditorHelpersAndValidationTests
             EvilHopParticleCommandAdapter.CreateEntry((ParticleCommandType)(-1), GameVersion.BFBB)));
     }
 
+    [Fact]
+    public void EvilHopParticleCommandAdapter_EncodeAndDecodeCommands_RoundTripsAllCommandTypes()
+    {
+        var supportedTypes = Enum.GetValues<ParticleCommandType>();
+        Assert.NotEmpty(supportedTypes);
+
+        foreach (Endianness endianness in new[] { Endianness.Little, Endianness.Big })
+        {
+            foreach (ParticleCommandType commandType in supportedTypes)
+            {
+                const GameVersion game = GameVersion.Incredibles;
+                ParticleCommand original = EvilHopParticleCommandAdapter.CreateEntry(commandType, game);
+                byte[] encoded = EvilHopParticleCommandAdapter.EncodeCommands([original], endianness);
+                Assert.NotEmpty(encoded);
+
+                ParticleCommand[] decoded = EvilHopParticleCommandAdapter.DecodeCommands(encoded, commandCount: 1, game, endianness);
+                ParticleCommand roundTripped = Assert.Single(decoded);
+                Assert.Equal(original.GetType(), roundTripped.GetType());
+                Assert.Equal(commandType, roundTripped.CommandType);
+
+                byte[] reEncoded = EvilHopParticleCommandAdapter.EncodeCommands(decoded, endianness);
+                Assert.Equal(encoded, reEncoded);
+            }
+
+            // DamagePlayer omits Granular for GameVersion.N100F (Scooby); verify consistent GameVersion round-trip.
+            var scoobyDamage = Assert.IsType<ParticleCommand_DamagePlayer>(
+                EvilHopParticleCommandAdapter.CreateEntry(ParticleCommandType.DamagePlayer, GameVersion.N100F));
+            scoobyDamage.Damage = 7;
+            byte[] scoobyEncoded = EvilHopParticleCommandAdapter.EncodeCommands([scoobyDamage], endianness);
+            ParticleCommand[] scoobyDecoded = EvilHopParticleCommandAdapter.DecodeCommands(scoobyEncoded, commandCount: 1, GameVersion.N100F, endianness);
+            var scoobyRoundTripped = Assert.IsType<ParticleCommand_DamagePlayer>(Assert.Single(scoobyDecoded));
+            Assert.Equal(7, scoobyRoundTripped.Damage);
+            Assert.Equal(scoobyEncoded, EvilHopParticleCommandAdapter.EncodeCommands(scoobyDecoded, endianness));
+
+            // Empty input or zero command count returns an empty array.
+            Assert.Empty(EvilHopParticleCommandAdapter.DecodeCommands(null, commandCount: 1, GameVersion.BFBB, endianness));
+            Assert.Empty(EvilHopParticleCommandAdapter.DecodeCommands([], commandCount: 1, GameVersion.BFBB, endianness));
+            Assert.Empty(EvilHopParticleCommandAdapter.DecodeCommands(scoobyEncoded, commandCount: 0, GameVersion.BFBB, endianness));
+
+            // Unsupported command type throws InvalidOperationException.
+            byte[] unsupportedBytes;
+            using (var writer = EndianIO.CreateWriter(endianness))
+            {
+                writer.Write(-1);
+                writer.Write(0);
+                unsupportedBytes = writer.ToArray();
+            }
+
+            Assert.Throws<InvalidOperationException>(() =>
+                EvilHopParticleCommandAdapter.DecodeCommands(unsupportedBytes, commandCount: 1, GameVersion.BFBB, endianness));
+        }
+    }
+
+    [Fact]
+    public void EvilHopParticleCommandAdapter_DecodeCommands_PreservesPlayerCollisionAndTrailingCommand()
+    {
+        foreach (Endianness endianness in new[] { Endianness.Little, Endianness.Big })
+        {
+            var collision = new ParticleCommand_PlayerCollision
+            {
+                Enabled = true,
+                Mode = 3,
+                MinX = -1.25f,
+                MinY = -2.5f,
+                MinZ = -3.75f,
+                MaxX = 4.125f,
+                MaxY = 5.5f,
+                MaxZ = 6.875f
+            };
+            var age = new ParticleCommand_Age
+            {
+                Enabled = true,
+                Mode = 1,
+                AgeRate = 2.75f
+            };
+
+            byte[] encoded = EvilHopParticleCommandAdapter.EncodeCommands([collision, age], endianness);
+            ParticleCommand[] decoded = EvilHopParticleCommandAdapter.DecodeCommands(encoded, commandCount: 2, GameVersion.BFBB, endianness);
+
+            Assert.Equal(2, decoded.Length);
+
+            var decodedCollision = Assert.IsType<ParticleCommand_PlayerCollision>(decoded[0]);
+            Assert.Equal(ParticleCommandType.PlayerCollision, decodedCollision.CommandType);
+            Assert.True(decodedCollision.Enabled);
+            Assert.Equal((byte)3, (byte)decodedCollision.Mode);
+            Assert.Equal(-1.25f, (float)decodedCollision.MinX);
+            Assert.Equal(-2.5f, (float)decodedCollision.MinY);
+            Assert.Equal(-3.75f, (float)decodedCollision.MinZ);
+            Assert.Equal(4.125f, (float)decodedCollision.MaxX);
+            Assert.Equal(5.5f, (float)decodedCollision.MaxY);
+            Assert.Equal(6.875f, (float)decodedCollision.MaxZ);
+
+            var decodedAge = Assert.IsType<ParticleCommand_Age>(decoded[1]);
+            Assert.Equal(ParticleCommandType.Age, decodedAge.CommandType);
+            Assert.True(decodedAge.Enabled);
+            Assert.Equal((byte)1, (byte)decodedAge.Mode);
+            Assert.Equal(2.75f, (float)decodedAge.AgeRate);
+
+            Assert.Equal(encoded, EvilHopParticleCommandAdapter.EncodeCommands(decoded, endianness));
+        }
+    }
+
+    [Fact]
+    public void EvilHopParticleCommandAdapter_EditParticleSystemCommands_PreservesPlayerCollisionAndTrailingCommands()
+    {
+        var par = new ParticleSystemAsset { Id = new AssetId(0x50000010u) };
+        var collision = new ParticleCommand_PlayerCollision
+        {
+            MinX = -10.5f,
+            MinY = -20.25f,
+            MinZ = -30.125f,
+            MaxX = 11.5f,
+            MaxY = 22.25f,
+            MaxZ = 33.125f
+        };
+        var age = new ParticleCommand_Age { AgeRate = 1.5f };
+
+        byte[] initialBytes = EvilHopParticleCommandAdapter.EncodeCommands([collision, age], Endianness.Little);
+        par.Physical.CommandCount = 2;
+        par.Physical.CommandData = initialBytes;
+
+        ParticleCommand[] editorInput = null;
+        object result = EvilHopParticleCommandAdapter.EditParticleSystemCommands(
+            [par.Physical],
+            par,
+            provider: null,
+            options: null,
+            originalValue: initialBytes,
+            openEditor: (_, _, items, _) =>
+            {
+                editorInput = items.Cast<ParticleCommand>().ToArray();
+                return editorInput;
+            });
+
+        Assert.NotNull(editorInput);
+        Assert.Equal(2, editorInput.Length);
+
+        var inputCollision = Assert.IsType<ParticleCommand_PlayerCollision>(editorInput[0]);
+        Assert.Equal(-10.5f, (float)inputCollision.MinX);
+        Assert.Equal(-20.25f, (float)inputCollision.MinY);
+        Assert.Equal(-30.125f, (float)inputCollision.MinZ);
+        Assert.Equal(11.5f, (float)inputCollision.MaxX);
+        Assert.Equal(22.25f, (float)inputCollision.MaxY);
+        Assert.Equal(33.125f, (float)inputCollision.MaxZ);
+
+        var inputAge = Assert.IsType<ParticleCommand_Age>(editorInput[1]);
+        Assert.Equal(1.5f, (float)inputAge.AgeRate);
+
+        byte[] returnedBytes = Assert.IsType<byte[]>(result);
+        Assert.Equal((byte)2, par.Physical.CommandCount);
+        Assert.Equal(initialBytes, returnedBytes);
+        Assert.Equal(initialBytes, par.Physical.CommandData);
+    }
+
     private sealed class RecordingErrorReporter : ICollectionEditorErrorReporter
     {
         public List<string> Messages { get; } = new();
