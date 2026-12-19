@@ -89,14 +89,16 @@ internal static class ArchiveEditorLayerAndImportHelper
 
     internal static ArchiveContainer LoadArchiveContainerForImport(
         string fileName,
-        IArchiveContainerAdapter adapter = null)
+        IArchiveContainerAdapter adapter = null,
+        GameVersion? knownGame = null,
+        Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         adapter ??= ArchiveContainerAdapter.Default;
         var extension = Path.GetExtension(fileName);
 
         if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
-            return adapter.Load(fileName);
+            return adapter.Load(fileName, knownGame, resolveAmbiguousGame);
 
         if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             return adapter.LoadFromIni(fileName);
@@ -108,7 +110,9 @@ internal static class ArchiveEditorLayerAndImportHelper
         IReadOnlyList<string> fileNames,
         IArchiveContainerAdapter adapter = null,
         IProgress<OperationProgress> progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        GameVersion? knownGame = null,
+        Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         ArgumentNullException.ThrowIfNull(fileNames);
 
@@ -118,7 +122,7 @@ internal static class ArchiveEditorLayerAndImportHelper
             cancellationToken.ThrowIfCancellationRequested();
             string fileName = fileNames[i];
             progress?.Report(OperationProgress.Create(i, fileNames.Count, Path.GetFileName(fileName)));
-            containers.Add(LoadArchiveContainerForImport(fileName, adapter));
+            containers.Add(LoadArchiveContainerForImport(fileName, adapter, knownGame, resolveAmbiguousGame));
             progress?.Report(OperationProgress.Create(i + 1, fileNames.Count, Path.GetFileName(fileName)));
         }
 

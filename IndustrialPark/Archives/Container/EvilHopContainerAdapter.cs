@@ -69,6 +69,21 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             {
                 resolvedGame = GameVersion.TSSM;
             }
+            else if (hipbGame.Value == GameVersion.Incredibles &&
+                     sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Ambiguous &&
+                     sniff.Candidates != null &&
+                     sniff.Candidates.Any(c => c.Game == GameVersion.TSSM))
+            {
+                if (resolveAmbiguousGame != null)
+                {
+                    resolvedGame = resolveAmbiguousGame([GameVersion.Incredibles, GameVersion.TSSM])
+                        ?? throw new OperationCanceledException("Game selection was canceled.");
+                }
+                else
+                {
+                    isUnresolvedAmbiguous = true;
+                }
+            }
             else
             {
                 resolvedGame = hipbGame.Value;

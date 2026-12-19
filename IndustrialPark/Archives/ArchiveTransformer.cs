@@ -82,18 +82,26 @@ public class ArchiveTransformer
         }
     }
 
-    public void ImportHip(string[] fileNames, bool forceOverwrite)
+    public void ImportHip(
+        string[] fileNames,
+        bool forceOverwrite,
+        GameVersion? knownGame = null,
+        Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         foreach (string fileName in fileNames)
-            ImportHip(fileName, forceOverwrite);
+            ImportHip(fileName, forceOverwrite, knownGame, resolveAmbiguousGame);
     }
 
-    public IEnumerable<uint> ImportHip(string fileName, bool forceOverwrite)
+    public IEnumerable<uint> ImportHip(
+        string fileName,
+        bool forceOverwrite,
+        GameVersion? knownGame = null,
+        Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         var extension = Path.GetExtension(fileName);
         if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
-            return ImportHip(ArchiveContainerAdapter.Default.Load(fileName), forceOverwrite);
+            return ImportHip(ArchiveContainerAdapter.Default.Load(fileName, knownGame, resolveAmbiguousGame), forceOverwrite);
 
         if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             return ImportHip(ArchiveContainerAdapter.Default.LoadFromIni(fileName), forceOverwrite);
@@ -105,11 +113,11 @@ public class ArchiveTransformer
     public IEnumerable<uint> ImportHip(ArchiveContainer hip, bool forceOverwrite)
     {
         if (hip.Game == null)
-            hip.Game = session.Game;
+            throw new InvalidDataException("Unable to determine archive game version for import. Specify knownGame or resolveAmbiguousGame.");
         if (hip.Platform == null)
             hip.Platform = session.Platform;
 
-        var hipGame = hip.Game ?? session.Game;
+        var hipGame = hip.Game.Value;
         var hipPlatform = hip.Platform ?? session.Platform;
 
         void RemoveAssetFromImportedLayers(uint assetID)

@@ -807,7 +807,7 @@ namespace IndustrialPark.Randomizer
         public IEnumerable<uint> ProgImportHip(string folderName, string fileName)
         {
             var hipFileName = Path.Combine(editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
-            return Transformer.ImportHip(hipFileName, true);
+            return Transformer.ImportHip(hipFileName, true, knownGame: Game);
         }
 
         private void ProgUnimportHip(string folderName, string fileName)

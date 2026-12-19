@@ -380,6 +380,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
         public IArchiveHost ArchiveHost => HeadlessArchiveHost.Instance;
         public string EditorFilesFolder { get; } = editorFilesFolder;
         public UpdateStatus CheckForUpdatesOnEditorFiles() => UpdateStatus.AlreadyUpToDate;
+        public GameVersion? ResolveUnknownGame(IReadOnlyList<GameVersion> candidates) => null;
         public Platform? ResolveUnknownPlatform()
         {
             ResolveCalls++;
@@ -478,9 +479,11 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
         var fakeOwner = (Control)RuntimeHelpers.GetUninitializedObject(typeof(Control));
         using var cts = new CancellationTokenSource();
 
+        int marshalGameCalls = 0;
         int marshalPlatformCalls = 0;
         int marshalActionCalls = 0;
         var shownMessages = new List<string>();
+        IReadOnlyList<GameVersion> receivedCandidates = null;
 
         var host = new WinFormsRandomizerHost(
             archiveHost: HeadlessArchiveHost.Instance,
@@ -503,7 +506,24 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
                 Assert.Equal(cts.Token, ct);
                 act();
                 return true;
+            },
+            resolveUnknownGameDialog: candidates =>
+            {
+                receivedCandidates = candidates;
+                return GameVersion.TSSM;
+            },
+            marshalGame: (ctrl, fn, ct) =>
+            {
+                marshalGameCalls++;
+                Assert.Same(fakeOwner, ctrl);
+                Assert.Equal(cts.Token, ct);
+                return fn();
             });
+
+        GameVersion[] expectedCandidates = [GameVersion.Incredibles, GameVersion.TSSM];
+        Assert.Equal(GameVersion.TSSM, host.ResolveUnknownGame(expectedCandidates));
+        Assert.Equal(1, marshalGameCalls);
+        Assert.Equal(expectedCandidates, receivedCandidates);
 
         Assert.Equal(Platform.Xbox, host.ResolveUnknownPlatform());
         Assert.Equal(1, marshalPlatformCalls);
@@ -540,8 +560,15 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             },
             showDiagnosticMessage: _ => messageCalls++,
             marshalPlatform: (_, _, _) => null,
-            marshalAction: (_, _, _) => false);
+            marshalAction: (_, _, _) => false,
+            resolveUnknownGameDialog: _ =>
+            {
+                dialogCalls++;
+                return GameVersion.TSSM;
+            },
+            marshalGame: (_, _, _) => null);
 
+        Assert.Null(disposedOwnerHost.ResolveUnknownGame([GameVersion.Incredibles, GameVersion.TSSM]));
         Assert.Null(disposedOwnerHost.ResolveUnknownPlatform());
         disposedOwnerHost.ReportDiagnostic(new RandomizerDiagnostic("TEST", "Ignored"));
         Assert.Equal(0, dialogCalls);
@@ -570,8 +597,19 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             {
                 marshalCalls++;
                 return true;
+            },
+            resolveUnknownGameDialog: _ =>
+            {
+                dialogCalls++;
+                return GameVersion.TSSM;
+            },
+            marshalGame: (_, _, _) =>
+            {
+                marshalCalls++;
+                return GameVersion.TSSM;
             });
 
+        Assert.Null(canceledHost.ResolveUnknownGame([GameVersion.Incredibles, GameVersion.TSSM]));
         Assert.Null(canceledHost.ResolveUnknownPlatform());
         canceledHost.ReportDiagnostic(new RandomizerDiagnostic("TEST", "Ignored"));
         Assert.Equal(UpdateStatus.UserDeclined, canceledHost.CheckForUpdatesOnEditorFiles());

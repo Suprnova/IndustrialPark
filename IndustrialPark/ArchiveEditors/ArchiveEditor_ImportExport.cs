@@ -98,7 +98,8 @@ public partial class ArchiveEditor
                     ArchiveEditorLayerAndImportHelper.LoadArchiveContainersForImport(
                         fileNames,
                         progress: progress,
-                        cancellationToken: ct)),
+                        cancellationToken: ct,
+                        resolveAmbiguousGame: candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates)))),
                 cancellable: true,
                 initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing archives..."));
 

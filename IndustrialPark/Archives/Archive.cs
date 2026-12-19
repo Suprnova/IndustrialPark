@@ -112,9 +112,9 @@ public class Archive
         var filePlatform = container.Platform;
         if (filePlatform is null && options.KnownPlatform.HasValue)
             filePlatform = options.KnownPlatform;
-        if (options.ResolveUnknownPlatform != null)
-            while (filePlatform is null)
-                filePlatform = options.ResolveUnknownPlatform();
+        if (filePlatform is null && options.ResolveUnknownPlatform != null)
+            filePlatform = options.ResolveUnknownPlatform()
+                ?? throw new OperationCanceledException("Platform selection was canceled.");
         container.Platform = filePlatform;
 
         options.ValidateMetadata?.Invoke(fileGame, filePlatform);

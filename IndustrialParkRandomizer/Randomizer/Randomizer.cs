@@ -159,6 +159,15 @@ namespace IndustrialPark.Randomizer
                     Host = host.ArchiveHost,
                     KnownGame = game,
                     KnownPlatform = scoobyPlatform,
+                    ResolveUnknownGame = candidates =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var resolved = host.ResolveUnknownGame(candidates);
+                        if (!resolved.HasValue)
+                            throw new OperationCanceledException("Game selection was canceled.");
+                        game = resolved;
+                        return resolved;
+                    },
                     ResolveUnknownPlatform = () =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -415,7 +424,7 @@ namespace IndustrialPark.Randomizer
 
                 if (File.Exists(hopPath))
                 {
-                    hip.Transformer.ImportHip(hopPath, true);
+                    hip.Transformer.ImportHip(hopPath, true, knownGame: hip.Game);
                     hops.Add(hopPath.Replace(backupDir, "").Substring(1));
                 }
 
