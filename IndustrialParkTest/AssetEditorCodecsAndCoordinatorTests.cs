@@ -813,13 +813,195 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(InternalAssetEditor.TryPreviewFog(fogHost, legacyFog, null));
 
         var scriptHost = AssetHost.FromEvilHop(new ScriptAsset { Id = new AssetId(0x84000002u), Name = "GUARD_SCRP" }, GameVersion.BFBB, Platform.GameCube);
+        Action<IReadOnlyList<AssetHost>> selectHosts = _ => { };
         Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(null, null, null, null));
-        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(scriptHost, null, () => new NoOpDisposable(), _ => { }));
+        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(scriptHost, null, () => new NoOpDisposable(), selectHosts));
+    }
+
+    [Fact]
+    public void InternalAssetEditor_TryConvertScriptToTimerGroup_SelectsStoredEvilHopHostsAndHandlesNameCollisions()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        var script = new ScriptAsset { Id = new AssetId(0x84000010u), Name = "CONVERT_SCRP" };
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 0.5f,
+            WidgetId = new AssetId(0x11110001u),
+            ParamEvent = (uint)BFBBEvent.Enable,
+            Param = ImmutableArray.Create<Parameter>(
+                new IntParameter(1),
+                new IntParameter(2),
+                new IntParameter(3),
+                new IntParameter(4)),
+            ParamWidgetId = new AssetId(0x22220001u),
+            Enabled = true
+        });
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.75f,
+            WidgetId = new AssetId(0x11110002u),
+            ParamEvent = (uint)BFBBEvent.Disable,
+            Param = ImmutableArray.Create<Parameter>(
+                new IntParameter(5),
+                new IntParameter(6),
+                new IntParameter(7),
+                new IntParameter(8)),
+            ParamWidgetId = new AssetId(0u),
+            Enabled = true
+        });
+        script.Links.Add(new EvilLink
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Run,
+            DestinationAssetId = new AssetId(0x33330001u),
+            ParamWidgetAssetId = new AssetId(0u),
+            Params = ImmutableArray.Create<Parameter>(
+                new IntParameter(0),
+                new IntParameter(0),
+                new IntParameter(0),
+                new IntParameter(0))
+        });
+
+        var scriptHost = AssetHost.FromEvilHop(script, GameVersion.BFBB, Platform.GameCube, formatProfile: archive.FormatProfile);
+
+        // Non-script host returns false without opening a transaction or invoking selection.
+        int scopeOpens = 0;
+        int scopeDisposes = 0;
+        var nonScriptHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x84000011u), Name = "NOT_A_SCRIPT" }, GameVersion.BFBB, Platform.GameCube, formatProfile: archive.FormatProfile);
+        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(
+            nonScriptHost,
+            archive,
+            () => { scopeOpens++; return new TrackingDisposable(() => scopeDisposes++); },
+            _ => Assert.Fail("selectHosts should not be called when conversion produces no assets")));
+        Assert.Equal(0, scopeOpens);
+        Assert.Equal(0, scopeDisposes);
+
+        // Null beginTransactionScope returns false even with a valid script host and archive.
+        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(
+            scriptHost,
+            archive,
+            null,
+            _ => Assert.Fail("selectHosts should not be called when beginTransactionScope is null")));
+
+        // First conversion: inserts EvilHop-backed Group and Timer hosts and passes stored hosts to SetSelectedHosts.
+        var editors = new[] { archive };
+        var selectionCalls = new List<(IReadOnlyList<AssetHost> Hosts, bool ClearIfEmpty)>();
+        IReadOnlyList<AssetHost> firstAdded = null;
+
+        bool firstConverted = InternalAssetEditor.TryConvertScriptToTimerGroup(
+            scriptHost,
+            archive,
+            () => { scopeOpens++; return new TrackingDisposable(() => scopeDisposes++); },
+            hosts =>
+            {
+                firstAdded = hosts;
+                ArchiveEditorManager.SetSelectedHosts(
+                    editors,
+                    hosts,
+                    clearIfEmpty: true,
+                    hasArchive: a => a != null,
+                    containsHost: (a, h) => a.TryGetHost(h.AssetID, out var found) && ReferenceEquals(found, h),
+                    setSelectedHosts: (_, matchingHosts, clear) => selectionCalls.Add((matchingHosts, clear)));
+            });
+
+        Assert.True(firstConverted);
+        Assert.Equal(1, scopeOpens);
+        Assert.Equal(1, scopeDisposes);
+        Assert.NotNull(firstAdded);
+        Assert.Equal(3, firstAdded.Count);
+
+        Assert.True(firstAdded[0].IsEvilHopBacked);
+        Assert.Null(firstAdded[0].LegacyAsset);
+        Assert.IsType<GroupAsset>(firstAdded[0].EvilHopAsset);
+        Assert.Equal("CONVERT_SCRP_GROUP", firstAdded[0].AssetName);
+
+        Assert.True(firstAdded[1].IsEvilHopBacked);
+        Assert.Null(firstAdded[1].LegacyAsset);
+        Assert.IsType<TimerAsset>(firstAdded[1].EvilHopAsset);
+        Assert.Equal("CONVERT_SCRP_TIMER_01", firstAdded[1].AssetName);
+
+        Assert.True(firstAdded[2].IsEvilHopBacked);
+        Assert.Null(firstAdded[2].LegacyAsset);
+        Assert.IsType<TimerAsset>(firstAdded[2].EvilHopAsset);
+        Assert.Equal("CONVERT_SCRP_TIMER_02", firstAdded[2].AssetName);
+
+        foreach (AssetHost added in firstAdded)
+        {
+            Assert.True(archive.TryGetHost(added.AssetID, out var stored));
+            Assert.Same(stored, added);
+        }
+
+        Assert.Single(selectionCalls);
+        Assert.True(selectionCalls[0].ClearIfEmpty);
+        Assert.Equal(3, selectionCalls[0].Hosts.Count);
+        for (int i = 0; i < firstAdded.Count; i++)
+            Assert.Same(firstAdded[i], selectionCalls[0].Hosts[i]);
+
+        // Second conversion on the same archive: colliding asset names are deduplicated (overwrite = false)
+        // and SetSelectedHosts resolves and selects the new deduplicated EvilHop hosts.
+        IReadOnlyList<AssetHost> secondAdded = null;
+        bool secondConverted = InternalAssetEditor.TryConvertScriptToTimerGroup(
+            scriptHost,
+            archive,
+            () => { scopeOpens++; return new TrackingDisposable(() => scopeDisposes++); },
+            hosts =>
+            {
+                secondAdded = hosts;
+                ArchiveEditorManager.SetSelectedHosts(
+                    editors,
+                    hosts,
+                    clearIfEmpty: true,
+                    hasArchive: a => a != null,
+                    containsHost: (a, h) => a.TryGetHost(h.AssetID, out var found) && ReferenceEquals(found, h),
+                    setSelectedHosts: (_, matchingHosts, clear) => selectionCalls.Add((matchingHosts, clear)));
+            });
+
+        Assert.True(secondConverted);
+        Assert.Equal(2, scopeOpens);
+        Assert.Equal(2, scopeDisposes);
+        Assert.NotNull(secondAdded);
+        Assert.Equal(3, secondAdded.Count);
+
+        var firstIds = firstAdded.Select(h => h.AssetID).ToHashSet();
+        foreach (AssetHost added in secondAdded)
+        {
+            Assert.True(added.IsEvilHopBacked);
+            Assert.Null(added.LegacyAsset);
+            Assert.DoesNotContain(added.AssetID, firstIds);
+            Assert.True(archive.TryGetHost(added.AssetID, out var stored));
+            Assert.Same(stored, added);
+        }
+
+        // First conversion hosts remain intact in the archive.
+        foreach (AssetHost original in firstAdded)
+        {
+            Assert.True(archive.TryGetHost(original.AssetID, out var stored));
+            Assert.Same(original, stored);
+        }
+
+        Assert.Equal(2, selectionCalls.Count);
+        Assert.True(selectionCalls[1].ClearIfEmpty);
+        Assert.Equal(3, selectionCalls[1].Hosts.Count);
+        for (int i = 0; i < secondAdded.Count; i++)
+            Assert.Same(secondAdded[i], selectionCalls[1].Hosts[i]);
     }
 
     private sealed class NoOpDisposable : IDisposable
     {
         public void Dispose() { }
+    }
+
+    private sealed class TrackingDisposable(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
     }
 
     #endregion
