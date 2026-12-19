@@ -1227,32 +1227,36 @@ public sealed class EditorAsyncGenerationGuardTests
     [Fact]
     public void InternalTextureEditor_SetAsset_ReleasesStrongReferenceToInitialAsset()
     {
+        byte[] initialTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0x00, 0xFF, 0xFF]);
+        byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0xFF, 0x00, 0xFF]);
+        var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
+        TexturePreviewController previewController = null;
+        WeakReference<AssetRWTX> initialAssetRef = null;
+
         RunOnSta(() =>
         {
-            byte[] initialTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0x00, 0xFF, 0xFF]);
-            byte[] replacementTxdBytes = CreateMinimalTextureDictionaryBytes("rebind_gc_tex", 1, 1, [0x00, 0xFF, 0x00, 0xFF]);
-            var replacementAsset = new AssetRWTX("rebind_gc_tex", (byte[])replacementTxdBytes.Clone());
-
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
-            (TexturePreviewController previewController, WeakReference<AssetRWTX> initialAssetRef) = RebindTextureEditorAndCaptureInitialWeakRef(
+            (previewController, initialAssetRef) = RebindTextureEditorAndCaptureInitialWeakRef(
                 archiveEditor,
                 initialTxdBytes,
                 replacementAsset);
-
-            for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
-            {
-                Application.DoEvents();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-                if (initialAssetRef.TryGetTarget(out _))
-                    Thread.Sleep(10);
-            }
-
-            Assert.False(initialAssetRef.TryGetTarget(out _));
-            GC.KeepAlive(previewController);
-            GC.KeepAlive(replacementAsset);
         });
+
+        Assert.NotNull(previewController);
+        Assert.NotNull(initialAssetRef);
+
+        for (int attempt = 0; attempt < 10 && initialAssetRef.TryGetTarget(out _); attempt++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            if (initialAssetRef.TryGetTarget(out _))
+                Thread.Sleep(10);
+        }
+
+        Assert.False(initialAssetRef.TryGetTarget(out _));
+        GC.KeepAlive(previewController);
+        GC.KeepAlive(replacementAsset);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
