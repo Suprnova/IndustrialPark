@@ -9,48 +9,40 @@ using System.Threading;
 
 namespace IndustrialPark;
 
-public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAssetBoundingBoxProvider
+public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAssetBoundingBoxProvider, IDisposable
 {
     private readonly IRenderContext renderContext;
     private readonly Func<uint, IEnumerable<AssetHost>> findWhoTargets;
     private readonly bool hasCustomFindWhoTargets;
     private readonly IAssetAdapterFactory adapterFactory;
     private readonly IArchiveContext archiveContext;
-    private readonly ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters;
-    private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
+    private readonly ModelAdapterRegistry modelRegistry;
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
-    private readonly Dictionary<uint, HashSet<uint>> renderAdapterIdsByModelId;
-    private readonly Dictionary<uint, IndexedModelIds> indexedModelIdsByAdapterId;
-    private readonly List<uint> scratchModelIds;
+    private readonly RenderAdapterModelIndex modelIndex;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
     private readonly JspAdapterRegistry jspRegistry;
     private readonly MatrixRecalculationController matrixRecalculation = new();
-    private readonly object subscriptionLock = new();
-    private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> sceneDescriptors;
-    private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
-    private readonly Dictionary<HostSubscriptionKey, uint> activeSubscriptionAssetIds;
-    private readonly Dictionary<uint, int> activeSubscriptionCountsByAssetId;
+    private readonly AssetSubscriptionCoordinator subscriptionCoordinator;
     private volatile IAssetRenderAdapter[] renderAdaptersSnapshot;
     private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
     private volatile DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset> renderableAssetsCache;
     private int renderAdaptersVersion;
-    private int modelAdaptersVersion;
     private int jspNodeInfosVersion;
     private int renderAdapterLookupCount;
-    private int modelAdapterLookupCount;
     private int jspNodeInfoLookupCount;
+    private int disposed;
     private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
 
     public AssetVisibilityState Visibility { get; }
     public SceneStateService SceneState { get; }
     public GpuResourceRegistry GpuResources { get; }
     public int RenderAdaptersVersion => Volatile.Read(ref renderAdaptersVersion);
-    public int ModelAdaptersVersion => Volatile.Read(ref modelAdaptersVersion);
+    public int ModelAdaptersVersion => modelRegistry.Version;
     public int JspNodeInfosVersion => Volatile.Read(ref jspNodeInfosVersion);
 
     internal int RenderAdapterLookupCount => Volatile.Read(ref renderAdapterLookupCount);
     internal int JspRenderAdapterLookupCount => jspRegistry.LookupCount;
-    internal int ModelAdapterLookupCount => Volatile.Read(ref modelAdapterLookupCount);
+    internal int ModelAdapterLookupCount => modelRegistry.LookupCount;
     internal int JspNodeInfoLookupCount => Volatile.Read(ref jspNodeInfoLookupCount);
 
     internal int RenderableAssetsSnapshotRebuilds { get; private set; }
@@ -97,18 +89,12 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         SceneState = sceneState ?? new SceneStateService();
         GpuResources = gpuResources ?? new GpuResourceRegistry();
 
-        modelAdapters = new ConcurrentDictionary<uint, IModelResourceAdapter>();
-        renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
+        modelRegistry = new ModelAdapterRegistry(GpuResources);
         renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
-        renderAdapterIdsByModelId = new Dictionary<uint, HashSet<uint>>();
-        indexedModelIdsByAdapterId = new Dictionary<uint, IndexedModelIds>();
-        scratchModelIds = new List<uint>(4);
+        modelIndex = new RenderAdapterModelIndex();
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
         jspRegistry = new JspAdapterRegistry(GpuResources, () => Interlocked.Increment(ref renderAdaptersVersion));
-        sceneDescriptors = new Dictionary<HostSubscriptionKey, ISceneDescriptor>();
-        propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
-        activeSubscriptionAssetIds = new Dictionary<HostSubscriptionKey, uint>();
-        activeSubscriptionCountsByAssetId = new Dictionary<uint, int>();
+        subscriptionCoordinator = new AssetSubscriptionCoordinator(this);
         renderAdaptersSnapshot = Array.Empty<IAssetRenderAdapter>();
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
         renderableAssetsCache = new DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset>(
@@ -138,7 +124,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderAdapters.TryGetValue(adapter.AssetID, out var existing) && !ReferenceEquals(existing, adapter))
                 replaced = existing;
             renderAdapters[adapter.AssetID] = adapter;
-            UpdateRenderAdapterModelIndexLocked(adapter.AssetID, adapter);
+            modelIndex.Update(adapter.AssetID, adapter, this);
             renderAdaptersSnapshot = null;
             renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
@@ -170,7 +156,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         {
             if (renderAdapters.Remove(assetID, out removed))
             {
-                RemoveRenderAdapterModelIndexLocked(assetID);
+                modelIndex.Remove(assetID);
                 renderAdaptersSnapshot = null;
                 renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
@@ -203,7 +189,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderAdapters.TryGetValue(adapter.AssetID, out var current) && ReferenceEquals(current, adapter))
             {
                 renderAdapters.Remove(adapter.AssetID);
-                RemoveRenderAdapterModelIndexLocked(adapter.AssetID);
+                modelIndex.Remove(adapter.AssetID);
                 removed = current;
                 renderAdaptersSnapshot = null;
                 renderableAssetsCache = null;
@@ -364,7 +350,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderAdapters.TryGetValue(bridge.AssetID, out var existing) && !ReferenceEquals(existing, bridge))
                 replaced = existing;
             renderAdapters[bridge.AssetID] = bridge;
-            UpdateRenderAdapterModelIndexLocked(bridge.AssetID, bridge);
+            modelIndex.Update(bridge.AssetID, bridge, this);
             renderAdaptersSnapshot = null;
             renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
@@ -402,7 +388,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         {
             if (renderAdapters.Remove(ra.assetID, out removed))
             {
-                RemoveRenderAdapterModelIndexLocked(ra.assetID);
+                modelIndex.Remove(ra.assetID);
                 renderAdaptersSnapshot = null;
                 renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
@@ -434,170 +420,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         lock (renderAdapters)
         {
             if (renderAdapters.TryGetValue(adapter.AssetID, out var current) && ReferenceEquals(current, adapter))
-                UpdateRenderAdapterModelIndexLocked(adapter.AssetID, adapter);
-        }
-    }
-
-    private void UpdateRenderAdapterModelIndexLocked(uint adapterId, IAssetRenderAdapter adapter)
-    {
-        scratchModelIds.Clear();
-        if (adapter is IModelDependentRenderAdapter modelDependent)
-            modelDependent.CollectReferencedModelIds(this, scratchModelIds);
-
-        DeduplicateModelIdsLocked(scratchModelIds);
-
-        bool hadExisting = indexedModelIdsByAdapterId.TryGetValue(adapterId, out var existing);
-        if (scratchModelIds.Count == 0)
-        {
-            if (hadExisting)
-            {
-                RemoveAdapterFromModelBucketsLocked(adapterId, in existing);
-                indexedModelIdsByAdapterId.Remove(adapterId);
-            }
-            return;
-        }
-
-        if (hadExisting && existing.Matches(scratchModelIds))
-            return;
-
-        if (hadExisting)
-            RemoveAdapterFromModelBucketsLocked(adapterId, in existing);
-
-        for (int i = 0; i < scratchModelIds.Count; i++)
-        {
-            uint modelId = scratchModelIds[i];
-            if (!renderAdapterIdsByModelId.TryGetValue(modelId, out var adapterIds))
-            {
-                adapterIds = new HashSet<uint>();
-                renderAdapterIdsByModelId[modelId] = adapterIds;
-            }
-            adapterIds.Add(adapterId);
-        }
-
-        indexedModelIdsByAdapterId[adapterId] = IndexedModelIds.FromList(scratchModelIds);
-    }
-
-    private void RemoveRenderAdapterModelIndexLocked(uint adapterId)
-    {
-        if (indexedModelIdsByAdapterId.Remove(adapterId, out var existing))
-            RemoveAdapterFromModelBucketsLocked(adapterId, in existing);
-    }
-
-    private void RemoveAdapterFromModelBucketsLocked(uint adapterId, in IndexedModelIds modelIds)
-    {
-        for (int i = 0; i < modelIds.Count; i++)
-        {
-            uint modelId = modelIds.GetAt(i);
-            if (!renderAdapterIdsByModelId.TryGetValue(modelId, out var adapterIds))
-                continue;
-
-            adapterIds.Remove(adapterId);
-            if (adapterIds.Count == 0)
-                renderAdapterIdsByModelId.Remove(modelId);
-        }
-    }
-
-    private static void DeduplicateModelIdsLocked(List<uint> modelIds)
-    {
-        int count = modelIds.Count;
-        if (count <= 1)
-            return;
-
-        if (count == 2)
-        {
-            if (modelIds[0] == modelIds[1])
-                modelIds.RemoveAt(1);
-            return;
-        }
-
-        int write = 0;
-        for (int read = 0; read < count; read++)
-        {
-            uint id = modelIds[read];
-            bool duplicate = false;
-            for (int j = 0; j < write; j++)
-            {
-                if (modelIds[j] == id)
-                {
-                    duplicate = true;
-                    break;
-                }
-            }
-
-            if (!duplicate)
-                modelIds[write++] = id;
-        }
-
-        if (write < count)
-            modelIds.RemoveRange(write, count - write);
-    }
-
-    private readonly struct IndexedModelIds
-    {
-        public readonly int Count;
-        private readonly uint first;
-        private readonly uint second;
-        private readonly uint[] extra;
-
-        private IndexedModelIds(int count, uint first, uint second, uint[] extra)
-        {
-            Count = count;
-            this.first = first;
-            this.second = second;
-            this.extra = extra;
-        }
-
-        public static IndexedModelIds FromList(List<uint> modelIds)
-        {
-            int count = modelIds.Count;
-            if (count == 1)
-                return new IndexedModelIds(1, modelIds[0], 0, null);
-            if (count == 2)
-                return new IndexedModelIds(2, modelIds[0], modelIds[1], null);
-
-            var extra = new uint[count - 2];
-            for (int i = 2; i < count; i++)
-                extra[i - 2] = modelIds[i];
-
-            return new IndexedModelIds(count, modelIds[0], modelIds[1], extra);
-        }
-
-        public uint GetAt(int index) =>
-            index == 0 ? first : index == 1 ? second : extra[index - 2];
-
-        public bool Matches(List<uint> modelIds)
-        {
-            if (Count != modelIds.Count)
-                return false;
-
-            if (Count == 1)
-                return first == modelIds[0];
-
-            if (Count == 2)
-            {
-                uint a = modelIds[0];
-                uint b = modelIds[1];
-                return (first == a && second == b) || (first == b && second == a);
-            }
-
-            for (int i = 0; i < Count; i++)
-            {
-                uint expected = GetAt(i);
-                bool found = false;
-                for (int j = 0; j < Count; j++)
-                {
-                    if (modelIds[j] == expected)
-                    {
-                        found = true;
-                        break;
-                    }
-                }
-
-                if (!found)
-                    return false;
-            }
-
-            return true;
+                modelIndex.Update(adapter.AssetID, adapter, this);
         }
     }
 
@@ -643,10 +466,19 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     }
 
     public void ReleaseGpuResources() =>
-        AssetRendererGpuLifecycle.ReleaseAll(this, modelAdapters.Values);
+        AssetRendererGpuLifecycle.ReleaseAll(this, modelRegistry.Values);
 
     public void RebuildGpuResources(SharpRenderer renderer) =>
-        AssetRendererGpuLifecycle.RebuildAll(this, modelAdapters.Values, renderer);
+        AssetRendererGpuLifecycle.RebuildAll(this, modelRegistry.Values, renderer);
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+
+        subscriptionCoordinator.Dispose();
+        ReleaseGpuResources();
+    }
 
     public Vector3 GetRayIntersectionPosition(SharpRenderer renderer, Ray ray, uint assetIdSkip = 0) =>
         ScenePickingService.GetRayIntersectionPosition(this, renderer, ray, assetIdSkip);
