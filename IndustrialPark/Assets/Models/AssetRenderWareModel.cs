@@ -120,11 +120,10 @@ namespace IndustrialPark.Assets
 
             try
             {
-                ReadFileMethods.treatStuffAsByteArray = false;
-                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
-                if (sections != null && sections.Length > 0)
-                    renderWareVersion = sections[0].renderWareVersion;
-                return sections ?? Array.Empty<RWSection>();
+                RWSection[] sections = RenderWareModelSectionUtility.ReadSections(data, out RWVersion rwVersion, treatStuffAsByteArray: false);
+                if (sections.Length > 0)
+                    renderWareVersion = rwVersion;
+                return sections;
             }
             catch
             {
@@ -137,8 +136,7 @@ namespace IndustrialPark.Assets
             get => ReadModelSections();
             set
             {
-                ReadFileMethods.treatStuffAsByteArray = false;
-                Data = ReadFileMethods.ExportRenderWareFile(value, renderWareVersion);
+                Data = RenderWareModelSectionUtility.ExportSections(value, renderWareVersion, treatStuffAsByteArray: false);
             }
         }
 

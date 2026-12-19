@@ -204,6 +204,9 @@ namespace IndustrialPark.Randomizer
             _ => 0,
         };
 
+        public static bool ReplacementAllowed(string levelName, PickupReference pickup, float x, float y, float z) =>
+            ReplacementAllowed(levelName, pickup, new Vector3(x, y, z));
+
         public static bool ReplacementAllowed(string levelName, PickupReference pickup, Vector3 position)
         {
             switch (levelName)

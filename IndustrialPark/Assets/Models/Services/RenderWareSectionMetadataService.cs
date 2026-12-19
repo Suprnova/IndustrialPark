@@ -13,35 +13,8 @@ public static class RenderWareSectionMetadataService
 {
     public static (RWSection[] Sections, RWVersion RenderWareVersion) ReadValidatedRenderWareSections(
         byte[] data,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (data == null || data.Length == 0)
-            throw new InvalidDataException("Model data is empty or contains no RenderWare sections.");
-
-        RWSection[] sections;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            sections = ReadFileMethods.ReadRenderWareFile(data);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidDataException($"Failed to parse RenderWare model data: {ex.Message}", ex);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (sections == null || sections.Length == 0)
-            throw new InvalidDataException("Model data does not contain any valid RenderWare sections.");
-
-        return (sections, sections[0].renderWareVersion);
-    }
+        CancellationToken cancellationToken = default) =>
+        RenderWareModelSectionUtility.ReadValidatedSections(data, treatStuffAsByteArray: false, cancellationToken);
 
     public static bool ExtractHasCollisionPLG(RWSection[] sections)
     {
@@ -111,64 +84,11 @@ public static class RenderWareSectionMetadataService
         return false;
     }
 
-    public static string[] ExtractTextureNames(RWSection[] sections)
-    {
-        if (sections == null || sections.Length == 0)
-            return Array.Empty<string>();
+    public static string[] ExtractTextureNames(RWSection[] sections) =>
+        RenderWareModelSectionUtility.ExtractTextureNames(sections);
 
-        var names = new List<string>();
-        var seen = new HashSet<string>();
-
-        foreach (RWSection rws in sections)
-            if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
-            {
-                foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                    if (geo?.materialList?.materialList != null)
-                        foreach (Material_0007 mat in geo.materialList.materialList)
-                            if (mat?.texture?.diffuseTextureName != null)
-                            {
-                                string textureName = mat.texture.diffuseTextureName.stringString;
-                                if (seen.Add(textureName))
-                                    names.Add(textureName);
-                            }
-            }
-            else if (rws is World_000B world)
-            {
-                if (world.materialList?.materialList != null)
-                    foreach (Material_0007 mat in world.materialList.materialList)
-                        if (mat?.texture?.diffuseTextureName != null)
-                        {
-                            string textureName = mat.texture.diffuseTextureName.stringString;
-                            if (seen.Add(textureName))
-                                names.Add(textureName);
-                        }
-            }
-
-        return names.Count == 0 ? Array.Empty<string>() : names.ToArray();
-    }
-
-    public static string[] ExtractTextureNames(byte[] data, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (data == null || data.Length == 0)
-            return Array.Empty<string>();
-
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ExtractTextureNames(sections);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return Array.Empty<string>();
-        }
-    }
+    public static string[] ExtractTextureNames(byte[] data, CancellationToken cancellationToken = default) =>
+        RenderWareModelSectionUtility.ExtractTextureNames(data, cancellationToken);
 
     public static uint[] BuildTextureHierarchyHashes(string[] textures)
     {
