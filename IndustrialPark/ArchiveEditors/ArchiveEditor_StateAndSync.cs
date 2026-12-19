@@ -82,7 +82,7 @@ public partial class ArchiveEditor
     {
         UiThreadMarshaler.Post(this, () =>
         {
-            UnsavedChanges = true;
+            MarkArchiveChanged();
             refreshCoordinator.RequestRefresh(refreshKind);
         });
     }

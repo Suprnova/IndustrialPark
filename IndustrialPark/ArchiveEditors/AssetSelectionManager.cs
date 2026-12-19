@@ -11,6 +11,8 @@ public class AssetSelectionManager
     private readonly Dictionary<uint, AssetHost> selectedHostsById = new();
     private readonly HashSet<AssetHost> selectedHosts = new();
     private readonly HashSet<Asset> selectedLegacyAssets = new();
+    private int selectionUpdateBatchDepth;
+    private bool selectionChangedPending;
 
     public IReadOnlySet<AssetHost> SelectedHosts => selectedHosts;
 
@@ -22,8 +24,60 @@ public class AssetSelectionManager
 
     public int SelectedAssetCount => selectedHostsById.Count;
 
+    public bool IsSelectionUpdateBatchActive => selectionUpdateBatchDepth > 0;
+
     public AssetSelectionManager()
     {
+    }
+
+    public IDisposable BeginSelectionUpdate()
+    {
+        selectionUpdateBatchDepth++;
+        return new SelectionUpdateScope(this);
+    }
+
+    private void NotifySelectionChanged()
+    {
+        if (selectionUpdateBatchDepth > 0)
+        {
+            selectionChangedPending = true;
+            return;
+        }
+
+        SelectionChanged?.Invoke();
+    }
+
+    private void EndSelectionUpdate()
+    {
+        if (selectionUpdateBatchDepth <= 0)
+            return;
+
+        selectionUpdateBatchDepth--;
+        if (selectionUpdateBatchDepth > 0 || !selectionChangedPending)
+            return;
+
+        selectionChangedPending = false;
+        SelectionChanged?.Invoke();
+    }
+
+    private sealed class SelectionUpdateScope : IDisposable
+    {
+        private readonly AssetSelectionManager manager;
+        private bool disposed;
+
+        public SelectionUpdateScope(AssetSelectionManager manager)
+        {
+            this.manager = manager;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            manager.EndSelectionUpdate();
+        }
     }
 
     private static string GetTextureSelectionKey(AssetHost host) =>
@@ -77,7 +131,7 @@ public class AssetSelectionManager
             changed |= SelectHostCore(host);
 
         if (changed)
-            SelectionChanged?.Invoke();
+            NotifySelectionChanged();
     }
 
     public void SetSelected(IEnumerable<Asset> assets)
@@ -129,6 +183,12 @@ public class AssetSelectionManager
         return selectedHostsById.Remove(tracked.AssetID);
     }
 
+    public void Unselect(AssetHost host)
+    {
+        if (host != null && (host.IsSelected || selectedHostsById.ContainsKey(host.AssetID)) && UnselectHostCore(host))
+            NotifySelectionChanged();
+    }
+
     public void Unselect(params IEnumerable<AssetHost> hosts)
     {
         if (hosts == null)
@@ -142,7 +202,7 @@ public class AssetSelectionManager
         }
 
         if (changed)
-            SelectionChanged?.Invoke();
+            NotifySelectionChanged();
     }
 
     public void Unselect(IEnumerable<Asset> assets)
@@ -175,7 +235,7 @@ public class AssetSelectionManager
             asset.isSelected = false;
 
         if (changed)
-            SelectionChanged?.Invoke();
+            NotifySelectionChanged();
     }
 
     private bool UnselectAllCore(HashSet<uint> except)
@@ -206,6 +266,6 @@ public class AssetSelectionManager
     {
         var exceptSet = except == null ? null : except as HashSet<uint> ?? except.ToHashSet();
         if (UnselectAllCore(exceptSet))
-            SelectionChanged?.Invoke();
+            NotifySelectionChanged();
     }
 }

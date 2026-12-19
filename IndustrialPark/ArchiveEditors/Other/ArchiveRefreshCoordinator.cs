@@ -31,6 +31,17 @@ public sealed class ArchiveRefreshCoordinator
     private readonly HashSet<uint> pendingMovedMarkerIDs = [];
     private bool pendingInvalidateAssetReferences;
     private bool pendingInvalidateLinkAutocomplete;
+    private int mutationBatchDepth;
+    private bool pendingChangesMade;
+
+    public bool IsMutationBatchActive
+    {
+        get
+        {
+            lock (stateLock)
+                return mutationBatchDepth > 0;
+        }
+    }
 
     public bool IsRefreshPending
     {
@@ -94,6 +105,82 @@ public sealed class ArchiveRefreshCoordinator
         this.scheduleCallback = scheduleCallback ?? throw new ArgumentNullException(nameof(scheduleCallback));
         this.canSchedule = canSchedule ?? throw new ArgumentNullException(nameof(canSchedule));
         this.onFlush = onFlush ?? throw new ArgumentNullException(nameof(onFlush));
+    }
+
+    public IDisposable BeginMutationBatch(Action onFlushChangesMade, Func<IDisposable> beginSelectionBatch = null)
+    {
+        IDisposable selectionScope = beginSelectionBatch?.Invoke();
+        lock (stateLock)
+            mutationBatchDepth++;
+
+        return new MutationBatchScope(this, selectionScope, onFlushChangesMade);
+    }
+
+    public bool RecordArchiveMutation(Action notifyChangesMadeImmediate = null)
+    {
+        lock (stateLock)
+        {
+            if (mutationBatchDepth > 0)
+            {
+                pendingChangesMade = true;
+                return false;
+            }
+        }
+
+        notifyChangesMadeImmediate?.Invoke();
+        return true;
+    }
+
+    private bool EndMutationBatchCore()
+    {
+        lock (stateLock)
+        {
+            if (mutationBatchDepth <= 0)
+                return false;
+
+            mutationBatchDepth--;
+            if (mutationBatchDepth > 0 || !pendingChangesMade)
+                return false;
+
+            pendingChangesMade = false;
+            return true;
+        }
+    }
+
+    private sealed class MutationBatchScope : IDisposable
+    {
+        private readonly ArchiveRefreshCoordinator coordinator;
+        private readonly IDisposable selectionScope;
+        private readonly Action onFlushChangesMade;
+        private bool disposed;
+
+        public MutationBatchScope(
+            ArchiveRefreshCoordinator coordinator,
+            IDisposable selectionScope,
+            Action onFlushChangesMade)
+        {
+            this.coordinator = coordinator;
+            this.selectionScope = selectionScope;
+            this.onFlushChangesMade = onFlushChangesMade;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            bool shouldFlushChanges = coordinator.EndMutationBatchCore();
+            try
+            {
+                selectionScope?.Dispose();
+            }
+            finally
+            {
+                if (shouldFlushChanges)
+                    onFlushChangesMade?.Invoke();
+            }
+        }
     }
 
     public void RecordAssetMutation(uint? assetID, bool? added, string assetName = null)
@@ -190,6 +277,7 @@ public sealed class ArchiveRefreshCoordinator
             pendingMovedMarkerIDs.Clear();
             pendingInvalidateAssetReferences = false;
             pendingInvalidateLinkAutocomplete = false;
+            pendingChangesMade = false;
         }
 
         RequestedLayerIndex = null;

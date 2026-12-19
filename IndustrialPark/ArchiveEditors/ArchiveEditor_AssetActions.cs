@@ -75,12 +75,15 @@ public partial class ArchiveEditor
             archive.ContainsAsset,
             UpdateReferencesOnCopy);
 
-        using (BeginTransactionScope())
+        using (BeginMutationBatch())
         {
-            foreach (var (host, layerIndex) in duplicated)
-                archive.AddNewAssetHost(host, layerIndex);
+            using (BeginTransactionScope())
+            {
+                foreach (var (host, layerIndex) in duplicated)
+                    archive.AddNewAssetHost(host, layerIndex);
+            }
+            SetSelectedHosts(duplicated.Select(d => d.host));
         }
-        SetSelectedHosts(duplicated.Select(d => d.host));
     }
 
     private void buttonCopy_Click(object sender, EventArgs e)
@@ -263,13 +266,17 @@ public partial class ArchiveEditor
         }
 
         List<AssetHost> result;
-        using (BeginTransactionScope())
+        using (BeginMutationBatch())
         {
-            result = archive.AddMultipleAssetHosts(hostList, SelectedLayerIndex, replaceExisting);
+            using (BeginTransactionScope())
+            {
+                result = archive.AddMultipleAssetHosts(hostList, SelectedLayerIndex, replaceExisting);
+            }
+
+            SetSelectedHosts(result);
+            refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
         }
 
-        SetSelectedHosts(result);
-        refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
         addedHosts = result;
         return true;
     }
@@ -289,6 +296,7 @@ public partial class ArchiveEditor
             return;
 
         using (BeginUiMutation())
+        using (BeginMutationBatch())
         {
             archive.RemoveAssets(ids);
 
