@@ -552,7 +552,12 @@ public class EvilHopTransformAdapterFamilyTests
         ringAdapter.RotationEulerDegrees = new Vector3(10f, 20f, 30f);
         ringAdapter.Scale = new Vector3(3f, 3f, 3f);
         Assert.Equal(new Vector3(7f, 8f, 9f), ringAdapter.Position);
-        Assert.Equal(new Vector3(10f, 20f, 30f), ringAdapter.RotationEulerDegrees);
+        Assert.Equal(10f, ringAdapter.RotationEulerDegrees.X, precision: 4);
+        Assert.Equal(20f, ringAdapter.RotationEulerDegrees.Y, precision: 4);
+        Assert.Equal(30f, ringAdapter.RotationEulerDegrees.Z, precision: 4);
+        Assert.Equal(MathUtil.DegreesToRadians(10f), ring.Physical.Direction.X, precision: 5);
+        Assert.Equal(MathUtil.DegreesToRadians(20f), ring.Physical.Direction.Y, precision: 5);
+        Assert.Equal(MathUtil.DegreesToRadians(30f), ring.Physical.Direction.Z, precision: 5);
         Assert.Equal(new Vector3(3f, 3f, 3f), ringAdapter.Scale);
 
         // 14. TeleportDynamicAsset

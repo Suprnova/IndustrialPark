@@ -193,8 +193,8 @@ internal sealed class EvilHopRingTransformAdapter : EvilHopTransformAdapterBase
 
     public override Vector3 RotationEulerDegrees
     {
-        get => ToSharp(ring.Physical.Direction);
-        set => ring.Physical.Direction = ToNumerics(value);
+        get => RadiansToDegrees(ring.Physical.Direction);
+        set => ring.Physical.Direction = DegreesToRadians(value);
     }
 
     public override Vector3 Scale

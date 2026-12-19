@@ -1675,4 +1675,161 @@ public class EvilHopRenderAndSceneAdapterTests
         adapter.CalculateTransformation(null);
         Assert.Equal(50f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
     }
+
+    private sealed class StubRingDriverAdapter : AssetRenderAdapterBase, IDriverEntityRenderAdapter
+    {
+        private readonly Matrix localRotation;
+        private readonly Func<SharpRenderer, HashSet<uint>, Matrix> localWorldFunc;
+
+        public StubRingDriverAdapter(
+            uint assetId,
+            Matrix localRotation,
+            Func<SharpRenderer, HashSet<uint>, Matrix> localWorldFunc)
+        {
+            AssetID = assetId;
+            this.localRotation = localRotation;
+            this.localWorldFunc = localWorldFunc;
+        }
+
+        public override uint AssetID { get; }
+        public override object TargetAsset => null;
+        public override bool IsSelected => false;
+
+        public override void CalculateTransformation(SharpRenderer renderer) { }
+        public override bool ShouldDraw(SharpRenderer renderer) => true;
+        public override void Draw(SharpRenderer renderer) { }
+        public override float GetDistanceFrom(Vector3 position) => 0f;
+
+        public Matrix PlatLocalRotation() => localRotation;
+        public Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited) => localWorldFunc(renderer, visited);
+    }
+
+    private static void AssertMatricesEqual(Matrix expected, Matrix actual, int precision = 4)
+    {
+        Assert.Equal(expected.M11, actual.M11, precision);
+        Assert.Equal(expected.M12, actual.M12, precision);
+        Assert.Equal(expected.M13, actual.M13, precision);
+        Assert.Equal(expected.M14, actual.M14, precision);
+        Assert.Equal(expected.M21, actual.M21, precision);
+        Assert.Equal(expected.M22, actual.M22, precision);
+        Assert.Equal(expected.M23, actual.M23, precision);
+        Assert.Equal(expected.M24, actual.M24, precision);
+        Assert.Equal(expected.M31, actual.M31, precision);
+        Assert.Equal(expected.M32, actual.M32, precision);
+        Assert.Equal(expected.M33, actual.M33, precision);
+        Assert.Equal(expected.M34, actual.M34, precision);
+        Assert.Equal(expected.M41, actual.M41, precision);
+        Assert.Equal(expected.M42, actual.M42, precision);
+        Assert.Equal(expected.M43, actual.M43, precision);
+        Assert.Equal(expected.M44, actual.M44, precision);
+    }
+
+    [Theory]
+    [InlineData(0.75f, -0.45f, 1.15f)]
+    [InlineData(-1.2f, 0.85f, -0.6f)]
+    [InlineData(MathUtil.PiOverTwo, MathUtil.PiOverFour, -MathUtil.PiOverFour)]
+    public void EvilHopRingDynaRenderAdapter_World_MatchesLegacyDynaGObjectRingForRadianRotations(
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians)
+    {
+        var position = new Vector3(4f, -2.5f, 9f);
+
+        var legacyRing = new DynaGObjectRing("LEGACY_RING", position)
+        {
+            Yaw = MathUtil.RadiansToDegrees(yawRadians),
+            Pitch = MathUtil.RadiansToDegrees(pitchRadians),
+            Roll = MathUtil.RadiansToDegrees(rollRadians)
+        };
+        var legacyAdapter = new DynaRotatableCubeRenderAdapter(legacyRing);
+        legacyAdapter.CalculateTransformation(null);
+
+        var ring = new RingDynamicAsset
+        {
+            Id = new AssetId(0x95000001u),
+            Name = "EVILHOP_RING"
+        };
+        ring.Physical.Location = new System.Numerics.Vector3(position.X, position.Y, position.Z);
+        ring.Physical.Direction = new System.Numerics.Vector3(yawRadians, pitchRadians, rollRadians);
+        ring.Physical.Scale = System.Numerics.Vector3.One;
+
+        var ringHost = AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube);
+        var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring);
+        ringAdapter.CalculateTransformation(null);
+
+        AssertMatricesEqual(legacyAdapter.World, ringAdapter.World);
+    }
+
+    [Theory]
+    [InlineData(0.75f, -0.45f, 1.15f)]
+    [InlineData(-1.2f, 0.85f, -0.6f)]
+    public void EvilHopRingDynaRenderAdapter_DrivenLocalWorld_MatchesLegacyDynaGObjectRingRotationForRadianAngles(
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians)
+    {
+        bool previousMovementPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+            var sharpRenderer = new SharpRenderer(assetRenderer);
+
+            const uint driverId = 0x95000010u;
+            var driverOrigin = new Vector3(2f, -1f, 3f);
+            var driverPlat = new PlatformAsset
+            {
+                Id = new AssetId(driverId),
+                Name = "RING_DRIVER_PLAT",
+                Position = new System.Numerics.Vector3(driverOrigin.X, driverOrigin.Y, driverOrigin.Z),
+                Scale = System.Numerics.Vector3.One
+            };
+            var archiveContext = new StubArchiveContext(
+                AssetHost.FromEvilHop(driverPlat, GameVersion.Incredibles, Platform.GameCube));
+
+            var ringPos = new Vector3(6f, 2f, -1f);
+            var ring = new RingDynamicAsset
+            {
+                Id = new AssetId(0x95000011u),
+                Name = "DRIVEN_ROTATED_RING"
+            };
+            ring.Physical.Location = new System.Numerics.Vector3(ringPos.X, ringPos.Y, ringPos.Z);
+            ring.Physical.Direction = new System.Numerics.Vector3(yawRadians, pitchRadians, rollRadians);
+            ring.Physical.Scale = System.Numerics.Vector3.One;
+            ring.Physical.DrivenById = new AssetId(driverId);
+
+            var legacyRing = new DynaGObjectRing("LEGACY_ORIGIN_RING", Vector3.Zero)
+            {
+                Yaw = MathUtil.RadiansToDegrees(yawRadians),
+                Pitch = MathUtil.RadiansToDegrees(pitchRadians),
+                Roll = MathUtil.RadiansToDegrees(rollRadians)
+            };
+            var legacyAdapter = new DynaRotatableCubeRenderAdapter(legacyRing);
+            legacyAdapter.CalculateTransformation(null);
+
+            Matrix driverRotation = Matrix.RotationYawPitchRoll(0.4f, -0.25f, 0.3f);
+            var driverMovedPos = new Vector3(15f, 5f, -4f);
+            assetRenderer.AddRenderAdapter(new StubRingDriverAdapter(
+                driverId,
+                driverRotation,
+                (_, _) => Matrix.Translation(driverMovedPos)));
+
+            var ringHost = AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube);
+            var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring, archiveContext);
+            ringAdapter.CalculateTransformation(sharpRenderer);
+
+            EntityRenderAdapter.MovementPreview = true;
+            Matrix drivenWorld = ringAdapter.LocalWorld(sharpRenderer);
+
+            Matrix expectedDrivenWorld = legacyAdapter.World
+                * Matrix.Translation(ringPos - driverOrigin)
+                * driverRotation
+                * Matrix.Translation(driverMovedPos);
+
+            AssertMatricesEqual(expectedDrivenWorld, drivenWorld);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousMovementPreview;
+        }
+    }
 }
