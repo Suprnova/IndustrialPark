@@ -355,6 +355,86 @@ public sealed class EvilHopReflectionTraversalCachingTests
     }
 
     [Fact]
+    public void ShrapnelIdTraversal_VisitsFreezableObjectReference_AndSkipsShrapnelAssetSelfId()
+    {
+        const uint existingShrapnelId = 0x64000010u;
+        const uint replacementShrapnelId = 0x64000011u;
+        const uint missingShrapnelId = 0x6400DEADu;
+        const uint shrapnelAssetId = 0x64000200u;
+        const uint shrapnelPrefixSelfId = 0x64000201u;
+
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // FreezableObjectDynamicAsset implements EvilHop.Assets.Physical.IAsset, but its ShrapnelId is an external reference.
+        var freezable = new FreezableObjectDynamicAsset
+        {
+            Id = new AssetId(0x64000100u),
+            Name = "FREEZABLE_SHRP_REF",
+            ShrapnelId = new AssetId(existingShrapnelId),
+        };
+
+        PropertyInfo freezableShrapnelProp = typeof(FreezableObjectDynamicAsset).GetProperty(
+            nameof(FreezableObjectDynamicAsset.ShrapnelId))!;
+        Assert.False(EvilHopReferenceTraversal.ShouldSkipProperty(freezable, freezableShrapnelProp));
+
+        AssetHost freezableHost = AssetHost.FromEvilHop(freezable, GameVersion.Incredibles, Platform.GameCube);
+
+        Assert.True(freezableHost.HasReference(existingShrapnelId));
+        Assert.Contains(existingShrapnelId, freezableHost.GetHierarchy());
+        Assert.DoesNotContain(freezable.Id.Value, freezableHost.GetHierarchy());
+
+        var verifyService = new DefaultAssetVerificationService(
+            new StubArchiveContext(existingShrapnelId, replacementShrapnelId));
+
+        // Non-zero existing ShrapnelId emits no warning
+        var existingWarnings = new List<string>();
+        verifyService.VerifyAsset(freezable, existingWarnings);
+        Assert.Empty(existingWarnings);
+
+        // ReplaceReferences rewrites FreezableObjectDynamicAsset.ShrapnelId
+        Assert.True(freezableHost.ReplaceReferences(existingShrapnelId, replacementShrapnelId));
+        Assert.Equal(replacementShrapnelId, freezable.ShrapnelId.Value);
+        Assert.False(freezableHost.HasReference(existingShrapnelId));
+        Assert.True(freezableHost.HasReference(replacementShrapnelId));
+        Assert.Contains(replacementShrapnelId, freezableHost.GetHierarchy());
+
+        // Optional ShrapnelId == 0 emits no verification warning
+        freezable.ShrapnelId = new AssetId(0u);
+        var zeroWarnings = new List<string>();
+        verifyService.VerifyAsset(freezable, zeroWarnings);
+        Assert.Empty(zeroWarnings);
+
+        // Non-zero missing ShrapnelId emits a verification warning
+        freezable.ShrapnelId = new AssetId(missingShrapnelId);
+        var missingWarnings = new List<string>();
+        verifyService.VerifyAsset(freezable, missingWarnings);
+        Assert.Single(missingWarnings, w => w.Contains(nameof(FreezableObjectDynamicAsset.ShrapnelId)) && w.Contains($"0x{missingShrapnelId:X8}"));
+
+        // ShrapnelAsset's IShrapnelAsset.ShrapnelId is an embedded self-ID (including prefix-hashed values) and must remain skipped.
+        var shrapnel = new ShrapnelAsset
+        {
+            Id = new AssetId(shrapnelAssetId),
+            Name = "SHRP_SELF_ID",
+        };
+        shrapnel.Physical.ShrapnelId = new AssetId(shrapnelPrefixSelfId);
+
+        PropertyInfo shrapnelSelfIdProp = typeof(EvilHop.Assets.Physical.IShrapnelAsset).GetProperty(
+            nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId))!;
+        Assert.True(EvilHopReferenceTraversal.ShouldSkipProperty(shrapnel.Physical, shrapnelSelfIdProp));
+
+        AssetHost shrapnelHost = AssetHost.FromEvilHop(shrapnel, GameVersion.Incredibles, Platform.GameCube);
+
+        Assert.False(shrapnelHost.HasReference(shrapnelPrefixSelfId));
+        Assert.DoesNotContain(shrapnelPrefixSelfId, shrapnelHost.GetHierarchy());
+        Assert.False(shrapnelHost.ReplaceReferences(shrapnelPrefixSelfId, replacementShrapnelId));
+        Assert.Equal(shrapnelPrefixSelfId, shrapnel.Physical.ShrapnelId.Value);
+
+        var shrapnelWarnings = new List<string>();
+        verifyService.VerifyAsset(shrapnel, shrapnelWarnings);
+        Assert.Empty(shrapnelWarnings);
+    }
+
+    [Fact]
     public void MetadataResolver_CachesPerProviderVersion_InvalidatesOnOverrideChange_AndIsolatesRegistries()
     {
         var isolatedRegistry = new AssetMetadataRegistry(_ => { });

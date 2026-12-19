@@ -18,6 +18,7 @@ internal static class EvilHopReferenceTraversal
         SkipIfEvilAsset = 1 << 0,
         SkipIfPhysicalAsset = 1 << 1,
         SkipIfCutsceneHeader = 1 << 2,
+        SkipIfShrapnelAsset = 1 << 3,
     }
 
     internal readonly struct PropertyPlan
@@ -93,6 +94,9 @@ internal static class EvilHopReferenceTraversal
                 return true;
 
             if ((flags & PropertySkipFlags.SkipIfCutsceneHeader) != 0 && instance is EvilHop.Assets.Physical.ICutsceneHeader)
+                return true;
+
+            if ((flags & PropertySkipFlags.SkipIfShrapnelAsset) != 0 && instance is EvilHop.Assets.Physical.IShrapnelAsset)
                 return true;
 
             return false;
@@ -210,6 +214,7 @@ internal static class EvilHopReferenceTraversal
         bool isKnownEvilAsset = typeof(EvilAsset).IsAssignableFrom(viewType);
         bool isKnownPhysicalAsset = typeof(EvilHop.Assets.Physical.IAsset).IsAssignableFrom(viewType);
         bool isKnownCutsceneHeader = typeof(EvilHop.Assets.Physical.ICutsceneHeader).IsAssignableFrom(viewType);
+        bool isKnownShrapnelAsset = typeof(EvilHop.Assets.Physical.IShrapnelAsset).IsAssignableFrom(viewType);
 
         var plans = new List<PropertyPlan>(properties.Length);
         foreach (PropertyInfo prop in properties)
@@ -220,7 +225,8 @@ internal static class EvilHopReferenceTraversal
             PropertySkipFlags skipFlags = GetSkipFlagsForPropertyName(prop.Name);
             if ((isKnownEvilAsset && (skipFlags & PropertySkipFlags.SkipIfEvilAsset) != 0)
                 || (isKnownPhysicalAsset && (skipFlags & PropertySkipFlags.SkipIfPhysicalAsset) != 0)
-                || (isKnownCutsceneHeader && (skipFlags & PropertySkipFlags.SkipIfCutsceneHeader) != 0))
+                || (isKnownCutsceneHeader && (skipFlags & PropertySkipFlags.SkipIfCutsceneHeader) != 0)
+                || (isKnownShrapnelAsset && (skipFlags & PropertySkipFlags.SkipIfShrapnelAsset) != 0))
             {
                 continue;
             }
@@ -287,7 +293,6 @@ internal static class EvilHopReferenceTraversal
             or nameof(EvilHop.Assets.Physical.IEnemySBDynamicAsset.EntityBaseId)
             or nameof(EvilHop.Assets.Physical.ISoundInfoAsset.SoundInfoId)
             or nameof(EvilHop.Assets.Physical.ICreditsAsset.CreditsId)
-            or nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId)
             or nameof(EvilHop.Assets.Physical.ISurfaceMapperAsset.SelfId))
         {
             flags |= PropertySkipFlags.SkipIfPhysicalAsset;
@@ -296,6 +301,11 @@ internal static class EvilHopReferenceTraversal
         if (propName == nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId))
         {
             flags |= PropertySkipFlags.SkipIfCutsceneHeader;
+        }
+
+        if (propName == nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId))
+        {
+            flags |= PropertySkipFlags.SkipIfShrapnelAsset;
         }
 
         return flags;
@@ -352,6 +362,9 @@ internal static class EvilHopReferenceTraversal
             return true;
 
         if ((flags & PropertySkipFlags.SkipIfCutsceneHeader) != 0 && instance is EvilHop.Assets.Physical.ICutsceneHeader)
+            return true;
+
+        if ((flags & PropertySkipFlags.SkipIfShrapnelAsset) != 0 && instance is EvilHop.Assets.Physical.IShrapnelAsset)
             return true;
 
         return false;
