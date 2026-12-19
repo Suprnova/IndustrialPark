@@ -537,36 +537,78 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
     public void xJSPNodeTreeBuild(params Clump_0010[] clumps)
     {
         currSplitIndex = 0;
-        xJSPNodeTreeLeaf[] tleaf = new xJSPNodeTreeLeaf[clumps.Sum(c => c.atomicList.Length)];
+        if (clumps == null || clumps.Length == 0)
+        {
+            branchNodes = [];
+            leafNodes = [];
+            return;
+        }
+
+        int totalAtomics = clumps.Sum(c => c?.atomicList?.Length ?? 0);
+        if (totalAtomics == 0)
+        {
+            branchNodes = [];
+            leafNodes = [];
+            return;
+        }
+
+        xJSPNodeTreeLeaf[] tleaf = new xJSPNodeTreeLeaf[totalAtomics];
         tempSplits = Enumerable.Range(0, tleaf.Length).Select(_ => new TempSplit()).ToArray();
 
         int atomCount = 0;
         foreach (var clump in clumps.Reverse())
         {
+            if (clump?.atomicList == null || clump.atomicList.Length == 0)
+                continue;
+
+            Geometry_000F[] geometries = clump.geometryList?.geometryList;
             foreach (var atomic in clump.atomicList.ToArray().Reverse())
             {
-                Geometry_000F geometry = clump.geometryList.geometryList[atomic.atomicStruct.geometryIndex];
-                NativeDataPLG_0510 nativePLG = geometry.geometryExtension.extensionSectionList.OfType<NativeDataPLG_0510>().FirstOrDefault();
+                Geometry_000F geometry = null;
+                if (atomic?.atomicStruct != null && geometries != null)
+                {
+                    int geometryIndex = atomic.atomicStruct.geometryIndex;
+                    if (geometryIndex >= 0 && geometryIndex < geometries.Length)
+                        geometry = geometries[geometryIndex];
+                }
+
+                NativeDataPLG_0510 nativePLG = geometry?.geometryExtension?.extensionSectionList?.OfType<NativeDataPLG_0510>().FirstOrDefault();
 
                 BoundingBox bbox = new BoundingBox(new Vector3(MIN_SPLIT), new Vector3(MAX_SPLIT));
-                if (nativePLG != null)
+                if (nativePLG?.nativeDataStruct != null)
                 {
                     switch (nativePLG.nativeDataStruct.nativeDataType)
                     {
                         case NativeDataType.GameCube:
-                            bbox = BoundingBox.FromPoints(nativePLG.nativeDataStruct.nativeData.GetLinearVertices().Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray());
+                            NativeDataGC nativeDataGc = nativePLG.nativeDataStruct.nativeData;
+                            Vector3[] gcVertices = nativeDataGc?.attr != null
+                                ? nativeDataGc.GetLinearVertices()?.Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray()
+                                : null;
+                            if (gcVertices is { Length: > 0 })
+                                bbox = BoundingBox.FromPoints(gcVertices);
                             break;
                         case NativeDataType.PS2:
-                            Vector3[] vertices = nativePLG.nativeDataStruct.nativeDataPs2.GetLinearVerticesList()?.Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray();
-                            Vector3[] verticesFlag = nativePLG.nativeDataStruct.nativeDataPs2.GetLinearVerticesFlagList()?.Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray();
-                            bbox = BoundingBox.FromPoints(vertices.Any() ? vertices : verticesFlag);
+                            NativeDataPS2 nativeDataPs2 = nativePLG.nativeDataStruct.nativeDataPs2;
+                            Vector3[] vertices = nativeDataPs2?.Batches != null
+                                ? nativeDataPs2.GetLinearVerticesList()?.Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray()
+                                : null;
+                            Vector3[] ps2Points = vertices is { Length: > 0 }
+                                ? vertices
+                                : (nativeDataPs2?.Batches != null
+                                    ? nativeDataPs2.GetLinearVerticesFlagList()?.Select(v => new Vector3(v.X, v.Y, v.Z)).Distinct().ToArray()
+                                    : null);
+                            if (ps2Points is { Length: > 0 })
+                                bbox = BoundingBox.FromPoints(ps2Points);
                             break;
                         default:
                             throw new Exception("Unknown native data platform");
                     }
                 }
-                else
-                    bbox = BoundingBox.FromPoints(geometry.geometryStruct.morphTargets[0].vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray());
+                else if (geometry?.geometryStruct?.morphTargets is { Length: > 0 } morphTargets &&
+                         morphTargets[0].vertices is { Length: > 0 } morphVertices)
+                {
+                    bbox = BoundingBox.FromPoints(morphVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray());
+                }
 
                 tleaf[atomCount].nodeIndex = atomCount;
                 tleaf[atomCount].sup = bbox.Maximum;
@@ -575,7 +617,9 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
                 atomCount++;
             }
         }
-        RecurseSplitJSPNode(tleaf, atomCount, null, 0);
+
+        if (atomCount > 0)
+            RecurseSplitJSPNode(tleaf, atomCount, null, 0);
 
         branchNodes = new xJSPNodeTreeBranch[currSplitIndex];
         for (int i = 0; i < currSplitIndex; i++)
