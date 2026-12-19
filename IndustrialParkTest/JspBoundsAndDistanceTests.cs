@@ -63,18 +63,19 @@ public class JspBoundsAndDistanceTests
 
         BoundingBox expected = BoundingBox.FromPoints(vertices.ToArray());
 
-        // Warm up JIT
         BoundingBox actual = BoundingBoxMath.ComputeBoundingBox(vertices);
         Assert.Equal(expected.Minimum, actual.Minimum);
         Assert.Equal(expected.Maximum, actual.Maximum);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
-            actual = BoundingBoxMath.ComputeBoundingBox(vertices);
-        long after = GC.GetAllocatedBytesForCurrentThread();
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                for (int i = 0; i < 100; i++)
+                    actual = BoundingBoxMath.ComputeBoundingBox(vertices);
+            },
+            warmupIterations: 2);
 
         Assert.Equal(expected, actual);
-        Assert.Equal(0, after - before);
     }
 
     [Fact]
@@ -393,7 +394,6 @@ public class JspBoundsAndDistanceTests
             CenterZ = 0f,
         };
 
-        // Warm up JIT
         float d1 = BoundingBoxMath.DistanceToBoundingBox(query, in box);
         float d2 = BoundingBoxMath.DistanceToBoundingBoxOrOrigin(query, in box, origin);
         float d3 = volume.GetDistanceFrom(query);
@@ -401,18 +401,22 @@ public class JspBoundsAndDistanceTests
         Assert.Equal(5f, d2, precision: 5);
         Assert.Equal(5f, d3, precision: 5);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
         float acc = 0f;
-        for (int i = 0; i < 1000; i++)
-        {
-            acc += BoundingBoxMath.DistanceToBoundingBox(query, in box);
-            acc += BoundingBoxMath.DistanceToBoundingBoxOrOrigin(query, in box, origin);
-            acc += volume.GetDistanceFrom(query);
-        }
-        long after = GC.GetAllocatedBytesForCurrentThread();
+        AllocationAssert.ZeroBytes(
+            () =>
+            {
+                float localAcc = 0f;
+                for (int i = 0; i < 1000; i++)
+                {
+                    localAcc += BoundingBoxMath.DistanceToBoundingBox(query, in box);
+                    localAcc += BoundingBoxMath.DistanceToBoundingBoxOrOrigin(query, in box, origin);
+                    localAcc += volume.GetDistanceFrom(query);
+                }
+                acc = localAcc;
+            },
+            warmupIterations: 2);
 
         Assert.True(acc > 0f);
-        Assert.Equal(0, after - before);
     }
 
     private sealed class CountingTriangleList : IReadOnlyList<PickingTriangle>

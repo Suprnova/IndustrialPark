@@ -1126,25 +1126,27 @@ public class RenderWareTriangleHelpersTests
             manyStrips.Add(new BinMesh { materialIndex = 0, vertexIndices = idx });
         }
 
-        var presizedIndices = new List<int>(200 * 67);
-        var presizedTriangles = new List<PickingTriangle>(200 * 62);
+        const int initialIndexCapacity = 200 * 67;
+        const int initialTriangleCapacity = 200 * 62;
+        var presizedIndices = new List<int>(initialIndexCapacity);
+        var presizedTriangles = new List<PickingTriangle>(initialTriangleCapacity);
 
-        // Warm up.
-        RenderWareTriangleHelpers.AppendBinMeshIndices(presizedIndices, presizedTriangles, 0, manyStrips, isTriStrip: true, materialIndex: 0, triangleListOffset: 0);
-        presizedIndices.Clear();
-        presizedTriangles.Clear();
+        AllocationAssert.ZeroBytes(
+            () => RenderWareTriangleHelpers.AppendBinMeshIndices(
+                presizedIndices, presizedTriangles, 0, manyStrips, isTriStrip: true, materialIndex: 0, triangleListOffset: 0),
+            beforeEach: () =>
+            {
+                presizedIndices.Clear();
+                presizedTriangles.Clear();
+            });
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        RenderWareTriangleHelpers.AppendBinMeshIndices(presizedIndices, presizedTriangles, 0, manyStrips, isTriStrip: true, materialIndex: 0, triangleListOffset: 0);
-        long allocatedWithIdx = GC.GetAllocatedBytesForCurrentThread() - before;
+        AllocationAssert.ZeroBytes(
+            () => RenderWareTriangleHelpers.AppendBinMeshIndices(
+                null, presizedTriangles, 0, manyStrips, isTriStrip: true, materialIndex: 0, triangleListOffset: 0),
+            beforeEach: () => presizedTriangles.Clear());
 
-        presizedTriangles.Clear();
-        before = GC.GetAllocatedBytesForCurrentThread();
-        RenderWareTriangleHelpers.AppendBinMeshIndices(null, presizedTriangles, 0, manyStrips, isTriStrip: true, materialIndex: 0, triangleListOffset: 0);
-        long allocatedNullIdx = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.Equal(0, allocatedWithIdx);
-        Assert.Equal(0, allocatedNullIdx);
+        Assert.Equal(initialIndexCapacity, presizedIndices.Capacity);
+        Assert.Equal(initialTriangleCapacity, presizedTriangles.Capacity);
         Assert.Equal(200 * 62, presizedTriangles.Count);
     }
 }
