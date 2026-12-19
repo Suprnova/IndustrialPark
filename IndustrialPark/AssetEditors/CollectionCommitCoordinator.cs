@@ -139,7 +139,8 @@ internal static class CollectionCommitCoordinator
         string propertyName = context?.PropertyDescriptor?.Name;
         bool isTimes = string.Equals(propertyName, nameof(AnimationAsset.Times), StringComparison.Ordinal);
         bool isKeys = !isTimes && string.Equals(propertyName, nameof(AnimationAsset.Keys), StringComparison.Ordinal);
-        if (!isTimes && !isKeys)
+        bool isTranslations = !isTimes && !isKeys && string.Equals(propertyName, nameof(AnimationAsset.Translations), StringComparison.Ordinal);
+        if (!isTimes && !isKeys && !isTranslations)
             return true;
 
         IReadOnlyList<object> unwrappedTargets = MultiTargetEditorHelper.UnwrapTargets(context);
@@ -148,16 +149,23 @@ internal static class CollectionCommitCoordinator
 
         IReadOnlyList<float> candidateTimes = null;
         IReadOnlyList<AnimationAsset.Key> candidateKeys = null;
+        IReadOnlyList<AnimationAsset.FixedVector3> candidateTranslations = null;
         if (isTimes)
         {
             candidateTimes = ToTypedList<float>(candidateItems);
             if (candidateTimes == null)
                 return true;
         }
-        else
+        else if (isKeys)
         {
             candidateKeys = ToTypedList<AnimationAsset.Key>(candidateItems);
             if (candidateKeys == null)
+                return true;
+        }
+        else
+        {
+            candidateTranslations = ToTypedList<AnimationAsset.FixedVector3>(candidateItems);
+            if (candidateTranslations == null)
                 return true;
         }
 
@@ -175,7 +183,9 @@ internal static class CollectionCommitCoordinator
 
             bool valid = isTimes
                 ? AnimationAssetWriteValidator.TryValidateCandidateTimes(animTarget, game, candidateTimes, out errorMessage)
-                : AnimationAssetWriteValidator.TryValidateCandidateKeys(animTarget, game, candidateKeys, out errorMessage);
+                : isKeys
+                    ? AnimationAssetWriteValidator.TryValidateCandidateKeys(animTarget, game, candidateKeys, out errorMessage)
+                    : AnimationAssetWriteValidator.TryValidateCandidateTranslations(animTarget, game, candidateTranslations, out errorMessage);
 
             if (!valid)
                 return false;

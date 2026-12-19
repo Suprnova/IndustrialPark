@@ -13,6 +13,8 @@ internal static class AnimationAssetWriteValidator
     internal const int MaxTimeFrame = ushort.MaxValue;
     internal const int MaxKeyFrame = 32767;
     internal const uint MaxKeyCount = ushort.MaxValue;
+    internal const int MaxTimeCount = ushort.MaxValue;
+    internal const int MaxTranslationCount = ushort.MaxValue;
 
     internal static bool IsRevisedGame(GameVersion game) =>
         game is GameVersion.ROTU or GameVersion.Ratatouille;
@@ -29,6 +31,13 @@ internal static class AnimationAssetWriteValidator
             errors.Add($"Animation Keys count ({asset.Keys.Count}) exceeds the maximum of {MaxKeyCount}.");
 
         IReadOnlyList<float> times = asset.Times;
+        if (times.Count > MaxTimeCount)
+            errors.Add($"Animation Times count ({times.Count}) exceeds the maximum of {MaxTimeCount}.");
+
+        IReadOnlyList<AnimationAsset.FixedVector3> translations = asset.Translations;
+        if (translations.Count > MaxTranslationCount)
+            errors.Add($"Animation Translations count ({translations.Count}) exceeds the maximum of {MaxTranslationCount}.");
+
         int[] frames = new int[times.Count];
         for (int i = 0; i < times.Count; i++)
         {
@@ -50,15 +59,21 @@ internal static class AnimationAssetWriteValidator
             if (key.TimeIndex >= times.Count)
             {
                 errors.Add($"Animation Keys[{i}].TimeIndex ({key.TimeIndex}) is out of range for Times (count {times.Count}).");
-                continue;
+            }
+            else
+            {
+                int frame = frames[key.TimeIndex];
+                if (frame > MaxKeyFrame)
+                {
+                    errors.Add(
+                        $"Animation Keys[{i}] references Times[{key.TimeIndex}] (frame {frame}), " +
+                        $"which exceeds the maximum key frame of {MaxKeyFrame} (0x8000 is reserved for NegateW).");
+                }
             }
 
-            int frame = frames[key.TimeIndex];
-            if (frame > MaxKeyFrame)
+            if (key.TranslationIndex >= translations.Count)
             {
-                errors.Add(
-                    $"Animation Keys[{i}] references Times[{key.TimeIndex}] (frame {frame}), " +
-                    $"which exceeds the maximum key frame of {MaxKeyFrame} (0x8000 is reserved for NegateW).");
+                errors.Add($"Animation Keys[{i}].TranslationIndex ({key.TranslationIndex}) is out of range for Translations (count {translations.Count}).");
             }
         }
     }
@@ -74,6 +89,12 @@ internal static class AnimationAssetWriteValidator
             return true;
 
         int timesCount = candidateTimes?.Count ?? 0;
+        if (timesCount > MaxTimeCount)
+        {
+            errorMessage = $"Times count ({timesCount}) exceeds the maximum of {MaxTimeCount}.";
+            return false;
+        }
+
         ushort[] frames = new ushort[timesCount];
         for (int i = 0; i < timesCount; i++)
         {
@@ -127,6 +148,7 @@ internal static class AnimationAssetWriteValidator
         }
 
         IReadOnlyList<float> existingTimes = target.Times;
+        IReadOnlyList<AnimationAsset.FixedVector3> existingTranslations = target.Translations;
         for (int i = 0; i < keyCount; i++)
         {
             AnimationAsset.Key key = candidateKeys[i];
@@ -147,6 +169,43 @@ internal static class AnimationAssetWriteValidator
                 errorMessage =
                     $"Keys[{i}] references Times[{key.TimeIndex}] (frame {frame}), " +
                     $"which exceeds the maximum key frame of {MaxKeyFrame} (0x8000 is reserved for NegateW).";
+                return false;
+            }
+
+            if (key.TranslationIndex >= existingTranslations.Count)
+            {
+                errorMessage = $"Keys[{i}].TranslationIndex ({key.TranslationIndex}) is out of range for Translations (count {existingTranslations.Count}).";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static bool TryValidateCandidateTranslations(
+        AnimationAsset target,
+        GameVersion game,
+        IReadOnlyList<AnimationAsset.FixedVector3> candidateTranslations,
+        out string errorMessage)
+    {
+        errorMessage = null;
+        if (target == null || !IsRevisedGame(game))
+            return true;
+
+        int translationsCount = candidateTranslations?.Count ?? 0;
+        if (translationsCount > MaxTranslationCount)
+        {
+            errorMessage = $"Translations count ({translationsCount}) exceeds the maximum of {MaxTranslationCount}.";
+            return false;
+        }
+
+        IReadOnlyList<AnimationAsset.Key> existingKeys = target.Keys;
+        for (int i = 0; i < existingKeys.Count; i++)
+        {
+            AnimationAsset.Key key = existingKeys[i];
+            if (key.TranslationIndex >= translationsCount)
+            {
+                errorMessage = $"Keys[{i}].TranslationIndex ({key.TranslationIndex}) is out of range for Translations (count {translationsCount}).";
                 return false;
             }
         }
