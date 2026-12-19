@@ -14,6 +14,7 @@ public sealed class PropertyMetadataOverride
     public bool? IsValidReferenceRequired { get; init; }
     public bool? IgnoreVerification { get; init; }
     public bool? IgnoreReferenceDisplay { get; init; }
+    public bool? IsAssetReference { get; init; }
     public Type TypeConverterType { get; init; }
     public Type EditorType { get; init; }
     public Type EditorBaseType { get; init; } = typeof(UITypeEditor);
@@ -53,6 +54,7 @@ public sealed class PropertyMetadataOverride
             IsValidReferenceRequired = incoming.IsValidReferenceRequired ?? existing.IsValidReferenceRequired,
             IgnoreVerification = incoming.IgnoreVerification ?? existing.IgnoreVerification,
             IgnoreReferenceDisplay = incoming.IgnoreReferenceDisplay ?? existing.IgnoreReferenceDisplay,
+            IsAssetReference = incoming.IsAssetReference ?? existing.IsAssetReference,
             TypeConverterType = incoming.TypeConverterType ?? existing.TypeConverterType,
             EditorType = incoming.EditorType ?? existing.EditorType,
             EditorBaseType = incoming.EditorType != null

@@ -1,3 +1,5 @@
+using IndustrialPark.Assets;
+
 namespace IndustrialPark;
 
 internal static class EvilHopReferenceMetadataRules
@@ -259,5 +261,43 @@ internal static class EvilHopReferenceMetadataRules
             typeof(EvilHop.Assets.PickupTypesAsset.Entry),
             nameof(EvilHop.Assets.PickupTypesAsset.Entry.TypeHash),
             ignoreReferenceDisplay: true);
+
+        // Opt-in UInt32 archive-reference fields on Wave 3 dynamic hosts
+        var uint32AssetReferenceOverride = new PropertyMetadataOverride
+        {
+            IsAssetReference = true,
+            TypeConverterType = typeof(UInt32AssetIdHexTypeConverter),
+            EditorType = typeof(AssetIDEditor)
+        };
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OffIdleAnimation),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OnIdleAnimation),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOffAnimation),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOnAnimation),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception),
+            uint32AssetReferenceOverride);
+
+        // UInt32 hex-formatted pickup type hash (not an archive asset reference)
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IINPickupDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IINPickupDynamicAsset.TypeHash),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(UInt32AssetIdHexTypeConverter),
+                IgnoreReferenceDisplay = true
+            });
     }
 }

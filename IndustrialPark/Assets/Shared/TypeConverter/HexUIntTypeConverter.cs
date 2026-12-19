@@ -85,4 +85,45 @@ namespace IndustrialPark.Assets
             return converted;
         }
     }
+
+    public class UInt32AssetIdHexTypeConverter : HexUIntTypeConverter
+    {
+        public override object ConvertFrom(ITypeDescriptorContext context, CultureInfo culture, object value)
+        {
+            if (value is uint rawId)
+                return rawId;
+
+            object converted = base.ConvertFrom(context, culture, value);
+            return converted switch
+            {
+                AssetID assetID => (uint)assetID,
+                AssetId evilHopAssetId => evilHopAssetId.Value,
+                uint convertedUInt => convertedUInt,
+                _ => converted
+            };
+        }
+
+        public override bool CanConvertTo(ITypeDescriptorContext context, Type destinationType)
+        {
+            return destinationType == typeof(uint) || base.CanConvertTo(context, destinationType);
+        }
+
+        public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destinationType)
+        {
+            if (destinationType == typeof(string) && value is uint rawId)
+                return StringFromAssetID(new AssetID(rawId));
+
+            if (destinationType == typeof(uint) && value != null)
+            {
+                if (value is uint direct)
+                    return direct;
+                if (value is AssetID assetID)
+                    return (uint)assetID;
+                if (value is AssetId evilHopAssetId)
+                    return evilHopAssetId.Value;
+            }
+
+            return base.ConvertTo(context, culture, value, destinationType);
+        }
+    }
 }

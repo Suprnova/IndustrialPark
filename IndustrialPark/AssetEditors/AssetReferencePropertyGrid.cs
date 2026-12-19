@@ -183,6 +183,18 @@ public class AssetReferencePropertyGrid : PropertyGrid
     internal static bool IsAssetReferenceType(Type propertyType) =>
         propertyType == typeof(AssetID) || propertyType == typeof(AssetId);
 
+    internal static bool IsAssetReferenceProperty(PropertyDescriptor property)
+    {
+        if (property == null)
+            return false;
+
+        Type unwrapped = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+        if (IsAssetReferenceType(unwrapped))
+            return true;
+
+        return unwrapped == typeof(uint) && AssetReferenceMetadataResolver.IsAssetReference(property);
+    }
+
     internal static bool TryGetAssetIdValue(object value, out uint rawId)
     {
         switch (value)
@@ -192,6 +204,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 return true;
             case AssetId evilHopAssetId:
                 rawId = evilHopAssetId.Value;
+                return true;
+            case uint rawUInt:
+                rawId = rawUInt;
                 return true;
             default:
                 rawId = 0;
@@ -225,7 +240,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
         IEnumerable<string> propertyPath,
         IEnumerable<object> selectedObjects)
     {
-        if (itemProperty == null || !IsAssetReferenceType(itemProperty.PropertyType))
+        if (!IsAssetReferenceProperty(itemProperty))
             return ReferenceState.Normal;
 
         AttributeCollection attributes = itemProperty.Attributes;
@@ -246,7 +261,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
     internal ReferenceState GetReferenceState(GridItem item)
     {
         PropertyDescriptor itemProperty = item?.PropertyDescriptor;
-        if (itemProperty == null || !IsAssetReferenceType(itemProperty.PropertyType))
+        if (!IsAssetReferenceProperty(itemProperty))
             return ReferenceState.Normal;
 
         IReadOnlyList<string> path = referenceStateCache.BuildPropertyPath(item);
