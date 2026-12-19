@@ -62,7 +62,7 @@ public class EvilHopScaleHandlerTests
     }
 
     [Fact]
-    public void EvilHopEntityScaleHandler_ScalesSimpleObjectPositionAndScale()
+    public void EvilHopEntityScaleHandler_ScalesSimpleObjectPositionAndUniformScale()
     {
         var archive = CreateHeadlessArchive();
         var simp = new EvilSimpleObjectAsset
@@ -75,12 +75,17 @@ public class EvilHopScaleHandlerTests
         var host = archive.AddNewAssetHost(AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube), 0);
 
         var handler = new EvilHopEntityScaleHandler();
-        var context = CreateContext(new Vector3(2f, 3f, 4f));
+        var uniformContext = CreateContext(new Vector3(2f, 2f, 2f));
 
         Assert.True(handler.CanScale(archive, host));
-        Assert.True(handler.TryApplyScale(host, context));
-        Assert.Equal(new NumVector3(2f, 6f, 12f), simp.Position);
-        Assert.Equal(new NumVector3(2f, 3f, 4f), simp.Scale);
+        Assert.True(handler.TryApplyScale(host, uniformContext));
+        Assert.Equal(new NumVector3(2f, 4f, 6f), simp.Position);
+        Assert.Equal(new NumVector3(2f, 2f, 2f), simp.Scale);
+
+        var nonUniformContext = CreateContext(new Vector3(2f, 3f, 4f));
+        Assert.True(handler.TryApplyScale(host, nonUniformContext));
+        Assert.Equal(new NumVector3(4f, 12f, 24f), simp.Position);
+        Assert.Equal(new NumVector3(2f, 2f, 2f), simp.Scale);
     }
 
     [Fact]

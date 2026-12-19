@@ -162,8 +162,14 @@ public class ArchiveTransformerCollaboratorTests
             var movePoint = new EvilMovePointAsset { Id = new EvilAssetId(0x10101010u), Name = "REPORT_MVPT" };
             archive.AddNewAssetHost(AssetHost.FromEvilHop(movePoint, GameVersion.BFBB, Platform.GameCube), 0);
             archive.Save(tempHip);
+            var opened = Archive.Open(tempHip, new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                KnownPlatform = Platform.GameCube,
+                ResolveUnknownGame = _ => GameVersion.BFBB
+            }).Archive;
 
-            var snapshot = ArchiveReportGenerator.CaptureReportSnapshot(archive, unsavedChanges: false);
+            var snapshot = ArchiveReportGenerator.CaptureReportSnapshot(opened, unsavedChanges: false);
             reportPath = ArchiveReportGenerator.GenerateReportTxt(snapshot, TestContext.Current.CancellationToken);
 
             Assert.True(File.Exists(reportPath));
@@ -235,7 +241,8 @@ public class ArchiveTransformerCollaboratorTests
             var host = new HeadlessArchiveHost(prompts: prompts);
             var target = CreateArchive(host: host);
 
-            target.Transformer.ImportHip([tempHip], forceOverwrite: true);
+            var imported = target.Transformer.ImportHip(tempHip, forceOverwrite: true, knownGame: GameVersion.BFBB);
+            Assert.NotNull(imported);
             Assert.True(target.ContainsAsset(0x55556666u));
         }
         finally
