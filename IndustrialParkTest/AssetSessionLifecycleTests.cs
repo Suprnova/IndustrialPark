@@ -671,21 +671,22 @@ public class AssetSessionLifecycleTests : IDisposable
     [Fact]
     public void DeferredEvilHopSerializationSkipsBuildContainerWriteAndPreservesPlatformOrderingLegacyAndDuplicateLhdr()
     {
-        static AssetHost CreateEvilPlatform(string name, PlatformType platformType)
+        static AssetHost CreateEvilPlatform(string name, PlatformType platformType, EvilHop.Assets.Motion motion)
         {
             var plat = new PlatformAsset
             {
                 Id = new AssetId(AssetRecord.BKDRHash(name)),
                 Name = name,
-                FileName = name + ".plat"
+                FileName = name + ".plat",
+                Motion = motion
             };
             plat.Physical.PlatformType = platformType;
             return AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
         }
 
-        var paddleHost = CreateEvilPlatform("plat_paddle", PlatformType.Paddle);
-        var conveyorHost = CreateEvilPlatform("plat_conveyor", PlatformType.ConveyorBelt);
-        var extendHost = CreateEvilPlatform("plat_extend", PlatformType.ExtendRetract);
+        var paddleHost = CreateEvilPlatform("plat_paddle", PlatformType.Paddle, new PlatformMotion.Paddle());
+        var conveyorHost = CreateEvilPlatform("plat_conveyor", PlatformType.ConveyorBelt, new PlatformMotion.ConveyorBelt());
+        var extendHost = CreateEvilPlatform("plat_extend", PlatformType.ExtendRetract, new EntityMotion.ExtendRetract());
         var legacyText = new AssetTEXT("legacy_order_text") { Text = "deferred_test" };
         byte[] expectedLegacyBytes = legacyText.Serialize(Endianness.Little);
         var legacyHost = AssetHost.FromLegacy(legacyText, Platform.PlayStation2);
