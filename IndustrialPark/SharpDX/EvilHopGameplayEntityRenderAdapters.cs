@@ -30,6 +30,12 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
         return pickupModelCache.ResolveModelId(lookup, (uint)pickup.PickupHash);
     }
 
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+    {
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        AddReferencedModelId(modelIds, pickupModelCache.ResolveModelId(lookup, (uint)pickup.PickupHash));
+    }
+
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {
         modelAssetId = 0;

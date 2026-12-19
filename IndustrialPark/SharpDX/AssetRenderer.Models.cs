@@ -1,5 +1,7 @@
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -35,11 +37,14 @@ public partial class AssetRenderer
             });
 
         IModelResourceAdapter replacedAlias = null;
+        uint aliasId = 0;
+        bool hasDistinctAlias = false;
         if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
         {
-            uint aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
+            aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
             if (aliasId != modelAdapter.AssetID)
             {
+                hasDistinctAlias = true;
                 modelAdapters.AddOrUpdate(
                     aliasId,
                     modelAdapter,
@@ -71,16 +76,76 @@ public partial class AssetRenderer
 
         // Recalculate matrices of assets which use this model
         if (!PauseMatrixRecalculation)
-            foreach (var user in findWhoTargets(modelAdapter.AssetID))
+        {
+            if (hasCustomFindWhoTargets)
             {
-                if (user == null)
-                    continue;
+                foreach (var user in findWhoTargets(modelAdapter.AssetID))
+                {
+                    if (user == null)
+                        continue;
 
-                if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
-                    renderContext?.CalculateTransformation(userAdapter);
-                else if (user.LegacyAsset is IRenderableAsset ra)
-                    renderContext?.CalculateTransformation(ra);
+                    if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
+                        renderContext?.CalculateTransformation(userAdapter);
+                    else if (user.LegacyAsset is IRenderableAsset ra)
+                        renderContext?.CalculateTransformation(ra);
+                }
             }
+            else if (renderContext != null)
+            {
+                RecalculateModelDependentAdapters(modelAdapter.AssetID, hasDistinctAlias ? aliasId : 0u);
+            }
+        }
+    }
+
+    private void RecalculateModelDependentAdapters(uint modelId, uint aliasId)
+    {
+        IAssetRenderAdapter[] matched = null;
+        int matchedCount = 0;
+
+        lock (renderAdapters)
+        {
+            renderAdapterIdsByModelId.TryGetValue(modelId, out var primaryIds);
+            HashSet<uint> aliasIds = null;
+            if (aliasId != 0 && aliasId != modelId)
+                renderAdapterIdsByModelId.TryGetValue(aliasId, out aliasIds);
+
+            int capacity = (primaryIds?.Count ?? 0) + (aliasIds?.Count ?? 0);
+            if (capacity == 0)
+                return;
+
+            matched = ArrayPool<IAssetRenderAdapter>.Shared.Rent(capacity);
+            if (primaryIds != null)
+            {
+                foreach (uint adapterId in primaryIds)
+                {
+                    if (renderAdapters.TryGetValue(adapterId, out var userAdapter))
+                        matched[matchedCount++] = userAdapter;
+                }
+            }
+
+            if (aliasIds != null)
+            {
+                foreach (uint adapterId in aliasIds)
+                {
+                    if (primaryIds != null && primaryIds.Contains(adapterId))
+                        continue;
+
+                    if (renderAdapters.TryGetValue(adapterId, out var userAdapter))
+                        matched[matchedCount++] = userAdapter;
+                }
+            }
+        }
+
+        try
+        {
+            for (int i = 0; i < matchedCount; i++)
+                renderContext.CalculateTransformation(matched[i]);
+        }
+        finally
+        {
+            Array.Clear(matched, 0, matchedCount);
+            ArrayPool<IAssetRenderAdapter>.Shared.Return(matched);
+        }
     }
 
     public void RemoveModelAdapter(IModelResourceAdapter modelAdapter)
@@ -232,7 +297,7 @@ public partial class AssetRenderer
                 modelAdapter.ResetPipeline();
     }
 
-    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter
+    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter, IModelDependentRenderAdapter
     {
         private readonly IRenderableAsset renderable;
         private readonly IClickableAsset clickable;
@@ -266,6 +331,27 @@ public partial class AssetRenderer
         public void ResetMovementPreview() { }
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => renderable.GetIntersectionPosition(renderer, ray);
         public BoundingBox GetBoundingBox() => clickable != null ? clickable.GetBoundingBox() : default;
+
+        public void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+        {
+            uint modelId = 0;
+            if (renderable is AssetPKUP pkup)
+            {
+                IPickupTableLookup lookup = renderer?.SceneState ?? SceneStateService.Default;
+                lookup.TryGetPickupModel(pkup.PickReferenceID, out modelId);
+            }
+            else if (renderable is EntityAsset entity && entity is not AssetTRIG)
+            {
+                modelId = entity.Model;
+            }
+            else if (renderable is DynaEnemy enemy)
+            {
+                modelId = enemy.Model;
+            }
+
+            if (modelId != 0)
+                modelIds.Add(modelId);
+        }
     }
 
     private sealed class DirectModelResourceBridge : IModelResourceAdapter

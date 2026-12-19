@@ -53,6 +53,9 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
 
     protected virtual uint ResolveRenderModelId(SharpRenderer renderer) => entity.Model;
 
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, entity.Model);
+
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(

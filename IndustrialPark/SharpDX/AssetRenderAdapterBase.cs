@@ -2,15 +2,21 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
+
+internal interface IModelDependentRenderAdapter
+{
+    void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds);
+}
 
 /// <summary>
 /// Shared abstract base for legacy and EvilHop <see cref="IAssetRenderAdapter"/> implementations.
 /// Centralizes default interface properties, bounding-box camera depth calculations, and common
 /// visibility / frustum culling checks.
 /// </summary>
-public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
+public abstract class AssetRenderAdapterBase : IAssetRenderAdapter, IModelDependentRenderAdapter
 {
     protected Matrix world = Matrix.Identity;
     protected BoundingBox boundingBox;
@@ -42,6 +48,17 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
 
     public virtual void UpdateMovementPreview(double frames) { }
     public virtual void ResetMovementPreview() { }
+
+    internal virtual void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) { }
+
+    void IModelDependentRenderAdapter.CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        CollectReferencedModelIds(renderer, modelIds);
+
+    protected static void AddReferencedModelId(List<uint> modelIds, uint modelId)
+    {
+        if (modelId != 0)
+            modelIds.Add(modelId);
+    }
 
     public virtual bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {

@@ -20,6 +20,9 @@ public sealed class DynaEnemyRenderAdapter : AssetRenderAdapterBase, IAssetPickA
     public override object TargetAsset => enemy;
     public override bool IsSelected => enemy.isSelected;
 
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, enemy.Model);
+
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(

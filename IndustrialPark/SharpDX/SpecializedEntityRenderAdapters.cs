@@ -30,6 +30,12 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         return pickupModelCache.ResolveModelId(lookup, pkup.PickReferenceID);
     }
 
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+    {
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        AddReferencedModelId(modelIds, pickupModelCache.ResolveModelId(lookup, pkup.PickReferenceID));
+    }
+
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {
         modelAssetId = 0;
@@ -286,6 +292,8 @@ public sealed class TrigEntityRenderAdapter : EntityRenderAdapter
     }
 
     public override bool IsWidget => true;
+
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) { }
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {

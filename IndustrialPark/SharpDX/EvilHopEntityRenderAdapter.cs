@@ -90,6 +90,9 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected virtual uint ResolveRenderModelId(SharpRenderer renderer) => ModelAssetId;
 
+    internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
+        AddReferencedModelId(modelIds, ModelAssetId);
+
     protected virtual void CreateBoundingBox(SharpRenderer renderer)
     {
         uint modelId = ResolveRenderModelId(renderer);
