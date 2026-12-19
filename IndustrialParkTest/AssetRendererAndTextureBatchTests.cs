@@ -286,9 +286,10 @@ public class AssetRendererAndTextureBatchTests
     public async Task AssetRenderer_DictionaryAndJspNodeLookups_AcquireNoMonitorLockAndSupportConcurrency()
     {
         var renderer = new AssetRenderer();
-        object renderingDictField = typeof(AssetRenderer)
-            .GetField("renderingDictionary", BindingFlags.Instance | BindingFlags.NonPublic)!
+        var modelRegistryField = (ModelAdapterRegistry)typeof(AssetRenderer)
+            .GetField("modelRegistry", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(renderer)!;
+        object renderingDictField = modelRegistryField.RenderingDictionary;
         object jspNodeInfoField = typeof(AssetRenderer)
             .GetField("jspInfoNodeInfo", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(renderer)!;

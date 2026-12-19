@@ -164,7 +164,7 @@ public partial class SharpRenderer
             }
         }
 
-        Assets?.ReleaseGpuResources();
+        Assets?.Dispose();
         if (textureProvider is IGpuResourceOwner textureOwner)
             textureOwner.ReleaseGpuResources();
         else
