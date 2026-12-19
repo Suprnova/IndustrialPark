@@ -461,7 +461,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         type = Nullable.GetUnderlyingType(type) ?? type;
 
         if (type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal)
-            || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) || type == typeof(Guid))
+            || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) || type == typeof(Guid)
+            || type == typeof(AssetSingle) || type == typeof(AssetByte))
             return true;
 
         if (typeof(Delegate).IsAssignableFrom(type) || typeof(MemberInfo).IsAssignableFrom(type) || typeof(Stream).IsAssignableFrom(type))

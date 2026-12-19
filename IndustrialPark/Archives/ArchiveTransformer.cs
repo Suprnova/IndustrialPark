@@ -2,6 +2,7 @@ using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -757,6 +758,11 @@ public class ArchiveTransformer
         }
     }
 
+    private static readonly ConcurrentDictionary<AssetType, string> AssetTypeSortNameCache = new();
+
+    private static string GetAssetTypeSortName(AssetType assetType) =>
+        AssetTypeSortNameCache.GetOrAdd(assetType, static type => type.ToString());
+
     public static ArchiveVerificationSnapshot CaptureVerificationSnapshot(
         Archive archive,
         IArchiveContext fallbackContext = null,
@@ -773,13 +779,14 @@ public class ArchiveTransformer
         });
 
         List<AssetHost> orderedHosts = archive.Hosts
-            .OrderBy(f => f.AssetName)
-            .OrderBy(f => f.AssetType.ToString())
+            .OrderBy(f => GetAssetTypeSortName(f.AssetType))
+            .ThenBy(f => f.AssetName)
             .ToList();
 
-        var orderedRecords = new List<AssetRecord>(orderedHosts.Count);
-        var knownAssetIds = new HashSet<uint>();
-        var knownAssetNames = new Dictionary<uint, string>();
+        var orderedEntries = new List<ArchiveVerificationEntry>(orderedHosts.Count);
+        var orderedRecords = new List<AssetRecord>();
+        var knownAssetIds = new HashSet<uint>(orderedHosts.Count);
+        var knownAssetNames = new Dictionary<uint, string>(orderedHosts.Count);
         var referencedAssetIds = new HashSet<uint>();
         Dictionary<int, IReadOnlyList<string>> preCapturedErrors = null;
 
@@ -796,20 +803,38 @@ public class ArchiveTransformer
                 AnimationAssetWriteValidator.Validate(animationAsset, archive.Game, animationErrors);
             }
 
-            AssetRecord record;
             if (animationErrors != null && animationErrors.Count > 0)
             {
-                record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: false);
+                AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: false);
                 preCapturedErrors ??= new Dictionary<int, IReadOnlyList<string>>();
-                preCapturedErrors[orderedRecords.Count] = animationErrors;
+                preCapturedErrors[orderedEntries.Count] = animationErrors;
+                orderedRecords.Add(record);
+                orderedEntries.Add(new ArchiveVerificationEntry
+                {
+                    Kind = VerificationEntryKind.Record,
+                    AssetID = record.AssetID,
+                    AssetType = record.AssetType,
+                    AssetName = record.AssetName,
+                    Record = record
+                });
+            }
+            else if (!host.IsEvilHopBacked && host.LegacyAsset != null && TryCreateLightweightVerificationEntry(host, out ArchiveVerificationEntry lightweightEntry))
+            {
+                orderedEntries.Add(lightweightEntry);
             }
             else
             {
-                record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
-                if (record.Data != null && !host.IsEvilHopBacked)
-                    record = record with { Data = (byte[])record.Data.Clone() };
+                AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
+                orderedRecords.Add(record);
+                orderedEntries.Add(new ArchiveVerificationEntry
+                {
+                    Kind = VerificationEntryKind.Record,
+                    AssetID = record.AssetID,
+                    AssetType = record.AssetType,
+                    AssetName = record.AssetName,
+                    Record = record
+                });
             }
-            orderedRecords.Add(record);
 
             if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
             {
@@ -861,12 +886,61 @@ public class ArchiveTransformer
             Game = archive.Game,
             Platform = archive.Platform,
             FormatProfile = archive.FormatProfile,
+            OrderedEntries = orderedEntries,
             OrderedRecords = orderedRecords,
             KnownAssetIds = knownAssetIds,
             KnownAssetNames = knownAssetNames,
             ReferencedAssetIds = referencedAssetIds,
             PreCapturedErrorsByRecordIndex = preCapturedErrors
         };
+    }
+
+    private static bool TryCreateLightweightVerificationEntry(AssetHost host, out ArchiveVerificationEntry entry)
+    {
+        Asset legacyAsset = host.LegacyAsset;
+        Type legacyType = legacyAsset.GetType();
+
+        if (legacyType == typeof(AssetRWTX))
+        {
+            entry = new ArchiveVerificationEntry
+            {
+                Kind = VerificationEntryKind.Texture,
+                AssetID = host.AssetID,
+                AssetType = host.AssetType,
+                AssetName = host.AssetName
+            };
+            return true;
+        }
+
+        if (legacyAsset is AssetRenderWareModel renderWareModel)
+        {
+            (bool hasValidSections, string[] textures) = renderWareModel.CaptureVerificationMetadata();
+            entry = new ArchiveVerificationEntry
+            {
+                Kind = VerificationEntryKind.RenderWareModel,
+                AssetID = host.AssetID,
+                AssetType = host.AssetType,
+                AssetName = host.AssetName,
+                HasValidSections = hasValidSections,
+                ModelTextures = textures
+            };
+            return true;
+        }
+
+        if (legacyType == typeof(AssetSound) || legacyType == typeof(AssetWithData))
+        {
+            entry = new ArchiveVerificationEntry
+            {
+                Kind = VerificationEntryKind.NoOpPayload,
+                AssetID = host.AssetID,
+                AssetType = host.AssetType,
+                AssetName = host.AssetName
+            };
+            return true;
+        }
+
+        entry = null;
+        return false;
     }
 
     private sealed class OpenArchiveReferenceIndex
@@ -960,8 +1034,11 @@ public class ArchiveTransformer
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
+        IReadOnlyList<ArchiveVerificationEntry> entries = snapshot.OrderedEntries;
+        IReadOnlyList<AssetRecord> legacyRecords = entries == null ? snapshot.OrderedRecords : null;
+        int total = entries?.Count ?? legacyRecords?.Count ?? 0;
+
         var result = new List<string>();
-        int total = snapshot.OrderedRecords.Count;
         progress?.Report(IndustrialPark.Async.OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
 
         var archiveContext = new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames);
@@ -974,44 +1051,95 @@ public class ArchiveTransformer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            AssetRecord record = snapshot.OrderedRecords[i];
+            ArchiveVerificationEntry entry = entries != null ? entries[i] : null;
+            AssetRecord record = entry != null ? entry.Record : legacyRecords[i];
+            AssetType assetType = entry != null ? entry.AssetType : record.AssetType;
+            string assetName = entry != null ? entry.AssetName : record.AssetName;
+
             if (snapshot.PreCapturedErrorsByRecordIndex != null &&
                 snapshot.PreCapturedErrorsByRecordIndex.TryGetValue(i, out IReadOnlyList<string> preCapturedErrors))
             {
                 foreach (string s in preCapturedErrors)
-                    result.Add($"[{AssetTypeContainer.AssetTypeToString(record.AssetType)}] {record.AssetName}: " + s);
+                    result.Add($"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: " + s);
 
-                progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, record.AssetName));
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, assetName));
                 continue;
             }
 
             try
             {
-                AssetHost detachedHost = Archive.CreateAssetHostForStorage(
-                    record,
-                    snapshot.Game,
-                    snapshot.Platform,
-                    testBuild: false,
-                    out _,
-                    snapshot.FormatProfile);
+                VerificationEntryKind kind = entry?.Kind ?? VerificationEntryKind.Record;
+                switch (kind)
+                {
+                    case VerificationEntryKind.Texture:
+                        if (!verificationService.HasReferencesTo(entry.AssetID))
+                            result.Add($"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: Texture appears unused; no references found.");
+                        break;
 
-                var resultAsset = new List<string>();
-                if (detachedHost.IsEvilHopBacked && detachedHost.EvilHopAsset != null)
-                    verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
-                else if (detachedHost.LegacyAsset != null)
-                    detachedHost.LegacyAsset.Verify(verificationService, resultAsset);
-                else if (detachedHost.EvilHopAsset != null)
-                    verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
+                    case VerificationEntryKind.RenderWareModel:
+                    {
+                        string prefix = null;
+                        if (!entry.HasValidSections)
+                        {
+                            prefix ??= $"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: ";
+                            result.Add(prefix + "Library failed to read model asset.");
+                        }
 
-                foreach (string s in resultAsset)
-                    result.Add($"[{AssetTypeContainer.AssetTypeToString(record.AssetType)}] {record.AssetName}: " + s);
+                        if (entry.ModelTextures != null)
+                        {
+                            for (int t = 0; t < entry.ModelTextures.Count; t++)
+                            {
+                                string textureName = entry.ModelTextures[t];
+                                if (!(verificationService.AssetExists(new AssetID(textureName)) ||
+                                      verificationService.AssetExists(new AssetID(textureName + ".RW3"))))
+                                {
+                                    prefix ??= $"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: ";
+                                    result.Add(prefix + $"Texture {textureName} referenced by model was not found.");
+                                }
+                            }
+                        }
+
+                        if (!verificationService.HasReferencesTo(entry.AssetID))
+                        {
+                            prefix ??= $"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: ";
+                            result.Add(prefix + "Model appears unused; no references found.");
+                        }
+                        break;
+                    }
+
+                    case VerificationEntryKind.NoOpPayload:
+                        break;
+
+                    default:
+                    {
+                        AssetHost detachedHost = Archive.CreateAssetHostForStorage(
+                            record,
+                            snapshot.Game,
+                            snapshot.Platform,
+                            testBuild: false,
+                            out _,
+                            snapshot.FormatProfile);
+
+                        var resultAsset = new List<string>();
+                        if (detachedHost.IsEvilHopBacked && detachedHost.EvilHopAsset != null)
+                            verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
+                        else if (detachedHost.LegacyAsset != null)
+                            detachedHost.LegacyAsset.Verify(verificationService, resultAsset);
+                        else if (detachedHost.EvilHopAsset != null)
+                            verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
+
+                        foreach (string s in resultAsset)
+                            result.Add($"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: " + s);
+                        break;
+                    }
+                }
             }
             catch (Exception e)
             {
-                result.Add($"Failed verification on [{record.AssetType}] {record.AssetName}: " + e.Message);
+                result.Add($"Failed verification on [{assetType}] {assetName}: " + e.Message);
             }
 
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, record.AssetName));
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, assetName));
         }
 
         return string.Join("\n", result);

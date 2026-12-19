@@ -57,11 +57,31 @@ public sealed class ArchiveReportSnapshot
     public IReadOnlyList<(uint AssetID, string AssetName)> UnusedModels { get; init; }
 }
 
+public enum VerificationEntryKind
+{
+    Record,
+    Texture,
+    RenderWareModel,
+    NoOpPayload
+}
+
+public sealed class ArchiveVerificationEntry
+{
+    public VerificationEntryKind Kind { get; init; }
+    public uint AssetID { get; init; }
+    public AssetType AssetType { get; init; }
+    public string AssetName { get; init; }
+    public AssetRecord Record { get; init; }
+    public bool HasValidSections { get; init; }
+    public IReadOnlyList<string> ModelTextures { get; init; }
+}
+
 public sealed class ArchiveVerificationSnapshot
 {
     public GameVersion Game { get; init; }
     public Platform Platform { get; init; }
     public FormatProfile FormatProfile { get; init; }
+    public IReadOnlyList<ArchiveVerificationEntry> OrderedEntries { get; init; }
     public IReadOnlyList<AssetRecord> OrderedRecords { get; init; }
     public IReadOnlySet<uint> KnownAssetIds { get; init; }
     public IReadOnlyDictionary<uint, string> KnownAssetNames { get; init; }

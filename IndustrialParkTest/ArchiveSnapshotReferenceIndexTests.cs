@@ -530,16 +530,49 @@ public class ArchiveSnapshotReferenceIndexTests
             ((IHasModel)evilPlat).ModelId = new AssetId(0x11111111u);
             archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube), 0);
 
-            byte[] legacyBytes = [1, 2, 3, 4, 5, 6, 7, 8];
-            var legacyModl = new AssetMODL("ISOLATION_MODL", legacyBytes) { assetID = 0x60000002u };
+            byte[] validModelBytes = CreateWorldPayloadWithTextureReference("ISOLATION_TEX");
+            var legacyModl = new AssetMODL("ISOLATION_MODL", validModelBytes) { assetID = 0x60000002u };
             archive.AddNewAsset(legacyModl, 0);
 
-            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            var legacyTex = CreateSyntheticTextureAsset("ISOLATION_TEX.RW3");
+            archive.AddNewAsset(legacyTex, 0);
 
-            AssetRecord capturedEvilRecord = snapshot.OrderedRecords.Single(r => r.AssetID == evilPlat.Id.Value);
-            AssetRecord capturedLegacyRecord = snapshot.OrderedRecords.Single(r => r.AssetID == legacyModl.assetID);
-            byte[] evilBytesBeforeMutation = (byte[])capturedEvilRecord.Data.Clone();
-            byte[] legacyBytesBeforeMutation = (byte[])capturedLegacyRecord.Data.Clone();
+            var legacySound = new AssetSound("ISOLATION_SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, [1, 2, 3, 4, 5, 6, 7, 8])
+            {
+                assetID = 0x60000004u
+            };
+            archive.AddNewAsset(legacySound, 0);
+
+            var legacyGeneric = new AssetGeneric("ISOLATION_GEN", AssetType.RawImage, [0x11, 0x22, 0x33, 0x44])
+            {
+                assetID = 0x60000005u
+            };
+            archive.AddNewAsset(legacyGeneric, 0);
+
+            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(
+                archive,
+                hasReferencesTo: id => id == legacyTex.assetID || id == legacyModl.assetID);
+
+            ArchiveVerificationEntry capturedEvilEntry = snapshot.OrderedEntries.Single(e => e.AssetID == evilPlat.Id.Value);
+            ArchiveVerificationEntry capturedGenericEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacyGeneric.assetID);
+            ArchiveVerificationEntry capturedModlEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacyModl.assetID);
+            ArchiveVerificationEntry capturedTexEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacyTex.assetID);
+            ArchiveVerificationEntry capturedSoundEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacySound.assetID);
+
+            Assert.Equal(VerificationEntryKind.Record, capturedEvilEntry.Kind);
+            Assert.Equal(VerificationEntryKind.Record, capturedGenericEntry.Kind);
+            Assert.Equal(VerificationEntryKind.RenderWareModel, capturedModlEntry.Kind);
+            Assert.Equal(VerificationEntryKind.Texture, capturedTexEntry.Kind);
+            Assert.Equal(VerificationEntryKind.NoOpPayload, capturedSoundEntry.Kind);
+
+            Assert.Null(capturedModlEntry.Record);
+            Assert.Null(capturedTexEntry.Record);
+            Assert.Null(capturedSoundEntry.Record);
+            Assert.True(capturedModlEntry.HasValidSections);
+            Assert.Equal(["ISOLATION_TEX"], capturedModlEntry.ModelTextures);
+
+            byte[] evilBytesBeforeMutation = (byte[])capturedEvilEntry.Record.Data.Clone();
+            byte[] genericBytesBeforeMutation = (byte[])capturedGenericEntry.Record.Data.Clone();
 
             // Mutate live assets after capture
             ((IHasModel)evilPlat).ModelId = new AssetId(0x22222222u);
@@ -550,9 +583,26 @@ public class ArchiveSnapshotReferenceIndexTests
                 DestinationAssetId = new AssetId(0x33333333u)
             });
             legacyModl.Data = [0xFF, 2, 3, 4, 5, 6, 7, 8];
+            legacyModl.assetName = "MUTATED_MODL";
+            legacyTex.assetName = "MUTATED_TEX.RW3";
+            legacySound.Data = [0xDE, 0xAD, 0xBE, 0xEF];
+            legacySound.assetName = "MUTATED_SND";
+            legacyGeneric.Data = [0x99, 0x88, 0x77, 0x66];
 
-            Assert.Equal(evilBytesBeforeMutation, capturedEvilRecord.Data);
-            Assert.Equal(legacyBytesBeforeMutation, capturedLegacyRecord.Data);
+            Assert.Equal(evilBytesBeforeMutation, capturedEvilEntry.Record.Data);
+            Assert.Equal(genericBytesBeforeMutation, capturedGenericEntry.Record.Data);
+            Assert.True(capturedModlEntry.HasValidSections);
+            Assert.Equal(["ISOLATION_TEX"], capturedModlEntry.ModelTextures);
+
+            string output = ArchiveTransformer.VerifyArchive(snapshot, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Contains("0x11111111", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("0x22222222", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("0x33333333", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("Library failed to read model asset.", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("MUTATED_MODL", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("MUTATED_TEX", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("MUTATED_SND", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("0x99887766", output, StringComparison.Ordinal);
         }
         finally
         {
@@ -571,12 +621,12 @@ public class ArchiveSnapshotReferenceIndexTests
             long verifyAlloc250 = MeasureMedianAllocatedBytes(() =>
             {
                 var snap = ArchiveTransformer.CaptureVerificationSnapshot(archive250);
-                Assert.Equal(250, snap.OrderedRecords.Count);
+                Assert.Equal(250, snap.OrderedEntries.Count);
             });
             long verifyAlloc500 = MeasureMedianAllocatedBytes(() =>
             {
                 var snap = ArchiveTransformer.CaptureVerificationSnapshot(archive500);
-                Assert.Equal(500, snap.OrderedRecords.Count);
+                Assert.Equal(500, snap.OrderedEntries.Count);
             });
 
             long reportAlloc250 = MeasureMedianAllocatedBytes(() =>
