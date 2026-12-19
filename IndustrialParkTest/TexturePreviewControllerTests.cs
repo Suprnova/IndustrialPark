@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -442,6 +443,442 @@ public class TexturePreviewControllerTests
         Assert.False(controller.TryCloneForExport(tex2, out Bitmap invalidatedCopy, out Exception invalidatedError));
         Assert.Null(invalidatedCopy);
         Assert.Null(invalidatedError);
+    }
+
+    [Fact]
+    public async Task RequestRefreshAsync_CoalescedRefresh_CapturesSnapshotOnUiThread()
+    {
+        TextureNative_0015 tex1 = CreatePcRgbaTexture("tex1", 1, 1, [1, 2, 3, 4]);
+        TextureNative_0015 tex2 = CreatePcRgbaTexture("tex2", 1, 1, [5, 6, 7, 8]);
+        TextureNative_0015 tex3 = CreatePcRgbaTexture("tex3", 1, 1, [9, 10, 11, 12]);
+        TextureNative_0015 currentTexture = tex1;
+
+        using var onUiThread = new ThreadLocal<bool>(() => false);
+        var uiQueue = new ConcurrentQueue<Action>();
+        using var uiQueueSignal = new SemaphoreSlim(0);
+        var getLatestNativeOnUiThread = new ConcurrentQueue<bool>();
+
+        var firstDecodeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDecode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Bitmap staleBitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+        Bitmap latestBitmap = new Bitmap(3, 3, PixelFormat.Format32bppArgb);
+        var decodedNames = new ConcurrentQueue<string>();
+        var appliedBitmaps = new List<Bitmap>();
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () =>
+            {
+                getLatestNativeOnUiThread.Enqueue(onUiThread.Value);
+                return currentTexture;
+            },
+            postToUi: action =>
+            {
+                uiQueue.Enqueue(action);
+                uiQueueSignal.Release();
+                return true;
+            },
+            applyPreviewImage: bitmap => appliedBitmaps.Add(bitmap),
+            clearPreviewImage: () => { },
+            decodeAsync: async (native, _) =>
+            {
+                string name = native.textureNativeStruct.textureName;
+                decodedNames.Enqueue(name);
+                if (name == "tex1")
+                {
+                    firstDecodeStarted.TrySetResult();
+                    await releaseFirstDecode.Task.ConfigureAwait(false);
+                    return staleBitmap;
+                }
+
+                return await Task.Run(() => latestBitmap).ConfigureAwait(false);
+            });
+
+        Task RunOnSimulatedUiThread(Func<Task> work)
+        {
+            onUiThread.Value = true;
+            try
+            {
+                return work();
+            }
+            finally
+            {
+                onUiThread.Value = false;
+            }
+        }
+
+        void DrainUiQueueOnSimulatedUiThread()
+        {
+            while (uiQueue.TryDequeue(out Action action))
+            {
+                onUiThread.Value = true;
+                try
+                {
+                    action();
+                }
+                finally
+                {
+                    onUiThread.Value = false;
+                }
+            }
+        }
+
+        Task firstRefresh = RunOnSimulatedUiThread(() => controller.RequestRefreshAsync());
+        await firstDecodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        currentTexture = tex2;
+        await RunOnSimulatedUiThread(() => controller.RequestRefreshAsync());
+        currentTexture = tex3;
+        await RunOnSimulatedUiThread(() => controller.RequestRefreshAsync());
+
+        releaseFirstDecode.TrySetResult();
+
+        using var pumpTimeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        pumpTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!firstRefresh.IsCompleted)
+        {
+            Task waitSignal = uiQueueSignal.WaitAsync(pumpTimeout.Token);
+            Task completed = await Task.WhenAny(firstRefresh, waitSignal);
+            DrainUiQueueOnSimulatedUiThread();
+            if (completed == firstRefresh)
+                break;
+        }
+
+        await firstRefresh.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        DrainUiQueueOnSimulatedUiThread();
+
+        Assert.True(getLatestNativeOnUiThread.Count >= 4);
+        Assert.All(getLatestNativeOnUiThread, wasOnUiThread => Assert.True(wasOnUiThread));
+        Assert.Equal(["tex1", "tex3"], decodedNames.ToArray());
+        Assert.Single(appliedBitmaps);
+        Assert.Same(latestBitmap, appliedBitmaps[0]);
+        Assert.Equal(3, latestBitmap.Width);
+        Assert.Throws<ArgumentException>(() => _ = staleBitmap.Width);
+    }
+
+    [Fact]
+    public async Task RequestRefreshAsync_CoalescedRefresh_CancelsPendingSnapshotOnTeardownWhenPostToUiDropsDelegate()
+    {
+        TextureNative_0015 tex1 = CreatePcRgbaTexture("tex1", 1, 1, [1, 2, 3, 4]);
+        TextureNative_0015 tex2 = CreatePcRgbaTexture("tex2", 1, 1, [5, 6, 7, 8]);
+        TextureNative_0015 currentTexture = tex1;
+
+        var firstDecodeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDecode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var snapshotPosted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decodedNames = new ConcurrentQueue<string>();
+        Bitmap staleBitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+
+        var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: _ =>
+            {
+                // Simulate UiThreadMarshaler.Post returning true for BeginInvoke,
+                // then skipping execution because the control disposed before the message pumped.
+                snapshotPosted.TrySetResult();
+                return true;
+            },
+            applyPreviewImage: _ => { },
+            clearPreviewImage: () => { },
+            decodeAsync: async (native, _) =>
+            {
+                decodedNames.Enqueue(native.textureNativeStruct.textureName);
+                firstDecodeStarted.TrySetResult();
+                await releaseFirstDecode.Task.ConfigureAwait(false);
+                return staleBitmap;
+            });
+
+        Task firstRefresh = controller.RequestRefreshAsync();
+        await firstDecodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        currentTexture = tex2;
+        await controller.RequestRefreshAsync();
+
+        releaseFirstDecode.TrySetResult();
+        await snapshotPosted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        controller.Dispose();
+        await firstRefresh.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["tex1"], decodedNames.ToArray());
+        Assert.False(controller.HasCachedBitmap);
+        Assert.Throws<ArgumentException>(() => _ = staleBitmap.Width);
+    }
+
+    [Fact]
+    public async Task RequestRefreshAsync_CoalescedRefresh_ExitsCleanlyWhenPostToUiReturnsFalse()
+    {
+        TextureNative_0015 tex1 = CreatePcRgbaTexture("tex1", 1, 1, [1, 2, 3, 4]);
+        TextureNative_0015 tex2 = CreatePcRgbaTexture("tex2", 1, 1, [5, 6, 7, 8]);
+        TextureNative_0015 currentTexture = tex1;
+
+        var firstDecodeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDecode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decodedNames = new ConcurrentQueue<string>();
+        Bitmap staleBitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+        Bitmap recoveredBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        bool allowPost = false;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: action =>
+            {
+                if (!allowPost)
+                    return false;
+
+                action();
+                return true;
+            },
+            applyPreviewImage: _ => { },
+            clearPreviewImage: () => { },
+            decodeAsync: async (native, _) =>
+            {
+                string name = native.textureNativeStruct.textureName;
+                decodedNames.Enqueue(name);
+                if (name == "tex1")
+                {
+                    firstDecodeStarted.TrySetResult();
+                    await releaseFirstDecode.Task.ConfigureAwait(false);
+                    return staleBitmap;
+                }
+
+                return recoveredBitmap;
+            });
+
+        Task firstRefresh = controller.RequestRefreshAsync();
+        await firstDecodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        currentTexture = tex2;
+        await controller.RequestRefreshAsync();
+
+        releaseFirstDecode.TrySetResult();
+        await firstRefresh.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["tex1"], decodedNames.ToArray());
+        Assert.Throws<ArgumentException>(() => _ = staleBitmap.Width);
+
+        // Verify decodeLoopActive was reset so a subsequent refresh can run once UI posting works again.
+        allowPost = true;
+        await controller.RequestRefreshAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(["tex1", "tex2"], decodedNames.ToArray());
+        Assert.True(controller.HasCachedBitmap);
+        Assert.Equal(2, recoveredBitmap.Width);
+    }
+
+    [Fact]
+    public async Task RequestRefreshAsync_NewRefreshAfterInvalidateCancelsPendingSnapshot_SchedulesFreshCapture()
+    {
+        TextureNative_0015 tex1 = CreatePcRgbaTexture("tex1", 1, 1, [1, 2, 3, 4]);
+        TextureNative_0015 tex2 = CreatePcRgbaTexture("tex2", 1, 1, [5, 6, 7, 8]);
+        TextureNative_0015 tex3 = CreatePcRgbaTexture("tex3", 1, 1, [9, 10, 11, 12]);
+        TextureNative_0015 currentTexture = tex1;
+
+        var uiQueue = new ConcurrentQueue<Action>();
+        using var uiQueueSignal = new SemaphoreSlim(0);
+        var firstDecodeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDecode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstSnapshotPosted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Bitmap staleBitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+        Bitmap freshBitmap = new Bitmap(3, 3, PixelFormat.Format32bppArgb);
+        var decodedNames = new ConcurrentQueue<string>();
+        var appliedBitmaps = new List<Bitmap>();
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: action =>
+            {
+                uiQueue.Enqueue(action);
+                uiQueueSignal.Release();
+                firstSnapshotPosted.TrySetResult();
+                return true;
+            },
+            applyPreviewImage: bitmap => appliedBitmaps.Add(bitmap),
+            clearPreviewImage: () => { },
+            decodeAsync: async (native, _) =>
+            {
+                string name = native.textureNativeStruct.textureName;
+                decodedNames.Enqueue(name);
+                if (name == "tex1")
+                {
+                    firstDecodeStarted.TrySetResult();
+                    await releaseFirstDecode.Task.ConfigureAwait(false);
+                    return staleBitmap;
+                }
+
+                return freshBitmap;
+            });
+
+        Task firstRefresh = controller.RequestRefreshAsync();
+        await firstDecodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        currentTexture = tex2;
+        await controller.RequestRefreshAsync();
+
+        releaseFirstDecode.TrySetResult();
+        await firstSnapshotPosted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Cancel the pending coalesced snapshot capture and immediately request a fresh refresh for tex3.
+        controller.Invalidate();
+        currentTexture = tex3;
+        Task secondRefresh = controller.RequestRefreshAsync();
+
+        Task allRefreshes = Task.WhenAll(firstRefresh, secondRefresh);
+        using var pumpTimeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        pumpTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!allRefreshes.IsCompleted)
+        {
+            Task waitSignal = uiQueueSignal.WaitAsync(pumpTimeout.Token);
+            Task completed = await Task.WhenAny(allRefreshes, waitSignal);
+            while (uiQueue.TryDequeue(out Action action))
+                action();
+            if (completed == allRefreshes)
+                break;
+        }
+
+        await allRefreshes.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        while (uiQueue.TryDequeue(out Action action))
+            action();
+
+        Assert.Equal(["tex1", "tex3"], decodedNames.ToArray());
+        Assert.Single(appliedBitmaps);
+        Assert.Same(freshBitmap, appliedBitmaps[0]);
+        Assert.Equal(3, freshBitmap.Width);
+        Assert.Throws<ArgumentException>(() => _ = staleBitmap.Width);
+    }
+
+    [Fact]
+    public async Task ApplyDecodedPreview_InvalidationDuringApply_ClearsPreviewBeforeDisposingBitmap()
+    {
+        TextureNative_0015 tex = CreatePcRgbaTexture("apply_race_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        Bitmap displayedBitmap = null;
+        var events = new List<string>();
+        TexturePreviewController controller = null;
+
+        controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => tex,
+            postToUi: action => { action(); return true; },
+            applyPreviewImage: bitmap =>
+            {
+                events.Add("apply");
+                controller.Invalidate();
+                displayedBitmap = bitmap;
+            },
+            clearPreviewImage: () =>
+            {
+                if (displayedBitmap != null)
+                {
+                    // Bitmap must still be alive when clearPreviewImage detaches it from the control.
+                    _ = displayedBitmap.Width;
+                    events.Add("clear-live-bitmap");
+                }
+                else
+                {
+                    events.Add("clear-empty");
+                }
+
+                displayedBitmap = null;
+            },
+            decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+        using (controller)
+        {
+            await controller.RequestRefreshAsync();
+
+            Assert.Null(displayedBitmap);
+            Assert.False(controller.HasCachedBitmap);
+            Assert.True(controller.IsPreviewDirty);
+            Assert.Contains("clear-live-bitmap", events);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyDecodedPreview_WhenApplyThrows_ClearsPreviewAndDisposesBitmap()
+    {
+        TextureNative_0015 tex1 = CreatePcRgbaTexture("initial_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        TextureNative_0015 tex2 = CreatePcRgbaTexture("throwing_tex", 2, 2, [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+        TextureNative_0015 currentTexture = tex1;
+
+        Bitmap firstBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        Bitmap secondBitmap = new Bitmap(4, 4, PixelFormat.Format32bppArgb);
+        Bitmap displayedBitmap = null;
+        var uiQueue = new Queue<Action>();
+        bool queuePosts = false;
+        bool shouldThrowOnApply = false;
+        int clearCalls = 0;
+        int decodeCalls = 0;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: action =>
+            {
+                if (queuePosts)
+                {
+                    uiQueue.Enqueue(action);
+                    return true;
+                }
+
+                action();
+                return true;
+            },
+            applyPreviewImage: bitmap =>
+            {
+                displayedBitmap = bitmap;
+                if (shouldThrowOnApply)
+                    throw new InvalidOperationException("Simulated preview apply failure");
+            },
+            clearPreviewImage: () =>
+            {
+                clearCalls++;
+                if (displayedBitmap != null)
+                {
+                    // Bitmap must still be alive when clearPreviewImage runs.
+                    _ = displayedBitmap.Width;
+                }
+
+                displayedBitmap = null;
+            },
+            decodeAsync: (_, _) => Task.FromResult(++decodeCalls == 1 ? firstBitmap : secondBitmap));
+
+        await controller.RequestRefreshAsync();
+        Assert.True(controller.HasCachedBitmap);
+        Assert.Same(firstBitmap, displayedBitmap);
+
+        queuePosts = true;
+        shouldThrowOnApply = true;
+        currentTexture = tex2;
+
+        await controller.RequestRefreshAsync();
+        Assert.Single(uiQueue);
+
+        Assert.Throws<InvalidOperationException>(() => uiQueue.Dequeue()());
+
+        Assert.Equal(1, clearCalls);
+        Assert.Null(displayedBitmap);
+        Assert.Throws<ArgumentException>(() => _ = secondBitmap.Width);
+        // Previous cached bitmap was not prematurely disposed because cachedBitmap did not accept secondBitmap.
+        Assert.Equal(2, firstBitmap.Width);
+        Assert.True(controller.HasCachedBitmap);
     }
 
     private static TextureNative_0015 CreatePcRgbaTexture(string name, short width, short height, byte[] rgba)
