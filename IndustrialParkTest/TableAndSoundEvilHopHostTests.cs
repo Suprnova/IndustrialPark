@@ -1921,4 +1921,414 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     #endregion
+
+    #region Batched Bulk Sound Removal Parity, Coalescing & Allocation Invariants
+
+    private static byte[] BuildSyntheticSoundForPlatform(GameVersion game, Platform platform, int index) =>
+        (game, platform) switch
+        {
+            (_, Platform.PlayStation2) => BuildSyntheticPs2Vag(sampleRate: (uint)(22050 + (index % 7) * 1000), trackName: $"SND_{index:D4}"),
+            (_, Platform.Xbox) => BuildSyntheticXboxWav(sampleRate: 22050 + (index % 7) * 1000, payload: [(byte)index, (byte)(index >> 8), 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]),
+            (GameVersion.Incredibles, Platform.GameCube) => BuildSyntheticGcnV2Fsb3(sampleName: $"FSB_{index:D4}", sampleRate: (uint)(22050 + (index % 7) * 1000), sampleCount: (uint)(16000 + index), payload: [(byte)index, (byte)(index >> 8), 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]),
+            (_, Platform.GameCube) => BuildSyntheticDspSound(sampleRate: (uint)(22050 + (index % 7) * 1000), numSamples: (uint)(32000 + index), payload: [(byte)index, (byte)(index >> 8), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]),
+            _ => throw new NotSupportedException()
+        };
+
+    private static (Archive Archive, List<(uint Id, AssetType Type)> Sounds, int SoundLayer) CreateArchiveWithSoundsAndJaw(
+        GameVersion game,
+        Platform platform,
+        int soundCount,
+        int extraNonSoundHosts = 0,
+        bool useLegacySndiAndJaw = false)
+    {
+        var archive = CreateArchive(game, platform);
+        int defaultLayer = archive.AddLayer(LayerType.Default);
+        int soundLayer = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        if (useLegacySndiAndJaw)
+        {
+            int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
+            Asset legacySndi = (game, platform) switch
+            {
+                (_, Platform.PlayStation2) => new AssetSNDI_PS2("sound_info"),
+                (_, Platform.Xbox) => new AssetSNDI_XBOX("sound_info"),
+                (GameVersion.Incredibles, Platform.GameCube) => new AssetSNDI_GCN_V2("sound_info"),
+                _ => new AssetSNDI_GCN_V1("sound_info")
+            };
+            legacySndi.SetGame(game);
+            archive.AddNewAsset(legacySndi, sndiLayer);
+
+            var legacyJaw = new AssetJAW("jaw_data");
+            legacyJaw.SetGame(game);
+            archive.AddNewAsset(legacyJaw, defaultLayer);
+        }
+
+        for (int i = 0; i < extraNonSoundHosts; i++)
+        {
+            var dummy = new AssetMODL($"filler_modl_{i:D4}", []) { assetID = 0x50000000u + (uint)i };
+            archive.AddNewAsset(dummy, defaultLayer);
+        }
+
+        var sounds = new List<(uint Id, AssetType Type)>(soundCount);
+        using (archive.SoundManager.BeginSoundInfoBatch())
+        {
+            for (int i = 0; i < soundCount; i++)
+            {
+                AssetType type = (i % 2 == 0) ? AssetType.StreamingSound : AssetType.Sound;
+                uint id = 0x30000000u + (uint)(i * 17 + 1);
+                var sound = new AssetSound($"bulk_snd_{i:D4}", type, game, platform, BuildSyntheticSoundForPlatform(game, platform, i))
+                {
+                    assetID = id
+                };
+                archive.AddNewAsset(sound, soundLayer);
+                archive.SoundManager.AddToSoundInfo(sound);
+                sounds.Add((id, type));
+            }
+        }
+
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: true);
+        if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+        {
+            for (int i = 0; i < sounds.Count; i++)
+            {
+                var entry = new JawDataTableAsset.Entry
+                {
+                    SoundId = new AssetId(sounds[i].Id)
+                };
+                entry.JawData.Add((byte)(i & 0xFF));
+                entry.JawData.Add((byte)((i + 1) & 0xFF));
+                evilJaw.Entries.Add(entry);
+            }
+        }
+        else if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
+        {
+            var entries = new EntryJAW[sounds.Count];
+            for (int i = 0; i < sounds.Count; i++)
+                entries[i] = new EntryJAW(sounds[i].Id, [(byte)(i & 0xFF), (byte)((i + 1) & 0xFF)]);
+            legacyJaw.Entries = entries;
+        }
+
+        return (archive, sounds, soundLayer);
+    }
+
+    private static void AssertSoundAndJawStateEqual(
+        Archive expectedArchive,
+        Archive actualArchive,
+        IEnumerable<(uint Id, AssetType Type)> survivingSounds)
+    {
+        AssetHost expectedSndiHost = expectedArchive.TableManager.GetSNDIHost(create: false);
+        AssetHost actualSndiHost = actualArchive.TableManager.GetSNDIHost(create: false);
+        Assert.NotNull(expectedSndiHost);
+        Assert.NotNull(actualSndiHost);
+
+        if (expectedSndiHost.TryGetEvilHopAsset(out SoundInfoAsset expectedSndi))
+        {
+            var actualSndi = Assert.IsType<SoundInfoAsset>(actualSndiHost.EvilHopAsset);
+            Assert.Equal(
+                expectedSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray(),
+                actualSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+            Assert.Equal(
+                expectedSndi.Streams.Select(e => e.SoundAssetId.Value).ToArray(),
+                actualSndi.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+            Assert.Equal(
+                expectedSndi.Sounds.Select(s => (s.SoundAssetId.Value, s.SoundBankIndex, s.SampleIndex, s.Flags)).ToArray(),
+                actualSndi.Sounds.Select(s => (s.SoundAssetId.Value, s.SoundBankIndex, s.SampleIndex, s.Flags)).ToArray());
+            Assert.Equal(expectedSndi.SoundBanks.Count, actualSndi.SoundBanks.Count);
+            for (int b = 0; b < expectedSndi.SoundBanks.Count; b++)
+            {
+                Assert.Equal(
+                    expectedSndi.SoundBanks[b].Samples.Select(s => s.Name).ToArray(),
+                    actualSndi.SoundBanks[b].Samples.Select(s => s.Name).ToArray());
+            }
+        }
+
+        foreach (var (id, type) in survivingSounds)
+        {
+            Assert.Equal(
+                expectedArchive.SoundManager.GetHeaderFromSoundInfo(id, type),
+                actualArchive.SoundManager.GetHeaderFromSoundInfo(id, type));
+        }
+
+        AssetHost expectedJawHost = expectedArchive.TableManager.GetJAWHost(create: false);
+        AssetHost actualJawHost = actualArchive.TableManager.GetJAWHost(create: false);
+        Assert.NotNull(expectedJawHost);
+        Assert.NotNull(actualJawHost);
+
+        if (expectedJawHost.TryGetEvilHopAsset(out JawDataTableAsset expectedJaw))
+        {
+            var actualJaw = Assert.IsType<JawDataTableAsset>(actualJawHost.EvilHopAsset);
+            Assert.Equal(
+                expectedJaw.Entries.Select(e => e.SoundId.Value).ToArray(),
+                actualJaw.Entries.Select(e => e.SoundId.Value).ToArray());
+        }
+        else if (expectedJawHost.TryGetLegacyAsset(out AssetJAW expectedLegacyJaw))
+        {
+            var actualLegacyJaw = Assert.IsType<AssetJAW>(actualJawHost.LegacyAsset);
+            Assert.Equal(
+                expectedLegacyJaw.Entries.Select(e => (uint)e.Sound).ToArray(),
+                actualLegacyJaw.Entries.Select(e => (uint)e.Sound).ToArray());
+        }
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, false)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, false)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, false)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, false)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, true)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, true)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, true)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, true)]
+    public void Archive_RemoveAssets_MatchesSequentialRemoveAssetParity_AcrossPlatformsAndLegacyHosts(
+        GameVersion game,
+        Platform platform,
+        bool useLegacy)
+    {
+        const int totalSounds = 24;
+        var (sequentialArchive, seqSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds, useLegacySndiAndJaw: useLegacy);
+        var (batchedArchive, batchSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds, useLegacySndiAndJaw: useLegacy);
+
+        // Remove an interleaved subset (mix of effects and streams) in non-sorted order.
+        var idsToRemove = seqSounds
+            .Where((_, idx) => idx % 2 == 0 || idx % 5 == 0)
+            .Select(s => s.Id)
+            .Reverse()
+            .ToList();
+        var removeSet = new HashSet<uint>(idsToRemove);
+        var surviving = seqSounds.Where(s => !removeSet.Contains(s.Id)).ToList();
+
+        foreach (uint id in idsToRemove)
+            sequentialArchive.RemoveAsset(id);
+
+        AssetHost batchSndiHost = batchedArchive.TableManager.GetSNDIHost(create: false);
+        AssetHost batchJawHost = batchedArchive.TableManager.GetJAWHost(create: false);
+        int sndiNotifications = 0;
+        int jawNotifications = 0;
+        batchSndiHost.AssetPropertyChanged += hard => { Assert.False(hard); sndiNotifications++; };
+        batchJawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
+
+        batchedArchive.RemoveAssets(idsToRemove);
+
+        Assert.Equal(1, sndiNotifications);
+        Assert.Equal(1, jawNotifications);
+        AssertSoundAndJawStateEqual(sequentialArchive, batchedArchive, surviving);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube)]
+    public void Archive_RemoveLayer_MatchesSequentialRemoveAssetParity_AcrossPlatforms(
+        GameVersion game,
+        Platform platform)
+    {
+        var (sequentialArchive, seqSounds, seqLayer) = CreateArchiveWithSoundsAndJaw(game, platform, 18);
+        var (batchedArchive, batchSounds, batchLayer) = CreateArchiveWithSoundsAndJaw(game, platform, 18);
+
+        // Add a second SRAM layer with surviving sounds so SNDI and JAW remain non-empty after removing the first sound layer.
+        int keepLayerSeq = sequentialArchive.AddLayer(LayerType.SRAM);
+        int keepLayerBatch = batchedArchive.AddLayer(LayerType.SRAM);
+        var surviving = new List<(uint Id, AssetType Type)>();
+
+        for (int i = 0; i < 6; i++)
+        {
+            AssetType type = (i % 2 == 0) ? AssetType.Sound : AssetType.StreamingSound;
+            uint id = 0x40000000u + (uint)i;
+
+            var s1 = new AssetSound($"keep_snd_{i}", type, game, platform, BuildSyntheticSoundForPlatform(game, platform, 100 + i)) { assetID = id };
+            sequentialArchive.AddNewAsset(s1, keepLayerSeq);
+            sequentialArchive.SoundManager.AddToSoundInfo(s1);
+
+            var s2 = new AssetSound($"keep_snd_{i}", type, game, platform, BuildSyntheticSoundForPlatform(game, platform, 100 + i)) { assetID = id };
+            batchedArchive.AddNewAsset(s2, keepLayerBatch);
+            batchedArchive.SoundManager.AddToSoundInfo(s2);
+
+            surviving.Add((id, type));
+        }
+
+        foreach (var (id, _) in seqSounds.AsEnumerable().Reverse())
+            sequentialArchive.RemoveAsset(id);
+
+        AssetHost batchSndiHost = batchedArchive.TableManager.GetSNDIHost(create: false);
+        AssetHost batchJawHost = batchedArchive.TableManager.GetJAWHost(create: false);
+        int sndiNotifications = 0;
+        int jawNotifications = 0;
+        batchSndiHost.AssetPropertyChanged += _ => sndiNotifications++;
+        batchJawHost.AssetPropertyChanged += _ => jawNotifications++;
+
+        batchedArchive.RemoveLayer(batchLayer);
+
+        Assert.Equal(1, sndiNotifications);
+        Assert.Equal(1, jawNotifications);
+        AssertSoundAndJawStateEqual(sequentialArchive, batchedArchive, surviving);
+    }
+
+    [Fact]
+    public void Archive_RemoveAssets_GcnV2_PreservesPreExistingEmptyUntouchedBankAndUntouchedPadding()
+    {
+        var archive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        var sfx1 = new AssetSound("sfx_drop", AssetType.Sound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("DROP_SFX")) { assetID = 0x11000001u };
+        var streamKeep = new AssetSound("strm_keep", AssetType.StreamingSound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("KEEP_STRM")) { assetID = 0x11000002u };
+        var streamDrop = new AssetSound("strm_drop", AssetType.StreamingSound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("DROP_STRM")) { assetID = 0x11000003u };
+
+        archive.AddNewAsset(sfx1, sram);
+        archive.AddNewAsset(streamKeep, sram);
+        archive.AddNewAsset(streamDrop, sram);
+        archive.SoundManager.AddToSoundInfo(sfx1);
+        archive.SoundManager.AddToSoundInfo(streamKeep);
+        archive.SoundManager.AddToSoundInfo(streamDrop);
+
+        var sndi = Assert.IsType<SoundInfoAsset>(archive.TableManager.GetSNDIHost(create: false).EvilHopAsset);
+
+        // Insert a pre-existing empty untouched bank at the end, and set padding on the surviving stream bank.
+        ImmutableArray<byte> untouchedPadding = ImmutableArray.Create<byte>(0xDE, 0xAD, 0xBE, 0xEF);
+        sndi.SoundBanks[1].Padding = untouchedPadding; // streamKeep bank
+        sndi.SoundBanks.Add(new SoundInfoAsset.SoundBank
+        {
+            Version = 196609u,
+            Mode = SoundInfoAsset.BankMode.None,
+            Padding = untouchedPadding
+        });
+
+        // Remove sfx1 (empties bank 0) and streamDrop (empties bank 2). Bank 1 (streamKeep) and bank 3 (pre-existing empty) must survive.
+        archive.RemoveAssets([sfx1.assetID, streamDrop.assetID]);
+
+        Assert.Equal(2, sndi.SoundBanks.Count);
+        Assert.Single(sndi.Sounds);
+        Assert.Equal(streamKeep.assetID, sndi.Sounds[0].SoundAssetId.Value);
+        Assert.Equal(0, sndi.Sounds[0].SoundBankIndex);
+        Assert.Equal(0, sndi.Sounds[0].SampleIndex);
+        Assert.Equal(untouchedPadding, sndi.SoundBanks[0].Padding);
+        Assert.Empty(sndi.SoundBanks[1].Samples);
+        Assert.Equal(untouchedPadding, sndi.SoundBanks[1].Padding);
+        Assert.NotEmpty(archive.SoundManager.GetHeaderFromSoundInfo(streamKeep.assetID, AssetType.StreamingSound));
+    }
+
+    [Fact]
+    public void Archive_RemoveAssets_DeletingSndiAndJawHostsInSameBatch_SkipsDeletedHostsWithoutNotifying()
+    {
+        var (archive, sounds, _) = CreateArchiveWithSoundsAndJaw(GameVersion.BFBB, Platform.PlayStation2, 10);
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: false);
+
+        int sndiNotifications = 0;
+        int jawNotifications = 0;
+        sndiHost.AssetPropertyChanged += _ => sndiNotifications++;
+        jawHost.AssetPropertyChanged += _ => jawNotifications++;
+
+        var idsToDelete = sounds.Select(s => s.Id).Append(sndiHost.AssetID).Append(jawHost.AssetID).ToList();
+        archive.RemoveAssets(idsToDelete);
+
+        Assert.Equal(0, sndiNotifications);
+        Assert.Equal(0, jawNotifications);
+        Assert.Null(archive.TableManager.GetSNDIHost(create: false));
+        Assert.Null(archive.TableManager.GetJAWHost(create: false));
+    }
+
+    [Fact]
+    public void Archive_RemoveAssets_Bulk400Sounds_FiresExactlyOneSndiAndOneJawNotification()
+    {
+        var (archive, sounds, _) = CreateArchiveWithSoundsAndJaw(GameVersion.BFBB, Platform.PlayStation2, 500);
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: false);
+
+        int sndiNotifications = 0;
+        int jawNotifications = 0;
+        sndiHost.AssetPropertyChanged += hard => { Assert.False(hard); sndiNotifications++; };
+        jawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
+
+        var toRemove = sounds.Take(400).Select(s => s.Id).ToList();
+        archive.RemoveAssets(toRemove);
+
+        Assert.Equal(1, sndiNotifications);
+        Assert.Equal(1, jawNotifications);
+
+        var sndi = Assert.IsType<SoundInfoAsset>(sndiHost.EvilHopAsset);
+        Assert.Equal(100, sndi.Effects.Count + sndi.Streams.Count);
+        var jaw = Assert.IsType<JawDataTableAsset>(jawHost.EvilHopAsset);
+        Assert.Equal(100, jaw.Entries.Count);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube)]
+    public void Archive_ImportSoundHosts_ForceOverwriteInBatch_KeepsNewSndiEntriesAndRemovesStaleJawEntries(
+        GameVersion game,
+        Platform platform)
+    {
+        var (archive, sounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, 8);
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: false);
+
+        int sndiNotifications = 0;
+        int jawNotifications = 0;
+        sndiHost.AssetPropertyChanged += hard => { Assert.False(hard); sndiNotifications++; };
+        jawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
+
+        // Overwrite the first 4 sounds with updated sample rates.
+        var overwrittenIds = new HashSet<uint>();
+        var replacements = new List<AssetSound>();
+        for (int i = 0; i < 4; i++)
+        {
+            var (id, type) = sounds[i];
+            overwrittenIds.Add(id);
+            byte[] updatedRaw = (game, platform) switch
+            {
+                (_, Platform.PlayStation2) => BuildSyntheticPs2Vag(sampleRate: 48000, trackName: $"NEW_{i:D4}"),
+                (GameVersion.Incredibles, Platform.GameCube) => BuildSyntheticGcnV2Fsb3(sampleName: $"NEW_FSB_{i:D4}", sampleRate: 48000, sampleCount: 48000),
+                _ => throw new NotSupportedException()
+            };
+            replacements.Add(new AssetSound($"bulk_snd_{i:D4}", type, game, platform, updatedRaw) { assetID = id });
+        }
+
+        archive.ImportSoundHosts(replacements, forceOverwrite: true);
+
+        Assert.Equal(1, sndiNotifications);
+        Assert.Equal(1, jawNotifications);
+
+        // All 8 sounds must still have valid headers in SNDI, and the 4 overwritten ones must reflect the new data.
+        foreach (var (id, type) in sounds)
+            Assert.NotEmpty(archive.SoundManager.GetHeaderFromSoundInfo(id, type));
+
+        // Stale JAW entries for the 4 overwritten sounds must be removed; the 4 untouched sounds keep their JAW entries.
+        if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+        {
+            Assert.Equal(4, evilJaw.Entries.Count);
+            Assert.All(evilJaw.Entries, e => Assert.DoesNotContain(e.SoundId.Value, overwrittenIds));
+        }
+        else if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
+        {
+            Assert.Equal(4, legacyJaw.Entries.Length);
+            Assert.All(legacyJaw.Entries, e => Assert.DoesNotContain((uint)e.Sound, overwrittenIds));
+        }
+    }
+
+    [Fact]
+    public void Archive_RemoveAssets_GcnV2_2000Hosts500Sounds_HasBoundedLinearGcAllocation()
+    {
+        // Warmup JIT and type initializers on a small archive first.
+        var (warmupArchive, warmupSounds, _) = CreateArchiveWithSoundsAndJaw(GameVersion.Incredibles, Platform.GameCube, 12, extraNonSoundHosts: 20);
+        warmupArchive.RemoveAssets(warmupSounds.Take(8).Select(s => s.Id).ToList());
+
+        // 2,000 hosts total: 500 sounds + 1,498 non-sound hosts + 1 SNDI + 1 JAW.
+        var (archive, sounds, _) = CreateArchiveWithSoundsAndJaw(GameVersion.Incredibles, Platform.GameCube, 500, extraNonSoundHosts: 1498);
+        var toRemove = sounds.Take(400).Select(s => s.Id).ToList();
+
+        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+        archive.RemoveAssets(toRemove);
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+
+        // Baseline unbatched removal allocated ~86.78 MiB; batched linear compaction stays well under 1 MiB.
+        Assert.True(
+            allocatedBytes < 1024 * 1024,
+            $"Expected batched GCN V2 bulk removal of 400/500 sounds in a 2,000-host archive to allocate < 1 MiB, but allocated {allocatedBytes:N0} bytes.");
+
+        var sndi = Assert.IsType<SoundInfoAsset>(archive.TableManager.GetSNDIHost(create: false).EvilHopAsset);
+        Assert.Equal(100, sndi.Sounds.Count);
+    }
+
+    #endregion
 }

@@ -823,6 +823,7 @@ public class Archive : IDisposable
 
     public void RemoveAssets(IEnumerable<uint> assetIDs, bool removeSound = true)
     {
+        using var soundBatch = SoundManager.BeginSoundInfoBatch();
         foreach (var u in assetIDs.ToList())
             RemoveAsset(u, removeSound);
     }
@@ -1024,6 +1025,7 @@ public class Archive : IDisposable
     public void RemoveLayer(int index)
     {
         var assetIDs = GetLayerAssetIDs(index).Reverse().ToList();
+        using var soundBatch = SoundManager.BeginSoundInfoBatch();
         foreach (var assetID in assetIDs)
             RemoveAssetFromRepository(assetID, true);
         layerRepository.RemoveLayer(index);
