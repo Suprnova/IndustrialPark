@@ -12,6 +12,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using static IndustrialPark.Randomizer.RandomizerHelper;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -770,6 +771,96 @@ namespace IndustrialPark.Randomizer
 
             CommitAssetHosts(pickups);
             return true;
+        }
+
+        internal Dictionary<uint, Vector3> PlanScoobyPickupPositions(bool skipSprings, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var pickups = GetHostsByType(AssetType.Pickup)
+                .Where(IsSupportedPickupHost)
+                .ToList();
+
+            if (pickups.Count < 2)
+                return null;
+
+            VerifyPickupsScooby(ref pickups, skipSprings);
+
+            if (pickups.Count < 2)
+                return null;
+
+            var positions = new List<Vector3>(pickups.Count);
+            foreach (var host in pickups)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryGetPickupPosition(host, out var position))
+                    positions.Add(position);
+            }
+
+            if (positions.Count == 0)
+                return null;
+
+            var planned = new Dictionary<uint, Vector3>(pickups.Count);
+            foreach (var host in pickups)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int value = random.Next(0, positions.Count);
+                planned[host.AssetID] = positions[value];
+                positions.RemoveAt(value);
+            }
+
+            return planned;
+        }
+
+        internal bool ApplyScoobyPickupPositions(IReadOnlyDictionary<uint, Vector3> plannedPositions, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (plannedPositions == null || plannedPositions.Count == 0)
+                return false;
+
+            var mutated = new List<AssetHost>(plannedPositions.Count);
+            foreach (var host in GetHostsByType(AssetType.Pickup))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsSupportedPickupHost(host) && plannedPositions.TryGetValue(host.AssetID, out var targetPos))
+                {
+                    SetPickupPosition(host, targetPos);
+                    mutated.Add(host);
+                }
+            }
+
+            if (mutated.Count == 0)
+                return false;
+
+            CommitAssetHosts(mutated);
+            return true;
+        }
+
+        internal void CollectScoobyPowerupSlots(
+            HashSet<PickupReference> powerupsFrom,
+            IReadOnlyDictionary<uint, Vector3> plannedPositions,
+            List<ScoobyPowerupSlot> destination,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (LevelName == "s005" || powerupsFrom == null || powerupsFrom.Count == 0)
+                return;
+
+            foreach (var pkupHost in GetHostsByType(AssetType.Pickup))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (!TryGetPickupHash(pkupHost, out var hash) || !powerupsFrom.Contains((PickupReference)hash))
+                    continue;
+
+                Vector3 finalPos;
+                if (plannedPositions == null || !plannedPositions.TryGetValue(pkupHost.AssetID, out finalPos))
+                    TryGetPickupPosition(pkupHost, out finalPos);
+
+                destination.Add(new ScoobyPowerupSlot(CurrentFilePath, LevelName, pkupHost.AssetID, finalPos));
+            }
         }
 
         private static bool IsSupportedPickupHost(AssetHost host) =>
@@ -3408,8 +3499,27 @@ namespace IndustrialPark.Randomizer
             List<uint> powerupsTo,
             bool createBossHints,
             Dictionary<uint, List<AssetHost>> tokens,
-            Dictionary<uint, uint> pickEntries)
+            Dictionary<uint, uint> pickEntries) =>
+            RandomizePowerupLevels(
+                powerupsFrom,
+                powerupsTo,
+                createBossHints,
+                tokens,
+                pickEntries,
+                plannedAssignments: null,
+                cancellationToken: default);
+
+        public bool RandomizePowerupLevels(
+            HashSet<PickupReference> powerupsFrom,
+            List<uint> powerupsTo,
+            bool createBossHints,
+            Dictionary<uint, List<AssetHost>> tokens,
+            Dictionary<uint, uint> pickEntries,
+            IReadOnlyDictionary<uint, uint> plannedAssignments = null,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (LevelName == "s005") // mastermind 2
                 return false;
 
@@ -3420,17 +3530,52 @@ namespace IndustrialPark.Randomizer
             if (pickups.Count == 0)
                 return false;
 
+            bool anyPlaced = false;
+            List<int> validIndices = null;
+
             foreach (var pkupHost in pickups)
             {
-                TryGetPickupPosition(pkupHost, out var pkupPos);
-                int index;
-                do
-                {
-                    index = random.Next(powerupsTo.Count);
-                }
-                while (!ReplacementAllowedAt(LevelName, (PickupReference)powerupsTo[index], pkupPos.X, pkupPos.Y, pkupPos.Z));
+                cancellationToken.ThrowIfCancellationRequested();
 
-                uint selectedPickupId = powerupsTo[index];
+                uint selectedPickupId;
+                if (plannedAssignments != null)
+                {
+                    if (!plannedAssignments.TryGetValue(pkupHost.AssetID, out selectedPickupId))
+                        continue;
+
+                    if (powerupsTo != null)
+                    {
+                        int removeIndex = powerupsTo.IndexOf(selectedPickupId);
+                        if (removeIndex >= 0)
+                            powerupsTo.RemoveAt(removeIndex);
+                    }
+                }
+                else
+                {
+                    if (powerupsTo == null || powerupsTo.Count == 0)
+                        break;
+
+                    TryGetPickupPosition(pkupHost, out var pkupPos);
+                    validIndices?.Clear();
+                    for (int i = 0; i < powerupsTo.Count; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (ReplacementAllowedAt(LevelName, (PickupReference)powerupsTo[i], pkupPos.X, pkupPos.Y, pkupPos.Z))
+                        {
+                            validIndices ??= new List<int>(powerupsTo.Count);
+                            validIndices.Add(i);
+                        }
+                    }
+
+                    if (validIndices == null || validIndices.Count == 0)
+                        continue;
+
+                    int chosenCandidateIndex = validIndices[random.Next(validIndices.Count)];
+                    selectedPickupId = powerupsTo[chosenCandidateIndex];
+                    powerupsTo.RemoveAt(chosenCandidateIndex);
+                }
+
+                anyPlaced = true;
                 var selectedRef = (PickupReference)selectedPickupId;
                 byte shapeByte = BitConverter.GetBytes(selectedPickupId)[0];
                 float targetScale = selectedRef is PickupReference.Helmet or PickupReference.Knight_Helmet ? 2f : 1f;
@@ -3451,8 +3596,6 @@ namespace IndustrialPark.Randomizer
                         legacyPkup.ScaleY = targetScale;
                         legacyPkup.ScaleZ = targetScale;
                     });
-
-                powerupsTo.RemoveAt(index);
 
                 uint modelAssetId = 0;
                 string hipFolderName = "Powerups";
@@ -3625,7 +3768,7 @@ namespace IndustrialPark.Randomizer
                 }
             }
 
-            return true;
+            return anyPlaced;
         }
 
         public bool UnlockGroundskeeper()

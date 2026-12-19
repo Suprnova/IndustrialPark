@@ -93,8 +93,7 @@ namespace IndustrialPark.Randomizer
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var random = new Random((int)this.seed);
-                string message = PerformDirRandomizer(backupDir, destinationDir, progressBar, host, random, cancellationToken);
-                return RandomizerRunResult.Success(message, INI, RemoveFiles);
+                return PerformDirRandomizer(backupDir, destinationDir, progressBar, host, random, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -118,12 +117,25 @@ namespace IndustrialPark.Randomizer
         private static readonly Func<AssetKind, bool> Pass1WarpsOnlyFilter = static kind => kind.AssetType == AssetType.Portal;
         private static readonly Func<AssetKind, bool> Pass1TokensOnlyFilter = static kind =>
             kind.AssetType == AssetType.Model || kind.AssetType == AssetType.Texture;
+        private static readonly Func<AssetKind, bool> Pass1PickupsOnlyFilter = static kind => kind.AssetType == AssetType.Pickup;
         private static readonly Func<AssetKind, bool> Pass1WarpsAndTokensFilter = static kind =>
             kind.AssetType == AssetType.Portal ||
             kind.AssetType == AssetType.Model ||
             kind.AssetType == AssetType.Texture;
+        private static readonly Func<AssetKind, bool> Pass1WarpsAndPickupsFilter = static kind =>
+            kind.AssetType == AssetType.Portal ||
+            kind.AssetType == AssetType.Pickup;
+        private static readonly Func<AssetKind, bool> Pass1TokensAndPickupsFilter = static kind =>
+            kind.AssetType == AssetType.Model ||
+            kind.AssetType == AssetType.Texture ||
+            kind.AssetType == AssetType.Pickup;
+        private static readonly Func<AssetKind, bool> Pass1WarpsTokensAndPickupsFilter = static kind =>
+            kind.AssetType == AssetType.Portal ||
+            kind.AssetType == AssetType.Model ||
+            kind.AssetType == AssetType.Texture ||
+            kind.AssetType == AssetType.Pickup;
 
-        private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random, CancellationToken cancellationToken)
+        private RandomizerRunResult PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random, CancellationToken cancellationToken)
         {
             var runSettings = RandomizerRunSettings.From(settings);
 
@@ -137,7 +149,7 @@ namespace IndustrialPark.Randomizer
                     hipPaths.Add(hipPath);
                 }
 
-            bool needsPass1Scan = settings.Warps || settings.Include_MonsterTokens;
+            bool needsPass1Scan = settings.Warps || settings.Include_MonsterTokens || settings.Power_Up_Levels_Scooby;
             int totalSteps = (needsPass1Scan ? hipPaths.Count : 0) + hipPaths.Count * 2 + 4;
             progressBar.SetProgressBar(0, totalSteps, 1);
 
@@ -152,6 +164,17 @@ namespace IndustrialPark.Randomizer
 
             Dictionary<uint, List<AssetHost>> tokens = null;
             var pickEntries = new Dictionary<uint, uint>();
+
+            var scoobyPowerups = RandomizerHelper.ScoobyPowerupsFrom(
+                !settings.Skip_Slippers_Lampshade,
+                settings.Include_MonsterTokens,
+                settings.Include_GumSoap_Upgrades);
+            HashSet<PickupReference> powerupsFrom = settings.Power_Up_Levels_Scooby ? [.. scoobyPowerups] : null;
+            List<ScoobyPowerupSlot> scoobyPowerupSlots = settings.Power_Up_Levels_Scooby ? new List<ScoobyPowerupSlot>() : null;
+            Dictionary<string, Dictionary<uint, System.Numerics.Vector3>> precomputedScoobyPickupPositions =
+                settings.Power_Up_Levels_Scooby && settings.Pickups
+                    ? new Dictionary<string, Dictionary<uint, System.Numerics.Vector3>>(StringComparer.OrdinalIgnoreCase)
+                    : null;
 
             RandomizableArchive OpenHipFile(string hipPath, Func<AssetKind, bool> assetTypeFilter = null)
             {
@@ -208,19 +231,24 @@ namespace IndustrialPark.Randomizer
                     string levelName = fileNameWithoutExtension.ToLower();
                     bool needsWarps = settings.Warps && !FileInSecondBox(hipPath, runSettings.SkipFilesWarps);
                     bool needsTokens = settings.Include_MonsterTokens && (!platformVerified || game == GameVersion.N100F) && levelName != "h003";
+                    bool needsScoobyPowerups = settings.Power_Up_Levels_Scooby && (!platformVerified || game == GameVersion.N100F) && levelName != "s005";
 
-                    if (!needsWarps && !needsTokens && platformVerified)
+                    if (!needsWarps && !needsTokens && !needsScoobyPowerups && platformVerified)
                     {
                         progressBar.PerformStep($" | Skipping {fileNameWithoutExtension}...");
                         continue;
                     }
 
-                    Func<AssetKind, bool> pass1Filter = (needsWarps, needsTokens) switch
+                    Func<AssetKind, bool> pass1Filter = (needsWarps, needsTokens, needsScoobyPowerups) switch
                     {
-                        (true, true) => Pass1WarpsAndTokensFilter,
-                        (true, false) => Pass1WarpsOnlyFilter,
-                        (false, true) => Pass1TokensOnlyFilter,
-                        (false, false) => MetadataOnlyFilter
+                        (true, true, true) => Pass1WarpsTokensAndPickupsFilter,
+                        (true, true, false) => Pass1WarpsAndTokensFilter,
+                        (true, false, true) => Pass1WarpsAndPickupsFilter,
+                        (true, false, false) => Pass1WarpsOnlyFilter,
+                        (false, true, true) => Pass1TokensAndPickupsFilter,
+                        (false, true, false) => Pass1TokensOnlyFilter,
+                        (false, false, true) => Pass1PickupsOnlyFilter,
+                        (false, false, false) => MetadataOnlyFilter
                     };
 
                     using var hip = OpenHipFile(hipPath, pass1Filter);
@@ -254,6 +282,19 @@ namespace IndustrialPark.Randomizer
 
                     if (needsTokens)
                         hip.GetMonsterTokens(tokens);
+
+                    if (needsScoobyPowerups && game == GameVersion.N100F)
+                    {
+                        Dictionary<uint, System.Numerics.Vector3> plannedPositions = null;
+                        if (precomputedScoobyPickupPositions != null)
+                        {
+                            plannedPositions = hip.PlanScoobyPickupPositions(settings.Skip_Springs, cancellationToken);
+                            if (plannedPositions != null)
+                                precomputedScoobyPickupPositions[hipPath] = plannedPositions;
+                        }
+
+                        hip.CollectScoobyPowerupSlots(powerupsFrom, plannedPositions, scoobyPowerupSlots, cancellationToken);
+                    }
                 }
             }
             else if (hipPaths.Count > 0)
@@ -264,6 +305,26 @@ namespace IndustrialPark.Randomizer
                 scoobyPlatform = probe.Platform;
                 if (game == GameVersion.N100F)
                     tokens = new Dictionary<uint, List<AssetHost>>();
+            }
+
+            List<uint> powerupsTo = game != GameVersion.N100F ? null : [.. scoobyPowerups.Select(u => (uint)u)];
+            if (game != GameVersion.N100F)
+                powerupsFrom = null;
+
+            IReadOnlyDictionary<string, Dictionary<uint, uint>> plannedScoobyPowerupAssignments = null;
+            if (game == GameVersion.N100F && settings.Power_Up_Levels_Scooby)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var planResult = ScoobyPowerupAssignmentPlanner.Plan(scoobyPowerupSlots, powerupsTo, random, cancellationToken);
+                if (!planResult.IsSuccess)
+                {
+                    host.ReportDiagnostic(planResult.FailureDiagnostic);
+                    INI = null;
+                    RemoveFiles = null;
+                    return RandomizerRunResult.Failed(planResult.FailureDiagnostic.Message);
+                }
+
+                plannedScoobyPowerupAssignments = planResult.AssignmentsByArchive;
             }
 
             HashSet<string> uniqueWarpNames = new HashSet<string>();
@@ -430,14 +491,6 @@ namespace IndustrialPark.Randomizer
             var hops = new List<string>();
             bool isInPlace = RandomizerPathMapper.IsInPlace(backupDir, destinationDir);
 
-            var scoobyPowerups = RandomizerHelper.ScoobyPowerupsFrom(
-                !settings.Skip_Slippers_Lampshade,
-                settings.Include_MonsterTokens,
-                settings.Include_GumSoap_Upgrades);
-
-            List<uint> powerupsTo = game != GameVersion.N100F ? null : [.. scoobyPowerups.Select(u => (uint)u)];
-            HashSet<PickupReference> powerupsFrom = game != GameVersion.N100F ? null : [.. scoobyPowerups];
-
             foreach (string hipPath in hipPaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -477,9 +530,30 @@ namespace IndustrialPark.Randomizer
                         hip.UnlockGroundskeeper();
 
                     if (settings.Pickups) // scooby pickup positions should be before power ups
-                        hip.RandomizePickupPositions(settings.Skip_Springs);
+                    {
+                        if (precomputedScoobyPickupPositions != null &&
+                            precomputedScoobyPickupPositions.TryGetValue(hipPath, out var plannedPositions))
+                        {
+                            hip.ApplyScoobyPickupPositions(plannedPositions, cancellationToken);
+                        }
+                        else
+                        {
+                            hip.RandomizePickupPositions(settings.Skip_Springs);
+                        }
+                    }
                     if (settings.Power_Up_Levels_Scooby)
-                        hip.RandomizePowerupLevels(powerupsFrom, powerupsTo, settings.Power_Up_Levels_Scooby_Hints, tokens, pickEntries);
+                    {
+                        Dictionary<uint, uint> archiveAssignments = null;
+                        plannedScoobyPowerupAssignments?.TryGetValue(hipPath, out archiveAssignments);
+                        hip.RandomizePowerupLevels(
+                            powerupsFrom,
+                            powerupsTo,
+                            settings.Power_Up_Levels_Scooby_Hints,
+                            tokens,
+                            pickEntries,
+                            archiveAssignments,
+                            cancellationToken);
+                    }
 
                     if (settings.DontLookDown_Softlock)
                         hip.AddWarpGateToDontLookDown2();
@@ -521,7 +595,7 @@ namespace IndustrialPark.Randomizer
             
             progressBar.PerformStep();
 
-            return GetMessage(destinationDir, warpRandomizerOutput.Count != 0);
+            return RandomizerRunResult.Success(GetMessage(destinationDir, warpRandomizerOutput.Count != 0), INI, RemoveFiles);
         }
 
         private string GetMessage(string destinationDir, bool warpRandomizerOutput)
