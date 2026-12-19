@@ -114,6 +114,15 @@ namespace IndustrialPark.Randomizer
             }
         }
 
+        private static readonly Func<AssetKind, bool> MetadataOnlyFilter = static _ => false;
+        private static readonly Func<AssetKind, bool> Pass1WarpsOnlyFilter = static kind => kind.AssetType == AssetType.Portal;
+        private static readonly Func<AssetKind, bool> Pass1TokensOnlyFilter = static kind =>
+            kind.AssetType == AssetType.Model || kind.AssetType == AssetType.Texture;
+        private static readonly Func<AssetKind, bool> Pass1WarpsAndTokensFilter = static kind =>
+            kind.AssetType == AssetType.Portal ||
+            kind.AssetType == AssetType.Model ||
+            kind.AssetType == AssetType.Texture;
+
         private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random, CancellationToken cancellationToken)
         {
             var runSettings = RandomizerRunSettings.From(settings);
@@ -144,7 +153,7 @@ namespace IndustrialPark.Randomizer
             Dictionary<uint, List<AssetHost>> tokens = null;
             var pickEntries = new Dictionary<uint, uint>();
 
-            RandomizableArchive OpenHipFile(string hipPath)
+            RandomizableArchive OpenHipFile(string hipPath, Func<AssetKind, bool> assetTypeFilter = null)
             {
                 var archive = RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
                 {
@@ -152,6 +161,7 @@ namespace IndustrialPark.Randomizer
                     Host = host.ArchiveHost,
                     KnownGame = game,
                     KnownPlatform = scoobyPlatform,
+                    AssetTypeFilter = assetTypeFilter,
                     ResolveUnknownGame = candidates =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -193,7 +203,27 @@ namespace IndustrialPark.Randomizer
                 foreach (string hipPath in hipPaths)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    using var hip = OpenHipFile(hipPath);
+
+                    string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(hipPath);
+                    string levelName = fileNameWithoutExtension.ToLower();
+                    bool needsWarps = settings.Warps && !FileInSecondBox(hipPath, runSettings.SkipFilesWarps);
+                    bool needsTokens = settings.Include_MonsterTokens && (!platformVerified || game == GameVersion.N100F) && levelName != "h003";
+
+                    if (!needsWarps && !needsTokens && platformVerified)
+                    {
+                        progressBar.PerformStep($" | Skipping {fileNameWithoutExtension}...");
+                        continue;
+                    }
+
+                    Func<AssetKind, bool> pass1Filter = (needsWarps, needsTokens) switch
+                    {
+                        (true, true) => Pass1WarpsAndTokensFilter,
+                        (true, false) => Pass1WarpsOnlyFilter,
+                        (false, true) => Pass1TokensOnlyFilter,
+                        (false, false) => MetadataOnlyFilter
+                    };
+
+                    using var hip = OpenHipFile(hipPath, pass1Filter);
 
                     progressBar.PerformStep($" | Opening {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
 
@@ -207,9 +237,7 @@ namespace IndustrialPark.Randomizer
                             tokens = new Dictionary<uint, List<AssetHost>>();
                     }
 
-                    string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
-
-                    if (settings.Warps && !FileInSecondBox(hipPath, runSettings.SkipFilesWarps))
+                    if (needsWarps)
                     {
                         warpNames.AddRange(hip.GetWarpNames(toSkip));
                         var localMarkerNames =
@@ -224,14 +252,14 @@ namespace IndustrialPark.Randomizer
                         }
                     }
 
-                    if (settings.Include_MonsterTokens)
+                    if (needsTokens)
                         hip.GetMonsterTokens(tokens);
                 }
             }
             else if (hipPaths.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var probe = OpenHipFile(hipPaths[0]);
+                using var probe = OpenHipFile(hipPaths[0], MetadataOnlyFilter);
                 game = probe.Game;
                 scoobyPlatform = probe.Platform;
                 if (game == GameVersion.N100F)

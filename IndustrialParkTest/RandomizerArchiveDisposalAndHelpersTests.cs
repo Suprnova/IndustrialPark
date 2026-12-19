@@ -472,6 +472,373 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Randomizer_Pass1_WarpsOnly_DecodesOnlyPortalHostsAndMatchesUnfilteredWarpExtraction()
+    {
+        var backupDir = Path.Combine(tempRoot, "pass1_warps_only_backup");
+        var destDir = Path.Combine(tempRoot, "pass1_warps_only_dest");
+        Directory.CreateDirectory(destDir);
+
+        string bb01Path = Path.Combine(backupDir, "bb", "bb01.hip");
+        string jf01Path = Path.Combine(backupDir, "jf", "jf01.hip");
+
+        WriteSyntheticHip(bb01Path, GameVersion.BFBB, Platform.GameCube, CreateMixedLevelAssets("JF01", "HB01"));
+        WriteSyntheticHip(jf01Path, GameVersion.BFBB, Platform.GameCube, CreateMixedLevelAssets("BB01", "GL01"));
+
+        // Collect unfiltered reference warps directly from both archives.
+        var expectedWarps = new HashSet<string>();
+        foreach (string path in new[] { bb01Path, jf01Path })
+        {
+            using var unfiltered = RandomizableArchive.Open(path, new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance
+            }, new Random(1), tempRoot);
+            foreach (string warp in unfiltered.GetWarpNames([]))
+                expectedWarps.Add(warp);
+        }
+
+        var randomizer = new RandomizerEngine(0);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.settings.Warps = true;
+        randomizer.settings.Include_MonsterTokens = false;
+        randomizer.SetSeed("pass1-warps-only");
+
+        var opens = new List<OpenedArchiveSnapshot>();
+        randomizer.OnArchiveOpenedForTesting = archive => opens.Add(CaptureOpenSnapshot(archive));
+
+        var progress = new RecordingProgressBar();
+        var result = randomizer.PerformWithResult(backupDir, destDir, progress, new HeadlessRandomizerHost(editorFilesFolder: tempRoot), TestContext.Current.CancellationToken);
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+        Assert.Equal(progress.Max, progress.StepCount);
+
+        // 2 Pass 1 opens + 2 Pass 2 opens = 4 total opens.
+        Assert.Equal(4, opens.Count);
+
+        var pass1Opens = opens.Take(2).ToList();
+        var pass2Opens = opens.Skip(2).ToList();
+
+        Assert.All(pass1Opens, open =>
+        {
+            Assert.Equal(2, open.HostCount);
+            Assert.Equal([AssetType.Portal], open.AssetTypes);
+        });
+
+        // Pass 2 opens must remain completely unfiltered (2 portals + timer + counter + model + texture = 6 assets).
+        Assert.All(pass2Opens, open =>
+        {
+            Assert.Equal(6, open.HostCount);
+            Assert.Contains(AssetType.Timer, open.AssetTypes);
+            Assert.Contains(AssetType.Counter, open.AssetTypes);
+            Assert.Contains(AssetType.Model, open.AssetTypes);
+            Assert.Contains(AssetType.Texture, open.AssetTypes);
+            Assert.Contains(AssetType.Portal, open.AssetTypes);
+        });
+
+        Assert.All(opens, open =>
+        {
+            Assert.True(open.Archive.IsDisposed);
+            Assert.Null(open.Archive.LiveAssetSession);
+        });
+
+        // Verify warps_log.txt contains the exact same warp destinations as unfiltered extraction.
+        string warpsLog = File.ReadAllText(Path.Combine(destDir, "warps_log.txt"));
+        foreach (string warp in expectedWarps)
+            Assert.Contains($"[:{warp}]", warpsLog);
+
+        // Verify saved Pass 2 archives retained all 6 assets.
+        using var savedBb01 = RandomizableArchive.Open(Path.Combine(destDir, "bb", "bb01.hip"), new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            Host = HeadlessArchiveHost.Instance
+        }, new Random(1), tempRoot);
+        Assert.Equal(6, savedBb01.Hosts.Count());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Randomizer_Pass1_ScoobyMonsterTokens_FiltersToModelAndTextureAndPreservesExtraction(bool enableWarps)
+    {
+        var backupDir = Path.Combine(tempRoot, $"pass1_scooby_tokens_backup_{enableWarps}");
+        var destDir = Path.Combine(tempRoot, $"pass1_scooby_tokens_dest_{enableWarps}");
+        Directory.CreateDirectory(destDir);
+
+        string b001Path = Path.Combine(backupDir, "b0", "b001.hip");
+        string h003Path = Path.Combine(backupDir, "h0", "h003.hip");
+
+        WriteSyntheticHip(b001Path, GameVersion.N100F, Platform.GameCube, CreateMixedLevelAssets("H003"));
+        WriteSyntheticHip(h003Path, GameVersion.N100F, Platform.GameCube, CreateMixedLevelAssets("B001"));
+
+        // Verify filtered GetMonsterTokens output matches unfiltered output on b001.hip.
+        var unfilteredTokens = new Dictionary<uint, List<AssetHost>>();
+        var filteredTokens = new Dictionary<uint, List<AssetHost>>();
+        using (var unfiltered = RandomizableArchive.Open(b001Path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            Host = HeadlessArchiveHost.Instance
+        }, new Random(1), tempRoot))
+        {
+            unfiltered.GetMonsterTokens(unfilteredTokens);
+        }
+        using (var filtered = RandomizableArchive.Open(b001Path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            Host = HeadlessArchiveHost.Instance,
+            AssetTypeFilter = static kind => kind.AssetType == AssetType.Model || kind.AssetType == AssetType.Texture
+        }, new Random(1), tempRoot))
+        {
+            filtered.GetMonsterTokens(filteredTokens);
+        }
+        Assert.NotEmpty(unfilteredTokens);
+        Assert.Equal(unfilteredTokens.Keys.OrderBy(k => k), filteredTokens.Keys.OrderBy(k => k));
+        foreach (uint key in unfilteredTokens.Keys)
+            Assert.Equal(
+                unfilteredTokens[key].Select(h => h.AssetID).OrderBy(id => id),
+                filteredTokens[key].Select(h => h.AssetID).OrderBy(id => id));
+
+        var randomizer = new RandomizerEngine(1);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.settings.Warps = enableWarps;
+        randomizer.settings.Include_MonsterTokens = true;
+        randomizer.SetSeed("pass1-scooby-tokens");
+
+        var opens = new List<OpenedArchiveSnapshot>();
+        randomizer.OnArchiveOpenedForTesting = archive => opens.Add(CaptureOpenSnapshot(archive));
+
+        var progress = new RecordingProgressBar();
+        var result = randomizer.PerformWithResult(backupDir, destDir, progress, new HeadlessRandomizerHost(editorFilesFolder: tempRoot), TestContext.Current.CancellationToken);
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+        Assert.Equal(progress.Max, progress.StepCount);
+
+        // Pass 2 always opens both archives (last 2 opens); earlier opens are Pass 1.
+        Assert.True(opens.Count >= 3);
+        var pass1Opens = opens.Take(opens.Count - 2).ToList();
+        var pass2Opens = opens.Skip(opens.Count - 2).ToList();
+
+        var b001Pass1 = Assert.Single(pass1Opens, o => o.LevelName == "b001");
+        if (enableWarps)
+        {
+            Assert.Equal(3, b001Pass1.HostCount);
+            Assert.Equal([AssetType.Model, AssetType.Portal, AssetType.Texture], b001Pass1.AssetTypes.OrderBy(t => t.ToString()).ToArray());
+
+            var h003Pass1 = Assert.Single(pass1Opens, o => o.LevelName == "h003");
+            Assert.Equal(1, h003Pass1.HostCount);
+            Assert.Equal([AssetType.Portal], h003Pass1.AssetTypes);
+        }
+        else
+        {
+            Assert.Equal(2, b001Pass1.HostCount);
+            Assert.Equal([AssetType.Model, AssetType.Texture], b001Pass1.AssetTypes.OrderBy(t => t.ToString()).ToArray());
+
+            var h003Pass1 = pass1Opens.SingleOrDefault(o => o.LevelName == "h003");
+            if (h003Pass1 != null)
+            {
+                // Only opened if filesystem enumeration visited h003 before platformVerified; must decode 0 hosts.
+                Assert.Same(pass1Opens[0], h003Pass1);
+                Assert.Equal(0, h003Pass1.HostCount);
+                Assert.Empty(h003Pass1.AssetTypes);
+            }
+        }
+
+        // Pass 2 opens must remain unfiltered (5 assets: 1 portal + timer + counter + model + texture).
+        Assert.All(pass2Opens, open => Assert.Equal(5, open.HostCount));
+        Assert.All(opens, open =>
+        {
+            Assert.True(open.Archive.IsDisposed);
+            Assert.Null(open.Archive.LiveAssetSession);
+        });
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, "G.CheatPlayerSwitch=")]
+    [InlineData(GameVersion.N100F, Platform.PlayStation2, "eSPECIAL_Spring=")]
+    public void Randomizer_NonPass1Probe_DecodesZeroHostsWhileDetectingGameAndPlatform(
+        GameVersion expectedGame,
+        Platform expectedPlatform,
+        string expectedIniKeyPrefix)
+    {
+        var backupDir = Path.Combine(tempRoot, $"probe_only_backup_{expectedGame}_{expectedPlatform}");
+        var destDir = Path.Combine(tempRoot, $"probe_only_dest_{expectedGame}_{expectedPlatform}");
+        Directory.CreateDirectory(destDir);
+
+        WriteSyntheticHip(Path.Combine(backupDir, "bb", "bb01.hip"), expectedGame, expectedPlatform, CreateMixedLevelAssets("JF01"));
+        WriteSyntheticHip(Path.Combine(backupDir, "jf", "jf01.hip"), expectedGame, expectedPlatform, CreateMixedLevelAssets("BB01"));
+
+        var randomizer = new RandomizerEngine(expectedGame == GameVersion.N100F ? 1 : 0);
+        randomizer.settings.SetAllFalse();
+        randomizer.settings.skipFiles = [];
+        randomizer.settings.skipFilesWarps = [];
+        randomizer.settings.Warps = false;
+        randomizer.settings.Include_MonsterTokens = false;
+        randomizer.SetSeed("probe-zero-hosts");
+
+        var opens = new List<OpenedArchiveSnapshot>();
+        randomizer.OnArchiveOpenedForTesting = archive => opens.Add(CaptureOpenSnapshot(archive));
+
+        var progress = new RecordingProgressBar();
+        var result = randomizer.PerformWithResult(backupDir, destDir, progress, new HeadlessRandomizerHost(editorFilesFolder: tempRoot), TestContext.Current.CancellationToken);
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+        Assert.Equal(progress.Max, progress.StepCount);
+
+        // 1 metadata probe + 2 Pass 2 opens = 3 total opens.
+        Assert.Equal(3, opens.Count);
+
+        var probe = opens[0];
+        Assert.Equal(0, probe.HostCount);
+        Assert.Empty(probe.AssetTypes);
+        Assert.Equal(expectedGame, probe.Game);
+        Assert.Equal(expectedPlatform, probe.Platform);
+
+        // INI confirms detected GameVersion was propagated downstream.
+        Assert.Contains(expectedIniKeyPrefix, result.Ini);
+
+        // Pass 2 opens must remain completely unfiltered (5 assets each).
+        Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
+        Assert.All(opens, open =>
+        {
+            Assert.True(open.Archive.IsDisposed);
+            Assert.Null(open.Archive.LiveAssetSession);
+        });
+    }
+
+    [Fact]
+    public void Randomizer_Pass1_SkipsSkipFilesWarpsAfterPlatformVerifiedAndKeepsProgressAndDisposalAligned()
+    {
+        var backupDir = Path.Combine(tempRoot, "pass1_skip_warps_backup");
+        var destDir = Path.Combine(tempRoot, "pass1_skip_warps_dest");
+        Directory.CreateDirectory(destDir);
+
+        WriteSyntheticHip(Path.Combine(backupDir, "bb", "bb01.hip"), GameVersion.BFBB, Platform.GameCube, CreateMixedLevelAssets("JF01"));
+        WriteSyntheticHip(Path.Combine(backupDir, "jf", "jf01.hip"), GameVersion.BFBB, Platform.GameCube, CreateMixedLevelAssets("HB01"));
+        WriteSyntheticHip(Path.Combine(backupDir, "hb", "hb01.hip"), GameVersion.BFBB, Platform.GameCube, CreateMixedLevelAssets("BB01"));
+
+        // Case 1: All 3 levels are in skipFilesWarps with Warps=true, Include_MonsterTokens=false.
+        // Regardless of filesystem enumeration order, the first archive opens with 0 decoded hosts
+        // to verify Game/Platform, and the remaining 2 archives are skipped completely in Pass 1.
+        {
+            var randomizer = new RandomizerEngine(0);
+            randomizer.settings.SetAllFalse();
+            randomizer.settings.skipFiles = [];
+            randomizer.settings.skipFilesWarps = ["bb01", "jf01", "hb01"];
+            randomizer.settings.Warps = true;
+            randomizer.settings.Include_MonsterTokens = false;
+            randomizer.SetSeed("pass1-skip-all-warps");
+
+            var opens = new List<OpenedArchiveSnapshot>();
+            randomizer.OnArchiveOpenedForTesting = archive => opens.Add(CaptureOpenSnapshot(archive));
+
+            var progress = new RecordingProgressBar();
+            var result = randomizer.PerformWithResult(backupDir, destDir, progress, new HeadlessRandomizerHost(editorFilesFolder: tempRoot), TestContext.Current.CancellationToken);
+
+            Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+            Assert.Equal(progress.Max, progress.StepCount);
+
+            // 1 Pass 1 metadata probe + 3 Pass 2 opens = 4 total opens (2 Pass 1 opens skipped).
+            Assert.Equal(4, opens.Count);
+            Assert.Equal(0, opens[0].HostCount);
+            Assert.Empty(opens[0].AssetTypes);
+            Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
+            Assert.All(opens, open =>
+            {
+                Assert.True(open.Archive.IsDisposed);
+                Assert.Null(open.Archive.LiveAssetSession);
+            });
+        }
+
+        // Case 2: Non-Scooby (BFBB) with Include_MonsterTokens=true, Warps=false.
+        // First archive decodes only Model/Texture (game not yet verified), remaining 2 are skipped after BFBB is verified.
+        {
+            var destDir2 = Path.Combine(tempRoot, "pass1_skip_non_scooby_dest");
+            Directory.CreateDirectory(destDir2);
+
+            var randomizer = new RandomizerEngine(0);
+            randomizer.settings.SetAllFalse();
+            randomizer.settings.skipFiles = [];
+            randomizer.settings.skipFilesWarps = [];
+            randomizer.settings.Warps = false;
+            randomizer.settings.Include_MonsterTokens = true;
+            randomizer.SetSeed("pass1-non-scooby-tokens");
+
+            var opens = new List<OpenedArchiveSnapshot>();
+            randomizer.OnArchiveOpenedForTesting = archive => opens.Add(CaptureOpenSnapshot(archive));
+
+            var progress = new RecordingProgressBar();
+            var result = randomizer.PerformWithResult(backupDir, destDir2, progress, new HeadlessRandomizerHost(editorFilesFolder: tempRoot), TestContext.Current.CancellationToken);
+
+            Assert.Equal(RandomizerRunStatus.Succeeded, result.Status);
+            Assert.Equal(progress.Max, progress.StepCount);
+
+            // 1 Pass 1 open (before platformVerified) + 3 Pass 2 opens = 4 total opens.
+            Assert.Equal(4, opens.Count);
+            Assert.Equal(2, opens[0].HostCount);
+            Assert.Equal([AssetType.Model, AssetType.Texture], opens[0].AssetTypes.OrderBy(t => t.ToString()).ToArray());
+            Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
+            Assert.All(opens, open =>
+            {
+                Assert.True(open.Archive.IsDisposed);
+                Assert.Null(open.Archive.LiveAssetSession);
+            });
+        }
+    }
+
+    private static OpenedArchiveSnapshot CaptureOpenSnapshot(RandomizableArchive archive) =>
+        new(
+            archive,
+            Path.GetFileNameWithoutExtension(archive.CurrentFilePath).ToLowerInvariant(),
+            archive.Game,
+            archive.Platform,
+            archive.Hosts.Count(),
+            archive.Hosts.Select(h => h.AssetType).Distinct().ToArray());
+
+    private static List<Asset> CreateMixedLevelAssets(params string[] warpDestinationLevels)
+    {
+        var assets = new List<Asset>
+        {
+            new AssetTIMR("TEST_TIMR_01") { Time = 5.0f },
+            new AssetCNTR("TEST_CNTR_01"),
+            new AssetGeneric("monster_token.dff", AssetType.Model, [1, 2, 3, 4]),
+            new AssetGeneric("monster_token_tex.RW3", AssetType.Texture, [5, 6, 7, 8])
+        };
+
+        for (int i = 0; i < warpDestinationLevels.Length; i++)
+            assets.Add(new AssetPORT($"TEST_PORT_{i + 1:D2}") { DestinationLevel = warpDestinationLevels[i] });
+
+        return assets;
+    }
+
+    private sealed record OpenedArchiveSnapshot(
+        RandomizableArchive Archive,
+        string LevelName,
+        GameVersion Game,
+        Platform Platform,
+        int HostCount,
+        AssetType[] AssetTypes);
+
+    private sealed class RecordingProgressBar : IProgressBar
+    {
+        public int Max { get; private set; }
+        public int StepCount { get; private set; }
+
+        public void SetProgressBar(int min, int max, int step)
+        {
+            Max = max;
+            StepCount = 0;
+        }
+
+        public void PerformStep(string label = "")
+        {
+            StepCount++;
+        }
+    }
+
     private static List<Asset> CreateLevelAssets(string warpDestinationLevel)
     {
         return
