@@ -115,6 +115,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             .ToList();
 
         var errors = new List<string>();
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All (Wav)",
             async (progress, ct) =>
@@ -127,9 +128,14 @@ public sealed partial class ArchiveMediaTransferCoordinator
 
                     try
                     {
+                        string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(
+                            outputFolder,
+                            item.assetName,
+                            usedFileNames,
+                            ".wav");
                         await exportSoundToWavAsync(
                             item.Data,
-                            Path.Combine(outputFolder, item.assetName + ".wav"),
+                            destinationPath,
                             progress,
                             ct).ConfigureAwait(false);
                     }
@@ -186,6 +192,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             .ToList();
 
         var errors = new List<string>();
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All (Raw)",
             (progress, ct) =>
@@ -197,7 +204,8 @@ public sealed partial class ArchiveMediaTransferCoordinator
                     progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.FileName));
                     try
                     {
-                        writeBytes(Path.Combine(outputFolder, item.FileName), item.Data);
+                        string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
+                        writeBytes(destinationPath, item.Data);
                     }
                     catch (Exception ex)
                     {

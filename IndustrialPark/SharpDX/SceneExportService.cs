@@ -222,6 +222,7 @@ internal static class SceneExportService
 
         int total = snapshot.Items.Count;
         int completed = 0;
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var item in snapshot.Items)
         {
@@ -242,18 +243,24 @@ internal static class SceneExportService
                     parsedSectionsCache[item.Payload] = sections;
                 }
 
+                string extension = format != null && !string.IsNullOrWhiteSpace(format.FileExtension)
+                    ? "." + format.FileExtension.TrimStart('.')
+                    : null;
+                string filePath = ExportPathSanitizer.CombineSafeUniquePath(
+                    folderName,
+                    item.AssetName,
+                    usedFileNames,
+                    extension);
+
                 if (exportModel != null)
                 {
-                    string filePath = format != null
-                        ? Path.Combine(folderName, item.AssetName + "." + format.FileExtension)
-                        : Path.Combine(folderName, item.AssetName);
                     exportModel(filePath, sections, item.World);
                 }
                 else
                 {
                     Assimp_IO.ExportAssimp(
                         assimpContext,
-                        Path.Combine(folderName, item.AssetName + "." + format.FileExtension),
+                        filePath,
                         sections, true, format, textureExtension, item.World);
                 }
             }

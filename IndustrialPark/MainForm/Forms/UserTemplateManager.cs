@@ -229,35 +229,10 @@ namespace IndustrialPark
                 buttonDelete_Click(sender, e);
         }
 
-        private static readonly char[] ExtraInvalidFileNameChars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
         private const int MaxTemplateFileNameLength = 200;
 
-        internal static string SanitizeTemplateFileName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                return string.Empty;
-
-            var invalidChars = new HashSet<char>(Path.GetInvalidFileNameChars());
-            foreach (char c in ExtraInvalidFileNameChars)
-                invalidChars.Add(c);
-
-            var chars = new char[name.Length];
-            for (int i = 0; i < name.Length; i++)
-            {
-                char c = name[i];
-                chars[i] = (c < 32 || invalidChars.Contains(c)) ? '_' : c;
-            }
-
-            string sanitized = new string(chars).Trim().TrimEnd('.');
-            while (sanitized.Contains("..", StringComparison.Ordinal))
-                sanitized = sanitized.Replace("..", "_", StringComparison.Ordinal);
-
-            sanitized = sanitized.Trim().TrimEnd('.');
-            if (sanitized.Length > MaxTemplateFileNameLength)
-                sanitized = sanitized[..MaxTemplateFileNameLength].TrimEnd(' ', '.');
-
-            return sanitized;
-        }
+        internal static string SanitizeTemplateFileName(string name) =>
+            ExportPathSanitizer.SanitizeFileName(name, fallbackName: string.Empty, maxLength: MaxTemplateFileNameLength);
 
         internal static string BuildTemplateFileName(IEnumerable<AssetClipboard> clipboard)
         {

@@ -285,12 +285,12 @@ namespace IndustrialPark.Assets
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var path = Path.Combine(folderName, entry.FileBaseName);
+                string safeBaseName = ExportPathSanitizer.SanitizeFileName(entry.FileBaseName);
                 string newpath;
                 int k = 0;
                 do
                 {
-                    newpath = path + "_" + k.ToString();
+                    newpath = ExportPathSanitizer.CombineSafePath(folderName, safeBaseName, "_" + k.ToString());
                     k++;
                 }
                 while (File.Exists(newpath));

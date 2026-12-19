@@ -1354,20 +1354,25 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     private static void ExtractAssetsToFolders(List<AssetRecord> assets, string unpackFolder, bool multiFolder)
     {
         string directoryToUnpack = Path.Combine(unpackFolder, "files");
+        var usedFileNamesByDir = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var record in assets)
         {
             if (multiFolder)
-                directoryToUnpack = Path.Combine(unpackFolder, GetIniAssetTypeName(record));
+                directoryToUnpack = ExportPathSanitizer.CombineSafePath(unpackFolder, GetIniAssetTypeName(record));
 
             if (!Directory.Exists(directoryToUnpack))
                 Directory.CreateDirectory(directoryToUnpack);
 
-            string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
-            foreach (char c in Path.GetInvalidFileNameChars())
-                assetFileName = assetFileName.Replace(c, '_');
+            if (!usedFileNamesByDir.TryGetValue(directoryToUnpack, out var usedFileNames))
+            {
+                usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                usedFileNamesByDir[directoryToUnpack] = usedFileNames;
+            }
 
-            File.WriteAllBytes(Path.Combine(directoryToUnpack, assetFileName), record.Data ?? []);
+            string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
+            string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(directoryToUnpack, assetFileName, usedFileNames);
+            File.WriteAllBytes(destinationPath, record.Data ?? []);
         }
     }
 

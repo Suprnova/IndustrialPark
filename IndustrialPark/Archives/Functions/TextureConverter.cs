@@ -942,6 +942,7 @@ public static class TextureConverter
         int completed = 0;
 
         var names = new HashSet<string>();
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fallback = new List<NamedTexture>();
         foreach (var texture in textureList)
         {
@@ -956,7 +957,7 @@ public static class TextureConverter
             var decoded = DecodeNative(texture.Native, false);
             if (decoded.HasValue)
             {
-                SavePng(texture.Name, decoded.Value, folder);
+                SavePng(texture.Name, decoded.Value, folder, usedFileNames);
                 completed++;
                 progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
             }
@@ -973,16 +974,19 @@ public static class TextureConverter
             DecodeFallback(fallback, false, (name, texture) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                SavePng(name, texture, folder);
+                SavePng(name, texture, folder, usedFileNames);
                 completed++;
                 progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, name));
             });
         }
     }
 
-    private static void SavePng(string name, DecodedTexture texture, string folder)
+    private static void SavePng(string name, DecodedTexture texture, string folder, ISet<string> usedFileNames = null)
     {
         using var bitmap = CreateBitmap(texture);
-        bitmap.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+        string destinationPath = usedFileNames != null
+            ? ExportPathSanitizer.CombineSafeUniquePath(folder, name, usedFileNames, ".png")
+            : ExportPathSanitizer.CombineSafePath(folder, name, ".png");
+        bitmap.Save(destinationPath, ImageFormat.Png);
     }
 }

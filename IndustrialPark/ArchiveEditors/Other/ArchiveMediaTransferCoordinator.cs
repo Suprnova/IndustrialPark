@@ -74,6 +74,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
     {
         writeBytes ??= File.WriteAllBytes;
         var errors = new List<string>();
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < exportItems.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -87,7 +88,8 @@ public sealed partial class ArchiveMediaTransferCoordinator
             {
                 try
                 {
-                    writeBytes(Path.Combine(outputFolder, item.FileName), item.Data ?? []);
+                    string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
+                    writeBytes(destinationPath, item.Data ?? []);
                 }
                 catch (Exception ex)
                 {
