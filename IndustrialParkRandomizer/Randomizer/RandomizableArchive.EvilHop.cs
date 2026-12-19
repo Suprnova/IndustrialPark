@@ -752,15 +752,21 @@ namespace IndustrialPark.Randomizer
                     positions.Add(position);
             }
 
+            var removedPickupIds = Game.IsIncrediblesOrTssm()
+                ? new HashSet<AssetId>(pickups.Count)
+                : null;
+
             foreach (var host in pickups)
             {
                 int value = random.Next(0, positions.Count);
                 SetPickupPosition(host, positions[value]);
                 positions.RemoveAt(value);
 
-                if (Game.IsIncrediblesOrTssm())
-                    RemoveFromVolume(host.AssetID);
+                removedPickupIds?.Add(new AssetId(host.AssetID));
             }
+
+            if (removedPickupIds is { Count: > 0 })
+                RemoveFromVolumes(removedPickupIds);
 
             CommitAssetHosts(pickups);
             return true;
@@ -1947,21 +1953,26 @@ namespace IndustrialPark.Randomizer
 
         #region Wave 2 Passes (Group, Position, Villain, Cutscene, Gate, Playlist, N100F)
 
-        private void RemoveFromVolume(uint assetID)
+        private void RemoveFromVolumes(HashSet<AssetId> assetIds)
         {
+            if (assetIds == null || assetIds.Count == 0)
+                return;
+
             var volumeGroups = GetHostsWhere(h =>
                 h.AssetType == AssetType.Group &&
                 h.AssetName.Contains("volume", StringComparison.OrdinalIgnoreCase));
+
+            if (volumeGroups.Count == 0)
+                return;
 
             MutateHosts<GroupAsset>(
                 volumeGroups,
                 (_, group) =>
                 {
-                    var target = new AssetId(assetID);
                     bool removed = false;
                     for (int i = group.Items.Count - 1; i >= 0; i--)
                     {
-                        if (group.Items[i] == target)
+                        if (assetIds.Contains(group.Items[i]))
                         {
                             group.Items.RemoveAt(i);
                             removed = true;

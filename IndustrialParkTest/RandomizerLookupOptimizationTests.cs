@@ -401,6 +401,315 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         output.WriteLine($"RandomizeSounds       500 hosts: median={snd500.MedianMs:F3} ms, mean={snd500.MeanMs:F3} ms, alloc={snd500.MedianBytes:N0} B (time ratio={snd500.MedianMs / Math.Max(snd250.MedianMs, 0.0001):F2}x, alloc ratio={snd500.MedianBytes / Math.Max((double)snd250.MedianBytes, 1.0):F2}x)");
     }
 
+    [Theory]
+    [InlineData(GameVersion.TSSM)]
+    [InlineData(GameVersion.Incredibles)]
+    public void RandomizePickupPositions_BatchesVolumeGroupRemoval_PreservesDeterminismAndNonPickupItems(GameVersion game)
+    {
+        var sourcePath = Path.Combine(tempRoot, $"pickup_vol_{game}.hip");
+
+        var pickup1 = new AssetPKUP("PKUP_01", game, new SharpVector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
+        var pickup2 = new AssetPKUP("PKUP_02", game, new SharpVector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
+        var pickup3 = new AssetPKUP("PKUP_03", game, new SharpVector3(70f, 80f, 90f), AssetTemplate.Manliness_Yellow);
+        var pickup4 = new AssetPKUP("PKUP_04", game, new SharpVector3(100f, 110f, 120f), AssetTemplate.Manliness_Purple);
+
+        var simpA = new AssetSIMP("SIMP_KEEP_A", new SharpVector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
+        var simpB = new AssetSIMP("SIMP_KEEP_B", new SharpVector3(2f, 0f, 0f), AssetTemplate.Simple_Object);
+        var simpC = new AssetSIMP("SIMP_KEEP_C", new SharpVector3(3f, 0f, 0f), AssetTemplate.Simple_Object);
+
+        var mixedVolumeGroup = new AssetGRUP("TEST_VOLUME_MIXED")
+        {
+            Items =
+            [
+                simpA.assetID,
+                pickup1.assetID,
+                pickup2.assetID,
+                pickup1.assetID, // duplicate pickup reference
+                simpB.assetID,
+                pickup3.assetID,
+                pickup3.assetID, // duplicate pickup reference
+                simpC.assetID,
+                pickup4.assetID
+            ]
+        };
+
+        var onlyPickupsVolumeGroup = new AssetGRUP("lower_volume_only_pickups")
+        {
+            Items =
+            [
+                pickup2.assetID,
+                pickup4.assetID,
+                pickup2.assetID // duplicate pickup reference
+            ]
+        };
+
+        var untouchedVolumeGroup = new AssetGRUP("UNTOUCHED_VOLUME_GRUP")
+        {
+            Items = [simpA.assetID, simpC.assetID]
+        };
+
+        var nonVolumeGroup = new AssetGRUP("REGULAR_GRUP")
+        {
+            Items = [pickup1.assetID, simpA.assetID, pickup2.assetID, simpB.assetID]
+        };
+
+        WriteSyntheticHip(
+            sourcePath,
+            game,
+            Platform.GameCube,
+            [
+                pickup1,
+                pickup2,
+                pickup3,
+                pickup4,
+                simpA,
+                simpB,
+                simpC,
+                mixedVolumeGroup,
+                onlyPickupsVolumeGroup,
+                untouchedVolumeGroup,
+                nonVolumeGroup
+            ]);
+
+        const int seed = 4242;
+        var archive = OpenRandomizable(sourcePath, game, Platform.GameCube, seed);
+
+        // Compute exact expected pickup positions in host iteration order using the same RNG seed.
+        static Vector3 ReadPickupPosition(AssetHost host)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+                return evilPickup.Position;
+            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+                return new Vector3(legacyPickup.PositionX, legacyPickup.PositionY, legacyPickup.PositionZ);
+            throw new InvalidOperationException($"Unsupported pickup host {host.AssetName}.");
+        }
+
+        var orderedPickups = archive.GetHostsByType(AssetType.Pickup);
+        Assert.Equal(4, orderedPickups.Count);
+        var initialPositions = orderedPickups
+            .Select(ReadPickupPosition)
+            .ToList();
+        var expectedPositions = new Dictionary<uint, Vector3>(orderedPickups.Count);
+        var expectedRng = new Random(seed);
+        var remainingPositions = new List<Vector3>(initialPositions);
+        foreach (var host in orderedPickups)
+        {
+            int idx = expectedRng.Next(0, remainingPositions.Count);
+            expectedPositions[host.AssetID] = remainingPositions[idx];
+            remainingPositions.RemoveAt(idx);
+        }
+
+        // Track AssetPropertyChanged commit notifications per group host.
+        var commitCounts = new Dictionary<uint, int>
+        {
+            [mixedVolumeGroup.assetID] = 0,
+            [onlyPickupsVolumeGroup.assetID] = 0,
+            [untouchedVolumeGroup.assetID] = 0,
+            [nonVolumeGroup.assetID] = 0
+        };
+        foreach (var groupId in commitCounts.Keys.ToList())
+        {
+            var groupHost = archive.GetAssetHost(groupId);
+            groupHost.AssetPropertyChanged += _ => commitCounts[groupId]++;
+        }
+
+        Assert.True(archive.RandomizePickupPositions(skipSprings: false));
+
+        // Verify exact seeded pickup positions.
+        foreach (var (pickupId, expectedPos) in expectedPositions)
+            AssertVectorEqual(expectedPos, ReadPickupPosition(archive.GetAssetHost(pickupId)));
+
+        // Verify batched single-commit behavior and zero commits on untouched/non-volume groups.
+        Assert.Equal(1, commitCounts[mixedVolumeGroup.assetID]);
+        Assert.Equal(1, commitCounts[onlyPickupsVolumeGroup.assetID]);
+        Assert.Equal(0, commitCounts[untouchedVolumeGroup.assetID]);
+        Assert.Equal(0, commitCounts[nonVolumeGroup.assetID]);
+
+        // Save and reload via EvilHop to verify serialized round-trip.
+        var outPath1 = Path.Combine(tempRoot, $"pickup_vol_{game}_out1.hip");
+        archive.Save(outPath1);
+
+        using (var fs = File.OpenRead(outPath1))
+        {
+            var evilArchive = EvilArchive.Load(fs, Serializer.Create(game, Platform.GameCube));
+            var groups = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).OfType<GroupAsset>()
+                .ToDictionary(g => g.Id.Value);
+
+            Assert.Equal(
+                [new AssetId(simpA.assetID), new AssetId(simpB.assetID), new AssetId(simpC.assetID)],
+                groups[mixedVolumeGroup.assetID].Items);
+            Assert.Empty(groups[onlyPickupsVolumeGroup.assetID].Items);
+            Assert.Equal(
+                [new AssetId(simpA.assetID), new AssetId(simpC.assetID)],
+                groups[untouchedVolumeGroup.assetID].Items);
+            Assert.Equal(
+                [new AssetId(pickup1.assetID), new AssetId(simpA.assetID), new AssetId(pickup2.assetID), new AssetId(simpB.assetID)],
+                groups[nonVolumeGroup.assetID].Items);
+        }
+
+        // Verify exact determinism across repeated runs with the same seed.
+        var archive2 = OpenRandomizable(sourcePath, game, Platform.GameCube, seed);
+        Assert.True(archive2.RandomizePickupPositions(skipSprings: false));
+        var outPath2 = Path.Combine(tempRoot, $"pickup_vol_{game}_out2.hip");
+        archive2.Save(outPath2);
+        Assert.Equal(
+            ReadDeterministicArchiveSnapshot(outPath1, game),
+            ReadDeterministicArchiveSnapshot(outPath2, game));
+    }
+
+    [Fact]
+    public void RandomizePickupPositions_EmptyOrFilteredPickups_DoesNotTouchVolumeGroups()
+    {
+        // Case 1: Fewer than 2 pickups in TSSM archive (returns false, volume group untouched).
+        var singlePath = Path.Combine(tempRoot, "single_pkup.hip");
+        var onlyPickup = new AssetPKUP("SOLO_PKUP", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
+        var singleVolume = new AssetGRUP("SOLO_VOLUME_GRUP") { Items = [onlyPickup.assetID] };
+        WriteSyntheticHip(singlePath, GameVersion.TSSM, Platform.GameCube, [onlyPickup, singleVolume]);
+
+        var singleArchive = OpenRandomizable(singlePath, GameVersion.TSSM, Platform.GameCube, 101);
+        int singleCommits = 0;
+        singleArchive.GetAssetHost(singleVolume.assetID).AssetPropertyChanged += _ => singleCommits++;
+
+        Assert.False(singleArchive.RandomizePickupPositions(skipSprings: false));
+        Assert.Equal(0, singleCommits);
+        Assert.Equal(
+            [new AssetId(onlyPickup.assetID)],
+            Assert.IsAssignableFrom<GroupAsset>(singleArchive.GetAssetHost(singleVolume.assetID).EvilHopAsset).Items);
+
+        // Case 2: Zero pickups in Incredibles archive (returns false, volume group untouched).
+        var emptyPath = Path.Combine(tempRoot, "empty_pkup.hip");
+        var simp = new AssetSIMP("ONLY_SIMP", new SharpVector3(0f, 0f, 0f), AssetTemplate.Simple_Object);
+        var emptyVolume = new AssetGRUP("EMPTY_VOLUME_GRUP") { Items = [simp.assetID] };
+        WriteSyntheticHip(emptyPath, GameVersion.Incredibles, Platform.GameCube, [simp, emptyVolume]);
+
+        var emptyArchive = OpenRandomizable(emptyPath, GameVersion.Incredibles, Platform.GameCube, 102);
+        int emptyCommits = 0;
+        emptyArchive.GetAssetHost(emptyVolume.assetID).AssetPropertyChanged += _ => emptyCommits++;
+
+        Assert.False(emptyArchive.RandomizePickupPositions(skipSprings: false));
+        Assert.Equal(0, emptyCommits);
+        Assert.Equal(
+            [new AssetId(simp.assetID)],
+            Assert.IsAssignableFrom<GroupAsset>(emptyArchive.GetAssetHost(emptyVolume.assetID).EvilHopAsset).Items);
+
+        // Case 3: TSSM am04 where VerifyPickupsMovie filters out all pickups (hash 0x60F808B7),
+        // leaving pickups empty so RemoveFromVolumes is skipped and volume groups are untouched.
+        var am04Path = Path.Combine(tempRoot, "am04.hip");
+        var filtered1 = new AssetPKUP("AM04_FILTERED_01", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), AssetTemplate.Manliness_Red)
+        {
+            PickReferenceID = 0x60F808B7u
+        };
+        var filtered2 = new AssetPKUP("AM04_FILTERED_02", GameVersion.TSSM, new SharpVector3(4f, 5f, 6f), AssetTemplate.Manliness_Blue)
+        {
+            PickReferenceID = 0x60F808B7u
+        };
+        var am04Volume = new AssetGRUP("AM04_VOLUME_GRUP") { Items = [filtered1.assetID, filtered2.assetID] };
+        WriteSyntheticHip(am04Path, GameVersion.TSSM, Platform.GameCube, [filtered1, filtered2, am04Volume]);
+
+        var am04Archive = OpenRandomizable(am04Path, GameVersion.TSSM, Platform.GameCube, 103);
+        int am04Commits = 0;
+        am04Archive.GetAssetHost(am04Volume.assetID).AssetPropertyChanged += _ => am04Commits++;
+
+        Assert.True(am04Archive.RandomizePickupPositions(skipSprings: false));
+        Assert.Equal(0, am04Commits);
+        Assert.Equal(
+            [new AssetId(filtered1.assetID), new AssetId(filtered2.assetID)],
+            Assert.IsAssignableFrom<GroupAsset>(am04Archive.GetAssetHost(am04Volume.assetID).EvilHopAsset).Items);
+    }
+
+    [Fact]
+    public void RandomizePickupPositions_Bfbb_DoesNotModifyVolumeGroups()
+    {
+        var bfbbPath = Path.Combine(tempRoot, "bfbb_vol.hip");
+        var p1 = new AssetPKUP("BFBB_PKUP_01", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red);
+        var p2 = new AssetPKUP("BFBB_PKUP_02", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f), AssetTemplate.Shiny_Blue);
+        var vol = new AssetGRUP("BFBB_VOLUME_GRUP") { Items = [p1.assetID, p2.assetID] };
+        WriteSyntheticHip(bfbbPath, GameVersion.BFBB, Platform.GameCube, [p1, p2, vol]);
+
+        var archive = OpenRandomizable(bfbbPath, GameVersion.BFBB, Platform.GameCube, 202);
+        int commits = 0;
+        archive.GetAssetHost(vol.assetID).AssetPropertyChanged += _ => commits++;
+
+        Assert.True(archive.RandomizePickupPositions(skipSprings: false));
+        Assert.Equal(0, commits);
+        Assert.Equal(
+            [new AssetId(p1.assetID), new AssetId(p2.assetID)],
+            Assert.IsAssignableFrom<GroupAsset>(archive.GetAssetHost(vol.assetID).EvilHopAsset).Items);
+    }
+
+    [Fact]
+    public void HeadlessMicrobenchmark_PickupVolumeRemoval_1822Hosts_MeasuresRuntimeAndAllocations()
+    {
+        const int warmupTrials = 2;
+        const int measuredTrials = 9;
+
+        var benchPath = Path.Combine(tempRoot, "bench_pickup_vol_1822.hip");
+        WriteSyntheticHip(benchPath, GameVersion.TSSM, Platform.GameCube, BuildPickupVolumeBenchmarkAssets());
+
+        var result = RunBenchmark(
+            () => OpenRandomizable(benchPath, GameVersion.TSSM, Platform.GameCube, 12345),
+            a => Assert.True(a.RandomizePickupPositions(skipSprings: false)),
+            warmupTrials,
+            measuredTrials);
+
+        output.WriteLine($"RandomizePickupPositions 1822 hosts (TSSM): median={result.MedianMs:F3} ms, mean={result.MeanMs:F3} ms, alloc={result.MedianBytes:N0} B");
+    }
+
+    private static List<Asset> BuildPickupVolumeBenchmarkAssets()
+    {
+        const int pickupCount = 300;
+        const int volumeGroupCount = 20;
+        const int nonVolumeGroupCount = 2;
+        const int fillerCount = 1500;
+
+        var assets = new List<Asset>(pickupCount + volumeGroupCount + nonVolumeGroupCount + fillerCount);
+        var pickups = new List<AssetPKUP>(pickupCount);
+        var fillers = new List<AssetSIMP>(fillerCount);
+
+        for (int i = 0; i < pickupCount; i++)
+        {
+            var pkup = new AssetPKUP($"BENCH_PKUP_{i:D4}", GameVersion.TSSM, new SharpVector3(i * 2f, i, i * 0.5f), AssetTemplate.Manliness_Red);
+            pickups.Add(pkup);
+            assets.Add(pkup);
+        }
+
+        for (int i = 0; i < fillerCount; i++)
+        {
+            var simp = new AssetSIMP($"BENCH_SIMP_{i:D4}", new SharpVector3(i, 0f, 0f), AssetTemplate.Simple_Object);
+            fillers.Add(simp);
+            assets.Add(simp);
+        }
+
+        // 20 VOLUME_* groups with 526 total item refs (pickups + duplicate refs + non-pickup fillers).
+        int pickupsPerGroup = pickupCount / volumeGroupCount; // 15
+        for (int g = 0; g < volumeGroupCount; g++)
+        {
+            var items = new List<AssetID>();
+            int start = g * pickupsPerGroup;
+            for (int p = 0; p < pickupsPerGroup; p++)
+                items.Add(pickups[start + p].assetID);
+
+            // Add 1 duplicate pickup ref per group (20 total) + 10 filler refs per group (200 total) + 6 extra on first 6 groups = 526 refs.
+            items.Add(pickups[start].assetID);
+            for (int f = 0; f < 10; f++)
+                items.Add(fillers[g * 10 + f].assetID);
+            if (g < 6)
+                items.Add(fillers[500 + g].assetID);
+
+            assets.Add(new AssetGRUP($"VOLUME_GROUP_{g:D2}") { Items = items.ToArray() });
+        }
+
+        for (int g = 0; g < nonVolumeGroupCount; g++)
+        {
+            assets.Add(new AssetGRUP($"NON_VOL_GROUP_{g:D2}")
+            {
+                Items = [pickups[g].assetID, fillers[g].assetID]
+            });
+        }
+
+        return assets;
+    }
+
     private static (double MedianMs, double MeanMs, long MedianBytes) RunBenchmark(
         Func<RandomizableArchive> setup,
         Action<RandomizableArchive> action,
