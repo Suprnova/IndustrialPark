@@ -11,6 +11,8 @@ namespace IndustrialPark.Archives;
 public class LayerRepository
 {
     private List<Layer> Layers;
+    private readonly Dictionary<uint, int> assetLayerIndex = [];
+    private bool hasDuplicateAssetIds;
     private AssetSession assetSession;
     private HIPB hipbBlock;
 
@@ -53,6 +55,7 @@ public class LayerRepository
     {
         for (int i = 0; i < layers.Count; i++)
             Layers.Add(LayerService.FromLayerEntry(layers[i], getLayerName(i)));
+        RebuildAssetLayerIndex();
     }
 
     internal void AttachSession(AssetSession session, HIPB hipb)
@@ -92,6 +95,10 @@ public class LayerRepository
         + (string.IsNullOrWhiteSpace(Layers[index].LayerName) ? Layers[index].Type.ToString() : Layers[index].LayerName)
         + " [" + Layers[index].AssetIDs.Count() + "]";
 
+    /// <remarks>
+    /// Callers should treat the returned list as read-only; asset membership mutations
+    /// must go through <see cref="AddAsset"/> and <see cref="RemoveAsset"/> so the reverse index stays synchronized.
+    /// </remarks>
     public List<uint> GetLayerAssetIDs(int index) => IsValidIndex(index) ? Layers[index].AssetIDs : [];
 
     public int GetFirstActiveLayerIndex()
@@ -114,6 +121,8 @@ public class LayerRepository
 
         var layer = new Layer(layerType);
         Layers.Insert(index, layer);
+        if (index < Layers.Count - 1)
+            RebuildAssetLayerIndex();
 
         if (assetSession != null)
         {
@@ -136,6 +145,12 @@ public class LayerRepository
         {
             int index = Layers.Count;
             Layers.Add(layer);
+            var assetIds = layer.AssetIDs;
+            for (int j = 0; j < assetIds.Count; j++)
+            {
+                if (!assetLayerIndex.TryAdd(assetIds[j], index))
+                    hasDuplicateAssetIds = true;
+            }
 
             if (assetSession != null)
             {
@@ -161,6 +176,7 @@ public class LayerRepository
 
         LayerRemoved?.Invoke(index);
         Layers.RemoveAt(index);
+        RebuildAssetLayerIndex();
 
         if (assetSession != null && index < assetSession.Layers.Count)
         {
@@ -180,6 +196,7 @@ public class LayerRepository
             int i = Layers.IndexOf(layer);
             LayerRemoved?.Invoke(i);
             Layers.RemoveAt(i);
+            RebuildAssetLayerIndex();
 
             if (assetSession != null && i < assetSession.Layers.Count)
                 assetSession.RemoveLayer(assetSession.Layers[i]);
@@ -195,6 +212,8 @@ public class LayerRepository
             LayerRemoved?.Invoke(i);
 
         Layers = [];
+        assetLayerIndex.Clear();
+        hasDuplicateAssetIds = false;
 
         if (assetSession != null)
         {
@@ -212,6 +231,24 @@ public class LayerRepository
         if (IsValidIndex(index1) && IsValidIndex(index2))
         {
             (Layers[index1], Layers[index2]) = (Layers[index2], Layers[index1]);
+
+            if (index1 != index2)
+            {
+                if (hasDuplicateAssetIds)
+                {
+                    RebuildAssetLayerIndex();
+                }
+                else
+                {
+                    var firstAssets = Layers[index1].AssetIDs;
+                    for (int i = 0; i < firstAssets.Count; i++)
+                        assetLayerIndex[firstAssets[i]] = index1;
+
+                    var secondAssets = Layers[index2].AssetIDs;
+                    for (int i = 0; i < secondAssets.Count; i++)
+                        assetLayerIndex[secondAssets[i]] = index2;
+                }
+            }
 
             if (assetSession != null && index1 != index2 && index1 < assetSession.Layers.Count && index2 < assetSession.Layers.Count)
             {
@@ -236,7 +273,7 @@ public class LayerRepository
     }
 
     public int GetLayerFromAssetID(uint assetID) =>
-        AutoLayers ? -1 : Layers.FindIndex(l => l.AssetIDs.Contains(assetID));
+        AutoLayers ? -1 : (assetLayerIndex.TryGetValue(assetID, out int layerIndex) ? layerIndex : -1);
 
     public bool RenameLayer(int index, string name)
     {
@@ -267,6 +304,7 @@ public class LayerRepository
             newLayers[indices[i]] = Layers[i];
 
         Layers = newLayers.ToList();
+        RebuildAssetLayerIndex();
 
         ApplySessionLayerPermutation(indices);
 
@@ -275,15 +313,29 @@ public class LayerRepository
 
     public void AddAsset(int layerIndex, uint assetID)
     {
-        if (AutoLayers)
+        if (AutoLayers || !IsValidIndex(layerIndex))
             return;
 
-        if (IsValidIndex(layerIndex) && !Layers[layerIndex].AssetIDs.Contains(assetID))
+        if (assetLayerIndex.TryGetValue(assetID, out int existingLayer))
+        {
+            if (existingLayer == layerIndex)
+                return;
+
+            if (Layers[layerIndex].AssetIDs.Contains(assetID))
+                return;
+
+            Layers[layerIndex].AssetIDs.Add(assetID);
+            hasDuplicateAssetIds = true;
+            if (layerIndex < existingLayer)
+                assetLayerIndex[assetID] = layerIndex;
+        }
+        else
         {
             Layers[layerIndex].AssetIDs.Add(assetID);
-
-            LayerAssetAdded?.Invoke(layerIndex, assetID);
+            assetLayerIndex[assetID] = layerIndex;
         }
+
+        LayerAssetAdded?.Invoke(layerIndex, assetID);
     }
 
     public bool RemoveAsset(uint assetID)
@@ -291,13 +343,27 @@ public class LayerRepository
         if (AutoLayers)
             return false;
 
-        for (int i = 0; i < Layers.Count; i++)
-            if (Layers[i].AssetIDs.Remove(assetID))
-            {
-                LayerAssetRemoved?.Invoke(i, assetID);
-                return true;
-            }
-        return false;
+        if (!assetLayerIndex.TryGetValue(assetID, out int layerIndex))
+            return false;
+
+        if (!Layers[layerIndex].AssetIDs.Remove(assetID))
+            return false;
+
+        if (hasDuplicateAssetIds)
+        {
+            int nextLayer = FindFirstLayerContaining(assetID, layerIndex);
+            if (nextLayer != -1)
+                assetLayerIndex[assetID] = nextLayer;
+            else
+                assetLayerIndex.Remove(assetID);
+        }
+        else
+        {
+            assetLayerIndex.Remove(assetID);
+        }
+
+        LayerAssetRemoved?.Invoke(layerIndex, assetID);
+        return true;
     }
 
     public int GetOrCreateLayerOfType(LayerType layerType)
@@ -318,6 +384,7 @@ public class LayerRepository
             LayerRemoved?.Invoke(i);
 
         Layers = [.. layers];
+        RebuildAssetLayerIndex();
 
         if (assetSession != null)
         {
@@ -346,6 +413,7 @@ public class LayerRepository
     {
         List<Layer> layersOld = [.. Layers];
         Layers = [.. Layers.OrderBy(f => LayerService.LayerTypeGenericToSpecific(f.Type, game), new LayerComparer(game))];
+        RebuildAssetLayerIndex();
 
         var indices = new int[Layers.Count];
         for (int i = 0; i < Layers.Count; i++)
@@ -418,5 +486,30 @@ public class LayerRepository
 
         for (int i = 0; i < Layers.Count; i++)
             Layers[i].LayerName = hipbBlock.LayerNames.TryGetValue(i, out string name) ? name : null;
+    }
+
+    private void RebuildAssetLayerIndex()
+    {
+        assetLayerIndex.Clear();
+        hasDuplicateAssetIds = false;
+        for (int i = 0; i < Layers.Count; i++)
+        {
+            var assetIds = Layers[i].AssetIDs;
+            for (int j = 0; j < assetIds.Count; j++)
+            {
+                if (!assetLayerIndex.TryAdd(assetIds[j], i))
+                    hasDuplicateAssetIds = true;
+            }
+        }
+    }
+
+    private int FindFirstLayerContaining(uint assetID, int startLayerIndex)
+    {
+        for (int i = startLayerIndex; i < Layers.Count; i++)
+        {
+            if (Layers[i].AssetIDs.Contains(assetID))
+                return i;
+        }
+        return -1;
     }
 }
