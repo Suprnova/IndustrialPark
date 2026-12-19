@@ -107,13 +107,13 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         public int ReleaseCalls { get; private set; }
         public int RebuildCalls { get; private set; }
         public int ResetPipelineCalls { get; private set; }
-        public List<List<PipeInfo>> AppliedPipelines { get; } = [];
+        public List<IEnumerable<PipeInfo>> AppliedPipelines { get; } = [];
 
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
         public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
         public void ApplyScale(Vector3 factor) { }
-        public void SetPipeline(List<PipeInfo> entries) => AppliedPipelines.Add(entries);
+        public void SetPipeline(IEnumerable<PipeInfo> entries) => AppliedPipelines.Add(entries);
         public void ResetPipeline() => ResetPipelineCalls++;
         public void ReleaseGpuResources() => ReleaseCalls++;
         public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
