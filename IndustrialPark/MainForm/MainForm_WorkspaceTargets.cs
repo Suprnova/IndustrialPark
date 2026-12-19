@@ -456,15 +456,7 @@ public partial class MainForm
 
         public void SyncVisibilityUi()
         {
-            if (form.assetViewToolStripMenuItems != null)
-            {
-                for (int i = 0; i < form.assetViewToolStripMenuItems.Length; i++)
-                {
-                    AssetKind kind = (AssetKind)form.assetViewToolStripMenuItems[i].Tag;
-                    form.assetViewToolStripMenuItems[i].Checked = form.visibilityRegistry.IsVisible(kind);
-                }
-            }
-
+            form.SyncAssetVisibilityMenuCheckStates();
             form.UpdateToolbarVisibilityButtons();
         }
     }

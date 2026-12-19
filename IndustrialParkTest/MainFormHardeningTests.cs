@@ -1034,10 +1034,13 @@ public class MainFormHardeningTests
             MethodInfo setupChooser = typeof(MainForm).GetMethod("SetupToolbarAssetTypeChooser", BindingFlags.Instance | BindingFlags.NonPublic)!;
             setupChooser.Invoke(mainForm, null);
 
-            var dropDown = GetPrivateField<ToolStripDropDown>(mainForm, "toolbarAssetTypeDropDown");
-            var host = GetPrivateField<ToolStripControlHost>(mainForm, "toolbarAssetTypeListHost");
-            var list = GetPrivateField<CheckedListBox>(mainForm, "toolbarAssetTypeList");
-            var countLabel = GetPrivateField<ToolStripLabel>(mainForm, "toolbarAssetTypeCountLabel");
+            var chooser = GetPrivateField<ToolbarAssetTypeChooserController>(mainForm, "toolbarAssetTypeChooser");
+            Assert.NotNull(chooser);
+
+            var dropDown = chooser.DropDown;
+            var host = chooser.ListHost;
+            var list = chooser.List;
+            var countLabel = chooser.CountLabel;
 
             Assert.NotNull(dropDown);
             Assert.NotNull(host);
@@ -1052,10 +1055,11 @@ public class MainFormHardeningTests
             Assert.True(list.IsDisposed);
             Assert.True(countLabel.IsDisposed);
             Assert.Null(dropDown.OwnerItem);
-            Assert.Null(GetPrivateField<ToolStripDropDown>(mainForm, "toolbarAssetTypeDropDown"));
-            Assert.Null(GetPrivateField<ToolStripControlHost>(mainForm, "toolbarAssetTypeListHost"));
-            Assert.Null(GetPrivateField<CheckedListBox>(mainForm, "toolbarAssetTypeList"));
-            Assert.Null(GetPrivateField<ToolStripLabel>(mainForm, "toolbarAssetTypeCountLabel"));
+            Assert.Null(chooser.DropDown);
+            Assert.Null(chooser.ListHost);
+            Assert.Null(chooser.List);
+            Assert.Null(chooser.CountLabel);
+            Assert.Null(GetPrivateField<ToolbarAssetTypeChooserController>(mainForm, "toolbarAssetTypeChooser"));
 
             // Second cleanup call must be idempotent.
             mainForm.CleanupMainFormSubscriptionsAndWindows();

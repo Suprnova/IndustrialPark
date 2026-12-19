@@ -328,148 +328,32 @@ namespace IndustrialPark
             UpdateToolbarVisibilityButtons();
         }
 
-        private const int ToolbarAssetTypeListMaxHeight = 400;
-
-        // The type chooser is a scrollable checked list hosted in the dropdown; a plain menu this long can only page with arrow buttons
-        private ToolStripDropDown toolbarAssetTypeDropDown;
-        private CheckedListBox toolbarAssetTypeList;
-        private ToolStripControlHost toolbarAssetTypeListHost;
-        private ToolStripLabel toolbarAssetTypeCountLabel;
-
-        // Asset types in the same order as the items of toolbarAssetTypeList
-        private readonly List<AssetKind> toolbarAssetTypeChoices = new List<AssetKind>();
+        private ToolbarAssetTypeChooserController toolbarAssetTypeChooser;
 
         private void SetupToolbarAssetTypeChooser()
         {
-            toolbarAssetTypeList = new CheckedListBox
-            {
-                CheckOnClick = true,
-                BorderStyle = BorderStyle.None,
-                IntegralHeight = false,
-            };
-            toolbarAssetTypeList.ItemCheck += toolbarAssetTypeList_ItemCheck;
-
-            toolbarAssetTypeListHost = new ToolStripControlHost(toolbarAssetTypeList)
-            {
-                AutoSize = false,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty,
-            };
-
-            toolbarAssetTypeCountLabel = new ToolStripLabel { Margin = new Padding(4, 2, 4, 2) };
-
-            toolbarAssetTypeDropDown = new ToolStripDropDown { Padding = new Padding(1) };
-            toolbarAssetTypeDropDown.Items.AddRange(new ToolStripItem[] { toolbarAssetTypeListHost, toolbarAssetTypeCountLabel });
-            toolbarAssetTypeDropDown.Opened += toolbarAssetTypeDropDown_Opened;
-            toolStripDropDownButtonShowTypes.DropDown = toolbarAssetTypeDropDown;
-        }
-
-        private void toolbarAssetTypeDropDown_Opened(object sender, EventArgs e)
-        {
-            if (toolbarAssetTypeList != null && !toolbarAssetTypeList.IsDisposed && !toolbarAssetTypeList.Disposing)
-                toolbarAssetTypeList.Focus(); // so the mouse wheel scrolls the list
+            toolbarAssetTypeChooser?.Dispose();
+            toolbarAssetTypeChooser = new ToolbarAssetTypeChooserController(
+                toolStripDropDownButtonShowTypes,
+                getSelectedAssetTypes: () => toolbarAssetTypes,
+                applySelectedAssetTypes: SetToolbarAssetTypes,
+                getRegisteredAssetKinds: () => visibilityRegistry.RegisteredAssetKinds,
+                isUpdatingToolbar: () => updatingToolbar,
+                setUpdatingToolbar: value => updatingToolbar = value);
         }
 
         private void DisposeToolbarAssetTypeChooser()
         {
-            if (toolbarAssetTypeDropDown != null)
-                toolbarAssetTypeDropDown.Opened -= toolbarAssetTypeDropDown_Opened;
-
-            if (toolbarAssetTypeList != null)
-                toolbarAssetTypeList.ItemCheck -= toolbarAssetTypeList_ItemCheck;
-
-            if (toolStripDropDownButtonShowTypes != null && !toolStripDropDownButtonShowTypes.IsDisposed)
-                toolStripDropDownButtonShowTypes.DropDown = null;
-
-            if (toolbarAssetTypeDropDown != null)
+            if (toolbarAssetTypeChooser != null)
             {
-                if (!toolbarAssetTypeDropDown.IsDisposed)
-                    toolbarAssetTypeDropDown.Dispose();
-                toolbarAssetTypeDropDown = null;
-            }
-
-            if (toolbarAssetTypeListHost != null)
-            {
-                if (!toolbarAssetTypeListHost.IsDisposed)
-                    toolbarAssetTypeListHost.Dispose();
-                toolbarAssetTypeListHost = null;
-            }
-
-            if (toolbarAssetTypeList != null)
-            {
-                if (!toolbarAssetTypeList.IsDisposed)
-                    toolbarAssetTypeList.Dispose();
-                toolbarAssetTypeList = null;
-            }
-
-            if (toolbarAssetTypeCountLabel != null)
-            {
-                if (!toolbarAssetTypeCountLabel.IsDisposed)
-                    toolbarAssetTypeCountLabel.Dispose();
-                toolbarAssetTypeCountLabel = null;
+                toolbarAssetTypeChooser.Dispose();
+                toolbarAssetTypeChooser = null;
             }
         }
 
         private void toolStripDropDownButtonShowTypes_DropDownOpening(object sender, EventArgs e)
         {
-            var choices = visibilityRegistry.RegisteredAssetKinds
-                .Select(t => (assetType: t, name: AssetTypeContainer.AssetTypeToString(t)))
-                .OrderBy(t => t.name)
-                .ToList();
-
-            updatingToolbar = true;
-            try
-            {
-                toolbarAssetTypeChoices.Clear();
-                toolbarAssetTypeList.BeginUpdate();
-                try
-                {
-                    toolbarAssetTypeList.Items.Clear();
-                    foreach (var (assetType, name) in choices)
-                    {
-                        toolbarAssetTypeChoices.Add(assetType);
-                        toolbarAssetTypeList.Items.Add(name, toolbarAssetTypes.Contains(assetType));
-                    }
-                }
-                finally
-                {
-                    toolbarAssetTypeList.EndUpdate();
-                }
-            }
-            finally
-            {
-                updatingToolbar = false;
-            }
-
-            // Wide enough for the longest name plus the check box and scroll bar; tall enough for every item up to the maximum height
-            int textWidth = choices.Count > 0
-                ? choices.Max(t => TextRenderer.MeasureText(t.name, toolbarAssetTypeList.Font).Width)
-                : TextRenderer.MeasureText("No asset types", toolbarAssetTypeList.Font).Width;
-            int width = textWidth + SystemInformation.MenuCheckSize.Width + SystemInformation.VerticalScrollBarWidth + 12;
-            int height = Math.Max(toolbarAssetTypeList.ItemHeight, Math.Min(choices.Count * toolbarAssetTypeList.ItemHeight, ToolbarAssetTypeListMaxHeight));
-            toolbarAssetTypeListHost.Size = new System.Drawing.Size(width, height);
-
-            UpdateToolbarAssetTypeCountLabel();
-        }
-
-        private void toolbarAssetTypeList_ItemCheck(object sender, ItemCheckEventArgs e)
-        {
-            if (updatingToolbar)
-                return;
-
-            var assetType = toolbarAssetTypeChoices[e.Index];
-
-            if (ToolbarStateCoordinator.TryToggleToolbarAssetType(toolbarAssetTypes, assetType, e.NewValue != CheckState.Unchecked, out var updatedTypes))
-                SetToolbarAssetTypes(updatedTypes);
-            else
-                e.NewValue = CheckState.Unchecked; // the toolbar is full
-
-            UpdateToolbarAssetTypeCountLabel();
-        }
-
-        private void UpdateToolbarAssetTypeCountLabel()
-        {
-            toolbarAssetTypeCountLabel.Text = ToolbarStateCoordinator.FormatAssetTypeCountLabel(toolbarAssetTypes.Count);
+            toolbarAssetTypeChooser?.PopulateOnDropDownOpening();
         }
 
         private void toolStripButtonShow_Click(object sender, EventArgs e)
@@ -478,10 +362,7 @@ namespace IndustrialPark
 
             bool isHidden = visibilityRegistry.ToggleHidden(assetType);
 
-            if (assetViewToolStripMenuItems != null)
-                foreach (var item in assetViewToolStripMenuItems)
-                    if ((AssetKind)item.Tag == assetType)
-                        item.Checked = !isHidden;
+            assetVisibilityMenuController?.SetKindChecked(assetType, !isHidden);
 
             UpdateToolbarVisibilityButtons();
         }
