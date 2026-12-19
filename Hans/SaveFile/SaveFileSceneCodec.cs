@@ -40,8 +40,8 @@ public static partial class SaveFileScene
         ArgumentNullException.ThrowIfNull(scene);
         string root = ValidateGameFolder(gameFolder);
         string path = SceneArchivePath(root, scene.SceneID.ToUpperInvariant());
-        var archive = ReadReportArchive(path);
-        return Read(archive, scene.SavePlatform, scene.Data);
+        var descriptor = ReadReportArchive(path);
+        return Read(descriptor, scene.SavePlatform, scene.Data);
     }
 
     internal static byte[] ConvertSerialWords(byte[] data, Endianness source, Endianness target)
