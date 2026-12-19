@@ -336,7 +336,8 @@ public partial class ArchiveEditor
         int layerIndex,
         AssetRecord record,
         bool updateReferences = false,
-        IEnumerable<Archive> referenceArchives = null)
+        IEnumerable<Archive> referenceArchives = null,
+        Func<Archive, IDisposable> beginPropertyChangeBatchForArchive = null)
     {
         archive.RemoveAsset(oldAssetID, false);
 
@@ -346,8 +347,18 @@ public partial class ArchiveEditor
             result.SyncEmbeddedSelfIds(force: true);
 
         if (updateReferences && oldAssetID != result.AssetID && referenceArchives != null)
+        {
             foreach (var targetArchive in referenceArchives)
-                targetArchive?.Transformer.ReplaceReferences(oldAssetID, result.AssetID);
+            {
+                if (targetArchive == null)
+                    continue;
+
+                using (beginPropertyChangeBatchForArchive?.Invoke(targetArchive))
+                {
+                    targetArchive.Transformer.ReplaceReferences(oldAssetID, result.AssetID);
+                }
+            }
+        }
 
         return result;
     }
@@ -393,6 +404,7 @@ public partial class ArchiveEditor
                 return null;
 
             AssetHost result;
+            var openEditors = Program.ArchiveEditors.Where(ae => ae?.archive != null).ToList();
             using (BeginTransactionScope())
             {
                 result = ApplyHeaderEditRecord(
@@ -401,7 +413,8 @@ public partial class ArchiveEditor
                     oldLayer,
                     record,
                     UpdateReferencesOnCopy,
-                    Program.ArchiveEditors.Select(ae => ae.archive));
+                    openEditors.Select(ae => ae.archive),
+                    target => openEditors.FirstOrDefault(ae => ReferenceEquals(ae.archive, target))?.BeginPropertyChangeBatch());
             }
 
             if (listViewItemsByAssetId.Remove(oldAssetID, out ListViewItem oldItem))

@@ -343,16 +343,75 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
     {
         try
         {
-            AssetTransformer.DropAssets(
-                WinFormsArchiveHost.Instance.Raycast,
-                WinFormsArchiveHost.Instance.Undo,
-                ArchiveEditors.SelectMany(ae => ae.SelectedHosts));
-            Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
+            DropSelectedAssets(
+                ArchiveEditors,
+                ae => ae.BeginPropertyChangeBatch(),
+                ae => ae.SelectedHosts,
+                hosts => AssetTransformer.DropAssets(
+                    WinFormsArchiveHost.Instance.Raycast,
+                    WinFormsArchiveHost.Instance.Undo,
+                    hosts),
+                () => Program.MainForm?.gizmoManager?.InvalidatePlacementCache());
         }
         catch (Exception ex)
         {
             MessageBox.Show("An error occurred while dropping the selected assets: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    internal static void DropSelectedAssets<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, IDisposable> beginPropertyChangeBatch,
+        Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
+        Action<IEnumerable<AssetHost>> dropHosts,
+        Action invalidatePlacementCache = null)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(beginPropertyChangeBatch);
+        ArgumentNullException.ThrowIfNull(getSelectedHosts);
+        ArgumentNullException.ThrowIfNull(dropHosts);
+
+        if (editors == null)
+            return;
+
+        var openEditors = editors.Where(ae => ae != null).ToList();
+        var batchScopes = new List<IDisposable>(openEditors.Count);
+        try
+        {
+            foreach (var editor in openEditors)
+            {
+                var scope = beginPropertyChangeBatch(editor);
+                if (scope != null)
+                    batchScopes.Add(scope);
+            }
+
+            dropHosts(openEditors.SelectMany(ae => getSelectedHosts(ae) ?? Enumerable.Empty<AssetHost>()));
+        }
+        finally
+        {
+            List<Exception> disposeExceptions = null;
+            for (int i = batchScopes.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    batchScopes[i].Dispose();
+                }
+                catch (Exception ex)
+                {
+                    disposeExceptions ??= [];
+                    disposeExceptions.Add(ex);
+                }
+            }
+
+            if (disposeExceptions != null)
+            {
+                if (disposeExceptions.Count == 1)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(disposeExceptions[0]).Throw();
+                throw new AggregateException(disposeExceptions);
+            }
+        }
+
+        invalidatePlacementCache?.Invoke();
     }
 
     private HashSet<AssetHost> latestHiddenHosts;

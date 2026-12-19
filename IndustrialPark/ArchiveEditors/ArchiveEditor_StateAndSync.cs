@@ -20,7 +20,11 @@ public partial class ArchiveEditor
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
     private bool suppressAssetPropertyChanged = false;
+    private readonly AssetPropertyChangeBatchCoordinator propertyChangeBatch = new();
     private readonly Dictionary<AssetHost, Action> hostPropertySubscriptions = new(ReferenceEqualityComparer.Instance);
+
+    public IDisposable BeginPropertyChangeBatch() =>
+        propertyChangeBatch.BeginBatch(FlushCoalescedPropertyChanges);
 
     private void ArchiveSubscriptions()
     {
@@ -298,6 +302,10 @@ public partial class ArchiveEditor
         historyManager?.FlushChangesToUndoBuffer(this, host, hard);
         if (host.LegacyAsset is AssetRWTX rwtx)
             TextureConverter.EnableTextureForDisplay(rwtx);
+
+        if (propertyChangeBatch.TryRecord(host))
+            return;
+
         RefreshReferencedTransformMatrices(host);
         UpdateListView(host);
         NotifyArchiveStateChanged();
@@ -331,26 +339,17 @@ public partial class ArchiveEditor
         var movedAssetIDs = new HashSet<uint>();
         var movedMarkerIDs = new HashSet<uint>();
 
-        foreach (var host in hosts)
-        {
-            if (host == null || !archive.ContainsAsset(host.AssetID))
-                continue;
-
-            if (updatedHosts.TryAdd(host.AssetID, host))
-            {
-                var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
-                if (adapter != null && adapter.IsPositionable)
-                {
-                    movedAssetIDs.Add(host.AssetID);
-                    if (adapter.IsMarker)
-                        movedMarkerIDs.Add(host.AssetID);
-                }
-            }
-        }
+        AssetPropertyChangeBatchCoordinator.CollectBatch(
+            hosts,
+            archive.ContainsAsset,
+            updatedHosts,
+            movedAssetIDs,
+            movedMarkerIDs);
 
         if (updatedHosts.Count == 0)
             return;
 
+        bool previousSuppress = suppressAssetPropertyChanged;
         suppressAssetPropertyChanged = true;
         try
         {
@@ -364,13 +363,31 @@ public partial class ArchiveEditor
         }
         finally
         {
-            suppressAssetPropertyChanged = false;
+            suppressAssetPropertyChanged = previousSuppress;
         }
 
-        if (movedAssetIDs.Count > 0)
+        if (propertyChangeBatch.IsBatchActive)
+        {
+            foreach (var host in updatedHosts.Values)
+                propertyChangeBatch.TryRecord(host);
+            return;
+        }
+
+        FlushCoalescedPropertyChanges(updatedHosts.Values, movedAssetIDs, movedMarkerIDs);
+    }
+
+    private void FlushCoalescedPropertyChanges(
+        IReadOnlyCollection<AssetHost> updatedHosts,
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs)
+    {
+        if (IsDisposed || updatedHosts == null || updatedHosts.Count == 0)
+            return;
+
+        if (movedAssetIDs != null && movedAssetIDs.Count > 0)
             RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
 
-        UpdateListView(updatedHosts.Values);
+        UpdateListView(updatedHosts);
         NotifyArchiveStateChanged();
     }
 
