@@ -44,6 +44,7 @@ internal static class EvilHopReferenceTraversal
             IsString = property.PropertyType == typeof(string);
             IsAssetId = unwrappedPropertyType == typeof(EvilHop.Common.AssetId);
             IsLegacyAssetID = unwrappedPropertyType == typeof(Assets.AssetID);
+            IsUInt32 = unwrappedPropertyType == typeof(uint);
             IsSkippedByteCollection = isSkippedByteCollection;
             IsImmutableArray = isImmutableArray;
             ImmutableArrayElementType = immutableArrayElementType;
@@ -66,6 +67,7 @@ internal static class EvilHopReferenceTraversal
         public bool IsString { get; }
         public bool IsAssetId { get; }
         public bool IsLegacyAssetID { get; }
+        public bool IsUInt32 { get; }
         public bool IsSkippedByteCollection { get; }
         public bool IsImmutableArray { get; }
         public Type ImmutableArrayElementType { get; }

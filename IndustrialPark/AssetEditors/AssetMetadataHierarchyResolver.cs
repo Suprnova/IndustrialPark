@@ -76,6 +76,7 @@ internal static class AssetMetadataHierarchyResolver
         bool? isValidReferenceRequired = null;
         bool? ignoreVerification = null;
         bool? ignoreReferenceDisplay = null;
+        bool? isAssetReference = null;
 
         for (Type current = type; current != null; current = current.BaseType)
         {
@@ -87,15 +88,27 @@ internal static class AssetMetadataHierarchyResolver
                     ignoreVerification = propOverride.IgnoreVerification.Value;
                 if (!ignoreReferenceDisplay.HasValue && propOverride.IgnoreReferenceDisplay.HasValue)
                     ignoreReferenceDisplay = propOverride.IgnoreReferenceDisplay.Value;
+                if (!isAssetReference.HasValue && propOverride.IsAssetReference.HasValue)
+                    isAssetReference = propOverride.IsAssetReference.Value;
 
-                if (isValidReferenceRequired.HasValue && ignoreVerification.HasValue && ignoreReferenceDisplay.HasValue)
-                    return new AssetMetadataRegistry.ResolvedPropertyReferenceFlags(isValidReferenceRequired, ignoreVerification, ignoreReferenceDisplay);
+                if (isValidReferenceRequired.HasValue
+                    && ignoreVerification.HasValue
+                    && ignoreReferenceDisplay.HasValue
+                    && isAssetReference.HasValue)
+                {
+                    return new AssetMetadataRegistry.ResolvedPropertyReferenceFlags(
+                        isValidReferenceRequired,
+                        ignoreVerification,
+                        ignoreReferenceDisplay,
+                        isAssetReference);
+                }
             }
         }
 
         var ifaceRequired = new MostSpecificInterfaceCandidate<bool>();
         var ifaceIgnoreVerification = new MostSpecificInterfaceCandidate<bool>();
         var ifaceIgnoreReferenceDisplay = new MostSpecificInterfaceCandidate<bool>();
+        var ifaceIsAssetReference = new MostSpecificInterfaceCandidate<bool>();
 
         foreach (Type iface in GetCachedInterfaces(type))
         {
@@ -110,12 +123,16 @@ internal static class AssetMetadataHierarchyResolver
 
             if (!ignoreReferenceDisplay.HasValue && propOverride.IgnoreReferenceDisplay.HasValue)
                 ifaceIgnoreReferenceDisplay.Consider(iface, propOverride.IgnoreReferenceDisplay.Value);
+
+            if (!isAssetReference.HasValue && propOverride.IsAssetReference.HasValue)
+                ifaceIsAssetReference.Consider(iface, propOverride.IsAssetReference.Value);
         }
 
         return new AssetMetadataRegistry.ResolvedPropertyReferenceFlags(
             isValidReferenceRequired ?? (ifaceRequired.HasValue ? ifaceRequired.Value : null),
             ignoreVerification ?? (ifaceIgnoreVerification.HasValue ? ifaceIgnoreVerification.Value : null),
-            ignoreReferenceDisplay ?? (ifaceIgnoreReferenceDisplay.HasValue ? ifaceIgnoreReferenceDisplay.Value : null));
+            ignoreReferenceDisplay ?? (ifaceIgnoreReferenceDisplay.HasValue ? ifaceIgnoreReferenceDisplay.Value : null),
+            isAssetReference ?? (ifaceIsAssetReference.HasValue ? ifaceIsAssetReference.Value : null));
     }
 
     internal static bool? ResolvePropertyFlag(

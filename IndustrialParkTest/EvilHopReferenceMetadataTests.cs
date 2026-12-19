@@ -697,4 +697,520 @@ public sealed class EvilHopReferenceMetadataTests
                 AssetReferencePropertyGrid.ResolveReferenceState(modelProp, new AssetId(0u), ["Physical", nameof(IHasModel.ModelId)], [asset]));
         }
     }
+
+    private sealed class StubAssetEditorService : IAssetEditorService
+    {
+        public List<uint> OpenedIds { get; } = new();
+        public void OpenAssetEditor(uint assetID) => OpenedIds.Add(assetID);
+    }
+
+    private sealed class NamedStubArchiveContext : IArchiveContext
+    {
+        private readonly Dictionary<uint, string> names;
+
+        public NamedStubArchiveContext(Dictionary<uint, string> names)
+        {
+            this.names = names;
+        }
+
+        public bool AssetExists(uint assetID) => names.ContainsKey(assetID);
+        public string GetAssetName(uint assetID) => names.TryGetValue(assetID, out string name) ? name : $"0x{assetID:X8}";
+        public bool TryGetHost(uint assetID, out AssetHost host) { host = null; return false; }
+        public bool TryGetAsset(uint assetID, out IndustrialPark.Assets.Asset asset) { asset = null; return false; }
+        public bool TryGetAsset<T>(uint assetID, out T asset) where T : IndustrialPark.Assets.Asset { asset = null; return false; }
+        public bool ContainsAssetInOpenArchives(uint assetID) => names.ContainsKey(assetID);
+    }
+
+    private sealed class StubServiceProvider : IServiceProvider
+    {
+        private readonly IAssetEditorService editorService;
+
+        public StubServiceProvider(IAssetEditorService editorService)
+        {
+            this.editorService = editorService;
+        }
+
+        public object GetService(Type serviceType) =>
+            serviceType == typeof(IAssetEditorService) ? editorService : null;
+    }
+
+    [Fact]
+    public void PropertyMetadataOverride_MergePreservesIsAssetReference_AndPayloadDescriptorIsNotAssetReference()
+    {
+        var mergedKeep = PropertyMetadataOverride.MergePropertyOverrides(
+            new PropertyMetadataOverride { IsAssetReference = true, TypeConverterType = typeof(UInt32AssetIdHexTypeConverter) },
+            new PropertyMetadataOverride { Description = "Updated" });
+        Assert.True(mergedKeep.IsAssetReference);
+        Assert.Equal(typeof(UInt32AssetIdHexTypeConverter), mergedKeep.TypeConverterType);
+        Assert.Equal("Updated", mergedKeep.Description);
+
+        var mergedOverride = PropertyMetadataOverride.MergePropertyOverrides(
+            new PropertyMetadataOverride { IsAssetReference = true },
+            new PropertyMetadataOverride { IsAssetReference = false });
+        Assert.False(mergedOverride.IsAssetReference);
+
+        var payloadProp = new PayloadDataPropertyDescriptor();
+        Assert.False(AssetReferenceMetadataResolver.IsAssetReference(payloadProp));
+        Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(payloadProp));
+    }
+
+    [Fact]
+    public void UInt32AssetIdHexTypeConverter_FormatsAndParsesHexClipboardAndAssetName()
+    {
+        const uint namedId = 0x5B001234u;
+        const uint unknownId = 0x5B009999u;
+        var converter = new UInt32AssetIdHexTypeConverter();
+
+        Assert.True(converter.CanConvertFrom(typeof(string)));
+        Assert.True(converter.CanConvertTo(typeof(string)));
+        Assert.True(converter.CanConvertTo(typeof(uint)));
+
+        IArchiveContext previousContext = AssetServices.ArchiveContext;
+        bool previousLegacy = HexUIntTypeConverter.Legacy;
+        try
+        {
+            HexUIntTypeConverter.Legacy = false;
+            AssetServices.ArchiveContext = new NamedStubArchiveContext(new Dictionary<uint, string>
+            {
+                [namedId] = "LEVER_ANIM_01"
+            });
+
+            Assert.Equal("LEVER_ANIM_01", converter.ConvertToString(namedId));
+            Assert.Equal($"0x{unknownId:X8}", converter.ConvertToString(unknownId));
+
+            // Hex input -> boxed uint
+            object fromHex = converter.ConvertFromString($"0x{unknownId:X8}");
+            Assert.IsType<uint>(fromHex);
+            Assert.Equal(unknownId, (uint)fromHex);
+
+            // Clipboard JSON input -> boxed uint
+            string clipboardJson = $"[{{\"AHDR\":{{\"assetID\":{namedId}}}}}]";
+            object fromClipboard = converter.ConvertFromString(clipboardJson);
+            Assert.IsType<uint>(fromClipboard);
+            Assert.Equal(namedId, (uint)fromClipboard);
+
+            // Asset name input -> BKDR hash uint
+            const string assetName = "SWITCH_ON_ANIM";
+            object fromName = converter.ConvertFromString(assetName);
+            Assert.IsType<uint>(fromName);
+            Assert.Equal((uint)new AssetID(assetName), (uint)fromName);
+
+            // ConvertTo uint from AssetID and AssetId
+            Assert.Equal(namedId, converter.ConvertTo(new AssetID(namedId), typeof(uint)));
+            Assert.Equal(namedId, converter.ConvertTo(new AssetId(namedId), typeof(uint)));
+
+            // Legacy mode formatting and parsing
+            HexUIntTypeConverter.Legacy = true;
+            Assert.Equal($"{unknownId:X8}", converter.ConvertToString(unknownId));
+            object fromLegacyHex = converter.ConvertFromString($"{unknownId:X8}");
+            Assert.IsType<uint>(fromLegacyHex);
+            Assert.Equal(unknownId, (uint)fromLegacyHex);
+        }
+        finally
+        {
+            HexUIntTypeConverter.Legacy = previousLegacy;
+            AssetServices.ArchiveContext = previousContext;
+        }
+    }
+
+    [Fact]
+    public void AssetIDEditor_EditValue_UnwrapsUInt32AndOpensEditorOnlyWhenNonZero()
+    {
+        var editorService = new StubAssetEditorService();
+        var provider = new StubServiceProvider(editorService);
+        var editor = new AssetIDEditor();
+
+        const uint targetId = 0x5C001234u;
+        object nonZeroResult = editor.EditValue(null, provider, targetId);
+        Assert.Equal(targetId, nonZeroResult);
+        Assert.Equal([targetId], editorService.OpenedIds);
+
+        object zeroResult = editor.EditValue(null, provider, 0u);
+        Assert.Equal(0u, zeroResult);
+        Assert.Single(editorService.OpenedIds);
+    }
+
+    [Fact]
+    public void Wave3UInt32Fields_ExposeExpectedConvertersEditorsAndMetadata_AndLeaveOrdinaryUInt32Untouched()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // InteractionSwitchLeverDynamicAsset: 4 animation reference fields + ordinary InitiallyOn control
+        var lever = new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x5D000001u), Name = "META_LEVER" };
+        PropertyDescriptor leverPhysical = TypeDescriptor.GetProperties(lever)[nameof(InteractionSwitchLeverDynamicAsset.Physical)];
+        Assert.NotNull(leverPhysical);
+
+        string[] leverAnimFields =
+        [
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OffIdleAnimation),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OnIdleAnimation),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOffAnimation),
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOnAnimation)
+        ];
+
+        foreach (string fieldName in leverAnimFields)
+        {
+            PropertyDescriptor prop = AssetReferenceStateCache.ResolveSegmentProperty(lever.Physical, fieldName, leverPhysical);
+            Assert.NotNull(prop);
+            Assert.IsType<UInt32AssetIdHexTypeConverter>(prop.Converter);
+            Assert.IsType<AssetIDEditor>(prop.GetEditor(typeof(UITypeEditor)));
+            Assert.True(AssetReferenceMetadataResolver.IsAssetReference(prop));
+            Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(prop));
+            Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(prop));
+            Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(prop));
+        }
+
+        PropertyDescriptor initiallyOnProp = AssetReferenceStateCache.ResolveSegmentProperty(
+            lever.Physical,
+            nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.InitiallyOn),
+            leverPhysical);
+        Assert.NotNull(initiallyOnProp);
+        Assert.IsNotType<UInt32AssetIdHexTypeConverter>(initiallyOnProp.Converter);
+        Assert.Null(initiallyOnProp.GetEditor(typeof(UITypeEditor)));
+        Assert.False(AssetReferenceMetadataResolver.IsAssetReference(initiallyOnProp));
+        Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(initiallyOnProp));
+
+        // EnemyRATSDynamicAsset & EnemyRATSSwarmDynamicAsset (inherited interface): NPCPerception + ordinary flags control
+        var rats = new EnemyRATSWaiterDynamicAsset { Id = new AssetId(0x5D000002u), Name = "META_RATS" };
+        PropertyDescriptor ratsPhysical = TypeDescriptor.GetProperties(rats)[nameof(EnemyRATSDynamicAsset.Physical)];
+        PropertyDescriptor ratsPerception = AssetReferenceStateCache.ResolveSegmentProperty(
+            rats.Physical,
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception),
+            ratsPhysical);
+        Assert.NotNull(ratsPerception);
+        Assert.IsType<UInt32AssetIdHexTypeConverter>(ratsPerception.Converter);
+        Assert.IsType<AssetIDEditor>(ratsPerception.GetEditor(typeof(UITypeEditor)));
+        Assert.True(AssetReferenceMetadataResolver.IsAssetReference(ratsPerception));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(ratsPerception));
+        Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(ratsPerception));
+
+        PropertyDescriptor ratsFlags = AssetReferenceStateCache.ResolveSegmentProperty(
+            rats.Physical,
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCFlags),
+            ratsPhysical);
+        Assert.NotNull(ratsFlags);
+        Assert.IsNotType<UInt32AssetIdHexTypeConverter>(ratsFlags.Converter);
+        Assert.Null(ratsFlags.GetEditor(typeof(UITypeEditor)));
+        Assert.False(AssetReferenceMetadataResolver.IsAssetReference(ratsFlags));
+        Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(ratsFlags));
+
+        var swarm = new EnemyRATSSwarmBugDynamicAsset { Id = new AssetId(0x5D000003u), Name = "META_SWARM" };
+        PropertyDescriptor swarmPhysical = TypeDescriptor.GetProperties(swarm)[nameof(EnemyRATSSwarmDynamicAsset.Physical)];
+        PropertyDescriptor swarmPerception = AssetReferenceStateCache.ResolveSegmentProperty(
+            swarm.Physical,
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception),
+            swarmPhysical);
+        Assert.NotNull(swarmPerception);
+        Assert.IsType<UInt32AssetIdHexTypeConverter>(swarmPerception.Converter);
+        Assert.IsType<AssetIDEditor>(swarmPerception.GetEditor(typeof(UITypeEditor)));
+        Assert.True(AssetReferenceMetadataResolver.IsAssetReference(swarmPerception));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(swarmPerception));
+        Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(swarmPerception));
+
+        PropertyDescriptor swarmFlags = AssetReferenceStateCache.ResolveSegmentProperty(
+            swarm.Physical,
+            nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.SwarmFlags),
+            swarmPhysical);
+        Assert.NotNull(swarmFlags);
+        Assert.IsNotType<UInt32AssetIdHexTypeConverter>(swarmFlags.Converter);
+        Assert.Null(swarmFlags.GetEditor(typeof(UITypeEditor)));
+        Assert.False(AssetReferenceMetadataResolver.IsAssetReference(swarmFlags));
+        Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(swarmFlags));
+
+        // INPickupDynamicAsset.Physical.TypeHash: hex converter + IgnoreReferenceDisplay, no AssetIDEditor, not an asset reference
+        var pickup = new INPickupDynamicAsset { Id = new AssetId(0x5D000004u), Name = "META_PICKUP" };
+        PropertyDescriptor pickupPhysical = TypeDescriptor.GetProperties(pickup)[nameof(INPickupDynamicAsset.Physical)];
+        PropertyDescriptor typeHashProp = AssetReferenceStateCache.ResolveSegmentProperty(
+            pickup.Physical,
+            nameof(EvilHop.Assets.Physical.IINPickupDynamicAsset.TypeHash),
+            pickupPhysical);
+        Assert.NotNull(typeHashProp);
+        Assert.IsType<UInt32AssetIdHexTypeConverter>(typeHashProp.Converter);
+        Assert.Null(typeHashProp.GetEditor(typeof(UITypeEditor)));
+        Assert.False(AssetReferenceMetadataResolver.IsAssetReference(typeHashProp));
+        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(typeHashProp));
+        Assert.NotNull(typeHashProp.Attributes[typeof(IgnoreReferenceDisplayAttribute)]);
+        Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(typeHashProp));
+    }
+
+    [Fact]
+    public void AssetHost_TraversalHierarchyAndReplacement_CoverWave3UInt32ReferencesAndIgnoreTypeHashAndOrdinaryUInt32()
+    {
+        const uint offIdle = 0x5E000010u;
+        const uint onIdle = 0x5E000011u;
+        const uint switchOff = 0x5E000012u;
+        const uint switchOn = 0x5E000013u;
+        const uint ratsPerceptionId = 0x5E000020u;
+        const uint ratsOrdinaryFlag = 0x5E000021u;
+        const uint swarmPerceptionId = 0x5E000030u;
+        const uint swarmOrdinaryFlag = 0x5E000031u;
+        const uint pickupTypeHash = 0x5E000040u;
+
+        // InteractionSwitchLeverDynamicAsset
+        var lever = new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x5E000001u), Name = "TRAV_LEVER" };
+        lever.Physical.OffIdleAnimation = offIdle;
+        lever.Physical.OnIdleAnimation = onIdle;
+        lever.Physical.SwitchOffAnimation = switchOff;
+        lever.Physical.SwitchOnAnimation = switchOn;
+        AssetHost leverHost = AssetHost.FromEvilHop(lever, GameVersion.Incredibles, Platform.GameCube);
+
+        Assert.True(leverHost.HasReference(offIdle));
+        Assert.True(leverHost.HasReference(onIdle));
+        Assert.True(leverHost.HasReference(switchOff));
+        Assert.True(leverHost.HasReference(switchOn));
+
+        List<uint> leverHierarchy = leverHost.GetHierarchy();
+        Assert.Contains(offIdle, leverHierarchy);
+        Assert.Contains(onIdle, leverHierarchy);
+        Assert.Contains(switchOff, leverHierarchy);
+        Assert.Contains(switchOn, leverHierarchy);
+
+        Assert.True(leverHost.ReplaceReferences(offIdle, 0x5E100010u));
+        Assert.True(leverHost.ReplaceReferences(onIdle, 0x5E100011u));
+        Assert.True(leverHost.ReplaceReferences(switchOff, 0x5E100012u));
+        Assert.True(leverHost.ReplaceReferences(switchOn, 0x5E100013u));
+
+        Assert.Equal(0x5E100010u, lever.Physical.OffIdleAnimation);
+        Assert.Equal(0x5E100011u, lever.Physical.OnIdleAnimation);
+        Assert.Equal(0x5E100012u, lever.Physical.SwitchOffAnimation);
+        Assert.Equal(0x5E100013u, lever.Physical.SwitchOnAnimation);
+
+        // EnemyRATSDynamicAsset
+        var rats = new EnemyRATSWaiterDynamicAsset { Id = new AssetId(0x5E000002u), Name = "TRAV_RATS" };
+        rats.Physical.NPCPerception = ratsPerceptionId;
+        rats.Physical.NPCFlags = ratsOrdinaryFlag;
+        AssetHost ratsHost = AssetHost.FromEvilHop(rats, GameVersion.Ratatouille, Platform.GameCube);
+
+        Assert.True(ratsHost.HasReference(ratsPerceptionId));
+        Assert.False(ratsHost.HasReference(ratsOrdinaryFlag));
+        List<uint> ratsHierarchy = ratsHost.GetHierarchy();
+        Assert.Contains(ratsPerceptionId, ratsHierarchy);
+        Assert.DoesNotContain(ratsOrdinaryFlag, ratsHierarchy);
+        Assert.True(ratsHost.ReplaceReferences(ratsPerceptionId, 0x5E100020u));
+        Assert.False(ratsHost.ReplaceReferences(ratsOrdinaryFlag, 0x5E100021u));
+        Assert.Equal(0x5E100020u, rats.Physical.NPCPerception);
+        Assert.Equal(ratsOrdinaryFlag, rats.Physical.NPCFlags);
+
+        // EnemyRATSSwarmDynamicAsset (inherits IEnemyRATSDynamicAsset.NPCPerception)
+        var swarm = new EnemyRATSSwarmBugDynamicAsset { Id = new AssetId(0x5E000003u), Name = "TRAV_SWARM" };
+        swarm.Physical.NPCPerception = swarmPerceptionId;
+        swarm.Physical.SwarmFlags = swarmOrdinaryFlag;
+        AssetHost swarmHost = AssetHost.FromEvilHop(swarm, GameVersion.Ratatouille, Platform.GameCube);
+
+        Assert.True(swarmHost.HasReference(swarmPerceptionId));
+        Assert.False(swarmHost.HasReference(swarmOrdinaryFlag));
+        List<uint> swarmHierarchy = swarmHost.GetHierarchy();
+        Assert.Contains(swarmPerceptionId, swarmHierarchy);
+        Assert.DoesNotContain(swarmOrdinaryFlag, swarmHierarchy);
+        Assert.True(swarmHost.ReplaceReferences(swarmPerceptionId, 0x5E100030u));
+        Assert.False(swarmHost.ReplaceReferences(swarmOrdinaryFlag, 0x5E100031u));
+        Assert.Equal(0x5E100030u, swarm.Physical.NPCPerception);
+        Assert.Equal(swarmOrdinaryFlag, swarm.Physical.SwarmFlags);
+
+        // INPickupDynamicAsset.Physical.TypeHash (negative control: hex display only, not an archive reference)
+        var pickup = new INPickupDynamicAsset { Id = new AssetId(0x5E000004u), Name = "TRAV_PICKUP" };
+        pickup.Physical.TypeHash = pickupTypeHash;
+        AssetHost pickupHost = AssetHost.FromEvilHop(pickup, GameVersion.Incredibles, Platform.GameCube);
+
+        Assert.False(pickupHost.HasReference(pickupTypeHash));
+        Assert.DoesNotContain(pickupTypeHash, pickupHost.GetHierarchy());
+        Assert.False(pickupHost.ReplaceReferences(pickupTypeHash, 0x5E100040u));
+        Assert.Equal(pickupTypeHash, pickup.Physical.TypeHash);
+    }
+
+    [Fact]
+    public void DefaultAssetVerificationService_VerifiesWave3UInt32ReferencesAndIgnoresZeroTypeHashAndOrdinaryUInt32()
+    {
+        const uint existingModelId = 0x5F000001u;
+        const uint missingOffIdle = 0x5F00DEADu;
+        const uint missingOnIdle = 0x5F00DEAEu;
+        const uint missingSwitchOff = 0x5F00DEAFu;
+        const uint missingSwitchOn = 0x5F00DEB0u;
+        const uint missingRatsPerception = 0x5F00DEB1u;
+        const uint missingSwarmPerception = 0x5F00DEB2u;
+
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingModelId));
+
+        // InteractionSwitchLeverDynamicAsset: all zero -> 0 warnings
+        var leverZero = new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x5F000010u), Name = "VER_LEVER_ZERO" };
+        var leverZeroWarnings = new List<string>();
+        service.VerifyAsset(leverZero, leverZeroWarnings);
+        Assert.Empty(leverZeroWarnings);
+
+        // InteractionSwitchLeverDynamicAsset: 4 missing animation IDs -> 4 warnings
+        var leverMissing = new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x5F000011u), Name = "VER_LEVER_MISSING" };
+        leverMissing.Physical.OffIdleAnimation = missingOffIdle;
+        leverMissing.Physical.OnIdleAnimation = missingOnIdle;
+        leverMissing.Physical.SwitchOffAnimation = missingSwitchOff;
+        leverMissing.Physical.SwitchOnAnimation = missingSwitchOn;
+        var leverMissingWarnings = new List<string>();
+        service.VerifyAsset(leverMissing, leverMissingWarnings);
+        Assert.Equal(4, leverMissingWarnings.Count);
+        Assert.Single(leverMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OffIdleAnimation)) && w.Contains($"0x{missingOffIdle:X8}"));
+        Assert.Single(leverMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OnIdleAnimation)) && w.Contains($"0x{missingOnIdle:X8}"));
+        Assert.Single(leverMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOffAnimation)) && w.Contains($"0x{missingSwitchOff:X8}"));
+        Assert.Single(leverMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOnAnimation)) && w.Contains($"0x{missingSwitchOn:X8}"));
+
+        // EnemyRATSDynamicAsset: NPCPerception == 0 -> 0 warnings (with valid ModelId), missing -> 1 warning, NPCFlags ignored
+        var rats = new EnemyRATSWaiterDynamicAsset { Id = new AssetId(0x5F000012u), Name = "VER_RATS" };
+        rats.Physical.ModelId = new AssetId(existingModelId);
+        rats.Physical.NPCFlags = 0x5F00BEEFu;
+        var ratsZeroWarnings = new List<string>();
+        service.VerifyAsset(rats, ratsZeroWarnings);
+        Assert.Empty(ratsZeroWarnings);
+
+        rats.Physical.NPCPerception = missingRatsPerception;
+        var ratsMissingWarnings = new List<string>();
+        service.VerifyAsset(rats, ratsMissingWarnings);
+        Assert.Single(ratsMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception)) && w.Contains($"0x{missingRatsPerception:X8}"));
+
+        // EnemyRATSSwarmDynamicAsset: inherited NPCPerception == 0 -> 0 warnings, missing -> 1 warning, SwarmFlags ignored
+        var swarm = new EnemyRATSSwarmBugDynamicAsset { Id = new AssetId(0x5F000013u), Name = "VER_SWARM" };
+        swarm.Physical.ModelId = new AssetId(existingModelId);
+        swarm.Physical.SwarmFlags = 0x5F00BEEFu;
+        var swarmZeroWarnings = new List<string>();
+        service.VerifyAsset(swarm, swarmZeroWarnings);
+        Assert.Empty(swarmZeroWarnings);
+
+        swarm.Physical.NPCPerception = missingSwarmPerception;
+        var swarmMissingWarnings = new List<string>();
+        service.VerifyAsset(swarm, swarmMissingWarnings);
+        Assert.Single(swarmMissingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception)) && w.Contains($"0x{missingSwarmPerception:X8}"));
+
+        // INPickupDynamicAsset.Physical.TypeHash: non-zero non-existent hash -> 0 warnings
+        var pickup = new INPickupDynamicAsset { Id = new AssetId(0x5F000014u), Name = "VER_PICKUP" };
+        pickup.Physical.TypeHash = 0x5F00DEADu;
+        var pickupWarnings = new List<string>();
+        service.VerifyAsset(pickup, pickupWarnings);
+        Assert.Empty(pickupWarnings);
+    }
+
+    [Fact]
+    public void PropertyGridAndStateCache_ResolveWave3UInt32ReferenceStates_ForSingleMultiSelectAndWrappedObjects()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint missingId = 0x6000DEADu;
+        const uint existingId = 0x60000001u;
+
+        IArchiveContext previousContext = AssetServices.ArchiveContext;
+        try
+        {
+            AssetServices.ArchiveContext = new StubArchiveContext(existingId);
+
+            var cache = new AssetReferenceStateCache((id, required) =>
+                required && id == 0 ? AssetReferencePropertyGrid.ReferenceState.RequiredZero :
+                id != 0 && id != existingId ? AssetReferencePropertyGrid.ReferenceState.NotLoaded :
+                AssetReferencePropertyGrid.ReferenceState.Normal);
+
+            // InteractionSwitchLeverDynamicAsset (all 4 animation fields)
+            var lever = new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x60000010u), Name = "PG_LEVER" };
+            lever.Physical.OffIdleAnimation = missingId;
+            lever.Physical.OnIdleAnimation = missingId;
+            lever.Physical.SwitchOffAnimation = missingId;
+            lever.Physical.SwitchOnAnimation = missingId;
+
+            PropertyDescriptor leverPhysical = TypeDescriptor.GetProperties(lever)[nameof(InteractionSwitchLeverDynamicAsset.Physical)];
+            foreach (string fieldName in new[]
+            {
+                nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OffIdleAnimation),
+                nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.OnIdleAnimation),
+                nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOffAnimation),
+                nameof(EvilHop.Assets.Physical.IInteractionSwitchLeverDynamicAsset.SwitchOnAnimation)
+            })
+            {
+                PropertyDescriptor prop = AssetReferenceStateCache.ResolveSegmentProperty(lever.Physical, fieldName, leverPhysical);
+                string[] path = [nameof(InteractionSwitchLeverDynamicAsset.Physical), fieldName];
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                    AssetReferencePropertyGrid.ResolveReferenceState(prop, missingId, path, [lever]));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.Normal,
+                    AssetReferencePropertyGrid.ResolveReferenceState(prop, 0u, path, [lever]));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                    cache.GetOrResolveSingleValue(prop, path, missingId));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.Normal,
+                    cache.GetOrResolveSingleValue(prop, path, 0u));
+            }
+
+            // EnemyRATSDynamicAsset & EnemyRATSSwarmDynamicAsset (raw + DynamicTypeDescriptor-wrapped + multi-select)
+            var rats = new EnemyRATSWaiterDynamicAsset { Id = new AssetId(0x60000011u), Name = "PG_RATS" };
+            rats.Physical.NPCPerception = existingId;
+            rats.Physical.NPCFlags = missingId;
+
+            var swarm = new EnemyRATSSwarmBugDynamicAsset { Id = new AssetId(0x60000012u), Name = "PG_SWARM" };
+            swarm.Physical.NPCPerception = missingId;
+            swarm.Physical.SwarmFlags = missingId;
+
+            DynamicTypeDescriptor wrappedRats = DynamicTypeDescriptor.Create(rats);
+            DynamicTypeDescriptor wrappedSwarm = DynamicTypeDescriptor.Create(swarm);
+
+            PropertyDescriptor swarmPhysical = TypeDescriptor.GetProperties(wrappedSwarm)[nameof(EnemyRATSSwarmDynamicAsset.Physical)];
+            PropertyDescriptor swarmPerception = AssetReferenceStateCache.ResolveSegmentProperty(
+                swarm.Physical,
+                nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception),
+                swarmPhysical);
+            string[] perceptionPath = [nameof(EnemyRATSSwarmDynamicAsset.Physical), nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception)];
+
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                AssetReferencePropertyGrid.ResolveReferenceState(swarmPerception, missingId, perceptionPath, [wrappedSwarm]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                cache.GetOrResolveSingleValue(swarmPerception, perceptionPath, missingId));
+            // Multi-select across wrapped EnemyRATSDynamicAsset (valid) + EnemyRATSSwarmDynamicAsset (missing) -> NotLoaded
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                cache.GetOrResolve(swarmPerception, perceptionPath, [wrappedRats, wrappedSwarm]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                AssetReferencePropertyGrid.ResolveReferenceState(swarmPerception, null, perceptionPath, [wrappedRats, wrappedSwarm]));
+
+            // Ordinary uint flags remain Normal
+            PropertyDescriptor swarmFlagsProp = AssetReferenceStateCache.ResolveSegmentProperty(
+                swarm.Physical,
+                nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.SwarmFlags),
+                swarmPhysical);
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                AssetReferencePropertyGrid.ResolveReferenceState(
+                    swarmFlagsProp,
+                    missingId,
+                    [nameof(EnemyRATSSwarmDynamicAsset.Physical), nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.SwarmFlags)],
+                    [wrappedSwarm]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                cache.GetOrResolveSingleValue(
+                    swarmFlagsProp,
+                    [nameof(EnemyRATSSwarmDynamicAsset.Physical), nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.SwarmFlags)],
+                    missingId));
+
+            // INPickupDynamicAsset.Physical.TypeHash -> Normal even when non-zero & missing
+            var pickup = new INPickupDynamicAsset { Id = new AssetId(0x60000013u), Name = "PG_PICKUP" };
+            pickup.Physical.TypeHash = missingId;
+            DynamicTypeDescriptor wrappedPickup = DynamicTypeDescriptor.Create(pickup);
+            PropertyDescriptor pickupPhysical = TypeDescriptor.GetProperties(wrappedPickup)[nameof(INPickupDynamicAsset.Physical)];
+            PropertyDescriptor typeHashProp = AssetReferenceStateCache.ResolveSegmentProperty(
+                pickup.Physical,
+                nameof(EvilHop.Assets.Physical.IINPickupDynamicAsset.TypeHash),
+                pickupPhysical);
+            string[] typeHashPath = [nameof(INPickupDynamicAsset.Physical), nameof(EvilHop.Assets.Physical.IINPickupDynamicAsset.TypeHash)];
+
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                AssetReferencePropertyGrid.ResolveReferenceState(typeHashProp, missingId, typeHashPath, [wrappedPickup]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                cache.GetOrResolveSingleValue(typeHashProp, typeHashPath, missingId));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                cache.GetOrResolve(typeHashProp, typeHashPath, [wrappedPickup]));
+        }
+        finally
+        {
+            AssetServices.ArchiveContext = previousContext;
+        }
+    }
 }

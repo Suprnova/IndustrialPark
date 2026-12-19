@@ -773,6 +773,8 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     private static bool HasReferenceInObject(object instance, uint targetAssetId, HashSet<EvilHopReferenceTraversal.VisitKey> visited, Type viewType = null)
     {
+        AssetMetadataRegistration.EnsureRegistered();
+
         if (instance == null)
             return false;
 
@@ -798,7 +800,21 @@ public sealed class AssetHost : INotifyPropertyChanged
 
         foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
+            if (plan.ShouldSkip(instance))
+                continue;
+
+            if (plan.IsUInt32)
+            {
+                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
+                {
+                    object rawUInt = plan.Property.GetValue(instance);
+                    if (rawUInt is uint assetIdValue && assetIdValue == targetAssetId)
+                        return true;
+                }
+                continue;
+            }
+
+            if (plan.IsSkippedReferenceTraversalProperty)
                 continue;
 
             object propValue = plan.Property.GetValue(instance);
@@ -851,6 +867,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         HashSet<EvilHopReferenceTraversal.VisitKey> visited,
         Type viewType = null)
     {
+        AssetMetadataRegistration.EnsureRegistered();
+
         if (instance == null)
             return;
 
@@ -880,7 +898,21 @@ public sealed class AssetHost : INotifyPropertyChanged
 
         foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
+            if (plan.ShouldSkip(instance))
+                continue;
+
+            if (plan.IsUInt32)
+            {
+                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
+                {
+                    object rawUInt = plan.Property.GetValue(instance);
+                    if (rawUInt is uint assetIdValue && seenIds.Add(assetIdValue))
+                        hierarchy.Add(assetIdValue);
+                }
+                continue;
+            }
+
+            if (plan.IsSkippedReferenceTraversalProperty)
                 continue;
 
             object propValue = plan.Property.GetValue(instance);
@@ -930,6 +962,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         HashSet<EvilHopReferenceTraversal.VisitKey> visited,
         Type viewType = null)
     {
+        AssetMetadataRegistration.EnsureRegistered();
+
         if (instance == null)
             return false;
 
@@ -963,7 +997,24 @@ public sealed class AssetHost : INotifyPropertyChanged
 
         foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
         {
-            if (plan.IsSkippedReferenceTraversalProperty || plan.ShouldSkip(instance))
+            if (plan.ShouldSkip(instance))
+                continue;
+
+            if (plan.IsUInt32)
+            {
+                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
+                {
+                    object rawUInt = plan.Property.GetValue(instance);
+                    if (rawUInt is uint assetIdValue && assetIdValue == oldAssetId && plan.CanWrite)
+                    {
+                        plan.Property.SetValue(instance, newAssetId);
+                        replaced = true;
+                    }
+                }
+                continue;
+            }
+
+            if (plan.IsSkippedReferenceTraversalProperty)
                 continue;
 
             PropertyInfo prop = plan.Property;

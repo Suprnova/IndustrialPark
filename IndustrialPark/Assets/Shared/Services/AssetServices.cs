@@ -125,6 +125,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         if (container == null || result == null)
             return;
 
+        AssetMetadataRegistration.EnsureRegistered();
+
         if (activeVisited != null)
         {
             VerifyObjectProperties(container, result, activeVisited);
@@ -265,6 +267,17 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 object raw = prop.GetValue(instance);
                 if (raw is AssetId evilHopAssetId)
                     VerifyAssetReference(evilHopAssetId.Value, plan.Name, required, result);
+                continue;
+            }
+
+            if (plan.IsUInt32)
+            {
+                if (flags.IsAssetReference)
+                {
+                    object raw = prop.GetValue(instance);
+                    if (raw is uint rawAssetId)
+                        VerifyAssetReference(rawAssetId, plan.Name, required, result);
+                }
                 continue;
             }
 

@@ -13,12 +13,14 @@ public sealed class AssetMetadataRegistry
     internal readonly record struct ResolvedPropertyReferenceFlags(
         bool? IsValidReferenceRequired,
         bool? IgnoreVerification,
-        bool? IgnoreReferenceDisplay);
+        bool? IgnoreReferenceDisplay,
+        bool? IsAssetReference = null);
 
     internal readonly record struct ResolvedEffectiveReferenceFlags(
         bool IsValidReferenceRequired,
         bool IgnoreVerification,
-        bool IgnoreReferenceDisplay);
+        bool IgnoreReferenceDisplay,
+        bool IsAssetReference = false);
 
     internal sealed class ProviderCache(long version)
     {
@@ -211,13 +213,15 @@ public sealed class AssetMetadataRegistry
         string propertyName,
         bool? isValidReferenceRequired = null,
         bool? ignoreVerification = null,
-        bool? ignoreReferenceDisplay = null)
+        bool? ignoreReferenceDisplay = null,
+        bool? isAssetReference = null)
     {
         MergeProperty(type, propertyName, new PropertyMetadataOverride
         {
             IsValidReferenceRequired = isValidReferenceRequired,
             IgnoreVerification = ignoreVerification,
-            IgnoreReferenceDisplay = ignoreReferenceDisplay
+            IgnoreReferenceDisplay = ignoreReferenceDisplay,
+            IsAssetReference = isAssetReference
         });
     }
 

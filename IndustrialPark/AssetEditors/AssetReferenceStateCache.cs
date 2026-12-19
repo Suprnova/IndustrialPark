@@ -270,7 +270,7 @@ internal sealed class AssetReferenceStateCache
     {
         cacheHit = false;
 
-        if (itemProperty == null || !AssetReferencePropertyGrid.IsAssetReferenceType(itemProperty.PropertyType))
+        if (!AssetReferencePropertyGrid.IsAssetReferenceProperty(itemProperty))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         EnsureMetadataVersionCurrent();
@@ -311,7 +311,7 @@ internal sealed class AssetReferenceStateCache
     {
         cacheHit = false;
 
-        if (itemProperty == null || !AssetReferencePropertyGrid.IsAssetReferenceType(itemProperty.PropertyType))
+        if (!AssetReferencePropertyGrid.IsAssetReferenceProperty(itemProperty))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         EnsureMetadataVersionCurrent();
@@ -377,7 +377,8 @@ internal sealed class AssetReferenceStateCache
                 previousProperty = property;
             }
 
-            if (AssetReferencePropertyGrid.TryGetAssetIdValue(value, out uint reference))
+            if ((previousProperty == null || AssetReferencePropertyGrid.IsAssetReferenceProperty(previousProperty))
+                && AssetReferencePropertyGrid.TryGetAssetIdValue(value, out uint reference))
             {
                 AssetReferencePropertyGrid.ReferenceState currentState = resolver(reference, required);
                 if (currentState == AssetReferencePropertyGrid.ReferenceState.RequiredZero)

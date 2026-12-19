@@ -18,6 +18,7 @@ namespace IndustrialPark.Assets
             {
                 AssetID assetID => assetID,
                 AssetId evilHopAssetId => evilHopAssetId.Value,
+                uint rawUInt => rawUInt,
                 _ => 0
             };
 
