@@ -738,4 +738,225 @@ public class PickingMathAndPruningTests
         var transformedMissRay = new Ray(new Vector3(0.75f, 0f, 20f), new Vector3(0f, 0f, -1f));
         Assert.Null(EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, transformedMissRay, 0, transformedWorld, ref transformedBox, shouldDraw: true));
     }
+
+    [Fact]
+    public void ScenePickingService_StackedBackToFrontAdapters_PrunesOccludedAdaptersAcrossAllFourMethods()
+    {
+        var assetRenderer = new AssetRenderer();
+        var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false, assets: assetRenderer);
+
+        const int adapterCount = 16;
+        var adapters = new InstrumentedClickableAsset[adapterCount];
+
+        // Register back-to-front: index 0 is farthest (z in [34, 36]), index 15 is nearest (z in [4, 6])
+        for (int i = 0; i < adapterCount; i++)
+        {
+            float minZ = 4f + (adapterCount - 1 - i) * 2f;
+            adapters[i] = new InstrumentedClickableAsset
+            {
+                assetID = (uint)(100 + i),
+                Bounds = new BoundingBox(new Vector3(-1f, -1f, minZ), new Vector3(1f, 1f, minZ + 1.5f)),
+                HitDistance = minZ + 0.5f,
+            };
+            assetRenderer.AddToRenderableAssets(adapters[i]);
+        }
+
+        var ray = new Ray(Vector3.Zero, Vector3.UnitZ);
+        InstrumentedClickableAsset nearest = adapters[^1];
+
+        Assert.Same(nearest, ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.Equal(nearest.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.True(ScenePickingService.TryGetClickedHost(assetRenderer, sharpRenderer, ray, selectionFilter: null, out uint hitId, out _, out _));
+        Assert.Equal(nearest.assetID, hitId);
+        Assert.Equal(new Vector3(0f, 0f, 4.5f), ScenePickingService.GetRayIntersectionPosition(assetRenderer, sharpRenderer, ray));
+
+        Assert.Equal(4, nearest.IntersectionCallCount);
+        for (int i = 0; i < adapterCount - 1; i++)
+            Assert.Equal(0, adapters[i].IntersectionCallCount);
+    }
+
+    [Fact]
+    public void ScenePickingService_EqualDistanceTieBreaking_PreservesRegistrationOrderAndKeepsInvalidBoundsUnpruned()
+    {
+        var assetRenderer = new AssetRenderer();
+        var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false, assets: assetRenderer);
+
+        // Registered first with a farther AABB entry (z=3) than second (z=1), but identical hit distance (5f)
+        var firstRegistered = new InstrumentedClickableAsset
+        {
+            assetID = 1,
+            Bounds = new BoundingBox(new Vector3(-1f, -1f, 3f), new Vector3(1f, 1f, 6f)),
+            HitDistance = 5f,
+        };
+        var secondRegistered = new InstrumentedClickableAsset
+        {
+            assetID = 2,
+            Bounds = new BoundingBox(new Vector3(-1f, -1f, 1f), new Vector3(1f, 1f, 6f)),
+            HitDistance = 5f,
+        };
+        var thirdSameBox = new InstrumentedClickableAsset
+        {
+            assetID = 3,
+            Bounds = new BoundingBox(new Vector3(-1f, -1f, 1f), new Vector3(1f, 1f, 6f)),
+            HitDistance = 5f,
+        };
+
+        assetRenderer.AddToRenderableAssets(firstRegistered);
+        assetRenderer.AddToRenderableAssets(secondRegistered);
+        assetRenderer.AddToRenderableAssets(thirdSameBox);
+
+        var ray = new Ray(Vector3.Zero, Vector3.UnitZ);
+        Assert.Same(firstRegistered, ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.Equal(firstRegistered.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.True(ScenePickingService.TryGetClickedHost(assetRenderer, sharpRenderer, ray, selectionFilter: null, out uint hitId, out _, out _));
+        Assert.Equal(firstRegistered.assetID, hitId);
+
+        // Invalid bounding box registered last must still remain unpruned and win if closer
+        var invalidBoundsCloser = new InstrumentedClickableAsset
+        {
+            assetID = 4,
+            Bounds = default,
+            HitDistance = 0.5f,
+        };
+        assetRenderer.AddToRenderableAssets(invalidBoundsCloser);
+
+        Assert.Same(invalidBoundsCloser, ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.Equal(invalidBoundsCloser.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, ray, selectionFilter: null));
+        Assert.True(ScenePickingService.TryGetClickedHost(assetRenderer, sharpRenderer, ray, selectionFilter: null, out uint invalidHitId, out _, out _));
+        Assert.Equal(invalidBoundsCloser.assetID, invalidHitId);
+        Assert.Equal(new Vector3(0f, 0f, 0.5f), ScenePickingService.GetRayIntersectionPosition(assetRenderer, sharpRenderer, ray));
+        Assert.Equal(4, invalidBoundsCloser.IntersectionCallCount);
+    }
+
+    [Fact]
+    public void PickingMath_RaycastTransformedAtomics_BackToFrontAtomics_SkipsOccludedTrianglesAndMatchesListVsReadOnlyList()
+    {
+        const int atomicCount = 70; // > 64 to also exercise ArrayPool fallback
+        var vertices = new List<Vector3>(atomicCount * 3);
+        var triangles = new List<PickingTriangle>(atomicCount);
+        var atomicBounds = new List<RenderWareModelFile.AtomicBounds>(atomicCount);
+
+        // Register back-to-front along -Z: atomic 0 at z = -140, atomic 69 at z = -2
+        for (int a = 0; a < atomicCount; a++)
+        {
+            float z = -2f * (atomicCount - a);
+            int vStart = vertices.Count;
+            vertices.Add(new Vector3(-1f, -1f, z));
+            vertices.Add(new Vector3( 1f, -1f, z));
+            vertices.Add(new Vector3( 0f,  1f, z));
+            triangles.Add(new PickingTriangle(0, vStart, vStart + 1, vStart + 2));
+            atomicBounds.Add(new RenderWareModelFile.AtomicBounds(
+                new BoundingBox(new Vector3(-1f, -1f, z), new Vector3(1f, 1f, z)),
+                a,
+                1,
+                true));
+        }
+
+        var countingTriangles = new CountingTriangleList(triangles.ToArray());
+        IReadOnlyList<Vector3> readOnlyVertices = vertices.AsReadOnly();
+        IReadOnlyList<RenderWareModelFile.AtomicBounds> readOnlyAtomics = atomicBounds.AsReadOnly();
+
+        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+        float? listHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, triangles, atomicBounds);
+        float? readOnlyHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, readOnlyVertices, countingTriangles, readOnlyAtomics);
+        float? flatListHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, triangles, atomicBounds: null);
+        float? flatReadOnlyHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, readOnlyVertices, new CountingTriangleList(triangles.ToArray()), atomicBounds: null);
+
+        Assert.NotNull(listHit);
+        Assert.Equal(12f, listHit.Value, precision: 4);
+        Assert.Equal(listHit, readOnlyHit);
+        Assert.Equal(listHit, flatListHit);
+        Assert.Equal(listHit, flatReadOnlyHit);
+
+        // Only the nearest atomic (last index) should have its triangle accessed
+        Assert.Equal(1, countingTriangles.GetAccessCount(atomicCount - 1));
+        for (int i = 0; i < atomicCount - 1; i++)
+            Assert.Equal(0, countingTriangles.GetAccessCount(i));
+    }
+
+    [Fact]
+    public void ScenePickingService_And_PickingMath_AllocateZeroBytesAfterWarmup()
+    {
+        var assetRenderer = new AssetRenderer();
+        var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false, assets: assetRenderer);
+
+        for (int i = 0; i < 32; i++)
+        {
+            float minZ = 4f + (31 - i) * 2f;
+            assetRenderer.AddToRenderableAssets(new InstrumentedClickableAsset
+            {
+                assetID = (uint)(200 + i),
+                Bounds = new BoundingBox(new Vector3(-1f, -1f, minZ), new Vector3(1f, 1f, minZ + 1.5f)),
+                HitDistance = minZ + 0.5f,
+            });
+        }
+
+        var sceneRay = new Ray(Vector3.Zero, Vector3.UnitZ);
+
+        // Build 32-atomic (stackalloc) and 70-atomic (ArrayPool) meshes
+        static (List<Vector3> Vertices, List<PickingTriangle> Triangles, List<RenderWareModelFile.AtomicBounds> Atomics) BuildMesh(int count)
+        {
+            var verts = new List<Vector3>(count * 3);
+            var tris = new List<PickingTriangle>(count);
+            var bounds = new List<RenderWareModelFile.AtomicBounds>(count);
+            for (int a = 0; a < count; a++)
+            {
+                float z = -2f * (count - a);
+                int v = verts.Count;
+                verts.Add(new Vector3(-1f, -1f, z));
+                verts.Add(new Vector3( 1f, -1f, z));
+                verts.Add(new Vector3( 0f,  1f, z));
+                tris.Add(new PickingTriangle(0, v, v + 1, v + 2));
+                bounds.Add(new RenderWareModelFile.AtomicBounds(
+                    new BoundingBox(new Vector3(-1f, -1f, z), new Vector3(1f, 1f, z)),
+                    a,
+                    1,
+                    true));
+            }
+            return (verts, tris, bounds);
+        }
+
+        var mesh32 = BuildMesh(32);
+        var mesh70 = BuildMesh(70);
+        var meshRay = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+
+        // Warm up JIT, thread-static scratch buffer, and ArrayPool
+        _ = ScenePickingService.GetRayIntersectionPosition(assetRenderer, sharpRenderer, sceneRay);
+        _ = ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, sceneRay, null);
+        _ = ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, sceneRay, null);
+        _ = ScenePickingService.TryGetClickedHost(assetRenderer, sharpRenderer, sceneRay, null, out _, out _);
+        _ = PickingMath.RaycastTransformedAtomics(meshRay, Matrix.Identity, mesh32.Vertices, mesh32.Triangles, mesh32.Atomics);
+        _ = PickingMath.RaycastTransformedAtomics(meshRay, Matrix.Identity, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 20; i++)
+        {
+            _ = ScenePickingService.GetRayIntersectionPosition(assetRenderer, sharpRenderer, sceneRay);
+            _ = ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, sceneRay, null);
+            _ = ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, sceneRay, null);
+            _ = ScenePickingService.TryGetClickedHost(assetRenderer, sharpRenderer, sceneRay, null, out _, out _);
+            _ = PickingMath.RaycastTransformedAtomics(meshRay, Matrix.Identity, mesh32.Vertices, mesh32.Triangles, mesh32.Atomics);
+        }
+        long after = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(0, after - before);
+
+        // Verify ArrayPool (> 64 atomics) also allocates 0 bytes when no concurrent Gen2 GC trims ArrayPool.Shared
+        long poolAllocated = -1;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            _ = PickingMath.RaycastTransformedAtomics(meshRay, Matrix.Identity, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            int gen2Before = GC.CollectionCount(2);
+            long poolBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 20; i++)
+                _ = PickingMath.RaycastTransformedAtomics(meshRay, Matrix.Identity, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            long poolAfter = GC.GetAllocatedBytesForCurrentThread();
+            if (GC.CollectionCount(2) == gen2Before)
+            {
+                poolAllocated = poolAfter - poolBefore;
+                break;
+            }
+        }
+        Assert.Equal(0, poolAllocated);
+    }
 }

@@ -45,6 +45,8 @@ public interface IAssetPickAdapter
     bool IsUIAsset { get; }
 
     float? GetIntersectionPosition(SharpRenderer renderer, Ray ray);
+    internal float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray) =>
+        GetIntersectionPosition(renderer, ray);
     BoundingBox GetBoundingBox();
     BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => GetBoundingBox();
 }

@@ -414,4 +414,138 @@ public class JspBoundsAndDistanceTests
         Assert.True(acc > 0f);
         Assert.Equal(0, after - before);
     }
+
+    private sealed class CountingTriangleList : IReadOnlyList<PickingTriangle>
+    {
+        private readonly PickingTriangle[] items;
+        private readonly int[] accessCounts;
+
+        public CountingTriangleList(PickingTriangle[] items)
+        {
+            this.items = items;
+            accessCounts = new int[items.Length];
+        }
+
+        public int Count => items.Length;
+        public int GetAccessCount(int index) => accessCounts[index];
+
+        public PickingTriangle this[int index]
+        {
+            get
+            {
+                accessCounts[index]++;
+                return items[index];
+            }
+        }
+
+        public IEnumerator<PickingTriangle> GetEnumerator()
+        {
+            for (int i = 0; i < items.Length; i++)
+                yield return this[i];
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public void RaycastAtomics_BackToFrontAtomics_SkipsOccludedTrianglesAndMatchesListVsReadOnlyList()
+    {
+        const int atomicCount = 70; // > 64 to also exercise ArrayPool fallback
+        var vertices = new List<Vector3>(atomicCount * 3);
+        var triangles = new List<PickingTriangle>(atomicCount);
+        var atomics = new List<RenderWareModelFile.AtomicBounds>(atomicCount);
+
+        // Register back-to-front along -Z: atomic 0 at z = -140, atomic 69 at z = -2
+        for (int a = 0; a < atomicCount; a++)
+        {
+            float z = -2f * (atomicCount - a);
+            int vStart = vertices.Count;
+            vertices.Add(new Vector3(-1f, -1f, z));
+            vertices.Add(new Vector3( 1f, -1f, z));
+            vertices.Add(new Vector3( 0f,  1f, z));
+            triangles.Add(new PickingTriangle(0, vStart, vStart + 1, vStart + 2));
+            atomics.Add(RenderWareModelFile.ComputeAtomicBounds(vertices, vStart, 3, a, 1));
+        }
+
+        BoundingBox wholeBounds = BoundingBoxMath.ComputeBoundingBox(vertices);
+        var countingTriangles = new CountingTriangleList(triangles.ToArray());
+        IReadOnlyList<Vector3> readOnlyVertices = vertices.AsReadOnly();
+        IReadOnlyList<RenderWareModelFile.AtomicBounds> readOnlyAtomics = atomics.AsReadOnly();
+
+        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+        float? listHit = AssetJSP.RaycastAtomics(ray, ref wholeBounds, vertices, triangles, atomics);
+        float? readOnlyHit = AssetJSP.RaycastAtomics(ray, ref wholeBounds, readOnlyVertices, countingTriangles, readOnlyAtomics);
+        float? flatListHit = AssetJSP.RaycastAtomics(ray, ref wholeBounds, vertices, triangles, atomicBounds: null);
+        float? flatReadOnlyHit = AssetJSP.RaycastAtomics(ray, ref wholeBounds, readOnlyVertices, new CountingTriangleList(triangles.ToArray()), atomicBounds: null);
+
+        Assert.NotNull(listHit);
+        Assert.Equal(12f, listHit.Value, precision: 4);
+        Assert.Equal(listHit, readOnlyHit);
+        Assert.Equal(listHit, flatListHit);
+        Assert.Equal(listHit, flatReadOnlyHit);
+
+        // Only the nearest atomic (last index) should have its triangle accessed
+        Assert.Equal(1, countingTriangles.GetAccessCount(atomicCount - 1));
+        for (int i = 0; i < atomicCount - 1; i++)
+            Assert.Equal(0, countingTriangles.GetAccessCount(i));
+    }
+
+    [Fact]
+    public void RaycastAtomics_AllocatesZeroBytesAfterWarmup()
+    {
+        static (List<Vector3> Vertices, List<PickingTriangle> Triangles, List<RenderWareModelFile.AtomicBounds> Atomics, BoundingBox WholeBounds) BuildJspMesh(int count)
+        {
+            var verts = new List<Vector3>(count * 3);
+            var tris = new List<PickingTriangle>(count);
+            var bounds = new List<RenderWareModelFile.AtomicBounds>(count);
+            for (int a = 0; a < count; a++)
+            {
+                float z = -2f * (count - a);
+                int v = verts.Count;
+                verts.Add(new Vector3(-1f, -1f, z));
+                verts.Add(new Vector3( 1f, -1f, z));
+                verts.Add(new Vector3( 0f,  1f, z));
+                tris.Add(new PickingTriangle(0, v, v + 1, v + 2));
+                bounds.Add(RenderWareModelFile.ComputeAtomicBounds(verts, v, 3, a, 1));
+            }
+            return (verts, tris, bounds, BoundingBoxMath.ComputeBoundingBox(verts));
+        }
+
+        var mesh32 = BuildJspMesh(32);
+        var mesh70 = BuildJspMesh(70);
+        BoundingBox whole32 = mesh32.WholeBounds;
+        BoundingBox whole70 = mesh70.WholeBounds;
+        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+
+        // Warm up JIT and ArrayPool
+        Assert.NotNull(AssetJSP.RaycastAtomics(ray, ref whole32, mesh32.Vertices, mesh32.Triangles, mesh32.Atomics));
+        Assert.NotNull(AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics));
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 20; i++)
+        {
+            _ = AssetJSP.RaycastAtomics(ray, ref whole32, mesh32.Vertices, mesh32.Triangles, mesh32.Atomics);
+        }
+        long after = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(0, after - before);
+
+        // Verify ArrayPool (> 64 atomics) also allocates 0 bytes when no concurrent Gen2 GC trims ArrayPool.Shared
+        long poolAllocated = -1;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            _ = AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            int gen2Before = GC.CollectionCount(2);
+            long poolBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 20; i++)
+                _ = AssetJSP.RaycastAtomics(ray, ref whole70, mesh70.Vertices, mesh70.Triangles, mesh70.Atomics);
+            long poolAfter = GC.GetAllocatedBytesForCurrentThread();
+            if (GC.CollectionCount(2) == gen2Before)
+            {
+                poolAllocated = poolAfter - poolBefore;
+                break;
+            }
+        }
+        Assert.Equal(0, poolAllocated);
+    }
 }

@@ -133,6 +133,16 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, I
         return null;
     }
 
+    internal override float? GetIntersectionPositionAfterBoxCheck(SharpRenderer renderer, Ray ray)
+    {
+        if (IsModelUi)
+            return base.GetIntersectionPositionAfterBoxCheck(renderer, ray);
+
+        if (ShouldDraw(renderer))
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.planeTriangles, renderer?.planeVertices, world);
+        return null;
+    }
+
     public void ReleaseGpuResources()
     {
 #if DEBUG
