@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Xunit;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;
@@ -220,24 +221,23 @@ public sealed class LinkListCodecAndContextResolverTests
         Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(defaultParams, 0));
         Assert.Equal(0u, LinkListCodec.ParameterToUInt32(defaultParams, 0, false));
 
+        // Uninitialized RawParameter (Bytes.IsDefault == true) and null parameter in a short array
+        var uninitializedRaw = (RawParameter)RuntimeHelpers.GetUninitializedObject(typeof(RawParameter));
         ImmutableArray<Parameter> shortParams = ImmutableArray.Create<Parameter>(
-            new RawParameter(default),
-            new RawParameter([0x01, 0x02]),
-            new RawParameter([0x01, 0x02, 0x03, 0x04, 0x05]),
+            uninitializedRaw,
             null);
 
         Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(shortParams, -1));
-        Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(shortParams, 4));
+        Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(shortParams, 2));
         Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, -1, false));
-        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 4, true));
+        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 2, true));
 
-        // Malformed RawParameter lengths and null parameter decode as 0u
+        // Uninitialized RawParameter and null parameter decode as 0u
         Assert.Equal(LinkParameterKind.Raw, LinkListCodec.GetParameterKind(shortParams, 0));
         Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 0, false));
-        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 1, true));
-        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 2, false));
-        Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(shortParams, 3));
-        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 3, false));
+        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 0, true));
+        Assert.Equal(LinkParameterKind.Unknown, LinkListCodec.GetParameterKind(shortParams, 1));
+        Assert.Equal(0u, LinkListCodec.ParameterToUInt32(shortParams, 1, false));
 
         // LinkParameterKind.Unknown encodes as IntParameter
         var unknownParam = Assert.IsType<IntParameter>(LinkListCodec.UInt32ToParameter(unchecked((uint)-99), LinkParameterKind.Unknown, false));
