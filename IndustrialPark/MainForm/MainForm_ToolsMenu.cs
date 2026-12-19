@@ -187,7 +187,7 @@ public partial class MainForm
         await RunUpdateCheckAsync(
             async ct =>
             {
-                var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct);
+                var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct, owner: this);
                 if (IsDisposed || Disposing || IsShutdownRequested)
                     return;
 
