@@ -124,7 +124,7 @@ public static class ArchiveScaleSnapshotCapturer
                 ? modelHost.ToAssetRecord()
                 : AssetService.BuildAssetRecord(modelHost.LegacyAsset, ownerArchive.Platform);
 
-            string newAssetName = sourceRecord.AssetName + $"_{factor.X:.0###########}_{factor.Y:.0###########}_{factor.Z:.0###########}";
+            string newAssetName = ArchiveModelBakeService.BuildBakedScaleAssetName(sourceRecord.AssetName, factor);
             uint newAssetId = AssetRecord.BKDRHash(newAssetName);
             bakedModelIdByHostId[assetHost.AssetID] = newAssetId;
 
