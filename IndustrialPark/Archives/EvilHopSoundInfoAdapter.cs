@@ -98,6 +98,32 @@ internal static class EvilHopSoundInfoAdapter
         return removed;
     }
 
+    public static bool RemoveEntries(
+        SoundInfoAsset soundInfo,
+        GameVersion game,
+        Platform platform,
+        HashSet<uint> effectIds,
+        HashSet<uint> streamIds,
+        HashSet<uint> allSoundIds)
+    {
+        ArgumentNullException.ThrowIfNull(soundInfo);
+
+        if (IsGcnV2(game, platform))
+            return allSoundIds is { Count: > 0 } && RemoveGcnV2Entries(soundInfo, allSoundIds);
+
+        bool removed = false;
+        if (effectIds is { Count: > 0 })
+            removed |= RemoveHeadersByIds(soundInfo.Effects, effectIds);
+
+        if (streamIds is { Count: > 0 })
+            removed |= RemoveHeadersByIds(soundInfo.Streams, streamIds);
+
+        if (soundInfo.Sounds.Count > 0 && allSoundIds is { Count: > 0 })
+            removed |= RemoveGcnV2Entries(soundInfo, allSoundIds);
+
+        return removed;
+    }
+
     public static bool TryGetHeaderBytes(
         SoundInfoAsset soundInfo,
         GameVersion game,
@@ -615,6 +641,142 @@ internal static class EvilHopSoundInfoAdapter
         return removed;
     }
 
+    private static bool RemoveGcnV2Entries(SoundInfoAsset soundInfo, HashSet<uint> idsToRemove)
+    {
+        var sounds = soundInfo.Sounds;
+        int originalSoundCount = sounds.Count;
+        if (originalSoundCount == 0 || idsToRemove == null || idsToRemove.Count == 0)
+            return false;
+
+        var banks = soundInfo.SoundBanks;
+        int originalBankCount = banks.Count;
+        bool[] bankTouched = null;
+        bool[] bankSamplesChanged = null;
+        bool[][] removedSamples = null;
+
+        int writeSoundIndex = 0;
+        for (int i = 0; i < originalSoundCount; i++)
+        {
+            var soundEntry = sounds[i];
+            if (!idsToRemove.Contains(soundEntry.SoundAssetId.Value))
+            {
+                if (writeSoundIndex != i)
+                    sounds[writeSoundIndex] = soundEntry;
+                writeSoundIndex++;
+                continue;
+            }
+
+            byte bankIndex = soundEntry.SoundBankIndex;
+            if (bankIndex < originalBankCount)
+            {
+                bankTouched ??= new bool[originalBankCount];
+                bankTouched[bankIndex] = true;
+
+                byte sampleIndex = soundEntry.SampleIndex;
+                var bankSamples = banks[bankIndex].Samples;
+                if (sampleIndex < bankSamples.Count)
+                {
+                    bankSamplesChanged ??= new bool[originalBankCount];
+                    removedSamples ??= new bool[originalBankCount][];
+                    var bankRemoved = removedSamples[bankIndex] ??= new bool[bankSamples.Count];
+                    bankRemoved[sampleIndex] = true;
+                    bankSamplesChanged[bankIndex] = true;
+                }
+            }
+        }
+
+        if (writeSoundIndex == originalSoundCount)
+            return false;
+
+        TruncateList(sounds, writeSoundIndex);
+
+        if (bankTouched == null)
+            return true;
+
+        byte[][] sampleIndexMap = bankSamplesChanged != null ? new byte[originalBankCount][] : null;
+        int[] removedSampleCounts = bankSamplesChanged != null ? new int[originalBankCount] : null;
+        int[] bankIndexMap = new int[originalBankCount];
+        int writeBankIndex = 0;
+
+        for (int b = 0; b < originalBankCount; b++)
+        {
+            var bank = banks[b];
+
+            if (bankSamplesChanged != null && bankSamplesChanged[b])
+            {
+                var samples = bank.Samples;
+                int originalSampleCount = samples.Count;
+                var removedInBank = removedSamples[b];
+                var map = new byte[originalSampleCount];
+                int writeSampleIndex = 0;
+
+                for (int s = 0; s < originalSampleCount; s++)
+                {
+                    map[s] = (byte)writeSampleIndex;
+                    if (!removedInBank[s])
+                    {
+                        if (writeSampleIndex != s)
+                            samples[writeSampleIndex] = samples[s];
+                        writeSampleIndex++;
+                    }
+                }
+
+                if (writeSampleIndex < originalSampleCount)
+                {
+                    TruncateList(samples, writeSampleIndex);
+                    bank.Padding = ImmutableArray<byte>.Empty;
+                    sampleIndexMap[b] = map;
+                    removedSampleCounts[b] = originalSampleCount - writeSampleIndex;
+                }
+            }
+
+            bankIndexMap[b] = writeBankIndex;
+            bool dropBank = bankTouched[b] && bank.Samples.Count == 0;
+            if (!dropBank)
+            {
+                if (writeBankIndex != b)
+                    banks[writeBankIndex] = bank;
+                writeBankIndex++;
+            }
+        }
+
+        bool banksCompacted = writeBankIndex < originalBankCount;
+        if (banksCompacted)
+            TruncateList(banks, writeBankIndex);
+
+        int droppedBankCount = originalBankCount - writeBankIndex;
+        if (sampleIndexMap != null || banksCompacted)
+        {
+            for (int i = 0; i < sounds.Count; i++)
+            {
+                var soundEntry = sounds[i];
+                byte oldBank = soundEntry.SoundBankIndex;
+                if (oldBank < originalBankCount)
+                {
+                    if (sampleIndexMap != null)
+                    {
+                        var map = sampleIndexMap[oldBank];
+                        if (map != null)
+                        {
+                            soundEntry.SampleIndex = soundEntry.SampleIndex < map.Length
+                                ? map[soundEntry.SampleIndex]
+                                : (byte)(soundEntry.SampleIndex - removedSampleCounts[oldBank]);
+                        }
+                    }
+
+                    if (banksCompacted)
+                        soundEntry.SoundBankIndex = (byte)bankIndexMap[oldBank];
+                }
+                else if (banksCompacted)
+                {
+                    soundEntry.SoundBankIndex = (byte)(oldBank - droppedBankCount);
+                }
+            }
+        }
+
+        return true;
+    }
+
     private static bool TryGetGcnV2HeaderBytes(SoundInfoAsset soundInfo, uint assetId, out byte[] headerBytes)
     {
         foreach (var soundEntry in soundInfo.Sounds)
@@ -807,6 +969,62 @@ internal static class EvilHopSoundInfoAdapter
         foreach (var item in toRemove)
             headers.Remove(item);
         return true;
+    }
+
+    private static bool RemoveHeadersByIds(ICollection<SoundInfoAsset.SoundHeader> headers, HashSet<uint> idsToRemove)
+    {
+        if (headers.Count == 0 || idsToRemove == null || idsToRemove.Count == 0)
+            return false;
+
+        if (headers is IList<SoundInfoAsset.SoundHeader> list)
+        {
+            int writeIndex = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var header = list[i];
+                if (!idsToRemove.Contains(header.SoundAssetId.Value))
+                {
+                    if (writeIndex != i)
+                        list[writeIndex] = header;
+                    writeIndex++;
+                }
+            }
+
+            if (writeIndex == list.Count)
+                return false;
+
+            TruncateList(list, writeIndex);
+            return true;
+        }
+
+        List<SoundInfoAsset.SoundHeader> toRemove = null;
+        foreach (var header in headers)
+        {
+            if (idsToRemove.Contains(header.SoundAssetId.Value))
+            {
+                toRemove ??= [];
+                toRemove.Add(header);
+            }
+        }
+
+        if (toRemove == null)
+            return false;
+
+        foreach (var item in toRemove)
+            headers.Remove(item);
+        return true;
+    }
+
+    private static void TruncateList<T>(IList<T> list, int newCount)
+    {
+        if (list is List<T> concreteList)
+        {
+            concreteList.RemoveRange(newCount, concreteList.Count - newCount);
+            return;
+        }
+
+        for (int i = list.Count - 1; i >= newCount; i--)
+            list.RemoveAt(i);
     }
 
     private static SoundInfoAsset.SoundHeader FindLastHeader(
