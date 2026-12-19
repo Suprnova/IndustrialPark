@@ -5,6 +5,7 @@ using IndustrialPark.Properties;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -129,7 +130,7 @@ public partial class InternalAssetEditor
         AssetHost host,
         Archive archive,
         Func<IDisposable> beginTransactionScope,
-        Action<List<Asset>> selectAssets)
+        Action<IReadOnlyList<AssetHost>> selectHosts)
     {
         if (host == null || archive == null || beginTransactionScope == null)
             return false;
@@ -138,13 +139,20 @@ public partial class InternalAssetEditor
         if (newAssets.Count == 0)
             return false;
 
+        List<AssetHost> addedHosts;
         using (beginTransactionScope())
         {
             var layer = archive.GetOrCreateLayerOfType(LayerType.Default);
-            archive.AddMultipleAssets(newAssets, layer, false);
+            addedHosts = archive.AddMultipleAssetHosts(
+                newAssets.Select(asset => AssetHost.FromLegacy(asset, archive.Platform, asset.alignment, archive.FormatProfile)),
+                layer,
+                false);
         }
 
-        selectAssets?.Invoke(newAssets);
+        if (addedHosts.Count == 0)
+            return false;
+
+        selectHosts?.Invoke(addedHosts);
         return true;
     }
 
@@ -213,7 +221,7 @@ public partial class InternalAssetEditor
                 assetHost,
                 archiveEditor.archive,
                 archiveEditor.BeginTransactionScope,
-                Program.ArchiveManager != null ? assets => Program.ArchiveManager.SetSelectedAssets(assets) : null);
+                Program.ArchiveManager != null ? hosts => Program.ArchiveManager.SetSelectedHosts(hosts) : null);
         }, true);
     }
 
