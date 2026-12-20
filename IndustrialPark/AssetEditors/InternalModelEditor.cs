@@ -1,19 +1,11 @@
-using Assimp;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
-using IndustrialPark.Models;
 using RenderWareFile;
-using RenderWareFile.Sections;
-using SharpDX;
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using static IndustrialPark.Models.Assimp_IO;
 
 namespace IndustrialPark.ArchiveEditors
 {
@@ -37,12 +29,14 @@ namespace IndustrialPark.ArchiveEditors
         private bool atomicsEditorOpen;
         private bool modelImportInProgress;
         private CancellationTokenSource modelImportCts;
+        private uint highlightedAssetId;
 
         internal RWAnalyze CurrentRwAnalyzeWindow => rwAnalyzeController.CurrentForm;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
             InitializeComponent();
+            highlightedAssetId = asset.assetID;
             progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(
                 this,
                 operationRunner,
@@ -50,6 +44,7 @@ namespace IndustrialPark.ArchiveEditors
             Lifecycle.Track(operationRunner);
             Lifecycle.OnConfirmedClose(rwAnalyzeController.Close);
             Lifecycle.OnConfirmedClose(CancelActiveModelImport);
+            Lifecycle.OnConfirmedClose(() => ClearAtomicHighlight(highlightedAssetId));
             Func<TableAssetManager> getTableManager = () => archiveEditor?.archive?.TableManager;
             piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
             lodtController = new SingleEntryTableController<EntryLODT>(new TableManagerLodtAccess(getTableManager));
@@ -78,7 +73,7 @@ namespace IndustrialPark.ArchiveEditors
                 checkBoxUseTemplates.Enabled = false;
             }
 
-            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archiveEditor?.archive?.Platform ?? assetHost.Platform);
+            UpdateExportButtonState();
         }
 
         internal static PropertyGridRefreshAction EvaluateRefreshAction(
@@ -102,7 +97,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
+                if (Lifecycle.IsClosed || IsDisposed || !IsHandleCreated)
                     return;
 
                 if (asset.assetType == AssetType.Model)
@@ -115,21 +110,29 @@ namespace IndustrialPark.ArchiveEditors
             });
         }
 
+        private static void ClearAtomicHighlight(uint assetId) =>
+            ModelEditorWorkflowCoordinator.ClearAtomicHighlight(
+                assetId,
+                id => Program.Renderer?.Assets?.GetModelFromRenderingDictionary(id));
+
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (e.Cancel)
-                return;
-
-            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
-            if (model != null)
-                model.highlightAtomic = -1;
+            // Highlight teardown is registered with Lifecycle.OnConfirmedClose so both
+            // floating closes and docked disposals clear highlightAtomic consistently.
         }
 
         private new AssetRenderWareModel asset => (AssetRenderWareModel)base.asset;
 
+        internal bool CanContinueModalAction(long generation, AssetHost expectedHost) =>
+            ModelEditorWorkflowCoordinator.CanContinueModalAction(
+                IsAssetCurrent(generation, expectedHost),
+                progressCoordinator?.IsRunning ?? false);
+
         protected override void OnAssetReplaced()
         {
             CancelActiveModelImport();
+            ClearAtomicHighlight(highlightedAssetId);
+            highlightedAssetId = asset.assetID;
             SetupTexturesBox();
             RefreshAtomicsBoxIfOpen();
             if (asset.assetType == AssetType.Model)
@@ -140,7 +143,7 @@ namespace IndustrialPark.ArchiveEditors
                 SetupShdwBox();
                 SetupCollButton();
             }
-            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archiveEditor?.archive?.Platform ?? assetHost.Platform);
+            UpdateExportButtonState();
             RefreshRwAnalyzeIfOpen();
         }
 
@@ -180,8 +183,10 @@ namespace IndustrialPark.ArchiveEditors
             if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
                 return;
 
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
             var (color, operation) = ApplyVertexColors.GetColor();
-            if (!color.HasValue || !ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!color.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
             await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateVertexColorTransformWork(asset, color.Value, operation));
@@ -192,8 +197,10 @@ namespace IndustrialPark.ArchiveEditors
             if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
                 return;
 
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
             var factor = ApplyScale.GetVector(true);
-            if (!factor.HasValue || !ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
             await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateRotationTransformWork(asset, factor.Value));
@@ -204,151 +211,22 @@ namespace IndustrialPark.ArchiveEditors
             if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
                 return;
 
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
             var factor = ApplyScale.GetVector(false);
-            if (!factor.HasValue || !ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
             await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateScaleTransformWork(asset, factor.Value));
         }
-
-        private void CancelActiveModelImport()
-        {
-            var cts = modelImportCts;
-            if (cts == null)
-                return;
-
-            try
-            {
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        private async void buttonImport_Click(object sender, EventArgs e)
-        {
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
-                return;
-
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
-            GameVersion game = importArchive.Game;
-            Platform platform = importArchive.Platform;
-            AssetType assetType = asset.assetType;
-
-            await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
-                isBusy: () => progressCoordinator.IsRunning,
-                setBusy: busy =>
-                {
-                    modelImportInProgress = busy;
-                    if (!Lifecycle.IsClosed && !IsDisposed)
-                        Enabled = !busy;
-                },
-                acquireModelAsync: async () =>
-                {
-                    var importCts = new CancellationTokenSource();
-                    modelImportCts = importCts;
-                    try
-                    {
-                        return await ImportModel.GetSingleModelAsync(
-                            game,
-                            platform,
-                            assetType,
-                            this,
-                            importCts.Token,
-                            canShowUi: () => IsAssetCurrent(generation, expectedHost));
-                    }
-                    finally
-                    {
-                        if (ReferenceEquals(modelImportCts, importCts))
-                            modelImportCts = null;
-                        importCts.Dispose();
-                    }
-                },
-                applyModel: newModel =>
-                {
-                    asset.Data = newModel;
-                    asset.InvokePropertyChanged(true);
-                    SetupTexturesBox();
-                    RefreshAtomicsBoxIfOpen();
-                    SetupCollButton();
-                    RefreshRwAnalyzeIfOpen();
-                },
-                onError: ex => MessageBox.Show($"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                isDisposed: () => Lifecycle.IsClosed || IsDisposed,
-                canApply: () => IsAssetCurrent(generation, expectedHost));
-        }
-
-        private async void buttonExport_Click(object sender, EventArgs e)
-        {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
-                return;
-
-            (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
-
-            if (!ok || Lifecycle.IsClosed || IsDisposed)
-                return;
-
-            using SaveFileDialog a = new SaveFileDialog()
-            {
-                FileName = asset.assetName,
-                Filter = ModelExportAndCollisionCoordinator.BuildExportDialogFilter(format),
-            };
-
-            if (a.ShowDialog(this) != DialogResult.OK)
-                return;
-
-            if (Lifecycle.IsClosed || IsDisposed)
-                return;
-
-            string fileName = a.FileName;
-            string assetName = asset.assetName;
-            byte[] assetData = asset.Data?.ToArray();
-            AssetType assetType = asset.assetType;
-            bool exportTextures = checkBoxExportTextures.Checked;
-            TextureArchiveReferenceSnapshot archiveTextures =
-                ModelEditorWorkflowCoordinator.CaptureExportTextureSnapshot(exportTextures, archiveEditor?.archive);
-
-            await RunExportModelAsync(
-                assetName,
-                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelWithArchiveTexturesAsync(
-                    fileName,
-                    assetData,
-                    assetType,
-                    format,
-                    textureExtension,
-                    allowBspToObj: true,
-                    archiveTextures: archiveTextures,
-                    progress: p,
-                    cancellationToken: ct),
-                warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
-                ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-        }
-
-        internal Task<AsyncProgressResult<IReadOnlyList<string>>> RunExportModelAsync(
-            string assetName,
-            Func<IProgress<OperationProgress>, CancellationToken, Task<IReadOnlyList<string>>> exportAsync,
-            Action<IReadOnlyList<string>> onWarnings,
-            Action<Exception> onError) =>
-            RunAssetGuardedAsync(
-                progressCoordinator,
-                "Exporting Model",
-                exportAsync,
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onSuccess: warnings =>
-                {
-                    if (warnings != null && warnings.Count > 0)
-                        onWarnings?.Invoke(warnings);
-                },
-                onError: onError);
 
         private async void buttonMaterialEditor_Click(object sender, EventArgs e)
         {
             if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
                 return;
 
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
             if (!ModelEditorWorkflowCoordinator.TryReadValidatedMaterials(asset, out var currentMaterials, out var readError))
             {
                 MessageBox.Show($"Unable to read model materials: {readError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -356,7 +234,7 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             var materials = MaterialEffectEditor.GetMaterials(currentMaterials);
-            if (materials == null || !ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (materials == null || !CanContinueModalAction(generation, expectedHost))
                 return;
 
             await RunModelTransformWorkAsync(
@@ -382,118 +260,10 @@ namespace IndustrialPark.ArchiveEditors
             checkBoxUseTemplates.Checked = false;
         }
 
-        private void SetupCollButton()
-        {
-            var states = ModelExportAndCollisionCoordinator.GetCollisionButtonStates(asset.IsNativeData, asset.HasCollisionPLG);
-            buildCollTreeButton.Enabled = states.BuildEnabled;
-            removeCollPlgButton.Enabled = states.RemoveEnabled;
-        }
-
-        private async void buildCollTreeButton_Click(object sender, EventArgs e)
-        {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
-                return;
-
-            byte[] originalData = asset.Data?.ToArray();
-            string assetName = asset.assetName;
-            GameVersion game = asset.game;
-            bool isNative = asset.IsNativeData;
-
-            await RunBuildCollisionTreeAsync(
-                assetName,
-                (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
-                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
-        }
-
-        internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
-            string assetName,
-            Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> buildAsync,
-            Action<Exception> onError) =>
-            RunAssetGuardedAsync(
-                progressCoordinator,
-                "Building Collision Tree",
-                buildAsync,
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
-                onSuccess: result =>
-                {
-                    asset.Data = result.Data;
-                    SetupCollButton();
-                    RefreshRwAnalyzeIfOpen();
-                    asset.InvokePropertyChanged(true);
-                },
-                onError: onError);
-
-        private async void removeCollPlgButton_Click(object sender, EventArgs e)
-        {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
-                return;
-
-            await RunModelTransformWorkAsync(
-                ModelEditorWorkflowCoordinator.CreateRemoveCollisionTreeWork(asset),
-                onAfterApply: _ => SetupCollButton());
-        }
-
-        internal bool ApplyImportedCollisionBytes(byte[] collBytes) =>
-            ModelEditorWorkflowCoordinator.ApplyImportedCollisionBytes(
-                archiveEditor?.archive,
-                asset,
-                collController,
-                collBytes,
-                beginTransactionScope: () => archiveEditor.BeginTransactionScope(),
-                suppressCollisionTableSync: () => SuppressTableSync(AssetType.CollisionTable),
-                applyCollViewState: ApplyCollViewState,
-                onCollisionApplied: () =>
-                {
-                    SetupCollButton();
-                    RefreshRwAnalyzeIfOpen();
-                    archiveEditor.PopulateAssetListAndComboBox();
-                });
-
-        private async void buttonImportColl_Click(object sender, EventArgs e)
-        {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
-                return;
-
-            using OpenFileDialog openFile = new OpenFileDialog()
-            {
-                Filter = GetImportFilter(),
-            };
-
-            if (openFile.ShowDialog(this) != DialogResult.OK)
-                return;
-
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
-                return;
-
-            string fileName = openFile.FileName;
-            RWVersion rwVersion = asset.RenderWareVersion;
-
-            await RunImportCollisionModelAsync(
-                importArchive,
-                Path.GetFileName(fileName),
-                (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-        }
-
-        internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
-            Archive importArchive,
-            string displayName,
-            Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> convertAsync,
-            Action<Exception> onError) =>
-            RunAssetGuardedAsync(
-                progressCoordinator,
-                "Importing Collision Model",
-                convertAsync,
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Converting {displayName}..."),
-                onSuccess: collBytes => ApplyImportedCollisionBytes(collBytes),
-                onError: onError,
-                expectedArchive: importArchive);
-
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)
         {
-            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
+            highlightedAssetId = asset.assetID;
+            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(highlightedAssetId);
             if (model != null)
                 model.highlightAtomic = (int)numericHighlightAtomic.Value;
         }
