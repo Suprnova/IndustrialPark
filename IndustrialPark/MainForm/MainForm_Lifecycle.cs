@@ -191,10 +191,23 @@ public partial class MainForm
             },
             () =>
             {
-                if (Program.Logger != null && loggerOutputHandler != null)
+                if (Program.Logger != null)
                 {
-                    Program.Logger.Unsubscribe(loggerOutputHandler);
-                    loggerOutputHandler = null;
+                    if (loggerOutputHandler != null)
+                    {
+                        Program.Logger.Unsubscribe(loggerOutputHandler);
+                        loggerOutputHandler = null;
+                    }
+                    if (loggerEntryLoggedHandler != null)
+                    {
+                        Program.Logger.EntryLogged -= loggerEntryLoggedHandler;
+                        loggerEntryLoggedHandler = null;
+                    }
+                    if (loggerClearedHandler != null)
+                    {
+                        Program.Logger.Cleared -= loggerClearedHandler;
+                        loggerClearedHandler = null;
+                    }
                 }
             },
             () =>
@@ -210,10 +223,16 @@ public partial class MainForm
             {
                 if (loggerBox != null)
                 {
+                    if (loggerBoxVisibleChangedHandler != null)
+                    {
+                        loggerBox.VisibleChanged -= loggerBoxVisibleChangedHandler;
+                        loggerBoxVisibleChangedHandler = null;
+                    }
                     if (!loggerBox.IsDisposed)
                         loggerBox.Dispose();
                     loggerBox = null;
                 }
+                loggerSyncCoordinator = null;
             },
             () =>
             {

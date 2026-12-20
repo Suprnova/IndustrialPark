@@ -38,6 +38,10 @@ public partial class MainForm : Form, IViewportHost
     private Action undoBoxChangedHandler;
     private ScrollableMessageBox loggerBox;
     private Logger.OutputHandler loggerOutputHandler;
+    private LoggerViewSyncCoordinator loggerSyncCoordinator;
+    private Action<string, bool> loggerEntryLoggedHandler;
+    private Action loggerClearedHandler;
+    private EventHandler loggerBoxVisibleChangedHandler;
     private ScrollableMessageBox soakResultsBox;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
@@ -309,18 +313,51 @@ public partial class MainForm : Form, IViewportHost
     private void SetupLogger()
     {
         loggerBox = new ScrollableMessageBox("Log", "", true);
-        loggerOutputHandler = (text, important) =>
+        loggerSyncCoordinator = new LoggerViewSyncCoordinator();
+        loggerBoxVisibleChangedHandler = (_, _) =>
         {
-            MarshalToUiThread(this, () =>
-            {
-                if (loggerBox == null || loggerBox.IsDisposed)
-                    return;
+            if (loggerBox == null || loggerBox.IsDisposed || loggerSyncCoordinator == null)
+                return;
 
-                loggerBox.richTextBox1.Text = text;
-                if (important)
-                    viewLogToolStripMenuItem.PerformClick();
-            });
+            loggerSyncCoordinator.SetVisible(loggerBox.Visible);
+            if (loggerBox.Visible)
+                FlushLoggerBox();
         };
-        Program.Logger.Subscribe(loggerOutputHandler);
+        loggerBox.VisibleChanged += loggerBoxVisibleChangedHandler;
+
+        loggerEntryLoggedHandler = (_, important) =>
+        {
+            if (loggerSyncCoordinator != null && loggerSyncCoordinator.NotifyEntryLogged(important))
+                ScheduleLoggerBoxFlush();
+        };
+        loggerClearedHandler = () =>
+        {
+            if (loggerSyncCoordinator != null && loggerSyncCoordinator.NotifyCleared())
+                ScheduleLoggerBoxFlush();
+        };
+
+        if (Program.Logger != null)
+        {
+            Program.Logger.EntryLogged += loggerEntryLoggedHandler;
+            Program.Logger.Cleared += loggerClearedHandler;
+        }
+    }
+
+    private void ScheduleLoggerBoxFlush()
+    {
+        if (!UiThreadMarshaler.Post(this, FlushLoggerBox))
+            loggerSyncCoordinator?.CancelScheduledFlush();
+    }
+
+    private void FlushLoggerBox()
+    {
+        if (loggerBox == null || loggerBox.IsDisposed || loggerSyncCoordinator == null || Program.Logger == null)
+            return;
+
+        loggerSyncCoordinator.Flush(
+            Program.Logger,
+            replaceText: text => loggerBox.richTextBox1.Text = text,
+            appendText: delta => loggerBox.richTextBox1.AppendText(delta),
+            showWindow: () => viewLogToolStripMenuItem.PerformClick());
     }
 }

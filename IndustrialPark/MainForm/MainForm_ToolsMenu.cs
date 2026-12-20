@@ -267,6 +267,11 @@ public partial class MainForm
 
     private void viewLogToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (loggerBox != null && !loggerBox.IsDisposed && !loggerBox.Disposing)
+        {
+            loggerSyncCoordinator?.SetVisible(true);
+            FlushLoggerBox();
+        }
         ToolWindowPresenter.ShowOrActivateExisting(loggerBox, this, restoreIfMinimized: false);
     }
 
