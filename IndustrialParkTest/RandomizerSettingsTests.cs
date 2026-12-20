@@ -1,6 +1,7 @@
 using IndustrialPark.Randomizer;
 using Newtonsoft.Json;
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Reflection;
 using Xunit;
@@ -414,6 +415,108 @@ public sealed class RandomizerSettingsTests : IDisposable
             Assert.False(mutated.Equals(a), $"Mutating {typeof(T).Name}.{prop.Name} should break symmetric Equals");
             Assert.NotEqual(a.GetHashCode(), mutated.GetHashCode());
         }
+    }
+
+    #endregion
+
+    #region Reset, SetAllFalse, and Property Metadata
+
+    [Fact]
+    public void SetAllFalse_PreservesSkipFilesWarpsAcrossGamesAndHandlesNullSkipFilesWarps()
+    {
+        var raw = new RandomizerSettings();
+        Assert.Null(raw.skipFilesWarps);
+        raw.SetAllFalse();
+        Assert.Null(raw.skipFilesWarps);
+        Assert.Equal(BootLevelMode.Default, raw.bootLevelMode);
+        Assert.Equal(Preset.Nothing, raw.PowerupCheatsMovie.Preset);
+
+        var bfbb = new RandomizerEngine(0).settings;
+        bfbb.SetAllFalse();
+        Assert.Equal(["hb00", "gy04", "b3", "pg"], bfbb.skipFilesWarps);
+        Assert.DoesNotContain("s004", bfbb.skipFilesWarps);
+        Assert.DoesNotContain("s005", bfbb.skipFilesWarps);
+        Assert.False(bfbb.Pickups);
+        Assert.False(bfbb.Warps);
+        Assert.False(bfbb.bootHipLodtMulti);
+
+        var scooby = new RandomizerEngine(1).settings;
+        scooby.SetAllFalse();
+        Assert.Equal(["s005", "s006"], scooby.skipFilesWarps);
+        Assert.DoesNotContain("s004", scooby.skipFilesWarps);
+        Assert.False(scooby.Pickups);
+        Assert.False(scooby.Warps);
+        Assert.False(scooby.Food);
+
+        var movie = new RandomizerEngine(2).settings;
+        movie.SetAllFalse();
+        Assert.Empty(movie.skipFilesWarps);
+        Assert.DoesNotContain("s004", movie.skipFilesWarps);
+        Assert.DoesNotContain("s005", movie.skipFilesWarps);
+        Assert.False(movie.Pickups);
+        Assert.False(movie.FloatingBlockChallenge);
+    }
+
+    [Fact]
+    public void ResetToDefault_RestoresCleanSkipFilesWarpsAcrossRepeatedGameSwitches()
+    {
+        var settings = new RandomizerSettings();
+
+        int[] sequence = [1, 0, 2, 1, 0, 2, 0, 1];
+        foreach (int game in sequence)
+        {
+            settings.ResetToDefault(game);
+
+            switch (game)
+            {
+                case 0:
+                    Assert.Equal(["hb00", "gy04", "b3", "pg"], settings.skipFilesWarps);
+                    Assert.DoesNotContain("s004", settings.skipFilesWarps);
+                    Assert.DoesNotContain("s005", settings.skipFilesWarps);
+                    break;
+                case 1:
+                    Assert.Equal(["s005", "s006"], settings.skipFilesWarps);
+                    Assert.True(settings.IncludeMastermind1Warp);
+                    Assert.False(settings.IncludeMastermind2Warp);
+                    // Mutate computed Scooby warp properties before switching to ensure subsequent resets stay clean.
+                    settings.IncludeMastermind1Warp = false;
+                    settings.IncludeMastermind2Warp = true;
+                    break;
+                case 2:
+                    Assert.Empty(settings.skipFilesWarps);
+                    Assert.DoesNotContain("s004", settings.skipFilesWarps);
+                    Assert.DoesNotContain("s005", settings.skipFilesWarps);
+                    break;
+            }
+        }
+    }
+
+    [Fact]
+    public void LodtProperties_ExposeDistinctDisplayNameAndDescriptionMetadata()
+    {
+        PropertyInfo multiProp = typeof(RandomizerSettings).GetProperty(nameof(RandomizerSettings.bootHipLodtMulti));
+        PropertyInfo valueProp = typeof(RandomizerSettings).GetProperty(nameof(RandomizerSettings.lodtValue));
+
+        Assert.NotNull(multiProp);
+        Assert.NotNull(valueProp);
+
+        var multiDisplay = multiProp.GetCustomAttribute<DisplayNameAttribute>();
+        var valueDisplay = valueProp.GetCustomAttribute<DisplayNameAttribute>();
+        var multiDesc = multiProp.GetCustomAttribute<DescriptionAttribute>();
+        var valueDesc = valueProp.GetCustomAttribute<DescriptionAttribute>();
+
+        Assert.NotNull(multiDisplay);
+        Assert.NotNull(valueDisplay);
+        Assert.NotNull(multiDesc);
+        Assert.NotNull(valueDesc);
+
+        Assert.False(string.IsNullOrWhiteSpace(multiDisplay.DisplayName));
+        Assert.False(string.IsNullOrWhiteSpace(valueDisplay.DisplayName));
+        Assert.False(string.IsNullOrWhiteSpace(multiDesc.Description));
+        Assert.False(string.IsNullOrWhiteSpace(valueDesc.Description));
+
+        Assert.NotEqual(multiDisplay.DisplayName, valueDisplay.DisplayName);
+        Assert.NotEqual(multiDesc.Description, valueDesc.Description);
     }
 
     #endregion
