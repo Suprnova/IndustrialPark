@@ -38,6 +38,13 @@ namespace IndustrialPark
 
         private void saveButton_Click(object sender, EventArgs e)
         {
+            Image sourceImage = bannerPictureBox.Image;
+            if (sourceImage == null)
+            {
+                MessageBox.Show("Please select an image before saving the banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
             // Get save location from dialog
             using SaveFileDialog dialog = new SaveFileDialog
             {
@@ -50,8 +57,7 @@ namespace IndustrialPark
 
             if (dialog.ShowDialog() == DialogResult.OK)
             {
-                using Bitmap image = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT);
-                bannerPictureBox.DrawToBitmap(image, bannerPictureBox.ClientRectangle);
+                using Bitmap image = GameCubeBannerDialogHelper.RenderBannerBitmap(sourceImage);
 
                 GameCubeBanner banner = new GameCubeBanner(
                     image,
@@ -84,14 +90,13 @@ namespace IndustrialPark
             
             if (dialog.ShowDialog() == DialogResult.OK)
             {
-                imagePathTextBox.Text = dialog.FileName;
-                metadataTextChanged(null, null);
-                
                 // Update PictureBox with image
                 try
                 {
                     using var fileImage = Image.FromFile(dialog.FileName);
                     SetBannerImage(new Bitmap(fileImage));
+                    imagePathTextBox.Text = dialog.FileName;
+                    metadataTextChanged(null, null);
                 }
                 catch (Exception ex)
                 {

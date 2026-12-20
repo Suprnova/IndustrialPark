@@ -1,3 +1,7 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using IndustrialPark;
 using Xunit;
 
@@ -5,6 +9,132 @@ namespace IndustrialParkTest;
 
 public class CreateGameCubeBannerHelperTests
 {
+    [Fact]
+    public void RenderBannerBitmap_NullSourceThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => { _ = GameCubeBannerDialogHelper.RenderBannerBitmap(null); });
+    }
+
+    [Theory]
+    [InlineData(192, 64)]
+    [InlineData(48, 16)]
+    [InlineData(96, 32)]
+    public void RenderBannerBitmap_ScalesSourceInto96x32WithoutCroppingCorners(int width, int height)
+    {
+        using var source = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        source.SetResolution(192f, 192f);
+
+        int halfWidth = width / 2;
+        int halfHeight = height / 2;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                Color color = (x < halfWidth, y < halfHeight) switch
+                {
+                    (true, true) => Color.FromArgb(255, 248, 0, 0),
+                    (false, true) => Color.FromArgb(255, 0, 248, 0),
+                    (true, false) => Color.FromArgb(255, 0, 0, 248),
+                    (false, false) => Color.FromArgb(255, 248, 248, 0)
+                };
+                source.SetPixel(x, y, color);
+            }
+        }
+
+        using Bitmap rendered = GameCubeBannerDialogHelper.RenderBannerBitmap(source);
+
+        Assert.Equal(GameCubeBanner.IMAGE_WIDTH, rendered.Width);
+        Assert.Equal(GameCubeBanner.IMAGE_HEIGHT, rendered.Height);
+        Assert.Equal(PixelFormat.Format32bppArgb, rendered.PixelFormat);
+
+        AssertCornerColor(rendered.GetPixel(0, 0), rMin: 200, gMax: 40, bMax: 40);
+        AssertCornerColor(rendered.GetPixel(GameCubeBanner.IMAGE_WIDTH - 1, 0), rMax: 40, gMin: 200, bMax: 40);
+        AssertCornerColor(rendered.GetPixel(0, GameCubeBanner.IMAGE_HEIGHT - 1), rMax: 40, gMax: 40, bMin: 200);
+        AssertCornerColor(rendered.GetPixel(GameCubeBanner.IMAGE_WIDTH - 1, GameCubeBanner.IMAGE_HEIGHT - 1), rMin: 200, gMin: 200, bMax: 40);
+    }
+
+    [Fact]
+    public void RenderBannerBitmap_PreservesTransparentPixelsThroughRgb5A1RoundTrip()
+    {
+        using var source = new Bitmap(192, 64, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(source))
+        {
+            g.Clear(Color.Transparent);
+            using var brush = new SolidBrush(Color.FromArgb(255, 248, 0, 0));
+            g.FillRectangle(brush, 96, 0, 96, 64);
+        }
+
+        using Bitmap rendered = GameCubeBannerDialogHelper.RenderBannerBitmap(source);
+
+        Assert.Equal(0, rendered.GetPixel(0, 0).A);
+        Assert.Equal(0, rendered.GetPixel(20, 16).A);
+        Assert.Equal(255, rendered.GetPixel(75, 16).A);
+        Assert.Equal(255, rendered.GetPixel(GameCubeBanner.IMAGE_WIDTH - 1, GameCubeBanner.IMAGE_HEIGHT - 1).A);
+
+        var banner = new GameCubeBanner(rendered, "Title", "Creator", "Full Title", "Full Creator", "Description");
+        byte[] serialized = banner.Serialize();
+
+        using var stream = new MemoryStream(serialized);
+        GameCubeBanner imported = GameCubeBanner.ImportFromStream(stream);
+        Assert.NotNull(imported);
+        using (imported.Image)
+        {
+            Assert.Equal(0, imported.Image.GetPixel(0, 0).A);
+            Assert.Equal(0, imported.Image.GetPixel(20, 16).A);
+            Assert.Equal(255, imported.Image.GetPixel(75, 16).A);
+            Assert.Equal(248, imported.Image.GetPixel(75, 16).R);
+            Assert.Equal(255, imported.Image.GetPixel(GameCubeBanner.IMAGE_WIDTH - 1, GameCubeBanner.IMAGE_HEIGHT - 1).A);
+        }
+    }
+
+    [Fact]
+    public void RenderBannerBitmap_HandlesOpaque24bppAndIndexedSourceImages()
+    {
+        using (var rgb24 = new Bitmap(120, 40, PixelFormat.Format24bppRgb))
+        {
+            using (Graphics g = Graphics.FromImage(rgb24))
+                g.Clear(Color.FromArgb(0, 128, 248));
+
+            using Bitmap rendered = GameCubeBannerDialogHelper.RenderBannerBitmap(rgb24);
+
+            Assert.Equal(GameCubeBanner.IMAGE_WIDTH, rendered.Width);
+            Assert.Equal(GameCubeBanner.IMAGE_HEIGHT, rendered.Height);
+            Assert.Equal(PixelFormat.Format32bppArgb, rendered.PixelFormat);
+
+            Color topLeft = rendered.GetPixel(0, 0);
+            Color bottomRight = rendered.GetPixel(GameCubeBanner.IMAGE_WIDTH - 1, GameCubeBanner.IMAGE_HEIGHT - 1);
+            Assert.Equal(255, topLeft.A);
+            Assert.Equal(255, bottomRight.A);
+            Assert.True(topLeft.B >= 200);
+            Assert.True(bottomRight.B >= 200);
+        }
+
+        using (var indexed = new Bitmap(48, 16, PixelFormat.Format8bppIndexed))
+        {
+            ColorPalette palette = indexed.Palette;
+            palette.Entries[0] = Color.FromArgb(255, 0, 248, 0);
+            indexed.Palette = palette;
+
+            using Bitmap rendered = GameCubeBannerDialogHelper.RenderBannerBitmap(indexed);
+
+            Assert.Equal(GameCubeBanner.IMAGE_WIDTH, rendered.Width);
+            Assert.Equal(GameCubeBanner.IMAGE_HEIGHT, rendered.Height);
+            Assert.Equal(PixelFormat.Format32bppArgb, rendered.PixelFormat);
+
+            Color sample = rendered.GetPixel(48, 16);
+            Assert.Equal(255, sample.A);
+            Assert.True(sample.G >= 200);
+        }
+    }
+
+    private static void AssertCornerColor(Color actual, int rMin = 0, int rMax = 255, int gMin = 0, int gMax = 255, int bMin = 0, int bMax = 255)
+    {
+        Assert.Equal(255, actual.A);
+        Assert.InRange(actual.R, rMin, rMax);
+        Assert.InRange(actual.G, gMin, gMax);
+        Assert.InRange(actual.B, bMin, bMax);
+    }
+
     [Theory]
     [InlineData(".png", true)]
     [InlineData(".PNG", true)]
