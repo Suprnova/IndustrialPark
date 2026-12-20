@@ -1375,6 +1375,207 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(14f, hitAtomic1.Value, precision: 3);
     }
 
+    [Fact]
+    public void RenderWarePs2NativeDecoder_HeadlessVsGpuParity_FlaggedRestartsUnflaggedMismatchedAndMultiAtomic()
+    {
+        // Atomic 0: Flagged V4_32 across multiple batches with leading & consecutive 0x8000 restarts,
+        // mismatched attribute counts (fewer colors/UVs/normals than positions), and null/empty cluster guards.
+        var atomic0 = CreateStub<NativeDataPS2>();
+        atomic0.Batches =
+        [
+            new Batch { Clusters = null },
+            new Batch
+            {
+                Clusters =
+                [
+                    null,
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster<Vertex4>(null),
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster(
+                        [
+                            new Vertex4(0f, 0f, 0f, 0x8000),   // leading 0x8000 (no stitch)
+                            new Vertex4(2f, 0f, 0f, 0x8000),   // consecutive 0x8000 (2 stitches)
+                            new Vertex4(1f, 2f, 0f, 0),
+                        ]),
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_8 } }
+                        .CreateDataCluster([new RenderWareFile.Color(10, 20, 30, 40)]), // only 1 color for 6 verts
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V2_32 } }
+                        .CreateDataCluster([new Vertex2(0.25f, 0.75f)]),                // only 1 UV
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V3_8 } }
+                        .CreateDataCluster([new Vertex3(0f, 0f, 1f)]),                  // only 1 normal
+                ]
+            },
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster(
+                        [
+                            new Vertex4(4f, 0f, 3f, 0x8000),   // cross-batch restart (2 stitches)
+                            new Vertex4(6f, 0f, 3f, 0),
+                            new Vertex4(5f, 2f, 3f, 0),
+                        ]),
+                ]
+            }
+        ];
+
+        // Atomic 1: Unflagged V3_32 with transform and mismatched color count (verifies unscaled color vs V4_32)
+        var atomic1 = CreatePs2UnflaggedNativeData(
+            [
+                new Vertex3(-2f, -2f, 0f),
+                new Vertex3( 2f, -2f, 0f),
+                new Vertex3( 0f,  2f, 0f),
+            ],
+            [new Vertex2(0.1f, 0.2f), new Vertex2(0.3f, 0.4f)],
+            [new RenderWareFile.Color(10, 20, 30, 40)]);
+
+        // Atomic 2: Empty batch
+        var atomic2 = CreateStub<NativeDataPS2>();
+        atomic2.Batches = [];
+
+        Matrix transform0 = Matrix.Translation(1f, -2f, 3f);
+        Matrix transform1 = Matrix.Translation(0f, 0f, -5f);
+
+        // GPU decode path
+        var gpuVertices = new List<Vector3>();
+        var gpuTriangles = new List<PickingTriangle>();
+        var gpuBounds = new List<RenderWareModelFile.AtomicBounds>();
+        int gpuOffset = 0;
+
+        int vStart = gpuVertices.Count;
+        int tStart = gpuTriangles.Count;
+        List<VertexColoredTexturedNormalized> decoded0 = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic0, transform0, gpuVertices, gpuTriangles, ref gpuOffset);
+        gpuBounds.Add(RenderWareModelFile.ComputeAtomicBounds(gpuVertices, vStart, gpuVertices.Count - vStart, tStart, gpuTriangles.Count - tStart));
+
+        vStart = gpuVertices.Count;
+        tStart = gpuTriangles.Count;
+        List<VertexColoredTexturedNormalized> decoded1 = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic1, transform1, gpuVertices, gpuTriangles, ref gpuOffset);
+        gpuBounds.Add(RenderWareModelFile.ComputeAtomicBounds(gpuVertices, vStart, gpuVertices.Count - vStart, tStart, gpuTriangles.Count - tStart));
+
+        vStart = gpuVertices.Count;
+        tStart = gpuTriangles.Count;
+        List<VertexColoredTexturedNormalized> decoded2 = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic2, Matrix.Identity, gpuVertices, gpuTriangles, ref gpuOffset);
+        gpuBounds.Add(RenderWareModelFile.ComputeAtomicBounds(gpuVertices, vStart, gpuVertices.Count - vStart, tStart, gpuTriangles.Count - tStart));
+
+        // Verify V4_32 color*2 scaling vs V3_32 unscaled color and default fallbacks on mismatched attributes
+        Assert.Equal(new SharpDX.Color(20, 40, 60, 80), decoded0[0].Color);
+        Assert.Equal(new SharpDX.Color(255, 255, 255, 255), decoded0[3].Color);
+        Assert.Equal(new Vector2(0.25f, 0.75f), decoded0[0].TextureCoordinate);
+        Assert.Equal(Vector2.Zero, decoded0[3].TextureCoordinate);
+        Assert.Equal(new Vector3(0f, 0f, 1f), decoded0[0].Normal);
+        Assert.Equal(Vector3.Zero, decoded0[3].Normal);
+
+        Assert.Equal(new SharpDX.Color(10, 20, 30, 40), decoded1[0].Color);
+        Assert.Equal(new SharpDX.Color(255, 255, 255, 255), decoded1[1].Color);
+        Assert.Empty(decoded2);
+
+        // Headless fast path (device == null)
+        var materials = new List<Material_0007> { CreateStub<Material_0007>() };
+        var geo = CreateStub<Geometry_000F>();
+        var ext = new Extension_0003();
+
+        using var headlessModel = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        headlessModel.AddPS2NativeData(null, ext, materials, transform0, atomic0, geo);
+        headlessModel.AddPS2NativeData(null, ext, materials, transform1, atomic1, geo);
+        headlessModel.AddPS2NativeData(null, ext, materials, Matrix.Identity, atomic2, geo);
+
+        Assert.Equal(gpuVertices, headlessModel.vertexListG);
+        Assert.Equal(gpuTriangles, headlessModel.triangleList);
+        Assert.Equal(gpuBounds.Count, headlessModel.atomicBounds.Count);
+        for (int i = 0; i < gpuBounds.Count; i++)
+            Assert.Equal(gpuBounds[i], headlessModel.atomicBounds[i]);
+        Assert.Equal(3, headlessModel.meshList.Count);
+        Assert.All(headlessModel.meshList, mesh => Assert.Null(mesh));
+    }
+
+    [Fact]
+    public void RenderWarePs2NativeDecoder_AllocationRegression_StreamsClustersWithoutIntermediateFlattening()
+    {
+        const int batchCount = 64;
+        const int vertsPerBatch = 64;
+        var ps2 = CreateStub<NativeDataPS2>();
+        ps2.Batches = new List<Batch>(batchCount);
+
+        for (int b = 0; b < batchCount; b++)
+        {
+            var verts = new List<Vertex4>(vertsPerBatch);
+            var uvs = new List<Vertex2>(vertsPerBatch);
+            var colors = new List<RenderWareFile.Color>(vertsPerBatch);
+            var normals = new List<Vertex3>(vertsPerBatch);
+
+            for (int i = 0; i < vertsPerBatch; i++)
+            {
+                int flag = (i > 0 && (i % 16 == 0)) ? 0x8000 : 0;
+                verts.Add(new Vertex4(b * 10f + (i % 8), i / 8, (i & 1) * 0.5f, flag));
+                uvs.Add(new Vertex2((i % 8) / 8f, (i / 8) / 8f));
+                colors.Add(new RenderWareFile.Color((byte)(i & 127), (byte)((i * 3) & 127), (byte)((i * 5) & 127), 127));
+                normals.Add(new Vertex3(0f, 0f, 1f));
+            }
+
+            ps2.Batches.Add(new Batch
+            {
+                Clusters =
+                [
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }.CreateDataCluster(verts),
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V2_32 } }.CreateDataCluster(uvs),
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_8 } }.CreateDataCluster(colors),
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V3_8 } }.CreateDataCluster(normals),
+                ]
+            });
+        }
+
+        var materials = new List<Material_0007> { CreateStub<Material_0007>() };
+        var geo = CreateStub<Geometry_000F>();
+        var ext = new Extension_0003();
+        Matrix transform = Matrix.Translation(1f, 2f, 3f);
+
+        // Warmup both paths so JIT / static initialization does not affect allocation measurement
+        using (var warmupModel = new RenderWareModelFile(null, Array.Empty<RWSection>()))
+            warmupModel.AddPS2NativeData(null, ext, materials, transform, ps2, geo);
+        {
+            var warmV = new List<Vector3>();
+            var warmT = new List<PickingTriangle>();
+            int warmOffset = 0;
+            _ = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(ps2, transform, warmV, warmT, ref warmOffset);
+        }
+
+        // Measure headless fast path (expected ~126 KB vs ~1.32 MB before optimization)
+        long headlessBefore = GC.GetAllocatedBytesForCurrentThread();
+        int headlessVertCount;
+        int headlessTriCount;
+        using (var headlessModel = new RenderWareModelFile(null, Array.Empty<RWSection>()))
+        {
+            headlessModel.AddPS2NativeData(null, ext, materials, transform, ps2, geo);
+            headlessVertCount = headlessModel.vertexListG.Count;
+            headlessTriCount = headlessModel.triangleList.Count;
+        }
+        long headlessAllocated = GC.GetAllocatedBytesForCurrentThread() - headlessBefore;
+
+        Assert.Equal(4480, headlessVertCount);
+        Assert.Equal(3902, headlessTriCount);
+        Assert.True(
+            headlessAllocated < 300_000,
+            $"Expected headless PS2 decode to allocate < 300,000 bytes (streaming without LINQ flattening), but allocated {headlessAllocated:N0} bytes.");
+
+        // Measure GPU decode path (expected ~341 KB vs ~1.32 MB before optimization)
+        long gpuBefore = GC.GetAllocatedBytesForCurrentThread();
+        var gpuV = new List<Vector3>();
+        var gpuT = new List<PickingTriangle>();
+        int gpuOffset = 0;
+        List<VertexColoredTexturedNormalized> gpuDecoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(ps2, transform, gpuV, gpuT, ref gpuOffset);
+        long gpuAllocated = GC.GetAllocatedBytesForCurrentThread() - gpuBefore;
+
+        Assert.Equal(4480, gpuDecoded.Count);
+        Assert.Equal(4480, gpuV.Count);
+        Assert.Equal(3902, gpuT.Count);
+        Assert.Equal(4480, gpuOffset);
+        Assert.True(
+            gpuAllocated < 600_000,
+            $"Expected GPU PS2 decode to allocate < 600,000 bytes (streaming without LINQ flattening), but allocated {gpuAllocated:N0} bytes.");
+    }
+
     private static Frame CreateRwTranslationFrame(float x, float y, float z) => new()
     {
         rotationMatrix = new RenderWareFile.Sections.Matrix3x3
