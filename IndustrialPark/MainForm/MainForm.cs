@@ -3,13 +3,10 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
-using IndustrialPark.SoundUtility;
-using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -24,10 +21,10 @@ public partial class MainForm : Form, IViewportHost
     private readonly IAssetVisibilityRegistry visibilityRegistry;
     private readonly ITextureProvider textureProvider;
     private readonly Func<IEnumerable<IArchiveSession>> archiveSessionsProvider;
-    private readonly System.Windows.Forms.Timer statusBarTimer;
-    private readonly System.Windows.Forms.Timer renderWakeupTimer;
+    private System.Windows.Forms.Timer statusBarTimer;
+    private System.Windows.Forms.Timer renderWakeupTimer;
     private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
-    private readonly ArchiveIoCoordinator ioCoordinator;
+    private ArchiveIoCoordinator ioCoordinator;
     private readonly SettingsAndProjectCoordinator settingsAndProjectCoordinator = new();
     private StatusBarSnapshot? lastStatusBarSnapshot;
     private float uiCursorX;
@@ -44,8 +41,8 @@ public partial class MainForm : Form, IViewportHost
     private ScrollableMessageBox soakResultsBox;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
-    public SharpRenderer renderer { get; }
-    public readonly GizmoManager gizmoManager;
+    public SharpRenderer renderer { get; private set; }
+    public GizmoManager gizmoManager { get; private set; }
     private List<ArchiveEditor> ArchiveEditors => Program.ArchiveManager.ArchiveEditors;
     private List<ToolStripMenuItem> templateButtons;
     public AssetTemplate CurrentAssetTemplate = AssetTemplate.Null;
@@ -84,265 +81,83 @@ public partial class MainForm : Form, IViewportHost
         this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
         _viewportInput = new ViewportInputController(new MainFormCursorHost(this));
         InitializeComponent();
-        InitializeDeviceRecoveryUi();
-        ioCoordinator = new ArchiveIoCoordinator(
-            setUiInteractive: enabled =>
-            {
-                if (!IsDisposed)
-                    Enabled = enabled;
-            },
-            createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable));
-        statusStrip1.LayoutCompleted += (sender, e) =>
-        {
-            if (toolStripStatusLabelProject.Width != lastProjectStatusLabelWidth)
-                SetProjectToolStripStatusLabel();
-        };
-        SetProjectToolStripStatusLabel();
-        statusBarTimer = new System.Windows.Forms.Timer(components) { Interval = 100 };
-        statusBarTimer.Tick += StatusBarTimer_Tick;
-        statusBarTimer.Start();
-        renderWakeupTimer = new System.Windows.Forms.Timer(components) { Interval = 16 };
-        renderWakeupTimer.Tick += RenderWakeupTimer_Tick;
-        InitAdvancedDocking();
-
-        SetUiAssetsVisibility(false);
-
-        templateButtons = TemplateMenuBuilder.PopulateTemplateMenusAt(contextTemplatesToolStripMenuItem, TemplateToolStripItemClick, true);
-        foreach (TemplateNameCase templateCase in Enum.GetValues<TemplateNameCase>())
-        {
-            string label = MainFormWorkspaceCoordinator.GetTemplateCaseLabel(templateCase);
-            var item = new ToolStripMenuItem(label) { Tag = templateCase };
-            item.Click += templateCaseToolStripMenuItem_Click;
-            templateCaseToolStripMenuItem.DropDownItems.Add(item);
-        }
-
-        try
-        {
-            renderer = rendererFactory != null
-                ? rendererFactory(renderPanel, this)
-                : new SharpRenderer(renderPanel, this.textureProvider, this);
-        }
-        catch
-        {
-            statusBarTimer?.Stop();
-            renderWakeupTimer?.Stop();
-            ioCoordinator?.Dispose();
-            Dispose();
-            throw;
-        }
-        Program.Renderer = renderer;
-
-        gizmoManager = new GizmoManager(
-            () => ArchiveEditors.SelectMany(ae => ae.SelectedHosts),
-            renderContext: renderer,
-            getArchiveSessions: this.archiveSessionsProvider);
-        if (Program.UndoBuffer != null)
-        {
-            Program.UndoBuffer.ActionUndone += OnUndoOrRedoAction;
-            Program.UndoBuffer.ActionRedone += OnUndoOrRedoAction;
-        }
-        markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedHosts).Where(h => Archives.EvilHopHostLookups.TryExtractMarkerPosition(h, out _)));
-
-        SetupToolbar();
-        SetupLogger();
-        ConfigureMenuToolTips();
-
-        if (!Directory.Exists(PathToUserFolder))
-            Directory.CreateDirectory(PathToUserFolder);
-    }
-
-    private void MainForm_Load(object sender, EventArgs e)
-    {
-        UpdateUserTemplateComboBox();
-
-        ApplyIPSettings(settings);
-        Program.AboutBox.ApplySettings(settings);
-
-        if (settings.ShowAboutOnStartup)
-            Program.AboutBox.Show(this);
-
-        SetProjectToolStripStatusLabel();
-        StartRenderer();
-        UpdateTitleBar();
-        ResetMouseCenter(null, null);
-        UpdateInitialDockingArea();
-
-        if (settings.CheckForUpdatesOnStartup)
-            _ = CheckForUpdatesOnStartupAsync();
-    }
-
-    internal CancellationToken GetShutdownToken() =>
-        lifecycleCoordinator?.GetShutdownToken() ?? new CancellationToken(canceled: true);
-
-    private bool IsShutdownRequested => lifecycleCoordinator?.IsShutdownRequested ?? true;
-
-    private System.Threading.Tasks.Task<WorkspaceActionStatus> RunUpdateCheckAsync(
-        Func<CancellationToken, System.Threading.Tasks.Task> action,
-        Action<Exception> onError)
-    {
-        return lifecycleCoordinator.RunUpdateCheckAsync(
-            action,
-            isUiDisposed: () => IsDisposed || Disposing,
-            onError: onError);
-    }
-
-    private System.Threading.Tasks.Task CheckForUpdatesOnStartupAsync()
-    {
-        return RunUpdateCheckAsync(
-            async ct =>
-            {
-                var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this);
-                if (status != UpdateStatus.Downloaded)
-                    return;
-
-                if (ct.IsCancellationRequested || IsDisposed || Disposing || IsShutdownRequested)
+        MainFormStartupTeardownCoordinator.RunStartupWithRollback(
+            startupSteps:
+            [
+                InitializeDeviceRecoveryUi,
+                () => ioCoordinator = new ArchiveIoCoordinator(
+                    setUiInteractive: enabled =>
+                    {
+                        if (!IsDisposed)
+                            Enabled = enabled;
+                    },
+                    createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable)),
+                () =>
                 {
-                    AutomaticUpdater.DiscardPendingRelease();
-                    return;
-                }
+                    statusStrip1.LayoutCompleted += (sender, e) =>
+                    {
+                        if (toolStripStatusLabelProject.Width != lastProjectStatusLabelWidth)
+                            SetProjectToolStripStatusLabel();
+                    };
+                    SetProjectToolStripStatusLabel();
+                    statusBarTimer = new System.Windows.Forms.Timer(components) { Interval = 100 };
+                    statusBarTimer.Tick += StatusBarTimer_Tick;
+                    statusBarTimer.Start();
+                    renderWakeupTimer = new System.Windows.Forms.Timer(components) { Interval = 16 };
+                    renderWakeupTimer.Tick += RenderWakeupTimer_Tick;
+                    InitAdvancedDocking();
 
-                AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
-            },
-            onError: ex => Program.Logger?.Log($"Failed to check for updates on startup: {ex.Message}"));
-    }
+                    SetUiAssetsVisibility(false);
 
-    private UnsavedChangesPromptChoice PromptUnsavedChangesBeforeClosing()
-    {
-        DialogResult result = MessageBox.Show(
-            "You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?",
-            "Warning",
-            MessageBoxButtons.YesNoCancel,
-            MessageBoxIcon.Warning);
-
-        return result switch
-        {
-            DialogResult.Yes => UnsavedChangesPromptChoice.SaveAndClose,
-            DialogResult.No => UnsavedChangesPromptChoice.CloseWithoutSaving,
-            _ => UnsavedChangesPromptChoice.CancelClose
-        };
-    }
-
-    private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
-    {
-        CloseDecision decision = lifecycleCoordinator.EvaluateFormClosing(
-            isOsShutdown: e.CloseReason == CloseReason.WindowsShutDown,
-            hasUnsavedChanges: UnsavedChanges(),
-            promptUser: PromptUnsavedChangesBeforeClosing);
-
-        if (decision == CloseDecision.CancelClose || decision == CloseDecision.CancelAndWaitForPendingSave)
-        {
-            e.Cancel = true;
-            return;
-        }
-
-        if (decision == CloseDecision.CancelAndRunDeferredSave)
-        {
-            e.Cancel = true;
-            _ = lifecycleCoordinator.CompleteDeferredCloseSaveAsync(
-                ct => SaveAllChangesAsync(ct),
-                invokeClose: () =>
-                {
-                    if (!IsDisposed && !Disposing)
-                        Close();
+                    templateButtons = TemplateMenuBuilder.PopulateTemplateMenusAt(contextTemplatesToolStripMenuItem, TemplateToolStripItemClick, true);
+                    foreach (TemplateNameCase templateCase in Enum.GetValues<TemplateNameCase>())
+                    {
+                        string label = MainFormWorkspaceCoordinator.GetTemplateCaseLabel(templateCase);
+                        var item = new ToolStripMenuItem(label) { Tag = templateCase };
+                        item.Click += templateCaseToolStripMenuItem_Click;
+                        templateCaseToolStripMenuItem.DropDownItems.Add(item);
+                    }
                 },
-                isUiDisposed: () => IsDisposed || Disposing,
-                onError: ex =>
+                () =>
                 {
-                    if (!IsDisposed && !Disposing)
-                        MessageBox.Show($"Failed to save changes before closing: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                });
-            return;
-        }
+                    renderer = rendererFactory != null
+                        ? rendererFactory(renderPanel, this)
+                        : new SharpRenderer(renderPanel, this.textureProvider, this);
+                    Program.Renderer = renderer;
+                },
+                () =>
+                {
+                    gizmoManager = new GizmoManager(
+                        () => ArchiveEditors.SelectMany(ae => ae.SelectedHosts),
+                        renderContext: renderer,
+                        getArchiveSessions: this.archiveSessionsProvider);
+                    if (Program.UndoBuffer != null)
+                    {
+                        Program.UndoBuffer.ActionUndone += OnUndoOrRedoAction;
+                        Program.UndoBuffer.ActionRedone += OnUndoOrRedoAction;
+                    }
+                    markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedHosts).Where(h => Archives.EvilHopHostLookups.TryExtractMarkerPosition(h, out _)));
 
-        StopRenderer();
-        ioCoordinator.Cancel();
-        ioCoordinator.Dispose();
-        lifecycleCoordinator.CancelShutdown();
-        statusBarTimer?.Stop();
+                    SetupToolbar();
+                    SetupLogger();
+                    ConfigureMenuToolTips();
 
-        TextureIOHelper.closeConverter();
-
-        PersistShutdownState(
-            autoSaveProject: projectAutoSaveOnClosingToolStripMenuItem.Checked,
-            saveProject: () => SaveProject(currentProjectPath),
-            saveSettings: () =>
-            {
-                IPSettings settings = SettingsFromCurrentInstance();
-                string settingsDirectory = Path.GetDirectoryName(PathToSettings);
-                if (!string.IsNullOrEmpty(settingsDirectory))
-                    Directory.CreateDirectory(settingsDirectory);
-                File.WriteAllText(PathToSettings, JsonConvert.SerializeObject(settings, Formatting.Indented));
-            },
-            saveNameRepository: () => Program.NameRepository?.Save(),
-            logError: message => Program.Logger?.Log(message));
+                    if (!Directory.Exists(PathToUserFolder))
+                        Directory.CreateDirectory(PathToUserFolder);
+                }
+            ],
+            rollbackSteps:
+            [
+                () =>
+                {
+                    if (renderer != null && ReferenceEquals(Program.Renderer, renderer))
+                        Program.Renderer = null;
+                },
+                CleanupMainFormSubscriptionsAndWindows,
+                StopAndDisposeRenderer,
+                Dispose
+            ]);
     }
-
-    protected override void OnFormClosed(FormClosedEventArgs e)
-    {
-        CleanupMainFormSubscriptionsAndWindows();
-        StopAndDisposeRenderer();
-        SoundUtility_vgmstream.Dispose();
-        base.OnFormClosed(e);
-        lifecycleCoordinator?.TryLaunchPendingUpdate(
-            AutomaticUpdater.StartApplyUpdateProcess,
-            onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-    }
-
-    internal void CleanupMainFormSubscriptionsAndWindows()
-    {
-        if (Program.UndoBuffer != null)
-        {
-            Program.UndoBuffer.Changed -= UpdateToolbarUndoButtons;
-            Program.UndoBuffer.ActionUndone -= OnUndoOrRedoAction;
-            Program.UndoBuffer.ActionRedone -= OnUndoOrRedoAction;
-            if (undoBoxChangedHandler != null)
-            {
-                Program.UndoBuffer.Changed -= undoBoxChangedHandler;
-                undoBoxChangedHandler = null;
-            }
-        }
-
-        if (Program.Logger != null && loggerOutputHandler != null)
-        {
-            Program.Logger.Unsubscribe(loggerOutputHandler);
-            loggerOutputHandler = null;
-        }
-
-        if (undoBox != null)
-        {
-            if (!undoBox.IsDisposed)
-                undoBox.Dispose();
-            undoBox = null;
-        }
-
-        if (loggerBox != null)
-        {
-            if (!loggerBox.IsDisposed)
-                loggerBox.Dispose();
-            loggerBox = null;
-        }
-
-        if (soakResultsBox != null)
-        {
-            if (!soakResultsBox.IsDisposed)
-                soakResultsBox.Dispose();
-            soakResultsBox = null;
-        }
-
-        if (markerConnector != null)
-        {
-            if (!markerConnector.IsDisposed)
-                markerConnector.Dispose();
-            markerConnector = null;
-        }
-
-        DisposeToolbarAssetTypeChooser();
-
-        DiscordRPCController.CleanupResources();
-        lifecycleCoordinator?.Dispose();
-    }
-
-    private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
 
     internal static bool TryExtractDroppedFiles(IDataObject data, out string[] files) =>
         MainFormDragDropCoordinator.TryExtractDroppedFiles(data, out files);
