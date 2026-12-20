@@ -1,11 +1,14 @@
 using IndustrialPark;
+using IndustrialPark.Async;
 using IndustrialPark.Updater;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -944,5 +947,595 @@ public class UpdaterTests : IDisposable
             Assert.Null(AutomaticUpdater.PendingReleasePath);
             Assert.False(File.Exists(disposedPath));
         }
+    }
+
+    private string CreateNamedZip(string fileName, Dictionary<string, string> files)
+    {
+        string zipPath = Path.Combine(root, fileName);
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            foreach (var pair in files)
+            {
+                var entry = archive.CreateEntry(pair.Key);
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write(pair.Value);
+            }
+        }
+        return zipPath;
+    }
+
+    private static void AssertNoStagingOrTempArtifacts(string parentDir)
+    {
+        if (!Directory.Exists(parentDir))
+            return;
+
+        string[] leftoverDirs = Directory.GetDirectories(parentDir)
+            .Where(d =>
+            {
+                string name = Path.GetFileName(d);
+                return name.Contains(".staging-", StringComparison.Ordinal) ||
+                       name.Contains(".backup-", StringComparison.Ordinal);
+            })
+            .ToArray();
+        Assert.Empty(leftoverDirs);
+
+        string[] leftoverZips = Directory.GetFiles(parentDir, "*.zip");
+        Assert.Empty(leftoverZips);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_FreshInstall_CreatesMissingParentDirectoriesAndExtractsAtomically()
+    {
+        string sourceZip = CreateNamedZip("fresh_source.zip", new Dictionary<string, string>
+        {
+            ["IndustrialPark-EditorFiles-master/version.json"] = "{\"version\":\"2026.12.01\"}",
+            ["IndustrialPark-EditorFiles-master/data/info.txt"] = "fresh-data",
+        });
+
+        string missingResourcesDir = Path.Combine(root, "FreshResources", "Nested");
+        string destZip = Path.Combine(missingResourcesDir, "IndustrialPark-EditorFiles.zip");
+        string destFolder = Path.Combine(missingResourcesDir, "IndustrialPark-EditorFiles");
+        var messages = new List<string>();
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/editorfiles.zip",
+            destZip,
+            destFolder,
+            "IndustrialPark-EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            showMessage: msg => messages.Add(msg),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(succeeded);
+        Assert.Equal("{\"version\":\"2026.12.01\"}", File.ReadAllText(Path.Combine(destFolder, "IndustrialPark-EditorFiles-master", "version.json")));
+        Assert.Equal("fresh-data", File.ReadAllText(Path.Combine(destFolder, "IndustrialPark-EditorFiles-master", "data", "info.txt")));
+        Assert.Equal(2, messages.Count);
+        AssertNoStagingOrTempArtifacts(missingResourcesDir);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_MidExtractionFailure_PreservesLiveFolderAndCleansUpArtifacts()
+    {
+        string parentDir = Path.Combine(root, "Resources_MidFail");
+        string destFolder = Path.Combine(parentDir, "IndustrialPark-EditorFiles");
+        WriteFile(Path.Combine(destFolder, "existing.txt"), "keep-me");
+        WriteFile(Path.Combine(destFolder, "version.json"), "{\"version\":\"1.0\"}");
+
+        string sourceZip = CreateNamedZip("midfail_source.zip", new Dictionary<string, string>
+        {
+            ["first.txt"] = "new-first",
+            ["second.txt"] = "new-second",
+        });
+
+        string capturedError = null;
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/editorfiles.zip",
+            Path.Combine(parentDir, "IndustrialPark-EditorFiles.zip"),
+            destFolder,
+            "IndustrialPark-EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            showError: msg => capturedError = msg,
+            cancellationToken: TestContext.Current.CancellationToken,
+            onBeforeExtractEntry: (_, index) =>
+            {
+                if (index == 1)
+                    throw new IOException("simulated disk full");
+            });
+
+        Assert.False(succeeded);
+        Assert.NotNull(capturedError);
+        Assert.Contains("simulated disk full", capturedError);
+        Assert.Equal("keep-me", File.ReadAllText(Path.Combine(destFolder, "existing.txt")));
+        Assert.Equal("{\"version\":\"1.0\"}", File.ReadAllText(Path.Combine(destFolder, "version.json")));
+        Assert.False(File.Exists(Path.Combine(destFolder, "first.txt")));
+        AssertNoStagingOrTempArtifacts(parentDir);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_SwapFailure_RollsBackBackupAndPreservesLiveFolder()
+    {
+        string parentDir = Path.Combine(root, "Resources_SwapFail");
+        string destFolder = Path.Combine(parentDir, "IndustrialPark-EditorFiles");
+        WriteFile(Path.Combine(destFolder, "existing.txt"), "original-live");
+
+        string sourceZip = CreateNamedZip("swapfail_source.zip", new Dictionary<string, string>
+        {
+            ["new.txt"] = "new-content",
+        });
+
+        int moveCalls = 0;
+        string capturedError = null;
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/editorfiles.zip",
+            Path.Combine(parentDir, "IndustrialPark-EditorFiles.zip"),
+            destFolder,
+            "IndustrialPark-EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            showError: msg => capturedError = msg,
+            cancellationToken: TestContext.Current.CancellationToken,
+            moveDirectory: (src, dst) =>
+            {
+                moveCalls++;
+                if (moveCalls == 2)
+                    throw new IOException("simulated swap failure");
+                Directory.Move(src, dst);
+            });
+
+        Assert.False(succeeded);
+        Assert.Equal(3, moveCalls);
+        Assert.NotNull(capturedError);
+        Assert.Contains("simulated swap failure", capturedError);
+        Assert.Equal("original-live", File.ReadAllText(Path.Combine(destFolder, "existing.txt")));
+        Assert.False(File.Exists(Path.Combine(destFolder, "new.txt")));
+        AssertNoStagingOrTempArtifacts(parentDir);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_MidExtractionCancellation_StopsPromptlyPreservesLiveFolderAndSkipsCompletionPrompt()
+    {
+        string parentDir = Path.Combine(root, "Resources_Cancel");
+        string destFolder = Path.Combine(parentDir, "IndustrialPark-EditorFiles");
+        WriteFile(Path.Combine(destFolder, "existing.txt"), "keep-before-cancel");
+
+        string sourceZip = CreateNamedZip("cancel_source.zip", new Dictionary<string, string>
+        {
+            ["entry0.txt"] = "zero",
+            ["entry1.txt"] = "one",
+            ["entry2.txt"] = "two",
+        });
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var messages = new List<string>();
+        string capturedError = null;
+        int extractedEntriesObserved = 0;
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/editorfiles.zip",
+            Path.Combine(parentDir, "IndustrialPark-EditorFiles.zip"),
+            destFolder,
+            "IndustrialPark-EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            showMessage: msg => messages.Add(msg),
+            showError: msg => capturedError = msg,
+            cancellationToken: cts.Token,
+            onBeforeExtractEntry: (_, index) =>
+            {
+                extractedEntriesObserved++;
+                if (index == 1)
+                    cts.Cancel();
+            });
+
+        Assert.False(succeeded);
+        Assert.Equal(2, extractedEntriesObserved);
+        Assert.Single(messages); // Only start prompt; completion prompt skipped
+        Assert.Null(capturedError);
+        Assert.Equal("keep-before-cancel", File.ReadAllText(Path.Combine(destFolder, "existing.txt")));
+        Assert.False(File.Exists(Path.Combine(destFolder, "entry0.txt")));
+        AssertNoStagingOrTempArtifacts(parentDir);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_PreCanceledToken_SkipsStartAndCompletionPrompts()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        int messageCount = 0;
+        int downloadCount = 0;
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/editorfiles.zip",
+            Path.Combine(root, "precanceled.zip"),
+            Path.Combine(root, "precanceled_dest"),
+            "EditorFiles",
+            downloadToFileAsync: (_, _, _) =>
+            {
+                downloadCount++;
+                return Task.CompletedTask;
+            },
+            showMessage: _ => messageCount++,
+            cancellationToken: cts.Token);
+
+        Assert.False(succeeded);
+        Assert.Equal(0, messageCount);
+        Assert.Equal(0, downloadCount);
+    }
+
+    [Theory]
+    [InlineData("../escape.txt")]
+    [InlineData("nested/../../escape.txt")]
+    [InlineData("..\\escape.txt")]
+    [InlineData("/rooted/escape.txt")]
+    [InlineData("C:\\rooted\\escape.txt")]
+    public async Task AtomicArchiveInstaller_ZipSlipEntry_RejectsTraversalPreservesLiveFolderAndCleansUp(string maliciousEntry)
+    {
+        string parentDir = Path.Combine(root, "Resources_ZipSlip_" + Guid.NewGuid().ToString("N"));
+        string destFolder = Path.Combine(parentDir, "IndustrialPark-EditorFiles");
+        WriteFile(Path.Combine(destFolder, "existing.txt"), "safe-live-file");
+
+        string sourceZip = CreateNamedZip("zipslip_" + Guid.NewGuid().ToString("N") + ".zip", new Dictionary<string, string>
+        {
+            ["safe.txt"] = "ok",
+            [maliciousEntry] = "malicious",
+        });
+
+        string capturedError = null;
+        var installer = new AtomicArchiveInstaller();
+
+        bool succeeded = await installer.DownloadAndInstallAsync(
+            "https://example.invalid/evil.zip",
+            Path.Combine(parentDir, "IndustrialPark-EditorFiles.zip"),
+            destFolder,
+            "IndustrialPark-EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            showError: msg => capturedError = msg,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(succeeded);
+        Assert.NotNull(capturedError);
+        Assert.False(File.Exists(Path.Combine(parentDir, "escape.txt")));
+        Assert.Equal("safe-live-file", File.ReadAllText(Path.Combine(destFolder, "existing.txt")));
+        Assert.False(File.Exists(Path.Combine(destFolder, "safe.txt")));
+        AssertNoStagingOrTempArtifacts(parentDir);
+    }
+
+    [Fact]
+    public async Task AtomicArchiveInstaller_ConcurrentDownloadsSameTarget_SerializeWithoutSharingViolations()
+    {
+        string parentDir = Path.Combine(root, "Resources_Concurrent");
+        string destFolder = Path.Combine(parentDir, "IndustrialPark-EditorFiles");
+        string sharedNominalZip = Path.Combine(parentDir, "IndustrialPark-EditorFiles.zip");
+        WriteFile(Path.Combine(destFolder, "version.json"), "{\"version\":\"0\"}");
+
+        var installer = new AtomicArchiveInstaller();
+        var observedZipPaths = new ConcurrentBag<string>();
+        int currentInFlight = 0;
+        int maxInFlight = 0;
+
+        Task<bool>[] tasks = Enumerable.Range(1, 4).Select(async i =>
+        {
+            string sourceZip = CreateNamedZip($"concurrent_{i}.zip", new Dictionary<string, string>
+            {
+                ["version.json"] = $"{{\"version\":\"{i}\"}}",
+                ["payload.txt"] = $"payload-{i}",
+            });
+
+            return await installer.DownloadAndInstallAsync(
+                $"https://example.invalid/v{i}.zip",
+                sharedNominalZip,
+                destFolder,
+                "IndustrialPark-EditorFiles",
+                downloadToFileAsync: async (_, path, ct) =>
+                {
+                    observedZipPaths.Add(path);
+                    int active = Interlocked.Increment(ref currentInFlight);
+                    int observedMax;
+                    do
+                    {
+                        observedMax = Volatile.Read(ref maxInFlight);
+                        if (active <= observedMax)
+                            break;
+                    } while (Interlocked.CompareExchange(ref maxInFlight, active, observedMax) != observedMax);
+
+                    try
+                    {
+                        await Task.Delay(20, ct);
+                        File.Copy(sourceZip, path, overwrite: true);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref currentInFlight);
+                    }
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+        }).ToArray();
+
+        bool[] results = await Task.WhenAll(tasks);
+
+        Assert.All(results, Assert.True);
+        Assert.Equal(1, maxInFlight);
+        Assert.Equal(4, observedZipPaths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.True(File.Exists(Path.Combine(destFolder, "version.json")));
+        Assert.True(File.Exists(Path.Combine(destFolder, "payload.txt")));
+        AssertNoStagingOrTempArtifacts(parentDir);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public async Task AppUpdateProcessCoordinator_OnErrorExitCode_CleansUpReleaseFileAndSkipsEditorFilesCheck(int errorExitCode)
+    {
+        var coordinator = new AppUpdateProcessCoordinator();
+        string releasePath = Path.Combine(root, $"error_exit_{errorExitCode}.json");
+        File.WriteAllText(releasePath, "{\"TagName\":\"v2.0.0\"}");
+        int editorChecks = 0;
+        var events = new List<string>();
+
+        UpdateStatus status = await coordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => new FakeUpdaterProcessHandle(_ => Task.CompletedTask, events, exitCode: errorExitCode),
+            checkEditorFilesAsync: _ =>
+            {
+                editorChecks++;
+                return Task.FromResult(UpdateStatus.AlreadyUpToDate);
+            },
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: releasePath,
+            workingDirectory: appDir,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(UpdateStatus.Error, status);
+        Assert.Equal(0, editorChecks);
+        Assert.False(File.Exists(releasePath));
+        Assert.Null(coordinator.PendingReleasePath);
+    }
+
+    [Fact]
+    public async Task AppUpdateProcessCoordinator_CleansUpReleaseFile_OnMissingFileNullHandleAndStartException()
+    {
+        var coordinator = new AppUpdateProcessCoordinator();
+        var ct = TestContext.Current.CancellationToken;
+
+        // Case 1: Exit code 0 but fileExists(releasePath) is false -> invokes cleanup and returns Error
+        string missingReleasePath = Path.Combine(root, "missing_release.json");
+        int deleteCalls = 0;
+        UpdateStatus missingStatus = await coordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: path => !string.Equals(path, missingReleasePath, StringComparison.OrdinalIgnoreCase),
+            startUpdater: _ => new FakeUpdaterProcessHandle(_ => Task.CompletedTask, new List<string>(), exitCode: 0),
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            deleteTempFile: _ => deleteCalls++,
+            releasePath: missingReleasePath,
+            workingDirectory: appDir,
+            cancellationToken: ct);
+        Assert.Equal(UpdateStatus.Error, missingStatus);
+        Assert.Equal(1, deleteCalls);
+
+        // Case 2: startUpdater returns null -> deletes releasePath
+        string nullHandleReleasePath = Path.Combine(root, "null_handle.json");
+        File.WriteAllText(nullHandleReleasePath, "{}");
+        UpdateStatus nullHandleStatus = await coordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => null,
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: nullHandleReleasePath,
+            workingDirectory: appDir,
+            cancellationToken: ct);
+        Assert.Equal(UpdateStatus.Error, nullHandleStatus);
+        Assert.False(File.Exists(nullHandleReleasePath));
+
+        // Case 3: startUpdater throws Win32Exception -> deletes releasePath
+        string exceptionReleasePath = Path.Combine(root, "exception_release.json");
+        File.WriteAllText(exceptionReleasePath, "{}");
+        UpdateStatus exceptionStatus = await coordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => throw new Win32Exception("failed to spawn"),
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: exceptionReleasePath,
+            workingDirectory: appDir,
+            cancellationToken: ct);
+        Assert.Equal(UpdateStatus.Error, exceptionStatus);
+        Assert.False(File.Exists(exceptionReleasePath));
+    }
+
+    [Theory]
+    [InlineData(1, UpdateStatus.AlreadyUpToDate, UpdateStatus.AlreadyUpToDate)]
+    [InlineData(1, UpdateStatus.Downloaded, UpdateStatus.AlreadyUpToDate)]
+    [InlineData(1, UpdateStatus.Error, UpdateStatus.Error)]
+    [InlineData(2, UpdateStatus.AlreadyUpToDate, UpdateStatus.UserDeclined)]
+    [InlineData(2, UpdateStatus.Error, UpdateStatus.Error)]
+    public async Task AppUpdateProcessCoordinator_NonErrorExitCodes_RunEditorFilesCheckPropagateErrorsAndCleanUpReleaseFile(
+        int exitCode,
+        UpdateStatus editorFilesResult,
+        UpdateStatus expectedStatus)
+    {
+        var coordinator = new AppUpdateProcessCoordinator();
+        string releasePath = Path.Combine(root, $"non_error_{exitCode}_{editorFilesResult}.json");
+        File.WriteAllText(releasePath, "{}");
+        int editorChecks = 0;
+
+        UpdateStatus status = await coordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => new FakeUpdaterProcessHandle(_ => Task.CompletedTask, new List<string>(), exitCode: exitCode),
+            checkEditorFilesAsync: _ =>
+            {
+                editorChecks++;
+                return Task.FromResult(editorFilesResult);
+            },
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: releasePath,
+            workingDirectory: appDir,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(expectedStatus, status);
+        Assert.Equal(1, editorChecks);
+        Assert.False(File.Exists(releasePath));
+    }
+
+    [Fact]
+    public async Task AppUpdateProcessCoordinator_LastCheckedForUpdate_UsesAtomicReadWrite()
+    {
+        var coordinator = new AppUpdateProcessCoordinator();
+        DateTime first = new(2026, 12, 19, 10, 0, 0, DateTimeKind.Local);
+        DateTime second = new(2026, 12, 20, 12, 30, 0, DateTimeKind.Utc);
+
+        coordinator.LastCheckedForUpdate = first;
+        Assert.Equal(first, coordinator.LastCheckedForUpdate);
+        Assert.Equal(DateTimeKind.Local, coordinator.LastCheckedForUpdate.Kind);
+
+        Task writer1 = Task.Run(() =>
+        {
+            for (int i = 0; i < 500; i++)
+                coordinator.LastCheckedForUpdate = first;
+        }, TestContext.Current.CancellationToken);
+
+        Task writer2 = Task.Run(() =>
+        {
+            for (int i = 0; i < 500; i++)
+                coordinator.LastCheckedForUpdate = second;
+        }, TestContext.Current.CancellationToken);
+
+        Task reader = Task.Run(() =>
+        {
+            for (int i = 0; i < 500; i++)
+            {
+                DateTime observed = coordinator.LastCheckedForUpdate;
+                Assert.True(observed == first || observed == second);
+            }
+        }, TestContext.Current.CancellationToken);
+
+        await Task.WhenAll(writer1, writer2, reader);
+    }
+
+    [Theory]
+    [InlineData(false, false, true, false, false, UiMarshalAction.RunDirect)]
+    [InlineData(false, false, false, false, false, UiMarshalAction.RunDirect)]
+    [InlineData(false, false, true, true, false, UiMarshalAction.InvokeOnUiThread)]
+    [InlineData(false, false, false, true, false, UiMarshalAction.Skip)]
+    [InlineData(true, false, true, false, false, UiMarshalAction.Skip)]
+    [InlineData(false, true, true, false, false, UiMarshalAction.Skip)]
+    [InlineData(false, false, true, true, true, UiMarshalAction.Skip)]
+    public void WinFormsUpdatePromptAdapter_EvaluateControlDispatch_FollowsUiThreadMarshalerRules(
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool invokeRequired,
+        bool isCanceled,
+        UiMarshalAction expected)
+    {
+        Assert.Equal(
+            expected,
+            WinFormsUpdatePromptAdapter.EvaluateControlDispatch(
+                isDisposed,
+                disposing,
+                isHandleCreated,
+                invokeRequired,
+                isCanceled));
+    }
+
+    [Theory]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, true, false)]
+    public void WinFormsUpdatePromptAdapter_CanUseControlAsDialogOwner_ValidatesControlState(
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            WinFormsUpdatePromptAdapter.CanUseControlAsDialogOwner(isDisposed, disposing, isHandleCreated));
+    }
+
+    [Fact]
+    public void WinFormsUpdatePromptAdapter_Create_RoutesPromptsThroughMarshalerAndSkipsWhenDeclined()
+    {
+        int marshalActionCalls = 0;
+        int marshalConfirmCalls = 0;
+        string lastInfo = null;
+        string lastError = null;
+        bool allowMarshal = true;
+
+        UpdatePromptCallbacks callbacks = WinFormsUpdatePromptAdapter.Create(
+            marshalAction: action =>
+            {
+                marshalActionCalls++;
+                if (!allowMarshal)
+                    return false;
+                action();
+                return true;
+            },
+            marshalConfirm: func =>
+            {
+                marshalConfirmCalls++;
+                return allowMarshal && func();
+            },
+            showConfirm: (msg, title) => msg == "proceed?" && title == "Confirm",
+            showInfo: msg => lastInfo = msg,
+            showError: msg => lastError = msg);
+
+        Assert.True(callbacks.Confirm("proceed?", "Confirm"));
+        callbacks.ShowInfo("hello");
+        callbacks.ShowError("oops");
+
+        Assert.Equal(1, marshalConfirmCalls);
+        Assert.Equal(2, marshalActionCalls);
+        Assert.Equal("hello", lastInfo);
+        Assert.Equal("oops", lastError);
+
+        // When marshaler declines (e.g. control disposed or off-thread without handle), dialogs are skipped.
+        allowMarshal = false;
+        lastInfo = null;
+        lastError = null;
+
+        Assert.False(callbacks.Confirm("proceed?", "Confirm"));
+        callbacks.ShowInfo("should-skip");
+        callbacks.ShowError("should-skip");
+
+        Assert.Equal(2, marshalConfirmCalls);
+        Assert.Equal(4, marshalActionCalls);
+        Assert.Null(lastInfo);
+        Assert.Null(lastError);
     }
 }
