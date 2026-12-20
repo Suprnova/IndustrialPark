@@ -2,7 +2,11 @@ using EvilHop.Assets;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -218,5 +222,104 @@ public class ArchiveComparerCoordinatorTests
 
         var modified = new ArchiveComparisonResult([], [], [], [emptyEntry]);
         Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(modified)));
+    }
+
+    [Theory]
+    [InlineData(false, CloseReason.None, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.WindowsShutDown, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.MdiFormClosing, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.UserClosing, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.TaskManagerClosing, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.FormOwnerClosing, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.ApplicationExitCall, ArchiveComparerCloseAction.AllowClose)]
+    [InlineData(true, CloseReason.UserClosing, ArchiveComparerCloseAction.CancelOperationAndDeferClose)]
+    [InlineData(true, CloseReason.WindowsShutDown, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    [InlineData(true, CloseReason.TaskManagerClosing, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    [InlineData(true, CloseReason.ApplicationExitCall, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    [InlineData(true, CloseReason.FormOwnerClosing, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    [InlineData(true, CloseReason.MdiFormClosing, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    [InlineData(true, CloseReason.None, ArchiveComparerCloseAction.CancelOperationAndAllowClose)]
+    public void EvaluateCloseAction_MatchesPolicyAcrossAllCloseReasons(
+        bool isOperationRunning,
+        CloseReason closeReason,
+        ArchiveComparerCloseAction expected)
+    {
+        Assert.Equal(expected, ArchiveComparerCoordinator.EvaluateCloseAction(isOperationRunning, closeReason));
+    }
+
+    private sealed class TrackingDisposable : IDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public void Dispose() => DisposeCount++;
+    }
+
+    [Fact]
+    public async Task EditorLifecycleHelper_CancelActiveOperations_PreservesTrackedResourcesUntilCompleteCloseOrDispose()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var lifecycle = new EditorLifecycleHelper();
+        var runner = lifecycle.Track(new AsyncOperationRunner());
+        var coordinator = lifecycle.Track(new AsyncProgressCoordinator(sharedRunner: runner));
+        var trackedResource = lifecycle.Track(new TrackingDisposable());
+        int confirmedCloseCount = 0;
+        lifecycle.OnConfirmedClose(() => confirmedCloseCount++);
+
+        using var operationStarted = new ManualResetEventSlim(false);
+        var operationTask = coordinator.RunAsync(
+            "Saving Delta Archive",
+            async (_, token) =>
+            {
+                operationStarted.Set();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+            },
+            cancellationToken: ct);
+
+        Assert.True(operationStarted.Wait(TimeSpan.FromSeconds(5), ct));
+        Assert.True(coordinator.IsRunning);
+
+        // Deferring user close cancels active operations without tearing down tracked resources.
+        lifecycle.CancelActiveOperations();
+        Assert.False(lifecycle.CompleteClose(cancelled: true));
+
+        AsyncProgressResult<bool> result = await operationTask;
+        Assert.True(result.Executed);
+        Assert.True(result.Canceled);
+        Assert.False(coordinator.IsRunning);
+        Assert.False(lifecycle.IsClosed);
+        Assert.Equal(0, trackedResource.DisposeCount);
+        Assert.Equal(0, confirmedCloseCount);
+
+        // Final close disposes tracked resources exactly once, and subsequent Dispose() is idempotent.
+        Assert.True(lifecycle.CompleteClose(cancelled: false));
+        Assert.True(lifecycle.IsClosed);
+        Assert.Equal(1, trackedResource.DisposeCount);
+        Assert.Equal(1, confirmedCloseCount);
+
+        lifecycle.Dispose();
+        Assert.Equal(1, trackedResource.DisposeCount);
+        Assert.Equal(1, confirmedCloseCount);
+    }
+
+    [Fact]
+    public void EditorLifecycleHelper_DisposeWithoutClose_DisposesTrackedResourcesIdempotently()
+    {
+        var lifecycle = new EditorLifecycleHelper();
+        var runner = lifecycle.Track(new AsyncOperationRunner());
+        var coordinator = lifecycle.Track(new AsyncProgressCoordinator(sharedRunner: runner));
+        var trackedResource = lifecycle.Track(new TrackingDisposable());
+        int confirmedCloseCount = 0;
+        lifecycle.OnConfirmedClose(() => confirmedCloseCount++);
+
+        lifecycle.Dispose();
+
+        Assert.True(lifecycle.IsClosed);
+        Assert.Equal(1, trackedResource.DisposeCount);
+        Assert.Equal(1, confirmedCloseCount);
+        Assert.False(lifecycle.CompleteClose(cancelled: false));
+        Assert.False(coordinator.IsRunning);
+
+        lifecycle.Dispose();
+        Assert.Equal(1, trackedResource.DisposeCount);
+        Assert.Equal(1, confirmedCloseCount);
     }
 }
