@@ -183,10 +183,7 @@ public sealed class GizmoDragSession
         }
 
         var movedHosts = CollectMovedHosts(mode, selectedGizmo);
-        var sessions = getArchiveSessions?.Invoke();
-        List<IArchiveSession> affectedArchives = sessions != null
-            ? sessions.Where(s => s != null && s.HasSelectedAssets).ToList()
-            : [];
+        List<IArchiveSession> affectedArchives = CollectAffectedArchives(getArchiveSessions?.Invoke(), movedHosts);
 
         int beganCount = 0;
         try
@@ -213,6 +210,41 @@ public sealed class GizmoDragSession
             for (int i = 0; i < beganCount; i++)
                 affectedArchives[i].EndTransaction();
         }
+    }
+
+    private static List<IArchiveSession> CollectAffectedArchives(
+        IEnumerable<IArchiveSession> sessions,
+        IReadOnlyList<AssetHost> movedHosts)
+    {
+        if (sessions == null)
+            return [];
+
+        var affectedArchives = new List<IArchiveSession>();
+        var visitedSessions = new HashSet<IArchiveSession>(ReferenceEqualityComparer.Instance);
+        bool hasMovedHosts = movedHosts != null && movedHosts.Count > 0;
+
+        foreach (var session in sessions)
+        {
+            if (session == null || !visitedSessions.Add(session))
+                continue;
+
+            if (session.HasSelectedAssets || (hasMovedHosts && ContainsAnyMovedHost(session, movedHosts)))
+                affectedArchives.Add(session);
+        }
+
+        return affectedArchives;
+    }
+
+    private static bool ContainsAnyMovedHost(IArchiveSession session, IReadOnlyList<AssetHost> movedHosts)
+    {
+        for (int i = 0; i < movedHosts.Count; i++)
+        {
+            var host = movedHosts[i];
+            if (host != null && session.ContainsAsset(host.AssetID))
+                return true;
+        }
+
+        return false;
     }
 
     private List<AssetHost> CollectMovedHosts(GizmoMode mode, GizmoBase selectedGizmo)

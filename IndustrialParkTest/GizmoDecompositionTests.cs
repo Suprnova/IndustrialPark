@@ -10,6 +10,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using EvilMarkerAsset = EvilHop.Assets.MarkerAsset;
+using EvilTeleportDynamicAsset = EvilHop.Assets.TeleportDynamicAsset;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -52,9 +55,11 @@ public class GizmoDecompositionTests
     {
         private readonly HashSet<uint> assetIds = [];
         public List<Asset> SelectedAssetList { get; } = [];
+        public List<AssetHost> SelectedHostList { get; } = [];
         public int BeginTransactionCount { get; private set; }
         public int EndTransactionCount { get; private set; }
         public List<(IReadOnlyList<Asset> Assets, bool Hard)> Commits { get; } = [];
+        public List<(IReadOnlyList<AssetHost> Hosts, bool Hard)> HostCommits { get; } = [];
         public int CollectReferencedTransformCount { get; private set; }
         public List<Asset> DependentAssetsToReturn { get; } = [];
 
@@ -66,12 +71,17 @@ public class GizmoDecompositionTests
         public bool AutoLayers { get; set; }
         public bool UnsavedChanges { get; set; }
         public bool Targeted { get; set; }
-        public bool HasSelectedAssets => SelectedAssetList.Count > 0;
+        public bool HasSelectedAssets => SelectedAssetList.Count > 0 || SelectedHostList.Count > 0;
         public int SelectedLayerIndex { get; set; }
         public IEnumerable<Asset> Assets => SelectedAssetList;
         public IEnumerable<AssetType> AssetTypes => [];
         public IEnumerable<Asset> SelectedAssets => SelectedAssetList;
-        public IEnumerable<uint> SelectedAssetIDs => SelectedAssetList.Select(a => a.assetID);
+        public IEnumerable<AssetHost> SelectedHosts => SelectedHostList.Count > 0
+            ? SelectedHostList
+            : SelectedAssetList.Where(a => a != null).Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
+        public IEnumerable<uint> SelectedAssetIDs => SelectedHostList.Count > 0
+            ? SelectedHostList.Select(h => h.AssetID)
+            : SelectedAssetList.Select(a => a.assetID);
 
         public Archive OwnedArchive { get; set; }
 
@@ -88,6 +98,25 @@ public class GizmoDecompositionTests
         {
             Commits.Add((assets.ToList(), hard));
             UnsavedChanges = true;
+        }
+
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
+        {
+            if (hosts == null)
+                return;
+
+            var hostList = hosts.ToList();
+            HostCommits.Add((hostList, hard));
+
+            var legacyAssets = hostList
+                .Where(h => h?.LegacyAsset != null)
+                .Select(h => h.LegacyAsset)
+                .ToList();
+
+            if (legacyAssets.Count > 0)
+                CommitAssetPropertyChanges(legacyAssets, hard);
+            else if (hostList.Count > 0)
+                UnsavedChanges = true;
         }
 
         public void CollectReferencedTransformAssets(
@@ -1597,5 +1626,170 @@ public class GizmoDecompositionTests
             Assert.Same(markers[pair], committed[idx++]);
             Assert.Same(targets[pair * 2 + 1], committed[idx++]);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Cross-archive linked marker commits in GizmoDragSession.Finish
+    // -------------------------------------------------------------------------
+
+    private static (AssetHost TeleportHost, AssetHost MarkerHost, EvilMarkerAsset Marker) CreateLinkedTeleportAndMarkerHosts(
+        uint teleportId,
+        uint markerId,
+        NumVector3 initialPosition)
+    {
+        var marker = new EvilMarkerAsset
+        {
+            Id = new AssetId(markerId),
+            Name = $"CROSS_MRKR_{markerId:X}",
+            Position = initialPosition
+        };
+        var markerHost = AssetHost.FromEvilHop(marker, GameVersion.BFBB, Platform.GameCube);
+
+        var teleport = new EvilTeleportDynamicAsset
+        {
+            Id = new AssetId(teleportId),
+            Name = $"CROSS_TP_{teleportId:X}",
+            MarkerId = new AssetId(markerId)
+        };
+        var teleportHost = AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube);
+
+        EvilHopHostLookups.SetMarkerHostLookup(teleportHost, id => id == markerId ? markerHost : null);
+        return (teleportHost, markerHost, marker);
+    }
+
+    [Theory]
+    [InlineData(GizmoMode.Position)]
+    [InlineData(GizmoMode.PositionLocal)]
+    public void TeleportDynamicAsset_CrossArchiveLinkedMarkerDrag_CommitsBothOwningSessionsAndSkipsUnrelatedSession(GizmoMode mode)
+    {
+        var (teleportHost, markerHost, marker) = CreateLinkedTeleportAndMarkerHosts(
+            teleportId: 0x71000001u,
+            markerId: 0x71000002u,
+            initialPosition: new NumVector3(1f, 2f, 3f));
+
+        var teleportSession = new FakeArchiveSession { CurrentFilePath = "level.hip" };
+        teleportSession.SelectedHostList.Add(teleportHost);
+        teleportSession.RegisterAssetId(teleportHost.AssetID);
+
+        var markerSession = new FakeArchiveSession { CurrentFilePath = "level.hop" };
+        markerSession.RegisterAssetId(markerHost.AssetID);
+        Assert.False(markerSession.HasSelectedAssets);
+
+        var unrelatedSession = new FakeArchiveSession { CurrentFilePath = "boot.hip" };
+        unrelatedSession.RegisterAssetId(0x71009999u);
+        Assert.False(unrelatedSession.HasSelectedAssets);
+
+        var renderContext = new FakeRenderContext();
+        IArchiveSession[] sessions = [teleportSession, markerSession, unrelatedSession];
+
+        var manager = new GizmoManager(
+            getSelectedHosts: () => teleportSession.SelectedHosts,
+            grid: Vector3.One,
+            renderContext: renderContext,
+            getArchiveSessions: () => sessions)
+        {
+            CurrentGizmoMode = mode
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(1f, 2f, -10f), out _);
+        Assert.NotNull(gizmos);
+        Assert.Equal(3, gizmos.Length);
+        Assert.DoesNotContain(gizmos, g => g is BoxTrigPositionGizmo);
+
+        manager.TrySelectGizmo(CreatePickRay(gizmos[0]));
+        Assert.True(manager.IsMovingGizmo);
+
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 25, deltaY: 0, grid: false);
+        Assert.Equal(3.5f, marker.Position.X, 3);
+        Assert.Equal(2f, marker.Position.Y, 3);
+        Assert.Equal(3f, marker.Position.Z, 3);
+
+        manager.FinishGizmoMovement();
+        Assert.False(manager.IsMovingGizmo);
+
+        // Teleport owner (has selected asset) receives one transaction and one commit
+        Assert.Equal(1, teleportSession.BeginTransactionCount);
+        Assert.Equal(1, teleportSession.EndTransactionCount);
+        Assert.Single(teleportSession.HostCommits);
+        Assert.False(teleportSession.HostCommits[0].Hard);
+        Assert.Contains(teleportHost, teleportSession.HostCommits[0].Hosts);
+        Assert.Contains(markerHost, teleportSession.HostCommits[0].Hosts);
+        Assert.True(teleportSession.UnsavedChanges);
+
+        // Marker owner (no selected assets, owns moved linked MRKR) also receives one transaction and one commit
+        Assert.Equal(1, markerSession.BeginTransactionCount);
+        Assert.Equal(1, markerSession.EndTransactionCount);
+        Assert.Single(markerSession.HostCommits);
+        Assert.False(markerSession.HostCommits[0].Hard);
+        Assert.Contains(teleportHost, markerSession.HostCommits[0].Hosts);
+        Assert.Contains(markerHost, markerSession.HostCommits[0].Hosts);
+        Assert.True(markerSession.UnsavedChanges);
+
+        // Unrelated archive is skipped completely
+        Assert.Equal(0, unrelatedSession.BeginTransactionCount);
+        Assert.Equal(0, unrelatedSession.EndTransactionCount);
+        Assert.Empty(unrelatedSession.HostCommits);
+        Assert.False(unrelatedSession.UnsavedChanges);
+    }
+
+    [Fact]
+    public void TeleportDynamicAsset_SingleArchiveDuplicateAndNullSessions_NeverDoubleCommitsAndSkipsNoOpDrag()
+    {
+        var (teleportHost, markerHost, _) = CreateLinkedTeleportAndMarkerHosts(
+            teleportId: 0x71000011u,
+            markerId: 0x71000012u,
+            initialPosition: new NumVector3(4f, 5f, 6f));
+
+        // Same archive both has selected assets AND contains the moved linked marker
+        var sharedSession = new FakeArchiveSession { CurrentFilePath = "shared.hip" };
+        sharedSession.SelectedHostList.Add(teleportHost);
+        sharedSession.RegisterAssetId(teleportHost.AssetID);
+        sharedSession.RegisterAssetId(markerHost.AssetID);
+
+        var unrelatedSession = new FakeArchiveSession { CurrentFilePath = "unrelated.hip" };
+        unrelatedSession.RegisterAssetId(0x71008888u);
+
+        var renderContext = new FakeRenderContext();
+        IArchiveSession[] sessionsWithDuplicatesAndNulls = [null, sharedSession, sharedSession, null, unrelatedSession, unrelatedSession];
+
+        var manager = new GizmoManager(
+            getSelectedHosts: () => sharedSession.SelectedHosts,
+            grid: Vector3.One,
+            renderContext: renderContext,
+            getArchiveSessions: () => sessionsWithDuplicatesAndNulls)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(4f, 5f, -10f), out _);
+        Assert.NotNull(gizmos);
+
+        // 1. No-op drag without mouse move must still skip transactions and commits
+        manager.TrySelectGizmo(CreatePickRay(gizmos[0]));
+        Assert.True(manager.IsMovingGizmo);
+        manager.FinishGizmoMovement();
+
+        Assert.Equal(0, sharedSession.BeginTransactionCount);
+        Assert.Equal(0, sharedSession.EndTransactionCount);
+        Assert.Empty(sharedSession.HostCommits);
+        Assert.False(sharedSession.UnsavedChanges);
+
+        // 2. Actual drag must commit sharedSession exactly once despite owning both hosts and appearing twice in sessions
+        manager.TrySelectGizmo(CreatePickRay(gizmos[0]));
+        Assert.True(manager.IsMovingGizmo);
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 15, deltaY: 0, grid: false);
+        manager.FinishGizmoMovement();
+
+        Assert.Equal(1, sharedSession.BeginTransactionCount);
+        Assert.Equal(1, sharedSession.EndTransactionCount);
+        Assert.Single(sharedSession.HostCommits);
+        Assert.Contains(teleportHost, sharedSession.HostCommits[0].Hosts);
+        Assert.Contains(markerHost, sharedSession.HostCommits[0].Hosts);
+        Assert.True(sharedSession.UnsavedChanges);
+
+        Assert.Equal(0, unrelatedSession.BeginTransactionCount);
+        Assert.Equal(0, unrelatedSession.EndTransactionCount);
+        Assert.Empty(unrelatedSession.HostCommits);
+        Assert.False(unrelatedSession.UnsavedChanges);
     }
 }
