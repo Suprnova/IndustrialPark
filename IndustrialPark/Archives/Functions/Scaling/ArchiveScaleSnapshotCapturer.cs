@@ -44,6 +44,7 @@ public static class ArchiveScaleSnapshotCapturer
         var bakeWorkItems = new List<ArchiveModelTransformer.BakeModelWorkItem>();
         var bakedModelIdByHostId = new Dictionary<uint, uint>();
         var queuedBakes = new HashSet<(Archive OwnerArchive, uint NewAssetId)>();
+        var modelLookupCache = new Dictionary<uint, ModelLookupResult>();
         var jspWorkItems = new List<ArchiveModelTransformer.JspScaleWorkItem>();
         IReadOnlyList<Archive> openArchives = null;
 
@@ -52,7 +53,7 @@ public static class ArchiveScaleSnapshotCapturer
             if (ArchiveModelBakeService.TryGetModelIdRequiringBake(assetHost, isUnproportional, bakeEntityUnproportionalScales, bakeNpcsVilScales, out uint modelAssetId))
             {
                 openArchives ??= host.Workspace?.OpenArchives?.Where(a => a != null).ToArray() ?? Array.Empty<Archive>();
-                CaptureModelBakeWorkItem(assetHost, modelAssetId, factor, openArchives, bakeWorkItems, bakedModelIdByHostId, queuedBakes, messages);
+                CaptureModelBakeWorkItem(assetHost, modelAssetId, factor, openArchives, modelLookupCache, bakeWorkItems, bakedModelIdByHostId, queuedBakes, messages);
             }
 
             CaptureJspWorkItem(assetHost, jspWorkItems);
@@ -68,6 +69,8 @@ public static class ArchiveScaleSnapshotCapturer
             jspWorkItems,
             messages);
     }
+
+    private readonly record struct ModelLookupResult(int MatchCount, Archive OwnerArchive, AssetHost ModelHost);
 
     private static ArchiveModelTransformer.ApplyScaleSnapshot EmptySnapshot(
         Vector3 factor,
@@ -89,70 +92,81 @@ public static class ArchiveScaleSnapshotCapturer
         uint modelAssetId,
         Vector3 factor,
         IReadOnlyList<Archive> openArchives,
+        Dictionary<uint, ModelLookupResult> modelLookupCache,
         List<ArchiveModelTransformer.BakeModelWorkItem> bakeWorkItems,
         Dictionary<uint, uint> bakedModelIdByHostId,
         HashSet<(Archive OwnerArchive, uint NewAssetId)> queuedBakes,
         List<string> messages)
     {
-        (Archive ownerArchive, AssetHost modelHost) match = (null, null);
-        int count = 0;
-
-        foreach (Archive openArchive in openArchives)
+        if (!modelLookupCache.TryGetValue(modelAssetId, out ModelLookupResult lookup))
         {
-            if (openArchive.TryGetHost(modelAssetId, out AssetHost candidate) && ArchiveModelBakeService.IsBakeableModelHost(candidate))
+            Archive matchedArchive = null;
+            AssetHost matchedHost = null;
+            int count = 0;
+
+            foreach (Archive openArchive in openArchives)
             {
-                match = (openArchive, candidate);
-                count++;
-                if (count > 1)
+                if (openArchive.TryGetHost(modelAssetId, out AssetHost candidate) && ArchiveModelBakeService.IsBakeableModelHost(candidate))
                 {
-                    messages.Add($"Unable to bake scale for asset {assetHost.AssetName}: model 0x{modelAssetId:X8} found in more than one open archive.");
-                    break;
+                    matchedArchive = openArchive;
+                    matchedHost = candidate;
+                    count++;
+                    if (count > 1)
+                        break;
                 }
             }
+
+            lookup = new ModelLookupResult(count, matchedArchive, matchedHost);
+            modelLookupCache[modelAssetId] = lookup;
         }
 
-        if (count == 0)
+        if (lookup.MatchCount > 1)
+        {
+            messages.Add($"Unable to bake scale for asset {assetHost.AssetName}: model 0x{modelAssetId:X8} found in more than one open archive.");
+            return;
+        }
+
+        if (lookup.MatchCount == 0)
         {
             messages.Add($"Unable to bake scale for asset {assetHost.AssetName}: model 0x{modelAssetId:X8} not found in open archives.");
+            return;
         }
-        else if (count == 1)
+
+        Archive ownerArchive = lookup.OwnerArchive;
+        AssetHost modelHost = lookup.ModelHost;
+        string newAssetName = ArchiveModelBakeService.BuildBakedScaleAssetName(modelHost.AssetName, factor);
+        uint newAssetId = AssetRecord.BKDRHash(newAssetName);
+        bakedModelIdByHostId[assetHost.AssetID] = newAssetId;
+
+        if (!ownerArchive.ContainsAsset(newAssetId) && queuedBakes.Add((ownerArchive, newAssetId)))
         {
-            Archive ownerArchive = match.ownerArchive;
-            AssetHost modelHost = match.modelHost;
             bool sourceIsEvilHop = modelHost.IsEvilHopBacked || modelHost.LegacyAsset == null;
             AssetRecord sourceRecord = sourceIsEvilHop
                 ? modelHost.ToAssetRecord()
                 : AssetService.BuildAssetRecord(modelHost.LegacyAsset, ownerArchive.Platform);
 
-            string newAssetName = ArchiveModelBakeService.BuildBakedScaleAssetName(sourceRecord.AssetName, factor);
-            uint newAssetId = AssetRecord.BKDRHash(newAssetName);
-            bakedModelIdByHostId[assetHost.AssetID] = newAssetId;
-
-            if (!ownerArchive.ContainsAsset(newAssetId) && queuedBakes.Add((ownerArchive, newAssetId)))
+            byte[] data = sourceRecord.Data ?? Array.Empty<byte>();
+            AssetRecord detachedRecord = sourceRecord with
             {
-                byte[] clonedData = sourceRecord.Data != null ? (byte[])sourceRecord.Data.Clone() : Array.Empty<byte>();
-                AssetRecord detachedRecord = sourceRecord with
-                {
-                    AssetName = newAssetName,
-                    AssetID = newAssetId,
-                    Data = clonedData,
-                    FileSize = clonedData.Length
-                };
+                AssetName = newAssetName,
+                AssetID = newAssetId,
+                Data = data,
+                FileSize = data.Length
+            };
 
-                bakeWorkItems.Add(new ArchiveModelTransformer.BakeModelWorkItem(
-                    ownerArchive,
-                    modelHost.AssetID,
-                    ownerArchive.GetLayerFromAssetID(modelHost.AssetID),
-                    sourceIsEvilHop,
-                    modelHost.AssetType,
-                    modelHost.FormatProfile,
-                    ownerArchive.Game,
-                    ownerArchive.Platform,
-                    ownerArchive.FormatProfile,
-                    newAssetName,
-                    newAssetId,
-                    detachedRecord));
-            }
+            bakeWorkItems.Add(new ArchiveModelTransformer.BakeModelWorkItem(
+                ownerArchive,
+                modelHost.AssetID,
+                ownerArchive.GetLayerFromAssetID(modelHost.AssetID),
+                sourceIsEvilHop,
+                modelHost.AssetType,
+                modelHost.FormatProfile,
+                ownerArchive.Game,
+                ownerArchive.Platform,
+                ownerArchive.FormatProfile,
+                newAssetName,
+                newAssetId,
+                detachedRecord));
         }
     }
 
@@ -160,22 +174,24 @@ public static class ArchiveScaleSnapshotCapturer
     {
         if (assetHost.IsEvilHopBacked && assetHost.EvilHopAsset is PayloadAsset payload && assetHost.AssetType == AssetType.JSP)
         {
-            byte[] data = payload.GetPayloadBytes();
-            if (data.Length > 0)
+            if (assetHost.AssetKind.IsJspInfo)
             {
-                if (assetHost.AssetKind.IsJspInfo)
+                AssetRecord record = assetHost.ToAssetRecord();
+                if (record.Data is { Length: > 0 })
                 {
-                    AssetRecord record = assetHost.ToAssetRecord();
-                    byte[] clonedData = record.Data != null ? (byte[])record.Data.Clone() : Array.Empty<byte>();
                     jspWorkItems.Add(new ArchiveModelTransformer.JspScaleWorkItem(
                         assetHost.AssetID,
                         assetHost.AssetName,
                         assetHost.Platform,
                         IsJspInfo: true,
                         RawData: null,
-                        DetachedRecord: record with { Data = clonedData, FileSize = clonedData.Length }));
+                        DetachedRecord: record));
                 }
-                else
+            }
+            else
+            {
+                byte[] data = payload.GetPayloadBytes();
+                if (data.Length > 0)
                 {
                     jspWorkItems.Add(new ArchiveModelTransformer.JspScaleWorkItem(
                         assetHost.AssetID,
