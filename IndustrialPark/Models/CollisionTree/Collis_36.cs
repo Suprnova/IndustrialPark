@@ -61,8 +61,12 @@ public sealed class Collis_36 : Collis_Shared
 
     public CollisionPLG_011D RpCollisionGeometryBuildData(Geometry_000F geometry, bool sortTriangles = false)
     {
-        Vector3[] vertices = geometry.geometryStruct.morphTargets[0].vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
-        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])geometry.geometryStruct.triangles.Clone();
+        CollisionMeshValidator.ValidateGeometry(geometry, out var sourceVertices, out var sourceTriangles);
+        ToUInt16Checked(sourceVertices.Length, "vertexCount");
+        ToUInt16Checked(sourceTriangles.Length, "triangleCount");
+
+        Vector3[] vertices = sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])sourceTriangles.Clone();
 
         BuildData buildData = new BuildData(vertices, tris);
         ushort[] map = sortTriangles ? new ushort[tris.Length] : null;
@@ -111,8 +115,12 @@ public sealed class Collis_36 : Collis_Shared
 
     public CollisionPLG_011D RpCollisionAtomicBuildData(AtomicSector_0009 atomic, bool sortTriangles = false)
     {
-        Vector3[] vertices = atomic.atomicSectorStruct.vertexArray.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
-        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])atomic.atomicSectorStruct.triangleArray.Clone();
+        CollisionMeshValidator.ValidateAtomicSector(atomic, out var sourceVertices, out var sourceTriangles);
+        ToUInt16Checked(sourceVertices.Length, "vertexCount");
+        ToUInt16Checked(sourceTriangles.Length, "triangleCount");
+
+        Vector3[] vertices = sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])sourceTriangles.Clone();
 
         BuildData buildData = new BuildData(vertices, tris);
         ushort[] map = sortTriangles ? new ushort[tris.Length] : null;
@@ -164,17 +172,17 @@ public sealed class Collis_36 : Collis_Shared
         int numSplits = BuildTreeCountLeafNodes(rootSector) - 1;
         bool useMap = (map != null) ? false : true;
 
-        Assert(buildData.numPolygons <= 0xffff);
-        Assert(numSplits <= 0xffff);
-        Assert(buildData.numPolygons > 0);
-        RpCollTree collTree = new RpCollTree((ushort)buildData.numPolygons, (ushort)numSplits, buildData.bbox, useMap);
+        ushort numEntries = ToUInt16Checked(buildData.numPolygons, nameof(buildData.numPolygons));
+        ushort splitCount = ToUInt16Checked(numSplits, nameof(numSplits));
+        Assert(buildData.numPolygons > 0, "Collision tree build requires at least one polygon.");
+        RpCollTree collTree = new RpCollTree(numEntries, splitCount, buildData.bbox, useMap);
 
         if (map == null)
             map = collTree.map;
 
         for (int iTri = 0; iTri < buildData.numPolygons; iTri++)
         {
-            map[iTri] = (ushort)buildData.polygons[iTri].origIndex;
+            map[iTri] = ToUInt16Checked(buildData.polygons[iTri].origIndex, "triangleMapIndex");
         }
 
         if (rootSector.type < 0)
@@ -189,10 +197,10 @@ public sealed class Collis_36 : Collis_Shared
             BuildPlaneSector planeSector = (BuildPlaneSector)sector;
             BuildPolySector polySector;
 
-            Assert(sector.type >= 0);
+            Assert(sector.type >= 0, $"Expected a branch sector (type >= 0), got {sector.type}.");
 
             if (reff != null)
-                reff.index = (ushort)iSplit;
+                reff.index = ToUInt16Checked(iSplit, nameof(iSplit));
             iSplit++;
 
             split.rightSector.type = (byte)planeSector.type;
@@ -204,7 +212,8 @@ public sealed class Collis_36 : Collis_Shared
             if (planeSector.rightSubTree.type < 0)
             {
                 polySector = (BuildPolySector)planeSector.rightSubTree;
-                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT);
+                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
+                    $"Right leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
                 split.rightSector.contents = (byte)polySector.numPolygons;
                 split.rightSector.index = polySector.iFirstPolygon;
                 totalNumpolys += split.rightSector.contents;
@@ -218,7 +227,8 @@ public sealed class Collis_36 : Collis_Shared
             if (planeSector.leftSubTree.type < 0)
             {
                 polySector = (BuildPolySector)planeSector.leftSubTree;
-                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT);
+                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
+                    $"Left leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
                 split.leftSector.contents = (byte)polySector.numPolygons;
                 split.leftSector.index = polySector.iFirstPolygon;
                 totalNumpolys += split.leftSector.contents;
@@ -232,8 +242,8 @@ public sealed class Collis_36 : Collis_Shared
         }
         ProcessSector(rootSector);
 
-        Assert(iSplit == collTree.numSplits);
-        Assert(totalNumpolys == buildData.numPolygons);
+        Assert(iSplit == collTree.numSplits, $"Split count mismatch: expected {collTree.numSplits}, got {iSplit}.");
+        Assert(totalNumpolys == buildData.numPolygons, $"Total polygon count mismatch: expected {buildData.numPolygons}, got {totalNumpolys}.");
 
         return collTree;
 
@@ -247,7 +257,9 @@ public sealed class Collis_36 : Collis_Shared
 
         if (data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT)
         {
-            return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            return new BuildPolySector(
+                ToUInt16Checked(data.numPolygons, nameof(data.numPolygons)),
+                ToUInt16Checked(data.polygonOffset, nameof(data.polygonOffset)));
         }
         else if (data.bspDepth < rpCOLLTREE_MAXDEPTH)
         {
@@ -263,7 +275,9 @@ public sealed class Collis_36 : Collis_Shared
             {
                 if (data.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT)
                 {
-                    return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+                    return new BuildPolySector(
+                        ToUInt16Checked(data.numPolygons, nameof(data.numPolygons)),
+                        ToUInt16Checked(data.polygonOffset, nameof(data.polygonOffset)));
                 }
                 else
                 {
@@ -282,11 +296,13 @@ public sealed class Collis_36 : Collis_Shared
         {
             if (data.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT)
             {
-                return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+                return new BuildPolySector(
+                    ToUInt16Checked(data.numPolygons, nameof(data.numPolygons)),
+                    ToUInt16Checked(data.polygonOffset, nameof(data.polygonOffset)));
             }
             else
             {
-                throw new Exception("Max tree depth reached with too many triangles remaining for a leaf node.");
+                throw new InvalidOperationException("Max tree depth reached with too many triangles remaining for a leaf node.");
             }
         }
 

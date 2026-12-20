@@ -1,4 +1,6 @@
 using SharpDX;
+using System;
+using System.IO;
 using System.Runtime.CompilerServices;
 
 namespace IndustrialPark.Models;
@@ -74,6 +76,14 @@ public abstract partial class Collis_Shared
 
         public BuildData(Vector3[] vertices, RenderWareFile.Triangle[] polygons)
         {
+            ArgumentNullException.ThrowIfNull(vertices);
+            ArgumentNullException.ThrowIfNull(polygons);
+
+            if (vertices.Length == 0)
+                throw new InvalidDataException("Collision mesh must contain at least one vertex.");
+
+            CollisionMeshValidator.ValidateTriangleIndices(polygons, vertices.Length);
+
             numVertices = vertices.Length;
             this.vertices = new BuildVertex[numVertices];
             for (int i = 0; i < numVertices; i++)
