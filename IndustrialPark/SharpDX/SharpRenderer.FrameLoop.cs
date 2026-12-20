@@ -414,6 +414,7 @@ public partial class SharpRenderer
     public int? StepFrame(Control control)
     {
         bool occluded = IsOccluded;
+        var callbacks = new RendererFrameStepCallbacks(this, control);
         int? result = DefaultFrameStepCoordinator.Step(
             isDisposed: disposed,
             hasDeviceOrRecoveryOverride: device != null || RecoveryAttemptOverride != null,
@@ -422,14 +423,34 @@ public partial class SharpRenderer
             isOccluded: ref occluded,
             lastRecoveryAttemptTimestamp: ref _lastRecoveryAttemptTimestamp,
             lastOcclusionProbeTimestamp: ref _lastOcclusionProbeTimestamp,
-            resetStopwatch: ResetStopwatchIfRunning,
-            tryRecoverDevice: TryRecoverDevice,
-            onRecoveryStateChanged: state => RecoveryStateChanged?.Invoke(state),
-            testPresent: () => device.TestPresent(),
-            renderFrame: () => MainLoop(control.ClientSize),
-            handleDeviceLoss: HandleDeviceLoss);
+            callbacks: in callbacks);
         IsOccluded = occluded;
         return result;
+    }
+
+    private readonly struct RendererFrameStepCallbacks : IFrameStepCallbacks
+    {
+        private readonly SharpRenderer _renderer;
+        private readonly Control _control;
+
+        public RendererFrameStepCallbacks(SharpRenderer renderer, Control control)
+        {
+            _renderer = renderer;
+            _control = control;
+        }
+
+        public void ResetStopwatch() => _renderer.ResetStopwatchIfRunning();
+
+        public bool TryRecoverDevice() => _renderer.TryRecoverDevice();
+
+        public void OnRecoveryStateChanged(DeviceRecoverySnapshot recoveryState) =>
+            _renderer.RecoveryStateChanged?.Invoke(recoveryState);
+
+        public PresentOutcome TestPresent() => _renderer.device.TestPresent();
+
+        public PresentOutcome RenderFrame() => _renderer.MainLoop(_control.ClientSize);
+
+        public void HandleDeviceLoss(DxgiDeviceLossKind kind) => _renderer.HandleDeviceLoss(kind);
     }
 
     private void ResetStopwatchIfRunning()
