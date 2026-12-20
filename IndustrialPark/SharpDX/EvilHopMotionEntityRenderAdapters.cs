@@ -112,6 +112,7 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
         {
             if (TryGetCachedLocalWorld(
                 renderer,
+                visited,
                 out int generation,
                 out var activeAssetRenderer,
                 out int renderAdaptersVersion,
@@ -204,6 +205,14 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
         : base(host, plat, assetRenderer, archiveContext)
     {
         this.plat = plat;
+    }
+
+    internal override bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (isSkyBox && renderer?.Camera != null)
+            return false;
+
+        return base.IsTransformCacheValid(renderer, visited);
     }
 
     public override void ResetMovementPreview()

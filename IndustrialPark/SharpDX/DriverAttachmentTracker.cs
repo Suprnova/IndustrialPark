@@ -152,6 +152,44 @@ internal sealed class DriverAttachmentTracker
             visited.Remove(ownerAssetId);
     }
 
+    public bool IsDriverTransformCacheValid(
+        uint ownerAssetId,
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter)
+    {
+        if (driverAdapter == null)
+            return true;
+
+        // Fast path: 1-hop leaf driver at root traversal cannot form a cycle unless self-driven;
+        // still validate the driver itself (e.g. skybox platforms, pickups) without renting a HashSet.
+        if (visited == null && ownerAssetId != driverAdapter.AssetID && !driverAdapter.HasDriver)
+            return driverAdapter.IsTransformCacheValid(renderer, null);
+
+        bool ownsVisited = false;
+        if (visited == null)
+        {
+            visited = EntityRenderAdapterHelpers.RentDriverVisited();
+            ownsVisited = true;
+        }
+
+        bool addedSelf = visited.Add(ownerAssetId);
+        if (visited.Contains(driverAdapter.AssetID))
+        {
+            EndDriverTraversal(ownerAssetId, visited, ownsVisited, addedSelf);
+            return false;
+        }
+
+        try
+        {
+            return driverAdapter.IsTransformCacheValid(renderer, visited);
+        }
+        finally
+        {
+            EndDriverTraversal(ownerAssetId, visited, ownsVisited, addedSelf);
+        }
+    }
+
     public bool TryComputeDrivenLocalWorld(
         uint ownerAssetId,
         SharpRenderer renderer,
