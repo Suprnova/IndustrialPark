@@ -42,7 +42,7 @@ public sealed record DynamicKindDivergence(
 }
 
 /// <summary>
-/// Explicit, audited allowlist of known divergences between EvilHop v0.9.0 and legacy IndustrialPark codecs.
+/// Explicit, audited allowlist of known divergences between EvilHop v0.10.0 and legacy IndustrialPark codecs.
 /// Every entry must carry a concrete category and reason so coverage gaps are never silent, and the harness
 /// verifies each entry still reproduces so fixed codecs are promoted to full byte-parity enforcement.
 /// </summary>
@@ -76,12 +76,26 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.9.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
+            "EvilHop v0.10.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
     [
-        // All 51 EvilHop v0.9.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
+        new(
+            DynamicKind.CarryingCarryableObject,
+            Game: GameVersion.Ratatouille,
+            Version: 1,
+            Platform: null,
+            ParityDivergenceCategory.UnimplementedInIndustrialPark,
+            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented)."),
+
+        new(
+            DynamicKind.FlameEmitter,
+            Game: GameVersion.TSSM,
+            Version: 4,
+            Platform: null,
+            ParityDivergenceCategory.KnownLayoutDivergence,
+            "Legacy DynaGObjectFlameEmitter checks Position != record.Data.Length instead of excluding trailing links, misreading 4 link bytes as Unknown44 on TSSM where EvilHop FormatProfile.FlameEmitterHasSound is false.")
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>
