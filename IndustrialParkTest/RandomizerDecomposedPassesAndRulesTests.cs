@@ -419,6 +419,246 @@ namespace IndustrialParkTest
             Assert.Equal(run1.Bytes, run2.Bytes);
         }
 
+        [Fact]
+        public void NextRandomIntInclusive_HandlesInvertedEqualAndBoundaryBounds()
+        {
+            var rng = new Random(12345);
+            var invertedValues = new HashSet<int>();
+            for (int i = 0; i < 200; i++)
+            {
+                int value = RandomizerEvilHopHelpers.NextRandomIntInclusive(rng, 20, 10);
+                Assert.InRange(value, 10, 20);
+                invertedValues.Add(value);
+            }
+            Assert.Contains(10, invertedValues);
+            Assert.Contains(20, invertedValues);
+
+            var equalRng = new Random(99);
+            var referenceRng = new Random(99);
+            Assert.Equal(7, RandomizerEvilHopHelpers.NextRandomIntInclusive(equalRng, 7, 7));
+            Assert.Equal(int.MaxValue, RandomizerEvilHopHelpers.NextRandomIntInclusive(equalRng, int.MaxValue, int.MaxValue));
+            Assert.Equal(int.MinValue, RandomizerEvilHopHelpers.NextRandomIntInclusive(equalRng, int.MinValue, int.MinValue));
+            Assert.Equal(referenceRng.Next(), equalRng.Next());
+
+            var maxRng = new Random(54321);
+            var nearMaxValues = new HashSet<int>();
+            for (int i = 0; i < 100; i++)
+            {
+                int value = RandomizerEvilHopHelpers.NextRandomIntInclusive(maxRng, int.MaxValue - 2, int.MaxValue);
+                Assert.InRange(value, int.MaxValue - 2, int.MaxValue);
+                nearMaxValues.Add(value);
+            }
+            Assert.Contains(int.MaxValue, nearMaxValues);
+            Assert.Contains(int.MaxValue - 2, nearMaxValues);
+
+            int invertedMaxValue = RandomizerEvilHopHelpers.NextRandomIntInclusive(maxRng, int.MaxValue, int.MaxValue - 2);
+            Assert.InRange(invertedMaxValue, int.MaxValue - 2, int.MaxValue);
+
+            for (int i = 0; i < 50; i++)
+            {
+                int fullRangeValue = RandomizerEvilHopHelpers.NextRandomIntInclusive(maxRng, int.MinValue, int.MaxValue);
+                Assert.InRange(fullRangeValue, int.MinValue, int.MaxValue);
+                int invertedFullRangeValue = RandomizerEvilHopHelpers.NextRandomIntInclusive(maxRng, int.MaxValue, int.MinValue);
+                Assert.InRange(invertedFullRangeValue, int.MinValue, int.MaxValue);
+            }
+
+            var helperRng = new Random(777);
+            var directRng = new Random(777);
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.Equal(
+                    directRng.Next(5, 16),
+                    RandomizerEvilHopHelpers.NextRandomIntInclusive(helperRng, 5, 15));
+            }
+        }
+
+        [Fact]
+        public void SpatulaGatePass_HandlesInvertedBoundsAndFixedChumRequirement()
+        {
+            var hb01Settings = new RandomizerSettings();
+            hb01Settings.SetAllFalse();
+            hb01Settings.spatReqMin = 20;
+            hb01Settings.spatReqMax = 10;
+
+            var hb01Ctx = new FakeContext { LevelName = "hb01", Random = new Random(123) };
+            var bbCond = new ConditionalAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("TOLL_BOOTH_BB_COND_01")),
+                Name = "TOLL_BOOTH_BB_COND_01",
+                EvaluationAmount = 4
+            };
+            hb01Ctx.AddEvil(bbCond);
+
+            var hb01Pass = new SpatulaGatePass(hb01Ctx);
+            Assert.True(hb01Pass.ShuffleSpatulaGates(true, hb01Settings, out bool hb01Numbers));
+            Assert.True(hb01Numbers);
+            Assert.InRange(bbCond.EvaluationAmount, 9u, 19u);
+
+            var hb08FixedSettings = new RandomizerSettings();
+            hb08FixedSettings.SetAllFalse();
+            hb08FixedSettings.spatReqMin = 50;
+            hb08FixedSettings.spatReqMax = 10;
+            hb08FixedSettings.spatReqChum = 75;
+
+            var hb08FixedCtx = new FakeContext { LevelName = "hb08", Random = new Random(456) };
+            var referenceRng = new Random(456);
+            var chumCondFixed = new ConditionalAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("TOLL_DOOR_CONDITIONAL_01")),
+                Name = "TOLL_DOOR_CONDITIONAL_01",
+                EvaluationAmount = 74
+            };
+            hb08FixedCtx.AddEvil(chumCondFixed);
+
+            var hb08FixedPass = new SpatulaGatePass(hb08FixedCtx);
+            Assert.True(hb08FixedPass.ShuffleSpatulaGates(true, hb08FixedSettings, out bool hb08FixedNumbers));
+            Assert.False(hb08FixedNumbers);
+            Assert.Equal(74u, chumCondFixed.EvaluationAmount);
+            Assert.Equal(referenceRng.Next(), hb08FixedCtx.Random.Next());
+
+            var hb08RandomSettings = new RandomizerSettings();
+            hb08RandomSettings.SetAllFalse();
+            hb08RandomSettings.spatReqMin = 30;
+            hb08RandomSettings.spatReqMax = 20;
+            hb08RandomSettings.spatReqChum = -1;
+
+            var hb08RandomCtx = new FakeContext { LevelName = "hb08", Random = new Random(789) };
+            var chumCondRandom = new ConditionalAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("TOLL_DOOR_CONDITIONAL_01")),
+                Name = "TOLL_DOOR_CONDITIONAL_01",
+                EvaluationAmount = 74
+            };
+            hb08RandomCtx.AddEvil(chumCondRandom);
+
+            var hb08RandomPass = new SpatulaGatePass(hb08RandomCtx);
+            Assert.True(hb08RandomPass.ShuffleSpatulaGates(true, hb08RandomSettings, out bool hb08RandomNumbers));
+            Assert.True(hb08RandomNumbers);
+            Assert.InRange(chumCondRandom.EvaluationAmount, 19u, 29u);
+        }
+
+        [Fact]
+        public void WorldGameplayPass_ShuffleCombatArenas_HandlesInvertedBoundsAndIntMaxValue()
+        {
+            static (FakeContext Ctx, CounterAsset[] Counters) CreateArenaContext(string levelName, int seed)
+            {
+                var ctx = new FakeContext { LevelName = levelName, Random = new Random(seed) };
+                string[] names =
+                [
+                    "WAVE_1_COUNTER_01",
+                    "WAVE_1_DONE_COUNTER_01",
+                    "WAVE_2_COUNTER_01",
+                    "WAVE_2_DONE_COUNTER_01",
+                    "WAVE_3_COUNTER_01",
+                    "WAVE_3_DONE_COUNTER_01"
+                ];
+                var counters = new CounterAsset[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    counters[i] = new CounterAsset
+                    {
+                        Id = new AssetId(BKDRHash.Calculate(names[i])),
+                        Name = names[i],
+                        InitialValue = 1
+                    };
+                    ctx.AddEvil(counters[i]);
+                }
+                return (ctx, counters);
+            }
+
+            var (invertedCtx, invertedCounters) = CreateArenaContext("am01", 101);
+            var invertedPass = new WorldGameplayPass(invertedCtx);
+            Assert.True(invertedPass.ShuffleCombatArenas(15, 5));
+            for (int wave = 0; wave < 3; wave++)
+            {
+                short count = invertedCounters[wave * 2].InitialValue;
+                Assert.Equal(count, invertedCounters[wave * 2 + 1].InitialValue);
+                Assert.InRange(count, (short)5, (short)15);
+            }
+
+            var (maxCtx, maxCounters) = CreateArenaContext("am02", 202);
+            var maxPass = new WorldGameplayPass(maxCtx);
+            Assert.True(maxPass.ShuffleCombatArenas(int.MaxValue - 1, int.MaxValue));
+            for (int wave = 0; wave < 3; wave++)
+            {
+                short count = maxCounters[wave * 2].InitialValue;
+                Assert.Equal(count, maxCounters[wave * 2 + 1].InitialValue);
+                Assert.True(count == unchecked((short)(int.MaxValue - 1)) || count == unchecked((short)int.MaxValue));
+            }
+        }
+
+        [Fact]
+        public void PositionAssetPass_ShufflePositionAssets_GuardsMissingAndNonPositionableHosts()
+        {
+            // Missing BFBB markers: only 2 of the expected level markers exist
+            var bfbbCtx = new FakeContext { Game = GameVersion.BFBB, LevelName = "jf01", Random = new Random(11) };
+            var markerNames = RandomizerLookupTables.GetMarkerNamesBfbb("jf01");
+            Assert.True(markerNames.Length >= 2);
+            var marker1 = new MarkerAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate(markerNames[0])),
+                Name = markerNames[0],
+                Position = new Vector3(1f, 2f, 3f)
+            };
+            var marker2 = new MarkerAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate(markerNames[1])),
+                Name = markerNames[1],
+                Position = new Vector3(4f, 5f, 6f)
+            };
+            var marker1Host = bfbbCtx.AddEvil(marker1);
+            var marker2Host = bfbbCtx.AddEvil(marker2);
+
+            var bfbbPass = new PositionAssetPass(bfbbCtx);
+            Assert.True(bfbbPass.ShufflePositionAssets(markers: true, pointers: false, teleBox: false));
+            Assert.Equal(2, bfbbCtx.CommittedHosts.Count);
+            Assert.Contains(marker1Host, bfbbCtx.CommittedHosts);
+            Assert.Contains(marker2Host, bfbbCtx.CommittedHosts);
+            Assert.Equal(
+                new HashSet<Vector3> { new Vector3(1f, 2f, 3f), new Vector3(4f, 5f, 6f) },
+                new HashSet<Vector3> { marker1.Position, marker2.Position });
+
+            // Teleport markers with missing marker ID + non-positionable host + valid markers
+            var teleCtx = new FakeContext { Game = GameVersion.BFBB, LevelName = "hb01", Random = new Random(22) };
+            var teleMarker1 = new MarkerAsset { Id = new AssetId(301), Name = "TELE_MK_1", Position = new Vector3(10f, 0f, 0f) };
+            var teleMarker2 = new MarkerAsset { Id = new AssetId(302), Name = "TELE_MK_2", Position = new Vector3(20f, 0f, 0f) };
+            var nonPositionable = new TimerAsset { Id = new AssetId(303), Name = "NOT_POSITIONABLE", Seconds = 5f };
+            var teleMarker1Host = teleCtx.AddEvil(teleMarker1);
+            var teleMarker2Host = teleCtx.AddEvil(teleMarker2);
+            var nonPosHost = teleCtx.AddEvil(nonPositionable);
+
+            teleCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(401), Name = "TELE_1", MarkerId = new AssetId(301) });
+            teleCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(402), Name = "TELE_2", MarkerId = new AssetId(302) });
+            teleCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(403), Name = "TELE_NONPOS", MarkerId = new AssetId(303) });
+            teleCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(404), Name = "TELE_MISSING", MarkerId = new AssetId(999) });
+
+            var telePass = new PositionAssetPass(teleCtx);
+            Assert.True(telePass.ShufflePositionAssets(markers: false, pointers: false, teleBox: true));
+            Assert.Equal(2, teleCtx.CommittedHosts.Count);
+            Assert.Contains(teleMarker1Host, teleCtx.CommittedHosts);
+            Assert.Contains(teleMarker2Host, teleCtx.CommittedHosts);
+            Assert.DoesNotContain(nonPosHost, teleCtx.CommittedHosts);
+            Assert.Equal(
+                new HashSet<Vector3> { new Vector3(10f, 0f, 0f), new Vector3(20f, 0f, 0f) },
+                new HashSet<Vector3> { teleMarker1.Position, teleMarker2.Position });
+
+            // All-missing BFBB markers returns false and commits nothing
+            var emptyMarkersCtx = new FakeContext { Game = GameVersion.BFBB, LevelName = "jf01", Random = new Random(33) };
+            var emptyMarkersPass = new PositionAssetPass(emptyMarkersCtx);
+            Assert.False(emptyMarkersPass.ShufflePositionAssets(markers: true, pointers: false, teleBox: false));
+            Assert.Empty(emptyMarkersCtx.CommittedHosts);
+
+            // All-non-positionable / missing teleport markers returns false and commits nothing
+            var allNonPosCtx = new FakeContext { Game = GameVersion.BFBB, LevelName = "hb01", Random = new Random(44) };
+            allNonPosCtx.AddEvil(new TimerAsset { Id = new AssetId(501), Name = "ONLY_TIMER", Seconds = 2f });
+            allNonPosCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(601), Name = "TELE_ONLY_TIMER", MarkerId = new AssetId(501) });
+            allNonPosCtx.AddEvil(new TeleportDynamicAsset { Id = new AssetId(602), Name = "TELE_ONLY_MISSING", MarkerId = new AssetId(999) });
+
+            var allNonPosPass = new PositionAssetPass(allNonPosCtx);
+            Assert.False(allNonPosPass.ShufflePositionAssets(markers: false, pointers: false, teleBox: true));
+            Assert.Empty(allNonPosCtx.CommittedHosts);
+        }
+
         private static void WriteSyntheticBfbbHip(string filePath)
         {
             var game = GameVersion.BFBB;
