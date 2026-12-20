@@ -136,6 +136,7 @@ public sealed class ExternalProcessRunner : IExternalProcessRunner
             Directory.CreateDirectory(directory);
 
         string fileName = Path.GetFileName(destinationPath);
+        string tempPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
         bool completed = false;
 
         try
@@ -153,44 +154,49 @@ public sealed class ExternalProcessRunner : IExternalProcessRunner
             await using var responseStream = await response.Content
                 .ReadAsStreamAsync(cancellationToken)
                 .ConfigureAwait(false);
-            await using var fileStream = new FileStream(
-                destinationPath,
+
+            await using (var fileStream = new FileStream(
+                tempPath,
                 FileMode.Create,
                 FileAccess.Write,
                 FileShare.None,
                 bufferSize: 81920,
-                useAsync: true);
-
-            byte[] buffer = new byte[81920];
-            long totalRead = 0;
-            int bytesRead;
-
-            while ((bytesRead = await responseStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+                useAsync: true))
             {
-                await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                totalRead += bytesRead;
+                byte[] buffer = new byte[81920];
+                long totalRead = 0;
+                int bytesRead;
 
-                if (progress != null)
+                while ((bytesRead = await responseStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
                 {
-                    if (totalUnits > 0)
+                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+                    totalRead += bytesRead;
+
+                    if (progress != null)
                     {
-                        int completedUnits = (int)Math.Min(totalRead, totalUnits);
-                        progress.Report(OperationProgress.Create(completedUnits, totalUnits, $"Downloading {fileName}..."));
-                    }
-                    else
-                    {
-                        progress.Report(OperationProgress.Indeterminate($"Downloading {fileName}..."));
+                        if (totalUnits > 0)
+                        {
+                            int completedUnits = (int)Math.Min(totalRead, totalUnits);
+                            progress.Report(OperationProgress.Create(completedUnits, totalUnits, $"Downloading {fileName}..."));
+                        }
+                        else
+                        {
+                            progress.Report(OperationProgress.Indeterminate($"Downloading {fileName}..."));
+                        }
                     }
                 }
+
+                await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(tempPath, destinationPath, overwrite: true);
             completed = true;
         }
         finally
         {
             if (!completed)
-                TryDeleteFile(destinationPath);
+                TryDeleteFile(tempPath);
         }
     }
 
