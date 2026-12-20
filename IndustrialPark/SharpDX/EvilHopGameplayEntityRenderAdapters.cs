@@ -27,6 +27,44 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
         this.pickupTableLookup = pickupTableLookup;
     }
 
+    internal uint CachedPickupModelId => cachedPickupModelId;
+    internal IModelResourceAdapter CachedPickupModelAdapter => cachedPickupModelAdapter;
+    internal int CachedPickupModelAdaptersVersion => cachedPickupModelAdaptersVersion;
+
+    public override void ResetMovementPreview()
+    {
+        cachedPickupModelId = 0;
+        cachedPickupModelAdapter = null;
+        cachedPickupModelAdaptersVersion = 0;
+        base.ResetMovementPreview();
+    }
+
+    internal override bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (driverTracker.HasDriver)
+        {
+            var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+            int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+            var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
+            if (driverAdapter != null)
+                return base.IsTransformCacheValid(renderer, visited);
+        }
+
+        uint modelId = ResolveRenderModelId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+        if (cachedPickupModelId != modelId ||
+            !ReferenceEquals(cachedPickupModelAdapter, modelAdapter) ||
+            cachedPickupModelAdaptersVersion != modelAdaptersVersion)
+        {
+            return false;
+        }
+
+        var activeRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int renderVersion = activeRenderer?.RenderAdaptersVersion ?? 0;
+        return localWorldCache.Matches(LocalPreviewGeneration, activeRenderer, renderVersion, null, 0);
+    }
+
     protected override uint ResolveRenderModelId(SharpRenderer renderer)
     {
         IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
@@ -91,7 +129,7 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
                         driverAdapter,
                         driverGeneration,
                         out Matrix cachedDriven) &&
-                    (!driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer)))
+                    driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter))
                 {
                     return cachedDriven;
                 }

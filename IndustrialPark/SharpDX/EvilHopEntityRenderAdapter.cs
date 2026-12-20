@@ -228,9 +228,15 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     bool IDriverEntityRenderAdapter.HasDriver => driverTracker.HasDriver;
 
     bool IDriverEntityRenderAdapter.IsTransformCacheValid(SharpRenderer renderer) =>
-        IsTransformCacheValid(renderer);
+        IsTransformCacheValid(renderer, null);
 
-    internal virtual bool IsTransformCacheValid(SharpRenderer renderer)
+    bool IDriverEntityRenderAdapter.IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited) =>
+        IsTransformCacheValid(renderer, visited);
+
+    internal bool IsTransformCacheValid(SharpRenderer renderer) =>
+        IsTransformCacheValid(renderer, null);
+
+    internal virtual bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (!driverTracker.HasDriver)
             return true;
@@ -242,11 +248,12 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         if (!localWorldCache.Matches(LocalPreviewGeneration, activeAssetRenderer, version, driverAdapter, driverGeneration))
             return false;
 
-        return driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer);
+        return driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter);
     }
 
     private protected bool TryGetCachedLocalWorld(
         SharpRenderer renderer,
+        HashSet<uint> visited,
         out int generation,
         out AssetRenderer activeAssetRenderer,
         out int renderAdaptersVersion,
@@ -276,7 +283,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             driverGeneration,
             out cached))
         {
-            if (driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer))
+            if (driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter))
                 return true;
         }
 
@@ -385,6 +392,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         {
             if (TryGetCachedLocalWorld(
                 renderer,
+                visited,
                 out int generation,
                 out var activeAssetRenderer,
                 out int renderAdaptersVersion,

@@ -10,7 +10,8 @@ internal interface IDriverEntityRenderAdapter
     uint AssetID { get; }
     int TransformGeneration { get; }
     bool HasDriver => true;
-    bool IsTransformCacheValid(SharpRenderer renderer) => true;
+    bool IsTransformCacheValid(SharpRenderer renderer) => IsTransformCacheValid(renderer, null);
+    bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited) => true;
     Matrix PlatLocalRotation();
     Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited);
 }

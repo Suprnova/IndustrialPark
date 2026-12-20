@@ -267,7 +267,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
                     driverAdapter,
                     driverGeneration,
                     out Matrix cached) &&
-                (!driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer)))
+                driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, null, driverAdapter))
             {
                 return cached;
             }
