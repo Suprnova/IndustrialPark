@@ -1,3 +1,4 @@
+using IndustrialPark.Async;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +18,7 @@ public enum WorkspaceActionStatus
 public enum ShutdownState
 {
     Idle,
+    PromptingToClose,
     SavingBeforeClose,
     DeferringClose,
     ReadyToClose,
@@ -39,121 +41,63 @@ public enum CloseDecision
 }
 
 /// <summary>
-/// Headless coordinator for MainForm async workspace action gating,
-/// disposal-safe shutdown token access, and two-phase deferred shutdown.
+/// Headless facade composing shutdown cancellation, exclusive async action gating,
+/// pending-update staging, and two-phase deferred shutdown state transitions.
 /// </summary>
-public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
+public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle, IDisposable
 {
-    private sealed class AsyncGate
-    {
-        private int state;
-
-        public bool IsRunning => Volatile.Read(ref state) != 0;
-        public bool TryEnter() => Interlocked.CompareExchange(ref state, 1, 0) == 0;
-        public void Exit() => Volatile.Write(ref state, 0);
-    }
-
-    private readonly object syncRoot = new();
-    private readonly CancellationTokenSource shutdownCts = new();
-    private readonly Action<string> deleteFile;
-    private readonly AsyncGate workspaceActionGate = new();
-    private readonly AsyncGate updateCheckGate = new();
-    private ShutdownState shutdownState = ShutdownState.Idle;
-    private string pendingUpdateReleasePath;
-    private bool disposed;
+    private readonly ShutdownCancellationController cancellationController = new();
+    private readonly PendingUpdateStager pendingUpdateStager;
+    private readonly FormShutdownStateMachine stateMachine;
+    private readonly ExclusiveAsyncActionGate workspaceActionGate;
+    private readonly ExclusiveAsyncActionGate updateCheckGate;
 
     public MainFormAsyncLifecycleCoordinator(Action<string> deleteFile = null)
     {
-        this.deleteFile = deleteFile;
+        stateMachine = new FormShutdownStateMachine(
+            cancellationController,
+            cancelPendingUpdate: () => pendingUpdateStager?.CancelPendingUpdate());
+
+        pendingUpdateStager = new PendingUpdateStager(
+            deleteFile: deleteFile,
+            isShutdownRequested: () => cancellationController.IsShutdownRequested,
+            getState: () => stateMachine.State);
+
+        workspaceActionGate = new ExclusiveAsyncActionGate(
+            isShutdownRequested: () => cancellationController.IsShutdownRequested,
+            isClosingOrSaving: () => stateMachine.IsClosingOrSaving,
+            getShutdownToken: cancellationController.GetShutdownToken);
+
+        updateCheckGate = new ExclusiveAsyncActionGate(
+            isShutdownRequested: () => cancellationController.IsShutdownRequested,
+            isClosingOrSaving: () => stateMachine.IsClosingOrSaving,
+            getShutdownToken: cancellationController.GetShutdownToken);
     }
 
     public bool IsWorkspaceActionRunning => workspaceActionGate.IsRunning;
 
     public bool IsCheckingForUpdates => updateCheckGate.IsRunning;
 
-    public string PendingUpdateReleasePath
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return pendingUpdateReleasePath;
-            }
-        }
-    }
+    public string PendingUpdateReleasePath => pendingUpdateStager.PendingUpdateReleasePath;
 
-    public ShutdownState State
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return shutdownState;
-            }
-        }
-    }
+    public ShutdownState State => stateMachine.State;
 
-    public bool IsShutdownRequested
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return disposed || shutdownCts.IsCancellationRequested;
-            }
-        }
-    }
+    public bool IsShutdownRequested => cancellationController.IsShutdownRequested;
 
-    public bool IsClosingOrSaving
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return disposed || shutdownState != ShutdownState.Idle;
-            }
-        }
-    }
+    public bool IsClosingOrSaving => stateMachine.IsClosingOrSaving;
 
-    public bool IsDeferredClosePending
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return !disposed && shutdownState == ShutdownState.DeferringClose;
-            }
-        }
-    }
+    public bool IsDeferredClosePending => stateMachine.IsDeferredClosePending;
 
     /// <summary>
     /// Returns the active shutdown token, or a pre-canceled token once disposal begins.
     /// Never throws <see cref="ObjectDisposedException"/>.
     /// </summary>
-    public CancellationToken GetShutdownToken()
-    {
-        lock (syncRoot)
-        {
-            if (disposed)
-                return new CancellationToken(canceled: true);
-
-            return shutdownCts.Token;
-        }
-    }
+    public CancellationToken GetShutdownToken() => cancellationController.GetShutdownToken();
 
     /// <summary>
     /// Cancels the shutdown token if not yet disposed. Safe to call multiple times or after disposal.
     /// </summary>
-    public void CancelShutdown()
-    {
-        lock (syncRoot)
-        {
-            if (disposed || shutdownCts.IsCancellationRequested)
-                return;
-
-            shutdownCts.Cancel();
-        }
-    }
+    public void CancelShutdown() => cancellationController.Cancel();
 
     /// <summary>
     /// Runs an exclusive workspace async action, rejecting overlapping calls and cleanly
@@ -162,10 +106,8 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
     public Task<WorkspaceActionStatus> RunWorkspaceActionAsync(
         Func<CancellationToken, Task> action,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onError = null)
-    {
-        return RunGuardedAsync(workspaceActionGate, action, isUiDisposed, onError);
-    }
+        Action<Exception> onError = null) =>
+        workspaceActionGate.RunGuardedAsync(action, isUiDisposed, onError);
 
     /// <summary>
     /// Runs an exclusive update check action behind a shared async error boundary, rejecting
@@ -174,230 +116,55 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
     public Task<WorkspaceActionStatus> RunUpdateCheckAsync(
         Func<CancellationToken, Task> action,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onError = null)
-    {
-        return RunGuardedAsync(updateCheckGate, action, isUiDisposed, onError);
-    }
-
-    private async Task<WorkspaceActionStatus> RunGuardedAsync(
-        AsyncGate gate,
-        Func<CancellationToken, Task> action,
-        Func<bool> isUiDisposed,
-        Action<Exception> onError)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-
-        if (IsShutdownRequested || IsClosingOrSaving || isUiDisposed?.Invoke() == true)
-            return WorkspaceActionStatus.RejectedShuttingDown;
-
-        if (!gate.TryEnter())
-            return WorkspaceActionStatus.RejectedBusy;
-
-        try
-        {
-            if (IsShutdownRequested || IsClosingOrSaving || isUiDisposed?.Invoke() == true)
-                return WorkspaceActionStatus.RejectedShuttingDown;
-
-            CancellationToken token = GetShutdownToken();
-            await action(token);
-            return WorkspaceActionStatus.Completed;
-        }
-        catch (OperationCanceledException)
-        {
-            return WorkspaceActionStatus.Canceled;
-        }
-        catch (ObjectDisposedException)
-        {
-            return WorkspaceActionStatus.Disposed;
-        }
-        catch (Exception ex)
-        {
-            if (!IsShutdownRequested && isUiDisposed?.Invoke() != true)
-                onError?.Invoke(ex);
-
-            return WorkspaceActionStatus.Failed;
-        }
-        finally
-        {
-            gate.Exit();
-        }
-    }
+        Action<Exception> onError = null) =>
+        updateCheckGate.RunGuardedAsync(action, isUiDisposed, onError);
 
     /// <summary>
     /// Stages a downloaded update release file to be launched when the form actually closes.
     /// The staged path survives deferred saves and is deleted only if close is canceled or deferred save fails.
     /// </summary>
-    public void StagePendingUpdate(string releasePath)
-    {
-        if (string.IsNullOrWhiteSpace(releasePath))
-            throw new ArgumentException("Release path must not be null or whitespace.", nameof(releasePath));
-
-        string fileToDelete = null;
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState == ShutdownState.Closing)
-            {
-                fileToDelete = releasePath;
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(pendingUpdateReleasePath) &&
-                    !string.Equals(pendingUpdateReleasePath, releasePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    fileToDelete = pendingUpdateReleasePath;
-                }
-
-                pendingUpdateReleasePath = releasePath;
-            }
-        }
-
-        TryDeletePendingReleaseFile(fileToDelete);
-    }
+    public void StagePendingUpdate(string releasePath) =>
+        pendingUpdateStager.StagePendingUpdate(releasePath);
 
     /// <summary>
     /// Clears any staged pending update release path and safely deletes the temporary release file.
     /// </summary>
-    public void CancelPendingUpdate()
-    {
-        string releasePath;
-        lock (syncRoot)
-        {
-            releasePath = pendingUpdateReleasePath;
-            pendingUpdateReleasePath = null;
-        }
-
-        TryDeletePendingReleaseFile(releasePath);
-    }
+    public void CancelPendingUpdate() =>
+        pendingUpdateStager.CancelPendingUpdate();
 
     /// <summary>
     /// Consumes any staged pending update release path and launches the updater installer.
     /// Safe to call multiple times; launches at most once per staged update.
     /// </summary>
-    public bool TryLaunchPendingUpdate(Action<string> launchUpdater, Action<Exception> onError = null)
-    {
-        ArgumentNullException.ThrowIfNull(launchUpdater);
-
-        string releasePath;
-        lock (syncRoot)
-        {
-            releasePath = pendingUpdateReleasePath;
-            pendingUpdateReleasePath = null;
-        }
-
-        if (string.IsNullOrEmpty(releasePath))
-            return false;
-
-        try
-        {
-            launchUpdater(releasePath);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            onError?.Invoke(ex);
-            return false;
-        }
-    }
-
-    private void TryDeletePendingReleaseFile(string releasePath)
-    {
-        AutomaticUpdater.TryDeleteFile(releasePath, deleteFile);
-    }
+    public bool TryLaunchPendingUpdate(Action<string> launchUpdater, Action<Exception> onError = null) =>
+        pendingUpdateStager.TryLaunchPendingUpdate(launchUpdater, onError);
 
     /// <summary>
     /// Transitions from <see cref="ShutdownState.Idle"/> to <see cref="ShutdownState.DeferringClose"/>
     /// so an active background workflow can cancel and clean up before closing while preserving
     /// any staged <see cref="PendingUpdateReleasePath"/>.
     /// </summary>
-    public bool BeginDeferredClose()
-    {
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState == ShutdownState.Closing || shutdownState == ShutdownState.ReadyToClose)
-                return false;
-
-            if (shutdownState == ShutdownState.DeferringClose)
-                return true;
-
-            if (shutdownState != ShutdownState.Idle)
-                return false;
-
-            shutdownState = ShutdownState.DeferringClose;
-            return true;
-        }
-    }
+    public bool BeginDeferredClose() => stateMachine.BeginDeferredClose();
 
     /// <summary>
     /// Completes a deferred close initiated by <see cref="BeginDeferredClose"/> by transitioning
     /// to <see cref="ShutdownState.ReadyToClose"/> and invoking <paramref name="invokeClose"/>
     /// while preserving any staged <see cref="PendingUpdateReleasePath"/>.
     /// </summary>
-    public bool CompleteDeferredClose(Action invokeClose, Func<bool> isUiDisposed = null)
-    {
-        bool shouldInvokeClose = false;
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState != ShutdownState.DeferringClose)
-                return false;
-
-            if (!shutdownCts.IsCancellationRequested && isUiDisposed?.Invoke() != true)
-            {
-                shutdownState = ShutdownState.ReadyToClose;
-                shouldInvokeClose = true;
-            }
-        }
-
-        if (!shouldInvokeClose)
-            return false;
-
-        if (isUiDisposed?.Invoke() != true)
-        {
-            try
-            {
-                invokeClose?.Invoke();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        return true;
-    }
+    public bool CompleteDeferredClose(Action invokeClose, Func<bool> isUiDisposed = null) =>
+        stateMachine.CompleteDeferredClose(invokeClose, isUiDisposed);
 
     /// <summary>
     /// Cancels a pending deferred close, returning to <see cref="ShutdownState.Idle"/>
     /// and deleting any staged pending update release file.
     /// </summary>
-    public void CancelDeferredClose()
-    {
-        string canceledReleasePath = null;
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState != ShutdownState.DeferringClose)
-                return;
-
-            shutdownState = ShutdownState.Idle;
-            canceledReleasePath = pendingUpdateReleasePath;
-            pendingUpdateReleasePath = null;
-        }
-
-        TryDeletePendingReleaseFile(canceledReleasePath);
-    }
+    public void CancelDeferredClose() => stateMachine.CancelDeferredClose();
 
     /// <summary>
     /// Marks the coordinator as actively closing, preserving any staged
     /// <see cref="PendingUpdateReleasePath"/> until <see cref="TryLaunchPendingUpdate"/> runs.
     /// </summary>
-    public void MarkClosing()
-    {
-        lock (syncRoot)
-        {
-            if (disposed)
-                return;
-
-            shutdownState = ShutdownState.Closing;
-        }
-    }
+    public void MarkClosing() => stateMachine.MarkClosing();
 
     /// <summary>
     /// Evaluates a FormClosing event through the two-phase shutdown state machine.
@@ -405,174 +172,25 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
     public CloseDecision EvaluateFormClosing(
         bool isOsShutdown,
         bool hasUnsavedChanges,
-        Func<UnsavedChangesPromptChoice> promptUser = null)
-    {
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState == ShutdownState.ReadyToClose || shutdownState == ShutdownState.Closing)
-            {
-                shutdownState = ShutdownState.Closing;
-                return CloseDecision.AllowCloseNow;
-            }
-
-            if (shutdownState == ShutdownState.SavingBeforeClose || shutdownState == ShutdownState.DeferringClose)
-            {
-                if (isOsShutdown)
-                {
-                    if (!shutdownCts.IsCancellationRequested)
-                        shutdownCts.Cancel();
-                    shutdownState = ShutdownState.Closing;
-                    return CloseDecision.AllowCloseNow;
-                }
-
-                return CloseDecision.CancelAndWaitForPendingSave;
-            }
-
-            // State == ShutdownState.Idle
-            if (isOsShutdown || !hasUnsavedChanges)
-            {
-                shutdownState = ShutdownState.Closing;
-                return CloseDecision.AllowCloseNow;
-            }
-        }
-
-        // Prompt outside the lock so modal UI never holds syncRoot.
-        UnsavedChangesPromptChoice choice = promptUser?.Invoke() ?? UnsavedChangesPromptChoice.CancelClose;
-
-        string canceledReleasePath = null;
-        CloseDecision decision;
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState == ShutdownState.ReadyToClose || shutdownState == ShutdownState.Closing)
-            {
-                shutdownState = ShutdownState.Closing;
-                return CloseDecision.AllowCloseNow;
-            }
-
-            if (shutdownState == ShutdownState.SavingBeforeClose || shutdownState == ShutdownState.DeferringClose)
-                return CloseDecision.CancelAndWaitForPendingSave;
-
-            switch (choice)
-            {
-                case UnsavedChangesPromptChoice.SaveAndClose:
-                    shutdownState = ShutdownState.SavingBeforeClose;
-                    decision = CloseDecision.CancelAndRunDeferredSave;
-                    break;
-
-                case UnsavedChangesPromptChoice.CloseWithoutSaving:
-                    shutdownState = ShutdownState.Closing;
-                    decision = CloseDecision.AllowCloseNow;
-                    break;
-
-                case UnsavedChangesPromptChoice.CancelClose:
-                default:
-                    shutdownState = ShutdownState.Idle;
-                    canceledReleasePath = pendingUpdateReleasePath;
-                    pendingUpdateReleasePath = null;
-                    decision = CloseDecision.CancelClose;
-                    break;
-            }
-        }
-
-        if (canceledReleasePath != null)
-            TryDeletePendingReleaseFile(canceledReleasePath);
-
-        return decision;
-    }
+        Func<UnsavedChangesPromptChoice> promptUser = null) =>
+        stateMachine.EvaluateFormClosing(isOsShutdown, hasUnsavedChanges, promptUser);
 
     /// <summary>
     /// Executes the deferred async exit save after <see cref="CloseDecision.CancelAndRunDeferredSave"/>.
     /// Transitions to <see cref="ShutdownState.ReadyToClose"/> and invokes <paramref name="invokeClose"/>
     /// on success, or resets to <see cref="ShutdownState.Idle"/> if saving fails or cancels.
     /// </summary>
-    public async Task<bool> CompleteDeferredCloseSaveAsync(
+    public Task<bool> CompleteDeferredCloseSaveAsync(
         Func<CancellationToken, Task<bool>> saveAllChangesAsync,
         Action invokeClose,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onError = null)
-    {
-        ArgumentNullException.ThrowIfNull(saveAllChangesAsync);
-
-        bool saved = false;
-        try
-        {
-            CancellationToken token = GetShutdownToken();
-            saved = await saveAllChangesAsync(token);
-        }
-        catch (OperationCanceledException)
-        {
-            saved = false;
-        }
-        catch (ObjectDisposedException)
-        {
-            saved = false;
-        }
-        catch (Exception ex)
-        {
-            saved = false;
-            if (!IsShutdownRequested && isUiDisposed?.Invoke() != true)
-                onError?.Invoke(ex);
-        }
-
-        bool shouldInvokeClose = false;
-        string canceledReleasePath = null;
-        lock (syncRoot)
-        {
-            if (disposed || shutdownState != ShutdownState.SavingBeforeClose)
-                return false;
-
-            if (saved && !shutdownCts.IsCancellationRequested && isUiDisposed?.Invoke() != true)
-            {
-                shutdownState = ShutdownState.ReadyToClose;
-                shouldInvokeClose = true;
-            }
-            else
-            {
-                shutdownState = ShutdownState.Idle;
-                canceledReleasePath = pendingUpdateReleasePath;
-                pendingUpdateReleasePath = null;
-            }
-        }
-
-        if (!shouldInvokeClose)
-        {
-            TryDeletePendingReleaseFile(canceledReleasePath);
-            return false;
-        }
-
-        if (shouldInvokeClose && isUiDisposed?.Invoke() != true)
-        {
-            try
-            {
-                invokeClose?.Invoke();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        return true;
-    }
+        Action<Exception> onError = null) =>
+        stateMachine.CompleteDeferredCloseSaveAsync(saveAllChangesAsync, invokeClose, isUiDisposed, onError);
 
     public void Dispose()
     {
-        lock (syncRoot)
-        {
-            if (disposed)
-                return;
-
-            disposed = true;
-            shutdownState = ShutdownState.Closing;
-            try
-            {
-                if (!shutdownCts.IsCancellationRequested)
-                    shutdownCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            shutdownCts.Dispose();
-        }
+        stateMachine.MarkDisposed();
+        cancellationController.Dispose();
+        pendingUpdateStager.Dispose();
     }
 }

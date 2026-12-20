@@ -19,6 +19,7 @@ namespace IndustrialPark
             {
                 CleanupMainFormSubscriptionsAndWindows();
                 StopAndDisposeRenderer();
+                lifecycleCoordinator?.Dispose();
                 components?.Dispose();
             }
             base.Dispose(disposing);

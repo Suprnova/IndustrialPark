@@ -380,9 +380,7 @@ public class MainFormAsyncLifecycleCoordinatorTests
         Assert.Equal(ShutdownState.Closing, coordinator.State);
         Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
 
-        // Dispose mirrors CleanupMainFormSubscriptionsAndWindows running before TryLaunchPendingUpdate in OnFormClosed.
-        coordinator.Dispose();
-
+        // Launch runs before Dispose, matching MainForm.OnFormClosed teardown ordering.
         string launchedPath = null;
         int launchCount = 0;
         bool launched = coordinator.TryLaunchPendingUpdate(path =>
@@ -400,6 +398,9 @@ public class MainFormAsyncLifecycleCoordinatorTests
         // Second call is idempotent and does not relaunch.
         Assert.False(coordinator.TryLaunchPendingUpdate(_ => launchCount++));
         Assert.Equal(1, launchCount);
+
+        coordinator.Dispose();
+        Assert.Empty(deletedPaths);
     }
 
     [Fact]
@@ -607,5 +608,288 @@ public class MainFormAsyncLifecycleCoordinatorTests
         Assert.Null(coordinator.PendingUpdateReleasePath);
         Assert.Equal([releasePath], deletedPaths);
         Assert.False(coordinator.TryLaunchPendingUpdate(_ => Assert.Fail("Updater should not launch after CancelDeferredClose.")));
+    }
+
+    [Fact]
+    public void CancelShutdown_AndDispose_AndOsShutdown_InvokeTokenCallbacksOutsideLocksWithoutDeadlock()
+    {
+        // Case 1: CancelShutdown callback reads coordinator state from another thread synchronously.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            bool callbackRan = false;
+            CancellationToken token = coordinator.GetShutdownToken();
+            using var reg = token.Register(() =>
+            {
+                Task.Run(() =>
+                {
+                    Assert.True(coordinator.IsShutdownRequested);
+                    Assert.Equal(ShutdownState.Idle, coordinator.State);
+                    Assert.True(coordinator.GetShutdownToken().IsCancellationRequested);
+                }).GetAwaiter().GetResult();
+                callbackRan = true;
+            });
+
+            coordinator.CancelShutdown();
+            Assert.True(callbackRan);
+        }
+
+        // Case 2: EvaluateFormClosing OS shutdown during deferred save invokes callback outside locks.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            Assert.Equal(
+                CloseDecision.CancelAndRunDeferredSave,
+                coordinator.EvaluateFormClosing(false, true, () => UnsavedChangesPromptChoice.SaveAndClose));
+
+            bool callbackRan = false;
+            CancellationToken token = coordinator.GetShutdownToken();
+            using var reg = token.Register(() =>
+            {
+                Task.Run(() =>
+                {
+                    Assert.True(coordinator.IsShutdownRequested);
+                    Assert.Equal(ShutdownState.Closing, coordinator.State);
+                }).GetAwaiter().GetResult();
+                callbackRan = true;
+            });
+
+            Assert.Equal(CloseDecision.AllowCloseNow, coordinator.EvaluateFormClosing(isOsShutdown: true, hasUnsavedChanges: true));
+            Assert.True(callbackRan);
+        }
+
+        // Case 3: Dispose invokes callback outside locks without deadlocking cross-thread reads.
+        {
+            var coordinator = new MainFormAsyncLifecycleCoordinator();
+            bool callbackRan = false;
+            CancellationToken token = coordinator.GetShutdownToken();
+            using var reg = token.Register(() =>
+            {
+                Task.Run(() =>
+                {
+                    Assert.True(coordinator.IsShutdownRequested);
+                    Assert.Equal(ShutdownState.Closing, coordinator.State);
+                    Assert.True(coordinator.GetShutdownToken().IsCancellationRequested);
+                }).GetAwaiter().GetResult();
+                callbackRan = true;
+            });
+
+            coordinator.Dispose();
+            Assert.True(callbackRan);
+        }
+    }
+
+    [Fact]
+    public void EvaluateFormClosing_EntersPromptingToClose_BlocksOverlappingWorkAndReentrantPrompts()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        coordinator.StagePendingUpdate("prompt-release.json");
+
+        int promptCount = 0;
+        WorkspaceActionStatus workspaceStatusDuringPrompt = WorkspaceActionStatus.Completed;
+        WorkspaceActionStatus updateCheckStatusDuringPrompt = WorkspaceActionStatus.Completed;
+        CloseDecision reentrantDecision = CloseDecision.AllowCloseNow;
+        ShutdownState stateDuringPrompt = ShutdownState.Idle;
+        bool closingOrSavingDuringPrompt = false;
+
+        CloseDecision decision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCount++;
+                stateDuringPrompt = coordinator.State;
+                closingOrSavingDuringPrompt = coordinator.IsClosingOrSaving;
+
+                workspaceStatusDuringPrompt = coordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask).GetAwaiter().GetResult();
+                updateCheckStatusDuringPrompt = coordinator.RunUpdateCheckAsync(_ => Task.CompletedTask).GetAwaiter().GetResult();
+                reentrantDecision = coordinator.EvaluateFormClosing(
+                    isOsShutdown: false,
+                    hasUnsavedChanges: true,
+                    promptUser: () =>
+                    {
+                        promptCount++;
+                        return UnsavedChangesPromptChoice.CloseWithoutSaving;
+                    });
+
+                return UnsavedChangesPromptChoice.CancelClose;
+            });
+
+        Assert.Equal(1, promptCount);
+        Assert.Equal(ShutdownState.PromptingToClose, stateDuringPrompt);
+        Assert.True(closingOrSavingDuringPrompt);
+        Assert.Equal(WorkspaceActionStatus.RejectedShuttingDown, workspaceStatusDuringPrompt);
+        Assert.Equal(WorkspaceActionStatus.RejectedShuttingDown, updateCheckStatusDuringPrompt);
+        Assert.Equal(CloseDecision.CancelClose, reentrantDecision);
+
+        Assert.Equal(CloseDecision.CancelClose, decision);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.False(coordinator.IsClosingOrSaving);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal(["prompt-release.json"], deletedPaths);
+    }
+
+    [Fact]
+    public void EvaluateFormClosing_WhenPromptUserThrows_RecoversToIdleAndDeletesPendingUpdate()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        coordinator.StagePendingUpdate("throwing-prompt-release.json");
+
+        Assert.Throws<InvalidOperationException>(() =>
+            coordinator.EvaluateFormClosing(
+                isOsShutdown: false,
+                hasUnsavedChanges: true,
+                promptUser: () =>
+                {
+                    Assert.Equal(ShutdownState.PromptingToClose, coordinator.State);
+                    throw new InvalidOperationException("dialog failed");
+                }));
+
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.False(coordinator.IsClosingOrSaving);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal(["throwing-prompt-release.json"], deletedPaths);
+    }
+
+    [Fact]
+    public void CompleteDeferredClose_WhenUiDisposedRaceOrObjectDisposed_TransitionsToClosingAndReturnsFalse()
+    {
+        // Case 1: isUiDisposed turns true after transitioning to ReadyToClose.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            Assert.True(coordinator.BeginDeferredClose());
+            int checks = 0;
+            int closeCalls = 0;
+
+            bool completed = coordinator.CompleteDeferredClose(
+                invokeClose: () => closeCalls++,
+                isUiDisposed: () =>
+                {
+                    // Cross-thread read proves isUiDisposed is not called under internal lock.
+                    _ = Task.Run(() => coordinator.State).GetAwaiter().GetResult();
+                    return ++checks >= 2;
+                });
+
+            Assert.False(completed);
+            Assert.Equal(0, closeCalls);
+            Assert.Equal(ShutdownState.Closing, coordinator.State);
+        }
+
+        // Case 2: invokeClose throws ObjectDisposedException.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            Assert.True(coordinator.BeginDeferredClose());
+
+            bool completed = coordinator.CompleteDeferredClose(
+                invokeClose: () => throw new ObjectDisposedException("MainForm"),
+                isUiDisposed: () => false);
+
+            Assert.False(completed);
+            Assert.Equal(ShutdownState.Closing, coordinator.State);
+        }
+    }
+
+    [Fact]
+    public async Task CompleteDeferredCloseSaveAsync_WhenUiDisposedRaceOrObjectDisposed_TransitionsToClosingAndReturnsFalse()
+    {
+        // Case 1: isUiDisposed turns true after ReadyToClose transition.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            Assert.Equal(
+                CloseDecision.CancelAndRunDeferredSave,
+                coordinator.EvaluateFormClosing(false, true, () => UnsavedChangesPromptChoice.SaveAndClose));
+
+            int checks = 0;
+            int closeCalls = 0;
+            bool completed = await coordinator.CompleteDeferredCloseSaveAsync(
+                _ => Task.FromResult(true),
+                invokeClose: () => closeCalls++,
+                isUiDisposed: () =>
+                {
+                    _ = Task.Run(() => coordinator.State).GetAwaiter().GetResult();
+                    return ++checks >= 2;
+                });
+
+            Assert.False(completed);
+            Assert.Equal(0, closeCalls);
+            Assert.Equal(ShutdownState.Closing, coordinator.State);
+        }
+
+        // Case 2: invokeClose throws ObjectDisposedException.
+        using (var coordinator = new MainFormAsyncLifecycleCoordinator())
+        {
+            Assert.Equal(
+                CloseDecision.CancelAndRunDeferredSave,
+                coordinator.EvaluateFormClosing(false, true, () => UnsavedChangesPromptChoice.SaveAndClose));
+
+            bool completed = await coordinator.CompleteDeferredCloseSaveAsync(
+                _ => Task.FromResult(true),
+                invokeClose: () => throw new ObjectDisposedException("MainForm"),
+                isUiDisposed: () => false);
+
+            Assert.False(completed);
+            Assert.Equal(ShutdownState.Closing, coordinator.State);
+        }
+    }
+
+    [Fact]
+    public void TryLaunchPendingUpdate_WhenLaunchThrows_DeletesReleaseFileAndInvokesOnError()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        const string releasePath = "launch-failure-release.json";
+        coordinator.StagePendingUpdate(releasePath);
+
+        Exception captured = null;
+        bool launched = coordinator.TryLaunchPendingUpdate(
+            _ => throw new InvalidOperationException("updater failed to start"),
+            onError: ex => captured = ex);
+
+        Assert.False(launched);
+        Assert.IsType<InvalidOperationException>(captured);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([releasePath], deletedPaths);
+    }
+
+    [Fact]
+    public void Dispose_DeletesUnconsumedPendingUpdateReleaseFile()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        const string releasePath = "unconsumed-dispose-release.json";
+        coordinator.StagePendingUpdate(releasePath);
+
+        coordinator.Dispose();
+        coordinator.Dispose();
+
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([releasePath], deletedPaths);
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => Assert.Fail("Should not launch after Dispose.")));
+    }
+
+    [Fact]
+    public void CompleteFormClosedLifecycle_LaunchesPendingUpdateBeforeDisposingCoordinator()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        const string releasePath = "onformclosed-release.json";
+        coordinator.StagePendingUpdate(releasePath);
+
+        bool wasShutdownBeforeLaunch = true;
+        string launchedPath = null;
+
+        MainForm.CompleteFormClosedLifecycle(
+            coordinator,
+            launchUpdater: path =>
+            {
+                wasShutdownBeforeLaunch = coordinator.IsShutdownRequested;
+                launchedPath = path;
+            });
+
+        Assert.False(wasShutdownBeforeLaunch);
+        Assert.Equal(releasePath, launchedPath);
+        Assert.Empty(deletedPaths);
+        Assert.True(coordinator.IsShutdownRequested);
+        Assert.Equal(ShutdownState.Closing, coordinator.State);
     }
 }
