@@ -166,9 +166,10 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously())
             return;
 
+        Archive targetArchive = archive;
         PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
-            archive.AutoLayers, SelectedLayerIndex, archive.Platform, archive.Game,
-            UpdateReferencesOnCopy, ReplaceAssetsOnPaste, archive.ContainsAsset,
+            targetArchive.AutoLayers, SelectedLayerIndex, targetArchive.Platform, targetArchive.Game,
+            UpdateReferencesOnCopy, ReplaceAssetsOnPaste, targetArchive.ContainsAsset,
             () => System.Windows.Forms.MessageBox.Show(this,
                 "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
                 "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3) switch
@@ -177,16 +178,20 @@ public partial class ArchiveEditor
                 DialogResult.No => OverwritePromptChoice.No,
                 _ => OverwritePromptChoice.Cancel,
             },
-            formatProfile: archive.FormatProfile);
+            formatProfile: targetArchive.FormatProfile);
 
         if (result.Canceled)
             return;
 
         if (!result.Succeeded)
         {
-            MessageBox.Show(result.ErrorMessage);
+            if (!IsBusyOrClosing && CanContinueAsyncOperation(targetArchive))
+                MessageBox.Show(result.ErrorMessage);
             return;
         }
+
+        if (!CanMutateSynchronously() || !CanContinueAsyncOperation(targetArchive))
+            return;
 
         AddMultipleAssetHosts(result.Hosts, result.OverwriteExisting);
     }
@@ -203,6 +208,9 @@ public partial class ArchiveEditor
         if (ConfirmAssetTypesOverride != null)
             return ConfirmAssetTypesOverride(types);
 
+        if (archive == null)
+            return false;
+
         var warning = GetAssetTypeWarning(archive.Game, types);
         return warning == null || System.Windows.Forms.MessageBox.Show(this, warning + "\n\nDo you want to proceed anyway?", "Asset type compatibility",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
@@ -211,10 +219,14 @@ public partial class ArchiveEditor
     private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting = false) =>
         AddMultipleAssetHosts(hosts, replaceExisting, out _);
 
-    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting, out List<AssetHost> addedHosts) =>
-        ArchiveAssetMutationCoordinator.TryAddMultipleAssetHosts(
-            archive, hosts, SelectedLayerIndex, replaceExisting, ConfirmAssetTypes,
-            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, out addedHosts);
+    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting, out List<AssetHost> addedHosts)
+    {
+        Archive targetArchive = archive;
+        return ArchiveAssetMutationCoordinator.TryAddMultipleAssetHosts(
+            targetArchive, hosts, SelectedLayerIndex, replaceExisting, ConfirmAssetTypes,
+            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, out addedHosts,
+            canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive));
+    }
 
     private void OnHostsAdded(List<AssetHost> result)
     {
@@ -369,11 +381,13 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously() || positions == null || positions.Count == 0)
             return null;
 
+        Archive targetArchive = archive;
         return ArchiveAssetMutationCoordinator.ExecuteTemplatePlacement(
-            archive,
+            targetArchive,
             ClipboardAndTemplateCoordinatorOverride ?? clipboardAndTemplateCoordinator,
             template, positions, comboBoxLayers.SelectedIndex, ConfirmAssetTypes,
-            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, ShowPlacementError);
+            BeginMutationBatch, BeginTransactionScope, OnHostsAdded, ShowPlacementError,
+            canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive));
     }
 
     private void ShowPlacementError(string errorMessage, string errorTitle)

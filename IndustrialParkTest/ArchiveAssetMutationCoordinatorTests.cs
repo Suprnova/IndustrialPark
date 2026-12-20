@@ -337,4 +337,98 @@ public class ArchiveAssetMutationCoordinatorTests
             archive.Dispose();
         }
     }
+
+    [Fact]
+    public void TryAddMultipleAssetHosts_AbortsCleanlyWhenCanContinueTurnsFalseDuringConfirmation()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            AssetHost h1 = AssetHost.FromEvilHop(new MarkerAsset { Name = "GUARD_ABORT_MULTI_1" }, GameVersion.BFBB, Platform.GameCube);
+
+            bool archiveStable = true;
+            int batchCount = 0;
+            int txCount = 0;
+            int addedCallbackCount = 0;
+
+            bool result = ArchiveAssetMutationCoordinator.TryAddMultipleAssetHosts(
+                archive,
+                [h1],
+                layer,
+                replaceExisting: false,
+                confirmAssetTypes: _ =>
+                {
+                    archiveStable = false;
+                    return true;
+                },
+                beginMutationBatch: () => { batchCount++; return new ActionDisposable(() => { }); },
+                beginTransactionScope: () => { txCount++; return new ActionDisposable(() => { }); },
+                onHostsAdded: _ => addedCallbackCount++,
+                out List<AssetHost> addedHosts,
+                canContinue: () => archiveStable);
+
+            Assert.False(result);
+            Assert.Null(addedHosts);
+            Assert.Equal(0, batchCount);
+            Assert.Equal(0, txCount);
+            Assert.Equal(0, addedCallbackCount);
+            Assert.Equal(0, archive.AssetCount);
+            Assert.False(archive.ContainsAsset(h1.AssetID));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ExecuteTemplatePlacement_AbortsCleanlyWhenCanContinueTurnsFalseDuringConfirmation()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var coordinator = new AssetClipboardAndTemplateCoordinator(
+                getClipboardText: () => string.Empty,
+                setClipboardText: _ => { },
+                readFileText: _ => string.Empty,
+                getUserTemplatesFolder: () => string.Empty,
+                getCurrentUserTemplate: () => string.Empty);
+
+            bool archiveStable = true;
+            int batchCount = 0;
+            int txCount = 0;
+            int addedCallbackCount = 0;
+            int errorCount = 0;
+
+            List<AssetHost> placed = ArchiveAssetMutationCoordinator.ExecuteTemplatePlacement(
+                archive,
+                coordinator,
+                AssetTemplate.Marker,
+                [new Vector3(1, 2, 3)],
+                selectedLayerIndex: layer,
+                confirmAssetTypes: _ =>
+                {
+                    archiveStable = false;
+                    return true;
+                },
+                beginMutationBatch: () => { batchCount++; return new ActionDisposable(() => { }); },
+                beginTransactionScope: () => { txCount++; return new ActionDisposable(() => { }); },
+                onHostsAdded: _ => addedCallbackCount++,
+                showPlacementError: (_, _) => errorCount++,
+                canContinue: () => archiveStable);
+
+            Assert.Null(placed);
+            Assert.Equal(0, batchCount);
+            Assert.Equal(0, txCount);
+            Assert.Equal(0, addedCallbackCount);
+            Assert.Equal(0, errorCount);
+            Assert.Equal(0, archive.AssetCount);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }
