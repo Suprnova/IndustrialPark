@@ -88,7 +88,7 @@ namespace IndustrialPark.Randomizer
                 cancellationToken.ThrowIfCancellationRequested();
 
                 string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(hipPath);
-                string levelName = fileNameWithoutExtension.ToLower();
+                string levelName = fileNameWithoutExtension.ToLowerInvariant();
                 bool needsWarps = settings.Warps && !scanner.IsWarpExcludedFile(hipPath, runSettings.SkipFilesWarps);
                 bool needsTokens = settings.Include_MonsterTokens && (!platformVerified || result.Game == GameVersion.N100F) && levelName != "h003";
                 bool needsScoobyPowerups = settings.Power_Up_Levels_Scooby && (!platformVerified || result.Game == GameVersion.N100F) && levelName != "s005";
@@ -156,7 +156,7 @@ namespace IndustrialPark.Randomizer
             foreach (string s in warpNames)
                 uniqueWarpNames.Add(s);
             warpNames.Clear();
-            warpNames.AddRange(uniqueWarpNames.OrderBy(w => w));
+            warpNames.AddRange(uniqueWarpNames.OrderBy(w => w, StringComparer.Ordinal));
         }
 
         public static void WriteWarpLog(

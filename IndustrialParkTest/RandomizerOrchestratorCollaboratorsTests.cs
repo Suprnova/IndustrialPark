@@ -4,6 +4,7 @@ using IndustrialPark.Randomizer;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -50,6 +51,205 @@ namespace IndustrialParkTest
             }
             finally
             {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void DirectoryScanner_ScanHipPaths_SortsDirectoriesAndFilesOrdinalIgnoreCase()
+        {
+            string root = CreateTempDir();
+            try
+            {
+                string zDir = Path.Combine(root, "z_dir");
+                string bDir = Path.Combine(root, "B_dir");
+                string aDir = Path.Combine(root, "a_dir");
+                Directory.CreateDirectory(zDir);
+                Directory.CreateDirectory(bDir);
+                Directory.CreateDirectory(aDir);
+
+                string z01 = Path.Combine(zDir, "z01.hip");
+                string b02 = Path.Combine(bDir, "b02.hip");
+                string b01 = Path.Combine(bDir, "b01.hip");
+                string jf02 = Path.Combine(aDir, "jf02.hip");
+                string bb01 = Path.Combine(aDir, "BB01.HIP");
+                string hb01 = Path.Combine(aDir, "hb01.hip");
+
+                File.WriteAllBytes(z01, []);
+                File.WriteAllBytes(b02, []);
+                File.WriteAllBytes(b01, []);
+                File.WriteAllBytes(jf02, []);
+                File.WriteAllBytes(bb01, []);
+                File.WriteAllBytes(hb01, []);
+
+                var scanner = new RandomizerDirectoryScanner();
+                var scanned = scanner.ScanHipPaths(root, null);
+
+                Assert.Equal([bb01, hb01, jf02, b01, b02, z01], scanned);
+                Assert.False(scanner.IsExcludedLevelFile(hb01, null));
+                Assert.False(scanner.IsWarpExcludedFile(hb01, null));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void DirectoryScanner_TurkishLocale_UsesOrdinalCaseMatchingAndInvariantBootNames()
+        {
+            string root = CreateTempDir();
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+
+                string sub = Path.Combine(root, "HI");
+                Directory.CreateDirectory(sub);
+                string keepUpperHip = Path.Combine(sub, "HI01.HIP");
+                string skipCustomI = Path.Combine(sub, "BI02.HIP");
+                string skipUpperUs = Path.Combine(sub, "HB01US.HIP");
+                string skipUpperMn = Path.Combine(sub, "MN01.HIP");
+                File.WriteAllBytes(keepUpperHip, []);
+                File.WriteAllBytes(skipCustomI, []);
+                File.WriteAllBytes(skipUpperUs, []);
+                File.WriteAllBytes(skipUpperMn, []);
+
+                var scanner = new RandomizerDirectoryScanner();
+                var scanned = scanner.ScanHipPaths(root, ["bi02"]);
+
+                Assert.Equal([keepUpperHip], scanned);
+                Assert.True(scanner.IsExcludedLevelFile(skipCustomI, ["bi02"]));
+                Assert.True(scanner.IsExcludedLevelFile(Path.Combine(sub, "bi02.hip"), ["BI02"]));
+                Assert.True(scanner.IsWarpExcludedFile(skipCustomI, ["bi02"]));
+                Assert.True(scanner.IsWarpExcludedFile(Path.Combine(sub, "bi02.hip"), ["BI02"]));
+
+                var bootNames = scanner.CollectBootLevelNames([keepUpperHip, Path.Combine(sub, "hi01.hip")]);
+                Assert.Equal(["hi01"], bootNames);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void WarpGraphPlanner_NormalizeWarpNames_SortsUsingOrdinalUnderTurkishLocale()
+        {
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+
+                var warps = new List<string> { "hb01", "HB01", "bi01", "BI01", "a_01", "a-01", "i001", "I001", "I001" };
+                var unique = new HashSet<string>();
+
+                RandomizerWarpGraphPlanner.NormalizeWarpNames(warps, unique);
+
+                Assert.Equal(["BI01", "HB01", "I001", "a-01", "a_01", "bi01", "hb01", "i001"], warps);
+                Assert.Equal(8, unique.Count);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+        }
+
+        [Fact]
+        public void WarpGraphPlanner_ScanPass1Metadata_UsesInvariantLevelNamesAndOrdinalWarpExclusionsUnderTurkishLocale()
+        {
+            string root = CreateTempDir();
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+
+                string bfbbHb01 = Path.Combine(root, "HB01.HIP");
+                string bfbbBi01 = Path.Combine(root, "BI01.HIP");
+                WriteMinimalHip(bfbbHb01, GameVersion.BFBB);
+                WriteMinimalHip(bfbbBi01, GameVersion.BFBB);
+
+                var planner = new RandomizerWarpGraphPlanner();
+                var scanner = new RandomizerDirectoryScanner();
+
+                var bfbbSettings = new RandomizerSettings();
+                bfbbSettings.SetAllFalse();
+                bfbbSettings.Warps = true;
+                bfbbSettings.skipFilesWarps = ["bi01"];
+
+                var openedBfbb = new List<string>();
+                var bfbbResult = planner.ScanPass1Metadata(
+                    [bfbbHb01, bfbbBi01],
+                    bfbbSettings,
+                    RandomizerRunSettings.From(bfbbSettings),
+                    [],
+                    [],
+                    scanner,
+                    (path, filter) =>
+                    {
+                        openedBfbb.Add(Path.GetFileName(path));
+                        return RandomizableArchive.Open(path, new ArchiveOpenOptions
+                        {
+                            Subscriptions = false,
+                            Host = HeadlessArchiveHost.Instance,
+                            KnownGame = GameVersion.BFBB,
+                            KnownPlatform = Platform.GameCube,
+                            AssetTypeFilter = filter
+                        }, new Random(1), root);
+                    },
+                    NullProgressBar.Instance,
+                    TestContext.Current.CancellationToken);
+
+                Assert.Equal(["HB01.HIP"], openedBfbb);
+                Assert.True(bfbbResult.MarkerNames.ContainsKey("hb01"));
+                Assert.NotEmpty(bfbbResult.MarkerNames["hb01"]);
+
+                string scoobyH001 = Path.Combine(root, "H001.HIP");
+                string scoobyH003 = Path.Combine(root, "H003.HIP");
+                string scoobyS005 = Path.Combine(root, "S005.HIP");
+                WriteMinimalHip(scoobyH001, GameVersion.N100F);
+                WriteMinimalHip(scoobyH003, GameVersion.N100F);
+                WriteMinimalHip(scoobyS005, GameVersion.N100F);
+
+                var scoobySettings = new RandomizerSettings();
+                scoobySettings.SetAllFalse();
+                scoobySettings.Include_MonsterTokens = true;
+                scoobySettings.Power_Up_Levels_Scooby = true;
+
+                var filtersByFile = new Dictionary<string, Func<AssetKind, bool>>(StringComparer.Ordinal);
+                planner.ScanPass1Metadata(
+                    [scoobyH001, scoobyH003, scoobyS005],
+                    scoobySettings,
+                    RandomizerRunSettings.From(scoobySettings),
+                    [],
+                    [],
+                    scanner,
+                    (path, filter) =>
+                    {
+                        filtersByFile[Path.GetFileName(path)] = filter;
+                        return RandomizableArchive.Open(path, new ArchiveOpenOptions
+                        {
+                            Subscriptions = false,
+                            Host = HeadlessArchiveHost.Instance,
+                            KnownGame = GameVersion.N100F,
+                            KnownPlatform = Platform.GameCube,
+                            AssetTypeFilter = filter
+                        }, new Random(1), root);
+                    },
+                    NullProgressBar.Instance,
+                    TestContext.Current.CancellationToken);
+
+                Assert.True(filtersByFile["H001.HIP"](new AssetKind(AssetType.Model)));
+                Assert.True(filtersByFile["H001.HIP"](new AssetKind(AssetType.Pickup)));
+                Assert.False(filtersByFile["H003.HIP"](new AssetKind(AssetType.Model)));
+                Assert.True(filtersByFile["H003.HIP"](new AssetKind(AssetType.Pickup)));
+                Assert.True(filtersByFile["S005.HIP"](new AssetKind(AssetType.Model)));
+                Assert.False(filtersByFile["S005.HIP"](new AssetKind(AssetType.Pickup)));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
                 Directory.Delete(root, true);
             }
         }
@@ -305,11 +505,11 @@ namespace IndustrialParkTest
             }
         }
 
-        private static void WriteMinimalHip(string path)
+        private static void WriteMinimalHip(string path, GameVersion game = GameVersion.BFBB)
         {
             var archive = new Archive(
                 Platform.GameCube,
-                GameVersion.BFBB,
+                game,
                 new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc),
                 "2004-05-01",
                 autoLayers: false,
