@@ -47,6 +47,8 @@ namespace IndustrialPark.Randomizer
             this.unimportManifestCache = unimportManifestCache;
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
+            assetRepository.HostAdded += OnRepositoryHostAdded;
+            assetRepository.HostRemoved += OnRepositoryHostRemoved;
 
             context = new RandomizableArchiveContextAdapter(this);
             hipImportService = new RandomizerHipImportService(context);
@@ -84,6 +86,12 @@ namespace IndustrialPark.Randomizer
                 new RandomizableArchive(context, random, editorFilesFolder, unimportManifestCache, out errors));
             return (RandomizableArchive)result.Archive;
         }
+
+        public new bool ContainsAssetWithType(AssetType assetType) =>
+            GetOrBuildHostIndex().ByType.ContainsKey(assetType);
+
+        public new bool ContainsAssetWithType(AssetKind assetKind) =>
+            GetOrBuildHostIndex().ByKind.ContainsKey(assetKind);
 
         public bool Randomize(RandomizerSettings settings)
         {

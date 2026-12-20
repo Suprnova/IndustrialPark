@@ -15,6 +15,22 @@ namespace IndustrialPark.Randomizer
     /// </summary>
     public partial class RandomizableArchive
     {
+        private sealed class HostIndex
+        {
+            public readonly Dictionary<AssetType, List<(int Ordinal, AssetHost Host)>> ByType;
+            public readonly Dictionary<AssetKind, List<(int Ordinal, AssetHost Host)>> ByKind;
+
+            public HostIndex(
+                Dictionary<AssetType, List<(int Ordinal, AssetHost Host)>> byType,
+                Dictionary<AssetKind, List<(int Ordinal, AssetHost Host)>> byKind)
+            {
+                ByType = byType;
+                ByKind = byKind;
+            }
+        }
+
+        private HostIndex hostIndex;
+
         internal string EditorFilesFolderInternal => editorFilesFolder;
         internal Random RandomInternal => random;
         internal UnimportManifestCache UnimportManifestCacheInternal => unimportManifestCache;
@@ -67,16 +83,10 @@ namespace IndustrialPark.Randomizer
 
         internal List<AssetHost> GetHostsByType(AssetType assetType)
         {
-            var result = new List<AssetHost>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                if (existing.AssetType != assetType)
-                    continue;
+            if (!GetOrBuildHostIndex().ByType.TryGetValue(assetType, out var bucket))
+                return new List<AssetHost>();
 
-                result.Add(EnsurePreferredHost(existing));
-            }
-
-            return result;
+            return MaterializeHosts(bucket);
         }
 
         internal List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate)
@@ -127,62 +137,93 @@ namespace IndustrialPark.Randomizer
 
         internal List<AssetHost> GetHostsByKindInternal(AssetKind kind)
         {
-            var result = new List<AssetHost>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                if (existing.AssetKind != kind)
-                    continue;
+            if (!GetOrBuildHostIndex().ByKind.TryGetValue(kind, out var bucket))
+                return new List<AssetHost>();
 
-                result.Add(EnsurePreferredHost(existing));
-            }
-
-            return result;
+            return MaterializeHosts(bucket);
         }
 
         internal List<AssetHost> GetHostsByTypesInternal(params AssetType[] assetTypes)
         {
-            var result = new List<AssetHost>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                if (Array.IndexOf(assetTypes, existing.AssetType) < 0)
-                    continue;
+            if (assetTypes == null || assetTypes.Length == 0)
+                return new List<AssetHost>();
 
-                result.Add(EnsurePreferredHost(existing));
+            var byType = GetOrBuildHostIndex().ByType;
+
+            if (assetTypes.Length == 1)
+            {
+                if (!byType.TryGetValue(assetTypes[0], out var singleBucket))
+                    return new List<AssetHost>();
+
+                return MaterializeHosts(singleBucket);
             }
 
-            return result;
+            List<(int Ordinal, AssetHost Host)> firstBucket = null;
+            List<(int Ordinal, AssetHost Host)> secondBucket = null;
+            List<List<(int Ordinal, AssetHost Host)>> matchedBuckets = null;
+            int totalCount = 0;
+
+            for (int i = 0; i < assetTypes.Length; i++)
+            {
+                var assetType = assetTypes[i];
+                if (i > 0 && Array.IndexOf(assetTypes, assetType, 0, i) >= 0)
+                    continue;
+
+                if (!byType.TryGetValue(assetType, out var bucket))
+                    continue;
+
+                totalCount += bucket.Count;
+                if (matchedBuckets != null)
+                {
+                    matchedBuckets.Add(bucket);
+                }
+                else if (firstBucket == null)
+                {
+                    firstBucket = bucket;
+                }
+                else if (secondBucket == null)
+                {
+                    secondBucket = bucket;
+                }
+                else
+                {
+                    matchedBuckets = new List<List<(int Ordinal, AssetHost Host)>>(assetTypes.Length)
+                    {
+                        firstBucket,
+                        secondBucket,
+                        bucket
+                    };
+                }
+            }
+
+            if (totalCount == 0)
+                return new List<AssetHost>();
+
+            if (matchedBuckets == null)
+            {
+                if (secondBucket == null)
+                    return MaterializeHosts(firstBucket);
+
+                return MergeTwoBuckets(firstBucket, secondBucket, totalCount);
+            }
+
+            return MergeBuckets(matchedBuckets, totalCount);
         }
 
         internal List<(AssetHost Host, T Asset)> GetEvilHopHostsByTypeInternal<T>(AssetType assetType) where T : EvilAsset
         {
-            var result = new List<(AssetHost, T)>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                if (existing.AssetType != assetType)
-                    continue;
+            if (!GetOrBuildHostIndex().ByType.TryGetValue(assetType, out var bucket))
+                return new List<(AssetHost, T)>();
 
-                var host = EnsurePreferredHost(existing);
-                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
-                    result.Add((host, typed));
-            }
-
-            return result;
+            return MaterializeEvilHopHosts<T>(bucket);
         }
 
         internal List<(AssetHost Host, T Asset)> GetEvilHopHostsByKindInternal<T>(AssetKind kind) where T : EvilAsset
         {
-            var result = new List<(AssetHost, T)>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                if (existing.AssetKind != kind)
-                    continue;
+            if (!GetOrBuildHostIndex().ByKind.TryGetValue(kind, out var bucket))
+                return new List<(AssetHost, T)>();
 
-                var host = EnsurePreferredHost(existing);
-                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
-                    result.Add((host, typed));
-            }
-
-            return result;
+            return MaterializeEvilHopHosts<T>(bucket);
         }
 
         internal void CommitAssetHostsInternal(IEnumerable<AssetHost> hosts)
@@ -201,6 +242,170 @@ namespace IndustrialPark.Randomizer
                 .FirstOrDefault();
             AddNewAssetHost(clonedHost, layerIndex);
             return GetAssetHost(clonedHost.AssetID);
+        }
+
+        private void OnRepositoryHostAdded(AssetHost _)
+        {
+            InvalidateHostIndex();
+        }
+
+        private void OnRepositoryHostRemoved(AssetHost _, bool isDisposingArchive)
+        {
+            if (!isDisposingArchive)
+                InvalidateHostIndex();
+        }
+
+        private void InvalidateHostIndex()
+        {
+            hostIndex = null;
+        }
+
+        private HostIndex GetOrBuildHostIndex()
+        {
+            var index = hostIndex;
+            if (index != null)
+                return index;
+
+            var byType = new Dictionary<AssetType, List<(int Ordinal, AssetHost Host)>>();
+            var byKind = new Dictionary<AssetKind, List<(int Ordinal, AssetHost Host)>>();
+
+            int ordinal = 0;
+            foreach (var host in assetRepository.Hosts)
+            {
+                var assetType = host.AssetType;
+                var assetKind = host.AssetKind;
+
+                if (!byType.TryGetValue(assetType, out var typeBucket))
+                {
+                    typeBucket = new List<(int Ordinal, AssetHost Host)>();
+                    byType[assetType] = typeBucket;
+
+                    if (assetType != AssetType.Dynamic && assetType != AssetType.JSP
+                        && assetKind.DynamicKind == null && !assetKind.IsJspInfo)
+                    {
+                        byKind[assetKind] = typeBucket;
+                    }
+                }
+                typeBucket.Add((ordinal, host));
+
+                if (assetType == AssetType.Dynamic || assetType == AssetType.JSP
+                    || assetKind.DynamicKind != null || assetKind.IsJspInfo)
+                {
+                    if (!byKind.TryGetValue(assetKind, out var kindBucket))
+                    {
+                        kindBucket = new List<(int Ordinal, AssetHost Host)>();
+                        byKind[assetKind] = kindBucket;
+                    }
+                    kindBucket.Add((ordinal, host));
+                }
+
+                ordinal++;
+            }
+
+            index = new HostIndex(byType, byKind);
+            hostIndex = index;
+            return index;
+        }
+
+        private List<AssetHost> MaterializeHosts(List<(int Ordinal, AssetHost Host)> bucket)
+        {
+            var result = new List<AssetHost>(bucket.Count);
+            for (int i = 0; i < bucket.Count; i++)
+                result.Add(EnsurePreferredHost(bucket[i].Host));
+            return result;
+        }
+
+        private List<(AssetHost Host, T Asset)> MaterializeEvilHopHosts<T>(List<(int Ordinal, AssetHost Host)> bucket) where T : EvilAsset
+        {
+            var result = new List<(AssetHost, T)>(bucket.Count);
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                var host = EnsurePreferredHost(bucket[i].Host);
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
+                    result.Add((host, typed));
+            }
+            return result;
+        }
+
+        private List<AssetHost> MergeTwoBuckets(
+            List<(int Ordinal, AssetHost Host)> first,
+            List<(int Ordinal, AssetHost Host)> second,
+            int totalCount)
+        {
+            var result = new List<AssetHost>(totalCount);
+            int i = 0;
+            int j = 0;
+            int countA = first.Count;
+            int countB = second.Count;
+
+            while (i < countA && j < countB)
+            {
+                var entryA = first[i];
+                var entryB = second[j];
+                if (entryA.Ordinal < entryB.Ordinal)
+                {
+                    result.Add(EnsurePreferredHost(entryA.Host));
+                    i++;
+                }
+                else
+                {
+                    result.Add(EnsurePreferredHost(entryB.Host));
+                    j++;
+                }
+            }
+
+            while (i < countA)
+            {
+                result.Add(EnsurePreferredHost(first[i].Host));
+                i++;
+            }
+
+            while (j < countB)
+            {
+                result.Add(EnsurePreferredHost(second[j].Host));
+                j++;
+            }
+
+            return result;
+        }
+
+        private List<AssetHost> MergeBuckets(
+            List<List<(int Ordinal, AssetHost Host)>> buckets,
+            int totalCount)
+        {
+            var result = new List<AssetHost>(totalCount);
+            int bucketCount = buckets.Count;
+            Span<int> cursors = bucketCount <= 16
+                ? stackalloc int[bucketCount]
+                : new int[bucketCount];
+
+            for (int produced = 0; produced < totalCount; produced++)
+            {
+                int bestBucket = -1;
+                int bestOrdinal = int.MaxValue;
+                AssetHost bestHost = null;
+
+                for (int b = 0; b < bucketCount; b++)
+                {
+                    var bucket = buckets[b];
+                    int cursor = cursors[b];
+                    if (cursor < bucket.Count)
+                    {
+                        var entry = bucket[cursor];
+                        if (entry.Ordinal < bestOrdinal)
+                        {
+                            bestOrdinal = entry.Ordinal;
+                            bestBucket = b;
+                            bestHost = entry.Host;
+                        }
+                    }
+                }
+
+                cursors[bestBucket]++;
+                result.Add(EnsurePreferredHost(bestHost));
+            }
+
+            return result;
         }
 
         private AssetHost EnsurePreferredHost(AssetHost host)
