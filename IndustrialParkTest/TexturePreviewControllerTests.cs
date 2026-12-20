@@ -881,6 +881,144 @@ public class TexturePreviewControllerTests
         Assert.True(controller.HasCachedBitmap);
     }
 
+    [Theory]
+    [InlineData("false")]
+    [InlineData("ObjectDisposedException")]
+    [InlineData("InvalidOperationException")]
+    public async Task ClearDecodedPreview_WhenPostToUiFailsOrThrows_ClearsCacheAndDisposesBitmapWithoutCallingClearPreviewImage(string failureMode)
+    {
+        TextureNative_0015 currentTexture = CreatePcRgbaTexture("good_tex", 1, 1, [1, 2, 3, 4]);
+        Bitmap firstBitmap = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
+        int clearCalls = 0;
+        bool failDecode = false;
+        bool failPost = false;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: action =>
+            {
+                if (failPost)
+                    return SimulatePostToUiFailure(failureMode);
+
+                action();
+                return true;
+            },
+            applyPreviewImage: _ => { },
+            clearPreviewImage: () => clearCalls++,
+            decodeAsync: (_, _) =>
+            {
+                if (failDecode)
+                    return Task.FromException<Bitmap>(new InvalidDataException("corrupt texture"));
+                return Task.FromResult(firstBitmap);
+            });
+
+        await controller.RequestRefreshAsync();
+        Assert.True(controller.HasCachedBitmap);
+        Assert.False(controller.IsPreviewDirty);
+
+        failDecode = true;
+        failPost = true;
+        currentTexture = CreatePcRgbaTexture("bad_tex", 1, 1, [9, 8, 7, 6]);
+
+        await controller.RequestRefreshAsync();
+
+        Assert.Equal(0, clearCalls);
+        Assert.False(controller.HasCachedBitmap);
+        Assert.True(controller.IsPreviewDirty);
+        Assert.Throws<ArgumentException>(() => _ = firstBitmap.Width);
+        Assert.False(controller.TryCloneForExport(currentTexture, out Bitmap copy, out Exception error));
+        Assert.Null(copy);
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("ObjectDisposedException")]
+    [InlineData("InvalidOperationException")]
+    public async Task ApplyUnchangedPreviewMetadata_WhenPostToUiFailsOrThrows_SwallowsTeardownFailureCleanly(string failureMode)
+    {
+        byte[] pixels = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
+        TextureNative_0015 currentTexture = CreatePcRgbaTexture("orig_name", 2, 2, (byte[])pixels.Clone());
+        Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        int clearCalls = 0;
+        bool failPost = false;
+
+        var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => currentTexture,
+            postToUi: action =>
+            {
+                if (failPost)
+                    return SimulatePostToUiFailure(failureMode);
+
+                action();
+                return true;
+            },
+            applyPreviewImage: _ => { },
+            clearPreviewImage: () => clearCalls++,
+            decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+        await controller.RequestRefreshAsync();
+        Assert.True(controller.HasCachedBitmap);
+        Assert.False(controller.IsPreviewDirty);
+
+        // New instance with identical pixels skips decode and routes through ApplyUnchangedPreviewMetadata.
+        failPost = true;
+        currentTexture = CreatePcRgbaTexture("renamed_copy", 2, 2, (byte[])pixels.Clone());
+
+        await controller.RequestRefreshAsync();
+
+        Assert.Equal(0, clearCalls);
+        Assert.False(controller.IsRunning);
+
+        // Controller teardown completes cleanly and disposes cached bitmap.
+        controller.Dispose();
+        Assert.False(controller.HasCachedBitmap);
+        Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+    }
+
+    [Theory]
+    [InlineData("ObjectDisposedException")]
+    [InlineData("InvalidOperationException")]
+    public async Task ApplyDecodedPreview_WhenPostToUiThrowsTeardownException_DisposesBitmapWithoutEscaping(string failureMode)
+    {
+        TextureNative_0015 tex = CreatePcRgbaTexture("teardown_apply_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        int applyCalls = 0;
+        int clearCalls = 0;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => tex,
+            postToUi: _ => SimulatePostToUiFailure(failureMode),
+            applyPreviewImage: _ => applyCalls++,
+            clearPreviewImage: () => clearCalls++,
+            decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+        await controller.RequestRefreshAsync();
+
+        Assert.Equal(0, applyCalls);
+        Assert.Equal(0, clearCalls);
+        Assert.False(controller.HasCachedBitmap);
+        Assert.True(controller.IsPreviewDirty);
+        Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+    }
+
+    private static bool SimulatePostToUiFailure(string failureMode) => failureMode switch
+    {
+        "false" => false,
+        "ObjectDisposedException" => throw new ObjectDisposedException("InternalTextureEditor"),
+        "InvalidOperationException" => throw new InvalidOperationException("Handle not created"),
+        _ => throw new ArgumentOutOfRangeException(nameof(failureMode), failureMode, null),
+    };
+
     private static TextureNative_0015 CreatePcRgbaTexture(string name, short width, short height, byte[] rgba)
     {
         var raw = new TextureNative_0015
