@@ -350,7 +350,7 @@ public sealed class RandomizerMenuServicesTests : IDisposable
     #region UI preflight in RandomizerRunCoordinator and WinFormsRandomizerHost
 
     [Fact]
-    public async Task RunAsync_PreflightRunsBeforeDisablingUiOrCreatingProgress_AndDeclinedShortCircuits()
+    public async Task RunAsync_DisablesUiBeforePreflightAndCreatingProgress_AndDeclinedShortCircuits()
     {
         using var lifecycle = new MainFormAsyncLifecycleCoordinator();
         var coordinator = new RandomizerRunCoordinator(lifecycle);
@@ -384,7 +384,7 @@ public sealed class RandomizerMenuServicesTests : IDisposable
             });
 
         Assert.Equal(RandomizerRunStatus.Canceled, declinedResult.Status);
-        Assert.Equal(["preflight"], events);
+        Assert.Equal(["setUiEnabled:False", "preflight", "setUiEnabled:True"], events);
         Assert.Equal(0, workerCalls);
         Assert.Equal(0, writeCalls);
         Assert.Same(declinedResult, completedResult);
@@ -416,18 +416,18 @@ public sealed class RandomizerMenuServicesTests : IDisposable
 
         Assert.Equal(RandomizerRunStatus.Succeeded, okResult.Status);
         Assert.Equal(
-            ["preflight", "createProgress", "setUiEnabled:False", "worker", "closeProgress", "setUiEnabled:True"],
+            ["setUiEnabled:False", "preflight", "createProgress", "worker", "closeProgress", "setUiEnabled:True"],
             events);
         Assert.Same(okResult, completedResult);
     }
 
     [Fact]
-    public async Task RunAsync_PreflightErrorOrShutdownCancellation_NeverDisablesUiOrRunsWorker()
+    public async Task RunAsync_PreflightErrorRestoresUi_AndShutdownCancellationSkipsReEnableAndWorker()
     {
         using var lifecycle = new MainFormAsyncLifecycleCoordinator();
         var coordinator = new RandomizerRunCoordinator(lifecycle);
 
-        int uiToggleCalls = 0;
+        var errorUiTransitions = new List<bool>();
         int workerCalls = 0;
 
         RandomizerRunResult errorResult = await coordinator.RunAsync(
@@ -436,14 +436,15 @@ public sealed class RandomizerMenuServicesTests : IDisposable
                 workerCalls++;
                 return RandomizerRunResult.Success("ok", "BOOT=HB02", "");
             },
-            setUiEnabled: _ => uiToggleCalls++,
+            setUiEnabled: enabled => errorUiTransitions.Add(enabled),
             preflightAsync: _ => Task.FromResult(RandomizerRunCoordinator.MapEditorFilesPreflightStatus(UpdateStatus.Error)));
 
         Assert.Equal(RandomizerRunStatus.Failed, errorResult.Status);
-        Assert.Equal(0, uiToggleCalls);
+        Assert.Equal([false, true], errorUiTransitions);
         Assert.Equal(0, workerCalls);
 
-        // Shutdown cancellation during preflight returns Disposed and suppresses onCompleted.
+        // Shutdown cancellation during preflight returns Disposed and skips UI re-enable and onCompleted.
+        var shutdownUiTransitions = new List<bool>();
         int completedCalls = 0;
         RandomizerRunResult disposedResult = await coordinator.RunAsync(
             executeRandomizer: (_, _) =>
@@ -451,7 +452,7 @@ public sealed class RandomizerMenuServicesTests : IDisposable
                 workerCalls++;
                 return RandomizerRunResult.Success("ok", "BOOT=HB02", "");
             },
-            setUiEnabled: _ => uiToggleCalls++,
+            setUiEnabled: enabled => shutdownUiTransitions.Add(enabled),
             onCompleted: _ => completedCalls++,
             preflightAsync: ct =>
             {
@@ -461,7 +462,7 @@ public sealed class RandomizerMenuServicesTests : IDisposable
             });
 
         Assert.Equal(RandomizerRunStatus.Disposed, disposedResult.Status);
-        Assert.Equal(0, uiToggleCalls);
+        Assert.Equal([false], shutdownUiTransitions);
         Assert.Equal(0, workerCalls);
         Assert.Equal(0, completedCalls);
     }

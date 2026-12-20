@@ -434,6 +434,111 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
         Assert.False(lifecycle.IsShutdownRequested);
     }
 
+    [Fact]
+    public async Task RunAsync_DisablesUiBeforePreflight_AndReEnablesOnPreflightSuccessCancelDeclineFailOrThrow()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        // Case 1: Successful preflight -> UI disabled before preflight, not disabled twice, re-enabled in finally.
+        var events = new List<string>();
+        RandomizerRunResult okResult = await coordinator.RunAsync(
+            executeRandomizer: (_, _) =>
+            {
+                events.Add("execute");
+                return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+            },
+            createProgress: () =>
+            {
+                events.Add("progress");
+                return NullProgressBar.Instance;
+            },
+            setUiEnabled: enabled => events.Add(enabled ? "ui:true" : "ui:false"),
+            preflightAsync: _ =>
+            {
+                events.Add("preflight");
+                return Task.FromResult<RandomizerRunResult>(null);
+            });
+
+        Assert.Equal(RandomizerRunStatus.Succeeded, okResult.Status);
+        Assert.Equal(["ui:false", "preflight", "progress", "execute", "ui:true"], events);
+
+        // Case 2-5: Preflight declines, fails, throws OperationCanceledException, or throws an unexpected exception.
+        (string Name, Func<CancellationToken, Task<RandomizerRunResult>> Preflight, RandomizerRunStatus Expected)[] abortCases =
+        [
+            ("declined", _ => Task.FromResult(RandomizerRunCoordinator.MapEditorFilesPreflightStatus(UpdateStatus.UserDeclined)), RandomizerRunStatus.Canceled),
+            ("failed", _ => Task.FromResult(RandomizerRunCoordinator.MapEditorFilesPreflightStatus(UpdateStatus.Error)), RandomizerRunStatus.Failed),
+            ("throws-cancel", ct => Task.FromException<RandomizerRunResult>(new OperationCanceledException(ct)), RandomizerRunStatus.Canceled),
+            ("throws-error", _ => Task.FromException<RandomizerRunResult>(new InvalidOperationException("preflight boom")), RandomizerRunStatus.Failed)
+        ];
+
+        foreach (var (_, preflight, expected) in abortCases)
+        {
+            var caseEvents = new List<string>();
+            int executeCalls = 0;
+
+            RandomizerRunResult abortResult = await coordinator.RunAsync(
+                executeRandomizer: (_, _) =>
+                {
+                    executeCalls++;
+                    return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+                },
+                setUiEnabled: enabled => caseEvents.Add(enabled ? "ui:true" : "ui:false"),
+                preflightAsync: ct =>
+                {
+                    caseEvents.Add("preflight");
+                    return preflight(ct);
+                });
+
+            Assert.Equal(expected, abortResult.Status);
+            Assert.Equal(0, executeCalls);
+            Assert.Equal(["ui:false", "preflight", "ui:true"], caseEvents);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_DeferredCloseDuringPreflight_SkipsUiReEnableAndExecuteRandomizer()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        var preflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enabledTransitions = new List<bool>();
+        int executeCalls = 0;
+        int completedCalls = 0;
+
+        Task<RandomizerRunResult> runTask = coordinator.RunAsync(
+            executeRandomizer: (_, _) =>
+            {
+                executeCalls++;
+                return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
+            },
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onCompleted: _ => completedCalls++,
+            isUiDisposed: () => false,
+            isCloseDeferred: () => lifecycle.IsClosingOrSaving,
+            preflightAsync: async ct =>
+            {
+                preflightEntered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return null;
+            });
+
+        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal([false], enabledTransitions);
+
+        Assert.True(lifecycle.BeginDeferredClose());
+        coordinator.RequestCancel();
+
+        RandomizerRunResult result = await runTask;
+
+        Assert.Equal(RandomizerRunStatus.Disposed, result.Status);
+        Assert.Equal([false], enabledTransitions);
+        Assert.Equal(0, executeCalls);
+        Assert.Equal(0, completedCalls);
+        Assert.Equal(ShutdownState.DeferringClose, lifecycle.State);
+    }
+
     [Theory]
     [InlineData(false, CloseReason.None, RandomizerCloseAction.AllowClose)]
     [InlineData(false, CloseReason.WindowsShutDown, RandomizerCloseAction.AllowClose)]

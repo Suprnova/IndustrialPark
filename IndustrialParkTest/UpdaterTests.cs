@@ -26,6 +26,7 @@ public class UpdaterTests : IDisposable
 
     public void Dispose()
     {
+        AutomaticUpdater.DiscardPendingRelease();
         if (Directory.Exists(root))
             Directory.Delete(root, true);
     }
@@ -750,6 +751,198 @@ public class UpdaterTests : IDisposable
         {
             if (leakedZipPath != null && File.Exists(leakedZipPath))
                 File.Delete(leakedZipPath);
+        }
+    }
+
+    private async Task<string> StagePendingReleaseAsync(string fileName)
+    {
+        string releasePath = Path.Combine(root, fileName);
+        File.WriteAllText(releasePath, "{\"TagName\":\"v2.0.0\"}");
+        var events = new List<string>();
+
+        UpdateStatus status = await AutomaticUpdater.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: Path.Combine(appDir, "Updater.exe"),
+            fileExists: _ => true,
+            startUpdater: _ => new FakeUpdaterProcessHandle(_ => Task.CompletedTask, events, exitCode: 0),
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: releasePath,
+            workingDirectory: appDir,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(UpdateStatus.Downloaded, status);
+        Assert.Equal(releasePath, AutomaticUpdater.PendingReleasePath);
+        return releasePath;
+    }
+
+    [Fact]
+    public async Task DiscardPendingRelease_ClearsPendingPathAndDeletesTempFile()
+    {
+        string releasePath = await StagePendingReleaseAsync("discard_me.json");
+        Assert.True(File.Exists(releasePath));
+
+        AutomaticUpdater.DiscardPendingRelease();
+
+        Assert.Null(AutomaticUpdater.PendingReleasePath);
+        Assert.False(File.Exists(releasePath));
+
+        // Second discard is a safe no-op.
+        AutomaticUpdater.DiscardPendingRelease();
+        Assert.Null(AutomaticUpdater.PendingReleasePath);
+    }
+
+    [Fact]
+    public async Task CloseForUpdateWithLifecycle_PreservesPendingReleaseOnDeferredClose_AndLaunchesWhenClosed()
+    {
+        string releasePath = await StagePendingReleaseAsync("deferred_update.json");
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+
+        AutomaticUpdater.CloseForUpdateWithLifecycle(
+            isFormUnavailable: () => false,
+            closeForm: () => lifecycle.BeginDeferredClose(),
+            lifecycleCoordinator: lifecycle);
+
+        Assert.Null(AutomaticUpdater.PendingReleasePath);
+        Assert.Equal(ShutdownState.DeferringClose, lifecycle.State);
+        Assert.Equal(releasePath, lifecycle.PendingUpdateReleasePath);
+        Assert.True(File.Exists(releasePath));
+
+        int closeInvocations = 0;
+        Assert.True(lifecycle.CompleteDeferredClose(
+            invokeClose: () =>
+            {
+                closeInvocations++;
+                lifecycle.MarkClosing();
+            },
+            isUiDisposed: () => false));
+        Assert.Equal(1, closeInvocations);
+        Assert.Equal(ShutdownState.Closing, lifecycle.State);
+        Assert.True(File.Exists(releasePath));
+
+        string launchedPath = null;
+        int launchCount = 0;
+        Assert.True(lifecycle.TryLaunchPendingUpdate(path =>
+        {
+            launchCount++;
+            launchedPath = path;
+        }));
+        Assert.Equal(1, launchCount);
+        Assert.Equal(releasePath, launchedPath);
+        Assert.True(File.Exists(releasePath));
+    }
+
+    [Fact]
+    public async Task CloseForUpdateWithLifecycle_DeletesPendingRelease_WhenCloseCanceledOrFormUnavailableOrShuttingDown()
+    {
+        // Case 1: FormClosing leaves State == Idle (close canceled)
+        string canceledPath = await StagePendingReleaseAsync("close_canceled.json");
+        using (var lifecycle = new MainFormAsyncLifecycleCoordinator())
+        {
+            AutomaticUpdater.CloseForUpdateWithLifecycle(
+                isFormUnavailable: () => false,
+                closeForm: () => { },
+                lifecycleCoordinator: lifecycle);
+
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.Null(lifecycle.PendingUpdateReleasePath);
+            Assert.False(File.Exists(canceledPath));
+        }
+
+        // Case 2: Form unavailable / disposed
+        string disposedPath = await StagePendingReleaseAsync("form_disposed.json");
+        using (var lifecycle = new MainFormAsyncLifecycleCoordinator())
+        {
+            int closeCalls = 0;
+            AutomaticUpdater.CloseForUpdateWithLifecycle(
+                isFormUnavailable: () => true,
+                closeForm: () => closeCalls++,
+                lifecycleCoordinator: lifecycle);
+
+            Assert.Equal(0, closeCalls);
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.Null(lifecycle.PendingUpdateReleasePath);
+            Assert.False(File.Exists(disposedPath));
+        }
+
+        // Case 3: Lifecycle already shutting down
+        string shuttingDownPath = await StagePendingReleaseAsync("shutting_down.json");
+        using (var lifecycle = new MainFormAsyncLifecycleCoordinator())
+        {
+            lifecycle.CancelShutdown();
+            int closeCalls = 0;
+            AutomaticUpdater.CloseForUpdateWithLifecycle(
+                isFormUnavailable: () => false,
+                closeForm: () => closeCalls++,
+                lifecycleCoordinator: lifecycle);
+
+            Assert.Equal(0, closeCalls);
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.Null(lifecycle.PendingUpdateReleasePath);
+            Assert.False(File.Exists(shuttingDownPath));
+        }
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesNowCoreAsync_DiscardsPendingRelease_OnCancelShutdownOrDisposal()
+    {
+        // Case 1: Cancellation requested after UpdateStatus.Downloaded
+        string canceledPath = await StagePendingReleaseAsync("now_canceled.json");
+        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        {
+            int closeCalls = 0;
+            await AutomaticUpdater.CheckForUpdatesNowCoreAsync(
+                checkForUpdatesAsync: _ =>
+                {
+                    cts.Cancel();
+                    return Task.FromResult(UpdateStatus.Downloaded);
+                },
+                isFormUnavailable: () => false,
+                closeForUpdate: () => closeCalls++,
+                prompts: new UpdatePromptCallbacks(),
+                cancellationToken: cts.Token);
+
+            Assert.Equal(0, closeCalls);
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.False(File.Exists(canceledPath));
+        }
+
+        // Case 2: Lifecycle shutdown requested after UpdateStatus.Downloaded
+        string shutdownPath = await StagePendingReleaseAsync("now_shutdown.json");
+        using (var lifecycle = new MainFormAsyncLifecycleCoordinator())
+        {
+            int closeCalls = 0;
+            await AutomaticUpdater.CheckForUpdatesNowCoreAsync(
+                checkForUpdatesAsync: _ =>
+                {
+                    lifecycle.CancelShutdown();
+                    return Task.FromResult(UpdateStatus.Downloaded);
+                },
+                isFormUnavailable: () => false,
+                closeForUpdate: () => closeCalls++,
+                lifecycleCoordinator: lifecycle,
+                prompts: new UpdatePromptCallbacks(),
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, closeCalls);
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.False(File.Exists(shutdownPath));
+        }
+
+        // Case 3: Form disposed after UpdateStatus.Downloaded
+        string disposedPath = await StagePendingReleaseAsync("now_disposed.json");
+        {
+            int closeCalls = 0;
+            await AutomaticUpdater.CheckForUpdatesNowCoreAsync(
+                checkForUpdatesAsync: _ => Task.FromResult(UpdateStatus.Downloaded),
+                isFormUnavailable: () => true,
+                closeForUpdate: () => closeCalls++,
+                prompts: new UpdatePromptCallbacks(),
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, closeCalls);
+            Assert.Null(AutomaticUpdater.PendingReleasePath);
+            Assert.False(File.Exists(disposedPath));
         }
     }
 }
