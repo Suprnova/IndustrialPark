@@ -1,7 +1,11 @@
+using EvilHop.Assets;
 using IndustrialPark;
+using IndustrialPark.Archives;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using Xunit;
+using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -163,6 +167,245 @@ public class ConnectMarkersTests
         Assert.Empty(MarkerLayoutCalculator.CalculatePositions(MarkerLayoutMode.Arc, new Vector3(float.NaN, 0f, 0f), p, 5, 0f, 90f));
         Assert.Empty(MarkerLayoutCalculator.CalculatePositions(MarkerLayoutMode.Arc, p, p + Vector3.UnitX, 5, float.NaN, 90f));
         Assert.Empty(MarkerLayoutCalculator.CalculatePositions(MarkerLayoutMode.Arc, p, p + Vector3.UnitX, 5, 0f, float.PositiveInfinity));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true, true, true)]
+    [InlineData(false, false, false, true, true, false)]
+    [InlineData(true, true, false, true, true, false)]
+    [InlineData(true, false, true, true, true, false)]
+    [InlineData(true, false, false, false, true, false)]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(true, false, false, false, false, false)]
+    public void CanDrawOverlay_GuardsVisibilityDisposalAndMarkers(
+        bool visible,
+        bool isDisposed,
+        bool disposing,
+        bool hasMarkerA,
+        bool hasMarkerB,
+        bool expected)
+    {
+        AssetHost markerA = hasMarkerA ? CreateMarkerHost("MRKR_A", 0f, 0f, 0f, out _) : null;
+        AssetHost markerB = hasMarkerB ? CreateMarkerHost("MRKR_B", 10f, 0f, 0f, out _) : null;
+
+        Assert.Equal(expected, ConnectMarkers.CanDrawOverlay(visible, isDisposed, disposing, markerA, markerB));
+    }
+
+    [Fact]
+    public void SetupConnectMarkers_RefreshesPositionsAndCachesKey_WithoutCallingDraw()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 0f, 0f, 0f, out _);
+        var hostB = CreateMarkerHost("MRKR_B", 10f, 0f, 0f, out _);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 5m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostB, hostA],
+            () => parameters);
+
+        Assert.True(connector.SetupConnectMarkers());
+        Assert.Same(hostA, connector.CurrentMarkerA);
+        Assert.Same(hostB, connector.CurrentMarkerB);
+        Assert.True(connector.HasCachedKey);
+        Assert.Equal(5, connector.CurrentPositions.Count);
+        AssertVectorEqual(new Vector3(0f, 0f, 0f), connector.CurrentPositions[0]);
+        AssertVectorEqual(new Vector3(10f, 0f, 0f), connector.CurrentPositions[^1]);
+
+        // Subsequent refresh without changes is a cache hit
+        Assert.False(connector.RefreshPositionsIfNeeded());
+    }
+
+    [Fact]
+    public void SwapMarkers_InvalidatesCacheAndRecomputesPositions_WithoutCallingDraw()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 1f, 2f, 3f, out _);
+        var hostB = CreateMarkerHost("MRKR_B", 11f, 2f, 3f, out _);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 5m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostA, hostB],
+            () => parameters);
+
+        Assert.True(connector.SetupConnectMarkers());
+        AssertVectorEqual(new Vector3(1f, 2f, 3f), connector.CurrentPositions[0]);
+        AssertVectorEqual(new Vector3(11f, 2f, 3f), connector.CurrentPositions[^1]);
+
+        connector.SwapMarkers();
+
+        Assert.Same(hostB, connector.CurrentMarkerA);
+        Assert.Same(hostA, connector.CurrentMarkerB);
+        Assert.True(connector.HasCachedKey);
+        Assert.Equal(5, connector.CurrentPositions.Count);
+        AssertVectorEqual(new Vector3(11f, 2f, 3f), connector.CurrentPositions[0]);
+        AssertVectorEqual(new Vector3(1f, 2f, 3f), connector.CurrentPositions[^1]);
+        Assert.False(connector.RefreshPositionsIfNeeded());
+    }
+
+    [Fact]
+    public void ParameterAndMarkerPositionEdits_InvalidateCacheAndRefreshPositions_WithoutCallingDraw()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 0f, 0f, 0f, out _);
+        var hostB = CreateMarkerHost("MRKR_B", 10f, 0f, 0f, out var markerB);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 3m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostA, hostB],
+            () => parameters);
+
+        Assert.True(connector.SetupConnectMarkers());
+        Assert.Equal(3, connector.CurrentPositions.Count);
+
+        // Editing count invalidates cache
+        parameters = parameters with { Number = 5m };
+        Assert.True(connector.RefreshPositionsIfNeeded());
+        Assert.Equal(5, connector.CurrentPositions.Count);
+        Assert.False(connector.RefreshPositionsIfNeeded());
+
+        // Switching to Arc mode and changing arc angle invalidates cache
+        parameters = parameters with { Mode = MarkerLayoutMode.Arc, Arc = 90m };
+        Assert.True(connector.RefreshPositionsIfNeeded());
+        var arcMidBeforeRotation = connector.CurrentPositions[2];
+        Assert.NotEqual(new Vector3(5f, 0f, 0f), arcMidBeforeRotation);
+
+        // Editing rotation angle invalidates cache
+        parameters = parameters with { Angle = 90m };
+        Assert.True(connector.RefreshPositionsIfNeeded());
+        Assert.NotEqual(arcMidBeforeRotation, connector.CurrentPositions[2]);
+
+        // Moving marker position invalidates cache
+        markerB.Position = new System.Numerics.Vector3(20f, 0f, 0f);
+        Assert.True(connector.RefreshPositionsIfNeeded());
+        AssertVectorEqual(new Vector3(20f, 0f, 0f), connector.CurrentPositions[^1], precision: 3);
+        Assert.False(connector.RefreshPositionsIfNeeded());
+    }
+
+    [Fact]
+    public void PlaceTemplatesCore_RefreshesEditedParametersBeforePlacement_AndClearsStateOnSuccess()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 0f, 0f, 0f, out _);
+        var hostB = CreateMarkerHost("MRKR_B", 10f, 0f, 0f, out _);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 3m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostA, hostB],
+            () => parameters);
+
+        Assert.True(connector.SetupConnectMarkers());
+        Assert.Equal(3, connector.CurrentPositions.Count);
+
+        // Edit parameters without calling Draw or RefreshPositionsIfNeeded
+        parameters = parameters with { Number = 6m };
+
+        List<Vector3> placedPositions = null;
+        AssetHost[] deletedHosts = null;
+        bool onPlacedCalled = false;
+
+        bool result = connector.PlaceTemplatesCore(
+            positions =>
+            {
+                placedPositions = new List<Vector3>(positions);
+                return true;
+            },
+            hosts => deletedHosts = hosts,
+            deleteMarkersAfterPlacing: true,
+            onPlaced: () => onPlacedCalled = true);
+
+        Assert.True(result);
+        Assert.NotNull(placedPositions);
+        Assert.Equal(6, placedPositions.Count);
+        AssertVectorEqual(new Vector3(0f, 0f, 0f), placedPositions[0]);
+        AssertVectorEqual(new Vector3(10f, 0f, 0f), placedPositions[^1]);
+        Assert.NotNull(deletedHosts);
+        Assert.Equal(2, deletedHosts.Length);
+        Assert.Same(hostA, deletedHosts[0]);
+        Assert.Same(hostB, deletedHosts[1]);
+        Assert.True(onPlacedCalled);
+        Assert.Empty(connector.CurrentPositions);
+        Assert.Null(connector.CurrentMarkerA);
+        Assert.Null(connector.CurrentMarkerB);
+        Assert.False(connector.HasCachedKey);
+    }
+
+    [Fact]
+    public void PlaceTemplatesCore_DegenerateCoincidentMarkers_ReturnsFalseWithoutPlacingOrDeleting()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 5f, 5f, 5f, out _);
+        var hostB = CreateMarkerHost("MRKR_B", 5f, 5f, 5f, out var markerB);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 5m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostA, hostB],
+            () => parameters);
+
+        Assert.True(connector.SetupConnectMarkers());
+        Assert.Empty(connector.CurrentPositions);
+
+        bool placeCalled = false;
+        bool deleteCalled = false;
+        bool onPlacedCalled = false;
+
+        bool result = connector.PlaceTemplatesCore(
+            _ =>
+            {
+                placeCalled = true;
+                return true;
+            },
+            _ => deleteCalled = true,
+            deleteMarkersAfterPlacing: true,
+            onPlaced: () => onPlacedCalled = true);
+
+        Assert.False(result);
+        Assert.False(placeCalled);
+        Assert.False(deleteCalled);
+        Assert.False(onPlacedCalled);
+        Assert.Same(hostA, connector.CurrentMarkerA);
+        Assert.Same(hostB, connector.CurrentMarkerB);
+
+        // Moving markerB apart allows subsequent placement without calling Draw
+        markerB.Position = new System.Numerics.Vector3(15f, 5f, 5f);
+        List<Vector3> placedPositions = null;
+
+        bool retryResult = connector.PlaceTemplatesCore(
+            positions =>
+            {
+                placedPositions = new List<Vector3>(positions);
+                return true;
+            },
+            _ => deleteCalled = true,
+            deleteMarkersAfterPlacing: false,
+            onPlaced: () => onPlacedCalled = true);
+
+        Assert.True(retryResult);
+        Assert.NotNull(placedPositions);
+        Assert.Equal(5, placedPositions.Count);
+        Assert.False(deleteCalled);
+        Assert.True(onPlacedCalled);
+    }
+
+    [Fact]
+    public void RefreshPositionsIfNeeded_WhenMarkersMissing_ClearsPositionsAndCacheKey()
+    {
+        var hostA = CreateMarkerHost("MRKR_A", 0f, 0f, 0f, out _);
+        var parameters = new ConnectMarkers.LayoutParameters(MarkerLayoutMode.Line, 5m, 0m, 180m);
+
+        var connector = ConnectMarkers.CreateHeadlessForTesting(
+            () => [hostA],
+            () => parameters);
+
+        Assert.False(connector.SetupConnectMarkers());
+        Assert.False(connector.RefreshPositionsIfNeeded());
+        Assert.Empty(connector.CurrentPositions);
+        Assert.False(connector.HasCachedKey);
+    }
+
+    private static AssetHost CreateMarkerHost(string name, float x, float y, float z, out MarkerAsset marker)
+    {
+        marker = new MarkerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new System.Numerics.Vector3(x, y, z)
+        };
+        return AssetHost.FromEvilHop(marker, GameVersion.BFBB, Platform.GameCube);
     }
 
     private static void AssertFinite(Vector3 v)
