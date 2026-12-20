@@ -211,14 +211,33 @@ public sealed class AssetVisibilityState : IAssetVisibilityRegistry
         for (int i = 0; i < orderedKinds.Length; i++)
         {
             AssetKind kind = orderedKinds[i];
-            string legacyKey = LegacyAssetNameTable.GetLegacyName(kind);
-
-            bool value = dontRenderFlags.TryGetValue(legacyKey, out bool v) ? v
-                : LegacyAssetNameTable.TryGetUnambiguousCanonicalName(kind, out string canonicalKey)
-                  && dontRenderFlags.TryGetValue(canonicalKey, out v) ? v
-                : defaultHidden;
+            if (!TryResolveDontRenderFlag(dontRenderFlags, kind, out bool value) &&
+                (!SharedVisibilityPairs.TryGetValue(kind, out AssetKind pairedKind) ||
+                 !TryResolveDontRenderFlag(dontRenderFlags, pairedKind, out value)))
+            {
+                value = defaultHidden;
+            }
 
             SetHidden(kind, value);
         }
+    }
+
+    private static bool TryResolveDontRenderFlag(
+        IReadOnlyDictionary<string, bool> dontRenderFlags,
+        AssetKind kind,
+        out bool value)
+    {
+        string legacyKey = LegacyAssetNameTable.GetLegacyName(kind);
+        if (dontRenderFlags.TryGetValue(legacyKey, out value))
+            return true;
+
+        if (LegacyAssetNameTable.TryGetUnambiguousCanonicalName(kind, out string canonicalKey) &&
+            dontRenderFlags.TryGetValue(canonicalKey, out value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 }
