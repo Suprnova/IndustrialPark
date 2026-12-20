@@ -8,10 +8,17 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Media;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace IndustrialPark.SoundUtility;
+
+internal interface IVgmstreamSoundPlayer : IDisposable
+{
+    void Play();
+    void Stop();
+}
 
 public static class SoundUtility_vgmstream
 {
@@ -20,6 +27,46 @@ public static class SoundUtility_vgmstream
     private static readonly SemaphoreSlim initializationLock = new(1, 1);
     private static readonly object playerLock = new();
 
+    private readonly record struct SoundCacheKey(uint AssetId, string ContentHash);
+
+    private sealed class SystemSoundPlayerWrapper : IVgmstreamSoundPlayer
+    {
+        private readonly MemoryStream stream;
+        private readonly SoundPlayer soundPlayer;
+
+        public SystemSoundPlayerWrapper(byte[] wavBytes)
+        {
+            stream = new MemoryStream(wavBytes, writable: false);
+            try
+            {
+                soundPlayer = new SoundPlayer(stream);
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
+
+        public void Play() => soundPlayer.Play();
+
+        public void Stop() => soundPlayer.Stop();
+
+        public void Dispose()
+        {
+            try
+            {
+                soundPlayer.Stop();
+            }
+            catch
+            {
+            }
+
+            soundPlayer.Dispose();
+            stream.Dispose();
+        }
+    }
+
     private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
         (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
     private static string GetVgmsFolder(IResourcePathProvider resourcePathProvider = null) =>
@@ -27,13 +74,10 @@ public static class SoundUtility_vgmstream
     private static string GetVgmsPath(IResourcePathProvider resourcePathProvider = null) =>
         Path.Combine(GetVgmsFolder(resourcePathProvider), "vgmstream-cli.exe");
 
-    private static string resourcesFolder => GetResourcesFolder();
-    private static string vgmsFolder => GetVgmsFolder();
-    private static string vgmsPath => GetVgmsPath();
-
-    private static SoundPlayer player;
-    private static uint? playerSoundAssetId;
-    private static MemoryStream playerStream;
+    private static IVgmstreamSoundPlayer player;
+    private static SoundCacheKey? playerSoundCacheKey;
+    private static long playbackGeneration;
+    private static bool disposed;
 
     public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) => File.Exists(GetVgmsPath(resourcePathProvider));
 
@@ -42,57 +86,26 @@ public static class SoundUtility_vgmstream
         DownloadVgmstreamAsync().GetAwaiter().GetResult();
     }
 
-    public static async Task DownloadVgmstreamAsync(
+    public static Task DownloadVgmstreamAsync(
         IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        DownloadVgmstreamAsync(
+            progress,
+            resourcePathProvider: null,
+            processRunner: null,
+            cancellationToken: cancellationToken);
+
+    internal static async Task DownloadVgmstreamAsync(
+        IProgress<OperationProgress> progress,
+        IResourcePathProvider resourcePathProvider,
+        IExternalProcessRunner processRunner = null,
         CancellationToken cancellationToken = default)
     {
-        string destZipPath = Path.Combine(resourcesFolder, $"vgmstream-win-{Guid.NewGuid():N}.zip");
-
-        try
-        {
-            Directory.CreateDirectory(vgmsFolder);
-
-            await ExternalProcessRunner.Default.DownloadFileAsync(
-                VgmstreamDownloadUrl,
-                destZipPath,
-                progress,
-                cancellationToken).ConfigureAwait(false);
-
-            progress?.Report(OperationProgress.Indeterminate("Extracting vgmstream..."));
-            await Task.Run(() => ZipFile.ExtractToDirectory(destZipPath, vgmsFolder, overwriteFiles: true), cancellationToken)
-                .ConfigureAwait(false);
-
-            string patchPath = Path.Combine(resourcesFolder, "vgmstream_ip_fix.zip");
-            if (!File.Exists(patchPath))
-                throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
-
-            await Task.Run(() => ZipFile.ExtractToDirectory(patchPath, vgmsFolder, overwriteFiles: true), cancellationToken)
-                .ConfigureAwait(false);
-
-            if (!File.Exists(vgmsPath))
-                throw new FileNotFoundException("vgmstream-cli.exe was not found after extraction.", vgmsPath);
-        }
-        finally
-        {
-            SoundUtility_ffmpeg.TryDeleteFile(destZipPath);
-        }
-    }
-
-    public static async Task<bool> EnsureInstalledAsync(
-        IProgress<OperationProgress> progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (IsInstalled())
-            return true;
-
         await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (IsInstalled())
-                return true;
-
-            await DownloadVgmstreamAsync(progress, cancellationToken).ConfigureAwait(false);
-            return IsInstalled();
+            await DownloadVgmstreamCoreAsync(progress, resourcePathProvider, processRunner, cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -100,7 +113,116 @@ public static class SoundUtility_vgmstream
         }
     }
 
-    private static bool InitVgmstream(IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
+    private static async Task DownloadVgmstreamCoreAsync(
+        IProgress<OperationProgress> progress,
+        IResourcePathProvider resourcePathProvider,
+        IExternalProcessRunner processRunner,
+        CancellationToken cancellationToken)
+    {
+        var runner = processRunner ?? ExternalProcessRunner.Default;
+        string targetResourcesFolder = GetResourcesFolder(resourcePathProvider);
+        string targetVgmsFolder = GetVgmsFolder(resourcePathProvider);
+        string patchPath = Path.Combine(targetResourcesFolder, "vgmstream_ip_fix.zip");
+
+        string tempFolder = Path.Combine(targetResourcesFolder, $"vgmstream-temp-{Guid.NewGuid():N}");
+        string stagingFolder = Path.Combine(targetResourcesFolder, $"vgmstream-staging-{Guid.NewGuid():N}");
+        string backupFolder = Path.Combine(targetResourcesFolder, $"vgmstream-backup-{Guid.NewGuid():N}");
+
+        try
+        {
+            Directory.CreateDirectory(targetResourcesFolder);
+
+            if (!File.Exists(patchPath))
+                throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
+
+            Directory.CreateDirectory(tempFolder);
+            Directory.CreateDirectory(stagingFolder);
+
+            string destZipPath = Path.Combine(tempFolder, "vgmstream-win.zip");
+
+            await runner.DownloadFileAsync(
+                VgmstreamDownloadUrl,
+                destZipPath,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            progress?.Report(OperationProgress.Indeterminate("Extracting vgmstream..."));
+            await Task.Run(() => ZipFile.ExtractToDirectory(destZipPath, stagingFolder, overwriteFiles: true), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!File.Exists(patchPath))
+                throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
+
+            await Task.Run(() => ZipFile.ExtractToDirectory(patchPath, stagingFolder, overwriteFiles: true), cancellationToken)
+                .ConfigureAwait(false);
+
+            string stagedVgmsPath = Path.Combine(stagingFolder, "vgmstream-cli.exe");
+            if (!File.Exists(stagedVgmsPath))
+                throw new FileNotFoundException("vgmstream-cli.exe was not found after extraction.", stagedVgmsPath);
+
+            if (Directory.Exists(targetVgmsFolder))
+                Directory.Move(targetVgmsFolder, backupFolder);
+
+            try
+            {
+                Directory.Move(stagingFolder, targetVgmsFolder);
+            }
+            catch
+            {
+                if (Directory.Exists(backupFolder) && !Directory.Exists(targetVgmsFolder))
+                    Directory.Move(backupFolder, targetVgmsFolder);
+
+                throw;
+            }
+
+            if (Directory.Exists(backupFolder))
+                SoundUtility_ffmpeg.TryDeleteDirectory(backupFolder);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteDirectory(stagingFolder);
+            SoundUtility_ffmpeg.TryDeleteDirectory(tempFolder);
+        }
+    }
+
+    public static Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        EnsureInstalledAsync(
+            progress,
+            resourcePathProvider: null,
+            processRunner: null,
+            cancellationToken: cancellationToken);
+
+    internal static async Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress,
+        IResourcePathProvider resourcePathProvider,
+        IExternalProcessRunner processRunner = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsInstalled(resourcePathProvider))
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled(resourcePathProvider))
+                return true;
+
+            await DownloadVgmstreamCoreAsync(progress, resourcePathProvider, processRunner, cancellationToken)
+                .ConfigureAwait(false);
+            return IsInstalled(resourcePathProvider);
+        }
+        finally
+        {
+            initializationLock.Release();
+        }
+    }
+
+    internal static bool InitVgmstream(
+        IArchivePromptService promptService = null,
+        IResourcePathProvider resourcePathProvider = null,
+        IExternalProcessRunner processRunner = null)
     {
         if (IsInstalled(resourcePathProvider))
             return true;
@@ -114,7 +236,12 @@ public static class SoundUtility_vgmstream
         if (!shouldDownload)
             return false;
 
-        DownloadVgmstream();
+        DownloadVgmstreamAsync(
+            progress: null,
+            resourcePathProvider: resourcePathProvider,
+            processRunner: processRunner)
+            .GetAwaiter()
+            .GetResult();
         return IsInstalled(resourcePathProvider);
     }
 
@@ -207,13 +334,18 @@ public static class SoundUtility_vgmstream
     public static void ExportToFile(AssetSound asset, Archive archive, string fileName, IArchivePromptService promptService = null)
     {
         var prompts = promptService ?? archive?.Host.Prompts ?? ArchiveHostDefaults.Current.Prompts;
+        var resources = archive?.Host.Resources;
 
         try
         {
-            if (!InitVgmstream(prompts, archive?.Host.Resources))
+            if (!InitVgmstream(prompts, resources))
                 return;
 
-            ExportToFileAsync(archive.GetSoundData(asset.assetID, asset.Data), fileName)
+            ExportToFileAsync(
+                archive.GetSoundData(asset.assetID, asset.Data),
+                fileName,
+                processRunner: null,
+                resourcePathProvider: resources)
                 .GetAwaiter()
                 .GetResult();
         }
@@ -245,12 +377,15 @@ public static class SoundUtility_vgmstream
         IProgress<OperationProgress> progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!IsInstalled(resourcePathProvider) && !await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+        if (!IsInstalled(resourcePathProvider) &&
+            !await EnsureInstalledAsync(progress, resourcePathProvider, processRunner, cancellationToken).ConfigureAwait(false))
+        {
             return;
+        }
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_export_{Guid.NewGuid():N}");
         string tempInPath = Path.Combine(tempDir, "sound_in");
-        bool succeeded = false;
+        string tempOutPath = Path.Combine(tempDir, "sound_out.wav");
 
         try
         {
@@ -259,34 +394,43 @@ public static class SoundUtility_vgmstream
 
             await ConvertVgmstreamAsync(
                 tempInPath,
-                fileName,
+                tempOutPath,
                 processRunner: processRunner,
                 resourcePathProvider: resourcePathProvider,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            if (!File.Exists(fileName))
+            if (!File.Exists(tempOutPath))
                 throw new InvalidOperationException("vgmstream did not produce the expected output file.");
 
-            succeeded = true;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string outputDirectory = Path.GetDirectoryName(fileName);
+            if (!string.IsNullOrEmpty(outputDirectory))
+                Directory.CreateDirectory(outputDirectory);
+
+            File.Move(tempOutPath, fileName, overwrite: true);
         }
         finally
         {
             SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
-            if (!succeeded)
-                SoundUtility_ffmpeg.TryDeleteFile(fileName);
         }
     }
 
     public static void PlaySound(AssetSound asset, Archive archive, IArchivePromptService promptService = null)
     {
         var prompts = promptService ?? archive?.Host.Prompts ?? ArchiveHostDefaults.Current.Prompts;
+        var resources = archive?.Host.Resources;
 
         try
         {
-            if (!InitVgmstream(prompts, archive?.Host.Resources))
+            if (!InitVgmstream(prompts, resources))
                 return;
 
-            PlaySoundAsync(asset.assetID, archive.GetSoundData(asset.assetID, asset.Data))
+            PlaySoundAsync(
+                asset.assetID,
+                archive.GetSoundData(asset.assetID, asset.Data),
+                processRunner: null,
+                resourcePathProvider: resources)
                 .GetAwaiter()
                 .GetResult();
         }
@@ -296,70 +440,124 @@ public static class SoundUtility_vgmstream
         }
     }
 
-    public static async Task PlaySoundAsync(
+    public static Task PlaySoundAsync(
         uint assetId,
         byte[] soundData,
         IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        PlaySoundAsync(
+            assetId,
+            soundData,
+            processRunner: null,
+            resourcePathProvider: null,
+            playerFactory: null,
+            progress: progress,
+            cancellationToken: cancellationToken);
+
+    internal static async Task PlaySoundAsync(
+        uint assetId,
+        byte[] soundData,
+        IExternalProcessRunner processRunner,
+        IResourcePathProvider resourcePathProvider = null,
+        Func<byte[], IVgmstreamSoundPlayer> playerFactory = null,
+        IProgress<OperationProgress> progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+        lock (playerLock)
+        {
+            if (disposed)
+                return;
+        }
+
+        if (!IsInstalled(resourcePathProvider) &&
+            !await EnsureInstalledAsync(progress, resourcePathProvider, processRunner, cancellationToken).ConfigureAwait(false))
+        {
             return;
-
-        bool needsDecode;
-        lock (playerLock)
-        {
-            needsDecode = assetId != playerSoundAssetId || player == null;
         }
 
-        if (needsDecode)
-        {
-            string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_play_{Guid.NewGuid():N}");
-            string tempInPath = Path.Combine(tempDir, "sound_in");
-            string tempOutPath = Path.Combine(tempDir, "sound_out.wav");
-
-            try
-            {
-                Directory.CreateDirectory(tempDir);
-                await File.WriteAllBytesAsync(tempInPath, soundData, cancellationToken).ConfigureAwait(false);
-
-                await ConvertVgmstreamAsync(tempInPath, tempOutPath, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                if (!File.Exists(tempOutPath))
-                    throw new InvalidOperationException("vgmstream did not produce the expected WAV file.");
-
-                byte[] wavBytes = await File.ReadAllBytesAsync(tempOutPath, cancellationToken).ConfigureAwait(false);
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var stream = new MemoryStream(wavBytes);
-                var newPlayer = new SoundPlayer(stream);
-
-                lock (playerLock)
-                {
-                    DisposePlayer();
-                    playerStream = stream;
-                    player = newPlayer;
-                    playerSoundAssetId = assetId;
-                }
-            }
-            finally
-            {
-                SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
-            }
-        }
+        var cacheKey = CreateSoundCacheKey(assetId, soundData);
+        long requestGeneration;
 
         lock (playerLock)
         {
-            player?.Play();
+            if (disposed)
+                return;
+
+            requestGeneration = ++playbackGeneration;
+            if (player != null && playerSoundCacheKey == cacheKey)
+            {
+                player.Play();
+                return;
+            }
         }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_play_{Guid.NewGuid():N}");
+        string tempInPath = Path.Combine(tempDir, "sound_in");
+        string tempOutPath = Path.Combine(tempDir, "sound_out.wav");
+
+        byte[] wavBytes;
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            await File.WriteAllBytesAsync(tempInPath, soundData, cancellationToken).ConfigureAwait(false);
+
+            await ConvertVgmstreamAsync(
+                tempInPath,
+                tempOutPath,
+                processRunner: processRunner,
+                resourcePathProvider: resourcePathProvider,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempOutPath))
+                throw new InvalidOperationException("vgmstream did not produce the expected WAV file.");
+
+            wavBytes = await File.ReadAllBytesAsync(tempOutPath, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var createPlayer = playerFactory ?? (bytes => new SystemSoundPlayerWrapper(bytes));
+        var newPlayer = createPlayer(wavBytes);
+        bool installed = false;
+
+        try
+        {
+            lock (playerLock)
+            {
+                if (disposed || playbackGeneration != requestGeneration || cancellationToken.IsCancellationRequested)
+                    return;
+
+                DisposePlayer();
+                player = newPlayer;
+                playerSoundCacheKey = cacheKey;
+                installed = true;
+                player.Play();
+            }
+        }
+        finally
+        {
+            if (!installed)
+                newPlayer.Dispose();
+        }
+    }
+
+    private static SoundCacheKey CreateSoundCacheKey(uint assetId, byte[] soundData)
+    {
+        byte[] hash = SHA256.HashData(soundData ?? Array.Empty<byte>());
+        return new SoundCacheKey(assetId, Convert.ToHexString(hash));
     }
 
     public static void ClearSound()
     {
         lock (playerLock)
         {
+            playbackGeneration++;
             DisposePlayer();
-            playerSoundAssetId = null;
+            playerSoundCacheKey = null;
         }
     }
 
@@ -367,6 +565,7 @@ public static class SoundUtility_vgmstream
     {
         lock (playerLock)
         {
+            playbackGeneration++;
             player?.Stop();
         }
     }
@@ -375,8 +574,21 @@ public static class SoundUtility_vgmstream
     {
         lock (playerLock)
         {
+            disposed = true;
+            playbackGeneration++;
             DisposePlayer();
-            playerSoundAssetId = null;
+            playerSoundCacheKey = null;
+        }
+    }
+
+    internal static void ResetPlaybackStateForTests()
+    {
+        lock (playerLock)
+        {
+            playbackGeneration++;
+            DisposePlayer();
+            playerSoundCacheKey = null;
+            disposed = false;
         }
     }
 
@@ -385,9 +597,6 @@ public static class SoundUtility_vgmstream
         player?.Stop();
         player?.Dispose();
         player = null;
-
-        playerStream?.Dispose();
-        playerStream = null;
     }
 
     public static byte[] GenerateJawData(byte[] bytes, float multiplier, IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
