@@ -180,6 +180,30 @@ internal static class EvilHopCollectionMetadataRules
             typeof(EvilHop.Assets.RawParameter),
             nameof(EvilHop.Assets.RawParameter.Bytes),
             CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnalogDeflectionDynamicAsset),
+            nameof(EvilHop.Assets.AnalogDeflectionDynamicAsset.OutputIds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnalogDirectionDynamicAsset),
+            nameof(EvilHop.Assets.AnalogDirectionDynamicAsset.OutputIds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.LogicMissionDynamicAsset),
+            nameof(EvilHop.Assets.LogicMissionDynamicAsset.TaskIds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ILogicMissionDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ILogicMissionDynamicAsset.RequiredMissionIds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ILogicTaskDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ILogicTaskDynamicAsset.RequiredTaskIds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.UIBoxDynamicAsset),
+            nameof(EvilHop.Assets.UIBoxDynamicAsset.Parts),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
 
         // EvilHop Group and Wave 2 collections
         registry.RegisterProperty(
