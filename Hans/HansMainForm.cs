@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using System;
 using System.IO;
 using System.Linq;
@@ -37,8 +36,8 @@ public partial class HansMainForm : OwnerFocusForm
 
     private void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        OpenFileDialog openFile = new OpenFileDialog();
-        if (openFile.ShowDialog() == DialogResult.OK)
+        using OpenFileDialog openFile = new OpenFileDialog();
+        if (openFile.ShowDialog(this) == DialogResult.OK)
         {
             try
             {
@@ -90,8 +89,8 @@ public partial class HansMainForm : OwnerFocusForm
 
     private void saveAsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        SaveFileDialog saveFile = new SaveFileDialog();
-        if (saveFile.ShowDialog() == DialogResult.OK)
+        using SaveFileDialog saveFile = new SaveFileDialog();
+        if (saveFile.ShowDialog(this) == DialogResult.OK)
         {
             SaveTo(saveFile.FileName);
         }
@@ -140,7 +139,7 @@ public partial class HansMainForm : OwnerFocusForm
 
     private void buttonAdd_Click(object sender, EventArgs e)
     {
-        AddSectionDialog addSectionDialog = new AddSectionDialog();
+        using AddSectionDialog addSectionDialog = new AddSectionDialog();
         addSectionDialog.ShowDialog(this);
         if (addSectionDialog.OKed)
         {
@@ -168,77 +167,32 @@ public partial class HansMainForm : OwnerFocusForm
 
     private void buttonCopy_Click(object sender, EventArgs e)
     {
-        if (listBoxBlocks.SelectedIndex > -1)
+        int selectedIndex = listBoxBlocks.SelectedIndex;
+        if (saveFileManager.Blocks == null || selectedIndex < 0 || selectedIndex >= saveFileManager.Blocks.Count)
+            return;
+
+        if (!HansClipboardHelper.TryCopyBlock(saveFileManager.Blocks[selectedIndex], Clipboard.SetText, out string errorMessage))
         {
-            Clipboard.SetText(JsonConvert.SerializeObject(
-            (
-                saveFileManager.Blocks[listBoxBlocks.SelectedIndex].sectionIdentifier,
-                JsonConvert.SerializeObject(saveFileManager.Blocks[listBoxBlocks.SelectedIndex], Formatting.Indented)
-            ), Formatting.Indented));
+            MessageBox.Show("Error copying section: " + errorMessage);
         }
     }
 
     private void buttonPaste_Click(object sender, EventArgs e)
     {
-        try
-        {
-            (SaveFileSection, string) container = JsonConvert.DeserializeObject<(SaveFileSection, string)>(Clipboard.GetText());
-            
-            switch (container.Item1)
-            {
-                case SaveFileSection.CNTR:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_CNTR>(container.Item2));
-                    break;
-                case SaveFileSection.GDAT:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_GDAT>(container.Item2));
-                    break;
-                case SaveFileSection.LEDR:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_LEDR>(container.Item2));
-                    break;
-                case SaveFileSection.PLYR:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_PLYR>(container.Item2));
-                    break;
-                case SaveFileSection.PREF:
-                    switch (currentGame)
-                    {
-                        case SaveFileGame.Scooby:
-                            saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_PREF_Scooby>(container.Item2));
-                            break;
-                        case SaveFileGame.Movie:
-                        case SaveFileGame.Incredibles:
-                            saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_PREF_TSSM>(container.Item2));
-                            break;
-                        case SaveFileGame.BFBB:
-                            saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_PREF_BFBB>(container.Item2));
-                            break;
-                    }
-                    break;
-                case SaveFileSection.ROOM:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_ROOM>(container.Item2));
-                    break;
-                case SaveFileSection.SFIL:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_SFIL>(container.Item2));
-                    break;
-                case SaveFileSection.SVID:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_SVID>(container.Item2));
-                    break;
-                case SaveFileSection.Scene:
-                    saveFileManager.Blocks.Add(JsonConvert.DeserializeObject<Section_Scene>(container.Item2));
-                    break;
-                default:
-                    throw new Exception("Unknown section type");
-            }
+        if (saveFileManager.Blocks == null)
+            return;
 
-            Block b = saveFileManager.Blocks.Last();
-            if (b is Section_Scene scene)
-                listBoxBlocks.Items.Add(scene.SceneID);
-            else
-                listBoxBlocks.Items.Add(b.sectionIdentifier.ToString());
-        }
-        catch (Exception ex)
+        if (!HansClipboardHelper.TryPasteBlock(Clipboard.GetText, currentGame, out Block b, out string errorMessage))
         {
-            MessageBox.Show("Error pasting section: " + ex.Message + "\nAre you sure you have a section copied?");
+            MessageBox.Show("Error pasting section: " + errorMessage + "\nAre you sure you have a section copied?");
+            return;
         }
+
+        saveFileManager.Blocks.Add(b);
+        if (b is Section_Scene scene)
+            listBoxBlocks.Items.Add(scene.SceneID);
+        else
+            listBoxBlocks.Items.Add(b.sectionIdentifier.ToString());
     }
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
@@ -281,8 +235,11 @@ public partial class HansMainForm : OwnerFocusForm
     {
         if (propertyGridSectionEditor.SelectedObject is not Section_Scene scene)
             return;
-        if (!string.Equals(listBoxBlocks.Items[listBoxBlocks.SelectedIndex] as string, scene.SceneID, StringComparison.Ordinal))
-            listBoxBlocks.Items[listBoxBlocks.SelectedIndex] = scene.SceneID;
+        int selectedIndex = listBoxBlocks.SelectedIndex;
+        if (selectedIndex < 0 || selectedIndex >= listBoxBlocks.Items.Count)
+            return;
+        if (!string.Equals(listBoxBlocks.Items[selectedIndex] as string, scene.SceneID, StringComparison.Ordinal))
+            listBoxBlocks.Items[selectedIndex] = scene.SceneID;
         else if (scene.Instances == null || !scene.Instances.IsCurrent)
             listBoxBlocks_SelectedIndexChanged(s, EventArgs.Empty);
     }
