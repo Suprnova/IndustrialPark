@@ -87,7 +87,15 @@ public static class EvilHopCodecParityAllowlist
             Version: 1,
             Platform: null,
             ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented).")
+            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented)."),
+
+        new(
+            DynamicKind.FlameEmitter,
+            Game: GameVersion.TSSM,
+            Version: 4,
+            Platform: null,
+            ParityDivergenceCategory.KnownLayoutDivergence,
+            "Legacy DynaGObjectFlameEmitter checks Position != record.Data.Length instead of excluding trailing links, misreading 4 link bytes as Unknown44 on TSSM where EvilHop FormatProfile.FlameEmitterHasSound is false.")
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>
