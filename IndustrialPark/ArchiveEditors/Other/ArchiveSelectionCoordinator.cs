@@ -24,7 +24,7 @@ public sealed class ArchiveSelectionCoordinator
 
     public void QueueSelectionChanged(
         bool shouldClearOthers,
-        Action<Action> scheduleDeferred,
+        Func<Action, bool> scheduleDeferred,
         Action<int> applySelectionChanged)
     {
         ArgumentNullException.ThrowIfNull(applySelectionChanged);
@@ -35,14 +35,38 @@ public sealed class ArchiveSelectionCoordinator
             pendingClearOtherEditors = shouldClearOthers;
             int generation = selectionUpdateGeneration;
 
-            if (scheduleDeferred != null)
-                scheduleDeferred(() => applySelectionChanged(generation));
-            else
-                applySelectionChanged(generation);
+            bool scheduled = false;
+            try
+            {
+                if (scheduleDeferred != null)
+                {
+                    scheduled = scheduleDeferred(() => applySelectionChanged(generation));
+                }
+                else
+                {
+                    applySelectionChanged(generation);
+                    scheduled = true;
+                }
+            }
+            finally
+            {
+                if (!scheduled)
+                    RollbackPendingSelectionUpdateIfMatching(generation);
+            }
         }
         else if (!shouldClearOthers)
         {
             pendingClearOtherEditors = false;
+        }
+    }
+
+    private void RollbackPendingSelectionUpdateIfMatching(int generation)
+    {
+        if (selectionUpdatePending && selectionUpdateGeneration == generation)
+        {
+            selectionUpdatePending = false;
+            pendingClearOtherEditors = true;
+            selectionUpdateGeneration++;
         }
     }
 
