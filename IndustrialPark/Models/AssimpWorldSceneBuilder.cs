@@ -135,20 +135,36 @@ internal static class AssimpWorldSceneBuilder
             var vt = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), worldTransform);
             mesh.Vertices.Add(new System.Numerics.Vector3(vt.X, vt.Y, vt.Z));
 
+            var uvChannel = mesh.TextureCoordinateChannels[0];
             if (sectorVertexIndex < sectorUvs.Length)
             {
+                while (uvChannel.Count < mappedIndex)
+                    uvChannel.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+
                 Vertex2 uv = sectorUvs[sectorVertexIndex];
-                mesh.TextureCoordinateChannels[0].Add(new System.Numerics.Vector3(uv.X, uv.Y, 0f));
+                uvChannel.Add(new System.Numerics.Vector3(uv.X, uv.Y, 0f));
+            }
+            else if (uvChannel.Count > 0)
+            {
+                uvChannel.Add(new System.Numerics.Vector3(0f, 0f, 0f));
             }
 
+            var colorChannel = mesh.VertexColorChannels[0];
             if (sectorVertexIndex < sectorColors.Length)
             {
+                while (colorChannel.Count < mappedIndex)
+                    colorChannel.Add(new System.Numerics.Vector4(1f, 1f, 1f, 1f));
+
                 RenderWareFile.Color c = sectorColors[sectorVertexIndex];
-                mesh.VertexColorChannels[0].Add(new System.Numerics.Vector4(
+                colorChannel.Add(new System.Numerics.Vector4(
                     c.R / 255f,
                     c.G / 255f,
                     c.B / 255f,
                     c.A / 255f));
+            }
+            else if (colorChannel.Count > 0)
+            {
+                colorChannel.Add(new System.Numerics.Vector4(1f, 1f, 1f, 1f));
             }
 
             return mappedIndex;

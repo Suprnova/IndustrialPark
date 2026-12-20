@@ -6,6 +6,8 @@ using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -426,5 +428,260 @@ public class AssimpModuleGuardsTests
         Assert.Equal(3, mesh.VertexColorChannels[0].Count);
         Assert.Equal(3, mesh.TextureCoordinateChannels[0].Count);
         Assert.Equal(1, mesh.FaceCount);
+    }
+
+    private static PlaneSector_000A CreatePlaneSector(RWSection left, RWSection right)
+    {
+        var plane = (PlaneSector_000A)RuntimeHelpers.GetUninitializedObject(typeof(PlaneSector_000A));
+        plane.leftSection = left;
+        plane.rightSection = right;
+        return plane;
+    }
+
+    private static AtomicSector_0009 CreateAtomicSector(
+        Vertex3[] vertices,
+        RenderWareFile.Triangle[] triangles,
+        Vertex2[] uvs = null,
+        RenderWareFile.Color[] colors = null) =>
+        new()
+        {
+            atomicSectorStruct = new AtomicSectorStruct_0001
+            {
+                vertexArray = vertices,
+                triangleArray = triangles,
+                uvArray = uvs,
+                colorArray = colors
+            },
+            atomicSectorExtension = new Extension_0003()
+        };
+
+    private static World_000B CreateWorld(Material_0007[] materials, RWSection firstWorldChunk) =>
+        new()
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008(materials),
+            firstWorldChunk = firstWorldChunk,
+            worldExtension = new Extension_0003()
+        };
+
+    [Fact]
+    public void BuildExportScene_MultiSectorWorldWithOmittedThenPresentUvAndColorChannels_BackfillsDefaultsAndKeepsAlignment()
+    {
+        AtomicSector_0009 sectorWithoutAttributes = CreateAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)]);
+
+        AtomicSector_0009 sectorWithAttributes = CreateAtomicSector(
+            vertices: [new Vertex3(10f, 0f, 0f), new Vertex3(11f, 0f, 0f), new Vertex3(10f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)],
+            uvs: [new Vertex2(0.1f, 0.2f), new Vertex2(0.3f, 0.4f), new Vertex2(0.5f, 0.6f)],
+            colors:
+            [
+                new RenderWareFile.Color(255, 0, 0, 255),
+                new RenderWareFile.Color(0, 255, 0, 255),
+                new RenderWareFile.Color(0, 0, 255, 128)
+            ]);
+
+        World_000B world = CreateWorld(
+            [CreateRwMaterial()],
+            CreatePlaneSector(sectorWithoutAttributes, sectorWithAttributes));
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
+
+        Mesh mesh = Assert.Single(scene.Meshes);
+        Assert.Equal(6, mesh.VertexCount);
+        Assert.Equal(2, mesh.FaceCount);
+        Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Count);
+
+        Vector3 defaultUv = new(0f, 0f, 0f);
+        Vector4 defaultColor = new(1f, 1f, 1f, 1f);
+
+        Assert.Equal(new Vector3(0f, 0f, 0f), mesh.Vertices[0]);
+        Assert.Equal(new Vector3(1f, 0f, 0f), mesh.Vertices[1]);
+        Assert.Equal(new Vector3(0f, 1f, 0f), mesh.Vertices[2]);
+        Assert.Equal(new Vector3(10f, 0f, 0f), mesh.Vertices[3]);
+        Assert.Equal(new Vector3(11f, 0f, 0f), mesh.Vertices[4]);
+        Assert.Equal(new Vector3(10f, 1f, 0f), mesh.Vertices[5]);
+
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][0]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][1]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][2]);
+        Assert.Equal(new Vector3(0.1f, 0.2f, 0f), mesh.TextureCoordinateChannels[0][3]);
+        Assert.Equal(new Vector3(0.3f, 0.4f, 0f), mesh.TextureCoordinateChannels[0][4]);
+        Assert.Equal(new Vector3(0.5f, 0.6f, 0f), mesh.TextureCoordinateChannels[0][5]);
+
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][0]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][1]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][2]);
+        Assert.Equal(new Vector4(1f, 0f, 0f, 1f), mesh.VertexColorChannels[0][3]);
+        Assert.Equal(new Vector4(0f, 1f, 0f, 1f), mesh.VertexColorChannels[0][4]);
+        Assert.Equal(new Vector4(0f, 0f, 1f, 128f / 255f), mesh.VertexColorChannels[0][5]);
+    }
+
+    [Fact]
+    public void BuildExportScene_MultiSectorWorldWithPresentThenOmittedUvAndColorChannels_PadsTrailingDefaults()
+    {
+        AtomicSector_0009 sectorWithAttributes = CreateAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)],
+            uvs: [new Vertex2(0.25f, 0.5f), new Vertex2(0.75f, 0.5f), new Vertex2(0.5f, 1f)],
+            colors:
+            [
+                new RenderWareFile.Color(51, 102, 153, 255),
+                new RenderWareFile.Color(204, 153, 102, 255),
+                new RenderWareFile.Color(255, 255, 255, 0)
+            ]);
+
+        AtomicSector_0009 sectorWithoutAttributes = CreateAtomicSector(
+            vertices: [new Vertex3(5f, 0f, 0f), new Vertex3(6f, 0f, 0f), new Vertex3(5f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)]);
+
+        World_000B world = CreateWorld(
+            [CreateRwMaterial()],
+            CreatePlaneSector(sectorWithAttributes, sectorWithoutAttributes));
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
+
+        Mesh mesh = Assert.Single(scene.Meshes);
+        Assert.Equal(6, mesh.VertexCount);
+        Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Count);
+
+        Vector3 defaultUv = new(0f, 0f, 0f);
+        Vector4 defaultColor = new(1f, 1f, 1f, 1f);
+
+        Assert.Equal(new Vector3(0.25f, 0.5f, 0f), mesh.TextureCoordinateChannels[0][0]);
+        Assert.Equal(new Vector3(0.75f, 0.5f, 0f), mesh.TextureCoordinateChannels[0][1]);
+        Assert.Equal(new Vector3(0.5f, 1f, 0f), mesh.TextureCoordinateChannels[0][2]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][3]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][4]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][5]);
+
+        Assert.Equal(new Vector4(51f / 255f, 102f / 255f, 153f / 255f, 1f), mesh.VertexColorChannels[0][0]);
+        Assert.Equal(new Vector4(204f / 255f, 153f / 255f, 102f / 255f, 1f), mesh.VertexColorChannels[0][1]);
+        Assert.Equal(new Vector4(1f, 1f, 1f, 0f), mesh.VertexColorChannels[0][2]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][3]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][4]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][5]);
+    }
+
+    [Fact]
+    public void BuildExportScene_MultiSectorWorldWithTruncatedUvAndColorArrays_AlignsAttributesToOwningVertices()
+    {
+        // Triangle visits vertex 2 (out of range for both UV and color) before vertex 0 (in range for both)
+        // and vertex 1 (out of range for UV, in range for color).
+        AtomicSector_0009 leftSector = CreateAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(2f, 0f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 2, 0, 1)],
+            uvs: [new Vertex2(0.25f, 0.75f)],
+            colors:
+            [
+                new RenderWareFile.Color(64, 128, 192, 255),
+                new RenderWareFile.Color(255, 255, 0, 128)
+            ]);
+
+        AtomicSector_0009 rightSector = CreateAtomicSector(
+            vertices: [new Vertex3(3f, 0f, 0f), new Vertex3(4f, 0f, 0f), new Vertex3(5f, 0f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)],
+            uvs: [new Vertex2(0.5f, 0.5f), new Vertex2(1f, 0f)],
+            colors: []);
+
+        World_000B world = CreateWorld(
+            [CreateRwMaterial()],
+            CreatePlaneSector(leftSector, rightSector));
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
+
+        Mesh mesh = Assert.Single(scene.Meshes);
+        Assert.Equal(6, mesh.VertexCount);
+        Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Count);
+
+        Vector3 defaultUv = new(0f, 0f, 0f);
+        Vector4 defaultColor = new(1f, 1f, 1f, 1f);
+
+        Assert.Equal(new Vector3(2f, 0f, 0f), mesh.Vertices[0]);
+        Assert.Equal(new Vector3(0f, 0f, 0f), mesh.Vertices[1]);
+        Assert.Equal(new Vector3(1f, 0f, 0f), mesh.Vertices[2]);
+        Assert.Equal(new Vector3(3f, 0f, 0f), mesh.Vertices[3]);
+        Assert.Equal(new Vector3(4f, 0f, 0f), mesh.Vertices[4]);
+        Assert.Equal(new Vector3(5f, 0f, 0f), mesh.Vertices[5]);
+
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][0]);
+        Assert.Equal(new Vector3(0.25f, 0.75f, 0f), mesh.TextureCoordinateChannels[0][1]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][2]);
+        Assert.Equal(new Vector3(0.5f, 0.5f, 0f), mesh.TextureCoordinateChannels[0][3]);
+        Assert.Equal(new Vector3(1f, 0f, 0f), mesh.TextureCoordinateChannels[0][4]);
+        Assert.Equal(defaultUv, mesh.TextureCoordinateChannels[0][5]);
+
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][0]);
+        Assert.Equal(new Vector4(64f / 255f, 128f / 255f, 192f / 255f, 1f), mesh.VertexColorChannels[0][1]);
+        Assert.Equal(new Vector4(1f, 1f, 0f, 128f / 255f), mesh.VertexColorChannels[0][2]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][3]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][4]);
+        Assert.Equal(defaultColor, mesh.VertexColorChannels[0][5]);
+    }
+
+    [Fact]
+    public void BuildExportScene_MultiSectorWorld_KeepsUnusedUvAndColorChannelsIndependentAndEmpty()
+    {
+        // Material 0: UVs in sector A, omitted in sector B, no colors anywhere.
+        // Material 1: omitted in sector A, colors in sector C, no UVs anywhere.
+        // Material 2: neither UVs nor colors in any sector.
+        AtomicSector_0009 sectorA = CreateAtomicSector(
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(0, 0, 1, 2)],
+            uvs: [new Vertex2(0.1f, 0.2f), new Vertex2(0.3f, 0.4f), new Vertex2(0.5f, 0.6f)],
+            colors: null);
+
+        AtomicSector_0009 sectorB = CreateAtomicSector(
+            vertices: [new Vertex3(2f, 0f, 0f), new Vertex3(3f, 0f, 0f), new Vertex3(2f, 1f, 0f)],
+            triangles:
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(1, 0, 1, 2),
+                new RenderWareFile.Triangle(2, 0, 1, 2)
+            ],
+            uvs: null,
+            colors: null);
+
+        AtomicSector_0009 sectorC = CreateAtomicSector(
+            vertices: [new Vertex3(4f, 0f, 0f), new Vertex3(5f, 0f, 0f), new Vertex3(4f, 1f, 0f)],
+            triangles: [new RenderWareFile.Triangle(1, 0, 1, 2)],
+            uvs: null,
+            colors:
+            [
+                new RenderWareFile.Color(10, 20, 30, 255),
+                new RenderWareFile.Color(40, 50, 60, 255),
+                new RenderWareFile.Color(70, 80, 90, 255)
+            ]);
+
+        World_000B world = CreateWorld(
+            [CreateRwMaterial(), CreateRwMaterial(), CreateRwMaterial()],
+            CreatePlaneSector(sectorA, CreatePlaneSector(sectorB, sectorC)));
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
+
+        Assert.Equal(3, scene.MeshCount);
+
+        Mesh uvOnlyMesh = scene.Meshes[0];
+        Assert.Equal(6, uvOnlyMesh.VertexCount);
+        Assert.Equal(6, uvOnlyMesh.TextureCoordinateChannels[0].Count);
+        Assert.Empty(uvOnlyMesh.VertexColorChannels[0]);
+        Assert.Equal(new Vector3(0.1f, 0.2f, 0f), uvOnlyMesh.TextureCoordinateChannels[0][0]);
+        Assert.Equal(new Vector3(0f, 0f, 0f), uvOnlyMesh.TextureCoordinateChannels[0][3]);
+
+        Mesh colorOnlyMesh = scene.Meshes[1];
+        Assert.Equal(6, colorOnlyMesh.VertexCount);
+        Assert.Empty(colorOnlyMesh.TextureCoordinateChannels[0]);
+        Assert.Equal(6, colorOnlyMesh.VertexColorChannels[0].Count);
+        Assert.Equal(new Vector4(1f, 1f, 1f, 1f), colorOnlyMesh.VertexColorChannels[0][0]);
+        Assert.Equal(new Vector4(10f / 255f, 20f / 255f, 30f / 255f, 1f), colorOnlyMesh.VertexColorChannels[0][3]);
+
+        Mesh neitherChannelMesh = scene.Meshes[2];
+        Assert.Equal(3, neitherChannelMesh.VertexCount);
+        Assert.Empty(neitherChannelMesh.TextureCoordinateChannels[0]);
+        Assert.Empty(neitherChannelMesh.VertexColorChannels[0]);
     }
 }
