@@ -172,4 +172,69 @@ public class ImportTexturesCoordinatorTests
                 transFix: false,
                 cancellationToken: cts.Token));
     }
+
+    [Fact]
+    public async Task RunTextureImportAsync_PropagatesHostCancellationThroughCoordinatorAndSuppressesErrorPrompt()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource();
+        using var coordinator = new AsyncProgressCoordinator();
+        string shownError = null;
+
+        Task<(List<AssetRecord> Records, bool overwrite)> importTask = ImportTextures.RunTextureImportAsync(
+            coordinator,
+            async (_, ct) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+                return [];
+            },
+            overwrite: true,
+            cancellationToken: cts.Token,
+            canShowUi: () => true,
+            showError: msg => shownError = msg);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        cts.Cancel();
+
+        var (records, overwrite) = await importTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Null(records);
+        Assert.False(overwrite);
+        Assert.Null(shownError);
+    }
+
+    [Fact]
+    public async Task RunTextureImportAsync_GuardsPostAwaitErrorPromptAgainstClosingOrCanceledState()
+    {
+        using var coordinator = new AsyncProgressCoordinator();
+
+        bool allowUi = true;
+        string suppressedError = null;
+        var suppressed = await ImportTextures.RunTextureImportAsync(
+            coordinator,
+            (_, _) =>
+            {
+                allowUi = false;
+                return Task.FromException<List<AssetRecord>>(new InvalidOperationException("bad texture"));
+            },
+            overwrite: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => allowUi,
+            showError: msg => suppressedError = msg);
+
+        Assert.Null(suppressed.Records);
+        Assert.Null(suppressedError);
+
+        string shownError = null;
+        var shown = await ImportTextures.RunTextureImportAsync(
+            coordinator,
+            (_, _) => Task.FromException<List<AssetRecord>>(new InvalidOperationException("bad texture")),
+            overwrite: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => true,
+            showError: msg => shownError = msg);
+
+        Assert.Null(shown.Records);
+        Assert.Contains("bad texture", shownError);
+    }
 }

@@ -121,10 +121,12 @@ public abstract partial class Collis_Shared
         return (ushort)value;
     }
 
-    protected void Assert(bool condition)
+    protected void Assert(bool condition, string message)
     {
         if (!condition)
-            throw new Exception();
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(message)
+                ? "Collision tree internal invariant failed."
+                : message);
     }
 
     protected void SETCOORD(ref Vector3 v, int size, float value) =>

@@ -1269,7 +1269,7 @@ public sealed class EditorAsyncGenerationGuardTests
 
             Assert.Same(editor, getLatestNative.Target);
             Assert.Same(replacementAsset.Native, getLatestNative());
-            var lastQuickKey = GetPrivateField<TexturePreviewQuickKey?>(previewController, "lastDecodedQuickKey");
+            var lastQuickKey = previewController.LastDecodedQuickKey;
             Assert.True(lastQuickKey.HasValue);
             Assert.Same(replacementAsset.Native, lastQuickKey.Value.Native);
         });

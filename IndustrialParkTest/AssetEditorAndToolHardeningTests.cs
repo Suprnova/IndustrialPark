@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -327,6 +328,187 @@ public class AssetEditorAndToolHardeningTests
         }
     }
 
+    [Fact]
+    public async Task RemoteControl_ResolveGameRootDirectory_AndRunGameAsync_RejectShallowPathsWithInvalidOperationException()
+    {
+        string rootOnly = Path.GetPathRoot(Path.GetTempPath());
+        string[] shallowPaths =
+        [
+            null,
+            "",
+            "   ",
+            "hb01.hip",
+            Path.Combine("hb", "hb01.hip"),
+            Path.Combine("files", "hb", "hb01.hip"),
+            Path.Combine(rootOnly, "hb01.hip"),
+            Path.Combine(rootOnly, "hb", "hb01.hip"),
+        ];
+
+        foreach (var path in shallowPaths)
+        {
+            Assert.Throws<InvalidOperationException>(() => RemoteControl.ResolveGameRootDirectory(path));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => RemoteControl.RunGameAsync(GameVersion.BFBB, Platform.GameCube, path, TestContext.Current.CancellationToken));
+        }
+
+        string validRoot = Path.Combine(Path.GetTempPath(), "ip_game_root");
+        string validHipPath = Path.Combine(validRoot, "files", "hb", "hb01.hip");
+        Assert.Equal(validRoot, RemoteControl.ResolveGameRootDirectory(validHipPath));
+    }
+
+    [Fact]
+    public void RemoteControl_LocaleInvariantLevelCasingAndIniMatching_WorksUnderTurkishCulture()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            var turkish = CultureInfo.GetCultureInfo("tr-TR");
+            CultureInfo.CurrentCulture = turkish;
+            CultureInfo.CurrentUICulture = turkish;
+
+            Assert.Equal("IN01", RemoteControl.GetLevelNameFromHipPath(Path.Combine("game", "files", "in", "in01.hip")));
+            Assert.Equal("HB01", RemoteControl.GetLevelNameFromHipPath(Path.Combine("game", "files", "hb", "hb01.hip")));
+
+            string upperInIni = Path.Combine("game", "files", "IN.INI");
+            string upperIn2Ini = Path.Combine("game", "files", "IN2.INI");
+            string unrelatedIni = Path.Combine("game", "files", "other.ini");
+
+            Assert.Equal(upperInIni, RemoteControl.FindGameIniFile([unrelatedIni, upperInIni]));
+            Assert.Equal(upperIn2Ini, RemoteControl.FindGameIniFile([unrelatedIni, upperIn2Ini]));
+            Assert.Null(RemoteControl.FindGameIniFile([unrelatedIni]));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
+    }
+
+    [Fact]
+    public void RemoteControl_ApplyBootLevelToIniLines_MatchesExactBootKeyCaseInsensitivelyAndPreservesOtherKeys()
+    {
+        string[] original =
+        [
+            "BOOT_MOVIE=1",
+            "BOOTLEVEL=ORIGINAL",
+            "#BOOT=COMMENTED",
+            "  boot=hb00",
+            "BOOT=SECOND_SHOULD_STAY",
+        ];
+
+        string[] updated = RemoteControl.ApplyBootLevelToIniLines(original, "JF01");
+
+        // Input array is not mutated.
+        Assert.Equal("  boot=hb00", original[3]);
+
+        // Only the first exact BOOT= line is replaced; BOOT_MOVIE= and BOOTLEVEL= stay untouched.
+        Assert.Equal("BOOT_MOVIE=1", updated[0]);
+        Assert.Equal("BOOTLEVEL=ORIGINAL", updated[1]);
+        Assert.Equal("#BOOT=COMMENTED", updated[2]);
+        Assert.Equal("BOOT=JF01", updated[3]);
+        Assert.Equal("BOOT=SECOND_SHOULD_STAY", updated[4]);
+    }
+
+    [Fact]
+    public async Task RemoteControl_RunGameAsync_PreservesAndRestoresIniOnCancelOrLaunchFailure()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ip_rc_hardening_" + Guid.NewGuid().ToString("N"));
+        string filesDir = Path.Combine(tempRoot, "files");
+        string levelDir = Path.Combine(filesDir, "hb");
+        string sysDir = Path.Combine(tempRoot, "sys");
+        string dolphinExe = Path.Combine(tempRoot, "Dolphin.exe");
+        string dolPath = Path.Combine(sysDir, "main.dol");
+        string hipPath = Path.Combine(levelDir, "jf01.hip");
+        string iniPath = Path.Combine(filesDir, "SB.INI");
+        const string initialIniContent = "BOOT_MOVIE=1\nBOOT=HB00\n";
+
+        var previousController = RemoteControl.ProcessController;
+        var previousDolphinPath = RemoteControl.DolphinPath;
+
+        try
+        {
+            Directory.CreateDirectory(levelDir);
+            Directory.CreateDirectory(sysDir);
+            File.WriteAllText(dolphinExe, "fake dolphin");
+            File.WriteAllText(dolPath, "fake dol");
+            File.WriteAllText(hipPath, "fake hip");
+            File.WriteAllText(iniPath, initialIniContent);
+
+            RemoteControl.DolphinPath = dolphinExe;
+
+            // 1. Cancellation during CloseDolphinAsync must leave INI untouched.
+            var hungProcess = new FakeManagedProcess { HasExitedValue = false, NeverExitsAsync = true };
+            RemoteControl.ProcessController = new FakeProcessController([hungProcess]);
+            using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(30)))
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => RemoteControl.RunGameAsync(GameVersion.BFBB, Platform.GameCube, hipPath, cts.Token));
+            }
+            Assert.Equal(initialIniContent, File.ReadAllText(iniPath));
+
+            // 2. ProcessController.Start returning null must roll back INI to original contents.
+            RemoteControl.ProcessController = new FakeProcessController([], startFactory: _ => null);
+            await Assert.ThrowsAsync<Exception>(
+                () => RemoteControl.RunGameAsync(GameVersion.BFBB, Platform.GameCube, hipPath, TestContext.Current.CancellationToken));
+            Assert.Equal(initialIniContent, File.ReadAllText(iniPath));
+
+            // 3. ProcessController.Start throwing must roll back INI to original contents.
+            RemoteControl.ProcessController = new FakeProcessController([], startFactory: _ => throw new InvalidOperationException("Failed to start Dolphin"));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => RemoteControl.RunGameAsync(GameVersion.BFBB, Platform.GameCube, hipPath, TestContext.Current.CancellationToken));
+            Assert.Equal(initialIniContent, File.ReadAllText(iniPath));
+
+            // 4. ExecuteDolAsync internal overload skips beforeLaunch on close timeout and triggers rollback on Start failure.
+            bool beforeLaunchCalled = false;
+            bool rollbackCalled = false;
+            var hungForDol = new FakeManagedProcess { HasExitedValue = false, NeverExitsAsync = true };
+            RemoteControl.ProcessController = new FakeProcessController([hungForDol]);
+            await Assert.ThrowsAsync<TimeoutException>(
+                () => RemoteControl.ExecuteDolAsync(
+                    dolPath,
+                    TimeSpan.FromMilliseconds(40),
+                    beforeLaunch: () => beforeLaunchCalled = true,
+                    onLaunchFailed: () => rollbackCalled = true,
+                    cancellationToken: TestContext.Current.CancellationToken));
+            Assert.False(beforeLaunchCalled);
+            Assert.False(rollbackCalled);
+
+            RemoteControl.ProcessController = new FakeProcessController([], startFactory: _ => null);
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => RemoteControl.ExecuteDolAsync(
+                    dolPath,
+                    TimeSpan.FromSeconds(2),
+                    beforeLaunch: () => beforeLaunchCalled = true,
+                    onLaunchFailed: () => rollbackCalled = true,
+                    cancellationToken: TestContext.Current.CancellationToken));
+            Assert.True(beforeLaunchCalled);
+            Assert.True(rollbackCalled);
+
+            // 5. Successful launch persists updated BOOT= line and leaves BOOT_MOVIE= untouched.
+            var successController = new FakeProcessController([]);
+            RemoteControl.ProcessController = successController;
+            await RemoteControl.RunGameAsync(GameVersion.BFBB, Platform.GameCube, hipPath, TestContext.Current.CancellationToken);
+
+            string[] updatedLines = File.ReadAllLines(iniPath);
+            Assert.Equal(["BOOT_MOVIE=1", "BOOT=JF01"], updatedLines);
+            Assert.Single(successController.StartedProcesses);
+        }
+        finally
+        {
+            RemoteControl.ProcessController = previousController;
+            RemoteControl.DolphinPath = previousDolphinPath;
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
     #endregion
 
     #region DiscordRPCController lifecycle cleanup and null guard
@@ -434,6 +616,82 @@ public class AssetEditorAndToolHardeningTests
             DiscordRPCController.ArchiveEditorsProvider = previousProvider;
             Program.ArchiveManager = previousArchiveManager;
         }
+    }
+
+    [Fact]
+    public void DiscordRPCController_ExecuteTimerTick_RestartsAfterExceptionAndStaysStoppedWhenCleared()
+    {
+        // 1. Poll throwing must be caught and still restart the timer when it remains current.
+        int stopCount = 0;
+        int startCount = 0;
+        var ex = Record.Exception((Action)(() => DiscordRPCController.ExecuteTimerTick(
+            stopTimer: () => stopCount++,
+            pollActiveWindow: () => throw new ObjectDisposedException("ArchiveEditor"),
+            isTimerStillCurrent: () => true,
+            startTimer: () => startCount++)));
+
+        Assert.Null(ex);
+        Assert.Equal(1, stopCount);
+        Assert.Equal(1, startCount);
+
+        // 2. When CleanupResources clears timer1 during a tick, the timer must stay stopped.
+        bool timerIsCurrent = true;
+        int stopCountCleared = 0;
+        int startCountCleared = 0;
+        var clearedEx = Record.Exception((Action)(() => DiscordRPCController.ExecuteTimerTick(
+            stopTimer: () => stopCountCleared++,
+            pollActiveWindow: () => timerIsCurrent = false,
+            isTimerStillCurrent: () => timerIsCurrent,
+            startTimer: () => startCountCleared++)));
+
+        Assert.Null(clearedEx);
+        Assert.Equal(1, stopCountCleared);
+        Assert.Equal(0, startCountCleared);
+
+        // 3. ObjectDisposedException on startTimer must be swallowed safely.
+        var disposedStartEx = Record.Exception((Action)(() => DiscordRPCController.ExecuteTimerTick(
+            stopTimer: () => { },
+            pollActiveWindow: () => { },
+            isTimerStillCurrent: () => true,
+            startTimer: () => throw new ObjectDisposedException("Timer"))));
+
+        Assert.Null(disposedStartEx);
+    }
+
+    [Fact]
+    public void DiscordRPCController_FindFocusedEditor_SnapshotsListSkipsDisposedAndCatchesFocusExceptions()
+    {
+        var disposedEditor = new FakeEditorState("disposed.hip", isUnavailable: true, hasFocus: true);
+        var throwingDisposedEditor = new FakeEditorState("throwing_disposed.hip", isUnavailable: false, throwOnFocus: () => new ObjectDisposedException("ArchiveEditor"));
+        var throwingInvalidOpEditor = new FakeEditorState("throwing_invalidop.hip", isUnavailable: false, throwOnFocus: () => new InvalidOperationException("Handle destroyed"));
+        var liveMutatingEditor = new FakeEditorState("mutating.hip", isUnavailable: false, hasFocus: false);
+        var focusedEditor = new FakeEditorState("hb01.hip", isUnavailable: false, hasFocus: true);
+
+        var editors = new List<FakeEditorState>
+        {
+            null,
+            disposedEditor,
+            throwingDisposedEditor,
+            throwingInvalidOpEditor,
+            liveMutatingEditor,
+            focusedEditor,
+        };
+
+        liveMutatingEditor.OnFocusCheck = () => editors.Remove(liveMutatingEditor);
+
+        var result = DiscordRPCController.FindFocusedEditor(
+            editors,
+            static e => e.IsUnavailable,
+            static e => e.CheckFocus());
+
+        Assert.Same(focusedEditor, result);
+        Assert.Equal(0, disposedEditor.FocusChecks);
+        Assert.Equal(1, throwingDisposedEditor.FocusChecks);
+        Assert.Equal(1, throwingInvalidOpEditor.FocusChecks);
+        Assert.Equal(1, liveMutatingEditor.FocusChecks);
+        Assert.Equal(1, focusedEditor.FocusChecks);
+
+        Assert.Null(DiscordRPCController.FindFocusedEditor<FakeEditorState>(null, static _ => false, static _ => true));
     }
 
     #endregion
@@ -700,13 +958,45 @@ public class AssetEditorAndToolHardeningTests
         }
     }
 
+    private sealed class FakeEditorState
+    {
+        private readonly bool hasFocus;
+        private readonly Func<Exception> throwOnFocus;
+
+        public FakeEditorState(string name, bool isUnavailable, bool hasFocus = false, Func<Exception> throwOnFocus = null)
+        {
+            Name = name;
+            IsUnavailable = isUnavailable;
+            this.hasFocus = hasFocus;
+            this.throwOnFocus = throwOnFocus;
+        }
+
+        public string Name { get; }
+        public bool IsUnavailable { get; }
+        public int FocusChecks { get; private set; }
+        public Action OnFocusCheck { get; set; }
+
+        public bool CheckFocus()
+        {
+            FocusChecks++;
+            OnFocusCheck?.Invoke();
+            if (throwOnFocus != null)
+                throw throwOnFocus();
+            return hasFocus;
+        }
+    }
+
     private sealed class FakeProcessController : RemoteControl.IProcessController
     {
         private readonly RemoteControl.IManagedProcess[] existingProcesses;
+        private readonly Func<ProcessStartInfo, RemoteControl.IManagedProcess> startFactory;
 
-        public FakeProcessController(RemoteControl.IManagedProcess[] existingProcesses)
+        public FakeProcessController(
+            RemoteControl.IManagedProcess[] existingProcesses,
+            Func<ProcessStartInfo, RemoteControl.IManagedProcess> startFactory = null)
         {
             this.existingProcesses = existingProcesses;
+            this.startFactory = startFactory;
         }
 
         public List<FakeManagedProcess> StartedProcesses { get; } = new();
@@ -717,6 +1007,9 @@ public class AssetEditorAndToolHardeningTests
         public RemoteControl.IManagedProcess Start(ProcessStartInfo startInfo)
         {
             LastStartInfo = startInfo;
+            if (startFactory != null)
+                return startFactory(startInfo);
+
             var started = new FakeManagedProcess();
             StartedProcesses.Add(started);
             return started;

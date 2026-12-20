@@ -20,7 +20,6 @@ namespace IndustrialPark.Randomizer
         private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
         private readonly RandomizerRunCoordinator runCoordinator;
         private ProgressBar activeProgressBar;
-        private bool closeAfterRunCompletes;
         private Randomizer randomizer;
         private string pathToSettings => Path.Combine(MainForm.PathToUserFolder, "randomizer_settings.json");
         private string heavyModManagerPath;
@@ -70,11 +69,17 @@ namespace IndustrialPark.Randomizer
             return lifecycleCoordinator.RunUpdateCheckAsync(
                 async ct =>
                 {
-                    if (await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this) == UpdateStatus.Downloaded &&
-                        !IsDisposed && !Disposing && !lifecycleCoordinator.IsShutdownRequested)
+                    UpdateStatus status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this);
+                    if (status != UpdateStatus.Downloaded)
+                        return;
+
+                    if (ct.IsCancellationRequested || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
                     {
-                        AutomaticUpdater.CloseForUpdate(this, owner: this);
+                        AutomaticUpdater.DiscardPendingRelease();
+                        return;
                     }
+
+                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
                 },
                 isUiDisposed: () => IsDisposed || Disposing,
                 onError: ex => System.Diagnostics.Debug.WriteLine($"Failed to check for updates on startup: {ex.Message}"));
@@ -86,21 +91,20 @@ namespace IndustrialPark.Randomizer
             {
                 case RandomizerCloseAction.CancelRunAndDeferClose:
                     e.Cancel = true;
-                    closeAfterRunCompletes = true;
+                    lifecycleCoordinator.BeginDeferredClose();
                     runCoordinator.RequestCancel();
                     return;
 
                 case RandomizerCloseAction.CancelRunAndAllowClose:
-                    closeAfterRunCompletes = false;
                     runCoordinator.RequestCancel();
                     break;
 
                 case RandomizerCloseAction.AllowClose:
                 default:
-                    closeAfterRunCompletes = false;
                     break;
             }
 
+            lifecycleCoordinator.MarkClosing();
             lifecycleCoordinator.CancelShutdown();
             CloseProgressBarSafe(Interlocked.Exchange(ref activeProgressBar, null));
             RandomizerIoResult saveResult = RandomizerSettingsStore.SaveMenuSettings(
@@ -117,6 +121,9 @@ namespace IndustrialPark.Randomizer
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             CloseProgressBarSafe(Interlocked.Exchange(ref activeProgressBar, null));
+            lifecycleCoordinator.TryLaunchPendingUpdate(
+                AutomaticUpdater.StartApplyUpdateProcess,
+                onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
             lifecycleCoordinator.Dispose();
             base.OnFormClosed(e);
         }
@@ -187,7 +194,7 @@ namespace IndustrialPark.Randomizer
 
         private async void buttonPerform_Click(object sender, EventArgs e)
         {
-            if (runCoordinator.IsRunning || closeAfterRunCompletes || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+            if (runCoordinator.IsRunning || lifecycleCoordinator.IsClosingOrSaving || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
                 return;
 
             RandomizerLaunchPlanResult planResult = RandomizerLaunchPlanner.CreatePlan(
@@ -243,7 +250,7 @@ namespace IndustrialPark.Randomizer
                         () => HandleRunCompleted(result),
                         lifecycleCoordinator.GetShutdownToken()),
                     isUiDisposed: () => IsDisposed || Disposing,
-                    isCloseDeferred: () => closeAfterRunCompletes,
+                    isCloseDeferred: () => lifecycleCoordinator.IsClosingOrSaving,
                     preflightAsync: async ct =>
                     {
                         var preflightHost = new WinFormsRandomizerHost(owner: this, cancellationToken: ct);
@@ -254,17 +261,9 @@ namespace IndustrialPark.Randomizer
             }
             finally
             {
-                if (closeAfterRunCompletes && !IsDisposed && !Disposing)
-                {
-                    closeAfterRunCompletes = false;
-                    try
-                    {
-                        Close();
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                    }
-                }
+                lifecycleCoordinator.CompleteDeferredClose(
+                    invokeClose: Close,
+                    isUiDisposed: () => IsDisposed || Disposing);
             }
         }
 
@@ -312,7 +311,7 @@ namespace IndustrialPark.Randomizer
 
         private void HandleRunCompleted(RandomizerRunResult result)
         {
-            if (result == null || closeAfterRunCompletes || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+            if (result == null || lifecycleCoordinator.IsClosingOrSaving || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
                 return;
 
             UpdateInterfaceFromRandomizer();
@@ -468,7 +467,7 @@ namespace IndustrialPark.Randomizer
         private async void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
         {
             await lifecycleCoordinator.RunUpdateCheckAsync(
-                ct => AutomaticUpdater.CheckForUpdatesNowAsync(this, ct),
+                ct => AutomaticUpdater.CheckForUpdatesNowAsync(this, ct, lifecycleCoordinator),
                 isUiDisposed: () => IsDisposed || Disposing,
                 onError: ex => MessageBox.Show($"Failed to check for updates: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }

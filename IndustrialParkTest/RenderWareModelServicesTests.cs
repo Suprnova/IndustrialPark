@@ -5,6 +5,7 @@ using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.CompilerServices;
 using Xunit;
 using CollTreeVersion = IndustrialPark.Models.CollTreeVersion;
@@ -208,6 +209,121 @@ public class RenderWareModelServicesTests
         byte[] removed = RenderWareCollisionTreeService.RemoveCollisionTreeData(built, TestContext.Current.CancellationToken).Data;
         var removedSections = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(removed, TestContext.Current.CancellationToken).Sections;
         Assert.False(RenderWareSectionMetadataService.ExtractHasCollisionPLG(removedSections));
+    }
+
+    [Fact]
+    public void RenderWareCollisionTreeService_BuildCollisionTreeData_MalformedGeometry_ThrowsInvalidDataException()
+    {
+        // Case 1: Geometry with triangles but missing morphTargets
+        var missingMorphsGeom = CreateTriangleGeometry();
+        missingMorphsGeom.geometryStruct.numMorphTargets = 0;
+        missingMorphsGeom.geometryStruct.morphTargets = [];
+        byte[] missingMorphsBytes = ExportSingleClump(missingMorphsGeom);
+
+        var missingMorphsEx31 = Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTreeData(
+                missingMorphsBytes,
+                GameVersion.BFBB,
+                isNativeData: false,
+                ver: CollTreeVersion.COLLTREE_31,
+                cancellationToken: TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(missingMorphsEx31.Message));
+
+        var missingMorphsEx36 = Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTreeData(
+                missingMorphsBytes,
+                GameVersion.Incredibles,
+                isNativeData: false,
+                ver: CollTreeVersion.COLLTREE_36,
+                cancellationToken: TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(missingMorphsEx36.Message));
+
+        // Case 2: Geometry with triangles but empty vertices
+        var emptyVertsGeom = CreateTriangleGeometry();
+        emptyVertsGeom.geometryStruct.numVertices = 0;
+        emptyVertsGeom.geometryStruct.vertexColors = [];
+        emptyVertsGeom.geometryStruct.morphTargets[0].hasVertices = 0;
+        emptyVertsGeom.geometryStruct.morphTargets[0].vertices = [];
+        byte[] emptyVertsBytes = ExportSingleClump(emptyVertsGeom);
+
+        var emptyVertsEx = Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTreeData(
+                emptyVertsBytes,
+                GameVersion.Incredibles,
+                isNativeData: false,
+                ver: CollTreeVersion.COLLTREE_36,
+                cancellationToken: TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(emptyVertsEx.Message));
+
+        // Case 3: Geometry with out-of-range triangle vertex index
+        var oobIndexGeom = CreateTriangleGeometry();
+        oobIndexGeom.geometryStruct.triangles = [new Triangle { vertex1 = 0, vertex2 = 1, vertex3 = 10, materialIndex = 0 }];
+        byte[] oobIndexBytes = ExportSingleClump(oobIndexGeom);
+
+        var oobIndexEx = Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTreeData(
+                oobIndexBytes,
+                GameVersion.BFBB,
+                isNativeData: false,
+                ver: CollTreeVersion.COLLTREE_31,
+                cancellationToken: TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(oobIndexEx.Message));
+    }
+
+    [Fact]
+    public void RenderWareCollisionTreeService_BuildCollisionTree_MalformedAtomicSector_ThrowsInvalidDataException()
+    {
+        static AtomicSector_0009 MakeAtomic(Vertex3[] vertices, Triangle[] triangles)
+        {
+            var atomicStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+            atomicStruct.vertexArray = vertices;
+            atomicStruct.triangleArray = triangles;
+            return new AtomicSector_0009
+            {
+                atomicSectorStruct = atomicStruct,
+                atomicSectorExtension = new Extension_0003([]),
+            };
+        }
+
+        var validVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var validTris = new[] { new Triangle(0, 0, 1, 2) };
+
+        // Null vertexArray
+        var nullVertsAtomic = MakeAtomic(null, validTris);
+        Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTree(
+                CollTreeVersion.COLLTREE_31,
+                nullVertsAtomic,
+                TestContext.Current.CancellationToken));
+
+        // Empty vertexArray
+        var emptyVertsAtomic = MakeAtomic([], validTris);
+        Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTree(
+                CollTreeVersion.COLLTREE_36,
+                emptyVertsAtomic,
+                TestContext.Current.CancellationToken));
+
+        // Out-of-range triangle index inside a PlaneSector
+        var oobAtomic = MakeAtomic(validVerts, [new Triangle(0, 0, 1, 12)]);
+        var plane = (PlaneSector_000A)RuntimeHelpers.GetUninitializedObject(typeof(PlaneSector_000A));
+        plane.leftSection = oobAtomic;
+        plane.rightSection = null;
+
+        var oobEx = Assert.Throws<InvalidDataException>(() =>
+            RenderWareCollisionTreeService.BuildCollisionTree(
+                CollTreeVersion.COLLTREE_31,
+                plane,
+                TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(oobEx.Message));
+
+        // Empty triangleArray with null vertexArray should be skipped cleanly
+        var emptyTrisAtomic = MakeAtomic(null, []);
+        RenderWareCollisionTreeService.BuildCollisionTree(
+            CollTreeVersion.COLLTREE_31,
+            emptyTrisAtomic,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(emptyTrisAtomic.atomicSectorExtension.extensionSectionList);
     }
 
     [Fact]

@@ -1,8 +1,11 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using RenderWareFile;
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -113,5 +116,147 @@ public class ImportModelAndCollectionCoordinatorTests
         Assert.Equal([0, 1], moveUp.NewSelectedIndices);
         Assert.Equal(["A2", "A3", "A1"], visible);
         Assert.Equal(["A2", "B1", "A3", "A1"], all);
+    }
+
+    [Fact]
+    public async Task RunBatchModelImportAsync_PropagatesCancellationAndSuppressesErrorsWhenClosing()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource();
+        using var coordinator = new AsyncProgressCoordinator();
+        string shownError = null;
+
+        Task<ImportModelResult> canceledTask = ImportModel.RunBatchModelImportAsync(
+            coordinator,
+            async (_, ct, errors) =>
+            {
+                errors.Add("partial failure");
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+                return [];
+            },
+            fileCount: 1,
+            assetType: AssetType.Model,
+            overwrite: true,
+            generateSimps: false,
+            ledgeGrabSimps: false,
+            piptVColors: false,
+            visibleSimps: false,
+            solidSimps: false,
+            cancellationToken: cts.Token,
+            canShowUi: () => true,
+            showError: msg => shownError = msg);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        cts.Cancel();
+
+        ImportModelResult canceledResult = await canceledTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Null(canceledResult);
+        Assert.Null(shownError);
+
+        bool allowUi = true;
+        string suppressedError = null;
+        ImportModelResult closingResult = await ImportModel.RunBatchModelImportAsync(
+            coordinator,
+            (_, _, errors) =>
+            {
+                errors.Add("corrupt mesh");
+                allowUi = false;
+                return Task.FromResult(new List<List<AssetRecord>>());
+            },
+            fileCount: 1,
+            assetType: AssetType.Model,
+            overwrite: false,
+            generateSimps: false,
+            ledgeGrabSimps: false,
+            piptVColors: false,
+            visibleSimps: false,
+            solidSimps: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => allowUi,
+            showError: msg => suppressedError = msg);
+
+        Assert.NotNull(closingResult);
+        Assert.Null(suppressedError);
+
+        string visibleError = null;
+        ImportModelResult activeResult = await ImportModel.RunBatchModelImportAsync(
+            coordinator,
+            (_, _, errors) =>
+            {
+                errors.Add("corrupt mesh");
+                return Task.FromResult(new List<List<AssetRecord>>());
+            },
+            fileCount: 1,
+            assetType: AssetType.Model,
+            overwrite: false,
+            generateSimps: false,
+            ledgeGrabSimps: false,
+            piptVColors: false,
+            visibleSimps: false,
+            solidSimps: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => true,
+            showError: msg => visibleError = msg);
+
+        Assert.NotNull(activeResult);
+        Assert.Contains("corrupt mesh", visibleError);
+    }
+
+    [Fact]
+    public async Task RunSingleModelImportAsync_PropagatesCancellationAndSuppressesErrorsWhenClosing()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource();
+        using var coordinator = new AsyncProgressCoordinator();
+        string shownError = null;
+
+        Task<byte[]> canceledTask = ImportModel.RunSingleModelImportAsync(
+            coordinator,
+            "mesh.obj",
+            async (_, ct) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+                return [1, 2, 3];
+            },
+            cancellationToken: cts.Token,
+            canShowUi: () => true,
+            showError: msg => shownError = msg);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        cts.Cancel();
+
+        Assert.Null(await canceledTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Null(shownError);
+
+        bool allowUi = true;
+        string suppressedError = null;
+        byte[] suppressedResult = await ImportModel.RunSingleModelImportAsync(
+            coordinator,
+            "broken.obj",
+            (_, _) =>
+            {
+                allowUi = false;
+                return Task.FromException<byte[]>(new InvalidOperationException("bad model"));
+            },
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => allowUi,
+            showError: msg => suppressedError = msg);
+
+        Assert.Null(suppressedResult);
+        Assert.Null(suppressedError);
+
+        string visibleError = null;
+        byte[] activeResult = await ImportModel.RunSingleModelImportAsync(
+            coordinator,
+            "broken.obj",
+            (_, _) => Task.FromException<byte[]>(new InvalidOperationException("bad model")),
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => true,
+            showError: msg => visibleError = msg);
+
+        Assert.Null(activeResult);
+        Assert.Contains("bad model", visibleError);
     }
 }

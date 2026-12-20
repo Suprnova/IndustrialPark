@@ -1481,6 +1481,12 @@ public class CollisionTreeTests
             };
             _ = BuildTreeGenerate(data);
         }
+
+        public static BuildData CreateBuildData(Vector3[] vertices, Triangle[] triangles) =>
+            new(vertices, triangles);
+
+        public void InvokeAssert(bool condition, string message) =>
+            Assert(condition, message);
     }
 
     [Fact]
@@ -1667,5 +1673,287 @@ public class CollisionTreeTests
         var geomOobVert = CreateGeometry(smallVerts, smallTris, binMeshOobVert);
         var clumpOobVert = CreateClump([geomOobVert], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
         Assert.Throws<OverflowException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumpOobVert));
+    }
+
+    [Fact]
+    public void CollisShared_BuildData_RejectsNullEmptyVerticesAndOutOfRangeIndices()
+    {
+        var validVerts = new[] { new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f) };
+
+        Assert.Throws<ArgumentNullException>(() => ExposedCollisShared.CreateBuildData(null, []));
+        Assert.Throws<ArgumentNullException>(() => ExposedCollisShared.CreateBuildData(validVerts, null));
+
+        var emptyVertsEx = Assert.Throws<InvalidDataException>(() => ExposedCollisShared.CreateBuildData([], []));
+        Assert.False(string.IsNullOrWhiteSpace(emptyVertsEx.Message));
+
+        var oobV1 = Assert.Throws<InvalidDataException>(() =>
+            ExposedCollisShared.CreateBuildData(validVerts, [new Triangle(0, 3, 1, 2)]));
+        Assert.False(string.IsNullOrWhiteSpace(oobV1.Message));
+
+        var oobV2 = Assert.Throws<InvalidDataException>(() =>
+            ExposedCollisShared.CreateBuildData(validVerts, [new Triangle(0, 0, 5, 2)]));
+        Assert.False(string.IsNullOrWhiteSpace(oobV2.Message));
+
+        var oobV3 = Assert.Throws<InvalidDataException>(() =>
+            ExposedCollisShared.CreateBuildData(validVerts, [new Triangle(0, 0, 1, 99)]));
+        Assert.False(string.IsNullOrWhiteSpace(oobV3.Message));
+
+        // Empty triangles with valid vertices must remain allowed (used by Collis_JSPINFO).
+        var emptyTriData = ExposedCollisShared.CreateBuildData(validVerts, []);
+        Assert.Equal(3, emptyTriData.numVertices);
+        Assert.Equal(0, emptyTriData.numPolygons);
+    }
+
+    [Fact]
+    public void CollisShared_Assert_ThrowsInvalidOperationExceptionWithMessage()
+    {
+        var shared = new ExposedCollisShared();
+        shared.InvokeAssert(true, "should not throw");
+
+        var ex = Assert.Throws<InvalidOperationException>(() => shared.InvokeAssert(false, "custom invariant failure"));
+        Assert.Equal("custom invariant failure", ex.Message);
+
+        var fallbackEx = Assert.Throws<InvalidOperationException>(() => shared.InvokeAssert(false, "   "));
+        Assert.False(string.IsNullOrWhiteSpace(fallbackEx.Message));
+    }
+
+    [Fact]
+    public void Collis31_And_Collis36_MalformedGeometry_ThrowDescriptiveExceptions()
+    {
+        var validVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var validTris = new[] { new Triangle(0, 0, 1, 2) };
+
+        Assert.Throws<ArgumentNullException>(() => new Collis_31().RpCollisionGeometryBuildData(null));
+        Assert.Throws<ArgumentNullException>(() => new Collis_36().RpCollisionGeometryBuildData(null));
+
+        void AssertBothRejectInvalidData(Geometry_000F geom)
+        {
+            var ex31 = Assert.Throws<InvalidDataException>(() => new Collis_31().RpCollisionGeometryBuildData(geom));
+            var ex36 = Assert.Throws<InvalidDataException>(() => new Collis_36().RpCollisionGeometryBuildData(geom));
+            Assert.False(string.IsNullOrWhiteSpace(ex31.Message));
+            Assert.False(string.IsNullOrWhiteSpace(ex36.Message));
+        }
+
+        // Null geometryStruct
+        var nullStruct = CreateGeometry(validVerts, validTris);
+        nullStruct.geometryStruct = null;
+        AssertBothRejectInvalidData(nullStruct);
+
+        // Null morphTargets
+        var nullMorphTargets = CreateGeometry(validVerts, validTris);
+        nullMorphTargets.geometryStruct.morphTargets = null;
+        AssertBothRejectInvalidData(nullMorphTargets);
+
+        // Empty morphTargets
+        var emptyMorphTargets = CreateGeometry(validVerts, validTris);
+        emptyMorphTargets.geometryStruct.morphTargets = [];
+        AssertBothRejectInvalidData(emptyMorphTargets);
+
+        // Null vertices
+        var nullVerts = CreateGeometry(validVerts, validTris);
+        nullVerts.geometryStruct.morphTargets[0].vertices = null;
+        AssertBothRejectInvalidData(nullVerts);
+
+        // Empty vertices
+        var emptyVerts = CreateGeometry([], validTris);
+        AssertBothRejectInvalidData(emptyVerts);
+
+        // Null triangles
+        var nullTris = CreateGeometry(validVerts, validTris);
+        nullTris.geometryStruct.triangles = null;
+        AssertBothRejectInvalidData(nullTris);
+
+        // Out-of-range triangle vertex index
+        var oobTris = CreateGeometry(validVerts, [new Triangle(0, 0, 1, 7)]);
+        AssertBothRejectInvalidData(oobTris);
+    }
+
+    [Fact]
+    public void Collis31_And_Collis36_MalformedAtomicSector_ThrowDescriptiveExceptions()
+    {
+        var validVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var validTris = new[] { new Triangle(0, 0, 1, 2) };
+
+        Assert.Throws<ArgumentNullException>(() => new Collis_31().RpCollisionAtomicBuildData(null));
+        Assert.Throws<ArgumentNullException>(() => new Collis_36().RpCollisionAtomicBuildData(null));
+
+        void AssertBothRejectInvalidData(AtomicSector_0009 atomic)
+        {
+            var ex31 = Assert.Throws<InvalidDataException>(() => new Collis_31().RpCollisionAtomicBuildData(atomic));
+            var ex36 = Assert.Throws<InvalidDataException>(() => new Collis_36().RpCollisionAtomicBuildData(atomic));
+            Assert.False(string.IsNullOrWhiteSpace(ex31.Message));
+            Assert.False(string.IsNullOrWhiteSpace(ex36.Message));
+        }
+
+        // Null atomicSectorStruct
+        var nullStruct = CreateAtomicSector(validVerts, validTris);
+        nullStruct.atomicSectorStruct = null;
+        AssertBothRejectInvalidData(nullStruct);
+
+        // Null vertexArray
+        var nullVerts = CreateAtomicSector(null, validTris);
+        AssertBothRejectInvalidData(nullVerts);
+
+        // Empty vertexArray
+        var emptyVerts = CreateAtomicSector([], validTris);
+        AssertBothRejectInvalidData(emptyVerts);
+
+        // Null triangleArray
+        var nullTris = CreateAtomicSector(validVerts, null);
+        AssertBothRejectInvalidData(nullTris);
+
+        // Out-of-range triangle vertex index
+        var oobTris = CreateAtomicSector(validVerts, [new Triangle(0, 0, 9, 2)]);
+        AssertBothRejectInvalidData(oobTris);
+    }
+
+    [Fact]
+    public void Collis36_ExceedingUInt16LimitsAndEmptyTriangles_ThrowExpectedExceptions()
+    {
+        var smallVerts = new Vertex3[] { new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f) };
+        var oversizedTris = new Triangle[ushort.MaxValue + 1];
+        for (int i = 0; i < oversizedTris.Length; i++)
+            oversizedTris[i] = new Triangle(0, 0, 1, 2);
+
+        Assert.Throws<OverflowException>(() =>
+            new Collis_36().RpCollisionGeometryBuildData(CreateGeometry(smallVerts, oversizedTris)));
+        Assert.Throws<OverflowException>(() =>
+            new Collis_36().RpCollisionAtomicBuildData(CreateAtomicSector(smallVerts, oversizedTris)));
+
+        var oversizedVerts = new Vertex3[ushort.MaxValue + 1];
+        var smallTris = new[] { new Triangle(0, 0, 1, 2) };
+
+        Assert.Throws<OverflowException>(() =>
+            new Collis_36().RpCollisionGeometryBuildData(CreateGeometry(oversizedVerts, smallTris)));
+        Assert.Throws<OverflowException>(() =>
+            new Collis_36().RpCollisionAtomicBuildData(CreateAtomicSector(oversizedVerts, smallTris)));
+
+        // Empty triangles hit internal invariant check with descriptive InvalidOperationException.
+        var emptyGeomEx = Assert.Throws<InvalidOperationException>(() =>
+            new Collis_36().RpCollisionGeometryBuildData(CreateGeometry(smallVerts, [])));
+        Assert.False(string.IsNullOrWhiteSpace(emptyGeomEx.Message));
+
+        var emptyAtomicEx = Assert.Throws<InvalidOperationException>(() =>
+            new Collis_36().RpCollisionAtomicBuildData(CreateAtomicSector(smallVerts, [])));
+        Assert.False(string.IsNullOrWhiteSpace(emptyAtomicEx.Message));
+    }
+
+    [Fact]
+    public void CollisJspInfo_MalformedClumpsAndBinMesh_ThrowDescriptiveExceptions()
+    {
+        var (vertices, triangles) = CreateGridMesh(1);
+
+        // Null clumps array -> ArgumentNullException
+        Assert.Throws<ArgumentNullException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(null));
+
+        void AssertInvalidData(params Clump_0010[] clumps)
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => new Collis_JSPINFO().HIJSPCollisionBuild(clumps));
+            Assert.False(string.IsNullOrWhiteSpace(ex.Message));
+        }
+
+        // Null clump entry
+        AssertInvalidData((Clump_0010)null);
+
+        // Null atomicList
+        var nullAtomicList = CreateJspClump(vertices, triangles);
+        nullAtomicList.atomicList = null;
+        AssertInvalidData(nullAtomicList);
+
+        // Null geometryList
+        var nullGeomListSection = CreateJspClump(vertices, triangles);
+        nullGeomListSection.geometryList = null;
+        AssertInvalidData(nullGeomListSection);
+
+        // Null geometryList.geometryList
+        var nullGeomArray = CreateJspClump(vertices, triangles);
+        nullGeomArray.geometryList.geometryList = null;
+        AssertInvalidData(nullGeomArray);
+
+        // Empty geometryList.geometryList
+        var emptyGeomArray = CreateJspClump(vertices, triangles);
+        emptyGeomArray.geometryList.geometryList = [];
+        AssertInvalidData(emptyGeomArray);
+
+        // Null geometry entry
+        var nullGeomEntry = CreateJspClump(vertices, triangles);
+        nullGeomEntry.geometryList.geometryList = [null];
+        AssertInvalidData(nullGeomEntry);
+
+        // Missing morphTargets
+        var nullMorphTargets = CreateJspClump(vertices, triangles);
+        nullMorphTargets.geometryList.geometryList[0].geometryStruct.morphTargets = null;
+        AssertInvalidData(nullMorphTargets);
+
+        // Empty vertices
+        var emptyVerts = CreateJspClump(vertices, triangles);
+        emptyVerts.geometryList.geometryList[0].geometryStruct.morphTargets[0].vertices = [];
+        AssertInvalidData(emptyVerts);
+
+        // Null atomic entry
+        var nullAtomicEntry = CreateJspClump(vertices, triangles);
+        nullAtomicEntry.atomicList = [null];
+        AssertInvalidData(nullAtomicEntry);
+
+        // Null atomicStruct
+        var nullAtomicStruct = CreateJspClump(vertices, triangles);
+        nullAtomicStruct.atomicList[0].atomicStruct = null;
+        AssertInvalidData(nullAtomicStruct);
+
+        // Negative geometryIndex
+        var negativeGeomIdx = CreateJspClump(vertices, triangles);
+        negativeGeomIdx.atomicList[0].atomicStruct.geometryIndex = -1;
+        AssertInvalidData(negativeGeomIdx);
+
+        // Out-of-range geometryIndex
+        var oobGeomIdx = CreateJspClump(vertices, triangles);
+        oobGeomIdx.atomicList[0].atomicStruct.geometryIndex = 5;
+        AssertInvalidData(oobGeomIdx);
+
+        // Negative BinMeshPLG.numMeshes
+        var negativeNumMeshes = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = -1,
+            totalIndexCount = 0,
+            binMeshList = [],
+        };
+        AssertInvalidData(CreateClump([CreateGeometry(vertices, triangles, negativeNumMeshes)], [AtomicFlags.Render | AtomicFlags.CollisionTest]));
+
+        // Negative BinMesh.indexCount
+        var negativeIndexCount = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 0,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = -1,
+                    vertexIndices = [0, 1, 2],
+                },
+            ],
+        };
+        AssertInvalidData(CreateClump([CreateGeometry(vertices, triangles, negativeIndexCount)], [AtomicFlags.Render | AtomicFlags.CollisionTest]));
+
+        // Out-of-range BinMesh vertex index (within ushort range, exceeding vertex count)
+        var oobBinMeshVert = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = 3,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = 3,
+                    vertexIndices = [0, 1, 99],
+                },
+            ],
+        };
+        AssertInvalidData(CreateClump([CreateGeometry(vertices, triangles, oobBinMeshVert)], [AtomicFlags.Render | AtomicFlags.CollisionTest]));
     }
 }

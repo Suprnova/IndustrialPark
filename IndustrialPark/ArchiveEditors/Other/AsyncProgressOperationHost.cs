@@ -34,6 +34,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
     private readonly object guardedOperationGate = new();
     private int activeGate;
     private TaskCompletionSource activeGuardedOperationTcs;
+    private CancellationTokenSource activeGuardedOperationCts;
     private bool disposed;
 
     public AsyncProgressOperationHost(
@@ -74,11 +75,13 @@ public sealed class AsyncProgressOperationHost : IDisposable
 
     public void Cancel()
     {
+        CancelActiveGuardedOperation();
         coordinator.Cancel();
     }
 
     public async Task CancelAndDrainAsync(CancellationToken cancellationToken = default)
     {
+        CancelActiveGuardedOperation();
         Task coordinatorDrain = coordinator.CancelAndDrainAsync(cancellationToken);
         Task guardedTask;
         lock (guardedOperationGate)
@@ -103,15 +106,35 @@ public sealed class AsyncProgressOperationHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(work);
 
-        return RunGuardedAsync(async () =>
+        return RunGuardedAsync(_ => work(), operationName, reportError);
+    }
+
+    public Task<AsyncOperationOutcome<bool>> RunGuardedAsync(
+        Func<CancellationToken, Task> work,
+        string operationName = null,
+        bool reportError = true)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        return RunGuardedAsync(async ct =>
         {
-            await work();
+            await work(ct);
             return true;
         }, operationName, reportError);
     }
 
-    public async Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(
+    public Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(
         Func<Task<T>> work,
+        string operationName = null,
+        bool reportError = true)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        return RunGuardedAsync(_ => work(), operationName, reportError);
+    }
+
+    public async Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(
+        Func<CancellationToken, Task<T>> work,
         string operationName = null,
         bool reportError = true)
     {
@@ -120,7 +143,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
         if (IsUnavailable)
             return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
-        if (!TryEnterGate(out TaskCompletionSource completionSource))
+        if (!TryEnterGate(out TaskCompletionSource completionSource, out CancellationTokenSource operationCts))
             return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         bool uiDisabled = false;
@@ -133,7 +156,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
             setUiEnabled?.Invoke(false);
             uiDisabled = true;
 
-            T result = await work();
+            T result = await work(operationCts.Token);
             outcome = new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
         }
         catch (ObjectDisposedException) when (IsUnavailable)
@@ -155,7 +178,11 @@ public sealed class AsyncProgressOperationHost : IDisposable
                 Volatile.Write(ref activeGate, 0);
                 if (ReferenceEquals(activeGuardedOperationTcs, completionSource))
                     activeGuardedOperationTcs = null;
+                if (ReferenceEquals(activeGuardedOperationCts, operationCts))
+                    activeGuardedOperationCts = null;
             }
+
+            operationCts.Dispose();
 
             if (uiDisabled && !Volatile.Read(ref disposed) && !coordinator.IsDisposed)
                 setUiEnabled?.Invoke(true);
@@ -234,26 +261,51 @@ public sealed class AsyncProgressOperationHost : IDisposable
 
     private bool IsUnavailable => Volatile.Read(ref disposed) || coordinator.IsDisposed || runner.IsDisposed;
 
-    private bool TryEnterGate(out TaskCompletionSource completionSource)
+    private bool TryEnterGate(out TaskCompletionSource completionSource, out CancellationTokenSource operationCts)
     {
         if (coordinator.IsRunning)
         {
             completionSource = null;
+            operationCts = null;
             return false;
         }
 
         lock (guardedOperationGate)
         {
-            if (activeGate != 0)
+            if (activeGate != 0 || IsUnavailable)
             {
                 completionSource = null;
+                operationCts = null;
                 return false;
             }
 
             completionSource = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            operationCts = new CancellationTokenSource();
             activeGuardedOperationTcs = completionSource;
+            activeGuardedOperationCts = operationCts;
             Volatile.Write(ref activeGate, 1);
             return true;
+        }
+    }
+
+    private void CancelActiveGuardedOperation()
+    {
+        CancellationTokenSource cts;
+        lock (guardedOperationGate)
+        {
+            cts = activeGuardedOperationCts;
+        }
+
+        if (cts == null)
+            return;
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Guarded operation already completed and disposed its token source.
         }
     }
 
@@ -263,6 +315,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
             return;
 
         Volatile.Write(ref disposed, true);
+        CancelActiveGuardedOperation();
         coordinator.Dispose();
         if (ownsRunner)
             runner.Dispose();

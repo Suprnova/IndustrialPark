@@ -529,4 +529,83 @@ public class MainFormAsyncLifecycleCoordinatorTests
         Assert.Equal(WorkspaceActionStatus.Completed, afterFailure);
         Assert.False(coordinator.IsCheckingForUpdates);
     }
+
+    [Fact]
+    public async Task DeferredClose_MovesStateOutOfIdle_PreservesPendingUpdate_AndLaunchesOnceBeforeDispose()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: path => deletedPaths.Add(path));
+        const string releasePath = "deferred-randomizer-release.json";
+
+        coordinator.StagePendingUpdate(releasePath);
+        Assert.True(coordinator.BeginDeferredClose());
+        Assert.Equal(ShutdownState.DeferringClose, coordinator.State);
+        Assert.True(coordinator.IsDeferredClosePending);
+        Assert.True(coordinator.IsClosingOrSaving);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        // Idempotent while already deferring close, and blocks new actions/update checks.
+        Assert.True(coordinator.BeginDeferredClose());
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedShuttingDown,
+            await coordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask));
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedShuttingDown,
+            await coordinator.RunUpdateCheckAsync(_ => Task.CompletedTask));
+
+        int closeCalls = 0;
+        bool completed = coordinator.CompleteDeferredClose(
+            invokeClose: () =>
+            {
+                closeCalls++;
+                coordinator.MarkClosing();
+            },
+            isUiDisposed: () => false);
+
+        Assert.True(completed);
+        Assert.Equal(1, closeCalls);
+        Assert.Equal(ShutdownState.Closing, coordinator.State);
+        Assert.False(coordinator.IsDeferredClosePending);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        string launchedPath = null;
+        int launchCount = 0;
+        Assert.True(coordinator.TryLaunchPendingUpdate(path =>
+        {
+            launchCount++;
+            launchedPath = path;
+        }));
+        Assert.Equal(1, launchCount);
+        Assert.Equal(releasePath, launchedPath);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        // Second launch attempt is a no-op.
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => launchCount++));
+        Assert.Equal(1, launchCount);
+
+        coordinator.Dispose();
+    }
+
+    [Fact]
+    public void CancelDeferredClose_ReturnsToIdle_AndDeletesPendingUpdateReleaseFile()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: path => deletedPaths.Add(path));
+        const string releasePath = "canceled-deferred-release.json";
+
+        coordinator.StagePendingUpdate(releasePath);
+        Assert.True(coordinator.BeginDeferredClose());
+        Assert.Equal(ShutdownState.DeferringClose, coordinator.State);
+
+        coordinator.CancelDeferredClose();
+
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.False(coordinator.IsDeferredClosePending);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([releasePath], deletedPaths);
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => Assert.Fail("Updater should not launch after CancelDeferredClose.")));
+    }
 }

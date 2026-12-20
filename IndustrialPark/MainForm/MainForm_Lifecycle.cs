@@ -52,11 +52,16 @@ public partial class MainForm
             async ct =>
             {
                 var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this);
-                if (IsDisposed || Disposing || IsShutdownRequested)
+                if (status != UpdateStatus.Downloaded)
                     return;
 
-                if (status == UpdateStatus.Downloaded)
-                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
+                if (ct.IsCancellationRequested || IsDisposed || Disposing || IsShutdownRequested)
+                {
+                    AutomaticUpdater.DiscardPendingRelease();
+                    return;
+                }
+
+                AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
             },
             onError: ex => Program.Logger?.Log($"Failed to check for updates on startup: {ex.Message}"));
     }

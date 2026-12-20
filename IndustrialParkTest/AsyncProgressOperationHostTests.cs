@@ -563,4 +563,116 @@ public class AsyncProgressOperationHostTests
         Assert.IsType<InvalidOperationException>(disposedFailure.Error);
         Assert.Equal(["ui:false"], events);
     }
+
+    [Fact]
+    public async Task RunGuardedAsync_Cancel_CancelsActiveGuardedTokenAndCompletesCanceled()
+    {
+        var enabledTransitions = new List<bool>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observedToken = default;
+
+        using var host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled));
+
+        Task<AsyncOperationOutcome<bool>> runTask = host.RunGuardedAsync(async ct =>
+        {
+            observedToken = ct;
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        }, operationName: "Import Textures");
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(host.HasActiveGuardedOperation);
+        Assert.False(observedToken.IsCancellationRequested);
+
+        host.Cancel();
+        Assert.True(observedToken.IsCancellationRequested);
+
+        AsyncOperationOutcome<bool> outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.False(host.HasActiveGuardedOperation);
+        Assert.False(host.IsRunning);
+        Assert.Equal([false, true], enabledTransitions);
+    }
+
+    [Fact]
+    public async Task RunGuardedAsync_CancelAndDrainAsync_CancelsGuardedTokenAndDrainsPromptly()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowExitAfterCancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool observedCancellation = false;
+
+        using var host = new AsyncProgressOperationHost();
+
+        Task<AsyncOperationOutcome<int>> runTask = host.RunGuardedAsync(async ct =>
+        {
+            started.TrySetResult();
+            using var reg = ct.Register(() => observedCancellation = true);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                await allowExitAfterCancel.Task;
+                throw;
+            }
+            return 1;
+        }, operationName: "Import Models");
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Task drainTask = host.CancelAndDrainAsync(TestContext.Current.CancellationToken);
+        Assert.True(observedCancellation);
+        Assert.False(drainTask.IsCompleted);
+
+        allowExitAfterCancel.TrySetResult();
+        await drainTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        AsyncOperationOutcome<int> outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.False(host.HasActiveGuardedOperation);
+    }
+
+    [Fact]
+    public async Task RunGuardedAsync_Dispose_CancelsActiveGuardedTokenAndSuppressesUiAndErrorCallbacks()
+    {
+        var enabledTransitions = new List<bool>();
+        var reportedErrors = new List<(string Operation, Exception Error)>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observedToken = default;
+
+        var host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onError: (op, ex) => reportedErrors.Add((op, ex)));
+
+        Task<AsyncOperationOutcome<bool>> runTask = host.RunGuardedAsync(async ct =>
+        {
+            observedToken = ct;
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new InvalidOperationException("error during teardown");
+            }
+        }, operationName: "Disposing Guarded Op");
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        host.Dispose();
+
+        Assert.True(observedToken.IsCancellationRequested);
+
+        AsyncOperationOutcome<bool> outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(outcome.Executed);
+        Assert.IsType<InvalidOperationException>(outcome.Error);
+        Assert.Empty(reportedErrors);
+        Assert.Equal([false], enabledTransitions);
+        Assert.False(host.HasActiveGuardedOperation);
+    }
 }

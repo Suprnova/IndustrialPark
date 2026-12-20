@@ -1,8 +1,9 @@
-﻿using System.ComponentModel;
+using System;
+using System.ComponentModel;
 
 namespace IndustrialPark.Randomizer
 {
-    public class PowerupPoolScooby
+    public class PowerupPoolScooby : IEquatable<PowerupPoolScooby>, IDeterministicHashable
     {
         public int Shovel { get; set; }
         public int Springs { get; set; }
@@ -60,6 +61,60 @@ namespace IndustrialPark.Randomizer
             Monster_Token -= other.Monster_Token;
             Gum_Pack -= other.Gum_Pack;
             Soap_Pack -= other.Soap_Pack;
+        }
+
+        public bool Equals(PowerupPoolScooby other)
+        {
+            if (ReferenceEquals(this, other))
+                return true;
+            if (other is null)
+                return false;
+
+            return Shovel == other.Shovel &&
+                   Springs == other.Springs &&
+                   Slippers == other.Slippers &&
+                   Lampshade == other.Lampshade &&
+                   Helmet == other.Helmet &&
+                   Knight_Helmet == other.Knight_Helmet &&
+                   Boots == other.Boots &&
+                   Super_Smash == other.Super_Smash &&
+                   Stun_Smash == other.Stun_Smash &&
+                   Plungers == other.Plungers &&
+                   Umbrella == other.Umbrella &&
+                   Gum_Machine == other.Gum_Machine &&
+                   Soap_Bubble == other.Soap_Bubble &&
+                   Monster_Token == other.Monster_Token &&
+                   Gum_Pack == other.Gum_Pack &&
+                   Soap_Pack == other.Soap_Pack;
+        }
+
+        public override bool Equals(object obj) => Equals(obj as PowerupPoolScooby);
+
+        void IDeterministicHashable.WriteDeterministicHash(ref DeterministicHashWriter hasher)
+        {
+            hasher.Add(Shovel);
+            hasher.Add(Springs);
+            hasher.Add(Slippers);
+            hasher.Add(Lampshade);
+            hasher.Add(Helmet);
+            hasher.Add(Knight_Helmet);
+            hasher.Add(Boots);
+            hasher.Add(Super_Smash);
+            hasher.Add(Stun_Smash);
+            hasher.Add(Plungers);
+            hasher.Add(Umbrella);
+            hasher.Add(Gum_Machine);
+            hasher.Add(Soap_Bubble);
+            hasher.Add(Monster_Token);
+            hasher.Add(Gum_Pack);
+            hasher.Add(Soap_Pack);
+        }
+
+        public override int GetHashCode()
+        {
+            var hasher = DeterministicHashWriter.Create();
+            ((IDeterministicHashable)this).WriteDeterministicHash(ref hasher);
+            return hasher.ToInt32();
         }
     }
 }

@@ -79,6 +79,8 @@ public static class RenderWareCollisionTreeService
                     if (geom.geometryStruct?.triangles == null || geom.geometryStruct.triangles.Length == 0)
                         continue;
 
+                    CollisionMeshValidator.ValidateGeometry(geom, out _, out _);
+
                     if (geom.geometryExtension == null)
                         geom.geometryExtension = new Extension_0003();
                     else if (geom.geometryExtension.extensionSectionList == null)
@@ -113,6 +115,8 @@ public static class RenderWareCollisionTreeService
 
             if (atomic.atomicSectorStruct?.triangleArray == null || atomic.atomicSectorStruct.triangleArray.Length == 0)
                 return;
+
+            CollisionMeshValidator.ValidateAtomicSector(atomic, out _, out _);
 
             if (atomic.atomicSectorExtension == null)
                 atomic.atomicSectorExtension = new Extension_0003();
