@@ -215,7 +215,8 @@ internal static class SceneExportService
         List<string> skippedAssets = new List<string>(snapshot.SkippedAssets);
         List<string> warnings = new List<string>(snapshot.Warnings);
 
-        Func<byte[], RWSection[]> parseRenderWareFile = readRenderWareFile ?? ReadFileMethods.ReadRenderWareFile;
+        Func<byte[], RWSection[]> parseRenderWareFile = readRenderWareFile
+            ?? (data => RenderWareModelSectionUtility.ReadSections(data, out RWVersion _, treatStuffAsByteArray: false));
         using AssimpContext assimpContext = exportModel == null && snapshot.Items.Count > 0
             ? new AssimpContext()
             : null;

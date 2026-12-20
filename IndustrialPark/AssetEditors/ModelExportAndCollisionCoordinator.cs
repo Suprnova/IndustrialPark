@@ -70,7 +70,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (exportBspObj != null)
                     exportBspObj(fileName, assetData);
                 else
-                    ConvertBSPtoOBJ(fileName, ReadFileMethods.ReadRenderWareFile(assetData), true);
+                    ConvertBSPtoOBJ(fileName, RenderWareModelSectionUtility.ReadSections(assetData, out RWVersion _, treatStuffAsByteArray: false), true);
             }
             else
             {
@@ -78,7 +78,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (exportAssimp != null)
                     exportAssimp(outputPath, assetData, format, textureExtension);
                 else
-                    ExportAssimp(outputPath, ReadFileMethods.ReadRenderWareFile(assetData), true, format, textureExtension, Matrix.Identity);
+                    ExportAssimp(outputPath, RenderWareModelSectionUtility.ReadSections(assetData, out RWVersion _, treatStuffAsByteArray: false), true, format, textureExtension, Matrix.Identity);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -383,7 +383,7 @@ namespace IndustrialPark.ArchiveEditors
 
             RWSection rwModel = CreateCollDFFFromAssimp(fileName);
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(ReadFileMethods.ExportRenderWareFile(rwModel, renderWareVersion));
+            return Task.FromResult(RenderWareModelSectionUtility.ExportSections([rwModel], renderWareVersion, treatStuffAsByteArray: false));
         }
 
         public static Func<Vector4, Vector4> CreateVertexColorTransform(Vector4 targetColor, Operation operation) =>

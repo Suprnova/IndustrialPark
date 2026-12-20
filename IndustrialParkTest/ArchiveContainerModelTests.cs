@@ -11,6 +11,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ArchiveContainerModelTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "IndustrialParkContainerModels_" + Guid.NewGuid().ToString("N"));

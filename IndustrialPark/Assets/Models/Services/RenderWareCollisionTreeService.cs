@@ -32,7 +32,7 @@ public static class RenderWareCollisionTreeService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
     }
 
     public static (byte[] Data, RWVersion RenderWareVersion) BuildCollisionTreeData(
@@ -96,7 +96,7 @@ public static class RenderWareCollisionTreeService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
     }
 
     public static void BuildCollisionTree(CollTreeVersion ver, RWSection firstWorldChunk, CancellationToken cancellationToken)

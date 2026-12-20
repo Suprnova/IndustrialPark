@@ -19,6 +19,7 @@ using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class AssetSessionLifecycleTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "IndustrialParkAssetSessionTests_" + Guid.NewGuid().ToString("N"));
@@ -337,8 +338,7 @@ public class AssetSessionLifecycleTests : IDisposable
                     }
                 ],
                 new Extension_0003());
-            ReadFileMethods.treatStuffAsByteArray = false;
-            byte[] jspBytes = ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+            byte[] jspBytes = RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
 
             var jspRecord = new AssetRecord("level_part0", AssetType.JSP, AssetFlags.SourceFile, jspBytes, GameVersion.BFBB, Platform.GameCube);
             var createdInfos = archive.Transformer.CreateJSPInfoAndBSPLayers([[jspRecord]], overwrite: true, archive.ContainsAsset);

@@ -241,16 +241,7 @@ public sealed class EditorUiThreadSnapshotTests
             [atomic],
             new Extension_0003());
 
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private sealed class DictionaryArchiveContext : IArchiveContext

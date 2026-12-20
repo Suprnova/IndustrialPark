@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
 
@@ -67,25 +68,25 @@ namespace IndustrialPark.ArchiveEditors
             if (file == null || file.Length < 12 || version == null || version == RWVersion.Undefined || readSections == null || exportSections == null)
                 return file;
 
-            ReadFileMethods.treatStuffAsByteArray = true;
-            try
-            {
-                RWSection[] rws = readSections(file);
-                if (rws == null || rws.Length == 0)
-                    return file;
+            return RenderWareModelSectionUtility.ExecuteWithTreatStuffAsByteArray(
+                true,
+                () =>
+                {
+                    try
+                    {
+                        RWSection[] rws = readSections(file);
+                        if (rws == null || rws.Length == 0)
+                            return file;
 
-                StripClumpCollisionExtensions(rws);
+                        StripClumpCollisionExtensions(rws);
 
-                return exportSections(rws, version.Value);
-            }
-            catch (Exception)
-            {
-                return file;
-            }
-            finally
-            {
-                ReadFileMethods.treatStuffAsByteArray = false;
-            }
+                        return exportSections(rws, version.Value);
+                    }
+                    catch (Exception)
+                    {
+                        return file;
+                    }
+                });
         }
 
         internal static void StripClumpCollisionExtensions(RWSection[] sections)

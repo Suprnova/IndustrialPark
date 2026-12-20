@@ -12,6 +12,7 @@ using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest
 {
+    [Collection("Asset reference display")]
     public class RandomizerPassServicesTests
     {
         private sealed class FakeRandomizerArchiveContext : IRandomizerArchiveContext

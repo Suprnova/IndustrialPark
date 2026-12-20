@@ -338,30 +338,12 @@ public sealed class RandomizerMaterialColorTests : IDisposable
 
     private static (RWSection[] Sections, int RenderWareVersion) ParseModelSections(byte[] data)
     {
-        ReadFileMethods.treatStuffAsByteArray = true;
-        try
-        {
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
-            return (sections, sections[0].renderWareVersion);
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-        }
+        RWSection[] sections = RenderWareModelSectionUtility.ReadSections(data, out int renderWareVersion, treatStuffAsByteArray: true);
+        return (sections, renderWareVersion);
     }
 
-    private static byte[] ExportModelSections(RWSection[] sections, int renderWareVersion)
-    {
-        ReadFileMethods.treatStuffAsByteArray = true;
-        try
-        {
-            return ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-        }
-    }
+    private static byte[] ExportModelSections(RWSection[] sections, int renderWareVersion) =>
+        RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: true);
 
     private static byte[] ReferenceDoubleParseShuffle(byte[] data, Random rng, bool brightColors, bool strongColors)
     {
@@ -508,8 +490,7 @@ public sealed class RandomizerMaterialColorTests : IDisposable
             atomicList: atomics,
             clumpExtension: new Extension_0003());
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static byte[] BuildLargeSyntheticClumpBytes(
@@ -596,8 +577,7 @@ public sealed class RandomizerMaterialColorTests : IDisposable
             atomicList: atomics,
             clumpExtension: new Extension_0003());
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static byte[] ReadPayloadBytes(EvilHop.Assets.Asset asset)

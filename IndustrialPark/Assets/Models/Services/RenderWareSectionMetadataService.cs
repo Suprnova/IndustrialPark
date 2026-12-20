@@ -156,7 +156,7 @@ public static class RenderWareSectionMetadataService
         ApplyAtomicFlagsToSections(sections, flags, cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion, sections);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion, sections);
     }
 
     public static void ApplyAtomicFlagsToSections(

@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
@@ -71,7 +72,7 @@ public static class RenderWareGeometryTransformService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
     }
 
     public static void StripClump(Clump_0010 clump)

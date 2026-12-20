@@ -1,4 +1,5 @@
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using CollTreeVersion = IndustrialPark.Models.CollTreeVersion;
 using RenderWareFile;
@@ -12,6 +13,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class RenderWareModelTransformHardeningTests
 {
     private static readonly RWVersion TestVersion = new RWVersion(3, 5, 0, 0);
@@ -71,11 +73,8 @@ public class RenderWareModelTransformHardeningTests
             new Extension_0003());
     }
 
-    private static byte[] ExportSections(params RWSection[] sections)
-    {
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile(sections, TestVersion);
-    }
+    private static byte[] ExportSections(params RWSection[] sections) =>
+        RenderWareModelSectionUtility.ExportSections(sections, TestVersion, treatStuffAsByteArray: false);
 
     private static World_000B CreateWorldWithAtomicSector(AtomicSector_0009 sector)
     {

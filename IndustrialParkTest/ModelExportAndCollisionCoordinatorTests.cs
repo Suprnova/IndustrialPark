@@ -18,6 +18,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ModelExportAndCollisionCoordinatorTests
 {
     [Fact]
@@ -398,17 +399,7 @@ public class ModelExportAndCollisionCoordinatorTests
             [atomic],
             new Extension_0003());
 
-        byte[] clumpBytes;
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            clumpBytes = ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, rwVersion);
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
+        byte[] clumpBytes = RenderWareModelSectionUtility.ExportSections([clump], rwVersion, treatStuffAsByteArray: false);
 
         if (includeCollisionPlg)
             clumpBytes = AssetRenderWareModel.BuildCollisionTreeData(clumpBytes, GameVersion.BFBB, isNativeData: false).Data;

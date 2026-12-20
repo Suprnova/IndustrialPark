@@ -14,6 +14,7 @@ using IpAsset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ArchiveSnapshotReferenceIndexTests
 {
     private sealed class MultiArchiveWorkspaceHost : IArchiveWorkspaceHost
