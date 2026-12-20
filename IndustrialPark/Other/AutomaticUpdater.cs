@@ -81,6 +81,7 @@ namespace IndustrialPark
 
         private static string AutomaticUpdaterPath => Path.Combine(Application.StartupPath, "Updater.exe");
         private static string pendingReleasePath;
+        internal static string PendingReleasePath => Volatile.Read(ref pendingReleasePath);
 
         internal interface IUpdaterProcessHandle : IDisposable
         {
@@ -196,6 +197,12 @@ namespace IndustrialPark
                     if (!fileExists(resolvedReleasePath))
                         return UpdateStatus.Error;
 
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        TryDeleteFile(resolvedReleasePath, deleteTempFile);
+                        return UpdateStatus.UserDeclined;
+                    }
+
                     string previousPending = Interlocked.Exchange(ref pendingReleasePath, resolvedReleasePath);
                     if (!string.IsNullOrEmpty(previousPending) && !string.Equals(previousPending, resolvedReleasePath, StringComparison.OrdinalIgnoreCase))
                         TryDeleteFile(previousPending, deleteTempFile);
@@ -245,7 +252,7 @@ namespace IndustrialPark
             return start;
         }
 
-        internal static void StartApplyUpdateProcess(string releasePath)
+        public static void StartApplyUpdateProcess(string releasePath)
         {
             var start = CreateApplyUpdateProcessStartInfo(releasePath);
             using var process = Process.Start(start)
@@ -276,27 +283,42 @@ namespace IndustrialPark
             }
         }
 
+        public static void DiscardPendingRelease() => DiscardPendingRelease(deleteAction: null);
+
+        internal static bool DiscardPendingRelease(Action<string> deleteAction)
+        {
+            string releasePath = Interlocked.Exchange(ref pendingReleasePath, null);
+            if (string.IsNullOrEmpty(releasePath))
+                return false;
+
+            TryDeleteFile(releasePath, deleteAction);
+            return true;
+        }
+
         public static void CloseForUpdate(
             Form form,
             MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
             IWin32Window owner = null,
             UpdatePromptCallbacks prompts = null)
         {
-            if (form == null || form.IsDisposed)
+            if (lifecycleCoordinator != null)
+            {
+                CloseForUpdateWithLifecycle(
+                    isFormUnavailable: () => form == null || form.IsDisposed || form.Disposing,
+                    closeForm: () => form.Close(),
+                    lifecycleCoordinator: lifecycleCoordinator);
                 return;
+            }
+
+            if (form == null || form.IsDisposed || form.Disposing)
+            {
+                DiscardPendingRelease();
+                return;
+            }
 
             string releasePath = Interlocked.Exchange(ref pendingReleasePath, null);
             if (releasePath == null)
                 throw new InvalidOperationException("No update has been selected.");
-
-            if (lifecycleCoordinator != null)
-            {
-                lifecycleCoordinator.StagePendingUpdate(releasePath);
-                form.Close();
-                if (lifecycleCoordinator.State == ShutdownState.Idle)
-                    lifecycleCoordinator.CancelPendingUpdate();
-                return;
-            }
 
             UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(owner ?? form);
             FormClosedEventHandler onClosed = (_, _) =>
@@ -319,7 +341,31 @@ namespace IndustrialPark
             }
         }
 
-        public static async Task CheckForUpdatesNowAsync(
+        internal static void CloseForUpdateWithLifecycle(
+            Func<bool> isFormUnavailable,
+            Action closeForm,
+            MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+            Action<string> deleteTempFile = null)
+        {
+            ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+
+            if (isFormUnavailable?.Invoke() == true || lifecycleCoordinator.IsShutdownRequested)
+            {
+                DiscardPendingRelease(deleteTempFile);
+                return;
+            }
+
+            string releasePath = Interlocked.Exchange(ref pendingReleasePath, null);
+            if (releasePath == null)
+                throw new InvalidOperationException("No update has been selected.");
+
+            lifecycleCoordinator.StagePendingUpdate(releasePath);
+            closeForm?.Invoke();
+            if (lifecycleCoordinator.State == ShutdownState.Idle)
+                lifecycleCoordinator.CancelPendingUpdate();
+        }
+
+        public static Task CheckForUpdatesNowAsync(
             Form form,
             CancellationToken cancellationToken = default,
             MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
@@ -328,14 +374,42 @@ namespace IndustrialPark
         {
             IWin32Window effectiveOwner = owner ?? form;
             UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms(effectiveOwner);
-            var status = await CheckForUpdatesAsync(false, cancellationToken, effectiveOwner, effectivePrompts);
-            if (cancellationToken.IsCancellationRequested || form == null || form.IsDisposed)
+            return CheckForUpdatesNowCoreAsync(
+                checkForUpdatesAsync: ct => CheckForUpdatesAsync(false, ct, effectiveOwner, effectivePrompts),
+                isFormUnavailable: () => form == null || form.IsDisposed || form.Disposing,
+                closeForUpdate: () => CloseForUpdate(form, lifecycleCoordinator, effectiveOwner, effectivePrompts),
+                lifecycleCoordinator: lifecycleCoordinator,
+                prompts: effectivePrompts,
+                deleteTempFile: null,
+                cancellationToken: cancellationToken);
+        }
+
+        internal static async Task CheckForUpdatesNowCoreAsync(
+            Func<CancellationToken, Task<UpdateStatus>> checkForUpdatesAsync,
+            Func<bool> isFormUnavailable,
+            Action closeForUpdate,
+            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            UpdatePromptCallbacks prompts = null,
+            Action<string> deleteTempFile = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(checkForUpdatesAsync);
+
+            UpdatePromptCallbacks effectivePrompts = prompts ?? UpdatePromptCallbacks.CreateWinForms();
+            UpdateStatus status = await checkForUpdatesAsync(cancellationToken);
+            if (cancellationToken.IsCancellationRequested ||
+                lifecycleCoordinator?.IsShutdownRequested == true ||
+                isFormUnavailable?.Invoke() == true)
+            {
+                if (status == UpdateStatus.Downloaded)
+                    DiscardPendingRelease(deleteTempFile);
                 return;
+            }
 
             HandleCheckForUpdatesNowStatus(
                 status,
                 effectivePrompts,
-                () => CloseForUpdate(form, lifecycleCoordinator, effectiveOwner, effectivePrompts));
+                closeForUpdate);
         }
 
         internal static void HandleCheckForUpdatesNowStatus(

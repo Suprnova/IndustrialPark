@@ -18,6 +18,7 @@ public enum ShutdownState
 {
     Idle,
     SavingBeforeClose,
+    DeferringClose,
     ReadyToClose,
     Closing
 }
@@ -110,6 +111,17 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
             lock (syncRoot)
             {
                 return disposed || shutdownState != ShutdownState.Idle;
+            }
+        }
+    }
+
+    public bool IsDeferredClosePending
+    {
+        get
+        {
+            lock (syncRoot)
+            {
+                return !disposed && shutdownState == ShutdownState.DeferringClose;
             }
         }
     }
@@ -293,6 +305,101 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
     }
 
     /// <summary>
+    /// Transitions from <see cref="ShutdownState.Idle"/> to <see cref="ShutdownState.DeferringClose"/>
+    /// so an active background workflow can cancel and clean up before closing while preserving
+    /// any staged <see cref="PendingUpdateReleasePath"/>.
+    /// </summary>
+    public bool BeginDeferredClose()
+    {
+        lock (syncRoot)
+        {
+            if (disposed || shutdownState == ShutdownState.Closing || shutdownState == ShutdownState.ReadyToClose)
+                return false;
+
+            if (shutdownState == ShutdownState.DeferringClose)
+                return true;
+
+            if (shutdownState != ShutdownState.Idle)
+                return false;
+
+            shutdownState = ShutdownState.DeferringClose;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Completes a deferred close initiated by <see cref="BeginDeferredClose"/> by transitioning
+    /// to <see cref="ShutdownState.ReadyToClose"/> and invoking <paramref name="invokeClose"/>
+    /// while preserving any staged <see cref="PendingUpdateReleasePath"/>.
+    /// </summary>
+    public bool CompleteDeferredClose(Action invokeClose, Func<bool> isUiDisposed = null)
+    {
+        bool shouldInvokeClose = false;
+        lock (syncRoot)
+        {
+            if (disposed || shutdownState != ShutdownState.DeferringClose)
+                return false;
+
+            if (!shutdownCts.IsCancellationRequested && isUiDisposed?.Invoke() != true)
+            {
+                shutdownState = ShutdownState.ReadyToClose;
+                shouldInvokeClose = true;
+            }
+        }
+
+        if (!shouldInvokeClose)
+            return false;
+
+        if (isUiDisposed?.Invoke() != true)
+        {
+            try
+            {
+                invokeClose?.Invoke();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Cancels a pending deferred close, returning to <see cref="ShutdownState.Idle"/>
+    /// and deleting any staged pending update release file.
+    /// </summary>
+    public void CancelDeferredClose()
+    {
+        string canceledReleasePath = null;
+        lock (syncRoot)
+        {
+            if (disposed || shutdownState != ShutdownState.DeferringClose)
+                return;
+
+            shutdownState = ShutdownState.Idle;
+            canceledReleasePath = pendingUpdateReleasePath;
+            pendingUpdateReleasePath = null;
+        }
+
+        TryDeletePendingReleaseFile(canceledReleasePath);
+    }
+
+    /// <summary>
+    /// Marks the coordinator as actively closing, preserving any staged
+    /// <see cref="PendingUpdateReleasePath"/> until <see cref="TryLaunchPendingUpdate"/> runs.
+    /// </summary>
+    public void MarkClosing()
+    {
+        lock (syncRoot)
+        {
+            if (disposed)
+                return;
+
+            shutdownState = ShutdownState.Closing;
+        }
+    }
+
+    /// <summary>
     /// Evaluates a FormClosing event through the two-phase shutdown state machine.
     /// </summary>
     public CloseDecision EvaluateFormClosing(
@@ -308,7 +415,7 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
                 return CloseDecision.AllowCloseNow;
             }
 
-            if (shutdownState == ShutdownState.SavingBeforeClose)
+            if (shutdownState == ShutdownState.SavingBeforeClose || shutdownState == ShutdownState.DeferringClose)
             {
                 if (isOsShutdown)
                 {
@@ -342,7 +449,7 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
                 return CloseDecision.AllowCloseNow;
             }
 
-            if (shutdownState == ShutdownState.SavingBeforeClose)
+            if (shutdownState == ShutdownState.SavingBeforeClose || shutdownState == ShutdownState.DeferringClose)
                 return CloseDecision.CancelAndWaitForPendingSave;
 
             switch (choice)

@@ -124,6 +124,9 @@ namespace IndustrialPark.Randomizer
                             return;
                         }
 
+                        setUiEnabled?.Invoke(false);
+                        uiDisabled = true;
+
                         if (preflightAsync != null)
                         {
                             try
@@ -175,8 +178,6 @@ namespace IndustrialPark.Randomizer
                                 progressBar = createCancellableProgress?.Invoke(runCts)
                                     ?? createProgress?.Invoke()
                                     ?? NullProgressBar.Instance;
-                                setUiEnabled?.Invoke(false);
-                                uiDisabled = true;
 
                                 finalResult = await Task.Run(() =>
                                 {
