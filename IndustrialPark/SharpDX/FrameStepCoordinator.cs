@@ -4,6 +4,16 @@ using System.Diagnostics;
 
 namespace IndustrialPark;
 
+internal interface IFrameStepCallbacks
+{
+    void ResetStopwatch();
+    bool TryRecoverDevice();
+    void OnRecoveryStateChanged(DeviceRecoverySnapshot recoveryState);
+    PresentOutcome TestPresent();
+    PresentOutcome RenderFrame();
+    void HandleDeviceLoss(DxgiDeviceLossKind kind);
+}
+
 internal sealed class FrameStepCoordinator
 {
     private readonly Func<long> _getTimestamp;
@@ -32,21 +42,51 @@ internal sealed class FrameStepCoordinator
         Func<PresentOutcome> renderFrame,
         Action<DxgiDeviceLossKind> handleDeviceLoss)
     {
+        var callbacks = new DelegateFrameStepCallbacks(
+            resetStopwatch,
+            tryRecoverDevice,
+            onRecoveryStateChanged,
+            testPresent,
+            renderFrame,
+            handleDeviceLoss);
+
+        return Step(
+            isDisposed,
+            hasDeviceOrRecoveryOverride,
+            isWindowPaused,
+            ref recoveryState,
+            ref isOccluded,
+            ref lastRecoveryAttemptTimestamp,
+            ref lastOcclusionProbeTimestamp,
+            in callbacks);
+    }
+
+    public int? Step<TCallbacks>(
+        bool isDisposed,
+        bool hasDeviceOrRecoveryOverride,
+        bool isWindowPaused,
+        ref DeviceRecoverySnapshot recoveryState,
+        ref bool isOccluded,
+        ref long lastRecoveryAttemptTimestamp,
+        ref long lastOcclusionProbeTimestamp,
+        in TCallbacks callbacks)
+        where TCallbacks : struct, IFrameStepCallbacks
+    {
         if (isDisposed || !hasDeviceOrRecoveryOverride)
         {
-            resetStopwatch?.Invoke();
+            callbacks.ResetStopwatch();
             return null;
         }
 
         if (recoveryState.State == DeviceRecoveryState.RecoveryFailed)
         {
-            resetStopwatch?.Invoke();
+            callbacks.ResetStopwatch();
             return null;
         }
 
         if (isWindowPaused)
         {
-            resetStopwatch?.Invoke();
+            callbacks.ResetStopwatch();
             return RenderLoopPolicy.PausedPollIntervalMs;
         }
 
@@ -68,14 +108,14 @@ internal sealed class FrameStepCoordinator
             }
 
             lastRecoveryAttemptTimestamp = now;
-            bool recovered = tryRecoverDevice();
+            bool recovered = callbacks.TryRecoverDevice();
             recoveryState = RenderLoopPolicy.ApplyRecoveryAttemptResult(recoveryState, recovered);
-            onRecoveryStateChanged?.Invoke(recoveryState);
+            callbacks.OnRecoveryStateChanged(recoveryState);
 
             if (recovered)
                 return 0;
 
-            resetStopwatch?.Invoke();
+            callbacks.ResetStopwatch();
             return recoveryState.NextRetryDelayMs;
         }
 
@@ -95,19 +135,19 @@ internal sealed class FrameStepCoordinator
             }
 
             lastOcclusionProbeTimestamp = now;
-            PresentOutcome probeOutcome = testPresent();
+            PresentOutcome probeOutcome = callbacks.TestPresent();
             var probeTransition = RenderLoopPolicy.ApplyPresentOutcome(isOccluded, probeOutcome);
             if (probeTransition.IsDeviceLost)
             {
                 isOccluded = false;
-                handleDeviceLoss(probeTransition.DeviceLossKind);
+                callbacks.HandleDeviceLoss(probeTransition.DeviceLossKind);
                 return recoveryState.NextRetryDelayMs;
             }
 
             isOccluded = probeTransition.IsOccluded;
             if (isOccluded)
             {
-                resetStopwatch?.Invoke();
+                callbacks.ResetStopwatch();
                 return RenderLoopPolicy.OcclusionProbeIntervalMs;
             }
         }
@@ -115,7 +155,7 @@ internal sealed class FrameStepCoordinator
         PresentOutcome presentOutcome;
         try
         {
-            presentOutcome = renderFrame();
+            presentOutcome = callbacks.RenderFrame();
         }
         catch (SharpDXException ex)
         {
@@ -123,7 +163,7 @@ internal sealed class FrameStepCoordinator
             if (loss != DxgiDeviceLossKind.None)
             {
                 isOccluded = false;
-                handleDeviceLoss(loss);
+                callbacks.HandleDeviceLoss(loss);
                 return recoveryState.NextRetryDelayMs;
             }
             throw;
@@ -135,7 +175,7 @@ internal sealed class FrameStepCoordinator
         if (transition.IsDeviceLost)
         {
             isOccluded = false;
-            handleDeviceLoss(transition.DeviceLossKind);
+            callbacks.HandleDeviceLoss(transition.DeviceLossKind);
             return recoveryState.NextRetryDelayMs;
         }
 
@@ -143,11 +183,50 @@ internal sealed class FrameStepCoordinator
         {
             isOccluded = true;
             lastOcclusionProbeTimestamp = afterPresent;
-            resetStopwatch?.Invoke();
+            callbacks.ResetStopwatch();
             return RenderLoopPolicy.OcclusionProbeIntervalMs;
         }
 
         isOccluded = false;
         return 0;
+    }
+
+    private readonly struct DelegateFrameStepCallbacks : IFrameStepCallbacks
+    {
+        private readonly Action _resetStopwatch;
+        private readonly Func<bool> _tryRecoverDevice;
+        private readonly Action<DeviceRecoverySnapshot> _onRecoveryStateChanged;
+        private readonly Func<PresentOutcome> _testPresent;
+        private readonly Func<PresentOutcome> _renderFrame;
+        private readonly Action<DxgiDeviceLossKind> _handleDeviceLoss;
+
+        public DelegateFrameStepCallbacks(
+            Action resetStopwatch,
+            Func<bool> tryRecoverDevice,
+            Action<DeviceRecoverySnapshot> onRecoveryStateChanged,
+            Func<PresentOutcome> testPresent,
+            Func<PresentOutcome> renderFrame,
+            Action<DxgiDeviceLossKind> handleDeviceLoss)
+        {
+            _resetStopwatch = resetStopwatch;
+            _tryRecoverDevice = tryRecoverDevice;
+            _onRecoveryStateChanged = onRecoveryStateChanged;
+            _testPresent = testPresent;
+            _renderFrame = renderFrame;
+            _handleDeviceLoss = handleDeviceLoss;
+        }
+
+        public void ResetStopwatch() => _resetStopwatch?.Invoke();
+
+        public bool TryRecoverDevice() => _tryRecoverDevice();
+
+        public void OnRecoveryStateChanged(DeviceRecoverySnapshot recoveryState) =>
+            _onRecoveryStateChanged?.Invoke(recoveryState);
+
+        public PresentOutcome TestPresent() => _testPresent();
+
+        public PresentOutcome RenderFrame() => _renderFrame();
+
+        public void HandleDeviceLoss(DxgiDeviceLossKind kind) => _handleDeviceLoss(kind);
     }
 }

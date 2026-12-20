@@ -613,6 +613,425 @@ public class SharpDxCoreCollaboratorsTests
         Assert.Equal(0, renderCalls);
     }
 
+    private sealed class RecordingFrameStepHarness
+    {
+        public DeviceRecoverySnapshot RecoveryState = DeviceRecoverySnapshot.Active;
+        public long NowMs = 1000;
+        public long LastRecoveryTs;
+        public long LastOcclusionTs;
+        public int StopwatchResets;
+        public int RenderCalls;
+        public int TestPresentCalls;
+        public int RecoveryAttempts;
+        public bool NextRecoverResult;
+        public PresentOutcome NextTestPresentOutcome = PresentOutcome.Presented;
+        public PresentOutcome NextRenderOutcome = PresentOutcome.Presented;
+        public SharpDXException NextRenderException;
+        public DxgiDeviceLossKind LastObservedDeviceLoss = DxgiDeviceLossKind.None;
+        public int MaxRecoveryAttempts = 2;
+        public int InitialRecoveryDelayMs = 250;
+        public readonly List<DeviceRecoverySnapshot> RecoveryEvents = new();
+    }
+
+    private readonly struct RecordingFrameStepCallbacks : IFrameStepCallbacks
+    {
+        private readonly RecordingFrameStepHarness _harness;
+
+        public RecordingFrameStepCallbacks(RecordingFrameStepHarness harness)
+        {
+            _harness = harness;
+        }
+
+        public void ResetStopwatch() => _harness.StopwatchResets++;
+
+        public bool TryRecoverDevice()
+        {
+            _harness.RecoveryAttempts++;
+            return _harness.NextRecoverResult;
+        }
+
+        public void OnRecoveryStateChanged(DeviceRecoverySnapshot recoveryState) =>
+            _harness.RecoveryEvents.Add(recoveryState);
+
+        public PresentOutcome TestPresent()
+        {
+            _harness.TestPresentCalls++;
+            return _harness.NextTestPresentOutcome;
+        }
+
+        public PresentOutcome RenderFrame()
+        {
+            _harness.RenderCalls++;
+            if (_harness.NextRenderException != null)
+            {
+                SharpDXException ex = _harness.NextRenderException;
+                _harness.NextRenderException = null;
+                throw ex;
+            }
+
+            return _harness.NextRenderOutcome;
+        }
+
+        public void HandleDeviceLoss(DxgiDeviceLossKind kind)
+        {
+            _harness.LastObservedDeviceLoss = kind;
+            _harness.RecoveryState = RenderLoopPolicy.BeginDeviceRecovery(
+                _harness.RecoveryState,
+                kind,
+                maxAttempts: _harness.MaxRecoveryAttempts,
+                initialDelayMs: _harness.InitialRecoveryDelayMs);
+            _harness.LastRecoveryTs = _harness.NowMs;
+            _harness.StopwatchResets++;
+        }
+    }
+
+    private readonly struct ZeroAllocFrameStepCallbacks : IFrameStepCallbacks
+    {
+        private readonly PresentOutcome _presentOutcome;
+        private readonly PresentOutcome _testPresentOutcome;
+
+        public ZeroAllocFrameStepCallbacks(
+            PresentOutcome presentOutcome = PresentOutcome.Presented,
+            PresentOutcome testPresentOutcome = PresentOutcome.Occluded)
+        {
+            _presentOutcome = presentOutcome;
+            _testPresentOutcome = testPresentOutcome;
+        }
+
+        public void ResetStopwatch() { }
+        public bool TryRecoverDevice() => false;
+        public void OnRecoveryStateChanged(DeviceRecoverySnapshot recoveryState) { }
+        public PresentOutcome TestPresent() => _testPresentOutcome;
+        public PresentOutcome RenderFrame() => _presentOutcome;
+        public void HandleDeviceLoss(DxgiDeviceLossKind kind) { }
+    }
+
+    [Fact]
+    public void FrameStepCoordinator_StructCallbacks_ParityAcrossAllTransitions()
+    {
+        var harness = new RecordingFrameStepHarness();
+        var coordinator = new FrameStepCoordinator(
+            getTimestamp: () => harness.NowMs,
+            getElapsedMilliseconds: (start, end) => end - start);
+        var callbacks = new RecordingFrameStepCallbacks(harness);
+        bool isOccluded = false;
+
+        // Disposed returns null and resets stopwatch.
+        int? disposedDelay = coordinator.Step(
+            isDisposed: true,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Null(disposedDelay);
+        Assert.Equal(1, harness.StopwatchResets);
+
+        // Missing device and override returns null and resets stopwatch.
+        int? noDeviceDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: false,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Null(noDeviceDelay);
+        Assert.Equal(2, harness.StopwatchResets);
+
+        // Paused returns PausedPollIntervalMs without rendering.
+        int? pausedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: true,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(RenderLoopPolicy.PausedPollIntervalMs, pausedDelay);
+        Assert.Equal(3, harness.StopwatchResets);
+        Assert.Equal(0, harness.RenderCalls);
+
+        // Presented returns 0 and leaves occlusion false.
+        harness.NextRenderOutcome = PresentOutcome.Presented;
+        int? presentedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(0, presentedDelay);
+        Assert.False(isOccluded);
+        Assert.Equal(1, harness.RenderCalls);
+
+        // Render returning Occluded enters occlusion state and returns OcclusionProbeIntervalMs.
+        harness.NextRenderOutcome = PresentOutcome.Occluded;
+        int? occludedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(RenderLoopPolicy.OcclusionProbeIntervalMs, occludedDelay);
+        Assert.True(isOccluded);
+        Assert.Equal(2, harness.RenderCalls);
+
+        // Before probe interval elapses, waits without probing.
+        harness.NowMs += 100;
+        int? occlusionWaitDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(RenderLoopPolicy.OcclusionProbeIntervalMs - 100, occlusionWaitDelay);
+        Assert.Equal(0, harness.TestPresentCalls);
+
+        // Probe still occluded stays occluded without rendering.
+        harness.NowMs += 200;
+        harness.NextTestPresentOutcome = PresentOutcome.Occluded;
+        int? stillOccludedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(RenderLoopPolicy.OcclusionProbeIntervalMs, stillOccludedDelay);
+        Assert.True(isOccluded);
+        Assert.Equal(1, harness.TestPresentCalls);
+        Assert.Equal(2, harness.RenderCalls);
+
+        // Probe succeeds -> unoccluded and renders frame.
+        harness.NowMs += RenderLoopPolicy.OcclusionProbeIntervalMs;
+        harness.NextTestPresentOutcome = PresentOutcome.Presented;
+        harness.NextRenderOutcome = PresentOutcome.Presented;
+        int? unoccludedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(0, unoccludedDelay);
+        Assert.False(isOccluded);
+        Assert.Equal(2, harness.TestPresentCalls);
+        Assert.Equal(3, harness.RenderCalls);
+
+        // Occlusion probe detecting device loss clears isOccluded even though callback does not mutate it.
+        isOccluded = true;
+        harness.LastOcclusionTs = 0;
+        harness.NextTestPresentOutcome = PresentOutcome.DeviceRemoved;
+        int? probeLossDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.False(isOccluded);
+        Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, harness.LastObservedDeviceLoss);
+        Assert.Equal(DeviceRecoveryState.Recovering, harness.RecoveryState.State);
+        Assert.Equal(250, probeLossDelay);
+
+        // Before backoff elapses, recovery is deferred.
+        harness.NowMs += 100;
+        int? deferredRecoveryDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(150, deferredRecoveryDelay);
+        Assert.Equal(0, harness.RecoveryAttempts);
+        Assert.Empty(harness.RecoveryEvents);
+
+        // First recovery attempt fails -> exponential backoff.
+        harness.NowMs += 200;
+        harness.NextRecoverResult = false;
+        int? firstFailedRecoveryDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(500, firstFailedRecoveryDelay);
+        Assert.Equal(DeviceRecoveryState.Recovering, harness.RecoveryState.State);
+        Assert.Equal(1, harness.RecoveryState.AttemptCount);
+
+        // Second recovery attempt succeeds -> Active and returns 0.
+        harness.NowMs += 500;
+        harness.NextRecoverResult = true;
+        int? recoveredDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(0, recoveredDelay);
+        Assert.Equal(DeviceRecoveryState.Active, harness.RecoveryState.State);
+        Assert.Equal(2, harness.RecoveryEvents.Count);
+
+        // SharpDXException DeviceReset transitions to Recovering and exhausting attempts reaches RecoveryFailed.
+        harness.MaxRecoveryAttempts = 1;
+        harness.NextRenderException = new SharpDXException(ResultCode.DeviceReset);
+        int? exceptionLossDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Equal(250, exceptionLossDelay);
+        Assert.Equal(DxgiDeviceLossKind.DeviceReset, harness.LastObservedDeviceLoss);
+        Assert.Equal(DeviceRecoveryState.Recovering, harness.RecoveryState.State);
+
+        harness.NowMs += 250;
+        harness.NextRecoverResult = false;
+        int? exhaustedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Null(exhaustedDelay);
+        Assert.Equal(DeviceRecoveryState.RecoveryFailed, harness.RecoveryState.State);
+
+        // Subsequent step in RecoveryFailed returns null and resets stopwatch.
+        int resetsBeforeFailedStep = harness.StopwatchResets;
+        int? recoveryFailedDelay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref harness.RecoveryState,
+            ref isOccluded,
+            ref harness.LastRecoveryTs,
+            ref harness.LastOcclusionTs,
+            in callbacks);
+        Assert.Null(recoveryFailedDelay);
+        Assert.Equal(resetsBeforeFailedStep + 1, harness.StopwatchResets);
+    }
+
+    [Fact]
+    public void FrameStepCoordinator_StructCallbacks_AllocatesZeroBytesAcrossSteadyStates()
+    {
+        const int warmupIterations = 1000;
+        const int measuredIterations = 10000;
+
+        var coordinator = new FrameStepCoordinator();
+        var recoveryState = DeviceRecoverySnapshot.Active;
+        bool isOccluded = false;
+        long lastRecoveryTs = 0;
+        long lastOcclusionTs = 0;
+
+        var presentedCallbacks = new ZeroAllocFrameStepCallbacks(PresentOutcome.Presented);
+        var occludedCallbacks = new ZeroAllocFrameStepCallbacks(PresentOutcome.Occluded, PresentOutcome.Occluded);
+
+        // Warmup all three steady-state paths (Presented, Paused, Occluded).
+        for (int i = 0; i < warmupIterations; i++)
+        {
+            isOccluded = false;
+            coordinator.Step(false, true, false, ref recoveryState, ref isOccluded, ref lastRecoveryTs, ref lastOcclusionTs, in presentedCallbacks);
+            coordinator.Step(false, true, true, ref recoveryState, ref isOccluded, ref lastRecoveryTs, ref lastOcclusionTs, in presentedCallbacks);
+            isOccluded = true;
+            lastOcclusionTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            coordinator.Step(false, true, false, ref recoveryState, ref isOccluded, ref lastRecoveryTs, ref lastOcclusionTs, in occludedCallbacks);
+        }
+
+        // Presented steady state: 0 bytes allocated.
+        isOccluded = false;
+        long beforePresented = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < measuredIterations; i++)
+        {
+            int? delay = coordinator.Step(
+                isDisposed: false,
+                hasDeviceOrRecoveryOverride: true,
+                isWindowPaused: false,
+                ref recoveryState,
+                ref isOccluded,
+                ref lastRecoveryTs,
+                ref lastOcclusionTs,
+                in presentedCallbacks);
+            if (delay != 0)
+                Assert.Fail($"Expected 0 delay in Presented state, got {delay}.");
+        }
+        long presentedBytes = GC.GetAllocatedBytesForCurrentThread() - beforePresented;
+        Assert.Equal(0L, presentedBytes);
+
+        // Paused steady state: 0 bytes allocated.
+        long beforePaused = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < measuredIterations; i++)
+        {
+            int? delay = coordinator.Step(
+                isDisposed: false,
+                hasDeviceOrRecoveryOverride: true,
+                isWindowPaused: true,
+                ref recoveryState,
+                ref isOccluded,
+                ref lastRecoveryTs,
+                ref lastOcclusionTs,
+                in presentedCallbacks);
+            if (delay != RenderLoopPolicy.PausedPollIntervalMs)
+                Assert.Fail($"Expected {RenderLoopPolicy.PausedPollIntervalMs} delay in Paused state, got {delay}.");
+        }
+        long pausedBytes = GC.GetAllocatedBytesForCurrentThread() - beforePaused;
+        Assert.Equal(0L, pausedBytes);
+
+        // Occluded steady state (within probe window): 0 bytes allocated.
+        isOccluded = true;
+        lastOcclusionTs = System.Diagnostics.Stopwatch.GetTimestamp();
+        long beforeOccluded = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < measuredIterations; i++)
+        {
+            int? delay = coordinator.Step(
+                isDisposed: false,
+                hasDeviceOrRecoveryOverride: true,
+                isWindowPaused: false,
+                ref recoveryState,
+                ref isOccluded,
+                ref lastRecoveryTs,
+                ref lastOcclusionTs,
+                in occludedCallbacks);
+            if (!delay.HasValue || delay.Value <= 0)
+                Assert.Fail($"Expected positive wakeup delay in Occluded state, got {delay}.");
+        }
+        long occludedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeOccluded;
+        Assert.Equal(0L, occludedBytes);
+    }
+
     [Fact]
     public void SynchronizedGpuStore_DisposesStrictlyOutsideLockAndIsThreadSafe()
     {
