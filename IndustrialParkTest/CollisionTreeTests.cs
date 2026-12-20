@@ -1956,4 +1956,306 @@ public class CollisionTreeTests
         };
         AssertInvalidData(CreateClump([CreateGeometry(vertices, triangles, oobBinMeshVert)], [AtomicFlags.Render | AtomicFlags.CollisionTest]));
     }
+
+    private static (Geometry_000F geometry, float minX, float maxX) CreateLocalizedJspGeometry(
+        float xStart,
+        int triangleCount,
+        int materialIndex = 0)
+    {
+        var vertices = new Vertex3[triangleCount * 3];
+        var triangles = new Triangle[triangleCount];
+        var indices = new int[triangleCount * 3];
+
+        float minX = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity;
+
+        for (int i = 0; i < triangleCount; i++)
+        {
+            float y = i * 0.25f;
+            float z = (i % 2) * 0.25f;
+            int baseIdx = i * 3;
+            vertices[baseIdx] = new Vertex3(xStart, y, z);
+            vertices[baseIdx + 1] = new Vertex3(xStart + 1f, y, z);
+            vertices[baseIdx + 2] = new Vertex3(xStart, y + 0.2f, z + 0.2f);
+
+            minX = Math.Min(minX, xStart);
+            maxX = Math.Max(maxX, xStart + 1f);
+
+            triangles[i] = new Triangle((ushort)materialIndex, (ushort)baseIdx, (ushort)(baseIdx + 1), (ushort)(baseIdx + 2));
+            indices[baseIdx] = baseIdx;
+            indices[baseIdx + 1] = baseIdx + 1;
+            indices[baseIdx + 2] = baseIdx + 2;
+        }
+
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = indices.Length,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = materialIndex,
+                    indexCount = indices.Length,
+                    vertexIndices = indices,
+                },
+            ],
+        };
+
+        return (CreateGeometry(vertices, triangles, binMesh), minX, maxX);
+    }
+
+    private static Clump_0010 CreateMappedClump(
+        Geometry_000F[] geometries,
+        int[] atomicGeometryIndices,
+        AtomicFlags[] atomicFlags = null)
+    {
+        var geometryList = (GeometryList_001A)RuntimeHelpers.GetUninitializedObject(typeof(GeometryList_001A));
+        geometryList.geometryList = geometries;
+
+        var atomics = new Atomic_0014[atomicGeometryIndices.Length];
+        for (int i = 0; i < atomicGeometryIndices.Length; i++)
+        {
+            var atomicStruct = (AtomicStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicStruct_0001));
+            atomicStruct.frameIndex = i;
+            atomicStruct.geometryIndex = atomicGeometryIndices[i];
+            atomicStruct.flags = atomicFlags != null
+                ? atomicFlags[i]
+                : (AtomicFlags.Render | AtomicFlags.CollisionTest);
+
+            var atomic = (Atomic_0014)RuntimeHelpers.GetUninitializedObject(typeof(Atomic_0014));
+            atomic.atomicStruct = atomicStruct;
+            atomics[i] = atomic;
+        }
+
+        return new Clump_0010(
+            frameList: null,
+            geometryList: geometryList,
+            atomicList: atomics,
+            clumpExtension: new Extension_0003(Array.Empty<RWSection>()));
+    }
+
+    private static void AssertJspBspSpatialBindings(
+        HI_Tags_BEEF01 result,
+        IReadOnlyDictionary<ushort, (float minX, float maxX)> expectedAtomicXBounds,
+        IReadOnlyList<(float minX, float maxX)> forbiddenXBounds = null)
+    {
+        Assert.NotEmpty(result.branchNodes);
+        var visitedTriangles = new HashSet<int>();
+        var distinctRegions = expectedAtomicXBounds.Values.Distinct().ToArray();
+
+        void VisitNode(ClumpCollType nodeType, int nodeIndex, float boundMinX, float boundMaxX)
+        {
+            if (nodeType == ClumpCollType.Leaf)
+            {
+                int i = nodeIndex;
+                while (true)
+                {
+                    Assert.True(visitedTriangles.Add(i), $"Triangle {i} was visited more than once.");
+                    xClumpCollBSPTriangle tri = result.triangles[i];
+                    Assert.True(expectedAtomicXBounds.TryGetValue(tri.atomIndex, out var expected), $"Unexpected atomIndex {tri.atomIndex}.");
+
+                    // Leaf BSP X-interval must intersect the atomic's true geometry X-bounds.
+                    Assert.True(
+                        boundMinX <= expected.maxX + 1e-3f && boundMaxX >= expected.minX - 1e-3f,
+                        $"Triangle with atomIndex {tri.atomIndex} expected in X [{expected.minX}, {expected.maxX}], but landed in leaf X [{boundMinX}, {boundMaxX}].");
+
+                    // Leaf BSP X-interval must not overlap the interior of any other spatially separated cluster.
+                    foreach (var other in distinctRegions)
+                    {
+                        if (Math.Abs(other.minX - expected.minX) < 1e-3f && Math.Abs(other.maxX - expected.maxX) < 1e-3f)
+                            continue;
+
+                        bool overlapsOtherInterior = boundMinX < other.maxX - 1e-3f && boundMaxX > other.minX + 1e-3f;
+                        Assert.False(
+                            overlapsOtherInterior,
+                            $"Leaf X [{boundMinX}, {boundMaxX}] for atomIndex {tri.atomIndex} overlaps unrelated region [{other.minX}, {other.maxX}].");
+                    }
+
+                    if ((tri.flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) == 0)
+                        break;
+                    i++;
+                }
+
+                return;
+            }
+
+            xClumpCollBSPBranchNode branch = result.branchNodes[nodeIndex];
+            if (forbiddenXBounds != null && branch.LeftAxis == ClumpAxis.X)
+            {
+                foreach (var forbidden in forbiddenXBounds)
+                {
+                    Assert.False(
+                        branch.LeftValue >= forbidden.minX - 1e-3f && branch.LeftValue <= forbidden.maxX + 1e-3f,
+                        $"Split plane LeftValue {branch.LeftValue} landed inside omitted geometry X [{forbidden.minX}, {forbidden.maxX}].");
+                    Assert.False(
+                        branch.RightValue >= forbidden.minX - 1e-3f && branch.RightValue <= forbidden.maxX + 1e-3f,
+                        $"Split plane RightValue {branch.RightValue} landed inside omitted geometry X [{forbidden.minX}, {forbidden.maxX}].");
+                }
+            }
+
+            float leftMaxX = branch.LeftAxis == ClumpAxis.X ? Math.Min(boundMaxX, branch.LeftValue) : boundMaxX;
+            float rightMinX = branch.RightAxis == ClumpAxis.X ? Math.Max(boundMinX, branch.RightValue) : boundMinX;
+
+            VisitNode(branch.LeftType, branch.LeftIndex, boundMinX, leftMaxX);
+            VisitNode(branch.RightType, branch.RightIndex, rightMinX, boundMaxX);
+        }
+
+        VisitNode(ClumpCollType.Branch, 0, float.NegativeInfinity, float.PositiveInfinity);
+        Assert.Equal(result.triangles.Length, visitedTriangles.Count);
+    }
+
+    [Fact]
+    public void CollisJspInfo_ReorderedAtomics_BindsTrianglesToGeometryVertices()
+    {
+        var (geo0, minX0, maxX0) = CreateLocalizedJspGeometry(0f, triangleCount: 3, materialIndex: 0);
+        var (geo1, minX1, maxX1) = CreateLocalizedJspGeometry(100f, triangleCount: 5, materialIndex: 1);
+        var (geo2, minX2, maxX2) = CreateLocalizedJspGeometry(200f, triangleCount: 4, materialIndex: 2);
+
+        // Non-identity mapping: atomic 0 -> geo 2, atomic 1 -> geo 0, atomic 2 -> geo 1.
+        var clump = CreateMappedClump([geo0, geo1, geo2], [2, 0, 1]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Equal(3 + 5 + 4, result.triangles.Length);
+        Assert.Equal(4, result.triangles.Count(t => t.atomIndex == 0));
+        Assert.Equal(3, result.triangles.Count(t => t.atomIndex == 1));
+        Assert.Equal(5, result.triangles.Count(t => t.atomIndex == 2));
+
+        AssertJspBspSpatialBindings(
+            result,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (minX2, maxX2),
+                [1] = (minX0, maxX0),
+                [2] = (minX1, maxX1),
+            });
+    }
+
+    [Fact]
+    public void CollisJspInfo_SharedGeometryAcrossAtomics_ReusesGeometryVertexOffset()
+    {
+        var (geo0, minX0, maxX0) = CreateLocalizedJspGeometry(0f, triangleCount: 4, materialIndex: 0);
+        var (geo1, minX1, maxX1) = CreateLocalizedJspGeometry(100f, triangleCount: 5, materialIndex: 1);
+
+        // Atomics 1 and 2 both reference geo 1; atomic 0 references geo 0.
+        var clump = CreateMappedClump([geo0, geo1], [0, 1, 1]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Equal(4 + 5 + 5, result.triangles.Length);
+        Assert.Equal(4, result.triangles.Count(t => t.atomIndex == 0));
+        Assert.Equal(5, result.triangles.Count(t => t.atomIndex == 1));
+        Assert.Equal(5, result.triangles.Count(t => t.atomIndex == 2));
+
+        AssertJspBspSpatialBindings(
+            result,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (minX0, maxX0),
+                [1] = (minX1, maxX1),
+                [2] = (minX1, maxX1),
+            });
+    }
+
+    [Fact]
+    public void CollisJspInfo_AtomicCountDiffersFromGeometryCountWithOmittedGeometry_PreservesOffsets()
+    {
+        var (geo0, minX0, maxX0) = CreateLocalizedJspGeometry(0f, triangleCount: 4, materialIndex: 0);
+        var (geo1Omitted, minX1, maxX1) = CreateLocalizedJspGeometry(100f, triangleCount: 5, materialIndex: 1);
+        var (geo2, minX2, maxX2) = CreateLocalizedJspGeometry(200f, triangleCount: 3, materialIndex: 2);
+
+        // geo1Omitted is not referenced by any atomic.
+        var clump = CreateMappedClump([geo0, geo1Omitted, geo2], [0, 2]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        Assert.Equal(4 + 3, result.triangles.Length);
+        Assert.Equal(4, result.triangles.Count(t => t.atomIndex == 0));
+        Assert.Equal(3, result.triangles.Count(t => t.atomIndex == 1));
+
+        AssertJspBspSpatialBindings(
+            result,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (minX0, maxX0),
+                [1] = (minX2, maxX2),
+            },
+            forbiddenXBounds: [(minX1, maxX1)]);
+    }
+
+    [Fact]
+    public void CollisJspInfo_MismatchedNumVertices_UsesMorphTargetVertexLength()
+    {
+        // Case 1: Deflated numVertices on geo1 (which is appended first in reverse geometry order).
+        var (geo0Deflated, minX0, maxX0) = CreateLocalizedJspGeometry(0f, triangleCount: 4, materialIndex: 0);
+        var (geo1Deflated, minX1, maxX1) = CreateLocalizedJspGeometry(100f, triangleCount: 4, materialIndex: 1);
+        geo0Deflated.geometryStruct.numVertices = 999;
+        geo1Deflated.geometryStruct.numVertices = 3;
+
+        var deflatedClump = CreateMappedClump([geo0Deflated, geo1Deflated], [0, 1]);
+        HI_Tags_BEEF01 deflatedResult = new Collis_JSPINFO().HIJSPCollisionBuild(deflatedClump);
+
+        Assert.Equal(8, deflatedResult.triangles.Length);
+        AssertJspBspSpatialBindings(
+            deflatedResult,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (minX0, maxX0),
+                [1] = (minX1, maxX1),
+            });
+
+        // Case 2: Inflated numVertices on geo1 (previously pushed geo0 indices out of range).
+        var (geo0Inflated, minX2, maxX2) = CreateLocalizedJspGeometry(0f, triangleCount: 4, materialIndex: 0);
+        var (geo1Inflated, minX3, maxX3) = CreateLocalizedJspGeometry(100f, triangleCount: 4, materialIndex: 1);
+        geo0Inflated.geometryStruct.numVertices = 1;
+        geo1Inflated.geometryStruct.numVertices = 500;
+
+        var inflatedClump = CreateMappedClump([geo0Inflated, geo1Inflated], [0, 1]);
+        HI_Tags_BEEF01 inflatedResult = new Collis_JSPINFO().HIJSPCollisionBuild(inflatedClump);
+
+        Assert.Equal(8, inflatedResult.triangles.Length);
+        AssertJspBspSpatialBindings(
+            inflatedResult,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (minX2, maxX2),
+                [1] = (minX3, maxX3),
+            });
+    }
+
+    [Fact]
+    public void CollisJspInfo_ThreeClumps_ReverseTraversalWithNonIdentityMappingsAndOmittedGeometries()
+    {
+        // Clump 0: reordered atomics (atomIndex 0 -> c0g1 @ 0, atomIndex 1 -> c0g0 @ 100)
+        var (c0g0, c0Min0, c0Max0) = CreateLocalizedJspGeometry(100f, triangleCount: 3, materialIndex: 0);
+        var (c0g1, c0Min1, c0Max1) = CreateLocalizedJspGeometry(0f, triangleCount: 4, materialIndex: 1);
+        var clump0 = CreateMappedClump([c0g0, c0g1], [1, 0]);
+
+        // Clump 1: omitted middle geometry (atomIndex 2 -> c1g0 @ 200; c1g1 @ 300 omitted)
+        var (c1g0, c1Min0, c1Max0) = CreateLocalizedJspGeometry(200f, triangleCount: 4, materialIndex: 0);
+        var (c1g1Omitted, c1Min1, c1Max1) = CreateLocalizedJspGeometry(300f, triangleCount: 5, materialIndex: 1);
+        var clump1 = CreateMappedClump([c1g0, c1g1Omitted], [0]);
+
+        // Clump 2: shared geometry + mismatched numVertices (atomIndex 3 -> c2g0 @ 400, atomIndex 4 -> c2g0 @ 400)
+        var (c2g0, c2Min0, c2Max0) = CreateLocalizedJspGeometry(400f, triangleCount: 3, materialIndex: 0);
+        c2g0.geometryStruct.numVertices = 42;
+        var clump2 = CreateMappedClump([c2g0], [0, 0]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump0, clump1, clump2);
+
+        Assert.Equal(4 + 3 + 4 + 3 + 3, result.triangles.Length);
+        AssertJspBspSpatialBindings(
+            result,
+            new Dictionary<ushort, (float minX, float maxX)>
+            {
+                [0] = (c0Min1, c0Max1),
+                [1] = (c0Min0, c0Max0),
+                [2] = (c1Min0, c1Max0),
+                [3] = (c2Min0, c2Max0),
+                [4] = (c2Min0, c2Max0),
+            },
+            forbiddenXBounds: [(c1Min1, c1Max1)]);
+    }
 }
