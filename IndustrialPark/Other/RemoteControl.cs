@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -87,6 +88,68 @@ namespace IndustrialPark
         public static string BuildHeavyModManagerRunCommand(GameVersion? game, Platform? platform, string levelName, string modId) =>
             $"run {FormatGameForHeavyModManager(game)} {FormatPlatformForHeavyModManager(platform)} {levelName} {modId}";
 
+        private static readonly HashSet<string> ValidIniFileNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "sb.ini",
+            "sb04.ini",
+            "sd2.ini",
+            "in.ini",
+            "in2.ini",
+            "rats.ini",
+        };
+
+        internal static string GetLevelNameFromHipPath(string hipFileName)
+        {
+            if (string.IsNullOrWhiteSpace(hipFileName))
+                throw new InvalidOperationException("Could not determine level name from HIP file path.");
+
+            var fileNameWithoutExtension = Path.GetFileNameWithoutExtension(hipFileName);
+            if (string.IsNullOrWhiteSpace(fileNameWithoutExtension))
+                throw new InvalidOperationException($"Could not determine level name from HIP file path '{hipFileName}'.");
+
+            return fileNameWithoutExtension.ToUpperInvariant();
+        }
+
+        internal static string ResolveGameRootDirectory(string hipFileName)
+        {
+            if (string.IsNullOrWhiteSpace(hipFileName))
+                throw new InvalidOperationException("Could not determine game root folder from HIP file path.");
+
+            var levelDirectory = Path.GetDirectoryName(hipFileName);
+            if (string.IsNullOrEmpty(levelDirectory))
+                throw new InvalidOperationException($"Could not determine game root folder from HIP file path '{hipFileName}'. Expected a path at least three directory levels deep.");
+
+            var filesDirectory = Path.GetDirectoryName(levelDirectory);
+            if (string.IsNullOrEmpty(filesDirectory))
+                throw new InvalidOperationException($"Could not determine game root folder from HIP file path '{hipFileName}'. Expected a path at least three directory levels deep.");
+
+            var rootFolderName = Path.GetDirectoryName(filesDirectory);
+            if (string.IsNullOrEmpty(rootFolderName))
+                throw new InvalidOperationException($"Could not determine game root folder from HIP file path '{hipFileName}'. Expected a path at least three directory levels deep.");
+
+            return rootFolderName;
+        }
+
+        internal static string FindGameIniFile(IEnumerable<string> candidateFilePaths) =>
+            candidateFilePaths?.FirstOrDefault(f => !string.IsNullOrEmpty(f) && ValidIniFileNames.Contains(Path.GetFileName(f)));
+
+        internal static string[] ApplyBootLevelToIniLines(string[] iniLines, string levelName)
+        {
+            ArgumentNullException.ThrowIfNull(iniLines);
+
+            var updated = (string[])iniLines.Clone();
+            for (int i = 0; i < updated.Length; i++)
+            {
+                if (updated[i] != null && updated[i].TrimStart().StartsWith("BOOT=", StringComparison.OrdinalIgnoreCase))
+                {
+                    updated[i] = "BOOT=" + levelName;
+                    break;
+                }
+            }
+
+            return updated;
+        }
+
         // try to run game
         public static void RunGame(GameVersion game, Platform platform, string hipFileName) =>
             RunGameAsync(game, platform, hipFileName).GetAwaiter().GetResult();
@@ -95,8 +158,8 @@ namespace IndustrialPark
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var levelName = Path.GetFileNameWithoutExtension(hipFileName).ToUpper();
-            var rootFolderName = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(hipFileName)));
+            var levelName = GetLevelNameFromHipPath(hipFileName);
+            var rootFolderName = ResolveGameRootDirectory(hipFileName);
             var filesPath = Path.Combine(rootFolderName, "files");
             var dolPath = Path.Combine(rootFolderName, "sys", "main.dol");
             var modJsonExists = File.Exists(Path.Combine(rootFolderName, "mod.json"));
@@ -120,52 +183,81 @@ namespace IndustrialPark
             if (!Directory.Exists(filesPath) || !File.Exists(dolPath))
                 throw new Exception($"{hmmMessage}\nCould not find necessary game files for launching Dolphin.");
 
-            var validIniNames = new string[] { "sb.ini", "sb04.ini", "sd2.ini", "in.ini", "in2.ini", "rats.ini" };
-            var iniFileName = Directory.GetFiles(filesPath).FirstOrDefault(f => validIniNames.Contains(Path.GetFileName(f).ToLower()));
+            var iniFileName = FindGameIniFile(Directory.GetFiles(filesPath));
             if (string.IsNullOrEmpty(iniFileName) || !File.Exists(iniFileName))
                 throw new Exception($"{hmmMessage}\nCould not find necessary game files for launching Dolphin.");
 
             if (!string.IsNullOrEmpty(DolphinPath) && File.Exists(DolphinPath))
             {
-                ApplyBootLevelToIni(levelName, iniFileName);
                 bool closed = await CloseDolphinAsync(DefaultCloseTimeout, cancellationToken).ConfigureAwait(false);
                 if (!closed)
                     throw new TimeoutException("Timed out waiting for Dolphin to close.");
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var startInfo = new ProcessStartInfo
+                byte[] originalIniBytes = ApplyBootLevelToIniWithBackup(levelName, iniFileName);
+                bool launched = false;
+                try
                 {
-                    FileName = DolphinPath,
-                };
-                startInfo.ArgumentList.Add(dolPath);
+                    var startInfo = new ProcessStartInfo
+                    {
+                        FileName = DolphinPath,
+                    };
+                    startInfo.ArgumentList.Add(dolPath);
 
-                using var result = ProcessController.Start(startInfo);
-                if (result != null)
-                    return;
-                throw new Exception($"{hmmMessage}\nError launching Dolphin from path.");
+                    using var result = ProcessController.Start(startInfo);
+                    if (result != null)
+                    {
+                        launched = true;
+                        return;
+                    }
+
+                    throw new Exception($"{hmmMessage}\nError launching Dolphin from path.");
+                }
+                finally
+                {
+                    if (!launched)
+                        TryRestoreIni(iniFileName, originalIniBytes);
+                }
             }
 
             if (IsAssociated())
             {
-                ApplyBootLevelToIni(levelName, iniFileName);
-                await ExecuteDolAsync(dolPath, DefaultLaunchTimeout, cancellationToken).ConfigureAwait(false);
+                byte[] originalIniBytes = null;
+                await ExecuteDolAsync(
+                    dolPath,
+                    DefaultLaunchTimeout,
+                    beforeLaunch: () => originalIniBytes = ApplyBootLevelToIniWithBackup(levelName, iniFileName),
+                    onLaunchFailed: () => TryRestoreIni(iniFileName, originalIniBytes),
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
                 return;
             }
             
             throw new Exception($"{hmmMessage}\nDolphin path not set.\n.dol extension has no file association.");
         }
 
-        private static void ApplyBootLevelToIni(string levelName, string iniFileName)
+        private static byte[] ApplyBootLevelToIniWithBackup(string levelName, string iniFileName)
         {
+            byte[] originalBytes = File.ReadAllBytes(iniFileName);
             string[] ini = File.ReadAllLines(iniFileName);
-            for (int i = 0; i < ini.Length; i++)
-                if (ini[i].StartsWith("BOOT"))
-                {
-                    ini[i] = "BOOT=" + levelName;
-                    break;
-                }
-            File.WriteAllLines(iniFileName, ini);
+            string[] updated = ApplyBootLevelToIniLines(ini, levelName);
+            File.WriteAllLines(iniFileName, updated);
+            return originalBytes;
+        }
+
+        private static void TryRestoreIni(string iniFileName, byte[] originalBytes)
+        {
+            if (originalBytes == null)
+                return;
+
+            try
+            {
+                File.WriteAllBytes(iniFileName, originalBytes);
+            }
+            catch
+            {
+                // Best-effort rollback only; preserve the original launch failure.
+            }
         }
 
         private static bool IsAssociated()
@@ -180,7 +272,15 @@ namespace IndustrialPark
         public static void ExecuteDol(string dolPath) =>
             ExecuteDolAsync(dolPath, DefaultLaunchTimeout).GetAwaiter().GetResult();
 
-        public static async Task ExecuteDolAsync(string dolPath, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        public static Task ExecuteDolAsync(string dolPath, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+            ExecuteDolAsync(dolPath, timeout, beforeLaunch: null, onLaunchFailed: null, cancellationToken: cancellationToken);
+
+        internal static async Task ExecuteDolAsync(
+            string dolPath,
+            TimeSpan? timeout,
+            Action beforeLaunch,
+            Action onLaunchFailed,
+            CancellationToken cancellationToken = default)
         {
             TimeSpan effectiveTimeout = timeout ?? DefaultLaunchTimeout;
             if (effectiveTimeout <= TimeSpan.Zero)
@@ -211,15 +311,27 @@ namespace IndustrialPark
                 throw new TimeoutException("Timed out launching Dolphin.");
             }
 
-            ProcessStartInfo startInfo = new ProcessStartInfo()
+            beforeLaunch?.Invoke();
+            bool launched = false;
+            try
             {
-                FileName = dolPath,
-                UseShellExecute = true,
-            };
+                ProcessStartInfo startInfo = new ProcessStartInfo()
+                {
+                    FileName = dolPath,
+                    UseShellExecute = true,
+                };
 
-            using var process = ProcessController.Start(startInfo);
-            if (process == null)
-                throw new InvalidOperationException("Error launching Dolphin via .dol file association.");
+                using var process = ProcessController.Start(startInfo);
+                if (process == null)
+                    throw new InvalidOperationException("Error launching Dolphin via .dol file association.");
+
+                launched = true;
+            }
+            finally
+            {
+                if (!launched)
+                    onLaunchFailed?.Invoke();
+            }
         }
 
         public static bool CloseDolphin() => CloseDolphin(DefaultCloseTimeout);
