@@ -19,8 +19,12 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
     public HI_Tags_BEEF01 HIJSPCollisionBuild(params Clump_0010[] clumps)
     {
+        ArgumentNullException.ThrowIfNull(clumps);
+
         if (clumps.Length != 1 && clumps.Length != 3)
-            throw new ArgumentOutOfRangeException("Only 1 or 3 clump(s) are accepted");
+            throw new ArgumentOutOfRangeException(nameof(clumps), "Only 1 or 3 clump(s) are accepted");
+
+        CollisionMeshValidator.ValidateClumps(clumps);
 
         var vertices = InitVertices(clumps);
         ToUInt16Checked(vertices.Length, "vertexCount");
@@ -54,9 +58,9 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
         ConvertNode(tree, triangles.Item1, triangleMap, ref iBranch, ref numTotalPolygons);
 
-        Assert(numTotalPolygons == data.numPolygons);
-        Assert(numTotalPolygons == this.triangles.Length);
-        Assert(iBranch == branchNodes.Length);
+        Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
+        Assert(numTotalPolygons == this.triangles.Length, $"Output triangle count mismatch: expected {this.triangles.Length}, got {numTotalPolygons}.");
+        Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
     }
 
     private ushort ConvertNode(BuildSector sector, xClumpCollBSPTriangle[] tri, ushort[] triangleMap, ref int iBranch, ref int numTotalPolygons)
@@ -144,10 +148,14 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
                 int meshVertOffset = 0;
                 BinMesh[] binMeshList = binMeshPLG.binMeshList;
+                if (binMeshPLG.numMeshes < 0)
+                    throw new InvalidDataException($"BinMeshPLG_050E has negative numMeshes ({binMeshPLG.numMeshes}).");
                 int meshCount = binMeshList != null ? Math.Min(binMeshPLG.numMeshes, binMeshList.Length) : 0;
                 for (int meshIndex = 0; meshIndex < meshCount; meshIndex++)
                 {
                     BinMesh mesh = binMeshList[meshIndex];
+                    if (mesh.indexCount < 0)
+                        throw new InvalidDataException($"BinMesh entry at index {meshIndex} has negative indexCount ({mesh.indexCount}).");
                     tri.matIndex = (short)(mesh.materialIndex);
 
                     bool isTristrip = (binMeshPLG.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0;
@@ -188,7 +196,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
         List<Vertex3> vertices = new();
         foreach (var clump in clumps.ToArray().Reverse())
             foreach (var geo in clump.geometryList.geometryList.ToArray().Reverse())
-                vertices.AddRange(geo.geometryStruct.morphTargets[0].vertices);
+                vertices.AddRange(CollisionMeshValidator.ValidateGeometryVertices(geo, "Clump geometry"));
         return vertices.ToArray();
     }
 

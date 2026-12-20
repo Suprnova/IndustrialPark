@@ -17,8 +17,7 @@ public sealed class Collis_31 : Collis_Shared
 
     public CollisionPLG_011D_Pre36001 RpCollisionGeometryBuildData(Geometry_000F geometry)
     {
-        var sourceVertices = geometry.geometryStruct.morphTargets[0].vertices;
-        var sourceTriangles = geometry.geometryStruct.triangles;
+        CollisionMeshValidator.ValidateGeometry(geometry, out var sourceVertices, out var sourceTriangles);
         ToUInt16Checked(sourceVertices.Length, "vertexCount");
         ToUInt16Checked(sourceTriangles.Length, "triangleCount");
 
@@ -35,9 +34,9 @@ public sealed class Collis_31 : Collis_Shared
 
         ConvertNode(tree, ref iBranch, ref iLeaf, ref numTotalPolygons);
 
-        Assert(iLeaf == leafNodes.Length);
-        Assert(iBranch == branchNodes.Length);
-        Assert(numTotalPolygons == data.numPolygons);
+        Assert(iLeaf == leafNodes.Length, $"Leaf node count mismatch: expected {leafNodes.Length}, got {iLeaf}.");
+        Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
+        Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
 
         triangleMap = new ushort[sourceTriangles.Length];
         for (int iTri = 0; iTri < sourceTriangles.Length; iTri++)
@@ -48,8 +47,7 @@ public sealed class Collis_31 : Collis_Shared
 
     public CollisionPLG_011D_Pre36001 RpCollisionAtomicBuildData(AtomicSector_0009 atomic)
     {
-        var sourceVertices = atomic.atomicSectorStruct.vertexArray;
-        var sourceTriangles = atomic.atomicSectorStruct.triangleArray;
+        CollisionMeshValidator.ValidateAtomicSector(atomic, out var sourceVertices, out var sourceTriangles);
         ToUInt16Checked(sourceVertices.Length, "vertexCount");
         ToUInt16Checked(sourceTriangles.Length, "triangleCount");
 
@@ -66,9 +64,9 @@ public sealed class Collis_31 : Collis_Shared
 
         ConvertNode(tree, ref iBranch, ref iLeaf, ref numTotalPolygons);
 
-        Assert(iLeaf == leafNodes.Length);
-        Assert(iBranch == branchNodes.Length);
-        Assert(numTotalPolygons == data.numPolygons);
+        Assert(iLeaf == leafNodes.Length, $"Leaf node count mismatch: expected {leafNodes.Length}, got {iLeaf}.");
+        Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
+        Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
 
         triangleMap = new ushort[sourceTriangles.Length];
         for (int iTri = 0; iTri < sourceTriangles.Length; iTri++)
