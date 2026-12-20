@@ -4,25 +4,39 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 namespace IndustrialPark
 {
     public partial class ConnectMarkers : OwnerFocusForm
     {
+        internal readonly record struct LayoutParameters(
+            MarkerLayoutMode? Mode,
+            decimal Number,
+            decimal Angle,
+            decimal Arc);
+
         private readonly record struct MarkerCacheKey(
             Vector3 StartPos,
             Vector3 EndPos,
             decimal Number,
             decimal Angle,
             decimal Arc,
-            int Mode);
+            MarkerLayoutMode? Mode);
 
         private AssetHost ConnectingMarkerA;
         private AssetHost ConnectingMarkerB;
         private List<Vector3> Positions = new List<Vector3>();
         private MarkerCacheKey? lastCacheKey;
-        public Func<IEnumerable<AssetHost>> getMarkers { get; }
+        private Func<IEnumerable<AssetHost>> _getMarkers;
+        private Func<LayoutParameters> readLayoutParametersOverride;
+
+        public Func<IEnumerable<AssetHost>> getMarkers => _getMarkers;
+        internal IReadOnlyList<Vector3> CurrentPositions => Positions;
+        internal AssetHost CurrentMarkerA => ConnectingMarkerA;
+        internal AssetHost CurrentMarkerB => ConnectingMarkerB;
+        internal bool HasCachedKey => lastCacheKey.HasValue;
 
         public ConnectMarkers(Func<IEnumerable<AssetHost>> getMarkers)
         {
@@ -32,8 +46,23 @@ namespace IndustrialPark
             radioCircle.CheckedChanged += (sender, e) => Setup();
             radioLine.CheckedChanged += (sender, e) => Setup();
 
-            this.getMarkers = getMarkers;
+            _getMarkers = getMarkers;
+        }
 
+        internal static ConnectMarkers CreateHeadlessForTesting(
+            Func<IEnumerable<AssetHost>> getMarkers,
+            Func<LayoutParameters> readLayoutParameters)
+        {
+            var form = (ConnectMarkers)RuntimeHelpers.GetUninitializedObject(typeof(ConnectMarkers));
+            form.Positions = new List<Vector3>();
+            form._getMarkers = getMarkers;
+            form.readLayoutParametersOverride = readLayoutParameters;
+            return form;
+        }
+
+        internal static bool CanDrawOverlay(bool visible, bool isDisposed, bool disposing, AssetHost markerA, AssetHost markerB)
+        {
+            return visible && !isDisposed && !disposing && markerA != null && markerB != null;
         }
 
         protected override bool HideOnUserClose => true;
@@ -119,18 +148,17 @@ namespace IndustrialPark
             {
                 ConnectingMarkerA = markerA;
                 ConnectingMarkerB = markerB;
+                RefreshPositionsIfNeeded();
                 return true;
             }
 
             return false;
         }
 
-        public void CreateTransformMatrix()
+        private LayoutParameters ReadLayoutParameters()
         {
-            Positions.Clear();
-
-            if (ConnectingMarkerA == null || ConnectingMarkerB == null)
-                return;
+            if (readLayoutParametersOverride != null)
+                return readLayoutParametersOverride();
 
             MarkerLayoutMode? mode = radioLine.Checked
                 ? MarkerLayoutMode.Line
@@ -140,46 +168,72 @@ namespace IndustrialPark
                         ? MarkerLayoutMode.Arc
                         : null;
 
-            if (!mode.HasValue)
+            return new LayoutParameters(mode, numericNumber.Value, numericAngle.Value, numericArc.Value);
+        }
+
+        public void CreateTransformMatrix()
+        {
+            Positions.Clear();
+
+            if (ConnectingMarkerA == null || ConnectingMarkerB == null)
+                return;
+
+            var parameters = ReadLayoutParameters();
+            if (!parameters.Mode.HasValue)
                 return;
 
             if (!TryExtractMarkerEndpoints(ConnectingMarkerA, ConnectingMarkerB, out var startPos, out var endPos))
                 return;
 
             MarkerLayoutCalculator.CalculatePositions(
-                mode.Value,
+                parameters.Mode.Value,
                 startPos,
                 endPos,
-                (int)numericNumber.Value,
-                (float)numericAngle.Value,
-                (float)numericArc.Value,
+                (int)parameters.Number,
+                (float)parameters.Angle,
+                (float)parameters.Arc,
                 Positions);
         }
 
         private MarkerCacheKey GetCurrentCacheKey()
         {
-            int mode = radioLine.Checked ? 0 : radioCircle.Checked ? 1 : radioArc.Checked ? 2 : -1;
+            var parameters = ReadLayoutParameters();
             TryExtractMarkerEndpoints(ConnectingMarkerA, ConnectingMarkerB, out var startPos, out var endPos);
             return new MarkerCacheKey(
                 startPos,
                 endPos,
-                numericNumber.Value,
-                numericAngle.Value,
-                numericArc.Value,
-                mode);
+                parameters.Number,
+                parameters.Angle,
+                parameters.Arc,
+                parameters.Mode);
         }
 
-        public void Draw(SharpRenderer renderer)
+        internal bool RefreshPositionsIfNeeded()
         {
             if (ConnectingMarkerA == null || ConnectingMarkerB == null)
-                return;
+            {
+                Positions.Clear();
+                lastCacheKey = null;
+                return false;
+            }
 
             var currentKey = GetCurrentCacheKey();
             if (lastCacheKey != currentKey)
             {
                 CreateTransformMatrix();
                 lastCacheKey = currentKey;
+                return true;
             }
+
+            return false;
+        }
+
+        public void Draw(SharpRenderer renderer)
+        {
+            if (!CanDrawOverlay(Visible, IsDisposed, Disposing, ConnectingMarkerA, ConnectingMarkerB))
+                return;
+
+            RefreshPositionsIfNeeded();
 
             for (int i = 0; i < Positions.Count; i++)
             {
@@ -189,25 +243,53 @@ namespace IndustrialPark
             }
         }
 
-        private void buttonCreate_Click(object sender, EventArgs e)
+        internal bool PlaceTemplatesCore(
+            Func<List<Vector3>, bool> placeTemplates,
+            Action<AssetHost[]> deleteMarkers,
+            bool deleteMarkersAfterPlacing,
+            Action onPlaced)
         {
-            if (Program.ArchiveManager.PlaceTemplatesAt(Program.MainForm.CurrentAssetTemplate, Positions))
+            ArgumentNullException.ThrowIfNull(placeTemplates);
+
+            RefreshPositionsIfNeeded();
+            if (Positions.Count == 0)
+                return false;
+
+            if (placeTemplates(Positions))
             {
-                if (checkDeleteMarkers.Checked)
-                    Program.ArchiveManager.DeleteHosts([ConnectingMarkerA, ConnectingMarkerB]);
+                if (deleteMarkersAfterPlacing)
+                    deleteMarkers?.Invoke([ConnectingMarkerA, ConnectingMarkerB]);
 
                 Positions.Clear();
                 ConnectingMarkerA = null;
                 ConnectingMarkerB = null;
                 lastCacheKey = null;
-                Hide();
+                onPlaced?.Invoke();
+                return true;
             }
+
+            return false;
+        }
+
+        internal void SwapMarkers()
+        {
+            (ConnectingMarkerA, ConnectingMarkerB) = (ConnectingMarkerB, ConnectingMarkerA);
+            lastCacheKey = null;
+            RefreshPositionsIfNeeded();
+        }
+
+        private void buttonCreate_Click(object sender, EventArgs e)
+        {
+            PlaceTemplatesCore(
+                positions => Program.ArchiveManager.PlaceTemplatesAt(Program.MainForm.CurrentAssetTemplate, positions),
+                hosts => Program.ArchiveManager.DeleteHosts(hosts),
+                checkDeleteMarkers.Checked,
+                Hide);
         }
 
         private void button1_Click(object sender, EventArgs e)
         {
-            (ConnectingMarkerA, ConnectingMarkerB) = (ConnectingMarkerB, ConnectingMarkerA);
-            lastCacheKey = null;
+            SwapMarkers();
         }
     }
 }
