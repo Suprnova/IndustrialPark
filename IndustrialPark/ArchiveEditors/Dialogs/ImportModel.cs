@@ -99,21 +99,10 @@ public partial class ImportModel : Form
     internal static bool CanShowPostAwaitUi(
         IWin32Window owner,
         CancellationToken cancellationToken,
-        Func<bool> canShowUi)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return false;
+        Func<bool> canShowUi) =>
+        ImportModelCoordinator.CanShowPostAwaitUi(owner, cancellationToken, canShowUi);
 
-        if (canShowUi != null && !canShowUi())
-            return false;
-
-        if (owner is Control ownerControl && (ownerControl.IsDisposed || ownerControl.Disposing))
-            return false;
-
-        return true;
-    }
-
-    internal static async Task<ImportModelResult> RunBatchModelImportAsync(
+    internal static Task<ImportModelResult> RunBatchModelImportAsync(
         AsyncProgressCoordinator coordinator,
         Func<IProgress<OperationProgress>, CancellationToken, List<string>, Task<List<List<AssetRecord>>>> importWork,
         int fileCount,
@@ -127,90 +116,44 @@ public partial class ImportModel : Form
         IWin32Window owner = null,
         CancellationToken cancellationToken = default,
         Func<bool> canShowUi = null,
-        Action<string> showError = null)
-    {
-        ArgumentNullException.ThrowIfNull(coordinator);
-        ArgumentNullException.ThrowIfNull(importWork);
+        Action<string> showError = null) =>
+        ImportModelCoordinator.RunBatchModelImportAsync(
+            coordinator,
+            importWork,
+            fileCount,
+            assetType,
+            overwrite,
+            generateSimps,
+            ledgeGrabSimps,
+            piptVColors,
+            visibleSimps,
+            solidSimps,
+            owner,
+            cancellationToken,
+            canShowUi,
+            showError);
 
-        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
-            return null;
-
-        showError ??= message => MessageBox.Show(
-            message,
-            "Error Importing Model",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Error);
-
-        var errors = new List<string>();
-
-        AsyncProgressResult<List<List<AssetRecord>>> outcome = await coordinator.RunAsync(
-            "Importing Models",
-            (progress, ct) => importWork(progress, ct, errors),
-            cancellable: true,
-            initialProgress: OperationProgress.Create(0, fileCount, "Preparing model import..."),
-            cancellationToken: cancellationToken);
-
-        if (!outcome.Succeeded || cancellationToken.IsCancellationRequested)
-            return null;
-
-        List<List<AssetRecord>> assetCollections = outcome.Value;
-
-        if (errors.Count > 0 && CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
-            showError(string.Join("\n\n", errors));
-
-        return new ImportModelResult()
-        {
-            AssetCollections = assetCollections,
-            AssetType = assetType,
-            Overwrite = overwrite,
-            GenerateSimps = generateSimps,
-            LedgeGrabSimps = ledgeGrabSimps,
-            PiptVColors = piptVColors,
-            VisibleSimps = visibleSimps,
-            SolidSimps = solidSimps,
-        };
-    }
-
-    internal static async Task<byte[]> RunSingleModelImportAsync(
+    internal static Task<byte[]> RunSingleModelImportAsync(
         AsyncProgressCoordinator coordinator,
         string fileName,
         Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> importWork,
         IWin32Window owner = null,
         CancellationToken cancellationToken = default,
         Func<bool> canShowUi = null,
-        Action<string> showError = null)
-    {
-        ArgumentNullException.ThrowIfNull(coordinator);
-        ArgumentNullException.ThrowIfNull(importWork);
-
-        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
-            return null;
-
-        showError ??= message => MessageBox.Show(
-            message,
-            "Error Importing Model",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Error);
-
-        AsyncProgressResult<byte[]> outcome = await coordinator.RunAsync(
-            "Importing Model",
+        Action<string> showError = null) =>
+        ImportModelCoordinator.RunSingleModelImportAsync(
+            coordinator,
+            fileName,
             importWork,
-            cancellable: true,
-            initialProgress: OperationProgress.Indeterminate($"Converting {fileName}..."),
-            cancellationToken: cancellationToken,
-            onError: ex =>
-            {
-                if (CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
-                    showError($"Model could not be imported:\n{ex.Message}");
-            });
-
-        return outcome.Succeeded && !cancellationToken.IsCancellationRequested ? outcome.Value : null;
-    }
+            owner,
+            cancellationToken,
+            canShowUi,
+            showError);
 
     private List<string> filePaths;
     private bool isReplacing;
     private Platform platform;
-    private AssetType assetType => comboBoxAssetTypes.SelectedItem != null ? (AssetType)comboBoxAssetTypes.SelectedItem : AssetType.Model;
+    private AssetType assetType => comboBoxAssetTypes.SelectedItem is AssetType selectedType ? selectedType : AssetType.Model;
 
     public ImportModel(GameVersion game, Platform platform, AssetType? assetType)
     {
@@ -241,80 +184,54 @@ public partial class ImportModel : Form
             LoadUserOptions();
     }
 
-    private void UpdateAvailableCheckboxes()
+    private ImportModelOptionMatrix ComputeCurrentOptionMatrix() =>
+        ImportModelCoordinator.ComputeOptionMatrix(
+            assetType,
+            platform,
+            isReplacing,
+            currentOverwriteChecked: checkBoxOverwrite.Checked,
+            currentNormalsChecked: checkBoxNormals.Checked,
+            currentVertexColorsChecked: checkBoxVertexColors.Checked,
+            currentGenSimpsChecked: checkBoxGenSimps.Checked,
+            currentFlipUVsChecked: checkBoxFlipUVs.Checked,
+            currentTexCoordsChecked: checkBoxTexCoords.Checked,
+            currentTriStripsChecked: checkBoxTriStrips.Checked);
+
+    private static void ApplyCheckboxState(CheckBox checkBox, ImportModelCheckboxState state)
     {
-        checkBoxFlipUVs.Enabled = true;
-
-        (checkBoxCreatePIPT.Enabled, checkBoxCreatePIPT.Checked) =
-            (platform == Platform.PlayStation2) ?
-            (false, assetType == AssetType.Model && !isReplacing) :
-            (assetType == AssetType.Model && !isReplacing, false);
-
-        checkBoxOverwrite.Enabled = !isReplacing;
-        if (isReplacing)
-            checkBoxOverwrite.Checked = true;
-
-        checkBoxNoMaterials.Enabled = assetType == AssetType.BSP;
-        if (!checkBoxNoMaterials.Enabled)
-            checkBoxNoMaterials.Checked = false;
-
-        checkBoxSplitClump.Enabled = assetType == AssetType.JSP && !isReplacing;
-        if (!checkBoxSplitClump.Enabled)
-            checkBoxSplitClump.Checked = false;
-
-        checkBoxTexCoords.Enabled = true;
-
-        checkBoxNormals.Enabled = assetType != AssetType.JSP;
-        if (assetType == AssetType.JSP)
-            checkBoxNormals.Checked = false;
-        if (assetType == AssetType.Model)
-            checkBoxNormals.Checked = true;
-
-        checkBoxVertexColors.Enabled = true;
-        if (assetType != AssetType.Model)
-            checkBoxVertexColors.Checked = true;
-
-        checkBoxNativeData.Enabled = false;
-        checkBoxNativeData.Checked = false;
-
-        checkBoxTriStrips.Enabled = true;
-
-        checkBoxMultiAtomic.Enabled = assetType == AssetType.Model;
-        checkBoxMultiAtomic.Checked = assetType == AssetType.JSP;
-
-        checkBoxIgnoreMeshColors.Enabled = true;
-        checkBoxIgnoreMeshColors.Checked = true;
-
-        checkBoxBinMesh.Enabled = assetType == AssetType.Model;
-        checkBoxBinMesh.Checked = assetType != AssetType.BSP;
-
-        checkBoxGeoTriangles.Enabled = assetType == AssetType.Model;
-        checkBoxGeoTriangles.Checked = assetType == AssetType.Model;
-
-        checkBoxCollTree.Enabled = assetType != AssetType.JSP;
-        checkBoxCollTree.Checked = assetType != AssetType.JSP;
-
-        UpdateSimpsBoxes();
+        checkBox.Enabled = state.Enabled;
+        checkBox.Checked = state.Checked;
     }
 
-    private void UpdateSimpsBoxes()
+    private void ApplyOptionMatrix()
     {
-        if (isReplacing || assetType != AssetType.Model)
-        {
-            grpSIMP.Enabled = false;
-            (checkBoxGenSimps.Enabled, checkBoxGenSimps.Checked) = (false, false);
-            (checkBoxSolidSimps.Enabled, checkBoxSolidSimps.Checked) = (false, false);
-            (checkBoxVisibleSimps.Enabled, checkBoxVisibleSimps.Checked) = (false, false);
-            (checkBoxLedgeGrab.Enabled, checkBoxLedgeGrab.Checked) = (false, false);
-        }
-        else
-        {
-            grpSIMP.Enabled = true;
-            checkBoxGenSimps.Enabled = true;
-            (checkBoxSolidSimps.Enabled, checkBoxSolidSimps.Checked) = (checkBoxGenSimps.Checked, checkBoxGenSimps.Checked);
-            (checkBoxVisibleSimps.Enabled, checkBoxVisibleSimps.Checked) = (checkBoxGenSimps.Checked, checkBoxGenSimps.Checked);
-            (checkBoxLedgeGrab.Enabled, checkBoxLedgeGrab.Checked) = (checkBoxGenSimps.Checked, checkBoxGenSimps.Checked);
-        }
+        ImportModelOptionMatrix matrix = ComputeCurrentOptionMatrix();
+
+        ApplyCheckboxState(checkBoxFlipUVs, matrix.FlipUVs);
+        ApplyCheckboxState(checkBoxCreatePIPT, matrix.CreatePIPT);
+        ApplyCheckboxState(checkBoxOverwrite, matrix.Overwrite);
+        ApplyCheckboxState(checkBoxNoMaterials, matrix.NoMaterials);
+        ApplyCheckboxState(checkBoxSplitClump, matrix.SplitClump);
+        ApplyCheckboxState(checkBoxTexCoords, matrix.TexCoords);
+        ApplyCheckboxState(checkBoxNormals, matrix.Normals);
+        ApplyCheckboxState(checkBoxVertexColors, matrix.VertexColors);
+        ApplyCheckboxState(checkBoxNativeData, matrix.NativeData);
+        ApplyCheckboxState(checkBoxTriStrips, matrix.TriStrips);
+        ApplyCheckboxState(checkBoxMultiAtomic, matrix.MultiAtomic);
+        ApplyCheckboxState(checkBoxIgnoreMeshColors, matrix.IgnoreMeshColors);
+        ApplyCheckboxState(checkBoxBinMesh, matrix.BinMesh);
+        ApplyCheckboxState(checkBoxGeoTriangles, matrix.GeoTriangles);
+        ApplyCheckboxState(checkBoxCollTree, matrix.CollTree);
+        ApplySimpOptionMatrix(matrix);
+    }
+
+    private void ApplySimpOptionMatrix(ImportModelOptionMatrix matrix)
+    {
+        grpSIMP.Enabled = matrix.SimpGroupEnabled;
+        ApplyCheckboxState(checkBoxGenSimps, matrix.GenSimps);
+        ApplyCheckboxState(checkBoxSolidSimps, matrix.SolidSimps);
+        ApplyCheckboxState(checkBoxVisibleSimps, matrix.VisibleSimps);
+        ApplyCheckboxState(checkBoxLedgeGrab, matrix.LedgeGrab);
     }
 
     internal static readonly string[] PersistedOptionNames =
@@ -385,10 +302,25 @@ public partial class ImportModel : Form
         if (!isReplacing && userAssetType.HasValue && comboBoxAssetTypes.Items.Contains(userAssetType.Value))
             comboBoxAssetTypes.SelectedItem = userAssetType.Value;
 
+        if (checkBoxGenSimps.Enabled)
+        {
+            Dictionary<string, bool> genSimpsResolved = ImportModelCoordinator.ResolveRestoredOptions(
+                userOptions,
+                new Dictionary<string, (bool Enabled, bool DefaultChecked)>
+                {
+                    [nameof(checkBoxGenSimps)] = (checkBoxGenSimps.Enabled, checkBoxGenSimps.Checked),
+                });
+            checkBoxGenSimps.Checked = genSimpsResolved[nameof(checkBoxGenSimps)];
+        }
+
+        Dictionary<string, (bool Enabled, bool DefaultChecked)> currentConstraints =
+            controls.ToDictionary(c => c.Name, c => (c.Enabled, c.Checked));
+        Dictionary<string, bool> resolved = ImportModelCoordinator.ResolveRestoredOptions(userOptions, currentConstraints);
+
         foreach (var control in controls)
         {
-            if (control.Enabled && userOptions.TryGetValue(control.Name, out bool savedValue))
-                control.Checked = savedValue;
+            if (control.Enabled)
+                control.Checked = resolved[control.Name];
         }
     }
 
@@ -442,25 +374,27 @@ public partial class ImportModel : Form
 
     private void checkBoxGenSimps_CheckedChanged(object sender, EventArgs e)
     {
-        UpdateSimpsBoxes();
+        ApplySimpOptionMatrix(ComputeCurrentOptionMatrix());
     }
 
     private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        UpdateAvailableCheckboxes();
+        ApplyOptionMatrix();
     }
 
     private void checkBoxGeoTriangles_CheckedChanged(object sender, EventArgs e)
     {
         checkBoxCollTree.Enabled = checkBoxGeoTriangles.Checked;
+        if (!checkBoxGeoTriangles.Checked)
+            checkBoxCollTree.Checked = false;
     }
 
     private void checkBoxNativeData_CheckedChanged(object sender, EventArgs e)
     {
-        if ((AssetType)comboBoxAssetTypes.SelectedItem == AssetType.BSP)
+        if (comboBoxAssetTypes.SelectedItem is not AssetType selectedType || selectedType == AssetType.BSP)
             return;
 
-        bool isJSP = ((AssetType)comboBoxAssetTypes.SelectedItem) == AssetType.JSP;
+        bool isJSP = selectedType == AssetType.JSP;
         checkBoxTriStrips.Checked = checkBoxNativeData.Checked;
         checkBoxTriStrips.Enabled = !checkBoxNativeData.Checked;
         checkBoxGeoTriangles.Checked = !isJSP && !checkBoxNativeData.Checked;

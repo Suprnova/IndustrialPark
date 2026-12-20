@@ -2,8 +2,10 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using RenderWareFile;
+using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -258,5 +260,254 @@ public class ImportModelAndCollectionCoordinatorTests
 
         Assert.Null(activeResult);
         Assert.Contains("bad model", visibleError);
+    }
+
+    [Fact]
+    public void ComputeOptionMatrix_PreservesOptionalFlipUVsTexCoordsAndTriStripsStates()
+    {
+        var defaultMatrix = ImportModelCoordinator.ComputeOptionMatrix(
+            AssetType.Model, Platform.GameCube, isReplacing: false,
+            currentOverwriteChecked: false, currentNormalsChecked: false, currentVertexColorsChecked: false, currentGenSimpsChecked: false);
+
+        Assert.True(defaultMatrix.FlipUVs.Enabled);
+        Assert.False(defaultMatrix.FlipUVs.Checked);
+        Assert.True(defaultMatrix.TexCoords.Enabled);
+        Assert.False(defaultMatrix.TexCoords.Checked);
+        Assert.True(defaultMatrix.TriStrips.Enabled);
+        Assert.False(defaultMatrix.TriStrips.Checked);
+
+        foreach (AssetType type in new[] { AssetType.Model, AssetType.JSP, AssetType.BSP })
+        {
+            var preserved = ImportModelCoordinator.ComputeOptionMatrix(
+                type, Platform.GameCube, isReplacing: false,
+                currentOverwriteChecked: false, currentNormalsChecked: false, currentVertexColorsChecked: false, currentGenSimpsChecked: false,
+                currentFlipUVsChecked: true, currentTexCoordsChecked: true, currentTriStripsChecked: true);
+
+            Assert.True(preserved.FlipUVs.Enabled);
+            Assert.True(preserved.FlipUVs.Checked);
+            Assert.True(preserved.TexCoords.Enabled);
+            Assert.True(preserved.TexCoords.Checked);
+            Assert.True(preserved.TriStrips.Enabled);
+            Assert.True(preserved.TriStrips.Checked);
+        }
+    }
+
+    [Fact]
+    public async Task RunBatchModelImportAsync_ReportsUnhandledExceptionAndSuppressesWhenUiUnavailable()
+    {
+        using var coordinator = new AsyncProgressCoordinator();
+
+        string visibleError = null;
+        ImportModelResult failedResult = await ImportModel.RunBatchModelImportAsync(
+            coordinator,
+            (_, _, _) => Task.FromException<List<List<AssetRecord>>>(new InvalidOperationException("batch failure")),
+            fileCount: 2,
+            assetType: AssetType.Model,
+            overwrite: false,
+            generateSimps: false,
+            ledgeGrabSimps: false,
+            piptVColors: false,
+            visibleSimps: false,
+            solidSimps: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => true,
+            showError: msg => visibleError = msg);
+
+        Assert.Null(failedResult);
+        Assert.NotNull(visibleError);
+        Assert.Contains("batch failure", visibleError);
+
+        bool allowUi = true;
+        string suppressedError = null;
+        ImportModelResult suppressedResult = await ImportModel.RunBatchModelImportAsync(
+            coordinator,
+            (_, _, _) =>
+            {
+                allowUi = false;
+                return Task.FromException<List<List<AssetRecord>>>(new InvalidOperationException("suppressed failure"));
+            },
+            fileCount: 2,
+            assetType: AssetType.Model,
+            overwrite: false,
+            generateSimps: false,
+            ledgeGrabSimps: false,
+            piptVColors: false,
+            visibleSimps: false,
+            solidSimps: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            canShowUi: () => allowUi,
+            showError: msg => suppressedError = msg);
+
+        Assert.Null(suppressedResult);
+        Assert.Null(suppressedError);
+    }
+
+    [Fact]
+    public void SplitClump_RejectsMalformedAndOutOfBoundsInputsAndSplitsValidClump()
+    {
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(null));
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump([]));
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump([1, 2, 3, 4]));
+
+        byte[] nonClumpBytes = RenderWareModelSectionUtility.ExportSections(
+            [new String_0002("not a clump")],
+            new RWVersion(3, 5, 0, 0),
+            treatStuffAsByteArray: false);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(nonClumpBytes));
+
+        byte[] tooFewGeometries = ExportTestClump(frameCount: 3, geometryCount: 2, [(0, 0), (1, 1), (2, 0)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(tooFewGeometries));
+
+        byte[] tooFewAtomics = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, 1)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(tooFewAtomics));
+
+        byte[] badFrameIndexHigh = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, 1), (99, 2)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(badFrameIndexHigh));
+
+        byte[] badFrameIndexNeg = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (-1, 1), (2, 2)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(badFrameIndexNeg));
+
+        byte[] badGeoIndexHigh = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, 1), (2, 99)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(badGeoIndexHigh));
+
+        byte[] badGeoIndexNeg = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, -1), (2, 2)]);
+        Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump(badGeoIndexNeg));
+
+        byte[] validClump = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, 1), (2, 2)]);
+        RWSection[] split = ImportModelCoordinator.SplitClump(validClump);
+        Assert.Equal(3, split.Length);
+        foreach (RWSection section in split)
+        {
+            var clump = Assert.IsType<Clump_0010>(section);
+            Assert.Single(clump.frameList.frameListStruct.frames);
+            Assert.Single(clump.geometryList.geometryList);
+            Assert.Single(clump.atomicList);
+            Assert.Equal(0, clump.atomicList[0].atomicStruct.frameIndex);
+            Assert.Equal(0, clump.atomicList[0].atomicStruct.geometryIndex);
+        }
+    }
+
+    [Fact]
+    public async Task SplitClumpAndBuildModelData_RestoresTreatStuffAsByteArray()
+    {
+        bool original = ReadFileMethods.treatStuffAsByteArray;
+        string tempDir = Path.Combine(Path.GetTempPath(), $"ip_import_model_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] validClump = ExportTestClump(frameCount: 3, geometryCount: 3, [(0, 0), (1, 1), (2, 2)]);
+            string dffPath = Path.Combine(tempDir, "clump.dff");
+            await File.WriteAllBytesAsync(dffPath, validClump, TestContext.Current.CancellationToken);
+
+            ReadFileMethods.treatStuffAsByteArray = true;
+            RWSection[] split = ImportModelCoordinator.SplitClump(validClump);
+            Assert.Equal(3, split.Length);
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            Assert.Throws<InvalidDataException>(() => ImportModelCoordinator.SplitClump([1, 2, 3]));
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            byte[] singleData = await ImportModelCoordinator.BuildSingleModelDataAsync(
+                GameVersion.BFBB,
+                AssetType.Model,
+                dffPath,
+                new ImportModelSettings(),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(validClump, singleData);
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            var errors = new List<string>();
+            List<List<AssetRecord>> batchCollections = await ImportModelCoordinator.BuildBatchModelCollectionsAsync(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.JSP,
+                [dffPath],
+                new ImportModelSettings(),
+                splitClump: true,
+                errors,
+                ct: TestContext.Current.CancellationToken);
+            Assert.Empty(errors);
+            Assert.Single(batchCollections);
+            Assert.Equal(3, batchCollections[0].Count);
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = original;
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static byte[] ExportTestClump(int frameCount, int geometryCount, (int FrameIndex, int GeometryIndex)[] atomicPairs)
+    {
+        var frames = new Frame[frameCount];
+        var frameExts = new Extension_0003[frameCount];
+        for (int i = 0; i < frameCount; i++)
+        {
+            frames[i] = new Frame();
+            frameExts[i] = new Extension_0003();
+        }
+
+        var geometries = new Geometry_000F[geometryCount];
+        for (int i = 0; i < geometryCount; i++)
+        {
+            var material = new Material_0007(
+                new MaterialStruct_0001
+                {
+                    color = new RenderWareFile.Color(255, 255, 255, 255),
+                    ambient = 1f,
+                    specular = 1f,
+                    diffuse = 1f
+                },
+                texture: null,
+                materialExtension: new Extension_0003(Array.Empty<RWSection>()));
+
+            var geoStruct = new GeometryStruct_0001
+            {
+                geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                numTriangles = 0,
+                numVertices = 0,
+                numMorphTargets = 1,
+                triangles = Array.Empty<Triangle>(),
+                morphTargets =
+                [
+                    new MorphTarget
+                    {
+                        sphereCenter = new Vertex3(0f, 0f, 0f),
+                        radius = 1f,
+                        hasVertices = 1,
+                        hasNormals = 0,
+                        vertices = Array.Empty<Vertex3>()
+                    }
+                ]
+            };
+
+            geometries[i] = new Geometry_000F(
+                new MaterialList_0008([material]),
+                geoStruct,
+                new Extension_0003(Array.Empty<RWSection>()));
+        }
+
+        var atomics = new Atomic_0014[atomicPairs.Length];
+        for (int i = 0; i < atomicPairs.Length; i++)
+        {
+            atomics[i] = new Atomic_0014
+            {
+                atomicStruct = new AtomicStruct_0001(atomicPairs[i].FrameIndex, atomicPairs[i].GeometryIndex, AtomicFlags.Render),
+                atomicExtension = new Extension_0003()
+            };
+        }
+
+        var clump = new Clump_0010(
+            new FrameList_000E(frames, frameExts),
+            new GeometryList_001A(geometries),
+            atomics,
+            new Extension_0003());
+
+        return RenderWareModelSectionUtility.ExportSections(
+            [clump],
+            new RWVersion(3, 5, 0, 0),
+            treatStuffAsByteArray: false);
     }
 }

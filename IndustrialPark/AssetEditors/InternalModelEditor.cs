@@ -36,6 +36,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly RwAnalyzeWindowController rwAnalyzeController = new();
         private bool atomicsEditorOpen;
         private bool modelImportInProgress;
+        private CancellationTokenSource modelImportCts;
 
         internal RWAnalyze CurrentRwAnalyzeWindow => rwAnalyzeController.CurrentForm;
 
@@ -48,6 +49,7 @@ namespace IndustrialPark.ArchiveEditors
                 isExternalBusy: () => modelImportInProgress));
             Lifecycle.Track(operationRunner);
             Lifecycle.OnConfirmedClose(rwAnalyzeController.Close);
+            Lifecycle.OnConfirmedClose(CancelActiveModelImport);
             Func<TableAssetManager> getTableManager = () => archiveEditor?.archive?.TableManager;
             piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
             lodtController = new SingleEntryTableController<EntryLODT>(new TableManagerLodtAccess(getTableManager));
@@ -127,6 +129,7 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnAssetReplaced()
         {
+            CancelActiveModelImport();
             SetupTexturesBox();
             RefreshAtomicsBoxIfOpen();
             if (asset.assetType == AssetType.Model)
@@ -208,6 +211,21 @@ namespace IndustrialPark.ArchiveEditors
             await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateScaleTransformWork(asset, factor.Value));
         }
 
+        private void CancelActiveModelImport()
+        {
+            var cts = modelImportCts;
+            if (cts == null)
+                return;
+
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
         private async void buttonImport_Click(object sender, EventArgs e)
         {
             if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
@@ -227,7 +245,27 @@ namespace IndustrialPark.ArchiveEditors
                     if (!Lifecycle.IsClosed && !IsDisposed)
                         Enabled = !busy;
                 },
-                acquireModelAsync: () => ImportModel.GetSingleModelAsync(game, platform, assetType, this),
+                acquireModelAsync: async () =>
+                {
+                    var importCts = new CancellationTokenSource();
+                    modelImportCts = importCts;
+                    try
+                    {
+                        return await ImportModel.GetSingleModelAsync(
+                            game,
+                            platform,
+                            assetType,
+                            this,
+                            importCts.Token,
+                            canShowUi: () => IsAssetCurrent(generation, expectedHost));
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(modelImportCts, importCts))
+                            modelImportCts = null;
+                        importCts.Dispose();
+                    }
+                },
                 applyModel: newModel =>
                 {
                     asset.Data = newModel;
