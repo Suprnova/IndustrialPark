@@ -17,13 +17,20 @@ namespace IndustrialPark.Randomizer
 
         private readonly IRandomizerArchiveContext context;
         private readonly RandomizerHipImportService hipImportService;
-        private readonly GameplayRandomizerPass gameplayPass;
-        private readonly EntityVisualRandomizerPass entityVisualPass;
-        private readonly VillainAndEnemyPass villainAndEnemyPass;
-        private readonly GateAndCutscenePass gateAndCutscenePass;
+        private readonly PickupRandomizerPass pickupPass;
+        private readonly PositionAssetPass positionAssetPass;
+        private readonly WorldGameplayPass worldGameplayPass;
+        private readonly EntityTransformPass entityTransformPass;
+        private readonly EntityVisualPass entityVisualPass;
+        private readonly BfbbVillainPass bfbbVillainPass;
+        private readonly MovieEnemyDynaPass movieEnemyDynaPass;
+        private readonly CutscenePass cutscenePass;
+        private readonly SpatulaGatePass spatulaGatePass;
+        private readonly ShinyGatePass shinyGatePass;
         private readonly MusicPlaylistPass musicPlaylistPass;
         private readonly ScoobyProgressionPass scoobyProgressionPass;
-        private readonly MediaAndModelRandomizerPass mediaAndModelPass;
+        private readonly SoundRandomizerPass soundPass;
+        private readonly TextureAndModelRandomizerPass textureAndModelPass;
         private readonly WarpRandomizerPass warpPass;
 
         private RandomizableArchive(
@@ -43,13 +50,20 @@ namespace IndustrialPark.Randomizer
 
             context = new RandomizableArchiveContextAdapter(this);
             hipImportService = new RandomizerHipImportService(context);
-            gameplayPass = new GameplayRandomizerPass(context);
-            entityVisualPass = new EntityVisualRandomizerPass(context);
-            villainAndEnemyPass = new VillainAndEnemyPass(context, hipImportService);
-            gateAndCutscenePass = new GateAndCutscenePass(context);
+            pickupPass = new PickupRandomizerPass(context);
+            positionAssetPass = new PositionAssetPass(context);
+            worldGameplayPass = new WorldGameplayPass(context);
+            entityTransformPass = new EntityTransformPass(context);
+            entityVisualPass = new EntityVisualPass(context);
+            bfbbVillainPass = new BfbbVillainPass(context, hipImportService);
+            movieEnemyDynaPass = new MovieEnemyDynaPass(context, hipImportService);
+            cutscenePass = new CutscenePass(context);
+            spatulaGatePass = new SpatulaGatePass(context);
+            shinyGatePass = new ShinyGatePass(context);
             musicPlaylistPass = new MusicPlaylistPass(context);
             scoobyProgressionPass = new ScoobyProgressionPass(context, hipImportService);
-            mediaAndModelPass = new MediaAndModelRandomizerPass(context);
+            soundPass = new SoundRandomizerPass(context);
+            textureAndModelPass = new TextureAndModelRandomizerPass(context);
             warpPass = new WarpRandomizerPass(context);
         }
 
@@ -79,96 +93,103 @@ namespace IndustrialPark.Randomizer
             bool shuffled = false;
 
             if (settings.Timers)
-                shuffled |= gameplayPass.RandomizeTimers(settings.timerMin, settings.timerMax);
+                shuffled |= worldGameplayPass.RandomizeTimers(settings.timerMin, settings.timerMax);
 
             if (settings.Texture_Animations)
-                shuffled |= gameplayPass.RandomizeSurfs(settings.surfMin, settings.surfMax);
+                shuffled |= worldGameplayPass.RandomizeSurfs(settings.surfMin, settings.surfMax);
 
             if (settings.disableFlythroughs)
-                shuffled |= gameplayPass.DisableFlys();
+                shuffled |= worldGameplayPass.DisableFlys();
 
             if (settings.Disco_Floors && ContainsAssetWithType(AssetType.DiscoFloor))
-                shuffled |= gameplayPass.RandomizeDisco();
+                shuffled |= worldGameplayPass.RandomizeDisco();
 
             if (settings.BoulderSettings && ContainsAssetWithType(AssetType.Boulder))
-                shuffled |= gameplayPass.RandomizeBoulderSettings(settings);
+                shuffled |= worldGameplayPass.RandomizeBoulderSettings(settings);
 
             if (Game != GameVersion.N100F && settings.Pickups && ContainsAssetWithType(AssetType.Pickup))
-                shuffled |= gameplayPass.RandomizePickupPositions(settings.Skip_Springs);
+                shuffled |= pickupPass.RandomizePickupPositions(settings.Skip_Springs);
 
             if (Game == GameVersion.N100F && settings.Food && ContainsAssetWithType(AssetType.Pickup))
-                shuffled |= gameplayPass.RandomizeFood();
+                shuffled |= pickupPass.RandomizeFood();
 
             if (Game == GameVersion.N100F && settings.SnackGates && ContainsAssetWithType(AssetType.Pickup))
-                shuffled |= gameplayPass.RandomizeSnackGates(settings.snackReqMin, settings.snackReqMax);
+                shuffled |= pickupPass.RandomizeSnackGates(settings.snackReqMin, settings.snackReqMax);
 
-            shuffled |= villainAndEnemyPass.RandomizeTikisCrates(settings);
-
-            shuffled |= villainAndEnemyPass.RandomizeEnemies(settings);
+            if (Game == GameVersion.BFBB)
+            {
+                shuffled |= bfbbVillainPass.RandomizeTikis(settings);
+                shuffled |= bfbbVillainPass.RandomizeEnemies(settings);
+            }
+            else if (Game.IsIncrediblesOrTssm())
+            {
+                shuffled |= movieEnemyDynaPass.RandomizeCrates(settings);
+                shuffled |= movieEnemyDynaPass.RandomizeEnemies(settings);
+            }
 
             if (settings.MovePoint_Radius && ContainsAssetWithType(AssetType.MovePoint))
-                shuffled |= gameplayPass.RandomizeMovePointRadius(settings);
+                shuffled |= worldGameplayPass.RandomizeMovePointRadius(settings);
 
             if ((Game == GameVersion.BFBB || Game.IsIncrediblesOrTssm()) && (settings.Markers || settings.Pointers))
-                shuffled |= gameplayPass.ShufflePositionAssets(
+                shuffled |= positionAssetPass.ShufflePositionAssets(
                     settings.Markers,
                     settings.Pointers,
                     settings.Teleport_Box_Positions);
 
             if (settings.Cameras && ContainsAssetWithType(AssetType.Camera))
-                shuffled |= gameplayPass.ShuffleCameras();
+                shuffled |= worldGameplayPass.ShuffleCameras();
 
             bool shinyNumbers = false;
             bool spatNumbers = false;
 
             if (Game == GameVersion.BFBB && settings.Shiny_Object_Gates && ContainsAssetWithType(AssetType.Conditional))
-                shuffled |= gateAndCutscenePass.ShuffleShinyGates(settings, out shinyNumbers);
+                shuffled |= shinyGatePass.ShuffleShinyGates(settings, out shinyNumbers);
 
             if (Game == GameVersion.BFBB)
                 if ((settings.spatReqChum != 75 || settings.Spatula_Gates) && ContainsAssetWithType(AssetType.Conditional))
-                    shuffled |= gateAndCutscenePass.ShuffleSpatulaGates(settings.Spatula_Gates, settings, out spatNumbers);
+                    shuffled |= spatulaGatePass.ShuffleSpatulaGates(settings.Spatula_Gates, settings, out spatNumbers);
 
             if (Game.IsIncrediblesOrTssm() && settings.CombatArenaCounts && ContainsAssetWithType(AssetType.Counter))
-                shuffled |= gameplayPass.ShuffleCombatArenas(settings.combatMin, settings.combatMax);
+                shuffled |= worldGameplayPass.ShuffleCombatArenas(settings.combatMin, settings.combatMax);
 
             if (settings.PlatformSpeed && (ContainsAssetWithType(AssetType.Platform) || ContainsAssetWithType(AssetType.Pendulum)))
-                shuffled |= entityVisualPass.ShufflePlatSpeeds(settings);
+                shuffled |= entityTransformPass.ShufflePlatSpeeds(settings);
 
             if (shinyNumbers || spatNumbers)
                 ImportNumbers();
 
             if (settings.Scale_Of_Things)
-                shuffled |= entityVisualPass.ShuffleScales(settings);
+                shuffled |= entityTransformPass.ShuffleScales(settings);
 
             if (settings.RingSizes && ContainsAssetWithType(DynamicKind.Ring))
-                shuffled |= entityVisualPass.ShuffleRingScales(settings);
+                shuffled |= entityTransformPass.ShuffleRingScales(settings);
 
             if (settings.FloatingBlockChallenge && Game.IsIncrediblesOrTssm() && ContainsAssetWithType(AssetType.Platform))
-                shuffled |= entityVisualPass.ShuffleFloatingBlocks();
+                shuffled |= entityTransformPass.ShuffleFloatingBlocks();
 
             if (settings.Colors)
                 shuffled |=
                     entityVisualPass.ShufflePlaceableColors(settings.brightColors, settings.strongColors) |
                     entityVisualPass.ShufflePlaceableDynaColors(settings.brightColors, settings.strongColors) |
-                    mediaAndModelPass.ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
+                    textureAndModelPass.ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
 
             if (Game == GameVersion.BFBB && settings.PlayerCharacters && ContainsAssetWithType(DynamicKind.BusStop))
-                shuffled |= gameplayPass.ShuffleBusStops();
+                shuffled |= worldGameplayPass.ShuffleBusStops();
 
             if (settings.Music)
                 shuffled |= musicPlaylistPass.RandomizePlaylistLocal();
 
             if (Game == GameVersion.BFBB && settings.disableCutscenes)
-                shuffled |= gateAndCutscenePass.DisableCutscenes();
+                shuffled |= cutscenePass.DisableCutscenes();
 
             if (Game.IsIncrediblesOrTssm() && settings.disableCutscenes)
-                shuffled |= gateAndCutscenePass.DisableCutscenesMovie();
+                shuffled |= cutscenePass.DisableCutscenesMovie();
 
             if (settings.openTeleportBoxes && ContainsAssetWithType(DynamicKind.Teleport))
-                shuffled |= gateAndCutscenePass.OpenTeleportBoxes();
+                shuffled |= cutscenePass.OpenTeleportBoxes();
 
             if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
-                shuffled |= mediaAndModelPass.MakeLevelInvisible();
+                shuffled |= textureAndModelPass.MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
                 shuffled |= entityVisualPass.MakeObjectsInvisible();
@@ -180,10 +201,10 @@ namespace IndustrialPark.Randomizer
             }
 
             if (settings.Textures && ContainsAssetWithType(AssetType.Texture))
-                shuffled |= mediaAndModelPass.RandomizeTextures(settings.Textures_Special);
+                shuffled |= textureAndModelPass.RandomizeTextures(settings.Textures_Special);
 
             if (settings.Sounds && ContainsAssetWithType(AssetType.SoundInfo))
-                shuffled |= mediaAndModelPass.RandomizeSounds(settings.Mix_Sound_Types);
+                shuffled |= soundPass.RandomizeSounds(settings.Mix_Sound_Types);
 
             return shuffled;
         }
@@ -193,16 +214,16 @@ namespace IndustrialPark.Randomizer
             bool shuffled = false;
 
             if (settings.Pickups && ContainsAssetWithType(AssetType.Pickup))
-                shuffled |= gameplayPass.RandomizePickupPositions(false);
+                shuffled |= pickupPass.RandomizePickupPositions(false);
 
             if (settings.Colors)
                 shuffled |=
                     entityVisualPass.ShufflePlaceableColors(settings.brightColors, settings.strongColors) |
                     entityVisualPass.ShufflePlaceableDynaColors(settings.brightColors, settings.strongColors) |
-                    mediaAndModelPass.ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
+                    textureAndModelPass.ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
 
             if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
-                shuffled |= mediaAndModelPass.MakeLevelInvisible();
+                shuffled |= textureAndModelPass.MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
                 shuffled |= entityVisualPass.MakeObjectsInvisible();
@@ -214,21 +235,21 @@ namespace IndustrialPark.Randomizer
             }
 
             if (settings.Textures && ContainsAssetWithType(AssetType.Texture))
-                shuffled |= mediaAndModelPass.RandomizeTextures(settings.Textures_Special);
+                shuffled |= textureAndModelPass.RandomizeTextures(settings.Textures_Special);
 
             if (settings.Sounds && ContainsAssetWithType(AssetType.SoundInfo))
-                shuffled |= mediaAndModelPass.RandomizeSounds(settings.Mix_Sound_Types);
+                shuffled |= soundPass.RandomizeSounds(settings.Mix_Sound_Types);
 
             return shuffled;
         }
 
-        public bool RandomizePickupPositions(bool skipSprings) => gameplayPass.RandomizePickupPositions(skipSprings);
-        internal Dictionary<uint, NumericsVector3> PlanScoobyPickupPositions(bool skipSprings, CancellationToken cancellationToken = default) => gameplayPass.PlanScoobyPickupPositions(skipSprings, cancellationToken);
-        internal bool ApplyScoobyPickupPositions(IReadOnlyDictionary<uint, NumericsVector3> plannedPositions, CancellationToken cancellationToken = default) => gameplayPass.ApplyScoobyPickupPositions(plannedPositions, cancellationToken);
-        public bool RandomizeFood() => gameplayPass.RandomizeFood();
-        public bool RandomizePlayerOnSpawn() => villainAndEnemyPass.RandomizePlayerOnSpawn();
+        public bool RandomizePickupPositions(bool skipSprings) => pickupPass.RandomizePickupPositions(skipSprings);
+        internal Dictionary<uint, NumericsVector3> PlanScoobyPickupPositions(bool skipSprings, CancellationToken cancellationToken = default) => pickupPass.PlanScoobyPickupPositions(skipSprings, cancellationToken);
+        internal bool ApplyScoobyPickupPositions(IReadOnlyDictionary<uint, NumericsVector3> plannedPositions, CancellationToken cancellationToken = default) => pickupPass.ApplyScoobyPickupPositions(plannedPositions, cancellationToken);
+        public bool RandomizeFood() => pickupPass.RandomizeFood();
+        public bool RandomizePlayerOnSpawn() => bfbbVillainPass.RandomizePlayerOnSpawn();
 
-        public bool MultiplyLODT(float mult) => entityVisualPass.MultiplyLODT(mult);
+        public bool MultiplyLODT(float mult) => entityTransformPass.MultiplyLODT(mult);
         public bool WidescreenMenu() => entityVisualPass.WidescreenMenu();
 
         public List<string> GetWarpNames(List<string> toSkip) => warpPass.GetWarpNames(toSkip);
@@ -241,10 +262,10 @@ namespace IndustrialPark.Randomizer
             warpPass.SetWarpNames(toSkip, ref warpNames, ref warpRandomizerOutput, unique, ref markerNames);
         public bool ShouldFillWithUnique(List<string> items) => warpPass.ShouldFillWithUnique(items);
 
-        public HashSet<NpcType_BFBB> GetEnemyTypes() => villainAndEnemyPass.GetEnemyTypes();
+        public HashSet<NpcType_BFBB> GetEnemyTypes() => bfbbVillainPass.GetEnemyTypes();
 
-        public bool FixTreedome() => gateAndCutscenePass.FixTreedome();
-        public bool KillFinalBossCutscenes() => gateAndCutscenePass.KillFinalBossCutscenes();
+        public bool FixTreedome() => cutscenePass.FixTreedome();
+        public bool KillFinalBossCutscenes() => cutscenePass.KillFinalBossCutscenes();
 
         public bool RandomizePlaylistLocal() => musicPlaylistPass.RandomizePlaylistLocal();
         public bool RandomizePlaylist() => musicPlaylistPass.RandomizePlaylist();
@@ -261,12 +282,12 @@ namespace IndustrialPark.Randomizer
         public void AddWarpGateToRedbeard() => scoobyProgressionPass.AddWarpGateToRedbeard();
         public void AddWarpGateToDontLookDown2() => scoobyProgressionPass.AddWarpGateToDontLookDown2();
 
-        public bool RandomizeSounds(bool mixTypes, bool scoobyBoot = false, bool limited = false) => mediaAndModelPass.RandomizeSounds(mixTypes, scoobyBoot, limited);
-        internal bool RandomizeSoundInfoLegacyFallback(AssetHost host, bool mixTypes, bool scoobyBoot, bool limited, List<AssetHost> modifiedHosts) => mediaAndModelPass.RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited, modifiedHosts);
-        internal bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors) => mediaAndModelPass.ShuffleLevelModelMaterialColors(brightColors, strongColors);
-        internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, out byte[] updatedData) => MediaAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, out updatedData);
-        internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, Func<byte[], (RWSection[] Sections, int RenderWareVersion)> parseModel, out byte[] updatedData) => MediaAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, parseModel, out updatedData);
-        public void GetMonsterTokens(Dictionary<uint, List<AssetHost>> tokens) => mediaAndModelPass.GetMonsterTokens(tokens);
+        public bool RandomizeSounds(bool mixTypes, bool scoobyBoot = false, bool limited = false) => soundPass.RandomizeSounds(mixTypes, scoobyBoot, limited);
+        internal bool RandomizeSoundInfoLegacyFallback(AssetHost host, bool mixTypes, bool scoobyBoot, bool limited, List<AssetHost> modifiedHosts) => soundPass.RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited, modifiedHosts);
+        internal bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors) => textureAndModelPass.ShuffleLevelModelMaterialColors(brightColors, strongColors);
+        internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, out byte[] updatedData) => TextureAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, out updatedData);
+        internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, Func<byte[], (RWSection[] Sections, int RenderWareVersion)> parseModel, out byte[] updatedData) => TextureAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, parseModel, out updatedData);
+        public void GetMonsterTokens(Dictionary<uint, List<AssetHost>> tokens) => textureAndModelPass.GetMonsterTokens(tokens);
 
         public void ImportNpcFile(NpcType_BFBB npcType) => hipImportService.ImportNpcFile(npcType);
         public void ImportCrateType(EnemySupplyCrateType v, bool unimport) => hipImportService.ImportCrateType(v, unimport);

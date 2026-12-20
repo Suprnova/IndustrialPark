@@ -1,11 +1,10 @@
 using IndustrialPark.Assets;
-using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Threading;
-using NumericVector3 = System.Numerics.Vector3;
 
 namespace IndustrialPark.Randomizer
 {
@@ -13,7 +12,7 @@ namespace IndustrialPark.Randomizer
         string ArchivePath,
         string LevelName,
         uint PickupAssetId,
-        NumericVector3 Position);
+        Vector3 Position);
 
     public sealed class ScoobyPowerupPlanResult
     {
@@ -121,7 +120,6 @@ namespace IndustrialPark.Randomizer
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var slot = slots[slotIndex];
-                var sharpPos = new Vector3(slot.Position.X, slot.Position.Y, slot.Position.Z);
                 candidateScratch.Clear();
                 allowedCache.Clear();
 
@@ -132,7 +130,7 @@ namespace IndustrialPark.Randomizer
                     uint pickupId = powerupsTo[itemIndex];
                     if (!allowedCache.TryGetValue(pickupId, out bool isAllowed))
                     {
-                        isAllowed = RandomizerHelper.ReplacementAllowed(slot.LevelName, (PickupReference)pickupId, sharpPos);
+                        isAllowed = RandomizerHelper.ReplacementAllowed(slot.LevelName, (PickupReference)pickupId, slot.Position);
                         allowedCache[pickupId] = isAllowed;
                     }
 
