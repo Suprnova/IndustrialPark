@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -16,13 +17,13 @@ public partial class ArchiveEditor
 
     private void listViewAssets_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff)
+        if (programIsChangingStuff || IsDisposed || Disposing || listViewAssets.IsDisposed)
             return;
 
         bool shouldClearOthers = ArchiveEditorShortcutRouter.ShouldClearOtherEditorsOnSelection(Control.ModifierKeys);
         selectionCoordinator.QueueSelectionChanged(
             shouldClearOthers,
-            scheduleDeferred: IsHandleCreated ? action => BeginInvoke(action) : null,
+            scheduleDeferred: IsHandleCreated ? action => UiThreadMarshaler.PostDeferred(this, action) : null,
             applySelectionChanged: ApplyListViewSelectionChanged);
     }
 
@@ -31,7 +32,7 @@ public partial class ArchiveEditor
         if (!selectionCoordinator.TryConsumePendingSelectionUpdate(generation, out bool clearOtherEditors))
             return;
 
-        if (IsDisposed || archive == null)
+        if (IsDisposed || Disposing || listViewAssets.IsDisposed || archive == null)
             return;
 
         toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
