@@ -144,30 +144,26 @@ internal static class EvilHopAddSelectedAdapter
 
             case CollisionTableAsset coll:
             {
-                foreach (uint id in ids)
-                {
-                    if (id == 0)
-                        continue;
-                    RemoveWhere(coll.Entries, e => e.ModelId.Value == id);
-                    coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(id) });
-                }
+                ReplaceEntriesByKey(
+                    coll.Entries,
+                    selectedIds,
+                    static e => e.ModelId.Value,
+                    static id => new CollisionTableAsset.Entry { ModelId = new AssetId(id) });
                 host.NotifyAssetChanged(true);
                 return true;
             }
 
             case LODTableAsset lodt:
             {
-                foreach (uint id in ids)
-                {
-                    if (id == 0)
-                        continue;
-                    RemoveWhere(lodt.Entries, e => e.BaseModelId.Value == id);
-                    lodt.Entries.Add(new LODTableAsset.Entry
+                ReplaceEntriesByKey(
+                    lodt.Entries,
+                    selectedIds,
+                    static e => e.BaseModelId.Value,
+                    static id => new LODTableAsset.Entry
                     {
                         BaseModelId = new AssetId(id),
                         NoRenderDistance = 100f
                     });
-                }
                 host.NotifyAssetChanged(true);
                 return true;
             }
@@ -192,13 +188,11 @@ internal static class EvilHopAddSelectedAdapter
 
             case SimpleShadowTableAsset shdw:
             {
-                foreach (uint id in ids)
-                {
-                    if (id == 0)
-                        continue;
-                    RemoveWhere(shdw.Entries, e => e.ModelId.Value == id);
-                    shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(id) });
-                }
+                ReplaceEntriesByKey(
+                    shdw.Entries,
+                    selectedIds,
+                    static e => e.ModelId.Value,
+                    static id => new SimpleShadowTableAsset.Entry { ModelId = new AssetId(id) });
                 host.NotifyAssetChanged(true);
                 return true;
             }
@@ -272,12 +266,78 @@ internal static class EvilHopAddSelectedAdapter
         }
     }
 
-    private static void RemoveWhere<T>(IList<T> list, Predicate<T> match)
+    private static void ReplaceEntriesByKey<T>(
+        IList<T> entries,
+        IEnumerable<uint> selectedIds,
+        Func<T, uint> keySelector,
+        Func<uint, T> entryFactory)
     {
-        for (int i = list.Count - 1; i >= 0; i--)
+        if (entries == null || selectedIds == null)
+            return;
+
+        List<uint> nonZeroIds = null;
+        foreach (uint id in selectedIds)
         {
-            if (match(list[i]))
-                list.RemoveAt(i);
+            if (id != 0)
+            {
+                nonZeroIds ??= selectedIds is ICollection<uint> collection
+                    ? new List<uint>(collection.Count)
+                    : new List<uint>();
+                nonZeroIds.Add(id);
+            }
         }
+
+        if (nonZeroIds == null)
+            return;
+
+        // Deduplicate incoming IDs backward in place so [A, B, A] yields [B, A],
+        // preserving last-occurrence-wins tail ordering from sequential remove-and-append.
+        var replaceKeys = new HashSet<uint>(nonZeroIds.Count);
+        int tailWriteIndex = nonZeroIds.Count - 1;
+        for (int i = nonZeroIds.Count - 1; i >= 0; i--)
+        {
+            uint id = nonZeroIds[i];
+            if (replaceKeys.Add(id))
+            {
+                if (tailWriteIndex != i)
+                    nonZeroIds[tailWriteIndex] = id;
+                tailWriteIndex--;
+            }
+        }
+
+        int distinctStartIndex = tailWriteIndex + 1;
+        int distinctCount = nonZeroIds.Count - distinctStartIndex;
+
+        int writeIndex = 0;
+        for (int readIndex = 0; readIndex < entries.Count; readIndex++)
+        {
+            T entry = entries[readIndex];
+            if (!replaceKeys.Contains(keySelector(entry)))
+            {
+                if (writeIndex != readIndex)
+                    entries[writeIndex] = entry;
+                writeIndex++;
+            }
+        }
+
+        int removeCount = entries.Count - writeIndex;
+        if (removeCount > 0)
+        {
+            if (entries is List<T> concreteList)
+            {
+                concreteList.RemoveRange(writeIndex, removeCount);
+            }
+            else
+            {
+                for (int i = entries.Count - 1; i >= writeIndex; i--)
+                    entries.RemoveAt(i);
+            }
+        }
+
+        if (entries is List<T> list)
+            list.EnsureCapacity(list.Count + distinctCount);
+
+        for (int i = distinctStartIndex; i < nonZeroIds.Count; i++)
+            entries.Add(entryFactory(nonZeroIds[i]));
     }
 }
