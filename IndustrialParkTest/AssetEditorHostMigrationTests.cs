@@ -821,6 +821,196 @@ public sealed class AssetEditorHostMigrationTests
     }
 
     [Fact]
+    public void AddSelectedItemsToHost_TableCompaction_PreservesOrderDuplicatesZerosAndDefaults()
+    {
+        // 1. CollisionTableAsset: surviving order, pre-existing duplicates, incoming duplicates (last-occurrence-wins), zero preservation, defaults
+        var coll = new CollisionTableAsset { Id = new AssetId(0x78100001u), Name = "COMPACT_COLL" };
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0u), CollisionModelId = new AssetId(0x9001u) });
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0x10u), CollisionModelId = new AssetId(0x9010u) });
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0x20u), CollisionModelId = new AssetId(0x9020u) });
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0x10u), CollisionModelId = new AssetId(0x9011u) });
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0x30u), CollisionModelId = new AssetId(0x9030u) });
+        var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
+        int collNotifies = 0;
+        collHost.AssetPropertyChanged += hard => { if (hard) collNotifies++; };
+
+        // Incoming [0, A(0x10), B(0x40), A(0x10), 0, C(0x30)] -> tail must be [B(0x40), A(0x10), C(0x30)]
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.Equal(1, collNotifies);
+        Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], coll.Entries.Select(e => e.ModelId.Value).ToArray());
+        // Existing zero-keyed and unreplaced entries keep their original secondary fields
+        Assert.Equal(0x9001u, coll.Entries[0].CollisionModelId.Value);
+        Assert.Equal(0x9020u, coll.Entries[1].CollisionModelId.Value);
+        // Replaced and newly added tail entries have default secondary fields
+        for (int i = 2; i < coll.Entries.Count; i++)
+        {
+            Assert.Equal(0u, coll.Entries[i].CollisionModelId.Value);
+            Assert.Equal(0u, coll.Entries[i].CameraCollisionModelId.Value);
+        }
+
+        // 2. LODTableAsset: surviving order, pre-existing duplicates, incoming duplicates (last-occurrence-wins), zero preservation, NoRenderDistance == 100f
+        var lodt = new LODTableAsset { Id = new AssetId(0x78100002u), Name = "COMPACT_LODT" };
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0u), Lod1ModelId = new AssetId(0xA001u), NoRenderDistance = 55f });
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x10u), Lod1ModelId = new AssetId(0xA010u), NoRenderDistance = 25f });
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x20u), Lod1ModelId = new AssetId(0xA020u), NoRenderDistance = 75f });
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x10u), Lod1ModelId = new AssetId(0xA011u), NoRenderDistance = 35f });
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x30u), Lod1ModelId = new AssetId(0xA030u), NoRenderDistance = 45f });
+        var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
+        int lodtNotifies = 0;
+        lodtHost.AssetPropertyChanged += hard => { if (hard) lodtNotifies++; };
+
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.Equal(1, lodtNotifies);
+        Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], lodt.Entries.Select(e => e.BaseModelId.Value).ToArray());
+        Assert.Equal(0xA001u, lodt.Entries[0].Lod1ModelId.Value);
+        Assert.Equal(55f, lodt.Entries[0].NoRenderDistance);
+        Assert.Equal(0xA020u, lodt.Entries[1].Lod1ModelId.Value);
+        Assert.Equal(75f, lodt.Entries[1].NoRenderDistance);
+        for (int i = 2; i < lodt.Entries.Count; i++)
+        {
+            Assert.Equal(100f, lodt.Entries[i].NoRenderDistance);
+            Assert.Equal(0u, lodt.Entries[i].Lod1ModelId.Value);
+            Assert.Equal(0u, lodt.Entries[i].Lod2ModelId.Value);
+            Assert.Equal(0u, lodt.Entries[i].Lod3ModelId.Value);
+        }
+
+        // 3. SimpleShadowTableAsset: surviving order, pre-existing duplicates, incoming duplicates (last-occurrence-wins), zero preservation, defaults
+        var shdw = new SimpleShadowTableAsset { Id = new AssetId(0x78100003u), Name = "COMPACT_SHDW" };
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0u), ShadowModelId = new AssetId(0xB001u) });
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0x10u), ShadowModelId = new AssetId(0xB010u) });
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0x20u), ShadowModelId = new AssetId(0xB020u) });
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0x10u), ShadowModelId = new AssetId(0xB011u) });
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0x30u), ShadowModelId = new AssetId(0xB030u) });
+        var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
+        int shdwNotifies = 0;
+        shdwHost.AssetPropertyChanged += hard => { if (hard) shdwNotifies++; };
+
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.Equal(1, shdwNotifies);
+        Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], shdw.Entries.Select(e => e.ModelId.Value).ToArray());
+        Assert.Equal(0xB001u, shdw.Entries[0].ShadowModelId.Value);
+        Assert.Equal(0xB020u, shdw.Entries[1].ShadowModelId.Value);
+        for (int i = 2; i < shdw.Entries.Count; i++)
+            Assert.Equal(0u, shdw.Entries[i].ShadowModelId.Value);
+    }
+
+    [Fact]
+    public void AddSelectedItemsToHost_TableCompaction_NullEmptyAndAllZeroSelectionsPreserveEntriesAndNotify()
+    {
+        IEnumerable<uint>[] noOpSelections = [null, Array.Empty<uint>(), [0u, 0u, 0u]];
+
+        // CollisionTableAsset
+        var coll = new CollisionTableAsset { Id = new AssetId(0x78100011u), Name = "NOOP_COLL" };
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0u), CollisionModelId = new AssetId(0x111u) });
+        coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId(0x222u), CollisionModelId = new AssetId(0x333u) });
+        var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
+        int collNotifies = 0;
+        collHost.AssetPropertyChanged += hard => { if (hard) collNotifies++; };
+
+        for (int i = 0; i < noOpSelections.Length; i++)
+        {
+            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, noOpSelections[i]));
+            Assert.Equal(i + 1, collNotifies);
+            Assert.Equal([0u, 0x222u], coll.Entries.Select(e => e.ModelId.Value).ToArray());
+            Assert.Equal(0x111u, coll.Entries[0].CollisionModelId.Value);
+            Assert.Equal(0x333u, coll.Entries[1].CollisionModelId.Value);
+        }
+
+        // LODTableAsset
+        var lodt = new LODTableAsset { Id = new AssetId(0x78100012u), Name = "NOOP_LODT" };
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0u), NoRenderDistance = 42f });
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x222u), NoRenderDistance = 84f });
+        var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
+        int lodtNotifies = 0;
+        lodtHost.AssetPropertyChanged += hard => { if (hard) lodtNotifies++; };
+
+        for (int i = 0; i < noOpSelections.Length; i++)
+        {
+            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, noOpSelections[i]));
+            Assert.Equal(i + 1, lodtNotifies);
+            Assert.Equal([0u, 0x222u], lodt.Entries.Select(e => e.BaseModelId.Value).ToArray());
+            Assert.Equal(42f, lodt.Entries[0].NoRenderDistance);
+            Assert.Equal(84f, lodt.Entries[1].NoRenderDistance);
+        }
+
+        // SimpleShadowTableAsset
+        var shdw = new SimpleShadowTableAsset { Id = new AssetId(0x78100013u), Name = "NOOP_SHDW" };
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0u), ShadowModelId = new AssetId(0x444u) });
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId(0x222u), ShadowModelId = new AssetId(0x555u) });
+        var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
+        int shdwNotifies = 0;
+        shdwHost.AssetPropertyChanged += hard => { if (hard) shdwNotifies++; };
+
+        for (int i = 0; i < noOpSelections.Length; i++)
+        {
+            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, noOpSelections[i]));
+            Assert.Equal(i + 1, shdwNotifies);
+            Assert.Equal([0u, 0x222u], shdw.Entries.Select(e => e.ModelId.Value).ToArray());
+            Assert.Equal(0x444u, shdw.Entries[0].ShadowModelId.Value);
+            Assert.Equal(0x555u, shdw.Entries[1].ShadowModelId.Value);
+        }
+    }
+
+    [Fact]
+    public void AddSelectedItemsToHost_TableCompaction_StaysWithinLinearAllocationBoundsAt1000Entries()
+    {
+        const int count = 1000;
+        var selectedIds = new uint[count];
+        for (int i = 0; i < count / 2; i++)
+        {
+            selectedIds[i] = (i % 20 == 0)
+                ? 0u
+                : (i % 10 == 0 && i > 0 ? (uint)i : (uint)(i + 1));
+        }
+        for (int i = count / 2; i < count; i++)
+            selectedIds[i] = (uint)(100_000 + i);
+
+        // Warm up JIT and static delegate caches outside the measured allocation window
+        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+            AssetHost.FromEvilHop(new CollisionTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
+        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+            AssetHost.FromEvilHop(new LODTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
+        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+            AssetHost.FromEvilHop(new SimpleShadowTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
+
+        // CollisionTableAsset (baseline quadratic RemoveWhere allocates ~111 KB due to per-ID closures/predicates)
+        var coll = new CollisionTableAsset { Id = new AssetId(0x78100021u), Name = "ALLOC_COLL" };
+        for (int i = 1; i <= count; i++)
+            coll.Entries.Add(new CollisionTableAsset.Entry { ModelId = new AssetId((uint)i) });
+        var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
+
+        long collBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, selectedIds));
+        long collAllocated = GC.GetAllocatedBytesForCurrentThread() - collBefore;
+        Assert.Equal(1500, coll.Entries.Count);
+        Assert.True(collAllocated <= 75_000, $"Expected COLL allocation <= 75,000 B, actual: {collAllocated:N0} B");
+
+        // LODTableAsset (baseline quadratic RemoveWhere allocates ~157 KB)
+        var lodt = new LODTableAsset { Id = new AssetId(0x78100022u), Name = "ALLOC_LODT" };
+        for (int i = 1; i <= count; i++)
+            lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId((uint)i), NoRenderDistance = 100f });
+        var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
+
+        long lodtBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, selectedIds));
+        long lodtAllocated = GC.GetAllocatedBytesForCurrentThread() - lodtBefore;
+        Assert.Equal(1500, lodt.Entries.Count);
+        Assert.True(lodtAllocated <= 125_000, $"Expected LODT allocation <= 125,000 B, actual: {lodtAllocated:N0} B");
+
+        // SimpleShadowTableAsset (baseline quadratic RemoveWhere allocates ~111 KB)
+        var shdw = new SimpleShadowTableAsset { Id = new AssetId(0x78100023u), Name = "ALLOC_SHDW" };
+        for (int i = 1; i <= count; i++)
+            shdw.Entries.Add(new SimpleShadowTableAsset.Entry { ModelId = new AssetId((uint)i) });
+        var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
+
+        long shdwBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, selectedIds));
+        long shdwAllocated = GC.GetAllocatedBytesForCurrentThread() - shdwBefore;
+        Assert.Equal(1500, shdw.Entries.Count);
+        Assert.True(shdwAllocated <= 75_000, $"Expected SHDW allocation <= 75,000 B, actual: {shdwAllocated:N0} B");
+    }
+
+    [Fact]
     public void AssetMetadataRegistration_ResolvesCollectionEditorsAndOptionsForEvilHopTypes()
     {
         AssetMetadataRegistration.EnsureRegistered();
