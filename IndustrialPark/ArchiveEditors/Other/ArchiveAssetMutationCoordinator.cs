@@ -76,7 +76,8 @@ public static class ArchiveAssetMutationCoordinator
         Func<IDisposable> beginMutationBatch,
         Func<IDisposable> beginTransactionScope,
         Action<List<AssetHost>> onHostsAdded,
-        out List<AssetHost> addedHosts)
+        out List<AssetHost> addedHosts,
+        Func<bool> canContinue = null)
     {
         ArgumentNullException.ThrowIfNull(archive);
         ArgumentNullException.ThrowIfNull(hosts);
@@ -84,6 +85,12 @@ public static class ArchiveAssetMutationCoordinator
 
         var hostList = hosts.ToList();
         if (!confirmAssetTypes(hostList.Select(host => host.AssetKind)))
+        {
+            addedHosts = null;
+            return false;
+        }
+
+        if (canContinue != null && !canContinue())
         {
             addedHosts = null;
             return false;
@@ -322,7 +329,8 @@ public static class ArchiveAssetMutationCoordinator
         Func<IDisposable> beginMutationBatch,
         Func<IDisposable> beginTransactionScope,
         Action<List<AssetHost>> onHostsAdded,
-        Action<string, string> showPlacementError)
+        Action<string, string> showPlacementError,
+        Func<bool> canContinue = null)
     {
         ArgumentNullException.ThrowIfNull(archive);
         ArgumentNullException.ThrowIfNull(coordinator);
@@ -356,7 +364,8 @@ public static class ArchiveAssetMutationCoordinator
                 beginMutationBatch,
                 beginTransactionScope,
                 onHostsAdded,
-                out List<AssetHost> addedHosts))
+                out List<AssetHost> addedHosts,
+                canContinue))
         {
             return null;
         }
