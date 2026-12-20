@@ -37,6 +37,7 @@ namespace IndustrialPark.ArchiveEditors
 
             components ??= new System.ComponentModel.Container();
             toolTip = new ToolTip(components);
+            toolTip.SetToolTip(buttonSelectSimilar, "Select all materials which have the same name as the currently selected materials");
         }
 
         internal static Material_0007 CloneMaterial(Material_0007 material)
@@ -58,10 +59,14 @@ namespace IndustrialPark.ArchiveEditors
             if (materials == null || materials.Length == 0)
                 return [];
 
-            var clones = new Material_0007[materials.Length];
+            var clones = new List<Material_0007>(materials.Length);
             for (int i = 0; i < materials.Length; i++)
-                clones[i] = CloneMaterial(materials[i]);
-            return clones;
+            {
+                var clone = CloneMaterial(materials[i]);
+                if (clone != null)
+                    clones.Add(clone);
+            }
+            return clones.ToArray();
         }
 
         internal static Material_0007[] CommitEditedMaterials(Material_0007[] editedMaterials, DialogResult result) =>
@@ -75,13 +80,89 @@ namespace IndustrialPark.ArchiveEditors
             bool changed = false;
             foreach (var material in materials)
             {
-                if (material != null && !material.IsTextured)
+                if (material?.materialStruct != null && !material.IsTextured)
                 {
                     material.IsTextured = true;
                     changed = true;
                 }
             }
             return changed;
+        }
+
+        internal static MaterialEffectsPLG_0120 FindMaterialEffects(Material_0007 material)
+        {
+            var sections = material?.materialExtension?.extensionSectionList;
+            if (sections == null)
+                return null;
+
+            foreach (var section in sections)
+                if (section is MaterialEffectsPLG_0120 matEffects)
+                    return matEffects;
+
+            return null;
+        }
+
+        internal static MaterialEffectsPLG_0120 ApplyMaterialEffect(Material_0007 material, MaterialEffectType selectedEffect)
+        {
+            if (material == null)
+                return null;
+
+            var existing = FindMaterialEffects(material);
+            if (existing != null)
+            {
+                existing.MaterialEffectType = selectedEffect;
+                return existing;
+            }
+
+            material.materialExtension ??= new Extension_0003();
+            material.materialExtension.extensionSectionList ??= [];
+
+            var matEffects = new MaterialEffectsPLG_0120()
+            {
+                MaterialEffectType = selectedEffect
+            };
+            material.materialExtension.Add(matEffects);
+            return matEffects;
+        }
+
+        internal static bool TryGetMaterialColor(Material_0007 material, out Color color)
+        {
+            if (material?.materialStruct == null)
+            {
+                color = default;
+                return false;
+            }
+
+            var matColor = material.materialStruct.color;
+            color = Color.FromArgb(matColor.A, matColor.R, matColor.G, matColor.B);
+            return true;
+        }
+
+        internal static bool ApplyColorToMaterials(IEnumerable<Material_0007> materials, Color color)
+        {
+            if (materials == null)
+                return false;
+
+            var newColor = new RenderWareFile.Color(color.R, color.G, color.B, color.A);
+            bool changed = false;
+            foreach (var material in materials)
+            {
+                if (material?.materialStruct != null)
+                {
+                    material.materialStruct.color = newColor;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        internal static string GetMaterialDisplayName(Material_0007 material)
+        {
+            if (material == null)
+                return null;
+            if (material.texture != null)
+                return material.texture.diffuseTextureName?.stringString;
+            return material.materialStruct != null ? material.ToString() : null;
         }
 
         public static Material_0007[] GetMaterials(Material_0007[] materials)
@@ -115,14 +196,10 @@ namespace IndustrialPark.ArchiveEditors
             {
                 var materials = currentMaterials;
 
-                if (materials.Length > 0)
-                    panelColor.BackColor = Color.FromArgb(
-                        materials[0].materialStruct.color.A,
-                        materials[0].materialStruct.color.R,
-                        materials[0].materialStruct.color.G,
-                        materials[0].materialStruct.color.B);
+                if (materials.Length > 0 && TryGetMaterialColor(materials[0], out Color materialColor))
+                    panelColor.BackColor = materialColor;
 
-                propertyGridTextureInfo.SelectedObjects = [.. materials.Where(m => m.texture != null).Select(m => m.texture)];
+                propertyGridTextureInfo.SelectedObjects = [.. materials.Where(m => m?.texture != null).Select(m => m.texture)];
 
                 // Using PropertyGrid with multiple objects is broken with "Categorized" sorting after switching to .NET 10
                 propertyGridTextureInfo.PropertySort = PropertySort.CategorizedAlphabetical;
@@ -132,16 +209,13 @@ namespace IndustrialPark.ArchiveEditors
                     comboBoxMatEffects.Enabled = true;
                     propertyGridMatEffects.Enabled = true;
 
-                    bool foundMatEffect = false;
-                    foreach (var rws in materials[0].materialExtension.extensionSectionList)
-                        if (rws is MaterialEffectsPLG_0120 matEffects)
-                        {
-                            comboBoxMatEffects.SelectedItem = matEffects.MaterialEffectType;
-                            propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
-                            foundMatEffect = true;
-                            break;
-                        }
-                    if (!foundMatEffect)
+                    var matEffects = FindMaterialEffects(materials[0]);
+                    if (matEffects != null)
+                    {
+                        comboBoxMatEffects.SelectedItem = matEffects.MaterialEffectType;
+                        propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
+                    }
+                    else
                     {
                         comboBoxMatEffects.SelectedItem = null;
                         propertyGridMatEffects.SelectedObject = null;
@@ -167,24 +241,14 @@ namespace IndustrialPark.ArchiveEditors
             if (materials.Length == 0)
                 return;
 
-            var dialog = AssetColorEditor.GetColorFromDialog(Color.FromArgb(
-                materials[0].materialStruct.color.A,
-                materials[0].materialStruct.color.R,
-                materials[0].materialStruct.color.G,
-                materials[0].materialStruct.color.B)
-            );
+            var firstMaterialWithStruct = materials.FirstOrDefault(m => m?.materialStruct != null);
+            if (firstMaterialWithStruct == null || !TryGetMaterialColor(firstMaterialWithStruct, out Color initialColor))
+                return;
 
-            if (dialog.Result == DialogResult.OK)
-            {
-                var newColor = new RenderWareFile.Color(
-                    dialog.Color.R,
-                    dialog.Color.G,
-                    dialog.Color.B,
-                    dialog.Color.A);
-                foreach (var currentMaterial in materials)
-                    currentMaterial.materialStruct.color = newColor;
+            var dialog = AssetColorEditor.GetColorFromDialog(initialColor);
+
+            if (dialog.Result == DialogResult.OK && ApplyColorToMaterials(materials, dialog.Color))
                 panelColor.BackColor = dialog.Color;
-            }
         }
 
         private void comboBoxMatEffects_SelectedIndexChanged(object sender, EventArgs e)
@@ -199,27 +263,8 @@ namespace IndustrialPark.ArchiveEditors
             if (materials.Length != 1)
                 return;
 
-            var material = materials[0];
-            bool foundMatEffect = false;
-
-            for (int j = 0; j < material.materialExtension.extensionSectionList.Length; j++)
-                if (material.materialExtension.extensionSectionList[j] is MaterialEffectsPLG_0120 matEffects)
-                {
-                    matEffects.MaterialEffectType = selectedEffect;
-                    propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
-                    foundMatEffect = true;
-                    break;
-                }
-
-            if (!foundMatEffect)
-            {
-                var matEffects = new MaterialEffectsPLG_0120()
-                {
-                    MaterialEffectType = selectedEffect
-                };
-                propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
-                material.materialExtension.Add(matEffects);
-            }
+            var matEffects = ApplyMaterialEffect(materials[0], selectedEffect);
+            propertyGridMatEffects.SelectedObject = matEffects?.materialEffect1;
         }
 
         private void RefreshSelectedMaterialListItems()
@@ -268,15 +313,28 @@ namespace IndustrialPark.ArchiveEditors
 
             var names = new HashSet<string>();
             foreach (var m in materials)
-                names.Add(m.ToString());
+            {
+                string name = GetMaterialDisplayName(m);
+                if (name != null)
+                    names.Add(name);
+            }
+
+            if (names.Count == 0)
+                return;
 
             programIsChangingStuff = true;
             listBoxMaterials.BeginUpdate();
             try
             {
                 for (int i = 0; i < listBoxMaterials.Items.Count; i++)
-                    if (names.Contains(listBoxMaterials.Items[i].ToString()))
-                        listBoxMaterials.SetSelected(i, true);
+                {
+                    if (listBoxMaterials.Items[i] is Material_0007 item)
+                    {
+                        string name = GetMaterialDisplayName(item);
+                        if (name != null && names.Contains(name))
+                            listBoxMaterials.SetSelected(i, true);
+                    }
+                }
             }
             finally
             {
@@ -287,11 +345,6 @@ namespace IndustrialPark.ArchiveEditors
             listBoxMaterials_SelectedIndexChanged(sender, e);
         }
 
-        ToolTip toolTip;
-
-        private void buttonSelectSimilar_MouseHover(object sender, EventArgs e)
-        {
-            toolTip.Show("Select all materials which have the same name as the currently selected materials", buttonSelectSimilar);
-        }
+        private readonly ToolTip toolTip;
     }
 }

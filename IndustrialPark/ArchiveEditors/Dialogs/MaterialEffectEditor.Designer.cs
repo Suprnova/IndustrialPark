@@ -144,7 +144,6 @@
             buttonSelectSimilar.Name = "buttonSelectSimilar";
             buttonSelectSimilar.UseVisualStyleBackColor = true;
             buttonSelectSimilar.Click += buttonSelectSimilar_Click;
-            buttonSelectSimilar.MouseHover += buttonSelectSimilar_MouseHover;
             // 
             // MaterialEffectEditor
             // 
