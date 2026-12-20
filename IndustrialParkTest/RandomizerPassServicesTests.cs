@@ -158,13 +158,13 @@ namespace IndustrialParkTest
             AssetHost.FromEvilHop(asset, game, platform);
 
         [Fact]
-        public void GameplayRandomizerPass_RandomizeTimers_ScalesAndCommitsTimers()
+        public void WorldGameplayPass_RandomizeTimers_ScalesAndCommitsTimers()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var timer = new TimerAsset { Id = new AssetId(1), Name = "TIMR_1", Seconds = 10f };
             ctx.AddHost(MakeHost(timer));
 
-            var pass = new GameplayRandomizerPass(ctx);
+            var pass = new WorldGameplayPass(ctx);
             bool changed = pass.RandomizeTimers(0.5f, 2.0f);
 
             Assert.True(changed);
@@ -173,7 +173,7 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void GameplayRandomizerPass_DisableFlys_TruncatesFlyKeysToFirstFrame()
+        public void WorldGameplayPass_DisableFlys_TruncatesFlyKeysToFirstFrame()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var fly = new FlyAsset { Id = new AssetId(2), Name = "FLY_1" };
@@ -182,7 +182,7 @@ namespace IndustrialParkTest
             fly.Keys.Add(new FlyAsset.Key { Frame = 2 });
             ctx.AddHost(MakeHost(fly));
 
-            var pass = new GameplayRandomizerPass(ctx);
+            var pass = new WorldGameplayPass(ctx);
             bool changed = pass.DisableFlys();
 
             Assert.True(changed);
@@ -191,7 +191,7 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void EntityVisualRandomizerPass_MultiplyLODT_ScalesLodDistances()
+        public void EntityTransformPass_MultiplyLODT_ScalesLodDistances()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var lodt = new LODTableAsset { Id = new AssetId(3), Name = "LODT_1" };
@@ -204,7 +204,7 @@ namespace IndustrialParkTest
             });
             ctx.AddHost(MakeHost(lodt));
 
-            var pass = new EntityVisualRandomizerPass(ctx);
+            var pass = new EntityTransformPass(ctx);
             bool changed = pass.MultiplyLODT(2f);
 
             Assert.True(changed);
@@ -215,13 +215,13 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void EntityVisualRandomizerPass_MakeObjectsInvisible_ClearsVisibleFlag()
+        public void EntityVisualPass_MakeObjectsInvisible_ClearsVisibleFlag()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var simp = new SimpleObjectAsset { Id = new AssetId(4), Name = "SIMP_1", EntityFlags = EntityFlags.Visible };
             ctx.AddHost(MakeHost(simp));
 
-            var pass = new EntityVisualRandomizerPass(ctx);
+            var pass = new EntityVisualPass(ctx);
             bool changed = pass.MakeObjectsInvisible();
 
             Assert.True(changed);
@@ -229,14 +229,14 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void VillainAndEnemyPass_GetEnemyTypes_ReturnsDistinctKnownEnemies()
+        public void BfbbVillainPass_GetEnemyTypes_ReturnsDistinctKnownEnemies()
         {
             var ctx = new FakeRandomizerArchiveContext();
             ctx.AddHost(MakeHost(new VillainAsset { Id = new AssetId(10), Name = "VIL_1", NpcModelId = new AssetId((uint)NpcType_BFBB.ham_bind) }));
             ctx.AddHost(MakeHost(new VillainAsset { Id = new AssetId(11), Name = "VIL_2", NpcModelId = new AssetId((uint)NpcType_BFBB.robot_tar_bind) }));
             ctx.AddHost(MakeHost(new VillainAsset { Id = new AssetId(12), Name = "VIL_3", NpcModelId = new AssetId(0xDEADBEEFu) }));
 
-            var pass = new VillainAndEnemyPass(ctx, new RandomizerHipImportService(ctx));
+            var pass = new BfbbVillainPass(ctx, new RandomizerHipImportService(ctx));
             var types = pass.GetEnemyTypes();
 
             Assert.Contains(NpcType_BFBB.ham_bind, types);
@@ -245,13 +245,13 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void GateAndCutscenePass_OpenTeleportBoxes_CreatesDispatcherTargetingTeleportBoxes()
+        public void CutscenePass_OpenTeleportBoxes_CreatesDispatcherTargetingTeleportBoxes()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var tele = new TeleportDynamicAsset { Id = new AssetId(20), Name = "TELE_1" };
             ctx.AddHost(MakeHost(tele));
 
-            var pass = new GateAndCutscenePass(ctx);
+            var pass = new CutscenePass(ctx);
             bool changed = pass.OpenTeleportBoxes();
 
             Assert.True(changed);
@@ -299,7 +299,7 @@ namespace IndustrialParkTest
         }
 
         [Fact]
-        public void MediaAndModelRandomizerPass_RandomizeTextures_SwapsPayloadsAndCommits()
+        public void TextureAndModelRandomizerPass_RandomizeTextures_SwapsPayloadsAndCommits()
         {
             var ctx = new FakeRandomizerArchiveContext();
             var tex1 = AssetHost.FromRecord(new AssetRecord
@@ -325,7 +325,7 @@ namespace IndustrialParkTest
             ctx.SetPayloadData(tex1, [1, 2, 3]);
             ctx.SetPayloadData(tex2, [4, 5, 6]);
 
-            var pass = new MediaAndModelRandomizerPass(ctx);
+            var pass = new TextureAndModelRandomizerPass(ctx);
             bool changed = pass.RandomizeTextures(hud: false);
 
             Assert.True(changed);

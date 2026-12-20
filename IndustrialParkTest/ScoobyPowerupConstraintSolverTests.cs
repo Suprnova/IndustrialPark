@@ -105,10 +105,9 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
                 foreach (var pkup in pickups)
                 {
                     placedAll.Add(pkup.PickupHash);
-                    var pos = new Vector3(pkup.Position.X, pkup.Position.Y, pkup.Position.Z);
                     Assert.True(
-                        RandomizerHelper.ReplacementAllowed(levelName, (PickupReference)pkup.PickupHash, pos),
-                        $"Seed {seed}: disallowed pickup {(PickupReference)pkup.PickupHash} placed in {levelName} at {pos}");
+                        RandomizerHelper.ReplacementAllowed(levelName, (PickupReference)pkup.PickupHash, pkup.Position),
+                        $"Seed {seed}: disallowed pickup {(PickupReference)pkup.PickupHash} placed in {levelName} at {pkup.Position}");
                 }
             }
 
@@ -197,10 +196,9 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
 
                     if (powerupIds.Contains(pkup.PickupHash))
                     {
-                        var finalPos = new Vector3(pkup.Position.X, pkup.Position.Y, pkup.Position.Z);
                         Assert.True(
-                            RandomizerHelper.ReplacementAllowed(levelName, (PickupReference)pkup.PickupHash, finalPos),
-                            $"Seed {seed}: pickup {(PickupReference)pkup.PickupHash} violates ReplacementAllowed in {levelName} at final shuffled pos {finalPos}");
+                            RandomizerHelper.ReplacementAllowed(levelName, (PickupReference)pkup.PickupHash, pkup.Position),
+                            $"Seed {seed}: pickup {(PickupReference)pkup.PickupHash} violates ReplacementAllowed in {levelName} at final shuffled pos {pkup.Position}");
                     }
                 }
             }
