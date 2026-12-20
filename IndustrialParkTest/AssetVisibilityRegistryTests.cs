@@ -231,6 +231,164 @@ public class AssetVisibilityRegistryTests
         Assert.True(state[AssetType.Villain]);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void AssetVisibilityState_ImportDontRenderFlags_SimpleObjectWithoutTrack_PreservesExplicitFlagForPair(
+        bool explicitHidden,
+        bool defaultHidden)
+    {
+        var state = new AssetVisibilityState();
+        var registry = new LegacyAssetVisibilityRegistry();
+        var flags = new Dictionary<string, bool>
+        {
+            ["SimpleObject"] = explicitHidden,
+        };
+
+        state.ImportDontRenderFlags(flags, defaultHidden);
+        registry.ImportDontRenderFlags(flags, defaultHidden);
+
+        Assert.Equal(explicitHidden, state.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(explicitHidden, state.IsHidden(EvilHopExtensions.AssetTypeTrack));
+        Assert.Equal(defaultHidden, state.IsHidden(AssetType.Button));
+
+        Assert.Equal(explicitHidden, registry.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(explicitHidden, registry.IsHidden(EvilHopExtensions.AssetTypeTrack));
+        Assert.Equal(defaultHidden, registry.IsHidden(AssetType.Button));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void AssetVisibilityState_ImportDontRenderFlags_JspWithoutBsp_PreservesExplicitFlagForPair(
+        bool explicitHidden,
+        bool defaultHidden)
+    {
+        var state = new AssetVisibilityState();
+        var registry = new LegacyAssetVisibilityRegistry();
+        var flags = new Dictionary<string, bool>
+        {
+            ["JSP"] = explicitHidden,
+        };
+
+        state.ImportDontRenderFlags(flags, defaultHidden);
+        registry.ImportDontRenderFlags(flags, defaultHidden);
+
+        Assert.Equal(explicitHidden, state.IsHidden(AssetType.JSP));
+        Assert.Equal(explicitHidden, state.IsHidden(AssetType.BSP));
+        Assert.Equal(defaultHidden, state.IsHidden(AssetType.Button));
+
+        Assert.Equal(explicitHidden, registry.IsHidden(AssetType.JSP));
+        Assert.Equal(explicitHidden, registry.IsHidden(AssetType.BSP));
+        Assert.Equal(defaultHidden, registry.IsHidden(AssetType.Button));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void AssetVisibilityState_ImportDontRenderFlags_ReversePairsOnly_PreservesExplicitFlagForPair(
+        bool explicitHidden,
+        bool defaultHidden)
+    {
+        var trackOnlyState = new AssetVisibilityState();
+        var trackOnlyRegistry = new LegacyAssetVisibilityRegistry();
+        var trackFlags = new Dictionary<string, bool>
+        {
+            ["Track"] = explicitHidden,
+        };
+
+        trackOnlyState.ImportDontRenderFlags(trackFlags, defaultHidden);
+        trackOnlyRegistry.ImportDontRenderFlags(trackFlags, defaultHidden);
+
+        Assert.Equal(explicitHidden, trackOnlyState.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(explicitHidden, trackOnlyState.IsHidden(EvilHopExtensions.AssetTypeTrack));
+        Assert.Equal(explicitHidden, trackOnlyRegistry.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(explicitHidden, trackOnlyRegistry.IsHidden(EvilHopExtensions.AssetTypeTrack));
+
+        var bspOnlyState = new AssetVisibilityState();
+        var bspOnlyRegistry = new LegacyAssetVisibilityRegistry();
+        var bspFlags = new Dictionary<string, bool>
+        {
+            ["BSP"] = explicitHidden,
+        };
+
+        bspOnlyState.ImportDontRenderFlags(bspFlags, defaultHidden);
+        bspOnlyRegistry.ImportDontRenderFlags(bspFlags, defaultHidden);
+
+        Assert.Equal(explicitHidden, bspOnlyState.IsHidden(AssetType.JSP));
+        Assert.Equal(explicitHidden, bspOnlyState.IsHidden(AssetType.BSP));
+        Assert.Equal(explicitHidden, bspOnlyRegistry.IsHidden(AssetType.JSP));
+        Assert.Equal(explicitHidden, bspOnlyRegistry.IsHidden(AssetType.BSP));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AssetVisibilityState_ImportDontRenderFlags_BothPairKeysAbsent_UsesDefaultHidden(bool defaultHidden)
+    {
+        var state = new AssetVisibilityState();
+        var registry = new LegacyAssetVisibilityRegistry();
+        var emptyFlags = new Dictionary<string, bool>();
+
+        state.ImportDontRenderFlags(emptyFlags, defaultHidden);
+        registry.ImportDontRenderFlags(emptyFlags, defaultHidden);
+
+        Assert.Equal(defaultHidden, state.IsHidden(AssetType.JSP));
+        Assert.Equal(defaultHidden, state.IsHidden(AssetType.BSP));
+        Assert.Equal(defaultHidden, state.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(defaultHidden, state.IsHidden(EvilHopExtensions.AssetTypeTrack));
+
+        Assert.Equal(defaultHidden, registry.IsHidden(AssetType.JSP));
+        Assert.Equal(defaultHidden, registry.IsHidden(AssetType.BSP));
+        Assert.Equal(defaultHidden, registry.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(defaultHidden, registry.IsHidden(EvilHopExtensions.AssetTypeTrack));
+    }
+
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, false, false, false)]
+    public void AssetVisibilityState_ImportDontRenderFlags_BothPairKeysPresent_SynchronizesPairs(
+        bool firstFlag,
+        bool secondFlag,
+        bool expectedHidden,
+        bool defaultHidden)
+    {
+        var state = new AssetVisibilityState();
+        var registry = new LegacyAssetVisibilityRegistry();
+        var flags = new Dictionary<string, bool>
+        {
+            ["JSP"] = firstFlag,
+            ["BSP"] = secondFlag,
+            ["SimpleObject"] = firstFlag,
+            ["Track"] = secondFlag,
+        };
+
+        state.ImportDontRenderFlags(flags, defaultHidden);
+        registry.ImportDontRenderFlags(flags, defaultHidden);
+
+        Assert.Equal(expectedHidden, state.IsHidden(AssetType.JSP));
+        Assert.Equal(expectedHidden, state.IsHidden(AssetType.BSP));
+        Assert.Equal(expectedHidden, state.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(expectedHidden, state.IsHidden(EvilHopExtensions.AssetTypeTrack));
+
+        Assert.Equal(expectedHidden, registry.IsHidden(AssetType.JSP));
+        Assert.Equal(expectedHidden, registry.IsHidden(AssetType.BSP));
+        Assert.Equal(expectedHidden, registry.IsHidden(AssetType.SimpleObject));
+        Assert.Equal(expectedHidden, registry.IsHidden(EvilHopExtensions.AssetTypeTrack));
+    }
+
     [Fact]
     public void MenuToolTipConfigurator_AbsentOrNullToolTip_DegradesGracefullyWithoutThrowing()
     {
