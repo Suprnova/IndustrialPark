@@ -12,6 +12,7 @@ using Xunit;
 
 namespace IndustrialParkTest
 {
+    [Collection("Asset reference display")]
     public class RenderWareModelSectionUtilityTests
     {
         private const int TestRwVersion = 0x0310;

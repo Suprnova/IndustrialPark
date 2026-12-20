@@ -13,6 +13,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ArchiveVerificationLightweightSnapshotTests
 {
     private sealed class RecordingProgress : IProgress<OperationProgress>

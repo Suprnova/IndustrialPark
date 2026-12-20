@@ -13,6 +13,7 @@ using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class JspV5ScalingAndNodeTreeTests
 {
     private const float DefaultMinSplit = -1.0E38f;
@@ -140,8 +141,7 @@ public class JspV5ScalingAndNodeTreeTests
                 }
             ]);
         var clump = CreateClumpWithGeometries(geo);
-        ReadFileMethods.treatStuffAsByteArray = false;
-        byte[] data = ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        byte[] data = RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
         return new AssetJSP(assetName, AssetType.JSP, data);
     }
 

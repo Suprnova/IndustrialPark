@@ -58,8 +58,7 @@ public static class JSPService
         for (int i = 0; i < dataList.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ReadFileMethods.treatStuffAsByteArray = false;
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(dataList[i]);
+            RWSection[] sections = RenderWareModelSectionUtility.ReadSections(dataList[i], out RWVersion _, treatStuffAsByteArray: false);
             clumps[i] = (Clump_0010)sections[0];
         }
 

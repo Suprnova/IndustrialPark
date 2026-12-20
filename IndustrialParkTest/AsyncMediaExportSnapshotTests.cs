@@ -21,6 +21,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class AsyncMediaExportSnapshotTests
 {
     private sealed class FakeProgressHost : IAsyncProgressHost
@@ -146,16 +147,7 @@ public class AsyncMediaExportSnapshotTests
             Array.Empty<Atomic_0014>(),
             new Extension_0003(Array.Empty<RWSection>()));
 
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static Archive CreateHeadlessArchive()
@@ -552,19 +544,8 @@ public class AsyncMediaExportSnapshotTests
             clumpExtension: new Extension_0003());
     }
 
-    private static byte[] ExportClumpBytes(Clump_0010 clump)
-    {
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
-    }
+    private static byte[] ExportClumpBytes(Clump_0010 clump) =>
+        RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
 
     [Fact]
     public void SceneExport_RepeatedPlacements_SharePayload_IsolateLiveMutation_AndParseOnceWithDistinctTransforms()

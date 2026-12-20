@@ -1,4 +1,5 @@
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
 using RenderWareFile;
@@ -17,6 +18,7 @@ using Buffer11 = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class JspAndModelOptimizationTests
 {
     private sealed class RecordingPixelResourceBinder : IPipelineStateBinder
@@ -64,8 +66,7 @@ public class JspAndModelOptimizationTests
     private static byte[] SerializeClumpBytes(params AtomicFlags[] flags)
     {
         var clump = CreateClumpWithAtomicFlags(flags);
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private sealed class CountingAssetMODL : AssetMODL

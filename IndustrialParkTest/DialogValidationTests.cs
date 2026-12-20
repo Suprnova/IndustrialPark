@@ -13,6 +13,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class DialogValidationTests
 {
     [Fact]
@@ -261,6 +262,24 @@ public class DialogValidationTests
         Assert.NotNull(converted);
         Assert.Equal(targetVersion, ChangeRWVersion.ParseHeaderVersion(converted));
         Assert.False(ReadFileMethods.treatStuffAsByteArray);
+
+        // Preserves caller's prior treatStuffAsByteArray=true on both valid and malformed payloads.
+        bool originalTreatStuff = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = true;
+            Assert.Same(malformedClump, ChangeRWVersion.ModifyVersion(malformedClump, targetVersion));
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            byte[] convertedWhileTrue = ChangeRWVersion.ModifyVersion(validHeader, targetVersion);
+            Assert.NotNull(convertedWhileTrue);
+            Assert.Equal(targetVersion, ChangeRWVersion.ParseHeaderVersion(convertedWhileTrue));
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = originalTreatStuff;
+        }
     }
 
     [Fact]

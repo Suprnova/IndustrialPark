@@ -1289,16 +1289,7 @@ public sealed class EditorAsyncGenerationGuardTests
             atomics,
             new Extension_0003(Array.Empty<RWSection>()));
 
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static byte[] CreateMinimalTextureDictionaryBytes(string name, byte[] pixelBgra) =>

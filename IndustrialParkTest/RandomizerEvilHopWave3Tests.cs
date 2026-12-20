@@ -246,8 +246,7 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
             ],
             clumpExtension: new Extension_0003());
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static byte[] ReadPayloadBytes(EvilHop.Assets.Asset asset)

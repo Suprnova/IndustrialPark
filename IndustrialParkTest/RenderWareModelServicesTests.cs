@@ -13,6 +13,7 @@ using RwColor = RenderWareFile.Color;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class RenderWareModelServicesTests
 {
     private static readonly RWVersion Rw3500 = new(3, 5, 0, 0);
@@ -93,8 +94,7 @@ public class RenderWareModelServicesTests
             [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, flags), atomicExtension = new Extension_0003() }],
             new Extension_0003());
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile([clump], Rw3500);
+        return RenderWareModelSectionUtility.ExportSections([clump], Rw3500, treatStuffAsByteArray: false);
     }
 
     [Fact]

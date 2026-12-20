@@ -14,6 +14,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ArchiveModelBakeLocaleAndMinfTests
 {
     private static Archive CreateArchive(GameVersion game = GameVersion.BFBB, Platform platform = Platform.GameCube) =>
@@ -455,8 +456,7 @@ public class ArchiveModelBakeLocaleAndMinfTests
             ],
             clumpExtension: new Extension_0003());
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static T WithCulture<T>(CultureInfo culture, Func<T> action)

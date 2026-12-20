@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -60,7 +61,7 @@ public static class RenderWareMaterialService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
     }
 
     public static void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)

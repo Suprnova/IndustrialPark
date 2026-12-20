@@ -1,5 +1,6 @@
 using EvilHop.Primitives;
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using RenderWareFile;
@@ -15,6 +16,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class RenderWareMetadataCachingTests
 {
     private readonly ITestOutputHelper _output;
@@ -322,16 +324,7 @@ public class RenderWareMetadataCachingTests
             atomicList: atomics,
             clumpExtension: new Extension_0003(clumpExtensions.ToArray()));
 
-        bool previous = ReadFileMethods.treatStuffAsByteArray;
-        try
-        {
-            ReadFileMethods.treatStuffAsByteArray = false;
-            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
-        }
-        finally
-        {
-            ReadFileMethods.treatStuffAsByteArray = previous;
-        }
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     [Fact]

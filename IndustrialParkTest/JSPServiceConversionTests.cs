@@ -9,6 +9,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class JSPServiceConversionTests
 {
     private static AssetJSP CreateSyntheticJsp(
@@ -76,8 +77,7 @@ public class JSPServiceConversionTests
             atomics,
             new Extension_0003(Array.Empty<RWSection>()));
 
-        ReadFileMethods.treatStuffAsByteArray = false;
-        byte[] data = ReadFileMethods.ExportRenderWareFile([clump], new RWVersion(3, 5, 0, 0));
+        byte[] data = RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
         return new AssetJSP(assetName, AssetType.JSP, data);
     }
 
@@ -477,5 +477,29 @@ public class JSPServiceConversionTests
         var legacyEx = Assert.Throws<NullReferenceException>(
             () => JSPService.ConvertJSPINFOToLegacyFormat(legacyInfo, legacyLookup));
         Assert.Equal("BinMesh PLG not present", legacyEx.Message);
+    }
+
+    [Fact]
+    public void BuildJSPInfoData_PreservesTreatStuffAsByteArray()
+    {
+        AssetJSP jsp = CreateSyntheticJsp("JSP_PRESERVE_FLAG", [3]);
+
+        bool original = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = true;
+            var result = JSPService.BuildJSPInfoData(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                [jsp.Data],
+                TestContext.Current.CancellationToken);
+
+            Assert.NotNull(result);
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = original;
+        }
     }
 }

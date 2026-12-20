@@ -247,8 +247,7 @@ public class AsyncArchiveDeferredAttachmentTests
                 }
             ],
             new Extension_0003(Array.Empty<RWSection>()));
-        ReadFileMethods.treatStuffAsByteArray = false;
-        return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
     }
 
     private static string SaveTestArchive(

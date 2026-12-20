@@ -17,6 +17,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class AssetRendererAndTextureBatchTests
 {
     private sealed class FakeShaderResourceView : ShaderResourceView
