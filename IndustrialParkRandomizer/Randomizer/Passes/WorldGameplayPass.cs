@@ -231,9 +231,9 @@ namespace IndustrialPark.Randomizer
                 case "am01":
                 case "am02":
                 case "am03":
-                    short count1 = (short)context.Random.Next(combatMin, combatMax + 1);
-                    short count2 = (short)context.Random.Next(combatMin, combatMax + 1);
-                    short count3 = (short)context.Random.Next(combatMin, combatMax + 1);
+                    short count1 = (short)NextRandomIntInclusive(context.Random, combatMin, combatMax);
+                    short count2 = (short)NextRandomIntInclusive(context.Random, combatMin, combatMax);
+                    short count3 = (short)NextRandomIntInclusive(context.Random, combatMin, combatMax);
                     SetCounterInitialValue("WAVE_1_COUNTER_01", count1);
                     SetCounterInitialValue("WAVE_1_DONE_COUNTER_01", count1);
                     SetCounterInitialValue("WAVE_2_COUNTER_01", count2);

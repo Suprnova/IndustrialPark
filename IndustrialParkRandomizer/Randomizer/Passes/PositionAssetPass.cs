@@ -30,7 +30,10 @@ namespace IndustrialPark.Randomizer
             if (markers && context.Game == GameVersion.BFBB)
             {
                 foreach (var name in GetMarkerNamesBfbb(context.LevelName))
-                    positionHosts.Add(context.GetAssetHost(BKDRHash.Calculate(name)));
+                {
+                    if (context.TryGetHost(BKDRHash.Calculate(name), out var markerHost))
+                        positionHosts.Add(markerHost);
+                }
             }
 
             if (context.Game == GameVersion.BFBB && context.LevelName == "sm02")
@@ -52,27 +55,31 @@ namespace IndustrialPark.Randomizer
             {
                 foreach (var teleHost in context.GetHostsByKind(AssetKind.FromDynamic(DynamicKind.Teleport)))
                 {
-                    if (TryGetTeleportMarkerId(teleHost, out var markerId))
-                        positionHosts.Add(context.GetAssetHost(markerId));
+                    if (TryGetTeleportMarkerId(teleHost, out var markerId) && context.TryGetHost(markerId, out var markerHost))
+                        positionHosts.Add(markerHost);
                 }
             }
 
+            var positionableHosts = new List<AssetHost>(positionHosts.Count);
             var positions = new List<Vector3>(positionHosts.Count);
             foreach (var host in positionHosts)
             {
                 if (TryGetPositionableHostPosition(host, out var pos))
+                {
+                    positionableHosts.Add(host);
                     positions.Add(pos);
+                }
             }
 
-            foreach (var host in positionHosts)
+            foreach (var host in positionableHosts)
             {
                 int value = context.Random.Next(0, positions.Count);
                 SetPositionableHostPosition(host, positions[value]);
                 positions.RemoveAt(value);
             }
 
-            context.CommitAssetHosts(positionHosts);
-            return positionHosts.Count != 0;
+            context.CommitAssetHosts(positionableHosts);
+            return positionableHosts.Count != 0;
         }
 
         private void OffsetMarkerY(uint markerId, float deltaY, List<AssetHost> activeList)

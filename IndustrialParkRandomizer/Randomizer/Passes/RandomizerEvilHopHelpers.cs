@@ -268,6 +268,20 @@ namespace IndustrialPark.Randomizer
         public static float NextRandomFloat(Random random, float min, float max) =>
             min + (max - min) * (float)random.NextDouble();
 
+        public static int NextRandomIntInclusive(Random random, int min, int max)
+        {
+            if (min > max)
+                (min, max) = (max, min);
+
+            if (min == max)
+                return min;
+
+            if (max < int.MaxValue)
+                return random.Next(min, max + 1);
+
+            return (int)random.NextInt64(min, (long)max + 1);
+        }
+
         public static Vector3 GetRandomColorVector(Random random, bool brightColors, bool strongColors)
         {
             float colorMin = brightColors ? 0.5f : 0f;

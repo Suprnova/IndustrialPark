@@ -70,7 +70,7 @@ namespace IndustrialPark.Randomizer
                                     77f)));
                         }
 
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_BB_COND_01"));
                         int i = 0;
                         foreach (uint u in platAssetIDs)
@@ -81,7 +81,7 @@ namespace IndustrialPark.Randomizer
 
                     // GL
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_GL_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_0_GL_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_1_GL_MECH_01"));
@@ -90,7 +90,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // H2
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_H2_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_5_H2_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_1_H2_MECH_01"));
@@ -98,7 +98,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // RB
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_RB_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_5_RB_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_2_RB_MECH_01"));
@@ -106,7 +106,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // SM
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_SM_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_0_SM_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_3_SM_MECH_01"));
@@ -115,7 +115,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // H3
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_H3_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_0_H3_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_4_H3_MECH_01"));
@@ -124,7 +124,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // KF
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_KF_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_0_KF_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_5_KF_MECH_01"));
@@ -133,7 +133,7 @@ namespace IndustrialPark.Randomizer
                     }
                     // GY
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        int value = NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_BOOTH_GY_COND_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_0_GY_MECH_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 1, BKDRHash.Calculate("NUMBER_6_GY_MECH_01"));
@@ -147,10 +147,9 @@ namespace IndustrialPark.Randomizer
                 {
                     if (context.ContainsAssetWithType(AssetType.Conditional))
                     {
-                        int value = context.Random.Next(settings.spatReqMin, settings.spatReqMax + 1);
-
-                        if (settings.spatReqChum != -1)
-                            value = settings.spatReqChum;
+                        int value = settings.spatReqChum != -1
+                            ? settings.spatReqChum
+                            : NextRandomIntInclusive(context.Random, settings.spatReqMin, settings.spatReqMax);
 
                         GateAssetMutationHelper.SetCondEvaluationAmount(context, value - 1, BKDRHash.Calculate("TOLL_DOOR_CONDITIONAL_01"));
                         GateAssetMutationHelper.SetNumberPlats(context, value, 0, BKDRHash.Calculate("NUMBER_5_MECH_01"));
