@@ -53,15 +53,21 @@ public partial class ArchiveEditor
             return;
 
         var index = SelectedLayerIndex;
-        using var renameLayer = new RenameLayer(archive.GetLayerName(index));
-        if (renameLayer.ShowDialog() == DialogResult.OK && CanMutateSynchronously())
-        {
-            var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
-            using (BeginTransactionScope())
+        ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            isBusy: () => (asyncOperationHost?.IsRunning ?? false)
+                || (operationRunner?.IsRunning ?? false)
+                || (operationRunner?.HasActiveOperation ?? false),
+            isDisposed: () => IsDisposed,
+            isDisposing: () => Disposing,
+            isClosing: () => isClosingEditor || (teardownCoordinator?.IsClosing ?? false),
+            getCurrentArchive: () => archive,
+            layerIndex: index,
+            showRenameDialog: (capturedArchive, layerIndex) =>
             {
-                archive.RenameLayer(index, name);
-            }
-        }
+                using var renameLayer = new RenameLayer(capturedArchive.GetLayerName(layerIndex));
+                return (renameLayer.ShowDialog(this) == DialogResult.OK, renameLayer.LayerName);
+            },
+            beginTransactionScope: BeginTransactionScope);
     }
 
     private void legacySaveToolStripMenuItem_Click(object sender, EventArgs e)
@@ -135,15 +141,52 @@ public partial class ArchiveEditor
         }
     }
 
+    internal static bool TryResolveLayerTypeSelection(
+        bool programIsChangingStuff,
+        bool canMutateSynchronously,
+        Archive archive,
+        int selectedLayerIndex,
+        object selectedItem,
+        out LayerType layerType)
+    {
+        layerType = default;
+        if (programIsChangingStuff
+            || !canMutateSynchronously
+            || archive == null
+            || archive.AutoLayers
+            || selectedLayerIndex < 0
+            || selectedLayerIndex >= archive.LayerCount
+            || selectedItem is not LayerType resolvedType)
+        {
+            return false;
+        }
+
+        layerType = resolvedType;
+        return true;
+    }
+
     private void comboBoxLayerTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff || !CanMutateSynchronously() || SelectedLayerIndex == -1)
+        int layerIndex = SelectedLayerIndex;
+        if (!TryResolveLayerTypeSelection(
+                programIsChangingStuff,
+                CanMutateSynchronously(),
+                archive,
+                layerIndex,
+                comboBoxLayerTypes.SelectedItem,
+                out LayerType layerType))
             return;
 
         using (BeginTransactionScope())
         {
-            archive.SetLayerType(SelectedLayerIndex, (LayerType)comboBoxLayerTypes.SelectedItem);
-            comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
+            archive.SetLayerType(layerIndex, layerType);
+            if (layerIndex < comboBoxLayers.Items.Count)
+            {
+                using (BeginUiMutation())
+                {
+                    comboBoxLayers.Items[layerIndex] = archive.LayerToString(layerIndex);
+                }
+            }
         }
     }
 
@@ -421,7 +464,7 @@ public partial class ArchiveEditor
 
     private void RefreshLayerLabels()
     {
-        if (archive.AutoLayers)
+        if (archive == null || archive.AutoLayers)
             return;
 
         using (BeginUiMutation())
@@ -436,10 +479,10 @@ public partial class ArchiveEditor
             {
                 comboBoxLayers.EndUpdate();
             }
-        }
 
-        if (SelectedLayerIndex >= 0)
-            ShowSelectedLayerType();
+            if (SelectedLayerIndex >= 0 && SelectedLayerIndex < archive.LayerCount)
+                ShowSelectedLayerType();
+        }
     }
 
     private void ShowSelectedLayerType()

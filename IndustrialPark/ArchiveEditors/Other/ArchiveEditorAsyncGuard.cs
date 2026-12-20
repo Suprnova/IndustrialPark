@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -348,5 +349,50 @@ internal static class ArchiveEditorAsyncGuard
         }
 
         return record;
+    }
+
+    internal static bool TryRenameLayerWithArchiveGuard(
+        Func<bool> isBusy,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<Archive> getCurrentArchive,
+        int layerIndex,
+        Func<Archive, int, (bool Confirmed, string LayerName)> showRenameDialog,
+        Func<IDisposable> beginTransactionScope = null)
+    {
+        if (layerIndex < 0 || showRenameDialog == null)
+            return false;
+
+        Archive initialArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        if (initialArchive == null || initialArchive.AutoLayers || layerIndex >= initialArchive.LayerCount)
+            return false;
+
+        if (!TryPromptWithArchiveGuard(
+                isBusy,
+                isDisposed,
+                isDisposing,
+                isClosing,
+                getCurrentArchive,
+                capturedArchive => showRenameDialog(capturedArchive, layerIndex),
+                out Archive targetArchive,
+                out string dialogLayerName))
+        {
+            return false;
+        }
+
+        if (isBusy?.Invoke() == true
+            || targetArchive.AutoLayers
+            || layerIndex < 0
+            || layerIndex >= targetArchive.LayerCount)
+        {
+            return false;
+        }
+
+        string normalizedName = string.IsNullOrWhiteSpace(dialogLayerName) ? null : dialogLayerName;
+        using (beginTransactionScope?.Invoke())
+        {
+            return targetArchive.RenameLayer(layerIndex, normalizedName);
+        }
     }
 }
