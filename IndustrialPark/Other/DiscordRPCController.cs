@@ -31,6 +31,7 @@ namespace IndustrialPark
 
         internal static Func<DiscordRpcClient> ClientFactory { get; set; }
         internal static bool AutoInitializeClient { get; set; } = true;
+        internal static Action PollActiveWindowAction { get; set; }
 
         internal static void CleanupResources()
         {
@@ -116,8 +117,8 @@ namespace IndustrialPark
 
                 if (!idling)
                 {
-                    archiveEditor ??= archiveEditors?.FirstOrDefault(x => x.ContainsFocus);
-                    if (archiveEditor == null)
+                    archiveEditor ??= FindFocusedArchiveEditor(archiveEditors);
+                    if (archiveEditor == null || archiveEditor.IsDisposed || archiveEditor.Disposing)
                         return;
 
                     alreadyIdling = false;
@@ -253,6 +254,84 @@ namespace IndustrialPark
             return GetGameDisplayKey(game, gameConfigIniId);
         }
 
+        internal static void ExecuteTimerTick(
+            Action stopTimer,
+            Action pollActiveWindow,
+            Func<bool> isTimerStillCurrent,
+            Action startTimer)
+        {
+            stopTimer();
+            try
+            {
+                pollActiveWindow();
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (isTimerStillCurrent())
+                {
+                    try
+                    {
+                        startTimer();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
+            }
+        }
+
+        internal static TEditor FindFocusedEditor<TEditor>(
+            IEnumerable<TEditor> editors,
+            Func<TEditor, bool> isUnavailable,
+            Func<TEditor, bool> hasFocus)
+            where TEditor : class
+        {
+            if (editors == null)
+                return null;
+
+            TEditor[] snapshot;
+            try
+            {
+                snapshot = editors.ToArray();
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+
+            foreach (var editor in snapshot)
+            {
+                if (editor == null)
+                    continue;
+
+                try
+                {
+                    if (isUnavailable(editor))
+                        continue;
+
+                    if (hasFocus(editor))
+                        return editor;
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+
+            return null;
+        }
+
+        internal static ArchiveEditor FindFocusedArchiveEditor(IEnumerable<ArchiveEditor> editors) =>
+            FindFocusedEditor(
+                editors,
+                static editor => editor.IsDisposed || editor.Disposing,
+                static editor => editor.ContainsFocus);
+
         public static void timer1_Tick(object sender, EventArgs e)
         {
             // timer that elapses every second to check for active window updates
@@ -261,10 +340,11 @@ namespace IndustrialPark
             if (activeTimer == null)
                 return;
 
-            activeTimer.Stop();
-            GetActiveWindow();
-            if (ReferenceEquals(timer1, activeTimer))
-                activeTimer.Start();
+            ExecuteTimerTick(
+                activeTimer.Stop,
+                PollActiveWindowAction ?? GetActiveWindow,
+                () => ReferenceEquals(timer1, activeTimer),
+                activeTimer.Start);
         }
 
         public static void GetActiveWindow()
@@ -273,8 +353,35 @@ namespace IndustrialPark
             if (editors == null)
                 return;
 
-            var activeEditor = editors.FirstOrDefault(x => x.ContainsFocus);
-            var activeEditorName = activeEditor?.Text;
+            ArchiveEditor[] snapshot;
+            try
+            {
+                snapshot = editors.ToArray();
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+
+            var activeEditor = FindFocusedArchiveEditor(snapshot);
+            string activeEditorName = null;
+            if (activeEditor != null)
+            {
+                try
+                {
+                    if (!activeEditor.IsDisposed && !activeEditor.Disposing)
+                        activeEditorName = activeEditor.Text;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                catch (InvalidOperationException)
+                {
+                    return;
+                }
+            }
+
             if (activeEditorName != null)
             {
                 // ensures that it only updates to archives
@@ -283,7 +390,7 @@ namespace IndustrialPark
                     SetPresence(activeEditor);
                 }
             }
-            else if (editors.Count == 0)
+            else if (snapshot.Length == 0)
                 SetPresence(idling: true);
         }
     }
