@@ -7,6 +7,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
 
@@ -609,6 +610,282 @@ public class ArchiveEditorBusyGatingTests
 
         Assert.True(undoBuffer.CanUndo);
         Assert.False(undoBuffer.CanRedo);
+    }
+
+    #endregion
+
+    #region Search Debounce Timer Teardown and Filter Guards
+
+    private static Archive CreateHeadlessArchive() =>
+        new(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UtcNow,
+            string.Empty,
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+
+    private static void SetInstanceField<TTarget>(TTarget target, string fieldName, object value)
+    {
+        var field = typeof(TTarget).GetField(
+            fieldName,
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(field);
+        field.SetValue(target, value);
+    }
+
+    private static readonly Action<Control, int> SetControlStateFlagDelegate = CreateSetControlStateFlagDelegate();
+
+    private static Action<Control, int> CreateSetControlStateFlagDelegate()
+    {
+        var stateField = typeof(Control).GetField(
+            "_state",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Unable to locate Control._state field.");
+
+        var dm = new System.Reflection.Emit.DynamicMethod(
+            "SetControlStateFlag",
+            typeof(void),
+            [typeof(Control), typeof(int)],
+            typeof(Control),
+            skipVisibility: true);
+        var il = dm.GetILGenerator();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldfld, stateField);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+        il.Emit(System.Reflection.Emit.OpCodes.Or);
+        il.Emit(System.Reflection.Emit.OpCodes.Stfld, stateField);
+        il.Emit(System.Reflection.Emit.OpCodes.Ret);
+        return (Action<Control, int>)dm.CreateDelegate(typeof(Action<Control, int>));
+    }
+
+    private static void SetControlStateFlag(Control control, int flagMask) =>
+        SetControlStateFlagDelegate(control, flagMask);
+
+    [Fact]
+    public void SearchDebounce_UninitializedInstance_TeardownAndFilterCallsDoNotThrow()
+    {
+        var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+
+        Assert.False(editor.CanApplyAssetSearchFilter());
+
+        var ex = Record.Exception((Action)(() =>
+        {
+            editor.StopFindAssetDebounceTimer();
+            editor.DisposeEditorUiResources();
+            editor.DisposeEditorUiResources();
+            editor.textBoxFindAsset_TextChanged(null, EventArgs.Empty);
+            editor.FindAssetDebounceTimer_Tick(null, EventArgs.Empty);
+            editor.ApplyAssetSearchFilter();
+        }));
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
+    public async Task SearchDebounce_WhenBusy_GuardsTextChangedTickAndFilterExecution()
+    {
+        var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        var assetListController = new AssetListController();
+        var archive = CreateHeadlessArchive();
+
+        SetInstanceField(editor, "operationRunner", runner);
+        SetInstanceField(editor, "assetListController", assetListController);
+        editor.archive = archive;
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task activeOp = runner.RunAsync(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        try
+        {
+            Assert.True(editor.IsBusyOrClosing);
+            Assert.False(editor.CanApplyAssetSearchFilter());
+
+            var ex = Record.Exception((Action)(() =>
+            {
+                editor.textBoxFindAsset_TextChanged(null, EventArgs.Empty);
+                editor.FindAssetDebounceTimer_Tick(null, EventArgs.Empty);
+                editor.ApplyAssetSearchFilter();
+            }));
+
+            Assert.Null(ex);
+            Assert.False(assetListController.IsSearchActive);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await activeOp;
+            archive.Dispose();
+            runner.Dispose();
+        }
+    }
+
+    [Fact]
+    public void SearchDebounce_WhenClosing_GuardsTextChangedTickAndFilterExecution()
+    {
+        var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        var coordinator = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => false,
+            cancelOperations: null,
+            cancelAndDrainAsync: null,
+            disposeUiResources: editor.DisposeEditorUiResources,
+            disposeArchiveAndSubscriptions: null,
+            disposeCoordinators: null);
+        var assetListController = new AssetListController();
+        var archive = CreateHeadlessArchive();
+        using var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        timer.Tick += editor.FindAssetDebounceTimer_Tick;
+
+        SetInstanceField(editor, "teardownCoordinator", coordinator);
+        SetInstanceField(editor, "assetListController", assetListController);
+        SetInstanceField(editor, "findAssetDebounceTimer", timer);
+        editor.archive = archive;
+
+        try
+        {
+            coordinator.BeginClosing();
+
+            Assert.True(editor.IsBusyOrClosing);
+            Assert.False(editor.CanApplyAssetSearchFilter());
+
+            var ex = Record.Exception((Action)(() =>
+            {
+                editor.textBoxFindAsset_TextChanged(null, EventArgs.Empty);
+                editor.FindAssetDebounceTimer_Tick(null, EventArgs.Empty);
+                editor.ApplyAssetSearchFilter();
+                editor.DisposeEditorUiResources();
+                editor.DisposeEditorUiResources();
+            }));
+
+            Assert.Null(ex);
+            Assert.False(timer.Enabled);
+            Assert.False(assetListController.IsSearchActive);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void SearchDebounce_WhenEditorDisposedOrDisposing_GuardsTextChangedTickAndFilterExecution()
+    {
+        // Control.States.Disposed = 0x00000800, Control.States.Disposing = 0x00001000
+        const int ControlStateDisposed = 0x00000800;
+        const int ControlStateDisposing = 0x00001000;
+
+        foreach (int stateFlag in new[] { ControlStateDisposed, ControlStateDisposing })
+        {
+            var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            var assetListController = new AssetListController();
+            var archive = CreateHeadlessArchive();
+            using var timer = new System.Windows.Forms.Timer { Interval = 150 };
+
+            SetInstanceField(editor, "assetListController", assetListController);
+            SetInstanceField(editor, "findAssetDebounceTimer", timer);
+            editor.archive = archive;
+            SetControlStateFlag(editor, stateFlag);
+
+            try
+            {
+                Assert.True(editor.IsBusyOrClosing);
+                Assert.False(editor.CanApplyAssetSearchFilter());
+
+                var ex = Record.Exception((Action)(() =>
+                {
+                    editor.StopFindAssetDebounceTimer();
+                    editor.SyncEditorUiEnabled(false);
+                    editor.SyncEditorUiEnabled(true);
+                    editor.textBoxFindAsset_TextChanged(null, EventArgs.Empty);
+                    editor.FindAssetDebounceTimer_Tick(null, EventArgs.Empty);
+                    editor.ApplyAssetSearchFilter();
+                    editor.DisposeEditorUiResources();
+                }));
+
+                Assert.Null(ex);
+                Assert.False(timer.Enabled);
+                Assert.False(assetListController.IsSearchActive);
+            }
+            finally
+            {
+                archive.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("assetListController")]
+    [InlineData("textBoxFindAsset")]
+    [InlineData("comboBoxLayers")]
+    [InlineData("comboBoxLayerTypes")]
+    [InlineData("comboBoxAssetTypes")]
+    [InlineData("listViewAssets")]
+    public void SearchDebounce_ApplyAssetSearchFilter_ReturnsSafelyWhenDependencyIsNullOrDisposed(string faultedField)
+    {
+        const int ControlStateDisposed = 0x00000800;
+
+        var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        var archive = CreateHeadlessArchive();
+        var assetListController = new AssetListController();
+        var textBox = (TextBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TextBox));
+        var comboLayers = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
+        var comboLayerTypes = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
+        var comboAssetTypes = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
+        var listView = (ListView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ListView));
+
+        editor.archive = archive;
+        SetInstanceField(editor, "assetListController", assetListController);
+        SetInstanceField(editor, "textBoxFindAsset", textBox);
+        SetInstanceField(editor, "comboBoxLayers", comboLayers);
+        SetInstanceField(editor, "comboBoxLayerTypes", comboLayerTypes);
+        SetInstanceField(editor, "comboBoxAssetTypes", comboAssetTypes);
+        SetInstanceField(editor, "listViewAssets", listView);
+
+        try
+        {
+            Assert.True(editor.CanApplyAssetSearchFilter());
+
+            // Case 1: null dependency
+            SetInstanceField(editor, faultedField, null);
+            Assert.False(editor.CanApplyAssetSearchFilter());
+            Assert.Null(Record.Exception((Action)editor.ApplyAssetSearchFilter));
+
+            // Case 2: disposed control (for control fields)
+            Control controlToDispose = faultedField switch
+            {
+                "textBoxFindAsset" => textBox,
+                "comboBoxLayers" => comboLayers,
+                "comboBoxLayerTypes" => comboLayerTypes,
+                "comboBoxAssetTypes" => comboAssetTypes,
+                "listViewAssets" => listView,
+                _ => null
+            };
+
+            if (controlToDispose != null)
+            {
+                SetControlStateFlag(controlToDispose, ControlStateDisposed);
+                SetInstanceField(editor, faultedField, controlToDispose);
+                Assert.True(controlToDispose.IsDisposed);
+                Assert.False(editor.CanApplyAssetSearchFilter());
+                Assert.Null(Record.Exception((Action)editor.ApplyAssetSearchFilter));
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
     }
 
     #endregion

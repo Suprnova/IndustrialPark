@@ -15,7 +15,8 @@ public partial class ArchiveEditor
             e.CloseReason == CloseReason.FormOwnerClosing ||
             e.CloseReason == CloseReason.ApplicationExitCall)
         {
-            teardownCoordinator.BeginClosing();
+            teardownCoordinator?.BeginClosing();
+            StopFindAssetDebounceTimer();
             SyncEditorUiEnabled(false);
             CancelAllAsyncOperations();
             base.OnFormClosing(e);
@@ -26,11 +27,16 @@ public partial class ArchiveEditor
         Hide();
     }
 
-    private void SyncEditorUiEnabled(bool enabled)
+    internal void StopFindAssetDebounceTimer() => findAssetDebounceTimer?.Stop();
+
+    internal void SyncEditorUiEnabled(bool enabled)
     {
         bool effectiveEnabled = enabled && !IsBusyOrClosing;
         if (!effectiveEnabled)
+        {
+            StopFindAssetDebounceTimer();
             DismissAssetListContextMenu();
+        }
 
         if (!IsDisposed && !Disposing)
             Enabled = effectiveEnabled;
@@ -164,8 +170,12 @@ public partial class ArchiveEditor
         listViewAssets.SmallImageList = imageList is { Images.Count: > 0 } ? imageList : null;
     }
 
-    private void DisposeEditorUiResources()
+    internal void DisposeEditorUiResources()
     {
+        StopFindAssetDebounceTimer();
+        if (findAssetDebounceTimer != null)
+            findAssetDebounceTimer.Tick -= FindAssetDebounceTimer_Tick;
+
         AssetIconPackLoader.Shared.ImageListChanged -= HandleAssetIconImageListChanged;
         if (listViewAssets != null && !listViewAssets.IsDisposed)
             listViewAssets.SmallImageList = null;
@@ -178,7 +188,7 @@ public partial class ArchiveEditor
             if (!verifyBox.IsDisposed) verifyBox.Close();
             if (!verifyBox.IsDisposed) verifyBox.Dispose();
         }
-        dockingController.Dispose();
+        dockingController?.Dispose();
     }
 
     private void DisposeArchiveAndResidualSubscriptions(bool showProgressBar)

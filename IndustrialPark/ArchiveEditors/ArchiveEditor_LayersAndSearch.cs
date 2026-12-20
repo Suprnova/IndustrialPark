@@ -279,24 +279,45 @@ public partial class ArchiveEditor
         PopulateAssetList(plan.TargetType);
     }
 
-    private void textBoxFindAsset_TextChanged(object sender, EventArgs e)
+    internal void textBoxFindAsset_TextChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff || archive == null)
+        if (IsDisposed || Disposing || IsBusyOrClosing)
+        {
+            StopFindAssetDebounceTimer();
+            return;
+        }
+
+        if (programIsChangingStuff || archive == null || findAssetDebounceTimer == null)
             return;
 
         findAssetDebounceTimer.Stop();
         findAssetDebounceTimer.Start();
     }
 
-    private void FindAssetDebounceTimer_Tick(object sender, EventArgs e)
+    internal void FindAssetDebounceTimer_Tick(object sender, EventArgs e)
     {
-        findAssetDebounceTimer.Stop();
+        StopFindAssetDebounceTimer();
+        if (IsDisposed || Disposing || IsBusyOrClosing)
+            return;
+
         ApplyAssetSearchFilter();
     }
 
-    private void ApplyAssetSearchFilter()
+    internal bool CanApplyAssetSearchFilter() =>
+        !IsDisposed &&
+        !Disposing &&
+        !IsBusyOrClosing &&
+        archive != null &&
+        assetListController != null &&
+        textBoxFindAsset is { IsDisposed: false } &&
+        comboBoxLayers is { IsDisposed: false } &&
+        comboBoxLayerTypes is { IsDisposed: false } &&
+        comboBoxAssetTypes is { IsDisposed: false } &&
+        listViewAssets is { IsDisposed: false };
+
+    internal void ApplyAssetSearchFilter()
     {
-        if (archive == null)
+        if (!CanApplyAssetSearchFilter())
             return;
 
         AssetHostSearchResult searchResult = AssetHostSearchAndDiffHelper.FilterHosts(
