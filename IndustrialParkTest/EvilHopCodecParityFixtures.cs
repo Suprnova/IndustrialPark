@@ -1013,12 +1013,12 @@ public static class EvilHopCodecParityFixtures
 
             // EvilHop 0.10.0 newly typed DynamicKind codecs (73 additional DynamicAsset subclasses)
             case AnalogDeflectionDynamicAsset analogDeflection:
-                analogDeflection.OutputIds = ImmutableArray.Create(new AssetId(0x50000001u));
+                analogDeflection.OutputIds = ImmutableArray.Create(new AssetId(0x50000001u), new AssetId(0x50000002u));
                 analogDeflection.Physical.Stick = 1u;
                 analogDeflection.Physical.Axis = 2u;
                 break;
             case AnalogDirectionDynamicAsset analogDirection:
-                analogDirection.OutputIds = ImmutableArray.Create(new AssetId(0x50000002u));
+                analogDirection.OutputIds = ImmutableArray.Create(new AssetId(0x50000003u), new AssetId(0x50000004u));
                 analogDirection.Physical.Stick = 1u;
                 break;
             case AudioConversationDynamicAsset audioConv:
@@ -1275,7 +1275,7 @@ public static class EvilHopCodecParityFixtures
                 funcGen.Physical.EndCycleWidth = 3.0f;
                 break;
             case LogicMissionDynamicAsset mission:
-                mission.TaskIds = ImmutableArray.Create(new AssetId(0x50000039u));
+                mission.TaskIds = mission.TaskIds.SetItem(0, new AssetId(0x50000039u));
                 mission.Physical.OnceOnly = 1;
                 mission.Physical.ExternalLoadId = new AssetId(0x5000003Au);
                 break;
