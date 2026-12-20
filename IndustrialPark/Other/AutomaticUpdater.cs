@@ -1,3 +1,4 @@
+using IndustrialPark.Async;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -297,7 +298,7 @@ namespace IndustrialPark
 
         public static void CloseForUpdate(
             Form form,
-            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            IPendingUpdateLifecycle lifecycleCoordinator = null,
             IWin32Window owner = null,
             UpdatePromptCallbacks prompts = null)
         {
@@ -344,7 +345,7 @@ namespace IndustrialPark
         internal static void CloseForUpdateWithLifecycle(
             Func<bool> isFormUnavailable,
             Action closeForm,
-            MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+            IPendingUpdateLifecycle lifecycleCoordinator,
             Action<string> deleteTempFile = null)
         {
             ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
@@ -368,7 +369,7 @@ namespace IndustrialPark
         public static Task CheckForUpdatesNowAsync(
             Form form,
             CancellationToken cancellationToken = default,
-            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            IPendingUpdateLifecycle lifecycleCoordinator = null,
             IWin32Window owner = null,
             UpdatePromptCallbacks prompts = null)
         {
@@ -388,7 +389,7 @@ namespace IndustrialPark
             Func<CancellationToken, Task<UpdateStatus>> checkForUpdatesAsync,
             Func<bool> isFormUnavailable,
             Action closeForUpdate,
-            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null,
+            IPendingUpdateLifecycle lifecycleCoordinator = null,
             UpdatePromptCallbacks prompts = null,
             Action<string> deleteTempFile = null,
             CancellationToken cancellationToken = default)

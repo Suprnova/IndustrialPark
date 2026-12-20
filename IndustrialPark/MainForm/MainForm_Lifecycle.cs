@@ -143,9 +143,28 @@ public partial class MainForm
         StopAndDisposeRenderer();
         SoundUtility_vgmstream.Dispose();
         base.OnFormClosed(e);
-        lifecycleCoordinator?.TryLaunchPendingUpdate(
+        CompleteFormClosedLifecycle(
+            lifecycleCoordinator,
             AutomaticUpdater.StartApplyUpdateProcess,
             onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+    }
+
+    internal static void CompleteFormClosedLifecycle(
+        MainFormAsyncLifecycleCoordinator coordinator,
+        Action<string> launchUpdater,
+        Action<Exception> onError = null)
+    {
+        if (coordinator == null)
+            return;
+
+        try
+        {
+            coordinator.TryLaunchPendingUpdate(launchUpdater, onError);
+        }
+        finally
+        {
+            coordinator.Dispose();
+        }
     }
 
     internal void CleanupMainFormSubscriptionsAndWindows()
@@ -215,8 +234,7 @@ public partial class MainForm
                 }
             },
             DisposeToolbarAssetTypeChooser,
-            DiscordRPCController.CleanupResources,
-            () => lifecycleCoordinator?.Dispose()
+            DiscordRPCController.CleanupResources
         ]);
     }
 
