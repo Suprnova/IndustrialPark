@@ -1,0 +1,226 @@
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public class InternalModelEditorLifecycleTests
+{
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void CanContinueModalAction_CoversCurrentAndBusyCombinations(
+        bool isAssetCurrent,
+        bool isBusy,
+        bool expected)
+    {
+        Assert.Equal(expected, ModelEditorWorkflowCoordinator.CanContinueModalAction(isAssetCurrent, isBusy));
+    }
+
+    [Fact]
+    public void CanContinueModalAction_RejectsStaleGenerationHostReplacementClosedLifecycleAndBusyCoordinator()
+    {
+        var lifecycle = new EditorLifecycleHelper();
+        bool busy = false;
+        using var coordinator = lifecycle.Track(new AsyncProgressCoordinator(isExternalBusy: () => busy));
+
+        long currentGeneration = 0;
+        var host1 = AssetHost.FromLegacy(new AssetMODL("modal_guard_modl", CreateClumpBytes()), Platform.GameCube);
+        var host2 = AssetHost.FromLegacy(new AssetMODL("modal_guard_modl", CreateClumpBytes()), Platform.GameCube);
+        AssetHost currentHost = host1;
+
+        bool IsCurrent(long capturedGen, AssetHost expectedHost) =>
+            !lifecycle.IsClosed &&
+            currentGeneration == capturedGen &&
+            ReferenceEquals(currentHost, expectedHost);
+
+        // Capture generation & host before modal dialog opens.
+        long capturedGeneration = currentGeneration;
+        AssetHost capturedHost = currentHost;
+        Assert.True(ModelEditorWorkflowCoordinator.CanContinueModalAction(
+            IsCurrent(capturedGeneration, capturedHost),
+            coordinator.IsRunning));
+
+        // 1. Busy coordinator rejects continuation even when generation and host match.
+        busy = true;
+        Assert.False(ModelEditorWorkflowCoordinator.CanContinueModalAction(
+            IsCurrent(capturedGeneration, capturedHost),
+            coordinator.IsRunning));
+        busy = false;
+
+        // 2. Asset replacement increments generation and swaps host -> stale modal dialog aborts.
+        currentGeneration++;
+        currentHost = host2;
+        Assert.False(ModelEditorWorkflowCoordinator.CanContinueModalAction(
+            IsCurrent(capturedGeneration, capturedHost),
+            coordinator.IsRunning));
+
+        // 3. New generation + new host is valid until lifecycle closes.
+        long nextGeneration = currentGeneration;
+        AssetHost nextHost = currentHost;
+        Assert.True(ModelEditorWorkflowCoordinator.CanContinueModalAction(
+            IsCurrent(nextGeneration, nextHost),
+            coordinator.IsRunning));
+
+        // 4. Confirmed close rejects continuation.
+        Assert.True(lifecycle.CompleteClose(cancelled: false));
+        Assert.False(ModelEditorWorkflowCoordinator.CanContinueModalAction(
+            IsCurrent(nextGeneration, nextHost),
+            coordinator.IsRunning));
+    }
+
+    [Fact]
+    public void ClearAtomicHighlight_ResetsModelHighlightToNegativeOne_AndHandlesMissingModel()
+    {
+        var renderedModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        renderedModel.highlightAtomic = 3;
+
+        var models = new Dictionary<uint, RenderWareModelFile>
+        {
+            [0x12345678u] = renderedModel,
+        };
+
+        Assert.True(ModelEditorWorkflowCoordinator.ClearAtomicHighlight(
+            0x12345678u,
+            id => models.TryGetValue(id, out var found) ? found : null));
+        Assert.Equal(-1, renderedModel.highlightAtomic);
+
+        Assert.False(ModelEditorWorkflowCoordinator.ClearAtomicHighlight(
+            0xDEADBEEFu,
+            id => models.TryGetValue(id, out var found) ? found : null));
+        Assert.False(ModelEditorWorkflowCoordinator.ClearAtomicHighlight(0x12345678u, resolveModel: null));
+    }
+
+    [Fact]
+    public void HighlightAtomic_ClearsOnConfirmedCloseAndAssetReplacement_AndPreservesOnCancelledClose()
+    {
+        var modelA = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        var modelB = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        modelA.highlightAtomic = 2;
+        modelB.highlightAtomic = 4;
+
+        var models = new Dictionary<uint, RenderWareModelFile>
+        {
+            [0x1000u] = modelA,
+            [0x2000u] = modelB,
+        };
+        RenderWareModelFile Resolve(uint id) => models.TryGetValue(id, out var m) ? m : null;
+
+        uint highlightedAssetId = 0x1000u;
+        var lifecycle = new EditorLifecycleHelper();
+        lifecycle.OnConfirmedClose(() => ModelEditorWorkflowCoordinator.ClearAtomicHighlight(highlightedAssetId, Resolve));
+
+        // Cancelled close must NOT clear highlightAtomic.
+        Assert.False(lifecycle.CompleteClose(cancelled: true));
+        Assert.Equal(2, modelA.highlightAtomic);
+
+        // Asset replacement clears the previous asset's highlight before updating tracked asset ID.
+        ModelEditorWorkflowCoordinator.ClearAtomicHighlight(highlightedAssetId, Resolve);
+        highlightedAssetId = 0x2000u;
+        Assert.Equal(-1, modelA.highlightAtomic);
+        Assert.Equal(4, modelB.highlightAtomic);
+
+        // Confirmed close (e.g. docked disposal calling Lifecycle.CompleteClose(cancelled: false)) clears active highlight.
+        Assert.True(lifecycle.CompleteClose(cancelled: false));
+        Assert.Equal(-1, modelB.highlightAtomic);
+    }
+
+    [Theory]
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, true, false, false)]
+    public void CanRefreshPropertyGrid_RequiresOpenUndisposedCreatedHandle(
+        bool isClosed,
+        bool isDisposed,
+        bool isHandleCreated,
+        bool expected)
+    {
+        Assert.Equal(expected, ModelEditorWorkflowCoordinator.CanRefreshPropertyGrid(isClosed, isDisposed, isHandleCreated));
+    }
+
+    [Fact]
+    public async Task PostImportExportButtonRefresh_EnablesExportWhenNonNativeModelReplacesPs2NativeModel()
+    {
+        byte[] nonNativeBytes = CreateClumpBytes();
+        var model = new AssetMODL("ps2_native_model", (byte[])nonNativeBytes.Clone());
+        model.SetNativeDataFlag(true);
+        // Simulate renderer reload triggered by asset.InvokePropertyChanged(true) updating IsNativeData.
+        model.PropertyChanged += _ => model.SetNativeDataFlag(false);
+
+        bool exportButtonEnabled = ModelExportAndCollisionCoordinator.CanExportModel(model.IsNativeData, Platform.PlayStation2);
+        Assert.False(exportButtonEnabled);
+
+        bool busy = false;
+        using var coordinator = new AsyncProgressCoordinator(isExternalBusy: () => busy);
+
+        // 1. Stale import does NOT apply or flip exportButtonEnabled.
+        bool staleApplied = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () => Task.FromResult((byte[])nonNativeBytes.Clone()),
+            applyModel: newModel =>
+            {
+                model.Data = newModel;
+                model.InvokePropertyChanged(true);
+                exportButtonEnabled = ModelExportAndCollisionCoordinator.CanExportModel(model.IsNativeData, Platform.PlayStation2);
+            },
+            isDisposed: () => false,
+            canApply: () => false);
+
+        Assert.False(staleApplied);
+        Assert.True(model.IsNativeData);
+        Assert.False(exportButtonEnabled);
+
+        // 2. Valid import updates model.Data, notifies listeners (clearing native flag), and immediately refreshes export button state.
+        bool applied = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () => Task.FromResult((byte[])nonNativeBytes.Clone()),
+            applyModel: newModel =>
+            {
+                model.Data = newModel;
+                model.InvokePropertyChanged(true);
+                exportButtonEnabled = ModelExportAndCollisionCoordinator.CanExportModel(model.IsNativeData, Platform.PlayStation2);
+            },
+            isDisposed: () => false,
+            canApply: () => true);
+
+        Assert.True(applied);
+        Assert.False(model.IsNativeData);
+        Assert.True(exportButtonEnabled);
+    }
+
+    private static byte[] CreateClumpBytes()
+    {
+        var atomic = new Atomic_0014
+        {
+            atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.Render),
+            atomicExtension = new Extension_0003(Array.Empty<RWSection>()),
+        };
+
+        var clump = new Clump_0010(
+            new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
+            new GeometryList_001A(Array.Empty<Geometry_000F>()),
+            [atomic],
+            new Extension_0003(Array.Empty<RWSection>()));
+
+        return RenderWareModelSectionUtility.ExportSections([clump], new RWVersion(3, 5, 0, 0), treatStuffAsByteArray: false);
+    }
+}

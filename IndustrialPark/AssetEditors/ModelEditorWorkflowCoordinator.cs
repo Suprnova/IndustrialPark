@@ -23,6 +23,22 @@ public static class ModelEditorWorkflowCoordinator
     public static bool CanStartEditorAction(bool isClosed, bool isDisposed, bool isBusy) =>
         !isClosed && !isDisposed && !isBusy;
 
+    public static bool CanContinueModalAction(bool isAssetCurrent, bool isBusy) =>
+        isAssetCurrent && !isBusy;
+
+    public static bool CanRefreshPropertyGrid(bool isClosed, bool isDisposed, bool isHandleCreated) =>
+        !isClosed && !isDisposed && isHandleCreated;
+
+    public static bool ClearAtomicHighlight(uint assetId, Func<uint, RenderWareModelFile> resolveModel)
+    {
+        var model = resolveModel?.Invoke(assetId);
+        if (model == null)
+            return false;
+
+        model.highlightAtomic = -1;
+        return true;
+    }
+
     public static ModelTransformWorkItem CreateVertexColorTransformWork(
         AssetRenderWareModel asset,
         Vector4 targetColor,
