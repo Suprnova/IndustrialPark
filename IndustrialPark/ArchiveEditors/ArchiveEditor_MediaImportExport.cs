@@ -16,7 +16,12 @@ public partial class ArchiveEditor
     private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
         await mediaTransferCoordinator.ImportTexturesAsync(
-            getAssetsAsync: targetArchive => ImportTextures.GetAssetsAsync(targetArchive.Game, targetArchive.Platform, this),
+            getAssetsAsync: (targetArchive, ct) => ImportTextures.GetAssetsAsync(
+                targetArchive.Game,
+                targetArchive.Platform,
+                this,
+                ct,
+                canShowUi: () => CanContinueAsyncOperation(targetArchive)),
             getSelectedLayerIndex: () => SelectedLayerIndex,
             populateLayerComboBox: PopulateLayerComboBox,
             getLayerComboItemCount: () => comboBoxLayers.Items.Count,

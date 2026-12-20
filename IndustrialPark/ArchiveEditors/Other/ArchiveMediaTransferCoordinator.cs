@@ -104,8 +104,35 @@ public sealed partial class ArchiveMediaTransferCoordinator
         return errors;
     }
 
-    public async Task<bool> ImportTexturesAsync(
+    public Task<bool> ImportTexturesAsync(
         Func<Archive, Task<(List<AssetRecord> Records, bool Overwrite)>> getAssetsAsync,
+        Func<int> getSelectedLayerIndex,
+        Action populateLayerComboBox,
+        Func<int> getLayerComboItemCount,
+        Action<int, string> updateLayerLabel,
+        Action<int> setRequestedAndSelectedLayerIndex,
+        Action<EditorUpdateKind> onEditorUpdate,
+        Action<List<AssetHost>> setSelectedHosts,
+        Action<bool> setSkipNextSelectionRefresh,
+        Action showNewLayerCreatedNotice)
+    {
+        ArgumentNullException.ThrowIfNull(getAssetsAsync);
+
+        return ImportTexturesAsync(
+            (targetArchive, _) => getAssetsAsync(targetArchive),
+            getSelectedLayerIndex,
+            populateLayerComboBox,
+            getLayerComboItemCount,
+            updateLayerLabel,
+            setRequestedAndSelectedLayerIndex,
+            onEditorUpdate,
+            setSelectedHosts,
+            setSkipNextSelectionRefresh,
+            showNewLayerCreatedNotice);
+    }
+
+    public async Task<bool> ImportTexturesAsync(
+        Func<Archive, CancellationToken, Task<(List<AssetRecord> Records, bool Overwrite)>> getAssetsAsync,
         Func<int> getSelectedLayerIndex,
         Action populateLayerComboBox,
         Func<int> getLayerComboItemCount,
@@ -123,10 +150,10 @@ public sealed partial class ArchiveMediaTransferCoordinator
             return false;
 
         bool imported = false;
-        await asyncOperationHost.RunGuardedAsync(async () =>
+        await asyncOperationHost.RunGuardedAsync(async ct =>
         {
-            var (records, overwrite) = await getAssetsAsync(targetArchive);
-            if (records == null || !CanContinue(targetArchive))
+            var (records, overwrite) = await getAssetsAsync(targetArchive, ct);
+            if (ct.IsCancellationRequested || records == null || !CanContinue(targetArchive))
                 return;
 
             var (hosts, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
@@ -141,7 +168,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
                 getLayerComboItemCount ?? (() => 0),
                 targetLayerIndex => updateLayerLabel?.Invoke(targetLayerIndex, targetArchive.LayerToString(targetLayerIndex)));
 
-            if (!CanContinue(targetArchive))
+            if (ct.IsCancellationRequested || !CanContinue(targetArchive))
                 return;
 
             if (!targetArchive.AutoLayers &&
@@ -157,7 +184,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             onEditorUpdate?.Invoke(EditorUpdateKind.WorkspaceUi);
             setSelectedHosts?.Invoke(hosts);
             setSkipNextSelectionRefresh?.Invoke(hosts.Count != 0);
-            if (newLayerCreated && CanContinue(targetArchive))
+            if (newLayerCreated && !ct.IsCancellationRequested && CanContinue(targetArchive))
                 showNewLayerCreatedNotice?.Invoke();
             imported = true;
         }, operationName: "Import Textures");
