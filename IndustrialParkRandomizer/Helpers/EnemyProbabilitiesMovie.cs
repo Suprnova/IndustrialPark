@@ -1,6 +1,8 @@
-﻿namespace IndustrialPark.Randomizer
+using System;
+
+namespace IndustrialPark.Randomizer
 {
-    public class EnemyProbabilitiesMovie
+    public class EnemyProbabilitiesMovie : IEquatable<EnemyProbabilitiesMovie>, IDeterministicHashable
     {
         public int Fogger_Desert { get; set; } = 1;
         public int Fogger_Goofy { get; set; } = 2;
@@ -25,32 +27,70 @@
         public int Minimerv { get; set; } = 2;
         public int Mervyn { get; set; } = 2;
 
+        public bool Equals(EnemyProbabilitiesMovie other)
+        {
+            if (ReferenceEquals(this, other))
+                return true;
+            if (other is null)
+                return false;
+
+            return Fogger_Desert == other.Fogger_Desert &&
+                   Fogger_Goofy == other.Fogger_Goofy &&
+                   Fogger_Junk == other.Fogger_Junk &&
+                   Fogger_Plankton == other.Fogger_Plankton &&
+                   Fogger_Trench == other.Fogger_Trench &&
+                   Fogger_Thug == other.Fogger_Thug &&
+                   Fogger_Arena1 == other.Fogger_Arena1 &&
+                   Fogger_Arena2 == other.Fogger_Arena2 &&
+                   Fogger_Arena3 == other.Fogger_Arena3 &&
+                   Slammer_Goofy == other.Slammer_Goofy &&
+                   Slammer_Desert == other.Slammer_Desert &&
+                   Slammer_Thug == other.Slammer_Thug &&
+                   Flinger_Desert == other.Flinger_Desert &&
+                   Flinger_Trench == other.Flinger_Trench &&
+                   Flinger_Junk == other.Flinger_Junk &&
+                   Spinner_Thug == other.Spinner_Thug &&
+                   Spinner_Junk == other.Spinner_Junk &&
+                   Spinner_Plankton == other.Spinner_Plankton &&
+                   Popper_Trench == other.Popper_Trench &&
+                   Popper_Plankton == other.Popper_Plankton &&
+                   Minimerv == other.Minimerv &&
+                   Mervyn == other.Mervyn;
+        }
+
+        public override bool Equals(object obj) => Equals(obj as EnemyProbabilitiesMovie);
+
+        void IDeterministicHashable.WriteDeterministicHash(ref DeterministicHashWriter hasher)
+        {
+            hasher.Add(Fogger_Desert);
+            hasher.Add(Fogger_Goofy);
+            hasher.Add(Fogger_Junk);
+            hasher.Add(Fogger_Plankton);
+            hasher.Add(Fogger_Trench);
+            hasher.Add(Fogger_Thug);
+            hasher.Add(Fogger_Arena1);
+            hasher.Add(Fogger_Arena2);
+            hasher.Add(Fogger_Arena3);
+            hasher.Add(Slammer_Goofy);
+            hasher.Add(Slammer_Desert);
+            hasher.Add(Slammer_Thug);
+            hasher.Add(Flinger_Desert);
+            hasher.Add(Flinger_Trench);
+            hasher.Add(Flinger_Junk);
+            hasher.Add(Spinner_Thug);
+            hasher.Add(Spinner_Junk);
+            hasher.Add(Spinner_Plankton);
+            hasher.Add(Popper_Trench);
+            hasher.Add(Popper_Plankton);
+            hasher.Add(Minimerv);
+            hasher.Add(Mervyn);
+        }
+
         public override int GetHashCode()
         {
-            int hashCode = -466139840;
-            hashCode = hashCode * -1521134295 + Fogger_Desert.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Goofy.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Junk.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Plankton.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Trench.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Thug.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Arena1.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Arena2.GetHashCode();
-            hashCode = hashCode * -1521134295 + Fogger_Arena3.GetHashCode();
-            hashCode = hashCode * -1521134295 + Slammer_Goofy.GetHashCode();
-            hashCode = hashCode * -1521134295 + Slammer_Desert.GetHashCode();
-            hashCode = hashCode * -1521134295 + Slammer_Thug.GetHashCode();
-            hashCode = hashCode * -1521134295 + Flinger_Desert.GetHashCode();
-            hashCode = hashCode * -1521134295 + Flinger_Trench.GetHashCode();
-            hashCode = hashCode * -1521134295 + Flinger_Junk.GetHashCode();
-            hashCode = hashCode * -1521134295 + Spinner_Thug.GetHashCode();
-            hashCode = hashCode * -1521134295 + Spinner_Junk.GetHashCode();
-            hashCode = hashCode * -1521134295 + Spinner_Plankton.GetHashCode();
-            hashCode = hashCode * -1521134295 + Popper_Trench.GetHashCode();
-            hashCode = hashCode * -1521134295 + Popper_Plankton.GetHashCode();
-            hashCode = hashCode * -1521134295 + Minimerv.GetHashCode();
-            hashCode = hashCode * -1521134295 + Mervyn.GetHashCode();
-            return hashCode;
+            var hasher = DeterministicHashWriter.Create();
+            ((IDeterministicHashable)this).WriteDeterministicHash(ref hasher);
+            return hasher.ToInt32();
         }
     }
 }
