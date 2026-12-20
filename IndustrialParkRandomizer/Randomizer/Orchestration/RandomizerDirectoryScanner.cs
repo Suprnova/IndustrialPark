@@ -16,13 +16,17 @@ namespace IndustrialPark.Randomizer
         public List<string> ScanHipPaths(string sourceRoot, IReadOnlyList<string> skipFiles)
         {
             var hipPaths = new List<string>();
-            foreach (string dir in Directory.GetDirectories(sourceRoot))
+            string[] directories = Directory.GetDirectories(sourceRoot);
+            Array.Sort(directories, StringComparer.OrdinalIgnoreCase);
+            foreach (string dir in directories)
             {
-                foreach (string hipPath in Directory.GetFiles(dir))
+                string[] files = Directory.GetFiles(dir);
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                foreach (string hipPath in files)
                 {
-                    if (Path.GetExtension(hipPath).ToLower() != ".hip" ||
+                    if (!string.Equals(Path.GetExtension(hipPath), ".hip", StringComparison.OrdinalIgnoreCase) ||
                         IsExcludedLevelFile(hipPath, skipFiles) ||
-                        Path.GetFileNameWithoutExtension(hipPath).ToLower().Contains("us"))
+                        Path.GetFileNameWithoutExtension(hipPath).Contains("us", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -36,14 +40,14 @@ namespace IndustrialPark.Randomizer
 
         public bool IsExcludedLevelFile(string levelPath, IReadOnlyList<string> skipFiles)
         {
-            string fileName = Path.GetFileNameWithoutExtension(levelPath).ToLower();
+            string fileName = Path.GetFileNameWithoutExtension(levelPath);
             foreach (string s in DefaultSkipHips)
-                if (fileName.Contains(s.ToLower()))
+                if (fileName.Contains(s, StringComparison.OrdinalIgnoreCase))
                     return true;
             if (skipFiles != null)
             {
                 foreach (string s in skipFiles)
-                    if (fileName.Contains(s.ToLower()))
+                    if (fileName.Contains(s, StringComparison.OrdinalIgnoreCase))
                         return true;
             }
             return false;
@@ -54,9 +58,9 @@ namespace IndustrialPark.Randomizer
             if (skipFilesWarps == null)
                 return false;
 
-            string fileName = Path.GetFileNameWithoutExtension(levelPath).ToLower();
+            string fileName = Path.GetFileNameWithoutExtension(levelPath);
             foreach (string s in skipFilesWarps)
-                if (fileName.Contains(s.ToLower()))
+                if (fileName.Contains(s, StringComparison.OrdinalIgnoreCase))
                     return true;
             return false;
         }
@@ -66,7 +70,7 @@ namespace IndustrialPark.Randomizer
             var namesForBoot = new List<string>();
             foreach (string hipPath in hipPaths)
             {
-                string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();
+                string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLowerInvariant();
                 if (!namesForBoot.Contains(levelName))
                     namesForBoot.Add(levelName);
             }
