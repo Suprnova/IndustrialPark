@@ -1033,4 +1033,374 @@ public class ArchiveEditorIoAndDialogGuardTests
     }
 
     #endregion
+
+    #region Layer Type Refresh & Post-Modal Layer Rename Guards
+
+    private sealed class TrackingScope(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose?.Invoke();
+    }
+
+    private static Archive CreateManualLayerArchive(int layerCount = 2)
+    {
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: false, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
+        for (int i = 0; i < layerCount; i++)
+            archive.AddLayer();
+        return archive;
+    }
+
+    [Fact]
+    public void TryRenameLayerWithArchiveGuard_RenamesLayerAndNormalizesWhitespaceToNull()
+    {
+        using var archive = CreateManualLayerArchive(2);
+        int transactionStarts = 0;
+        int transactionDisposals = 0;
+
+        bool renamed = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            layerIndex: 1,
+            showRenameDialog: (_, _) => (true, "CustomLayer"),
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.True(renamed);
+        Assert.Equal("CustomLayer", archive.GetLayerName(1));
+        Assert.Equal(1, transactionStarts);
+        Assert.Equal(1, transactionDisposals);
+
+        bool cleared = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            layerIndex: 1,
+            showRenameDialog: (_, _) => (true, "   "),
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.True(cleared);
+        Assert.Null(archive.GetLayerName(1));
+        Assert.Equal(2, transactionStarts);
+        Assert.Equal(2, transactionDisposals);
+    }
+
+    [Fact]
+    public void TryRenameLayerWithArchiveGuard_RejectsOnArchiveSwapClosingAutoLayersOrRemovedLayer()
+    {
+        // 1. Archive swap during modal
+        using (var originalArchive = CreateManualLayerArchive(2))
+        using (var replacementArchive = CreateManualLayerArchive(2))
+        {
+            Archive currentArchive = originalArchive;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => currentArchive,
+                layerIndex: 0,
+                showRenameDialog: (_, _) =>
+                {
+                    currentArchive = replacementArchive;
+                    return (true, "SwappedName");
+                },
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Null(originalArchive.GetLayerName(0));
+            Assert.Null(replacementArchive.GetLayerName(0));
+        }
+
+        // 2. Closing state entered during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            bool isClosing = false;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => isClosing,
+                getCurrentArchive: () => archive,
+                layerIndex: 0,
+                showRenameDialog: (_, _) =>
+                {
+                    isClosing = true;
+                    return (true, "ClosingName");
+                },
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Null(archive.GetLayerName(0));
+        }
+
+        // 3. AutoLayers toggled on during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                layerIndex: 0,
+                showRenameDialog: (captured, _) =>
+                {
+                    captured.Transformer.SetAutoLayers(true);
+                    return (true, "AutoLayerName");
+                },
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.True(archive.AutoLayers);
+        }
+
+        // 4. Target layer removed during modal (index becomes out-of-bounds)
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                layerIndex: 1,
+                showRenameDialog: (captured, idx) =>
+                {
+                    captured.RemoveLayer(idx);
+                    return (true, "RemovedLayerName");
+                },
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(1, archive.LayerCount);
+            Assert.Null(archive.GetLayerName(0));
+        }
+
+        // 5. Out-of-bounds or negative index rejected pre-modal without showing dialog
+        using (var archive = CreateManualLayerArchive(1))
+        {
+            bool dialogShown = false;
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                layerIndex: -1,
+                showRenameDialog: (_, _) => { dialogShown = true; return (true, "Nope"); }));
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                layerIndex: 1,
+                showRenameDialog: (_, _) => { dialogShown = true; return (true, "Nope"); }));
+
+            Assert.False(dialogShown);
+        }
+    }
+
+    [Fact]
+    public void TryResolveLayerTypeSelection_EnforcesReentrancyBoundsAutoLayersAndNullItemGuards()
+    {
+        using var manualArchive = CreateManualLayerArchive(2);
+        using var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
+
+        // Valid manual selection succeeds
+        Assert.True(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: 1,
+            selectedItem: LayerType.BSP,
+            out LayerType resolved));
+        Assert.Equal(LayerType.BSP, resolved);
+
+        // Re-entrant UI mutation is blocked
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: true,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: 1,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        // Cannot mutate synchronously is blocked
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: false,
+            archive: manualArchive,
+            selectedLayerIndex: 1,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        // Null archive or AutoLayers archive is blocked
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: null,
+            selectedLayerIndex: 0,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: autoArchive,
+            selectedLayerIndex: 0,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        // Out-of-bounds layer indices are blocked
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: -1,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: manualArchive.LayerCount,
+            selectedItem: LayerType.BSP,
+            out _));
+
+        // Null or non-LayerType SelectedItem is rejected cleanly without NullReferenceException
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: 0,
+            selectedItem: null,
+            out _));
+
+        Assert.False(ArchiveEditor.TryResolveLayerTypeSelection(
+            programIsChangingStuff: false,
+            canMutateSynchronously: true,
+            archive: manualArchive,
+            selectedLayerIndex: 0,
+            selectedItem: "NotALayerType",
+            out _));
+    }
+
+    [Fact]
+    public void RefreshArchiveView_LayerMetadata_InvokesRefreshLayerLabelsOnlyForManualLayersAndSuppressesReentrantTypeMutation()
+    {
+        using var manualArchive = CreateManualLayerArchive(2);
+        var refreshCoordinator = new ArchiveRefreshCoordinator(a => a(), () => true, _ => { });
+        bool programIsChangingStuff = false;
+        int refreshLayerLabelsCalls = 0;
+        bool reentrantLayerTypeMutationAttempted = false;
+
+        var batch = new ArchiveRefreshBatch(
+            Kind: ArchiveRefreshKind.LayerMetadata | ArchiveRefreshKind.Menus,
+            AddedAssetIDs: [],
+            RemovedAssetIDs: [],
+            AddedAutocompleteNames: [],
+            RemovedAutocompleteNames: [],
+            MovedAssetIDs: new HashSet<uint>(),
+            MovedMarkerIDs: new HashSet<uint>(),
+            InvalidateAssetReferences: false,
+            InvalidateLinkAutocomplete: false);
+
+        ArchiveEventSyncCoordinator.RefreshArchiveView(
+            manualArchive,
+            refreshCoordinator,
+            batch,
+            new ArchiveViewRefreshAdapters
+            {
+                IsDisposed = () => false,
+                GetSelectedLayerIndex = () => 0,
+                GetAutoLayersMenuChecked = () => false,
+                RefreshLayerLabels = () =>
+                {
+                    refreshLayerLabelsCalls++;
+                    using (UiMutationScope.Enter(ref programIsChangingStuff))
+                    {
+                        // Simulate ShowSelectedLayerType triggering SelectedIndexChanged while inside BeginUiMutation
+                        if (ArchiveEditor.TryResolveLayerTypeSelection(
+                                programIsChangingStuff,
+                                canMutateSynchronously: true,
+                                archive: manualArchive,
+                                selectedLayerIndex: 0,
+                                selectedItem: manualArchive.GetLayerTypeGeneric(0),
+                                out _))
+                        {
+                            reentrantLayerTypeMutationAttempted = true;
+                        }
+                    }
+                },
+                SetMenuItemsEnabled = () => { }
+            });
+
+        Assert.Equal(1, refreshLayerLabelsCalls);
+        Assert.False(reentrantLayerTypeMutationAttempted);
+        Assert.False(programIsChangingStuff);
+
+        // When AutoLayers is enabled, LayerMetadata must not invoke RefreshLayerLabels.
+        using var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
+        int autoRefreshCalls = 0;
+
+        ArchiveEventSyncCoordinator.RefreshArchiveView(
+            autoArchive,
+            refreshCoordinator,
+            batch,
+            new ArchiveViewRefreshAdapters
+            {
+                IsDisposed = () => false,
+                GetSelectedLayerIndex = () => -1,
+                GetAutoLayersMenuChecked = () => true,
+                RefreshLayerLabels = () => autoRefreshCalls++,
+                SetMenuItemsEnabled = () => { }
+            });
+
+        Assert.Equal(0, autoRefreshCalls);
+    }
+
+    #endregion
 }
