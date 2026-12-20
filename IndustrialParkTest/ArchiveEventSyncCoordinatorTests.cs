@@ -1,6 +1,8 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using RenderWareFile;
+using RenderWareFile.Sections;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -20,6 +22,44 @@ public class ArchiveEventSyncCoordinatorTests
         int layer = archive.LayerCount > 0 ? 0 : archive.AddLayer(LayerType.Default);
         var record = new AssetRecord(name, new AssetKind(AssetType.Marker), AssetFlags.None, [1, 2, 3, 4], archive.Game, archive.Platform);
         return archive.ImportAssetHosts([record], layer, overwrite: true)[0];
+    }
+
+    private static AssetHost AddTestTextureHost(Archive archive, string name)
+    {
+        int layer = archive.LayerCount > 0 ? 0 : archive.AddLayer(LayerType.Default);
+        var rwVersion = new RWVersion(3, 5, 0, 0);
+        byte[] pixels =
+        [
+            255, 0, 0, 255, 255, 0, 0, 255,
+            255, 0, 0, 255, 255, 0, 0, 255
+        ];
+        var native = new TextureNative_0015
+        {
+            textureNativeStruct = new TextureNativeStruct_0001
+            {
+                textureName = name,
+                alphaName = "",
+                width = 2,
+                height = 2,
+                mipMapCount = 1,
+                addressModeU = RenderWareFile.Sections.TextureAddressMode.TEXTUREADDRESSWRAP,
+                addressModeV = RenderWareFile.Sections.TextureAddressMode.TEXTUREADDRESSWRAP,
+                filterMode = TextureFilterMode.FILTERLINEAR,
+                bitDepth = 32,
+                platformType = TexturePlatformID.PCD3D8,
+                compression = 0,
+                hasAlpha = true,
+                rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                type = 4,
+                mipMaps = [new MipMapEntry(pixels.Length, pixels)],
+            },
+            textureNativeExtension = new Extension_0003()
+        };
+
+        byte[] txdBytes = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(native), rwVersion);
+        var rwtx = new AssetRWTX(name, txdBytes);
+        archive.AddNewAsset(rwtx, layer);
+        return archive.GetHost(rwtx.assetID);
     }
 
     [Fact]
@@ -469,6 +509,182 @@ public class ArchiveEventSyncCoordinatorTests
         finally
         {
             archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_SkipsQueuedHostAddedAndRemovedWhenArchiveBecomesInactive()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            AssetHost existingTextureHost = AddTestTextureHost(archive, "tex_existing");
+            var subscriptions = new Dictionary<AssetHost, Action>();
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var uiQueue = new Queue<Action>();
+            var checkedArchives = new List<Archive>();
+            var notifications = new List<ArchiveRefreshKind>();
+            var transformMutations = new List<uint>();
+            var reboundEditors = new List<uint>();
+            var addedToHistory = new List<uint>();
+            var removedFromHistory = new List<uint>();
+            var unselectedHosts = new List<uint>();
+            var removedTextures = new List<uint>();
+            var closedEditors = new List<uint>();
+            int isAssetDataSwapCalls = 0;
+            bool isArchiveActive = true;
+
+            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (kind, _, _, _) => notifications.Add(kind),
+                    RecordTransformMutation = (id, _) => transformMutations.Add(id),
+                    RunOnUiThread = uiQueue.Enqueue,
+                    IsArchiveActive = subscribedArchive =>
+                    {
+                        checkedArchives.Add(subscribedArchive);
+                        return isArchiveActive;
+                    },
+                    TryRebindAssetEditor = (_, host) => reboundEditors.Add(host.AssetID),
+                    IsAssetDataSwap = (_, _) =>
+                    {
+                        isAssetDataSwapCalls++;
+                        return false;
+                    },
+                    CloseAssetEditor = host => closedEditors.Add(host.AssetID),
+                    AddAssetToHistory = host => addedToHistory.Add(host.AssetID),
+                    RemoveAssetFromHistory = id => removedFromHistory.Add(id),
+                    UnselectHost = host => unselectedHosts.Add(host.AssetID),
+                    RemoveTexture = (_, _, id) => removedTextures.Add(id),
+                    OnHostPropertyChanged = (_, _) => { },
+                    ResetAndBindUndoTransactions = () => { },
+                    SetupArchiveUndoBuffer = () => { },
+                    NotifyAssetReferencesChanged = () => { }
+                });
+
+            Assert.True(subscriptions.ContainsKey(existingTextureHost));
+
+            // Queue both HostAdded and HostRemoved callbacks before flipping IsArchiveActive to false.
+            AssetHost queuedAddedHost = AddTestHost(archive, "mrkr_queued_add");
+            archive.RemoveAsset(existingTextureHost.AssetID);
+            Assert.Equal(2, uiQueue.Count);
+
+            // Clear any synchronous LayerMetadata notifications emitted during archive mutation
+            // so we isolate effects of draining the queued HostAdded / HostRemoved callbacks.
+            notifications.Clear();
+
+            isArchiveActive = false;
+
+            while (uiQueue.Count > 0)
+                uiQueue.Dequeue()();
+
+            Assert.Equal(2, checkedArchives.Count);
+            Assert.All(checkedArchives, a => Assert.Same(archive, a));
+
+            Assert.Empty(notifications);
+            Assert.Empty(transformMutations);
+            Assert.Empty(reboundEditors);
+            Assert.Empty(addedToHistory);
+            Assert.Empty(removedFromHistory);
+            Assert.Empty(unselectedHosts);
+            Assert.Empty(removedTextures);
+            Assert.Empty(closedEditors);
+            Assert.Equal(0, isAssetDataSwapCalls);
+
+            // hostPropertySubscriptions must not have tracked queuedAddedHost or untracked existingTextureHost.
+            Assert.False(subscriptions.ContainsKey(queuedAddedHost));
+            Assert.True(subscriptions.ContainsKey(existingTextureHost));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_ProcessesCallbacksWhenArchiveIsActiveAndSkipsAfterReplacement()
+    {
+        var archive = CreateArchive();
+        var replacementArchive = CreateArchive();
+        try
+        {
+            var subscriptions = new Dictionary<AssetHost, Action>();
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var uiQueue = new Queue<Action>();
+            Archive activeArchive = archive;
+
+            var addedToHistory = new List<uint>();
+            var removedFromHistory = new List<uint>();
+            var unselectedHosts = new List<uint>();
+            var removedTextures = new List<uint>();
+            var reboundEditors = new List<uint>();
+            var closedEditors = new List<uint>();
+            var notifications = new List<ArchiveRefreshKind>();
+
+            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (kind, _, _, _) => notifications.Add(kind),
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = uiQueue.Enqueue,
+                    IsArchiveActive = subscribedArchive => ReferenceEquals(subscribedArchive, activeArchive),
+                    TryRebindAssetEditor = (_, host) => reboundEditors.Add(host.AssetID),
+                    IsAssetDataSwap = (_, _) => false,
+                    CloseAssetEditor = host => closedEditors.Add(host.AssetID),
+                    AddAssetToHistory = host => addedToHistory.Add(host.AssetID),
+                    RemoveAssetFromHistory = id => removedFromHistory.Add(id),
+                    UnselectHost = host => unselectedHosts.Add(host.AssetID),
+                    RemoveTexture = (_, _, id) => removedTextures.Add(id),
+                    OnHostPropertyChanged = (_, _) => { },
+                    ResetAndBindUndoTransactions = () => { },
+                    SetupArchiveUndoBuffer = () => { },
+                    NotifyAssetReferencesChanged = () => { }
+                });
+
+            // While activeArchive == archive, queued callbacks execute normally.
+            AssetHost texHost = AddTestTextureHost(archive, "tex_active");
+            while (uiQueue.Count > 0)
+                uiQueue.Dequeue()();
+
+            Assert.Contains(texHost.AssetID, addedToHistory);
+            Assert.Contains(texHost.AssetID, reboundEditors);
+            Assert.True(subscriptions.ContainsKey(texHost));
+
+            archive.RemoveAsset(texHost.AssetID);
+            while (uiQueue.Count > 0)
+                uiQueue.Dequeue()();
+
+            Assert.Contains(texHost.AssetID, removedFromHistory);
+            Assert.Contains(texHost.AssetID, unselectedHosts);
+            Assert.Contains(texHost.AssetID, removedTextures);
+            Assert.Contains(texHost.AssetID, closedEditors);
+            Assert.False(subscriptions.ContainsKey(texHost));
+
+            // Queue another add, then swap activeArchive to replacementArchive before draining.
+            AssetHost staleHost = AddTestHost(archive, "mrkr_stale");
+            notifications.Clear();
+            activeArchive = replacementArchive;
+
+            while (uiQueue.Count > 0)
+                uiQueue.Dequeue()();
+
+            Assert.DoesNotContain(staleHost.AssetID, addedToHistory);
+            Assert.DoesNotContain(staleHost.AssetID, reboundEditors);
+            Assert.False(subscriptions.ContainsKey(staleHost));
+            Assert.Empty(notifications);
+        }
+        finally
+        {
+            archive.Dispose();
+            replacementArchive.Dispose();
         }
     }
 }

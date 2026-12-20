@@ -13,6 +13,7 @@ public sealed class ArchiveEventSyncAdapters
     public Action<ArchiveRefreshKind, uint?, bool?, string> NotifyArchiveStateChanged { get; init; }
     public Action<uint, bool> RecordTransformMutation { get; init; }
     public Action<Action> RunOnUiThread { get; init; }
+    public Func<Archive, bool> IsArchiveActive { get; init; }
     public Action<Archive, AssetHost> TryRebindAssetEditor { get; init; }
     public Func<Archive, AssetHost, bool> IsAssetDataSwap { get; init; }
     public Action<AssetHost> CloseAssetEditor { get; init; }
@@ -154,6 +155,9 @@ public sealed class ArchiveEventSyncCoordinator
         archive.Subscriber.SubscribeToHostAdded(host =>
             MarshalToUiThread(adapters.RunOnUiThread, () =>
             {
+                if (adapters.IsArchiveActive?.Invoke(archive) == false)
+                    return;
+
                 var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
                 var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
                 if (adapter != null && adapter.IsPositionable)
@@ -171,6 +175,9 @@ public sealed class ArchiveEventSyncCoordinator
         archive.Subscriber.SubscribeToHostRemoved((host, _) =>
             MarshalToUiThread(adapters.RunOnUiThread, () =>
             {
+                if (adapters.IsArchiveActive?.Invoke(archive) == false)
+                    return;
+
                 UntrackHostPropertySubscription(subscriptions, host);
                 notify(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
                 adapters.UnselectHost?.Invoke(host);
