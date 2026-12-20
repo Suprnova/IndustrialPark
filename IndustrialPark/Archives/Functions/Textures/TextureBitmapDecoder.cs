@@ -80,9 +80,30 @@ public sealed class TextureBitmapDecoder
 
     internal void DecodeFallback(List<NamedTexture> fallback, bool allMipmaps, Action<string, DecodedTexture> receive)
     {
-        foreach (var group in fallback.GroupBy(t => t.Native.renderWareVersion.Write()))
+        DecodeFallback(
+            fallback,
+            allMipmaps,
+            (index, texture) => receive(fallback[index].Name, texture),
+            default);
+    }
+
+    internal void DecodeFallback(
+        List<NamedTexture> fallback,
+        bool allMipmaps,
+        Action<int, DecodedTexture> receive,
+        CancellationToken cancellationToken)
+    {
+        if (fallback == null || fallback.Count == 0)
+            return;
+
+        foreach (var group in fallback
+            .Select((item, index) => (Item: item, Index: index))
+            .GroupBy(entry => entry.Item.Native.renderWareVersion.Write()))
         {
-            var originals = group.ToList();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var entries = group.ToList();
+            var originals = entries.Select(entry => entry.Item).ToList();
             var copies = CloneWithSyntheticNames(originals);
             byte[] txd = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(copies), group.Key);
             byte[] convertedBytes = converter.ConvertTxdBytes(
@@ -94,7 +115,13 @@ public sealed class TextureBitmapDecoder
                 waitMilliseconds: 60000);
 
             var converted = ReadConvertedDictionary(convertedBytes);
-            DeliverConvertedTextures(originals, copies, converted, allMipmaps, receive, default);
+            DeliverConvertedTextures(
+                originals,
+                copies,
+                converted,
+                allMipmaps,
+                (groupIndex, texture) => receive(entries[groupIndex].Index, texture),
+                cancellationToken);
         }
     }
 
@@ -121,7 +148,13 @@ public sealed class TextureBitmapDecoder
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             var converted = ReadConvertedDictionary(convertedBytes);
-            DeliverConvertedTextures(originals, copies, converted, allMipmaps, receive, cancellationToken);
+            DeliverConvertedTextures(
+                originals,
+                copies,
+                converted,
+                allMipmaps,
+                (groupIndex, texture) => receive(originals[groupIndex].Name, texture),
+                cancellationToken);
         }
     }
 
@@ -228,7 +261,7 @@ public sealed class TextureBitmapDecoder
         List<TextureNative_0015> copies,
         Dictionary<string, TextureNative_0015> converted,
         bool allMipmaps,
-        Action<string, DecodedTexture> receive,
+        Action<int, DecodedTexture> receive,
         CancellationToken cancellationToken)
     {
         for (int i = 0; i < originals.Count; i++)
@@ -240,7 +273,7 @@ public sealed class TextureBitmapDecoder
             var texture = DecodeNative(native, allMipmaps);
             if (!texture.HasValue)
                 throw new InvalidDataException($"Unable to decode converted PC texture '{originals[i].Name}'.");
-            receive(originals[i].Name, texture.Value);
+            receive(i, texture.Value);
         }
     }
 }
