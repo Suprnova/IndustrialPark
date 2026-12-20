@@ -26,10 +26,10 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
         CollisionMeshValidator.ValidateClumps(clumps);
 
-        var vertices = InitVertices(clumps);
+        var (vertices, geometryVertexOffsets) = InitVertices(clumps);
         ToUInt16Checked(vertices.Length, "vertexCount");
 
-        var tris = InitTriangles(clumps);
+        var tris = InitTriangles(clumps, geometryVertexOffsets);
         ToUInt16Checked(tris.Item1.Length, "triangleCount");
         triangles = new xClumpCollBSPTriangle[tris.Item1.Length];
 
@@ -113,7 +113,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
     /// They are also all in a big unsorted chain for now (<see cref="ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT"/>). <para/>
     /// - An array of <see cref="Triangle"/> used for building the collision tree.
     /// </returns>
-    private (xClumpCollBSPTriangle[], RenderWareFile.Triangle[]) InitTriangles(params Clump_0010[] clumps)
+    private (xClumpCollBSPTriangle[], RenderWareFile.Triangle[]) InitTriangles(Clump_0010[] clumps, int[][] geometryVertexOffsets)
     {
         List<RenderWareFile.Triangle> binTris = new();
         List<xClumpCollBSPTriangle> mTriangles = new();
@@ -121,19 +121,22 @@ public sealed class Collis_JSPINFO : Collis_Shared
         xClumpCollBSPTriangle tri = new();
         tri.flags = ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT;
 
-        int stripVecOffset = 0;
-        int atomicOffset = clumps.Sum(c => c.atomicList.Length) -1;
+        int atomicOffset = clumps.Sum(c => c.atomicList.Length) - 1;
         int clumpVertOffset = 0;
-        foreach (var clump in clumps.ToArray().Reverse())
+        for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
         {
+            Clump_0010 clump = clumps[clumpIndex];
+            int[] clumpVertexOffsets = geometryVertexOffsets[clumpIndex];
             for (int atomIndex = clump.atomicList.Length - 1; atomIndex >= 0; atomIndex--)
             {
                 Atomic_0014 atomic = clump.atomicList[atomIndex];
-                Geometry_000F geometry = clump.geometryList.geometryList[atomic.atomicStruct.geometryIndex];
+                int geometryIndex = atomic.atomicStruct.geometryIndex;
+                Geometry_000F geometry = clump.geometryList.geometryList[geometryIndex];
                 BinMeshPLG_050E binMeshPLG = geometry?.geometryExtension?.extensionSectionList?.OfType<BinMeshPLG_050E>().FirstOrDefault();
                 if (binMeshPLG == null)
                     throw new InvalidDataException("Geometry is missing a BinMeshPLG_050E extension section.");
 
+                int geometryVertexOffset = clumpVertexOffsets[geometryIndex];
                 tri.atomIndex = ToUInt16Checked(atomicOffset--, nameof(atomicOffset));
 
                 if ((atomic.atomicStruct.flags & AtomicFlags.Render) != 0)
@@ -171,9 +174,9 @@ public sealed class Collis_JSPINFO : Collis_Shared
                         binTris.Add(new RenderWareFile.Triangle()
                         {
                             materialIndex = ToUInt16Checked(mesh.materialIndex, nameof(mesh.materialIndex)),
-                            vertex1 = ToUInt16Checked(mesh.vertexIndices[vertIndex] + stripVecOffset, "vertex1"),
-                            vertex2 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 1] + stripVecOffset, "vertex2"),
-                            vertex3 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 2] + stripVecOffset, "vertex3"),
+                            vertex1 = ToUInt16Checked(mesh.vertexIndices[vertIndex] + geometryVertexOffset, "vertex1"),
+                            vertex2 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 1] + geometryVertexOffset, "vertex2"),
+                            vertex3 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 2] + geometryVertexOffset, "vertex3"),
                         });
 
                         if (isTristrip && (vertIndex & 1) != 0)
@@ -185,19 +188,28 @@ public sealed class Collis_JSPINFO : Collis_Shared
                     meshVertOffset += mesh.indexCount;
                     clumpVertOffset += mesh.indexCount;
                 }
-                stripVecOffset += geometry.geometryStruct.numVertices;
             }
         }
         return (mTriangles.ToArray(), binTris.ToArray());
     }
 
-    private Vertex3[] InitVertices(params Clump_0010[] clumps)
+    private (Vertex3[] vertices, int[][] geometryVertexOffsets) InitVertices(params Clump_0010[] clumps)
     {
         List<Vertex3> vertices = new();
-        foreach (var clump in clumps.ToArray().Reverse())
-            foreach (var geo in clump.geometryList.geometryList.ToArray().Reverse())
-                vertices.AddRange(CollisionMeshValidator.ValidateGeometryVertices(geo, "Clump geometry"));
-        return vertices.ToArray();
+        int[][] geometryVertexOffsets = new int[clumps.Length][];
+        for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
+        {
+            Geometry_000F[] geometries = clumps[clumpIndex].geometryList.geometryList;
+            int[] clumpOffsets = new int[geometries.Length];
+            geometryVertexOffsets[clumpIndex] = clumpOffsets;
+
+            for (int geoIndex = geometries.Length - 1; geoIndex >= 0; geoIndex--)
+            {
+                clumpOffsets[geoIndex] = vertices.Count;
+                vertices.AddRange(CollisionMeshValidator.ValidateGeometryVertices(geometries[geoIndex], "Clump geometry"));
+            }
+        }
+        return (vertices.ToArray(), geometryVertexOffsets);
     }
 
     private ClumpAxis ConvertDirection(int axis)
