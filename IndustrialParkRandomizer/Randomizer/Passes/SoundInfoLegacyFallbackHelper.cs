@@ -22,31 +22,37 @@ namespace IndustrialPark.Randomizer
         {
             if (host.LegacyAsset is AssetSNDI_GCN_V2 sndi2)
             {
-                var assetIds = new List<uint>();
                 if (sndi2.Entry_Sounds != null)
                 {
-                    foreach (var u in sndi2.Entry_Sounds.SampleHeader)
-                        assetIds.Add(u.Sound);
+                    var sampleHeaders = sndi2.Entry_Sounds.SampleHeader;
+                    var soundIds = new uint[sampleHeaders.Length];
+                    for (int i = 0; i < sampleHeaders.Length; i++)
+                        soundIds[i] = sampleHeaders[i].Sound;
 
-                    foreach (var u in sndi2.Entry_Sounds.SampleHeader)
+                    var soundIdPool = new IndexedRemovalPool<uint>(soundIds);
+                    for (int i = 0; i < sampleHeaders.Length; i++)
                     {
-                        int index = context.Random.Next(0, assetIds.Count);
-                        u.Sound = assetIds[index];
-                        assetIds.RemoveAt(index);
+                        int index = context.Random.Next(0, soundIdPool.RemainingCount);
+                        sampleHeaders[i].Sound = soundIdPool.TakeAt(index);
                     }
                 }
 
-                assetIds.Clear();
+                int streamingCount = 0;
+                foreach (var v in sndi2.Entries_StreamingSounds)
+                    streamingCount += v.SampleHeader.Length;
+
+                var streamingIds = new uint[streamingCount];
+                int streamingCursor = 0;
                 foreach (var v in sndi2.Entries_StreamingSounds)
                     foreach (var u in v.SampleHeader)
-                        assetIds.Add(u.Sound);
+                        streamingIds[streamingCursor++] = u.Sound;
 
+                var streamingIdPool = new IndexedRemovalPool<uint>(streamingIds);
                 foreach (var v in sndi2.Entries_StreamingSounds)
                     foreach (var u in v.SampleHeader)
                     {
-                        int index = context.Random.Next(0, assetIds.Count);
-                        u.Sound = assetIds[index];
-                        assetIds.RemoveAt(index);
+                        int index = context.Random.Next(0, streamingIdPool.RemainingCount);
+                        u.Sound = streamingIdPool.TakeAt(index);
                     }
 
                 return true;
@@ -111,6 +117,7 @@ namespace IndustrialPark.Randomizer
             Func<TEntry, TEntry> cloneEntry = null)
         {
             var soundHostsById = new Dictionary<uint, AssetHost>();
+            var modifiedHostSet = new HashSet<AssetHost>(modifiedHosts);
 
             AssetHost ResolveSoundHost(uint soundAssetId)
             {
@@ -132,13 +139,13 @@ namespace IndustrialPark.Randomizer
             {
                 var soundHost = ResolveSoundHost(soundAssetId);
                 context.SetPayloadData(soundHost, data);
-                if (!modifiedHosts.Contains(soundHost))
+                if (modifiedHostSet.Add(soundHost))
                     modifiedHosts.Add(soundHost);
             }
 
             if (scoobyBoot)
             {
-                var pool = new List<(TEntry Entry, byte[] Data)>();
+                var poolItems = new List<(TEntry Entry, byte[] Data)>();
                 var targets = new List<(int Index, uint OriginalId)>();
 
                 for (int i = 0; i < streams.Length; i++)
@@ -147,16 +154,16 @@ namespace IndustrialPark.Randomizer
                     var soundHost = ResolveSoundHost(soundId);
                     if (!soundHost.AssetName.Contains("thera"))
                     {
-                        pool.Add((streams[i], ReadSoundPayload(soundId)));
+                        poolItems.Add((streams[i], ReadSoundPayload(soundId)));
                         targets.Add((i, soundId));
                     }
                 }
 
+                var pool = new IndexedRemovalPool<(TEntry Entry, byte[] Data)>(poolItems);
                 foreach (var (i, originalId) in targets)
                 {
-                    int index = context.Random.Next(0, pool.Count);
-                    var (pickedEntry, pickedData) = pool[index];
-                    pool.RemoveAt(index);
+                    int index = context.Random.Next(0, pool.RemainingCount);
+                    var (pickedEntry, pickedData) = pool.TakeAt(index);
 
                     setId(pickedEntry, originalId);
                     streams[i] = pickedEntry;
@@ -165,33 +172,35 @@ namespace IndustrialPark.Randomizer
             }
             else if (mixTypes)
             {
-                var pool = new List<(TEntry Entry, byte[] Data)>(effects.Length + streams.Length);
-                var originalEffectIds = new uint[effects.Length];
-                var originalStreamIds = new uint[streams.Length];
+                int effectCount = effects.Length;
+                int streamCount = streams.Length;
+                var poolItems = new (TEntry Entry, byte[] Data)[effectCount + streamCount];
+                var originalEffectIds = new uint[effectCount];
+                var originalStreamIds = new uint[streamCount];
 
-                for (int i = 0; i < effects.Length; i++)
+                for (int i = 0; i < effectCount; i++)
                 {
                     uint id = getId(effects[i]);
                     originalEffectIds[i] = id;
-                    pool.Add((effects[i], ReadSoundPayload(id)));
+                    poolItems[i] = (effects[i], ReadSoundPayload(id));
                 }
 
-                for (int i = 0; i < streams.Length; i++)
+                for (int i = 0; i < streamCount; i++)
                 {
                     uint id = getId(streams[i]);
                     originalStreamIds[i] = id;
                     TEntry pooledEntry = context.Platform == Platform.PlayStation2 && cloneEntry != null
                         ? cloneEntry(streams[i])
                         : streams[i];
-                    pool.Add((pooledEntry, ReadSoundPayload(id)));
+                    poolItems[effectCount + i] = (pooledEntry, ReadSoundPayload(id));
                 }
 
+                var pool = new IndexedRemovalPool<(TEntry Entry, byte[] Data)>(poolItems);
                 for (int i = 0; i < originalEffectIds.Length; i++)
                 {
                     uint originalId = originalEffectIds[i];
-                    int index = context.Random.Next(0, pool.Count);
-                    var (pickedEntry, pickedData) = pool[index];
-                    pool.RemoveAt(index);
+                    int index = context.Random.Next(0, pool.RemainingCount);
+                    var (pickedEntry, pickedData) = pool.TakeAt(index);
 
                     setId(pickedEntry, originalId);
                     effects[i] = pickedEntry;
@@ -203,9 +212,8 @@ namespace IndustrialPark.Randomizer
                     for (int i = 0; i < originalStreamIds.Length; i++)
                     {
                         uint originalId = originalStreamIds[i];
-                        int index = context.Random.Next(0, pool.Count);
-                        var (pickedEntry, pickedData) = pool[index];
-                        pool.RemoveAt(index);
+                        int index = context.Random.Next(0, pool.RemainingCount);
+                        var (pickedEntry, pickedData) = pool.TakeAt(index);
 
                         setId(pickedEntry, originalId);
                         streams[i] = pickedEntry;
@@ -215,68 +223,96 @@ namespace IndustrialPark.Randomizer
             }
             else
             {
-                var effectPool = new List<(TEntry Entry, byte[] Data)>();
-                var effectTargets = new List<(int Index, uint OriginalId)>();
-
                 if (limited)
                 {
-                    foreach (string soundName in GetLimitedSoundRandomizerNamesBfbb(context.LevelName))
+                    string[] limitedNames = GetLimitedSoundRandomizerNamesBfbb(context.LevelName);
+                    if (limitedNames.Length > 0 && effects.Length > 0)
                     {
-                        uint targetId = new AssetID(soundName);
-                        int idx = -1;
-                        for (int j = 0; j < effects.Length; j++)
+                        var targetIds = new uint[limitedNames.Length];
+                        var firstIndexByTargetId = new Dictionary<uint, int>(limitedNames.Length);
+                        for (int i = 0; i < limitedNames.Length; i++)
                         {
-                            if (getId(effects[j]) == targetId)
+                            uint targetId = new AssetID(limitedNames[i]);
+                            targetIds[i] = targetId;
+                            firstIndexByTargetId.TryAdd(targetId, -1);
+                        }
+
+                        int unmatchedCount = firstIndexByTargetId.Count;
+                        for (int j = 0; j < effects.Length && unmatchedCount > 0; j++)
+                        {
+                            uint effectId = getId(effects[j]);
+                            if (firstIndexByTargetId.TryGetValue(effectId, out int existingIndex) && existingIndex < 0)
                             {
-                                idx = j;
-                                break;
+                                firstIndexByTargetId[effectId] = j;
+                                unmatchedCount--;
                             }
                         }
-                        if (idx >= 0)
+
+                        var effectPoolItems = new List<(TEntry Entry, byte[] Data)>(limitedNames.Length);
+                        var effectTargets = new List<(int Index, uint OriginalId)>(limitedNames.Length);
+                        for (int i = 0; i < targetIds.Length; i++)
                         {
-                            effectPool.Add((effects[idx], ReadSoundPayload(targetId)));
-                            effectTargets.Add((idx, targetId));
+                            uint targetId = targetIds[i];
+                            int idx = firstIndexByTargetId[targetId];
+                            if (idx >= 0)
+                            {
+                                effectPoolItems.Add((effects[idx], ReadSoundPayload(targetId)));
+                                effectTargets.Add((idx, targetId));
+                            }
+                        }
+
+                        var effectPool = new IndexedRemovalPool<(TEntry Entry, byte[] Data)>(effectPoolItems);
+                        foreach (var (i, originalId) in effectTargets)
+                        {
+                            int index = context.Random.Next(0, effectPool.RemainingCount);
+                            var (pickedEntry, pickedData) = effectPool.TakeAt(index);
+
+                            setId(pickedEntry, originalId);
+                            effects[i] = pickedEntry;
+                            WriteSoundPayload(originalId, pickedData);
                         }
                     }
                 }
                 else
                 {
-                    for (int i = 0; i < effects.Length; i++)
+                    int effectCount = effects.Length;
+                    var effectPoolItems = new (TEntry Entry, byte[] Data)[effectCount];
+                    var originalEffectIds = new uint[effectCount];
+                    for (int i = 0; i < effectCount; i++)
                     {
                         uint id = getId(effects[i]);
-                        effectPool.Add((effects[i], ReadSoundPayload(id)));
-                        effectTargets.Add((i, id));
+                        originalEffectIds[i] = id;
+                        effectPoolItems[i] = (effects[i], ReadSoundPayload(id));
                     }
-                }
 
-                foreach (var (i, originalId) in effectTargets)
-                {
-                    int index = context.Random.Next(0, effectPool.Count);
-                    var (pickedEntry, pickedData) = effectPool[index];
-                    effectPool.RemoveAt(index);
+                    var effectPool = new IndexedRemovalPool<(TEntry Entry, byte[] Data)>(effectPoolItems);
+                    for (int i = 0; i < originalEffectIds.Length; i++)
+                    {
+                        uint originalId = originalEffectIds[i];
+                        int index = context.Random.Next(0, effectPool.RemainingCount);
+                        var (pickedEntry, pickedData) = effectPool.TakeAt(index);
 
-                    setId(pickedEntry, originalId);
-                    effects[i] = pickedEntry;
-                    WriteSoundPayload(originalId, pickedData);
-                }
+                        setId(pickedEntry, originalId);
+                        effects[i] = pickedEntry;
+                        WriteSoundPayload(originalId, pickedData);
+                    }
 
-                if (!limited)
-                {
-                    var streamPool = new List<(TEntry Entry, byte[] Data)>(streams.Length);
-                    var originalStreamIds = new uint[streams.Length];
-                    for (int i = 0; i < streams.Length; i++)
+                    int streamCount = streams.Length;
+                    var streamPoolItems = new (TEntry Entry, byte[] Data)[streamCount];
+                    var originalStreamIds = new uint[streamCount];
+                    for (int i = 0; i < streamCount; i++)
                     {
                         uint id = getId(streams[i]);
                         originalStreamIds[i] = id;
-                        streamPool.Add((streams[i], ReadSoundPayload(id)));
+                        streamPoolItems[i] = (streams[i], ReadSoundPayload(id));
                     }
 
+                    var streamPool = new IndexedRemovalPool<(TEntry Entry, byte[] Data)>(streamPoolItems);
                     for (int i = 0; i < originalStreamIds.Length; i++)
                     {
                         uint originalId = originalStreamIds[i];
-                        int index = context.Random.Next(0, streamPool.Count);
-                        var (pickedEntry, pickedData) = streamPool[index];
-                        streamPool.RemoveAt(index);
+                        int index = context.Random.Next(0, streamPool.RemainingCount);
+                        var (pickedEntry, pickedData) = streamPool.TakeAt(index);
 
                         setId(pickedEntry, originalId);
                         streams[i] = pickedEntry;
