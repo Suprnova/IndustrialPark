@@ -1,0 +1,219 @@
+using IndustrialPark.Archives;
+using IndustrialPark.SoundUtility;
+using Newtonsoft.Json;
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark;
+
+public partial class MainForm
+{
+    private void MainForm_Load(object sender, EventArgs e)
+    {
+        UpdateUserTemplateComboBox();
+
+        ApplyIPSettings(settings);
+        Program.AboutBox.ApplySettings(settings);
+
+        if (settings.ShowAboutOnStartup)
+            Program.AboutBox.Show(this);
+
+        SetProjectToolStripStatusLabel();
+        StartRenderer();
+        UpdateTitleBar();
+        ResetMouseCenter(null, null);
+        UpdateInitialDockingArea();
+
+        if (settings.CheckForUpdatesOnStartup)
+            _ = CheckForUpdatesOnStartupAsync();
+    }
+
+    internal CancellationToken GetShutdownToken() =>
+        lifecycleCoordinator?.GetShutdownToken() ?? new CancellationToken(canceled: true);
+
+    private bool IsShutdownRequested => lifecycleCoordinator?.IsShutdownRequested ?? true;
+
+    private Task<WorkspaceActionStatus> RunUpdateCheckAsync(
+        Func<CancellationToken, Task> action,
+        Action<Exception> onError)
+    {
+        return lifecycleCoordinator.RunUpdateCheckAsync(
+            action,
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: onError);
+    }
+
+    private Task CheckForUpdatesOnStartupAsync()
+    {
+        return RunUpdateCheckAsync(
+            async ct =>
+            {
+                var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct, owner: this);
+                if (IsDisposed || Disposing || IsShutdownRequested)
+                    return;
+
+                if (status == UpdateStatus.Downloaded)
+                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator, owner: this);
+            },
+            onError: ex => Program.Logger?.Log($"Failed to check for updates on startup: {ex.Message}"));
+    }
+
+    private UnsavedChangesPromptChoice PromptUnsavedChangesBeforeClosing()
+    {
+        DialogResult result = MessageBox.Show(
+            "You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?",
+            "Warning",
+            MessageBoxButtons.YesNoCancel,
+            MessageBoxIcon.Warning);
+
+        return result switch
+        {
+            DialogResult.Yes => UnsavedChangesPromptChoice.SaveAndClose,
+            DialogResult.No => UnsavedChangesPromptChoice.CloseWithoutSaving,
+            _ => UnsavedChangesPromptChoice.CancelClose
+        };
+    }
+
+    private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
+    {
+        CloseDecision decision = lifecycleCoordinator.EvaluateFormClosing(
+            isOsShutdown: e.CloseReason == CloseReason.WindowsShutDown,
+            hasUnsavedChanges: UnsavedChanges(),
+            promptUser: PromptUnsavedChangesBeforeClosing);
+
+        if (decision == CloseDecision.CancelClose || decision == CloseDecision.CancelAndWaitForPendingSave)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (decision == CloseDecision.CancelAndRunDeferredSave)
+        {
+            e.Cancel = true;
+            _ = lifecycleCoordinator.CompleteDeferredCloseSaveAsync(
+                ct => SaveAllChangesAsync(ct),
+                invokeClose: () =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        Close();
+                },
+                isUiDisposed: () => IsDisposed || Disposing,
+                onError: ex =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        MessageBox.Show($"Failed to save changes before closing: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
+            return;
+        }
+
+        StopRenderer();
+        ioCoordinator?.Cancel();
+        ioCoordinator?.Dispose();
+        lifecycleCoordinator?.CancelShutdown();
+        statusBarTimer?.Stop();
+
+        TextureIOHelper.closeConverter();
+
+        PersistShutdownState(
+            autoSaveProject: projectAutoSaveOnClosingToolStripMenuItem.Checked,
+            saveProject: () => SaveProject(currentProjectPath),
+            saveSettings: () =>
+            {
+                IPSettings settings = SettingsFromCurrentInstance();
+                string settingsDirectory = Path.GetDirectoryName(PathToSettings);
+                if (!string.IsNullOrEmpty(settingsDirectory))
+                    Directory.CreateDirectory(settingsDirectory);
+                File.WriteAllText(PathToSettings, JsonConvert.SerializeObject(settings, Formatting.Indented));
+            },
+            saveNameRepository: () => Program.NameRepository?.Save(),
+            logError: message => Program.Logger?.Log(message));
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        CleanupMainFormSubscriptionsAndWindows();
+        StopAndDisposeRenderer();
+        SoundUtility_vgmstream.Dispose();
+        base.OnFormClosed(e);
+        lifecycleCoordinator?.TryLaunchPendingUpdate(
+            AutomaticUpdater.StartApplyUpdateProcess,
+            onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+    }
+
+    internal void CleanupMainFormSubscriptionsAndWindows()
+    {
+        MainFormStartupTeardownCoordinator.RunTeardown(
+        [
+            () => statusBarTimer?.Stop(),
+            () => renderWakeupTimer?.Stop(),
+            () => ioCoordinator?.Cancel(),
+            () => ioCoordinator?.Dispose(),
+            () =>
+            {
+                if (Program.UndoBuffer != null)
+                {
+                    Program.UndoBuffer.Changed -= UpdateToolbarUndoButtons;
+                    Program.UndoBuffer.ActionUndone -= OnUndoOrRedoAction;
+                    Program.UndoBuffer.ActionRedone -= OnUndoOrRedoAction;
+                    if (undoBoxChangedHandler != null)
+                    {
+                        Program.UndoBuffer.Changed -= undoBoxChangedHandler;
+                        undoBoxChangedHandler = null;
+                    }
+                }
+            },
+            () =>
+            {
+                if (Program.Logger != null && loggerOutputHandler != null)
+                {
+                    Program.Logger.Unsubscribe(loggerOutputHandler);
+                    loggerOutputHandler = null;
+                }
+            },
+            () =>
+            {
+                if (undoBox != null)
+                {
+                    if (!undoBox.IsDisposed)
+                        undoBox.Dispose();
+                    undoBox = null;
+                }
+            },
+            () =>
+            {
+                if (loggerBox != null)
+                {
+                    if (!loggerBox.IsDisposed)
+                        loggerBox.Dispose();
+                    loggerBox = null;
+                }
+            },
+            () =>
+            {
+                if (soakResultsBox != null)
+                {
+                    if (!soakResultsBox.IsDisposed)
+                        soakResultsBox.Dispose();
+                    soakResultsBox = null;
+                }
+            },
+            () =>
+            {
+                if (markerConnector != null)
+                {
+                    if (!markerConnector.IsDisposed)
+                        markerConnector.Dispose();
+                    markerConnector = null;
+                }
+            },
+            DisposeToolbarAssetTypeChooser,
+            DiscordRPCController.CleanupResources,
+            () => lifecycleCoordinator?.Dispose()
+        ]);
+    }
+
+    private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
+}
