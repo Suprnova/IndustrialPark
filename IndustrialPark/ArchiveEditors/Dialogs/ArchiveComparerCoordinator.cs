@@ -6,8 +6,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
+
+public enum ArchiveComparerCloseAction
+{
+    AllowClose,
+    CancelOperationAndDeferClose,
+    CancelOperationAndAllowClose
+}
 
 public readonly record struct ArchiveComparerSelectionDefaults(
     int SourceIndex,
@@ -24,6 +32,17 @@ public readonly record struct DeltaSaveDialogDefaults(
 
 public static class ArchiveComparerCoordinator
 {
+    public static ArchiveComparerCloseAction EvaluateCloseAction(bool isOperationRunning, CloseReason closeReason)
+    {
+        if (!isOperationRunning)
+            return ArchiveComparerCloseAction.AllowClose;
+
+        if (closeReason == CloseReason.UserClosing)
+            return ArchiveComparerCloseAction.CancelOperationAndDeferClose;
+
+        return ArchiveComparerCloseAction.CancelOperationAndAllowClose;
+    }
+
     public static ArchiveComparerSelectionDefaults ComputeSelectionDefaults(int archiveCount)
     {
         if (archiveCount <= 0)

@@ -6,8 +6,11 @@ partial class ArchiveComparerForm
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && (components != null))
-            components.Dispose();
+        if (disposing)
+        {
+            lifecycle.Dispose();
+            components?.Dispose();
+        }
         base.Dispose(disposing);
     }
 
