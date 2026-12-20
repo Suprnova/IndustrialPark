@@ -40,6 +40,7 @@ internal static class AssimpDffImporter
         foreach (var m in scene.Meshes)
         {
             int vertexCount = vertices.Count;
+            int meshVertexCount = m.VertexCount;
             foreach (var v in m.Vertices)
                 vertices.Add(new Vertex3(v.X, v.Y, v.Z));
 
@@ -47,7 +48,17 @@ internal static class AssimpDffImporter
             {
                 if (f.IndexCount != 3)
                     continue;
-                faces.Add(new RenderWareFile.Triangle(0, (ushort)(f.Indices[0] + vertexCount), (ushort)(f.Indices[1] + vertexCount), (ushort)(f.Indices[2] + vertexCount)));
+                int i0 = f.Indices[0];
+                int i1 = f.Indices[1];
+                int i2 = f.Indices[2];
+                if ((uint)i0 >= (uint)meshVertexCount || (uint)i1 >= (uint)meshVertexCount || (uint)i2 >= (uint)meshVertexCount)
+                    continue;
+                int v0 = i0 + vertexCount;
+                int v1 = i1 + vertexCount;
+                int v2 = i2 + vertexCount;
+                if ((uint)v0 > ushort.MaxValue || (uint)v1 > ushort.MaxValue || (uint)v2 > ushort.MaxValue)
+                    continue;
+                faces.Add(new RenderWareFile.Triangle(0, (ushort)v0, (ushort)v1, (ushort)v2));
             }
         }
 
@@ -352,14 +363,25 @@ internal static class AssimpDffImporter
         List<BinMesh> binMeshes, List<RenderWareFile.Triangle> triangles)
     {
         var faces = m.Faces;
+        int meshVertexCount = m.VertexCount;
         for (int i = 0; i < faces.Count; i++)
         {
             var t = faces[i];
             if (t.IndexCount != 3) continue;
             var faceIndices = t.Indices;
-            indices.Add(faceIndices[0] + totalVertices);
-            indices.Add(faceIndices[1] + totalVertices);
-            indices.Add(faceIndices[2] + totalVertices);
+            int raw0 = faceIndices[0];
+            int raw1 = faceIndices[1];
+            int raw2 = faceIndices[2];
+            if ((uint)raw0 >= (uint)meshVertexCount || (uint)raw1 >= (uint)meshVertexCount || (uint)raw2 >= (uint)meshVertexCount)
+                continue;
+            int v0 = raw0 + totalVertices;
+            int v1 = raw1 + totalVertices;
+            int v2 = raw2 + totalVertices;
+            if ((uint)v0 > ushort.MaxValue || (uint)v1 > ushort.MaxValue || (uint)v2 > ushort.MaxValue)
+                continue;
+            indices.Add(v0);
+            indices.Add(v1);
+            indices.Add(v2);
         }
 
         if (indices.Count == 0)
@@ -406,6 +428,7 @@ internal static class AssimpDffImporter
             }
         }
 
+        bool rebuiltBinMeshes = false;
         if (stripified)
         {
             binMeshes.Add(new BinMesh() { materialIndex = materialIndex, indexCount = stripifiedIndices.Length, vertexIndices = stripifiedIndices });
@@ -413,6 +436,7 @@ internal static class AssimpDffImporter
         else if (geometryTristrip)
         {
             geometryTristrip = false;
+            rebuiltBinMeshes = true;
             binMeshes.Clear();
             foreach (var listMesh in geometryListMeshes)
                 binMeshes.Add(new BinMesh() { materialIndex = listMesh.MaterialIndex, indexCount = listMesh.Indices.Length, vertexIndices = listMesh.Indices });
@@ -424,12 +448,26 @@ internal static class AssimpDffImporter
 
         if (geoTriangles)
         {
-            var filteredTriangles = geometryTristrip
-                ? RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex)
-                : RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex);
-            foreach (PickingTriangle tri in filteredTriangles)
-                if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
-                    triangles.Add(rwTri);
+            if (rebuiltBinMeshes)
+            {
+                triangles.Clear();
+                foreach (BinMesh rebuiltMesh in binMeshes)
+                {
+                    var filteredTriangles = RenderWareModelFile.FilterTriangleList(rebuiltMesh.vertexIndices, rebuiltMesh.materialIndex);
+                    foreach (PickingTriangle tri in filteredTriangles)
+                        if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
+                            triangles.Add(rwTri);
+                }
+            }
+            else
+            {
+                var filteredTriangles = geometryTristrip
+                    ? RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex)
+                    : RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex);
+                foreach (PickingTriangle tri in filteredTriangles)
+                    if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
+                        triangles.Add(rwTri);
+            }
         }
 
         indices.Clear();

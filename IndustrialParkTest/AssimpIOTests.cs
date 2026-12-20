@@ -1842,6 +1842,280 @@ public class AssimpIOTests
     }
 
     [Fact]
+    public void BuildCollDFFFromScene_SkipsNegativeAndOutOfRangeFaceIndicesWithoutWrapping()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+
+        var mesh0 = new Mesh("coll0", PrimitiveType.Triangle);
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));                         // valid triangle 0
+        mesh0.Faces.Add(new Face([-1, 1, 2]));                        // negative index -> skipped
+        mesh0.Faces.Add(new Face([0, 4, 2]));                         // == m.VertexCount -> skipped
+        mesh0.Faces.Add(new Face([0, ushort.MaxValue + 1, 2]));       // > ushort.MaxValue -> skipped
+        mesh0.Faces.Add(new Face([0, 2, 3]));                         // valid triangle 1
+
+        var mesh1 = new Mesh("coll1", PrimitiveType.Triangle);
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([0, 3, 2]));                         // == m.VertexCount -> skipped
+        mesh1.Faces.Add(new Face([0, 1, 2]));                         // valid triangle offset by 4 -> (4, 5, 6)
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildCollDFFFromScene(scene));
+        GeometryStruct_0001 geo = Assert.Single(clump.geometryList.geometryList).geometryStruct;
+
+        Assert.Equal(7, geo.numVertices);
+        Assert.Equal(3, geo.numTriangles);
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3),
+                new RenderWareFile.Triangle(0, 4, 5, 6)
+            ],
+            geo.triangles);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_BinMeshEnabled_SkipsNegativeAndOutOfRangeFaceIndicesWithoutWrapping()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var mesh = new Mesh("mixedBinMesh", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh.Faces.Add(new Face([0, 1, 2]));                         // valid triangle 0
+        mesh.Faces.Add(new Face([-1, 1, 2]));                        // negative index -> skipped
+        mesh.Faces.Add(new Face([0, 4, 2]));                         // == m.VertexCount -> skipped
+        mesh.Faces.Add(new Face([0, ushort.MaxValue + 1, 2]));       // > ushort.MaxValue -> skipped
+        mesh.Faces.Add(new Face([0, 2, 3]));                         // valid triangle 1
+
+        scene.Meshes.Add(mesh);
+        scene.RootNode.MeshIndices.Add(0);
+
+        ushort[] observedInputIndices = null;
+        bool StripifierSpy(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            observedInputIndices = indices.ToArray();
+            outputIndices = [];
+            return false; // fallback to listIndices
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = true,
+                GeoTriangles = true,
+                TriStrips = false,
+                MultiAtomic = false,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierSpy));
+
+        Assert.Equal([0, 1, 2, 0, 2, 3], observedInputIndices);
+
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        BinMeshPLG_050E binPlg = geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+        BinMesh binMesh = Assert.Single(binPlg.binMeshList);
+
+        Assert.Equal([0, 1, 2, 0, 2, 3], binMesh.vertexIndices);
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3)
+            ],
+            geo.geometryStruct.triangles);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_BinMeshEnabled_AllInvalidFaces_SkipsEmptyBinMeshAndStripifier()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var mesh = new Mesh("allInvalid", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f)]);
+        mesh.Faces.Add(new Face([-1, 0, 1]));
+        mesh.Faces.Add(new Face([0, 3, 2]));
+        mesh.Faces.Add(new Face([0, ushort.MaxValue + 1, 2]));
+
+        scene.Meshes.Add(mesh);
+        scene.RootNode.MeshIndices.Add(0);
+
+        int stripifierCalls = 0;
+        bool StripifierSpy(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            stripifierCalls++;
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = true,
+                GeoTriangles = true,
+                TriStrips = true,
+                MultiAtomic = false,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierSpy));
+
+        Assert.Equal(0, stripifierCalls);
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        Assert.Empty(geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>());
+        Assert.Empty(geo.geometryStruct.triangles);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_SingleGeometryStripifierFallback_RebuildsTrianglesFromAllListBinMeshes()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+        scene.Materials.Add(new Material { Name = "mat1" });
+
+        // Mesh 0: 2 triangles as list ([0, 1, 2], [0, 2, 3])
+        var mesh0 = new Mesh("stripFirst", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+        mesh0.Faces.Add(new Face([0, 2, 3]));
+
+        // Mesh 1: 1 triangle ([4, 5, 6] after offset) that triggers strip-to-list fallback
+        var mesh1 = new Mesh("fallbackSecond", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([0, 1, 2]));
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+
+        int callIndex = 0;
+        bool StripifierCallback(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            if (callIndex++ == 0)
+            {
+                // Return a strip whose FilterTriangleStrip output ([0,1,2], [2,1,3]) differs from
+                // the raw triangle list ([0,1,2], [0,2,3]) so stale strip triangles are immediately caught.
+                outputIndices = [0, 1, 2, 3];
+                return true;
+            }
+
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                MultiAtomic = false,
+                TriStrips = true,
+                BinMesh = true,
+                GeoTriangles = true,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierCallback));
+
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        BinMeshPLG_050E binPlg = geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+
+        Assert.False(geo.geometryStruct.GeometryTristrip);
+        Assert.Equal(BinMeshHeaderFlags.TriangleList, binPlg.binMeshHeaderFlags);
+        Assert.Equal(2, binPlg.binMeshList.Length);
+        Assert.Equal([0, 1, 2, 0, 2, 3], binPlg.binMeshList[0].vertexIndices);
+        Assert.Equal([4, 5, 6], binPlg.binMeshList[1].vertexIndices);
+
+        // Triangles must be rebuilt from every list BinMesh (no stale strip-filtered [2, 1, 3] triangle).
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3),
+                new RenderWareFile.Triangle(1, 4, 5, 6)
+            ],
+            geo.geometryStruct.triangles);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_SingleGeometryStripifierFallback_GeoTrianglesFalse_KeepsTrianglesEmpty()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+        scene.Materials.Add(new Material { Name = "mat1" });
+
+        var mesh0 = new Mesh("stripFirst", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+        mesh0.Faces.Add(new Face([0, 2, 3]));
+
+        var mesh1 = new Mesh("fallbackSecond", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([0, 1, 2]));
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+
+        int callIndex = 0;
+        bool StripifierCallback(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            if (callIndex++ == 0)
+            {
+                outputIndices = [0, 1, 2, 3];
+                return true;
+            }
+
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                MultiAtomic = false,
+                TriStrips = true,
+                BinMesh = true,
+                GeoTriangles = false,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierCallback));
+
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        BinMeshPLG_050E binPlg = geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+
+        Assert.False(geo.geometryStruct.GeometryTristrip);
+        Assert.Equal(BinMeshHeaderFlags.TriangleList, binPlg.binMeshHeaderFlags);
+        Assert.Equal(2, binPlg.binMeshList.Length);
+        Assert.Equal([0, 1, 2, 0, 2, 3], binPlg.binMeshList[0].vertexIndices);
+        Assert.Equal([4, 5, 6], binPlg.binMeshList[1].vertexIndices);
+        Assert.Empty(geo.geometryStruct.triangles);
+        Assert.Equal(0, geo.geometryStruct.numTriangles);
+    }
+
+    [Fact]
     public void CreateDFFFromAssimp_FlipUVsOption_PreservesExpectedUVOrientation()
     {
         string tempObjPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ip_flipuv_{Guid.NewGuid():N}.obj");
