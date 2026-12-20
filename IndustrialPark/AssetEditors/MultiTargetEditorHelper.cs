@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
@@ -16,6 +17,10 @@ internal static class MultiTargetEditorHelper
         (Func<object, object>)Delegate.CreateDelegate(
             typeof(Func<object, object>),
             typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!);
+
+    private static readonly ConcurrentDictionary<Type, bool> ImmutableTypeCache = new();
+    private static readonly ConcurrentDictionary<Type, FieldInfo[]> MutableFieldsCache = new();
+    private static readonly Func<Type, FieldInfo[]> ComputeMutableFieldsDelegate = ComputeMutableFields;
 
     /// <summary>
     /// Unwraps a single <see cref="DynamicTypeDescriptor"/> to its underlying component.
@@ -250,8 +255,24 @@ internal static class MultiTargetEditorHelper
     /// </summary>
     internal static object CloneElement(object item)
     {
-        if (item == null || IsImmutableType(item.GetType()))
+        if (item == null)
+            return null;
+
+        Type type = item.GetType();
+        if (IsImmutableType(type))
             return item;
+
+        if (item is Array array)
+        {
+            if (IsImmutableType(type.GetElementType()))
+                return (Array)array.Clone();
+
+            var arrayVisited = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+            return CloneCore(item, arrayVisited);
+        }
+
+        if (GetMutableFields(type).Length == 0)
+            return MemberwiseCloneDelegate(item);
 
         var visited = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
         return CloneCore(item, visited);
@@ -264,6 +285,22 @@ internal static class MultiTargetEditorHelper
     {
         if (type == null)
             return true;
+
+        if (ImmutableTypeCache.TryGetValue(type, out bool cached))
+            return cached;
+
+        bool result = ComputeIsImmutableType(type, visiting: null);
+        ImmutableTypeCache.TryAdd(type, result);
+        return result;
+    }
+
+    private static bool ComputeIsImmutableType(Type type, HashSet<Type> visiting)
+    {
+        if (type == null)
+            return true;
+
+        if (ImmutableTypeCache.TryGetValue(type, out bool cached))
+            return cached;
 
         if (type.IsPrimitive ||
             type.IsEnum ||
@@ -282,19 +319,67 @@ internal static class MultiTargetEditorHelper
         }
 
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
-            return IsImmutableType(type.GetGenericArguments()[0]);
+        {
+            visiting ??= new HashSet<Type>();
+            if (!visiting.Add(type))
+                return true;
+
+            try
+            {
+                return ComputeIsImmutableType(type.GetGenericArguments()[0], visiting);
+            }
+            finally
+            {
+                visiting.Remove(type);
+            }
+        }
 
         if (type.IsValueType)
         {
-            foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            visiting ??= new HashSet<Type>();
+            if (!visiting.Add(type))
+                return true;
+
+            try
             {
-                if (!IsImmutableType(field.FieldType))
-                    return false;
+                foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (!ComputeIsImmutableType(field.FieldType, visiting))
+                        return false;
+                }
+                return true;
             }
-            return true;
+            finally
+            {
+                visiting.Remove(type);
+            }
         }
 
         return false;
+    }
+
+    private static FieldInfo[] GetMutableFields(Type type) =>
+        MutableFieldsCache.GetOrAdd(type, ComputeMutableFieldsDelegate);
+
+    private static FieldInfo[] ComputeMutableFields(Type type)
+    {
+        List<FieldInfo> mutableFields = null;
+        for (Type current = type; current != null && current != typeof(object); current = current.BaseType)
+        {
+            FieldInfo[] fields = current.GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                FieldInfo field = fields[i];
+                if (!IsImmutableType(field.FieldType))
+                {
+                    mutableFields ??= new List<FieldInfo>();
+                    mutableFields.Add(field);
+                }
+            }
+        }
+
+        return mutableFields == null ? Array.Empty<FieldInfo>() : mutableFields.ToArray();
     }
 
     private static object CloneCore(object item, Dictionary<object, object> visited)
@@ -339,21 +424,15 @@ internal static class MultiTargetEditorHelper
         if (!type.IsValueType)
             visited[item] = clone;
 
-        for (Type current = type; current != null && current != typeof(object); current = current.BaseType)
+        FieldInfo[] mutableFields = GetMutableFields(type);
+        for (int i = 0; i < mutableFields.Length; i++)
         {
-            FieldInfo[] fields = current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-            for (int i = 0; i < fields.Length; i++)
-            {
-                FieldInfo field = fields[i];
-                if (IsImmutableType(field.FieldType))
-                    continue;
+            FieldInfo field = mutableFields[i];
+            object fieldValue = field.GetValue(item);
+            if (fieldValue == null)
+                continue;
 
-                object fieldValue = field.GetValue(item);
-                if (fieldValue == null)
-                    continue;
-
-                field.SetValue(clone, CloneCore(fieldValue, visited));
-            }
+            field.SetValue(clone, CloneCore(fieldValue, visited));
         }
 
         return clone;
