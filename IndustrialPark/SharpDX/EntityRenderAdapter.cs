@@ -17,6 +17,11 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     protected double localFrameCounter = -1;
     protected BoundingBox localBoundingBox;
     private protected readonly DriverAttachmentTracker driverTracker;
+    private protected int previewGeneration;
+    private protected int cachedWorldVersion;
+    private protected ScaleRotationMatrixCache scaleRotationCache;
+    private protected LocalWorldTransformCache localWorldCache;
+    private protected GenerationMatrixCache platLocalRotationCache;
 
     public EntityRenderAdapter(EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
     {
@@ -58,16 +63,23 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
+        Vector3 scale = entity.ScaleVector;
+        float yaw = entity.YawRadians;
+        float pitch = entity.PitchRadians;
+        float roll = entity.RollRadians;
+        scaleRotationCache.Precompute(scale, yaw, pitch, roll);
+
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
             ResolveRenderModelId(renderer),
-            entity.ScaleVector,
-            entity.YawRadians,
-            entity.PitchRadians,
-            entity.RollRadians,
+            scale,
+            yaw,
+            pitch,
+            roll,
             entity.PositionVector);
 
         CreateBoundingBox(renderer);
+        previewGeneration++;
         ResetMovementPreview();
     }
 
@@ -190,9 +202,75 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) =>
         ComputeBoundingBoxCameraDepth(in boundingBox, cameraPosition, cameraForward);
 
+    private protected virtual int LocalPreviewGeneration => previewGeneration;
+
+    internal int TransformGeneration => unchecked(LocalPreviewGeneration + cachedWorldVersion);
+
+    int IDriverEntityRenderAdapter.TransformGeneration => TransformGeneration;
+
+    bool IDriverEntityRenderAdapter.HasDriver => driverTracker.HasDriver;
+
+    bool IDriverEntityRenderAdapter.IsTransformCacheValid(SharpRenderer renderer) =>
+        IsTransformCacheValid(renderer);
+
+    internal virtual bool IsTransformCacheValid(SharpRenderer renderer)
+    {
+        if (!driverTracker.HasDriver)
+            return true;
+
+        var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
+        int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        if (!localWorldCache.Matches(LocalPreviewGeneration, activeAssetRenderer, version, driverAdapter, driverGeneration))
+            return false;
+
+        return driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer);
+    }
+
+    private protected bool TryGetCachedLocalWorld(
+        SharpRenderer renderer,
+        out int generation,
+        out AssetRenderer activeAssetRenderer,
+        out int renderAdaptersVersion,
+        out IDriverEntityRenderAdapter driverAdapter,
+        out int driverGeneration,
+        out Matrix cached)
+    {
+        generation = LocalPreviewGeneration;
+        activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        if (driverTracker.HasDriver)
+        {
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        }
+        else
+        {
+            driverAdapter = null;
+            driverGeneration = 0;
+        }
+
+        if (localWorldCache.TryGet(
+            generation,
+            activeAssetRenderer,
+            renderAdaptersVersion,
+            driverAdapter,
+            driverGeneration,
+            out cached))
+        {
+            if (driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer))
+                return true;
+        }
+
+        cached = default;
+        return false;
+    }
+
     public override void UpdateMovementPreview(double frames)
     {
         localFrameCounter += frames;
+        previewGeneration++;
     }
 
     public virtual Matrix PlatLocalRotation() => Matrix.Identity;
@@ -218,16 +296,45 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     {
         if (MovementPreview && driverTracker.HasDriver)
         {
-            Matrix localTransform = Matrix.Scaling(entity.ScaleVector)
-                * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians);
+            if (TryGetCachedLocalWorld(
+                renderer,
+                out int generation,
+                out var activeAssetRenderer,
+                out int renderAdaptersVersion,
+                out var driverAdapter,
+                out int driverGeneration,
+                out Matrix cached))
+            {
+                return cached;
+            }
+
+            Matrix localTransform = scaleRotationCache.GetOrCompute(
+                entity.ScaleVector,
+                entity.YawRadians,
+                entity.PitchRadians,
+                entity.RollRadians);
             if (driverTracker.TryComputeDrivenLocalWorld(
                 entity.assetID,
                 renderer,
                 visited,
                 in localTransform,
                 entity.PositionVector,
-                out Matrix drivenWorld))
+                out Matrix drivenWorld,
+                out bool cycleBroken,
+                driverAdapter))
             {
+                if (!cycleBroken)
+                {
+                    int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
+                    cachedWorldVersion++;
+                    localWorldCache.Store(
+                        generation,
+                        activeAssetRenderer,
+                        renderAdaptersVersion,
+                        driverAdapter,
+                        freshDriverGeneration,
+                        in drivenWorld);
+                }
                 return drivenWorld;
             }
         }
@@ -238,6 +345,9 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     public override void ResetMovementPreview()
     {
         localFrameCounter = -1;
+        previewGeneration++;
+        localWorldCache.Invalidate();
+        platLocalRotationCache.Invalidate();
         FindSurf();
         var (resolvedDriver, useRotation) = FindDriverAsset();
         driverTracker.SetDriver(resolvedDriver, useRotation);
@@ -287,6 +397,11 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
 public class MotionEntityRenderAdapter : EntityRenderAdapter
 {
     private readonly AssetWithMotion motionEntity;
+    private Motion lastObservedMotion;
+    private bool hasObservedOrbitParameters;
+    private int lastOrbitWidthBits;
+    private int lastOrbitHeightBits;
+    private int lastOrbitPeriodBits;
 
     public MotionEntityRenderAdapter(AssetWithMotion entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
         : base(entity, assetRenderer, archiveContext)
@@ -294,10 +409,49 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
         motionEntity = entity;
     }
 
+    private protected override int LocalPreviewGeneration
+    {
+        get
+        {
+            SyncOrbitMotionParameters();
+            return previewGeneration;
+        }
+    }
+
+    private void SyncOrbitMotionParameters()
+    {
+        Motion currentMotion = motionEntity.Motion;
+        if (!ReferenceEquals(lastObservedMotion, currentMotion))
+        {
+            lastObservedMotion = currentMotion;
+            hasObservedOrbitParameters = false;
+            previewGeneration++;
+        }
+
+        if (currentMotion is Motion_Orbit orbit)
+        {
+            int widthBits = BitConverter.SingleToInt32Bits(orbit.Width);
+            int heightBits = BitConverter.SingleToInt32Bits(orbit.Height);
+            int periodBits = BitConverter.SingleToInt32Bits(orbit.Period);
+            if (!hasObservedOrbitParameters ||
+                lastOrbitWidthBits != widthBits ||
+                lastOrbitHeightBits != heightBits ||
+                lastOrbitPeriodBits != periodBits)
+            {
+                lastOrbitWidthBits = widthBits;
+                lastOrbitHeightBits = heightBits;
+                lastOrbitPeriodBits = periodBits;
+                hasObservedOrbitParameters = true;
+                previewGeneration++;
+            }
+        }
+    }
+
     public override void ResetMovementPreview()
     {
         base.ResetMovementPreview();
         motionEntity.Motion?.Reset(ResolveArchiveContext());
+        SyncOrbitMotionParameters();
     }
 
     public override void UpdateMovementPreview(double frames)
@@ -308,12 +462,34 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
 
     public Matrix PlatLocalTranslation() => motionEntity.Motion?.PlatLocalTranslation() ?? Matrix.Identity;
 
-    public override Matrix PlatLocalRotation() => motionEntity.Motion?.PlatLocalRotation() ?? Matrix.Identity;
+    public override Matrix PlatLocalRotation()
+    {
+        int generation = LocalPreviewGeneration;
+        if (platLocalRotationCache.TryGet(generation, out Matrix cached))
+            return cached;
+
+        Matrix rotation = motionEntity.Motion?.PlatLocalRotation() ?? Matrix.Identity;
+        platLocalRotationCache.Store(generation, in rotation);
+        return rotation;
+    }
 
     protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (MovementPreview)
         {
+            if (TryGetCachedLocalWorld(
+                renderer,
+                out int generation,
+                out var activeAssetRenderer,
+                out int renderAdaptersVersion,
+                out var driverAdapter,
+                out int driverGeneration,
+                out Matrix cached))
+            {
+                return cached;
+            }
+
+            bool cycleBroken = false;
             if (driverTracker.HasDriver)
             {
                 Matrix localTransform = Matrix.Scaling(entity.ScaleVector)
@@ -325,21 +501,56 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
                     visited,
                     in localTransform,
                     entity.PositionVector,
-                    out Matrix drivenWorld))
+                    out Matrix drivenWorld,
+                    out cycleBroken,
+                    driverAdapter))
                 {
+                    if (!cycleBroken)
+                    {
+                        int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
+                        cachedWorldVersion++;
+                        localWorldCache.Store(
+                            generation,
+                            activeAssetRenderer,
+                            renderAdaptersVersion,
+                            driverAdapter,
+                            freshDriverGeneration,
+                            in drivenWorld);
+                    }
                     return drivenWorld;
                 }
             }
 
+            Matrix result;
             if (motionEntity.Motion is Motion_ExtendRetract)
-                return Matrix.Scaling(entity.ScaleVector)
-                    * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
+            {
+                result = scaleRotationCache.GetOrCompute(
+                        entity.ScaleVector,
+                        entity.YawRadians,
+                        entity.PitchRadians,
+                        entity.RollRadians)
                     * PlatLocalTranslation();
+            }
+            else
+            {
+                result = Matrix.Scaling(entity.ScaleVector)
+                    * PlatLocalRotation() * PlatLocalTranslation()
+                    * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
+                    * Matrix.Translation(entity.PositionVector);
+            }
 
-            return Matrix.Scaling(entity.ScaleVector)
-                * PlatLocalRotation() * PlatLocalTranslation()
-                * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
-                * Matrix.Translation(entity.PositionVector);
+            if (!cycleBroken)
+            {
+                localWorldCache.Store(
+                    generation,
+                    activeAssetRenderer,
+                    renderAdaptersVersion,
+                    driverAdapter,
+                    driverGeneration,
+                    in result);
+            }
+
+            return result;
         }
 
         return world;
@@ -391,9 +602,22 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
             }
 
             if (plat.PlatformType == PlatType.MovePoint)
-                return Matrix.Scaling(plat.ScaleVector)
-                    * Matrix.RotationYawPitchRoll(plat.YawRadians, plat.PitchRadians, plat.RollRadians)
+            {
+                int generation = LocalPreviewGeneration;
+                var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+                int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+                if (localWorldCache.TryGet(generation, activeAssetRenderer, version, null, 0, out Matrix cached))
+                    return cached;
+
+                Matrix result = scaleRotationCache.GetOrCompute(
+                        plat.ScaleVector,
+                        plat.YawRadians,
+                        plat.PitchRadians,
+                        plat.RollRadians)
                     * PlatLocalTranslation();
+                localWorldCache.Store(generation, activeAssetRenderer, version, null, 0, in result);
+                return result;
+            }
 
             return base.LocalWorld(renderer, visited);
         }

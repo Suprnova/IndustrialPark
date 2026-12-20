@@ -95,12 +95,34 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
 
     public Matrix PlatLocalTranslation() => motionEvaluator.PlatLocalTranslation();
 
-    public override Matrix PlatLocalRotation() => motionEvaluator.PlatLocalRotation();
+    public override Matrix PlatLocalRotation()
+    {
+        int generation = LocalPreviewGeneration;
+        if (platLocalRotationCache.TryGet(generation, out Matrix cached))
+            return cached;
+
+        Matrix rotation = motionEvaluator.PlatLocalRotation();
+        platLocalRotationCache.Store(generation, in rotation);
+        return rotation;
+    }
 
     protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (EntityRenderAdapter.MovementPreview)
         {
+            if (TryGetCachedLocalWorld(
+                renderer,
+                out int generation,
+                out var activeAssetRenderer,
+                out int renderAdaptersVersion,
+                out var driverAdapter,
+                out int driverGeneration,
+                out Matrix cached))
+            {
+                return cached;
+            }
+
+            bool cycleBroken = false;
             if (driverTracker.HasDriver)
             {
                 Matrix localTransform = Matrix.Scaling(ScaleVector)
@@ -112,21 +134,56 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
                     visited,
                     in localTransform,
                     PositionVector,
-                    out Matrix drivenWorld))
+                    out Matrix drivenWorld,
+                    out cycleBroken,
+                    driverAdapter))
                 {
+                    if (!cycleBroken)
+                    {
+                        int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
+                        cachedWorldVersion++;
+                        localWorldCache.Store(
+                            generation,
+                            activeAssetRenderer,
+                            renderAdaptersVersion,
+                            driverAdapter,
+                            freshDriverGeneration,
+                            in drivenWorld);
+                    }
                     return drivenWorld;
                 }
             }
 
+            Matrix result;
             if (ResolveMotion() is EntityMotion.ExtendRetract)
-                return Matrix.Scaling(ScaleVector)
-                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+            {
+                result = scaleRotationCache.GetOrCompute(
+                        ScaleVector,
+                        entity.Angle.X,
+                        entity.Angle.Y,
+                        entity.Angle.Z)
                     * PlatLocalTranslation();
+            }
+            else
+            {
+                result = Matrix.Scaling(ScaleVector)
+                    * PlatLocalRotation() * PlatLocalTranslation()
+                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                    * Matrix.Translation(PositionVector);
+            }
 
-            return Matrix.Scaling(ScaleVector)
-                * PlatLocalRotation() * PlatLocalTranslation()
-                * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                * Matrix.Translation(PositionVector);
+            if (!cycleBroken)
+            {
+                localWorldCache.Store(
+                    generation,
+                    activeAssetRenderer,
+                    renderAdaptersVersion,
+                    driverAdapter,
+                    driverGeneration,
+                    in result);
+            }
+
+            return result;
         }
 
         return world;
@@ -186,9 +243,22 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
             }
 
             if (plat.Physical.PlatformType == PlatformType.MovePoint || plat.Motion is EntityMotion.MovePoint)
-                return Matrix.Scaling(ScaleVector)
-                    * Matrix.RotationYawPitchRoll(plat.Angle.X, plat.Angle.Y, plat.Angle.Z)
+            {
+                int generation = LocalPreviewGeneration;
+                var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+                int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+                if (localWorldCache.TryGet(generation, activeAssetRenderer, version, null, 0, out Matrix cached))
+                    return cached;
+
+                Matrix result = scaleRotationCache.GetOrCompute(
+                        ScaleVector,
+                        plat.Angle.X,
+                        plat.Angle.Y,
+                        plat.Angle.Z)
                     * PlatLocalTranslation();
+                localWorldCache.Store(generation, activeAssetRenderer, version, null, 0, in result);
+                return result;
+            }
 
             return base.LocalWorld(renderer, visited);
         }

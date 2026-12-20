@@ -8,6 +8,9 @@ namespace IndustrialPark;
 internal interface IDriverEntityRenderAdapter
 {
     uint AssetID { get; }
+    int TransformGeneration { get; }
+    bool HasDriver => true;
+    bool IsTransformCacheValid(SharpRenderer renderer) => true;
     Matrix PlatLocalRotation();
     Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited);
 }

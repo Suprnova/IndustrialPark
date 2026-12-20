@@ -153,6 +153,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     private readonly IArchiveContext archiveContext;
     private readonly DriverAttachmentTracker driverTracker;
     private BoundingBox localBoundingBox;
+    private int previewGeneration;
+    private ScaleRotationMatrixCache scaleRotationCache;
+    private LocalWorldTransformCache localWorldCache;
 
     public EvilHopRingDynaRenderAdapter(AssetHost host, RingDynamicAsset ring, IArchiveContext archiveContext = null)
     {
@@ -183,11 +186,13 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         var phys = ring.Physical;
+        Vector3 scale = new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z);
+        scaleRotationCache.Precompute(scale, phys.Direction.X, phys.Direction.Y, phys.Direction.Z);
         uint ringModelAssetId = ResolveRingModelAssetId(renderer);
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
             ringModelAssetId,
-            new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z),
+            scale,
             phys.Direction.X,
             phys.Direction.Y,
             phys.Direction.Z,
@@ -199,6 +204,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             world,
             out boundingBox,
             out localBoundingBox);
+        previewGeneration++;
         ResetMovementPreview();
     }
 
@@ -227,8 +233,15 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
 
+    public override void UpdateMovementPreview(double frames)
+    {
+        previewGeneration++;
+    }
+
     public override void ResetMovementPreview()
     {
+        previewGeneration++;
+        localWorldCache.Invalidate();
         var context = archiveContext ?? AssetServices.ArchiveContext;
         uint drivenById = ring.Physical.DrivenById.Value;
         DriverEntityReference? resolvedDriver = drivenById != 0 &&
@@ -242,21 +255,51 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     {
         if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
         {
+            var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+            int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+            var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+            if (driverAdapter != null &&
+                localWorldCache.TryGet(
+                    previewGeneration,
+                    activeAssetRenderer,
+                    renderAdaptersVersion,
+                    driverAdapter,
+                    driverGeneration,
+                    out Matrix cached) &&
+                (!driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer)))
+            {
+                return cached;
+            }
+
             var phys = ring.Physical;
             Vector3 pos = new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z);
-            Matrix localTransform = Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
-                * Matrix.RotationYawPitchRoll(
-                    phys.Direction.X,
-                    phys.Direction.Y,
-                    phys.Direction.Z);
+            Matrix localTransform = scaleRotationCache.GetOrCompute(
+                new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z),
+                phys.Direction.X,
+                phys.Direction.Y,
+                phys.Direction.Z);
             if (driverTracker.TryComputeDrivenLocalWorld(
                 host.AssetID,
                 renderer,
                 visited: null,
                 in localTransform,
                 pos,
-                out Matrix drivenWorld))
+                out Matrix drivenWorld,
+                out bool cycleBroken,
+                driverAdapter))
             {
+                if (!cycleBroken)
+                {
+                    int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
+                    localWorldCache.Store(
+                        previewGeneration,
+                        activeAssetRenderer,
+                        renderAdaptersVersion,
+                        driverAdapter,
+                        freshDriverGeneration,
+                        in drivenWorld);
+                }
                 return drivenWorld;
             }
         }

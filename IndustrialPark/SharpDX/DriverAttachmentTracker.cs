@@ -1,5 +1,6 @@
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark;
@@ -10,6 +11,9 @@ namespace IndustrialPark;
 /// </summary>
 internal sealed class DriverAttachmentTracker
 {
+    [ThreadStatic]
+    private static bool s_cycleBrokenInTraversal;
+
     private readonly AssetRenderer defaultAssetRenderer;
     private readonly IArchiveContext archiveContext;
     private readonly bool allowFallbackAdapter;
@@ -34,6 +38,9 @@ internal sealed class DriverAttachmentTracker
     public DriverEntityReference? Driver => driver;
     public bool UseRotation => useRotation;
     public bool HasDriver => driver.HasValue;
+
+    public AssetRenderer ResolveActiveAssetRenderer(SharpRenderer renderer) =>
+        renderer?.Assets ?? defaultAssetRenderer;
 
     public void SetDriver(DriverEntityReference? driver, bool useRotation)
     {
@@ -62,12 +69,22 @@ internal sealed class DriverAttachmentTracker
         if (!driver.HasValue)
             return null;
 
-        var driverRef = driver.Value;
         var activeAssetRenderer = renderer?.Assets ?? defaultAssetRenderer;
         if (activeAssetRenderer == null && !allowFallbackAdapter)
             return null;
 
         int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        return ResolveAdapter(activeAssetRenderer, version);
+    }
+
+    public IDriverEntityRenderAdapter ResolveAdapter(AssetRenderer activeAssetRenderer, int version)
+    {
+        if (!driver.HasValue)
+            return null;
+
+        var driverRef = driver.Value;
+        if (activeAssetRenderer == null && !allowFallbackAdapter)
+            return null;
 
         if (cachedDriverAssetId == driverRef.AssetID &&
             ReferenceEquals(cachedRenderer, activeAssetRenderer) &&
@@ -110,6 +127,7 @@ internal sealed class DriverAttachmentTracker
         addedSelf = visited.Add(ownerAssetId);
         if (visited.Contains(driver.Value.AssetID))
         {
+            s_cycleBrokenInTraversal = true;
             EndDriverTraversal(ownerAssetId, visited, ownsVisited, addedSelf);
             ownsVisited = false;
             addedSelf = false;
@@ -140,27 +158,83 @@ internal sealed class DriverAttachmentTracker
         HashSet<uint> visited,
         in Matrix localTransform,
         Vector3 entityPosition,
-        out Matrix drivenWorld)
+        out Matrix drivenWorld) =>
+        TryComputeDrivenLocalWorld(
+            ownerAssetId,
+            renderer,
+            visited,
+            in localTransform,
+            entityPosition,
+            out drivenWorld,
+            out _);
+
+    public bool TryComputeDrivenLocalWorld(
+        uint ownerAssetId,
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        in Matrix localTransform,
+        Vector3 entityPosition,
+        out Matrix drivenWorld,
+        out bool cycleBroken,
+        IDriverEntityRenderAdapter preResolvedDriver = null)
     {
         drivenWorld = Matrix.Identity;
-        if (!TryBeginDriverTraversal(ownerAssetId, ref visited, out bool ownsVisited, out bool addedSelf))
+        cycleBroken = false;
+        if (!driver.HasValue)
             return false;
+
+        var driverRef = driver.Value;
+        var driverAdapter = preResolvedDriver ?? ResolveAdapter(renderer);
+        if (driverAdapter == null)
+        {
+            if (ownerAssetId == driverRef.AssetID || (visited != null && visited.Contains(driverRef.AssetID)))
+            {
+                cycleBroken = true;
+                if (visited != null)
+                    s_cycleBrokenInTraversal = true;
+            }
+            return false;
+        }
+
+        // Fast path: 1-hop leaf driver at root traversal cannot form a cycle; avoid HashSet pool rent/return.
+        if (visited == null && ownerAssetId != driverRef.AssetID && !driverAdapter.HasDriver)
+        {
+            Matrix composed = localTransform * Matrix.Translation(entityPosition - driverRef.Position);
+            if (useRotation)
+                composed *= driverAdapter.PlatLocalRotation();
+            drivenWorld = composed * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, null)));
+            return true;
+        }
+
+        bool prevCycleBroken = s_cycleBrokenInTraversal;
+        bool isRootTraversal = visited == null;
+        if (isRootTraversal)
+            s_cycleBrokenInTraversal = false;
+
+        if (!TryBeginDriverTraversal(ownerAssetId, ref visited, out bool ownsVisited, out bool addedSelf))
+        {
+            cycleBroken = true;
+            if (isRootTraversal)
+                s_cycleBrokenInTraversal = prevCycleBroken;
+            else
+                s_cycleBrokenInTraversal = true;
+            return false;
+        }
 
         try
         {
-            var driverAdapter = ResolveAdapter(renderer);
-            if (driverAdapter == null)
-                return false;
-
-            drivenWorld = localTransform
-                * Matrix.Translation(entityPosition - driver.Value.Position)
-                * (useRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+            Matrix composed = localTransform * Matrix.Translation(entityPosition - driverRef.Position);
+            if (useRotation)
+                composed *= driverAdapter.PlatLocalRotation();
+            drivenWorld = composed * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+            cycleBroken = s_cycleBrokenInTraversal;
             return true;
         }
         finally
         {
             EndDriverTraversal(ownerAssetId, visited, ownsVisited, addedSelf);
+            if (isRootTraversal)
+                s_cycleBrokenInTraversal = prevCycleBroken;
         }
     }
 }
