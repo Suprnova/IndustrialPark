@@ -8,6 +8,8 @@ public sealed class OrbitMotionEvaluator : IMotionModeEvaluator
     private float orbitWidth;
     private float orbitHeight;
     private float orbitPeriod;
+    private double periodFrames;
+    private bool hasValidOrbitParameters;
 
     public OrbitMotionEvaluator()
     {
@@ -25,6 +27,11 @@ public sealed class OrbitMotionEvaluator : IMotionModeEvaluator
         orbitWidth = width;
         orbitHeight = height;
         orbitPeriod = period;
+        periodFrames = period * 60.0;
+        hasValidOrbitParameters =
+            float.IsFinite(period) && period > 0f &&
+            double.IsFinite(periodFrames) && periodFrames > 0.0 &&
+            float.IsFinite(width) && float.IsFinite(height);
     }
 
     public void Reset()
@@ -40,11 +47,7 @@ public sealed class OrbitMotionEvaluator : IMotionModeEvaluator
 
     public Matrix PlatLocalTranslation()
     {
-        double periodFrames = orbitPeriod * 60.0;
-        if (!float.IsFinite(orbitPeriod) || orbitPeriod <= 0f ||
-            !double.IsFinite(periodFrames) || periodFrames <= 0.0 ||
-            !float.IsFinite(orbitWidth) || !float.IsFinite(orbitHeight) ||
-            !double.IsFinite(LocalFrameCounter))
+        if (!hasValidOrbitParameters || !double.IsFinite(LocalFrameCounter))
         {
             return Matrix.Identity;
         }

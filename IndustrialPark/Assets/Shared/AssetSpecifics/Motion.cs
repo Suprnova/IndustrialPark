@@ -175,6 +175,11 @@ namespace IndustrialPark.Assets
 
     public class Motion_Orbit : Motion
     {
+        private bool orbitConfigured;
+        private int configuredWidthBits;
+        private int configuredHeightBits;
+        private int configuredPeriodBits;
+
         public AssetSingle CenterX { get; set; }
         public AssetSingle CenterY { get; set; }
         public AssetSingle CenterZ { get; set; }
@@ -204,15 +209,43 @@ namespace IndustrialPark.Assets
             writer.Write(Period);
         }
 
+        private void EnsureOrbitConfigured()
+        {
+            float width = Width;
+            float height = Height;
+            float period = Period;
+            int widthBits = BitConverter.SingleToInt32Bits(width);
+            int heightBits = BitConverter.SingleToInt32Bits(height);
+            int periodBits = BitConverter.SingleToInt32Bits(period);
+            if (!orbitConfigured ||
+                configuredWidthBits != widthBits ||
+                configuredHeightBits != heightBits ||
+                configuredPeriodBits != periodBits)
+            {
+                previewEvaluator.ConfigureOrbit(width, height, period);
+                configuredWidthBits = widthBits;
+                configuredHeightBits = heightBits;
+                configuredPeriodBits = periodBits;
+                orbitConfigured = true;
+            }
+        }
+
         public override void Reset()
         {
-            previewEvaluator.ConfigureOrbit(Width, Height, Period);
+            float width = Width;
+            float height = Height;
+            float period = Period;
+            previewEvaluator.ConfigureOrbit(width, height, period);
+            configuredWidthBits = BitConverter.SingleToInt32Bits(width);
+            configuredHeightBits = BitConverter.SingleToInt32Bits(height);
+            configuredPeriodBits = BitConverter.SingleToInt32Bits(period);
+            orbitConfigured = true;
             base.Reset();
         }
 
         public override Matrix PlatLocalTranslation()
         {
-            previewEvaluator.ConfigureOrbit(Width, Height, Period);
+            EnsureOrbitConfigured();
             return previewEvaluator.PlatLocalTranslation();
         }
     }

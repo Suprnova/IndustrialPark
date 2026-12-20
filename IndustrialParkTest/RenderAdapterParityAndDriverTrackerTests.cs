@@ -56,6 +56,7 @@ public class RenderAdapterParityAndDriverTrackerTests
         }
 
         public override uint AssetID { get; }
+        public int TransformGeneration { get; set; }
         public override object TargetAsset => null;
         public override bool IsSelected => false;
 

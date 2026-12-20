@@ -18,6 +18,11 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     protected double localFrameCounter = -1;
     protected BoundingBox localBoundingBox;
     private protected readonly DriverAttachmentTracker driverTracker;
+    private protected int previewGeneration;
+    private protected int cachedWorldVersion;
+    private protected ScaleRotationMatrixCache scaleRotationCache;
+    private protected LocalWorldTransformCache localWorldCache;
+    private protected GenerationMatrixCache platLocalRotationCache;
     private uint cachedMovePointId;
     private bool cachedMvptInitialized;
     private bool hasCachedMvpt;
@@ -75,16 +80,23 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
+        Vector3 scale = ScaleVector;
+        float yaw = entity.Angle.X;
+        float pitch = entity.Angle.Y;
+        float roll = entity.Angle.Z;
+        scaleRotationCache.Precompute(scale, yaw, pitch, roll);
+
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
             ResolveRenderModelId(renderer),
-            ScaleVector,
-            entity.Angle.X,
-            entity.Angle.Y,
-            entity.Angle.Z,
+            scale,
+            yaw,
+            pitch,
+            roll,
             PositionVector);
 
         CreateBoundingBox(renderer);
+        previewGeneration++;
         ResetMovementPreview();
     }
 
@@ -207,14 +219,83 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) =>
         ComputeBoundingBoxCameraDepth(in boundingBox, cameraPosition, cameraForward);
 
+    private protected virtual int LocalPreviewGeneration => previewGeneration;
+
+    internal int TransformGeneration => unchecked(LocalPreviewGeneration + cachedWorldVersion);
+
+    int IDriverEntityRenderAdapter.TransformGeneration => TransformGeneration;
+
+    bool IDriverEntityRenderAdapter.HasDriver => driverTracker.HasDriver;
+
+    bool IDriverEntityRenderAdapter.IsTransformCacheValid(SharpRenderer renderer) =>
+        IsTransformCacheValid(renderer);
+
+    internal virtual bool IsTransformCacheValid(SharpRenderer renderer)
+    {
+        if (!driverTracker.HasDriver)
+            return true;
+
+        var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
+        int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        if (!localWorldCache.Matches(LocalPreviewGeneration, activeAssetRenderer, version, driverAdapter, driverGeneration))
+            return false;
+
+        return driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer);
+    }
+
+    private protected bool TryGetCachedLocalWorld(
+        SharpRenderer renderer,
+        out int generation,
+        out AssetRenderer activeAssetRenderer,
+        out int renderAdaptersVersion,
+        out IDriverEntityRenderAdapter driverAdapter,
+        out int driverGeneration,
+        out Matrix cached)
+    {
+        generation = LocalPreviewGeneration;
+        activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        if (driverTracker.HasDriver)
+        {
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        }
+        else
+        {
+            driverAdapter = null;
+            driverGeneration = 0;
+        }
+
+        if (localWorldCache.TryGet(
+            generation,
+            activeAssetRenderer,
+            renderAdaptersVersion,
+            driverAdapter,
+            driverGeneration,
+            out cached))
+        {
+            if (driverAdapter == null || !driverAdapter.HasDriver || driverAdapter.IsTransformCacheValid(renderer))
+                return true;
+        }
+
+        cached = default;
+        return false;
+    }
+
     public override void UpdateMovementPreview(double frames)
     {
         localFrameCounter += frames;
+        previewGeneration++;
     }
 
     public override void ResetMovementPreview()
     {
         localFrameCounter = -1;
+        previewGeneration++;
+        localWorldCache.Invalidate();
+        platLocalRotationCache.Invalidate();
         FindSurf();
         var (resolvedDriver, useRotation) = FindDriverAsset();
         driverTracker.SetDriver(resolvedDriver, useRotation);
@@ -269,32 +350,78 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             if (movePointId != 0)
             {
                 if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+                {
                     CacheMovePointParameters(villain);
+                    previewGeneration++;
+                }
 
                 if (hasCachedMvpt)
                 {
-                    return Matrix.Scaling(ScaleVector)
+                    int generation = LocalPreviewGeneration;
+                    var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+                    int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+                    if (localWorldCache.TryGet(generation, activeAssetRenderer, version, null, 0, out Matrix cachedVillain))
+                        return cachedVillain;
+
+                    Matrix villainWorld = Matrix.Scaling(ScaleVector)
                         * Matrix.Translation(cachedMvptPosition)
                         * Matrix.Translation(
                             (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
                             0f,
                             (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+                    localWorldCache.Store(generation, activeAssetRenderer, version, null, 0, in villainWorld);
+                    return villainWorld;
                 }
+            }
+            else if (cachedMovePointId != 0)
+            {
+                cachedMovePointId = 0;
+                hasCachedMvpt = false;
+                previewGeneration++;
             }
         }
 
         if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
         {
-            Matrix localTransform = Matrix.Scaling(ScaleVector)
-                * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z);
+            if (TryGetCachedLocalWorld(
+                renderer,
+                out int generation,
+                out var activeAssetRenderer,
+                out int renderAdaptersVersion,
+                out var driverAdapter,
+                out int driverGeneration,
+                out Matrix cached))
+            {
+                return cached;
+            }
+
+            Matrix localTransform = scaleRotationCache.GetOrCompute(
+                ScaleVector,
+                entity.Angle.X,
+                entity.Angle.Y,
+                entity.Angle.Z);
             if (driverTracker.TryComputeDrivenLocalWorld(
                 host.AssetID,
                 renderer,
                 visited,
                 in localTransform,
                 PositionVector,
-                out Matrix drivenWorld))
+                out Matrix drivenWorld,
+                out bool cycleBroken,
+                driverAdapter))
             {
+                if (!cycleBroken)
+                {
+                    int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
+                    cachedWorldVersion++;
+                    localWorldCache.Store(
+                        generation,
+                        activeAssetRenderer,
+                        renderAdaptersVersion,
+                        driverAdapter,
+                        freshDriverGeneration,
+                        in drivenWorld);
+                }
                 return drivenWorld;
             }
         }
