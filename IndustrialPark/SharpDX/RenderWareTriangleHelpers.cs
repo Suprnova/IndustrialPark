@@ -69,8 +69,42 @@ public static class RenderWareTriangleHelpers
         int materialIndex = 0,
         int triangleListOffset = 0)
     {
-        if (materialBinMeshes == null)
+        if (materialBinMeshes == null || materialBinMeshes.Count == 0)
             return;
+
+        int runningLocalIndices = indexList != null ? Math.Max(0, indexList.Count - subsetStartIndex) : 0;
+        int additionalIndices = 0;
+        int additionalTriangles = 0;
+        for (int j = 0; j < materialBinMeshes.Count; j++)
+        {
+            int[] stripIndices = materialBinMeshes[j].vertexIndices;
+            if (stripIndices == null || stripIndices.Length == 0)
+                continue;
+
+            if (isTriStrip)
+            {
+                if (indexList != null)
+                {
+                    int bridge = runningLocalIndices > 0 ? ((runningLocalIndices & 1) != 0 ? 3 : 2) : 0;
+                    additionalIndices += bridge + stripIndices.Length;
+                    runningLocalIndices += bridge + stripIndices.Length;
+                }
+                if (triangleList != null && stripIndices.Length >= 3)
+                    additionalTriangles += stripIndices.Length - 2;
+            }
+            else
+            {
+                if (indexList != null)
+                    additionalIndices += stripIndices.Length;
+                if (triangleList != null)
+                    additionalTriangles += stripIndices.Length / 3;
+            }
+        }
+
+        if (indexList != null && additionalIndices > 0)
+            indexList.EnsureCapacity(indexList.Count + additionalIndices);
+        if (triangleList != null && additionalTriangles > 0)
+            triangleList.EnsureCapacity(triangleList.Count + additionalTriangles);
 
         for (int j = 0; j < materialBinMeshes.Count; j++)
         {
@@ -82,12 +116,12 @@ public static class RenderWareTriangleHelpers
             {
                 if (indexList != null)
                     AppendTriangleStrip(indexList, subsetStartIndex, stripIndices);
-                AppendFilteredTriangleStrip(triangleList, stripIndices, materialIndex: materialIndex, offset: triangleListOffset);
+                AppendFilteredTriangleStrip(triangleList, stripIndices.AsSpan(), materialIndex: materialIndex, offset: triangleListOffset);
             }
             else
             {
                 indexList?.AddRange(stripIndices);
-                AppendFilteredTriangleList(triangleList, stripIndices, materialIndex: materialIndex, offset: triangleListOffset);
+                AppendFilteredTriangleList(triangleList, stripIndices.AsSpan(), materialIndex: materialIndex, offset: triangleListOffset);
             }
         }
     }
@@ -118,6 +152,10 @@ public static class RenderWareTriangleHelpers
 
         int maxLocalCount = positions.Count - startIndex;
         int limit = vertexCount < maxLocalCount ? vertexCount : maxLocalCount;
+        if (limit < 3)
+            return;
+
+        target.EnsureCapacity(target.Count + (limit - 2));
 
         for (int localIndex = 2; localIndex < limit; localIndex++)
         {
@@ -207,6 +245,16 @@ public static class RenderWareTriangleHelpers
         if (target == null || indices == null)
             return;
 
+        AppendFilteredTriangleList(target, indices.AsSpan(), materialIndex, offset);
+    }
+
+    internal static void AppendFilteredTriangleList(List<PickingTriangle> target, ReadOnlySpan<int> indices, int materialIndex = 0, int offset = 0)
+    {
+        if (target == null || indices.Length < 3)
+            return;
+
+        target.EnsureCapacity(target.Count + (indices.Length / 3));
+
         for (int i = 0; i + 2 < indices.Length; i += 3)
         {
             if (!TryToInt32Index(indices[i], offset, out int v1) ||
@@ -222,6 +270,16 @@ public static class RenderWareTriangleHelpers
     {
         if (target == null || indices == null)
             return;
+
+        AppendFilteredTriangleStrip(target, indices.AsSpan(), materialIndex, offset);
+    }
+
+    internal static void AppendFilteredTriangleStrip(List<PickingTriangle> target, ReadOnlySpan<int> indices, int materialIndex = 0, int offset = 0)
+    {
+        if (target == null || indices.Length < 3)
+            return;
+
+        target.EnsureCapacity(target.Count + (indices.Length - 2));
 
         for (int i = 2; i < indices.Length; i++)
         {

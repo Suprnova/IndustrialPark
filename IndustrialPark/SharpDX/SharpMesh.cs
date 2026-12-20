@@ -4,6 +4,7 @@ using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialPark;
@@ -45,6 +46,12 @@ public class SharpMesh : IDisposable
         return CreateIndexed(device, vertices, indices, SubSets, 0, topology);
     }
 
+    // indexed with subsets (span)
+    public static SharpMesh Create<VType>(SharpDevice device, ReadOnlySpan<VType> vertices, ReadOnlySpan<int> indices, List<SharpSubSet> SubSets, PrimitiveTopology topology = PrimitiveTopology.TriangleList) where VType : struct
+    {
+        return CreateIndexed(device, vertices, indices, SubSets, 0, topology);
+    }
+
     // unindexed with subsets
     public static SharpMesh Create<VType>(SharpDevice device, VType[] vertices, List<SharpSubSet> SubSets, PrimitiveTopology topology = PrimitiveTopology.TriangleStrip) where VType : struct
     {
@@ -68,10 +75,39 @@ public class SharpMesh : IDisposable
         };
     }
 
+    // unindexed with subsets (span)
+    public static SharpMesh Create<VType>(SharpDevice device, ReadOnlySpan<VType> vertices, List<SharpSubSet> SubSets, PrimitiveTopology topology = PrimitiveTopology.TriangleStrip) where VType : struct
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (vertices.IsEmpty)
+            throw new ArgumentException("Vertex span must not be empty.", nameof(vertices));
+
+        int vertexSize = Utilities.SizeOf<VType>();
+        return new SharpMesh()
+        {
+#if DEBUG
+            VerticesAmount = vertices.Length,
+#endif
+            VertexBuffer = Buffer11.Create(device.Device, BindFlags.VertexBuffer, ref MemoryMarshal.GetReference(vertices), checked(vertices.Length * vertexSize)),
+            IndexBuffer = null,
+            isTriStrip = true,
+            VertexSize = vertexSize,
+            SubSets = SubSets,
+            IndexCount = 0,
+            primitiveTopology = topology
+        };
+    }
+
     // indexed without subsets
     public static SharpMesh Create<VType>(SharpDevice device, VType[] vertices, int[] indices, PrimitiveTopology topology = PrimitiveTopology.TriangleList) where VType : struct
     {
         return CreateIndexed(device, vertices, indices, null, indices?.Length ?? 0, topology);
+    }
+
+    // indexed without subsets (span)
+    public static SharpMesh Create<VType>(SharpDevice device, ReadOnlySpan<VType> vertices, ReadOnlySpan<int> indices, PrimitiveTopology topology = PrimitiveTopology.TriangleList) where VType : struct
+    {
+        return CreateIndexed(device, vertices, indices, null, indices.Length, topology);
     }
 
     private static SharpMesh CreateIndexed<VType>(SharpDevice device, VType[] vertices, int[] indices,
@@ -99,6 +135,39 @@ public class SharpMesh : IDisposable
         {
             mesh.VertexBuffer = Buffer11.Create(device.Device, BindFlags.VertexBuffer, vertices);
             mesh.IndexBuffer = Buffer11.Create(device.Device, BindFlags.IndexBuffer, indices);
+            return mesh;
+        }
+        catch
+        {
+            mesh.Dispose();
+            throw;
+        }
+    }
+
+    private static SharpMesh CreateIndexed<VType>(SharpDevice device, ReadOnlySpan<VType> vertices, ReadOnlySpan<int> indices,
+        List<SharpSubSet> subSets, int indexCount, PrimitiveTopology topology) where VType : struct
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (vertices.IsEmpty)
+            throw new ArgumentException("Vertex span must not be empty.", nameof(vertices));
+        if (indices.IsEmpty)
+            throw new ArgumentException("Index span must not be empty.", nameof(indices));
+
+        int vertexSize = Utilities.SizeOf<VType>();
+        var mesh = new SharpMesh
+        {
+#if DEBUG
+            VerticesAmount = vertices.Length,
+#endif
+            VertexSize = vertexSize,
+            SubSets = subSets,
+            IndexCount = indexCount,
+            primitiveTopology = topology,
+        };
+        try
+        {
+            mesh.VertexBuffer = Buffer11.Create(device.Device, BindFlags.VertexBuffer, ref MemoryMarshal.GetReference(vertices), checked(vertices.Length * vertexSize));
+            mesh.IndexBuffer = Buffer11.Create(device.Device, BindFlags.IndexBuffer, ref MemoryMarshal.GetReference(indices), checked(indices.Length * sizeof(int)));
             return mesh;
         }
         catch

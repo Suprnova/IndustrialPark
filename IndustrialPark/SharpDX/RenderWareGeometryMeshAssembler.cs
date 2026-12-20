@@ -3,6 +3,7 @@ using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace IndustrialPark;
 
@@ -320,6 +321,16 @@ internal static class RenderWareGeometryMeshAssembler
         {
             if (hasBinMeshes)
             {
+                EstimateBinMeshCapacities(
+                    binMeshesByMaterial,
+                    materialCount,
+                    isTriStrip,
+                    out _,
+                    out int estimatedTriangles,
+                    out _);
+                if (estimatedTriangles > 0)
+                    model.triangleList.EnsureCapacity(triangleStart + estimatedTriangles);
+
                 for (int i = 0; i < materialCount; i++)
                 {
                     RenderWareTriangleHelpers.AppendBinMeshIndices(
@@ -335,6 +346,14 @@ internal static class RenderWareGeometryMeshAssembler
             else
             {
                 List<Triangle>[] trianglesByMaterial = RenderWareTriangleHelpers.GroupTrianglesByMaterial(g.geometryStruct.triangles, materialCount);
+                EstimateGroupedTriangleCapacities(
+                    trianglesByMaterial,
+                    materialCount,
+                    out int estimatedTriangles,
+                    out _);
+                if (estimatedTriangles > 0)
+                    model.triangleList.EnsureCapacity(triangleStart + estimatedTriangles);
+
                 for (int i = 0; i < materialCount; i++)
                 {
                     List<Triangle> materialTriangles = trianglesByMaterial[i];
@@ -371,12 +390,38 @@ internal static class RenderWareGeometryMeshAssembler
         bool enablePrelight = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
         bool enableLights = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
 
-        List<SharpSubSet> subsetList = new List<SharpSubSet>();
-        List<int> indexList = new List<int>();
         int previousIndexCount = 0;
         List<Triangle>[] nonBinMeshTriangles = !hasBinMeshes
             ? RenderWareTriangleHelpers.GroupTrianglesByMaterial(g.geometryStruct.triangles, materialCount)
             : null;
+
+        int estimatedIndexCount;
+        int estimatedTriangleCount;
+        int estimatedSubsetCount;
+        if (hasBinMeshes)
+        {
+            EstimateBinMeshCapacities(
+                binMeshesByMaterial,
+                materialCount,
+                isTriStrip,
+                out estimatedIndexCount,
+                out estimatedTriangleCount,
+                out estimatedSubsetCount);
+        }
+        else
+        {
+            EstimateGroupedTriangleCapacities(
+                nonBinMeshTriangles,
+                materialCount,
+                out estimatedTriangleCount,
+                out estimatedSubsetCount);
+            estimatedIndexCount = estimatedTriangleCount * 3;
+        }
+
+        List<SharpSubSet> subsetList = new List<SharpSubSet>(estimatedSubsetCount);
+        List<int> indexList = new List<int>(estimatedIndexCount);
+        if (estimatedTriangleCount > 0)
+            model.triangleList.EnsureCapacity(triangleStart + estimatedTriangleCount);
 
         for (int i = 0; i < materialCount; i++)
         {
@@ -425,7 +470,7 @@ internal static class RenderWareGeometryMeshAssembler
             previousIndexCount = indexList.Count;
         }
 
-        int[] indices = indexList.ToArray();
+        ReadOnlySpan<int> indices = CollectionsMarshal.AsSpan(indexList);
         if (!hasBinMeshes)
             RenderWareTriangleHelpers.AppendFilteredTriangleList(model.triangleList, indices, offset: builder.TriangleListOffset);
 
@@ -438,16 +483,87 @@ internal static class RenderWareGeometryMeshAssembler
             triangleStart,
             model.triangleList.Count - triangleStart);
 
-        if (subsetList.Count > 0 && vertices != null && vertices.Length > 0 && indices.Length > 0)
+        if (subsetList.Count > 0 && vertices != null && vertices.Length > 0 && !indices.IsEmpty)
         {
             model.AddToMeshList(SharpMesh.Create(
                 device,
-                vertices,
+                vertices.AsSpan(),
                 indices,
                 subsetList,
                 SelectGeometryTopology(hasBinMeshes, isTriStrip)), bounds);
         }
         else
             model.AddToMeshList(null, bounds);
+    }
+
+    private static void EstimateBinMeshCapacities(
+        List<BinMesh>[] binMeshesByMaterial,
+        int materialCount,
+        bool isTriStrip,
+        out int estimatedIndexCount,
+        out int estimatedTriangleCount,
+        out int nonEmptyMaterialCount)
+    {
+        estimatedIndexCount = 0;
+        estimatedTriangleCount = 0;
+        nonEmptyMaterialCount = 0;
+        if (binMeshesByMaterial == null)
+            return;
+
+        for (int i = 0; i < materialCount; i++)
+        {
+            List<BinMesh> meshes = binMeshesByMaterial[i];
+            if (meshes == null || meshes.Count == 0)
+                continue;
+
+            int materialLocalIndices = 0;
+            for (int j = 0; j < meshes.Count; j++)
+            {
+                int[] stripIndices = meshes[j].vertexIndices;
+                if (stripIndices == null || stripIndices.Length == 0)
+                    continue;
+
+                if (isTriStrip)
+                {
+                    int bridge = materialLocalIndices > 0 ? ((materialLocalIndices & 1) != 0 ? 3 : 2) : 0;
+                    materialLocalIndices += bridge + stripIndices.Length;
+                    if (stripIndices.Length >= 3)
+                        estimatedTriangleCount += stripIndices.Length - 2;
+                }
+                else
+                {
+                    materialLocalIndices += stripIndices.Length;
+                    estimatedTriangleCount += stripIndices.Length / 3;
+                }
+            }
+
+            if (materialLocalIndices > 0)
+            {
+                nonEmptyMaterialCount++;
+                estimatedIndexCount += materialLocalIndices;
+            }
+        }
+    }
+
+    private static void EstimateGroupedTriangleCapacities(
+        List<Triangle>[] trianglesByMaterial,
+        int materialCount,
+        out int totalTriangles,
+        out int nonEmptyMaterialCount)
+    {
+        totalTriangles = 0;
+        nonEmptyMaterialCount = 0;
+        if (trianglesByMaterial == null)
+            return;
+
+        for (int i = 0; i < materialCount; i++)
+        {
+            List<Triangle> materialTriangles = trianglesByMaterial[i];
+            if (materialTriangles != null && materialTriangles.Count > 0)
+            {
+                totalTriangles += materialTriangles.Count;
+                nonEmptyMaterialCount++;
+            }
+        }
     }
 }
