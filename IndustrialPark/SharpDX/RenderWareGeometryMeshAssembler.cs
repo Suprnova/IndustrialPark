@@ -78,44 +78,25 @@ internal static class RenderWareGeometryMeshAssembler
         int vertexStart = model.vertexListG.Count;
         int triangleStart = model.triangleList.Count;
 
-        Vertex3[] vertexArray = atomicSector.atomicSectorStruct.vertexArray;
-        int vertexCount = vertexArray?.Length ?? 0;
-        List<VertexColoredTextured> vertexList = new List<VertexColoredTextured>(vertexCount);
-
-        if (vertexArray != null)
+        VertexColoredTexturedNormalized[] vertices = null;
+        int vertexCount;
+        if (device != null)
         {
-            foreach (Vertex3 v in vertexArray)
-            {
-                vertexList.Add(new VertexColoredTextured(new Vector3(v.X, v.Y, v.Z), Vector2.Zero, SharpDX.Color.White));
-                model.vertexListG.Add(new Vector3(v.X, v.Y, v.Z));
-            }
+            vertices = BuildAtomicVertices(atomicSector.atomicSectorStruct, model.vertexListG);
+            vertexCount = vertices.Length;
         }
-
-        RenderWareFile.Color[] colorArray = atomicSector.atomicSectorStruct.colorArray;
-        if (colorArray != null)
+        else
         {
-            int colorCount = Math.Min(vertexList.Count, colorArray.Length);
-            for (int i = 0; i < colorCount; i++)
+            Vertex3[] vertexArray = atomicSector.atomicSectorStruct.vertexArray;
+            vertexCount = vertexArray?.Length ?? 0;
+            if (vertexCount > 0)
             {
-                RenderWareFile.Color c = colorArray[i];
-
-                VertexColoredTextured v = vertexList[i];
-                v.Color = new SharpDX.Color(c.R, c.G, c.B, c.A);
-                vertexList[i] = v;
-            }
-        }
-
-        Vertex2[] uvArray = atomicSector.atomicSectorStruct.uvArray;
-        if (uvArray != null)
-        {
-            int uvCount = Math.Min(vertexList.Count, uvArray.Length);
-            for (int i = 0; i < uvCount; i++)
-            {
-                Vertex2 tc = uvArray[i];
-
-                VertexColoredTextured v = vertexList[i];
-                v.TextureCoordinate = new Vector2(tc.X, tc.Y);
-                vertexList[i] = v;
+                model.vertexListG.EnsureCapacity(vertexStart + vertexCount);
+                for (int i = 0; i < vertexCount; i++)
+                {
+                    Vertex3 v = vertexArray[i];
+                    model.vertexListG.Add(new Vector3(v.X, v.Y, v.Z));
+                }
             }
         }
 
@@ -176,10 +157,45 @@ internal static class RenderWareGeometryMeshAssembler
             triangleStart,
             model.triangleList.Count - triangleStart);
 
-        if (device != null && subsetList.Count > 0 && vertexList.Count > 0 && indexList.Count > 0)
-            model.AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray(), subsetList), bounds);
+        if (device != null && subsetList.Count > 0 && vertices != null && vertices.Length > 0 && indexList.Count > 0)
+            model.AddToMeshList(SharpMesh.Create(device, vertices, indexList.ToArray(), subsetList), bounds);
         else
             model.AddToMeshList(null, bounds);
+    }
+
+    internal static VertexColoredTexturedNormalized[] BuildAtomicVertices(
+        AtomicSectorStruct_0001 atomicSectorStruct,
+        List<Vector3> vertexListG)
+    {
+        Vertex3[] vertexArray = atomicSectorStruct?.vertexArray;
+        int vertexCount = vertexArray?.Length ?? 0;
+        if (vertexCount == 0)
+            return Array.Empty<VertexColoredTexturedNormalized>();
+
+        RenderWareFile.Color[] colorArray = atomicSectorStruct.colorArray;
+        Vertex2[] uvArray = atomicSectorStruct.uvArray;
+
+        vertexListG?.EnsureCapacity(vertexListG.Count + vertexCount);
+        VertexColoredTexturedNormalized[] vertices = new VertexColoredTexturedNormalized[vertexCount];
+
+        for (int i = 0; i < vertexCount; i++)
+        {
+            Vertex3 v = vertexArray[i];
+            Vector3 pos = new Vector3(v.X, v.Y, v.Z);
+            vertexListG?.Add(pos);
+
+            SharpDX.Color color = colorArray != null && i < colorArray.Length
+                ? new SharpDX.Color(colorArray[i].R, colorArray[i].G, colorArray[i].B, colorArray[i].A)
+                : SharpDX.Color.White;
+
+            Vector2 uv = uvArray != null && i < uvArray.Length
+                ? new Vector2(uvArray[i].X, uvArray[i].Y)
+                : Vector2.Zero;
+
+            vertices[i] = new VertexColoredTexturedNormalized(pos, uv, color, Vector3.Zero, uv);
+        }
+
+        return vertices;
     }
 
     internal static VertexColoredTexturedNormalized[] BuildGeometryVertices(

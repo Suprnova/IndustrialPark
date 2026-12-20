@@ -237,7 +237,15 @@ namespace IndustrialParkTest
         [Fact]
         public void RenderWareVertexLayout_PreservesNormalAndAddsSecondUv()
         {
+            Assert.Equal(28, Marshal.SizeOf<VertexColoredTextured>());
+            Assert.Equal(0, Marshal.OffsetOf<VertexColoredTextured>(nameof(VertexColoredTextured.Position)).ToInt32());
+            Assert.Equal(16, Marshal.OffsetOf<VertexColoredTextured>(nameof(VertexColoredTextured.Color)).ToInt32());
+            Assert.Equal(20, Marshal.OffsetOf<VertexColoredTextured>(nameof(VertexColoredTextured.TextureCoordinate)).ToInt32());
+
             Assert.Equal(48, Marshal.SizeOf<VertexColoredTexturedNormalized>());
+            Assert.Equal(0, Marshal.OffsetOf<VertexColoredTexturedNormalized>(nameof(VertexColoredTexturedNormalized.Position)).ToInt32());
+            Assert.Equal(16, Marshal.OffsetOf<VertexColoredTexturedNormalized>(nameof(VertexColoredTexturedNormalized.Color)).ToInt32());
+            Assert.Equal(20, Marshal.OffsetOf<VertexColoredTexturedNormalized>(nameof(VertexColoredTexturedNormalized.TextureCoordinate)).ToInt32());
             Assert.Equal(28, Marshal.OffsetOf<VertexColoredTexturedNormalized>(nameof(VertexColoredTexturedNormalized.Normal)).ToInt32());
             Assert.Equal(40, Marshal.OffsetOf<VertexColoredTexturedNormalized>(nameof(VertexColoredTexturedNormalized.TextureCoordinate2)).ToInt32());
         }

@@ -494,4 +494,189 @@ public class RenderWareGeometryHardeningTests
     {
         Assert.Equal(expected, RenderWareGeometryBuilder.SelectGeometryTopology(hasBinMeshes, isTriStrip));
     }
+
+    [Fact]
+    public void BuildAtomicVertices_PopulatesAttributesWithDefaultsAndUpdatesVertexListG()
+    {
+        var atomicStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        atomicStruct.vertexArray =
+        [
+            new Vertex3(1f, 2f, 3f),
+            new Vertex3(4f, 5f, 6f),
+            new Vertex3(7f, 8f, 9f),
+        ];
+        atomicStruct.colorArray = [new RenderWareFile.Color(10, 20, 30, 200)];
+        atomicStruct.uvArray = [new Vertex2(0.25f, 0.5f), new Vertex2(0.75f, 1f)];
+
+        var vertexListG = new List<Vector3> { new Vector3(-1f, -2f, -3f) };
+        VertexColoredTexturedNormalized[] vertices = RenderWareGeometryMeshAssembler.BuildAtomicVertices(atomicStruct, vertexListG);
+
+        Assert.Equal(3, vertices.Length);
+        Assert.Equal(4, vertexListG.Count);
+        Assert.Equal(new Vector3(-1f, -2f, -3f), vertexListG[0]);
+        Assert.Equal(new Vector3(1f, 2f, 3f), vertexListG[1]);
+        Assert.Equal(new Vector3(4f, 5f, 6f), vertexListG[2]);
+        Assert.Equal(new Vector3(7f, 8f, 9f), vertexListG[3]);
+
+        // Vertex 0: explicit color and UV, zero normal, UV2 mirrors UV
+        Assert.Equal(new Vector4(1f, 2f, 3f, 1f), vertices[0].Position);
+        Assert.Equal(new SharpDX.Color(10, 20, 30, 200), vertices[0].Color);
+        Assert.Equal(new Vector2(0.25f, 0.5f), vertices[0].TextureCoordinate);
+        Assert.Equal(Vector3.Zero, vertices[0].Normal);
+        Assert.Equal(new Vector2(0.25f, 0.5f), vertices[0].TextureCoordinate2);
+
+        // Vertex 1: color falls back to white, explicit UV, zero normal, UV2 mirrors UV
+        Assert.Equal(new Vector4(4f, 5f, 6f, 1f), vertices[1].Position);
+        Assert.Equal(SharpDX.Color.White, vertices[1].Color);
+        Assert.Equal(new Vector2(0.75f, 1f), vertices[1].TextureCoordinate);
+        Assert.Equal(Vector3.Zero, vertices[1].Normal);
+        Assert.Equal(new Vector2(0.75f, 1f), vertices[1].TextureCoordinate2);
+
+        // Vertex 2: both color and UV fall back to defaults
+        Assert.Equal(new Vector4(7f, 8f, 9f, 1f), vertices[2].Position);
+        Assert.Equal(SharpDX.Color.White, vertices[2].Color);
+        Assert.Equal(Vector2.Zero, vertices[2].TextureCoordinate);
+        Assert.Equal(Vector3.Zero, vertices[2].Normal);
+        Assert.Equal(Vector2.Zero, vertices[2].TextureCoordinate2);
+
+        // Null colorArray and uvArray fall back cleanly
+        var minimalStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        minimalStruct.vertexArray = [new Vertex3(2f, 3f, 4f)];
+        minimalStruct.colorArray = null;
+        minimalStruct.uvArray = null;
+        var minimalList = new List<Vector3>();
+        VertexColoredTexturedNormalized[] minimalVertices = RenderWareGeometryMeshAssembler.BuildAtomicVertices(minimalStruct, minimalList);
+
+        Assert.Single(minimalVertices);
+        Assert.Single(minimalList);
+        Assert.Equal(new Vector4(2f, 3f, 4f, 1f), minimalVertices[0].Position);
+        Assert.Equal(SharpDX.Color.White, minimalVertices[0].Color);
+        Assert.Equal(Vector2.Zero, minimalVertices[0].TextureCoordinate);
+        Assert.Equal(Vector3.Zero, minimalVertices[0].Normal);
+        Assert.Equal(Vector2.Zero, minimalVertices[0].TextureCoordinate2);
+
+        // Null struct, null vertexArray, and empty vertexArray return empty without modifying vertexListG
+        var emptyList = new List<Vector3>();
+        Assert.Empty(RenderWareGeometryMeshAssembler.BuildAtomicVertices(null, emptyList));
+
+        var nullVertsStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        nullVertsStruct.vertexArray = null;
+        Assert.Empty(RenderWareGeometryMeshAssembler.BuildAtomicVertices(nullVertsStruct, emptyList));
+
+        var emptyVertsStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        emptyVertsStruct.vertexArray = Array.Empty<Vertex3>();
+        Assert.Empty(RenderWareGeometryMeshAssembler.BuildAtomicVertices(emptyVertsStruct, emptyList));
+        Assert.Empty(emptyList);
+    }
+
+    [Fact]
+    public void AddAtomic_HeadlessWorldAssembly_PopulatesVerticesPickingTrianglesOffsetsAndBounds()
+    {
+        var mat0 = CreateMaterial(new MaterialStruct_0001(), diffuseTextureName: "tex0");
+        var mat1 = CreateMaterial(new MaterialStruct_0001(), diffuseTextureName: "tex1");
+        var worldMaterialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        worldMaterialList.materialList = [mat0, mat1];
+
+        var leftStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        leftStruct.vertexArray =
+        [
+            new Vertex3(0f, 0f, 0f),
+            new Vertex3(2f, 0f, 0f),
+            new Vertex3(0f, 3f, 0f),
+        ];
+        leftStruct.triangleArray = [new Triangle(0, 0, 1, 2)];
+
+        var leftSector = (AtomicSector_0009)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSector_0009));
+        leftSector.atomicSectorStruct = leftStruct;
+
+        var rightStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        rightStruct.vertexArray =
+        [
+            new Vertex3(10f, 0f, 0f),
+            new Vertex3(12f, 0f, 0f),
+            new Vertex3(10f, 4f, 5f),
+        ];
+        rightStruct.triangleArray =
+        [
+            new Triangle(1, 0, 1, 2),
+            new Triangle(0, 2, 1, 0),
+        ];
+
+        var rightSector = (AtomicSector_0009)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSector_0009));
+        rightSector.atomicSectorStruct = rightStruct;
+
+        var plane = (PlaneSector_000A)RuntimeHelpers.GetUninitializedObject(typeof(PlaneSector_000A));
+        plane.leftSection = leftSector;
+        plane.rightSection = rightSector;
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001
+            {
+                worldFlags = WorldFlags.HasVertexColors | WorldFlags.UseLighting,
+                numVertices = 6,
+                numTriangles = 3,
+            },
+            materialList = worldMaterialList,
+            firstWorldChunk = plane
+        };
+
+        using var model = new RenderWareModelFile(device: null, [world]);
+
+        Assert.Equal(2, model.meshList.Count);
+        Assert.Null(model.meshList[0]);
+        Assert.Null(model.meshList[1]);
+
+        Assert.Equal(6, model.vertexListG.Count);
+        Assert.Equal(new Vector3(0f, 0f, 0f), model.vertexListG[0]);
+        Assert.Equal(new Vector3(2f, 0f, 0f), model.vertexListG[1]);
+        Assert.Equal(new Vector3(0f, 3f, 0f), model.vertexListG[2]);
+        Assert.Equal(new Vector3(10f, 0f, 0f), model.vertexListG[3]);
+        Assert.Equal(new Vector3(12f, 0f, 0f), model.vertexListG[4]);
+        Assert.Equal(new Vector3(10f, 4f, 5f), model.vertexListG[5]);
+
+        // Triangles are grouped by material (material 0 before material 1) and offset by previous sector vertex count (3)
+        Assert.Equal(3, model.triangleList.Count);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), model.triangleList[0]);
+        Assert.Equal(new PickingTriangle(0, 5, 4, 3), model.triangleList[1]);
+        Assert.Equal(new PickingTriangle(1, 3, 4, 5), model.triangleList[2]);
+
+        Assert.Equal(2, model.atomicBounds.Count);
+        Assert.True(model.atomicBounds[0].HasGeometry);
+        Assert.Equal(0, model.atomicBounds[0].TriangleStart);
+        Assert.Equal(1, model.atomicBounds[0].TriangleCount);
+        Assert.Equal(new Vector3(0f, 0f, 0f), model.atomicBounds[0].BoundingBox.Minimum);
+        Assert.Equal(new Vector3(2f, 3f, 0f), model.atomicBounds[0].BoundingBox.Maximum);
+
+        Assert.True(model.atomicBounds[1].HasGeometry);
+        Assert.Equal(1, model.atomicBounds[1].TriangleStart);
+        Assert.Equal(2, model.atomicBounds[1].TriangleCount);
+        Assert.Equal(new Vector3(10f, 0f, 0f), model.atomicBounds[1].BoundingBox.Minimum);
+        Assert.Equal(new Vector3(12f, 4f, 5f), model.atomicBounds[1].BoundingBox.Maximum);
+
+        // Sector with vertices but empty triangleArray still populates vertexListG and bounds
+        var emptyTriStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        emptyTriStruct.vertexArray = [new Vertex3(1f, 2f, 3f)];
+        emptyTriStruct.triangleArray = Array.Empty<Triangle>();
+
+        var emptyTriSector = (AtomicSector_0009)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSector_0009));
+        emptyTriSector.atomicSectorStruct = emptyTriStruct;
+
+        var emptyTriWorld = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = worldMaterialList,
+            firstWorldChunk = emptyTriSector
+        };
+
+        using var emptyTriModel = new RenderWareModelFile(device: null, [emptyTriWorld]);
+        Assert.Single(emptyTriModel.meshList);
+        Assert.Null(emptyTriModel.meshList[0]);
+        Assert.Single(emptyTriModel.vertexListG);
+        Assert.Equal(new Vector3(1f, 2f, 3f), emptyTriModel.vertexListG[0]);
+        Assert.Empty(emptyTriModel.triangleList);
+        Assert.Single(emptyTriModel.atomicBounds);
+        Assert.True(emptyTriModel.atomicBounds[0].HasGeometry);
+        Assert.Equal(0, emptyTriModel.atomicBounds[0].TriangleCount);
+    }
 }
