@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+using System;
+using System.ComponentModel;
 
 namespace IndustrialPark.Randomizer
 {
@@ -24,7 +25,7 @@ namespace IndustrialPark.Randomizer
         Macho
     }
 
-    public class PowerupCheatsMovie
+    public class PowerupCheatsMovie : IEquatable<PowerupCheatsMovie>, IDeterministicHashable
     {
         private Preset _preset = Preset.Basic;
         public Preset Preset
@@ -97,20 +98,46 @@ namespace IndustrialPark.Randomizer
         [Description(Constants.powerupExample)]
         public PowerupStatus Pat_Throw { get; set; } = PowerupStatus.Given;
 
+        public bool Equals(PowerupCheatsMovie other)
+        {
+            if (ReferenceEquals(this, other))
+                return true;
+            if (other is null)
+                return false;
+
+            return SB_Health == other.SB_Health &&
+                   SB_KarateSpin == other.SB_KarateSpin &&
+                   SB_Bash == other.SB_Bash &&
+                   SB_Bowl == other.SB_Bowl &&
+                   SB_Guitar == other.SB_Guitar &&
+                   Pat_Health == other.Pat_Health &&
+                   Pat_StarSpin == other.Pat_StarSpin &&
+                   Pat_Cartwheel == other.Pat_Cartwheel &&
+                   Pat_BellyFlop == other.Pat_BellyFlop &&
+                   Pat_Throw == other.Pat_Throw;
+        }
+
+        public override bool Equals(object obj) => Equals(obj as PowerupCheatsMovie);
+
+        void IDeterministicHashable.WriteDeterministicHash(ref DeterministicHashWriter hasher)
+        {
+            hasher.Add((int)SB_Health);
+            hasher.Add((int)SB_KarateSpin);
+            hasher.Add((int)SB_Bash);
+            hasher.Add((int)SB_Bowl);
+            hasher.Add((int)SB_Guitar);
+            hasher.Add((int)Pat_Health);
+            hasher.Add((int)Pat_StarSpin);
+            hasher.Add((int)Pat_Cartwheel);
+            hasher.Add((int)Pat_BellyFlop);
+            hasher.Add((int)Pat_Throw);
+        }
+
         public override int GetHashCode()
         {
-            int hashCode = -1866944443;
-            hashCode = hashCode * -1521134295 + SB_Health.GetHashCode();
-            hashCode = hashCode * -1521134295 + SB_KarateSpin.GetHashCode();
-            hashCode = hashCode * -1521134295 + SB_Bash.GetHashCode();
-            hashCode = hashCode * -1521134295 + SB_Bowl.GetHashCode();
-            hashCode = hashCode * -1521134295 + SB_Guitar.GetHashCode();
-            hashCode = hashCode * -1521134295 + Pat_Health.GetHashCode();
-            hashCode = hashCode * -1521134295 + Pat_StarSpin.GetHashCode();
-            hashCode = hashCode * -1521134295 + Pat_Cartwheel.GetHashCode();
-            hashCode = hashCode * -1521134295 + Pat_BellyFlop.GetHashCode();
-            hashCode = hashCode * -1521134295 + Pat_Throw.GetHashCode();
-            return hashCode;
+            var hasher = DeterministicHashWriter.Create();
+            ((IDeterministicHashable)this).WriteDeterministicHash(ref hasher);
+            return hasher.ToInt32();
         }
     }
 }

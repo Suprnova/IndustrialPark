@@ -246,9 +246,50 @@ public sealed class RandomizerMenuServicesTests : IDisposable
         Assert.Equal("Randomized Game 2026-12-18 10:20:30 [12345]", result.Plan.Mod.ModName);
         Assert.Contains("$skip spatula anims", result.Plan.Mod.ArCodes);
         Assert.Contains("$16x9 aspect", result.Plan.Mod.GeckoCodes);
+        Assert.Equal("bfbb-randomizer-12345-2855923625", result.Plan.Mod.ModId);
+        Assert.Equal($"bfbb-randomizer-{randomizer.seed}-{randomizer.settings.ComputeDeterministicHash()}", result.Plan.Mod.ModId);
         Assert.Equal(Path.Combine(hmmDir, "Mods", result.Plan.Mod.ModId), result.Plan.ModDir);
         Assert.Equal(Path.Combine(result.Plan.ModDir, "files"), result.Plan.DestinationDir);
         Assert.Empty(result.Plan.UnsupportedCodes);
+    }
+
+    [Fact]
+    public void CreatePlan_ProducesDeterministicModIdForEqualSettings_AndChangesWhenSettingsDiffer()
+    {
+        string hmmDir = Path.Combine(tempRoot, "HMM_Deterministic");
+        string hmmExe = Path.Combine(hmmDir, "HeavyModManager.exe");
+        string expectedBackup = Path.Combine(hmmDir, "Games", "gc", "scooby", "backup", "files");
+        Directory.CreateDirectory(expectedBackup);
+
+        var first = new RandomizerEngine(1);
+        first.SetSeed("98765");
+        first.settings.skipFiles = ["s006"];
+        first.settings.skipFilesWarps = ["s005", "s006"];
+
+        var second = new RandomizerEngine(1);
+        second.SetSeed("98765");
+        second.settings.skipFiles = ["s006"];
+        second.settings.skipFilesWarps = ["s005", "s006"];
+
+        var timestamp = new DateTime(2026, 12, 18, 10, 20, 30);
+        RandomizerLaunchPlanResult plan1 = RandomizerLaunchPlanner.CreatePlan(first, isHmm: true, hmmExe, mainDolPath: null, now: timestamp);
+        RandomizerLaunchPlanResult plan2 = RandomizerLaunchPlanner.CreatePlan(second, isHmm: true, hmmExe, mainDolPath: null, now: timestamp);
+
+        Assert.True(plan1.Succeeded);
+        Assert.True(plan2.Succeeded);
+        Assert.Equal(plan1.Plan.Mod.ModId, plan2.Plan.Mod.ModId);
+        Assert.Equal(plan1.Plan.ModDir, plan2.Plan.ModDir);
+
+        second.settings.Food = !second.settings.Food;
+        RandomizerLaunchPlanResult planChangedFood = RandomizerLaunchPlanner.CreatePlan(second, isHmm: true, hmmExe, mainDolPath: null, now: timestamp);
+        Assert.True(planChangedFood.Succeeded);
+        Assert.NotEqual(plan1.Plan.Mod.ModId, planChangedFood.Plan.Mod.ModId);
+
+        second.settings.Food = first.settings.Food;
+        second.settings.Power_Up_Pool_Scooby.Shovel = 9;
+        RandomizerLaunchPlanResult planChangedPool = RandomizerLaunchPlanner.CreatePlan(second, isHmm: true, hmmExe, mainDolPath: null, now: timestamp);
+        Assert.True(planChangedPool.Succeeded);
+        Assert.NotEqual(plan1.Plan.Mod.ModId, planChangedPool.Plan.Mod.ModId);
     }
 
     [Fact]

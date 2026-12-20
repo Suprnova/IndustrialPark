@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -7,7 +7,7 @@ using System.Reflection;
 
 namespace IndustrialPark.Randomizer;
 
-public class RandomizerSettings
+public class RandomizerSettings : IEquatable<RandomizerSettings>
 {
     [Category("\tRandomizer"), DisplayName("Patterns/files to skip entirely"), Description("The randomizer will leave these files unnafected.\nRecommended: leave as default")]
     [Bfbb(new string[] { "hb10", "db05", "b301" })]
@@ -403,7 +403,7 @@ public class RandomizerSettings
         get => bootLevel;
         set
         {
-            if (value.Length != 4)
+            if (value == null || value.Length != 4)
                 throw new ArgumentException("Value must have 4 characters.");
             bootLevel = value;
         }
@@ -555,10 +555,30 @@ public class RandomizerSettings
         }
     }
 
-    public override bool Equals(object obj)
+    private static bool StringArraysEqual(string[] left, string[] right)
     {
-        return obj is RandomizerSettings settings &&
-               EqualityComparer<string[]>.Default.Equals(skipFiles, settings.skipFiles) &&
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left == null || right == null || left.Length != right.Length)
+            return false;
+
+        for (int i = 0; i < left.Length; i++)
+        {
+            if (!string.Equals(left[i], right[i], StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
+    public bool Equals(RandomizerSettings settings)
+    {
+        if (ReferenceEquals(this, settings))
+            return true;
+        if (settings is null)
+            return false;
+
+        return StringArraysEqual(skipFiles, settings.skipFiles) &&
                Pickups == settings.Pickups &&
                Disco_Floors == settings.Disco_Floors &&
                Music == settings.Music &&
@@ -569,9 +589,11 @@ public class RandomizerSettings
                Sounds == settings.Sounds &&
                Mix_Sound_Types == settings.Mix_Sound_Types &&
                PlayerSounds == settings.PlayerSounds &&
+               Food == settings.Food &&
                Power_Up_Levels_Scooby == settings.Power_Up_Levels_Scooby &&
                Include_MonsterTokens == settings.Include_MonsterTokens &&
                Include_GumSoap_Upgrades == settings.Include_GumSoap_Upgrades &&
+               EqualityComparer<PowerupPoolScooby>.Default.Equals(Power_Up_Pool_Scooby, settings.Power_Up_Pool_Scooby) &&
                Unlock_Groundskeeper == settings.Unlock_Groundskeeper &&
                Skip_Springs == settings.Skip_Springs &&
                Skip_Slippers_Lampshade == settings.Skip_Slippers_Lampshade &&
@@ -580,7 +602,7 @@ public class RandomizerSettings
                boulderMin == settings.boulderMin &&
                boulderMax == settings.boulderMax &&
                Warps == settings.Warps &&
-               EqualityComparer<string[]>.Default.Equals(skipFilesWarps, settings.skipFilesWarps) &&
+               StringArraysEqual(skipFilesWarps, settings.skipFilesWarps) &&
                Tiki_Types == settings.Tiki_Types &&
                Tiki_Models == settings.Tiki_Models &&
                Tiki_Allow_Any_Type == settings.Tiki_Allow_Any_Type &&
@@ -638,8 +660,7 @@ public class RandomizerSettings
                EqualityComparer<PowerupCheatsScooby>.Default.Equals(PowerupCheatsScooby, settings.PowerupCheatsScooby) &&
                EqualityComparer<PowerupCheatsMovie>.Default.Equals(PowerupCheatsMovie, settings.PowerupCheatsMovie) &&
                bootLevelMode == settings.bootLevelMode &&
-               bootLevel == settings.bootLevel &&
-               BootLevel == settings.BootLevel &&
+               string.Equals(BootLevel, settings.BootLevel, StringComparison.Ordinal) &&
                dontShowMenuOnBoot == settings.dontShowMenuOnBoot &&
                allMenuWarpsHB01 == settings.allMenuWarpsHB01 &&
                restoreRobotLaugh == settings.restoreRobotLaugh &&
@@ -661,9 +682,11 @@ public class RandomizerSettings
                Aghast1_PlungersWork == settings.Aghast1_PlungersWork;
     }
 
-    public override int GetHashCode()
+    public override bool Equals(object obj) => Equals(obj as RandomizerSettings);
+
+    public uint ComputeDeterministicHash()
     {
-        HashCode hash = new HashCode();
+        var hash = DeterministicHashWriter.Create();
         hash.Add(skipFiles);
         hash.Add(Pickups);
         hash.Add(Disco_Floors);
@@ -675,9 +698,11 @@ public class RandomizerSettings
         hash.Add(Sounds);
         hash.Add(Mix_Sound_Types);
         hash.Add(PlayerSounds);
+        hash.Add(Food);
         hash.Add(Power_Up_Levels_Scooby);
         hash.Add(Include_MonsterTokens);
         hash.Add(Include_GumSoap_Upgrades);
+        hash.Add(Power_Up_Pool_Scooby);
         hash.Add(Unlock_Groundskeeper);
         hash.Add(Skip_Springs);
         hash.Add(Skip_Slippers_Lampshade);
@@ -743,8 +768,7 @@ public class RandomizerSettings
         hash.Add(PowerupCheatsBFBB);
         hash.Add(PowerupCheatsScooby);
         hash.Add(PowerupCheatsMovie);
-        hash.Add(bootLevelMode);
-        hash.Add(bootLevel);
+        hash.Add((int)bootLevelMode);
         hash.Add(BootLevel);
         hash.Add(dontShowMenuOnBoot);
         hash.Add(allMenuWarpsHB01);
@@ -765,6 +789,8 @@ public class RandomizerSettings
         hash.Add(Wreck1_Softlock);
         hash.Add(Redbeard_Softlock);
         hash.Add(Aghast1_PlungersWork);
-        return hash.ToHashCode();
+        return hash.ToUInt32();
     }
+
+    public override int GetHashCode() => unchecked((int)ComputeDeterministicHash());
 }
