@@ -71,7 +71,12 @@ public partial class ArchiveEditor
     private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         await importExportCoordinator.ImportModelsAsync(
-            getImportDataAsync: targetArchive => ImportModel.GetImportDataAsync(targetArchive.Game, targetArchive.Platform, this),
+            getImportDataAsync: (targetArchive, ct) => ImportModel.GetImportDataAsync(
+                targetArchive.Game,
+                targetArchive.Platform,
+                this,
+                ct,
+                canShowUi: () => CanContinueAsyncOperation(targetArchive)),
             getSelectedLayerIndex: () => SelectedLayerIndex,
             removeAssets: RemoveAssets,
             showLayerWarning: message => MessageBox.Show(message),

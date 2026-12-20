@@ -5,6 +5,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Archives.TextureIOHelper;
@@ -70,8 +71,16 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        public static async Task<(List<AssetRecord> Records, bool overwrite)> GetAssetsAsync(GameVersion game, Platform platform, IWin32Window owner = null)
+        public static async Task<(List<AssetRecord> Records, bool overwrite)> GetAssetsAsync(
+            GameVersion game,
+            Platform platform,
+            IWin32Window owner = null,
+            CancellationToken cancellationToken = default,
+            Func<bool> canShowUi = null)
         {
+            if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+                return (null, false);
+
             using ImportTextures a = new ImportTextures();
             if (a.ShowDialog(owner) != DialogResult.OK)
                 return (null, false);
@@ -86,8 +95,8 @@ namespace IndustrialPark.ArchiveEditors
 
             using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
 
-            AsyncProgressResult<List<AssetRecord>> outcome = await coordinator.RunAsync(
-                "Importing Textures",
+            return await RunTextureImportAsync(
+                coordinator,
                 (progress, ct) => ImportTexturesCoordinator.ImportTexturesAsync(
                     game,
                     platform,
@@ -99,11 +108,59 @@ namespace IndustrialPark.ArchiveEditors
                     transFix,
                     progress,
                     ct),
+                overwrite,
+                owner,
+                cancellationToken,
+                canShowUi);
+        }
+
+        internal static bool CanShowPostAwaitUi(
+            IWin32Window owner,
+            CancellationToken cancellationToken,
+            Func<bool> canShowUi)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return false;
+
+            if (canShowUi != null && !canShowUi())
+                return false;
+
+            if (owner is Control ownerControl && (ownerControl.IsDisposed || ownerControl.Disposing))
+                return false;
+
+            return true;
+        }
+
+        internal static async Task<(List<AssetRecord> Records, bool overwrite)> RunTextureImportAsync(
+            AsyncProgressCoordinator coordinator,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<List<AssetRecord>>> importWork,
+            bool overwrite,
+            IWin32Window owner = null,
+            CancellationToken cancellationToken = default,
+            Func<bool> canShowUi = null,
+            Action<string> showError = null)
+        {
+            ArgumentNullException.ThrowIfNull(coordinator);
+            ArgumentNullException.ThrowIfNull(importWork);
+
+            if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+                return (null, false);
+
+            showError ??= message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+            AsyncProgressResult<List<AssetRecord>> outcome = await coordinator.RunAsync(
+                "Importing Textures",
+                importWork,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Preparing texture import..."),
-                onError: ex => MessageBox.Show($"Unable to import textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                cancellationToken: cancellationToken,
+                onError: ex =>
+                {
+                    if (CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+                        showError($"Unable to import textures: {ex.Message}");
+                });
 
-            return outcome.Succeeded ? (outcome.Value, overwrite) : (null, false);
+            return outcome.Succeeded && !cancellationToken.IsCancellationRequested ? (outcome.Value, overwrite) : (null, false);
         }
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)

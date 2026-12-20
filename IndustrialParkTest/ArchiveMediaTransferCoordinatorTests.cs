@@ -622,6 +622,63 @@ public class ArchiveMediaTransferCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task ImportTexturesAsync_HostCancelAndDrain_CancelsTokenAndSkipsArchiveMutation()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool tokenCanceled = false;
+            bool updated = false;
+            bool noticeShown = false;
+            int initialAssetCount = archive.AssetCount;
+
+            Task<bool> importTask = coordinator.ImportTexturesAsync(
+                getAssetsAsync: async (_, ct) =>
+                {
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        tokenCanceled = true;
+                        throw;
+                    }
+
+                    return ([new AssetRecord("tex.RW3", new AssetKind(AssetType.Texture), AssetFlags.None, [1, 2, 3, 4], archive.Game, archive.Platform)], true);
+                },
+                getSelectedLayerIndex: () => 0,
+                populateLayerComboBox: () => { },
+                getLayerComboItemCount: () => 0,
+                updateLayerLabel: (_, _) => { },
+                setRequestedAndSelectedLayerIndex: _ => { },
+                onEditorUpdate: _ => updated = true,
+                setSelectedHosts: _ => { },
+                setSkipNextSelectionRefresh: _ => { },
+                showNewLayerCreatedNotice: () => noticeShown = true);
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await host.CancelAndDrainAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            bool imported = await importTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.False(imported);
+            Assert.True(tokenCanceled);
+            Assert.False(updated);
+            Assert.False(noticeShown);
+            Assert.Equal(initialAssetCount, archive.AssetCount);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
     private sealed class NoopScope : IDisposable
     {
         public void Dispose() { }

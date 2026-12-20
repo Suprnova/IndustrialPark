@@ -199,8 +199,29 @@ public sealed partial class ArchiveImportExportCoordinator
         return outcome.Succeeded;
     }
 
-    public async Task<bool> ImportModelsAsync(
+    public Task<bool> ImportModelsAsync(
         Func<Archive, Task<ImportModelResult>> getImportDataAsync,
+        Func<int> getSelectedLayerIndex,
+        Action<IEnumerable<uint>> removeAssets,
+        Action<string> showLayerWarning,
+        Action<List<AssetHost>> setSelectedHosts,
+        Action<bool> setSkipNextSelectionRefresh,
+        Action<EditorUpdateKind> onEditorUpdate)
+    {
+        ArgumentNullException.ThrowIfNull(getImportDataAsync);
+
+        return ImportModelsAsync(
+            (targetArchive, _) => getImportDataAsync(targetArchive),
+            getSelectedLayerIndex,
+            removeAssets,
+            showLayerWarning,
+            setSelectedHosts,
+            setSkipNextSelectionRefresh,
+            onEditorUpdate);
+    }
+
+    public async Task<bool> ImportModelsAsync(
+        Func<Archive, CancellationToken, Task<ImportModelResult>> getImportDataAsync,
         Func<int> getSelectedLayerIndex,
         Action<IEnumerable<uint>> removeAssets,
         Action<string> showLayerWarning,
@@ -216,10 +237,10 @@ public sealed partial class ArchiveImportExportCoordinator
             return false;
 
         bool imported = false;
-        await asyncOperationHost.RunGuardedAsync(async () =>
+        await asyncOperationHost.RunGuardedAsync(async ct =>
         {
-            ImportModelResult result = await getImportDataAsync(targetArchive);
-            if (result == null || !CanContinue(targetArchive))
+            ImportModelResult result = await getImportDataAsync(targetArchive, ct);
+            if (ct.IsCancellationRequested || result == null || !CanContinue(targetArchive))
                 return;
 
             List<AssetHost> hosts;
@@ -253,7 +274,7 @@ public sealed partial class ArchiveImportExportCoordinator
                     if (!targetArchive.AutoLayers && targetArchive.GetLayerTypeGeneric(layerIndex) != requiredType)
                     {
                         showLayerWarning?.Invoke($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
-                        if (!CanContinue(targetArchive))
+                        if (ct.IsCancellationRequested || !CanContinue(targetArchive))
                             return;
                         layerIndex = targetArchive.GetOrCreateLayerOfType(requiredType);
                     }
@@ -270,7 +291,7 @@ public sealed partial class ArchiveImportExportCoordinator
                 }
             }
 
-            if (!CanContinue(targetArchive))
+            if (ct.IsCancellationRequested || !CanContinue(targetArchive))
                 return;
 
             setSelectedHosts?.Invoke(hosts);

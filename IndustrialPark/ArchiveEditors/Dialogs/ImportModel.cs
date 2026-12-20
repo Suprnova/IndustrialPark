@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Models.Assimp_IO;
@@ -14,8 +15,16 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class ImportModel : Form
 {
-    public static async Task<ImportModelResult> GetImportDataAsync(GameVersion game, Platform platform, IWin32Window owner = null)
+    public static async Task<ImportModelResult> GetImportDataAsync(
+        GameVersion game,
+        Platform platform,
+        IWin32Window owner = null,
+        CancellationToken cancellationToken = default,
+        Func<bool> canShowUi = null)
     {
+        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+            return null;
+
         using ImportModel a = new ImportModel(game, platform, null);
         if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
             return null;
@@ -32,11 +41,10 @@ public partial class ImportModel : Form
         bool solidSimps = a.checkBoxSolidSimps.Checked;
 
         using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
-        var errors = new List<string>();
 
-        AsyncProgressResult<List<List<AssetRecord>>> outcome = await coordinator.RunAsync(
-            "Importing Models",
-            (progress, ct) => ImportModelCoordinator.BuildBatchModelCollectionsAsync(
+        return await RunBatchModelImportAsync(
+            coordinator,
+            (progress, ct, errors) => ImportModelCoordinator.BuildBatchModelCollectionsAsync(
                 game,
                 platform,
                 assetType,
@@ -46,22 +54,109 @@ public partial class ImportModel : Form
                 errors,
                 progress,
                 ct),
-            cancellable: true,
-            initialProgress: OperationProgress.Create(0, filePaths.Count, "Preparing model import..."));
+            filePaths.Count,
+            assetType,
+            overwrite,
+            generateSimps,
+            ledgeGrabSimps,
+            piptVColors,
+            visibleSimps,
+            solidSimps,
+            owner,
+            cancellationToken,
+            canShowUi);
+    }
 
-        if (!outcome.Succeeded)
+    public static async Task<byte[]> GetSingleModelAsync(
+        GameVersion game,
+        Platform platform,
+        AssetType assetType,
+        IWin32Window owner = null,
+        CancellationToken cancellationToken = default,
+        Func<bool> canShowUi = null)
+    {
+        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+            return null;
+
+        using ImportModel a = new ImportModel(game, platform, assetType);
+        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+            return null;
+
+        string filePath = a.filePaths[0];
+        ImportModelSettings settings = a.GetImportModelSettings();
+
+        using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
+
+        return await RunSingleModelImportAsync(
+            coordinator,
+            Path.GetFileName(filePath),
+            (_, ct) => ImportModelCoordinator.BuildSingleModelDataAsync(game, assetType, filePath, settings, ct),
+            owner,
+            cancellationToken,
+            canShowUi);
+    }
+
+    internal static bool CanShowPostAwaitUi(
+        IWin32Window owner,
+        CancellationToken cancellationToken,
+        Func<bool> canShowUi)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return false;
+
+        if (canShowUi != null && !canShowUi())
+            return false;
+
+        if (owner is Control ownerControl && (ownerControl.IsDisposed || ownerControl.Disposing))
+            return false;
+
+        return true;
+    }
+
+    internal static async Task<ImportModelResult> RunBatchModelImportAsync(
+        AsyncProgressCoordinator coordinator,
+        Func<IProgress<OperationProgress>, CancellationToken, List<string>, Task<List<List<AssetRecord>>>> importWork,
+        int fileCount,
+        AssetType assetType,
+        bool overwrite,
+        bool generateSimps,
+        bool ledgeGrabSimps,
+        bool piptVColors,
+        bool visibleSimps,
+        bool solidSimps,
+        IWin32Window owner = null,
+        CancellationToken cancellationToken = default,
+        Func<bool> canShowUi = null,
+        Action<string> showError = null)
+    {
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(importWork);
+
+        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+            return null;
+
+        showError ??= message => MessageBox.Show(
+            message,
+            "Error Importing Model",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
+
+        var errors = new List<string>();
+
+        AsyncProgressResult<List<List<AssetRecord>>> outcome = await coordinator.RunAsync(
+            "Importing Models",
+            (progress, ct) => importWork(progress, ct, errors),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileCount, "Preparing model import..."),
+            cancellationToken: cancellationToken);
+
+        if (!outcome.Succeeded || cancellationToken.IsCancellationRequested)
             return null;
 
         List<List<AssetRecord>> assetCollections = outcome.Value;
 
-        if (errors.Count > 0)
-        {
-            MessageBox.Show(
-                string.Join("\n\n", errors),
-                "Error Importing Model",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-        }
+        if (errors.Count > 0 && CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+            showError(string.Join("\n\n", errors));
 
         return new ImportModelResult()
         {
@@ -76,29 +171,40 @@ public partial class ImportModel : Form
         };
     }
 
-    public static async Task<byte[]> GetSingleModelAsync(GameVersion game, Platform platform, AssetType assetType, IWin32Window owner = null)
+    internal static async Task<byte[]> RunSingleModelImportAsync(
+        AsyncProgressCoordinator coordinator,
+        string fileName,
+        Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> importWork,
+        IWin32Window owner = null,
+        CancellationToken cancellationToken = default,
+        Func<bool> canShowUi = null,
+        Action<string> showError = null)
     {
-        using ImportModel a = new ImportModel(game, platform, assetType);
-        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(importWork);
+
+        if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
             return null;
 
-        string filePath = a.filePaths[0];
-        ImportModelSettings settings = a.GetImportModelSettings();
-
-        using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
+        showError ??= message => MessageBox.Show(
+            message,
+            "Error Importing Model",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
 
         AsyncProgressResult<byte[]> outcome = await coordinator.RunAsync(
             "Importing Model",
-            (_, ct) => ImportModelCoordinator.BuildSingleModelDataAsync(game, assetType, filePath, settings, ct),
+            importWork,
             cancellable: true,
-            initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(filePath)}..."),
-            onError: ex => MessageBox.Show(
-                $"Model could not be imported:\n{ex.Message}",
-                "Error Importing Model",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error));
+            initialProgress: OperationProgress.Indeterminate($"Converting {fileName}..."),
+            cancellationToken: cancellationToken,
+            onError: ex =>
+            {
+                if (CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
+                    showError($"Model could not be imported:\n{ex.Message}");
+            });
 
-        return outcome.Succeeded ? outcome.Value : null;
+        return outcome.Succeeded && !cancellationToken.IsCancellationRequested ? outcome.Value : null;
     }
 
     private List<string> filePaths;
