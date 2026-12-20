@@ -1,4 +1,7 @@
 using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 
 namespace IndustrialPark
@@ -16,6 +19,44 @@ namespace IndustrialPark
         [
             ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif"
         ];
+
+        public static Bitmap RenderBannerBitmap(Image sourceImage)
+        {
+            if (sourceImage == null)
+                throw new ArgumentNullException(nameof(sourceImage));
+
+            Bitmap bitmap = new Bitmap(
+                GameCubeBanner.IMAGE_WIDTH,
+                GameCubeBanner.IMAGE_HEIGHT,
+                PixelFormat.Format32bppArgb);
+            try
+            {
+                using Graphics graphics = Graphics.FromImage(bitmap);
+                graphics.Clear(Color.Transparent);
+                graphics.CompositingMode = CompositingMode.SourceCopy;
+                graphics.PixelOffsetMode = PixelOffsetMode.Half;
+
+                using ImageAttributes attributes = new ImageAttributes();
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+
+                graphics.DrawImage(
+                    sourceImage,
+                    new Rectangle(0, 0, GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT),
+                    0,
+                    0,
+                    sourceImage.Width,
+                    sourceImage.Height,
+                    GraphicsUnit.Pixel,
+                    attributes);
+
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
+        }
 
         public static bool IsSupportedImageExtension(string extension)
         {
