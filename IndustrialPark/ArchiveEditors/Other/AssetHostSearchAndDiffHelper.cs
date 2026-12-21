@@ -2,6 +2,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -17,9 +18,22 @@ public sealed record AssetHostMutationDiff(
 
 public static class AssetHostSearchAndDiffHelper
 {
+    private const int StackTypeCacheSize = 256;
+    private const int StackTypeCacheMask = StackTypeCacheSize - 1;
+    private const int StackTypeCacheMaxProbes = 16;
+
     public static bool TryParseSearchAssetId(string query, Func<string, uint> parseAssetId, out uint assetId)
     {
         assetId = 0;
+        if (parseAssetId == null)
+        {
+            if (query == null)
+                return false;
+
+            if (query.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return uint.TryParse(query.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out assetId);
+        }
+
         try
         {
             assetId = parseAssetId != null
@@ -69,10 +83,14 @@ public static class AssetHostSearchAndDiffHelper
 
         if (hosts != null)
         {
+            Span<uint> typeCacheKeys = getTypeDisplayName != null ? stackalloc uint[StackTypeCacheSize] : default;
+            Span<byte> typeCacheStates = getTypeDisplayName != null ? stackalloc byte[StackTypeCacheSize] : default;
+            var typeMatchCache = new AssetTypeMatchCache(typeCacheKeys, typeCacheStates);
+
             foreach (AssetHost h in hosts)
             {
                 if ((h.AssetName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (getTypeDisplayName(h.AssetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+                    (getTypeDisplayName != null && typeMatchCache.Matches(h.AssetType, query, getTypeDisplayName)))
                 {
                     matched.Add(h);
                     if (assetID != 0 && h.AssetID == assetID)
@@ -93,6 +111,51 @@ public static class AssetHostSearchAndDiffHelper
             HasInvalidAssetId: hasInvalidAssetId,
             ParsedAssetId: assetID,
             Hosts: matched);
+    }
+
+    private ref struct AssetTypeMatchCache
+    {
+        private readonly Span<uint> keys;
+        private readonly Span<byte> states;
+        private Dictionary<AssetType, bool> overflow;
+
+        public AssetTypeMatchCache(Span<uint> keys, Span<byte> states)
+        {
+            this.keys = keys;
+            this.states = states;
+            overflow = null;
+        }
+
+        public bool Matches(AssetType assetType, string query, Func<AssetType, string> getTypeDisplayName)
+        {
+            uint raw = (uint)assetType;
+            int slot = (int)((raw * 2654435761u) >> 24);
+
+            for (int probe = 0; probe < StackTypeCacheMaxProbes; probe++)
+            {
+                byte state = states[slot];
+                if (state == 0)
+                {
+                    bool matched = getTypeDisplayName(assetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
+                    keys[slot] = raw;
+                    states[slot] = matched ? (byte)2 : (byte)1;
+                    return matched;
+                }
+
+                if (keys[slot] == raw)
+                    return state == 2;
+
+                slot = (slot + 1) & StackTypeCacheMask;
+            }
+
+            overflow ??= new Dictionary<AssetType, bool>();
+            if (overflow.TryGetValue(assetType, out bool cached))
+                return cached;
+
+            bool computed = getTypeDisplayName(assetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
+            overflow[assetType] = computed;
+            return computed;
+        }
     }
 
     public static AssetHostMutationDiff ComputeHostMutationDiff(
