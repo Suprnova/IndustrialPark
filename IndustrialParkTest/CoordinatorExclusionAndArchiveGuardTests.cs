@@ -1165,4 +1165,130 @@ public class CoordinatorExclusionAndArchiveGuardTests
         Assert.Null(capturedArchive);
         Assert.Null(capturedFolder);
     }
+
+    [Fact]
+    public void ArchiveEditorAsyncGuard_TryPromptWithArchiveGuard_RejectsWhenBusyTransitionsDuringAnyPrompt()
+    {
+        var originalArchive = new object();
+        object currentArchive = originalArchive;
+        bool isBusy = false;
+        bool isDisposed = false;
+        bool isDisposing = false;
+        bool isClosing = false;
+
+        // 1) Single-prompt overload: isBusy transitions false -> true while showDialog runs.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isBusy = true;
+                return (true, "C:\\out\\busy.txd");
+            },
+            out object capturedArchive,
+            out string selectedPath));
+        Assert.Null(capturedArchive);
+        Assert.Null(selectedPath);
+        isBusy = false;
+
+        // 2) Two-prompt overload: isBusy transitions false -> true during firstPrompt.
+        bool secondPromptCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            firstPrompt: _ =>
+            {
+                isBusy = true;
+                return (true, "C:\\exports\\wav");
+            },
+            secondPrompt: (_, _) =>
+            {
+                secondPromptCalled = true;
+                return (true, "vgmstream-ok");
+            },
+            out capturedArchive,
+            out string capturedFolder,
+            out string capturedToolState));
+        Assert.False(secondPromptCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        Assert.Null(capturedToolState);
+        isBusy = false;
+
+        // 3) Two-prompt overload: isBusy transitions false -> true during secondPrompt.
+        secondPromptCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            firstPrompt: _ => (true, "C:\\exports\\wav"),
+            secondPrompt: (_, _) =>
+            {
+                secondPromptCalled = true;
+                isBusy = true;
+                return (true, "vgmstream-ok");
+            },
+            out capturedArchive,
+            out capturedFolder,
+            out capturedToolState));
+        Assert.True(secondPromptCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        Assert.Null(capturedToolState);
+        isBusy = false;
+
+        // 4) Confirm-step overload: isBusy transitions false -> true during showDialog.
+        bool confirmStepCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isBusy = true;
+                return (true, "C:\\exports\\sounds");
+            },
+            confirmStep: (_, _) =>
+            {
+                confirmStepCalled = true;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.False(confirmStepCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+        isBusy = false;
+
+        // 5) Confirm-step overload: isBusy transitions false -> true during confirmStep.
+        confirmStepCalled = false;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (true, "C:\\exports\\sounds"),
+            confirmStep: (_, _) =>
+            {
+                confirmStepCalled = true;
+                isBusy = true;
+                return true;
+            },
+            out capturedArchive,
+            out capturedFolder));
+        Assert.True(confirmStepCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(capturedFolder);
+    }
 }

@@ -210,7 +210,7 @@ public static class ArchiveAssetMutationCoordinator
         if (!targetArchive.AutoLayers && selectedLayerIndex == -1)
             return null;
 
-        AssetRecord record = ArchiveEditorAsyncGuard.ResolveAssetHeaderWithArchiveGuard(
+        AssetRecord record = ArchiveEditorPromptWorkflows.ResolveAssetHeaderWithArchiveGuard(
             canContinue: canContinue,
             showInitialHeaderDialog: showInitialHeaderDialog,
             requiresOverwriteConfirmation: r => targetArchive.ContainsAsset(r.AssetID),
@@ -253,7 +253,7 @@ public static class ArchiveAssetMutationCoordinator
         var oldLayer = targetArchive.GetLayerFromAssetID(host.AssetID);
         var oldAssetID = host.AssetID;
 
-        AssetRecord record = ArchiveEditorAsyncGuard.ResolveAssetHeaderWithArchiveGuard(
+        AssetRecord record = ArchiveEditorPromptWorkflows.ResolveAssetHeaderWithArchiveGuard(
             canContinue: canContinue,
             showInitialHeaderDialog: () => showInitialHeaderDialog(
                 host.ToAssetRecord(targetArchive.Game, targetArchive.Platform)),
