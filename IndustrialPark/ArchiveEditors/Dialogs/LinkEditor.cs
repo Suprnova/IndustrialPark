@@ -234,7 +234,7 @@ namespace IndustrialPark.ArchiveEditors
                 selectedLinks.Add((Link)l);
 
             string serialized = LinkEditorCoordinator.SerializeLinks(selectedLinks);
-            if (!ArchiveEditorAsyncGuard.TrySetClipboardText(serialized, out string errorMessage))
+            if (!ShellAndClipboardHelper.TrySetClipboardText(serialized, out string errorMessage))
                 MessageBox.Show("Unable to copy links: " + errorMessage);
         }
 
@@ -388,7 +388,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void button1_Click(object sender, EventArgs e)
         {
-            if (!ArchiveEditorAsyncGuard.TryOpenFileWithShell(AboutBox.WikiLink + "Events", out string launchError))
+            if (!ShellAndClipboardHelper.TryOpenFileWithShell(AboutBox.WikiLink + "Events", out string launchError))
                 MessageBox.Show($"Unable to open Events wiki link: {launchError}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 

@@ -52,7 +52,7 @@ public partial class ArchiveEditor
             return;
 
         var index = SelectedLayerIndex;
-        ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+        ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
             isBusy: () => (asyncOperationHost?.IsRunning ?? false)
                 || (operationRunner?.IsRunning ?? false)
                 || (operationRunner?.HasActiveOperation ?? false),
@@ -197,7 +197,7 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously())
             return;
 
-        if (!ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        if (!ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => (asyncOperationHost?.IsRunning ?? false)
                     || (operationRunner?.IsRunning ?? false)
                     || (operationRunner?.HasActiveOperation ?? false),
@@ -224,7 +224,7 @@ public partial class ArchiveEditor
 
         UiThreadMarshaler.Invoke(this, () =>
         {
-            if (ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            if (ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
                     isDisposed: IsDisposed,
                     isDisposing: Disposing,
                     isClosing: isClosingEditor || (teardownCoordinator?.IsClosing ?? false),

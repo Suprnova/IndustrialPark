@@ -585,7 +585,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
         var handle = new DisposableHandle();
         ProcessStartInfo capturedStartInfo = null;
 
-        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+        bool opened = ShellAndClipboardHelper.TryOpenFileWithShell(
             "/tmp/report.txt",
             out string errorMessage,
             info =>
@@ -607,7 +607,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     {
         bool invoked = false;
 
-        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+        bool opened = ShellAndClipboardHelper.TryOpenFileWithShell(
             "/tmp/report.txt",
             out string errorMessage,
             _ =>
@@ -624,7 +624,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     [Fact]
     public void AsyncGuard_TryOpenFileWithShell_ReturnsFailureMessageWithoutThrowingOnLaunchException()
     {
-        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+        bool opened = ShellAndClipboardHelper.TryOpenFileWithShell(
             "/tmp/missing_report.txt",
             out string errorMessage,
             _ => throw new Win32Exception("The system cannot find the file specified."));
@@ -638,7 +638,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     {
         bool invoked = false;
 
-        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+        bool opened = ShellAndClipboardHelper.TryOpenFileWithShell(
             "   ",
             out string errorMessage,
             _ =>

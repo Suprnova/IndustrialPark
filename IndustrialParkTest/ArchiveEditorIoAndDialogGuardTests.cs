@@ -311,14 +311,14 @@ public class ArchiveEditorIoAndDialogGuardTests
 
     #endregion
 
-    #region ArchiveEditorAsyncGuard.TrySetClipboardText
+    #region ShellAndClipboardHelper.TrySetClipboardText
 
     [Fact]
     public void AsyncGuard_TrySetClipboardText_InvokesSetterAndReturnsTrueForValidText()
     {
         string captured = null;
 
-        bool succeeded = ArchiveEditorAsyncGuard.TrySetClipboardText(
+        bool succeeded = ShellAndClipboardHelper.TrySetClipboardText(
             "\"ASSET_A\", \"ASSET_B\"",
             out string errorMessage,
             text => captured = text);
@@ -335,7 +335,7 @@ public class ArchiveEditorIoAndDialogGuardTests
     {
         bool invoked = false;
 
-        bool succeeded = ArchiveEditorAsyncGuard.TrySetClipboardText(
+        bool succeeded = ShellAndClipboardHelper.TrySetClipboardText(
             text,
             out string errorMessage,
             _ => invoked = true);
@@ -348,7 +348,7 @@ public class ArchiveEditorIoAndDialogGuardTests
     [Fact]
     public void AsyncGuard_TrySetClipboardText_CatchesSetterExceptionAndReturnsErrorMessage()
     {
-        bool succeeded = ArchiveEditorAsyncGuard.TrySetClipboardText(
+        bool succeeded = ShellAndClipboardHelper.TrySetClipboardText(
             "[{\"EventReceiveID\":1}]",
             out string errorMessage,
             _ => throw new ExternalException("Requested Clipboard operation did not succeed."));
@@ -1056,7 +1056,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         int transactionStarts = 0;
         int transactionDisposals = 0;
 
-        bool renamed = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+        bool renamed = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1075,7 +1075,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(1, transactionStarts);
         Assert.Equal(1, transactionDisposals);
 
-        bool cleared = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+        bool cleared = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1105,7 +1105,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             Archive currentArchive = originalArchive;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1135,7 +1135,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             bool isClosing = false;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1163,7 +1163,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         {
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1191,7 +1191,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         {
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1220,7 +1220,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         {
             bool dialogShown = false;
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1229,7 +1229,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 layerIndex: -1,
                 showRenameDialog: (_, _) => { dialogShown = true; return (true, "Nope"); }));
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRenameLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRenameLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1410,7 +1410,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         int transactionStarts = 0;
         int transactionDisposals = 0;
 
-        bool removed = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        bool removed = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1439,7 +1439,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(1, transactionDisposals);
 
         // Removing the last remaining empty layer works even with null showConfirmDialog and clamps to -1.
-        bool removedLast = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        bool removedLast = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1480,7 +1480,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         int transactionDisposals = 0;
 
         // DialogResult.No cancels removal.
-        bool declined = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        bool declined = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1510,7 +1510,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(0, transactionStarts);
 
         // DialogResult.Cancel also cancels removal (only explicit Yes proceeds).
-        bool canceled = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        bool canceled = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1533,7 +1533,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(0, transactionStarts);
 
         // Null confirm dialog rejects non-empty layer removal.
-        Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        Assert.False(ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1545,7 +1545,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             out _));
 
         // Explicit DialogResult.Yes removes layer inside transaction scope and clamps next selection.
-        bool confirmed = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+        bool confirmed = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
             isBusy: () => false,
             isDisposed: () => false,
             isDisposing: () => false,
@@ -1582,7 +1582,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             Archive currentArchive = originalArchive;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1619,7 +1619,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             int selectedLayerIndex = 0;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1655,7 +1655,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             bool isClosing = false;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1689,7 +1689,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             bool isBusy = false;
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => isBusy,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1722,7 +1722,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 0);
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1755,7 +1755,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 1);
             int transactionStarts = 0;
 
-            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            bool result = ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1789,7 +1789,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 0);
             bool dialogShown = false;
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => true,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1800,7 +1800,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 out _,
                 out _));
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1811,7 +1811,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 out _,
                 out _));
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1822,7 +1822,7 @@ public class ArchiveEditorIoAndDialogGuardTests
                 out _,
                 out _));
 
-            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            Assert.False(ArchiveEditorPromptWorkflows.TryRemoveLayerWithArchiveGuard(
                 isBusy: () => false,
                 isDisposed: () => false,
                 isDisposing: () => false,
@@ -1846,7 +1846,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
 
         // Valid clamped selection resolves
-        Assert.True(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.True(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false,
             isDisposing: false,
             isClosing: false,
@@ -1859,7 +1859,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(1, resolvedIndex);
 
         // Empty-remaining-layers (-1) selection resolves when editor and comboBox are healthy
-        Assert.True(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.True(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false,
             isDisposing: false,
             isClosing: false,
@@ -1872,51 +1872,51 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(-1, emptyResolvedIndex);
 
         // Disposed, disposing, or closing editor is rejected
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: true, isDisposing: false, isClosing: false,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: true, isClosing: false,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: true,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
         // Null or swapped archive is rejected
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: null, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: swappedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
         // Disposed/unavailable comboBoxLayers is rejected
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: false, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: false, comboBoxItemCount: 0, nextLayerIndex: -1, out _));
 
         // AutoLayers archive is rejected
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: autoArchive, expectedArchive: autoArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
 
         // Out-of-bounds comboBoxItemCount is rejected
-        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+        Assert.False(ArchiveEditorPromptWorkflows.TryResolvePostRemovalLayerSelection(
             isDisposed: false, isDisposing: false, isClosing: false,
             currentArchive: expectedArchive, expectedArchive: expectedArchive,
             isLayerComboBoxAvailable: true, comboBoxItemCount: 1, nextLayerIndex: 1, out _));

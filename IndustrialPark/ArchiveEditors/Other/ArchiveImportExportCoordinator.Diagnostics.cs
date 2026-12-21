@@ -74,7 +74,7 @@ public sealed partial class ArchiveImportExportCoordinator
 
         captureSnapshot ??= (arch, unsaved) => ArchiveTransformer.CaptureReportSnapshot(arch, unsaved, arch.Host);
         generateReport ??= ArchiveTransformer.GenerateReportTxt;
-        openReportWithShell ??= path => (ArchiveEditorAsyncGuard.TryOpenFileWithShell(path, out string launchError), launchError);
+        openReportWithShell ??= path => (ShellAndClipboardHelper.TryOpenFileWithShell(path, out string launchError), launchError);
 
         ArchiveReportSnapshot reportSnapshot;
         try

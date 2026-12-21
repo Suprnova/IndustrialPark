@@ -19,7 +19,7 @@ public partial class ArchiveEditor
         Func<AssetRecord, DialogResult> showOverwriteDialog,
         Func<AssetRecord, AssetRecord> showRetryHeaderDialog,
         Func<AssetRecord, bool> confirmAssetTypes) =>
-        ArchiveEditorAsyncGuard.ResolveAssetHeaderWithArchiveGuard(
+        ArchiveEditorPromptWorkflows.ResolveAssetHeaderWithArchiveGuard(
             canContinue, showInitialHeaderDialog, requiresOverwriteConfirmation,
             showOverwriteDialog, showRetryHeaderDialog, confirmAssetTypes);
 
@@ -157,7 +157,7 @@ public partial class ArchiveEditor
             return;
 
         string formatted = ArchiveEditorMenuStateCoordinator.FormatCopyAssetNames(assetNames);
-        if (!ArchiveEditorAsyncGuard.TrySetClipboardText(formatted, out string errorMessage))
+        if (!ShellAndClipboardHelper.TrySetClipboardText(formatted, out string errorMessage))
             MessageBox.Show("Unable to copy asset names: " + errorMessage);
     }
 

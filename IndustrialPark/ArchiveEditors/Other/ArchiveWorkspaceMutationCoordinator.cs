@@ -21,7 +21,7 @@ public static class ArchiveWorkspaceMutationCoordinator
             return true;
 
         string serialized = JsonConvert.SerializeObject(clipboard, Formatting.None);
-        return ArchiveEditorAsyncGuard.TrySetClipboardText(serialized, out errorMessage, clipboardSetter);
+        return ShellAndClipboardHelper.TrySetClipboardText(serialized, out errorMessage, clipboardSetter);
     }
 
     public static List<AssetClipboard> BuildClipboardForHosts<TArchive>(
