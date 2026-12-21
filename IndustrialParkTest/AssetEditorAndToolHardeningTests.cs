@@ -1161,7 +1161,7 @@ public class AssetEditorAndToolHardeningTests
         public string ResourcesFolder { get; }
     }
 
-    private sealed class FakeManagedProcess : RemoteControl.IManagedProcess
+    private sealed class FakeManagedProcess : IManagedProcess
     {
         public bool HasExitedValue { get; set; }
         public bool WaitForExitSyncResult { get; set; } = true;
@@ -1221,14 +1221,14 @@ public class AssetEditorAndToolHardeningTests
         }
     }
 
-    private sealed class FakeProcessController : RemoteControl.IProcessController
+    private sealed class FakeProcessController : IProcessController
     {
-        private readonly RemoteControl.IManagedProcess[] existingProcesses;
-        private readonly Func<ProcessStartInfo, RemoteControl.IManagedProcess> startFactory;
+        private readonly IManagedProcess[] existingProcesses;
+        private readonly Func<ProcessStartInfo, IManagedProcess> startFactory;
 
         public FakeProcessController(
-            RemoteControl.IManagedProcess[] existingProcesses,
-            Func<ProcessStartInfo, RemoteControl.IManagedProcess> startFactory = null)
+            IManagedProcess[] existingProcesses,
+            Func<ProcessStartInfo, IManagedProcess> startFactory = null)
         {
             this.existingProcesses = existingProcesses;
             this.startFactory = startFactory;
@@ -1237,9 +1237,9 @@ public class AssetEditorAndToolHardeningTests
         public List<FakeManagedProcess> StartedProcesses { get; } = new();
         public ProcessStartInfo LastStartInfo { get; private set; }
 
-        public RemoteControl.IManagedProcess[] GetProcessesByName(string processName) => existingProcesses;
+        public IManagedProcess[] GetProcessesByName(string processName) => existingProcesses;
 
-        public RemoteControl.IManagedProcess Start(ProcessStartInfo startInfo)
+        public IManagedProcess Start(ProcessStartInfo startInfo)
         {
             LastStartInfo = startInfo;
             if (startFactory != null)

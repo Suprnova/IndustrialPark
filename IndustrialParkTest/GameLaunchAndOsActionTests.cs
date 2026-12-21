@@ -11,6 +11,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class GameLaunchAndOsActionTests
 {
     [Fact]
@@ -143,16 +144,16 @@ public class GameLaunchAndOsActionTests
         Assert.Equal(TimeSpan.FromSeconds(5), RemoteControl.DefaultIpcTimeout);
 
         Assert.Equal(
-            RemoteControl.HeavyModManagerIpcStatus.TimedOut,
+            HeavyModManagerIpcStatus.TimedOut,
             RemoteControl.InterpretSendMessageTimeoutResult(IntPtr.Zero, IntPtr.Zero, RemoteControl.ERROR_TIMEOUT));
         Assert.Equal(
-            RemoteControl.HeavyModManagerIpcStatus.Failed,
+            HeavyModManagerIpcStatus.Failed,
             RemoteControl.InterpretSendMessageTimeoutResult(IntPtr.Zero, IntPtr.Zero, 5));
         Assert.Equal(
-            RemoteControl.HeavyModManagerIpcStatus.Delivered,
+            HeavyModManagerIpcStatus.Delivered,
             RemoteControl.InterpretSendMessageTimeoutResult(new IntPtr(1), new IntPtr(1), 0));
         Assert.Equal(
-            RemoteControl.HeavyModManagerIpcStatus.Rejected,
+            HeavyModManagerIpcStatus.Rejected,
             RemoteControl.InterpretSendMessageTimeoutResult(new IntPtr(1), IntPtr.Zero, 0));
 
         Assert.Equal(5000u, RemoteControl.ToWin32TimeoutMilliseconds(TimeSpan.FromSeconds(5)));
@@ -168,7 +169,7 @@ public class GameLaunchAndOsActionTests
         var previousIpc = RemoteControl.HeavyModManagerIpc;
         try
         {
-            var fakeIpc = new FakeHeavyModManagerIpc((message, timeout) => RemoteControl.HeavyModManagerIpcStatus.Delivered);
+            var fakeIpc = new FakeHeavyModManagerIpc((message, timeout) => HeavyModManagerIpcStatus.Delivered);
             RemoteControl.HeavyModManagerIpc = fakeIpc;
 
             Assert.True(RemoteControl.SendMessageToHeavyModManager("run BFBB GameCube HB01 my-mod"));
@@ -178,10 +179,10 @@ public class GameLaunchAndOsActionTests
 
             foreach (var status in new[]
             {
-                RemoteControl.HeavyModManagerIpcStatus.NotRunning,
-                RemoteControl.HeavyModManagerIpcStatus.Rejected,
-                RemoteControl.HeavyModManagerIpcStatus.TimedOut,
-                RemoteControl.HeavyModManagerIpcStatus.Failed,
+                HeavyModManagerIpcStatus.NotRunning,
+                HeavyModManagerIpcStatus.Rejected,
+                HeavyModManagerIpcStatus.TimedOut,
+                HeavyModManagerIpcStatus.Failed,
             })
             {
                 RemoteControl.HeavyModManagerIpc = new FakeHeavyModManagerIpc((_, _) => status);
@@ -229,7 +230,7 @@ public class GameLaunchAndOsActionTests
                 expectedModId);
 
             // 1. Delivered: completes without invoking Dolphin or mutating SB.INI.
-            var deliveredIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.Delivered);
+            var deliveredIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.Delivered);
             var deliveredProcessController = new FakeNoOpProcessController();
             await RemoteControl.RunGameAsync(
                 GameVersion.BFBB,
@@ -248,7 +249,7 @@ public class GameLaunchAndOsActionTests
             Assert.Equal(initialIniContent, File.ReadAllText(iniPath));
 
             // 2. TimedOut: throws actionable TimeoutException, does not retry, does not fall back to Dolphin.
-            var timedOutIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.TimedOut);
+            var timedOutIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.TimedOut);
             var timedOutProcessController = new FakeNoOpProcessController();
             TimeoutException timeoutEx = await Assert.ThrowsAsync<TimeoutException>(() =>
                 RemoteControl.RunGameAsync(
@@ -267,7 +268,7 @@ public class GameLaunchAndOsActionTests
             Assert.Equal(initialIniContent, File.ReadAllText(iniPath));
 
             // 3. NotRunning: preserves Dolphin fallback (updates BOOT= and launches Dolphin).
-            var notRunningIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.NotRunning);
+            var notRunningIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.NotRunning);
             var fallbackProcessController = new FakeNoOpProcessController();
             await RemoteControl.RunGameAsync(
                 GameVersion.BFBB,
@@ -291,7 +292,7 @@ public class GameLaunchAndOsActionTests
                     GameVersion.BFBB,
                     Platform.GameCube,
                     hipPath,
-                    new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.NotRunning),
+                    new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.NotRunning),
                     new FakeNoOpProcessController(),
                     dolphinPath: null,
                     TimeSpan.FromSeconds(2),
@@ -303,7 +304,7 @@ public class GameLaunchAndOsActionTests
                     GameVersion.BFBB,
                     Platform.GameCube,
                     hipPath,
-                    new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.Rejected),
+                    new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.Rejected),
                     new FakeNoOpProcessController(),
                     dolphinPath: null,
                     TimeSpan.FromSeconds(2),
@@ -316,7 +317,7 @@ public class GameLaunchAndOsActionTests
                     GameVersion.BFBB,
                     Platform.GameCube,
                     hipPath,
-                    new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.Failed),
+                    new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.Failed),
                     new FakeNoOpProcessController(),
                     dolphinPath: null,
                     TimeSpan.FromSeconds(2),
@@ -352,7 +353,7 @@ public class GameLaunchAndOsActionTests
             File.WriteAllText(modJsonPath, "{}");
 
             // 1. Pre-canceled token must not invoke IPC at all.
-            var preCanceledIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.Delivered);
+            var preCanceledIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.Delivered);
             using (var preCanceledCts = new CancellationTokenSource())
             {
                 preCanceledCts.Cancel();
@@ -379,7 +380,7 @@ public class GameLaunchAndOsActionTests
                 ipcStarted.Set();
                 releaseIpc.Wait(TimeSpan.FromSeconds(5));
                 ipcFinished.Set();
-                return RemoteControl.HeavyModManagerIpcStatus.TimedOut;
+                return HeavyModManagerIpcStatus.TimedOut;
             });
 
             using var cts = new CancellationTokenSource();
@@ -435,7 +436,7 @@ public class GameLaunchAndOsActionTests
 
             // 1. Timeout reports Failed with TimeoutException and releases IsLaunching.
             Exception capturedError = null;
-            var timedOutIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.TimedOut);
+            var timedOutIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.TimedOut);
 
             GameLaunchStatus timeoutStatus = await coordinator.LaunchAsync(
                 target,
@@ -457,7 +458,7 @@ public class GameLaunchAndOsActionTests
             Assert.False(coordinator.IsLaunching);
 
             // 2. Subsequent launch succeeds instead of returning RejectedBusy.
-            var deliveredIpc = new FakeHeavyModManagerIpc((_, _) => RemoteControl.HeavyModManagerIpcStatus.Delivered);
+            var deliveredIpc = new FakeHeavyModManagerIpc((_, _) => HeavyModManagerIpcStatus.Delivered);
             GameLaunchStatus retryStatus = await coordinator.LaunchAsync(
                 target,
                 (launchTarget, ct) => RemoteControl.RunGameAsync(
@@ -482,7 +483,7 @@ public class GameLaunchAndOsActionTests
             {
                 ipcStarted.Set();
                 releaseIpc.Wait(TimeSpan.FromSeconds(5));
-                return RemoteControl.HeavyModManagerIpcStatus.TimedOut;
+                return HeavyModManagerIpcStatus.TimedOut;
             });
 
             Exception cancelError = null;
@@ -528,25 +529,25 @@ public class GameLaunchAndOsActionTests
         }
     }
 
-    private sealed class FakeHeavyModManagerIpc : RemoteControl.IHeavyModManagerIpc
+    private sealed class FakeHeavyModManagerIpc : IHeavyModManagerIpc
     {
-        private readonly Func<string, TimeSpan, RemoteControl.HeavyModManagerIpcStatus> handler;
+        private readonly Func<string, TimeSpan, HeavyModManagerIpcStatus> handler;
 
-        public FakeHeavyModManagerIpc(Func<string, TimeSpan, RemoteControl.HeavyModManagerIpcStatus> handler)
+        public FakeHeavyModManagerIpc(Func<string, TimeSpan, HeavyModManagerIpcStatus> handler)
         {
             this.handler = handler;
         }
 
         public List<(string Message, TimeSpan Timeout)> Calls { get; } = [];
 
-        public RemoteControl.HeavyModManagerIpcStatus SendMessage(string message, TimeSpan timeout)
+        public HeavyModManagerIpcStatus SendMessage(string message, TimeSpan timeout)
         {
             Calls.Add((message, timeout));
             return handler(message, timeout);
         }
     }
 
-    private sealed class FakeNoOpProcess : RemoteControl.IManagedProcess
+    private sealed class FakeNoOpProcess : IManagedProcess
     {
         public bool HasExited => true;
         public bool CloseMainWindow() => true;
@@ -555,13 +556,13 @@ public class GameLaunchAndOsActionTests
         public void Dispose() { }
     }
 
-    private sealed class FakeNoOpProcessController : RemoteControl.IProcessController
+    private sealed class FakeNoOpProcessController : IProcessController
     {
         public List<ProcessStartInfo> StartedProcesses { get; } = [];
 
-        public RemoteControl.IManagedProcess[] GetProcessesByName(string processName) => [];
+        public IManagedProcess[] GetProcessesByName(string processName) => [];
 
-        public RemoteControl.IManagedProcess Start(ProcessStartInfo startInfo)
+        public IManagedProcess Start(ProcessStartInfo startInfo)
         {
             StartedProcesses.Add(startInfo);
             return new FakeNoOpProcess();
