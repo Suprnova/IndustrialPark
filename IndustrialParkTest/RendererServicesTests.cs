@@ -144,6 +144,38 @@ public class RendererServicesTests
     }
 
     [Fact]
+    public void D3D11StateCache_CachesColorWriteDisabledBlendStateWithoutSelectionMaskOverride()
+    {
+        int factoryCalls = 0;
+        bool lastSelectionMaskMode = true;
+        var created = new List<TrackingDisposableBlendState>();
+        using var cache = new D3D11StateCache((desc, selectionMaskMode) =>
+        {
+            factoryCalls++;
+            lastSelectionMaskMode = selectionMaskMode;
+            var state = new TrackingDisposableBlendState(desc);
+            created.Add(state);
+            return state;
+        });
+
+        BlendState first = cache.GetOrCreateColorWriteDisabledBlendState(device: null);
+        BlendState second = cache.GetOrCreateColorWriteDisabledBlendState(device: null);
+
+        Assert.Same(first, second);
+        Assert.Equal(1, factoryCalls);
+        Assert.False(lastSelectionMaskMode);
+        Assert.Equal(1, cache.CachedBlendStateCount);
+
+        var captured = Assert.IsType<TrackingDisposableBlendState>(first).CapturedDescription.RenderTarget[0];
+        Assert.False(captured.IsBlendEnabled);
+        Assert.Equal((ColorWriteMaskFlags)0, captured.RenderTargetWriteMask);
+
+        cache.Dispose();
+        Assert.Equal(0, cache.CachedBlendStateCount);
+        Assert.All(created, s => Assert.True(s.WasDisposed));
+    }
+
+    [Fact]
     public void AssetRenderer_AddToRenderableLightKits_NormalizesCopyWithoutMutatingAsset()
     {
         var assetRenderer = new AssetRenderer();

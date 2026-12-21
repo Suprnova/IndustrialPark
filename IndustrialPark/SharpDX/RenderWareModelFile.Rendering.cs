@@ -244,6 +244,60 @@ public partial class RenderWareModelFile
         }
     }
 
+    private static void SetPiptBlendState(SharpDevice device, PipeInfo pipe)
+    {
+        if (pipe == null || (pipe.SourceBlend == BlendFactorType.None && pipe.DestinationBlend == BlendFactorType.None))
+            device.SetDefaultBlendState();
+        else
+            device.SetBlend(BlendOperation.Add, pipe.GetSharpBlendMode(true), pipe.GetSharpBlendMode(false));
+    }
+
+    private void DrawPiptSubsets(
+        SharpRenderer renderer,
+        SharpMesh mesh,
+        int atomicIndex,
+        Vector4 color,
+        bool isSelected,
+        PipeInfo pipe,
+        float alphaDiscard,
+        bool ignoreFog,
+        bool drawDualTexturePass)
+    {
+        mesh.Begin(renderer.device);
+        for (int j = 0; j < mesh.SubSets.Count; j++)
+        {
+            var subset = mesh.SubSets[j];
+            var subsetData = new FogLightSubsetRenderData
+            {
+                MaterialColor = ApplyMaterialTint(subset.DiffuseColor, color),
+                SelectedObjectColor = (isSelected || highlightAtomic == atomicIndex || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
+                DiffuseMult = subset.DiffuseMult,
+                AmbientMult = subset.AmbientMult,
+                AlphaDiscard = alphaDiscard,
+                VertexColorEnable = renderer.RenderVertexColors &&
+                    subset.EnablePrelight &&
+                    ((pipe?.LightingMode == LightingMode.Prelight || pipe?.LightingMode == LightingMode.Both) ||
+                    (pipe?.LightingMode == LightingMode.LightKit && !renderer.frameLighting.HasSceneLightKit)),
+                LightingEnable = renderer.frameLighting.LightingAllowed && subset.EnableLights && pipe?.LightingMode != LightingMode.Prelight,
+                IgnoreFog = ignoreFog
+            };
+
+            renderer.UpdateFogLightSubsetBuffer(in subsetData);
+
+            renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
+
+            renderer.device.UpdateAllStates();
+
+            mesh.Draw(renderer.device, j);
+            if (drawDualTexturePass && subsetData.SelectedObjectColor == Vector4.Zero)
+                DrawDualTexturePass(renderer, mesh, j, renderer.fogLightDualShader, renderer.fogLightShader);
+        }
+#if DEBUG
+        SharpRenderer.TotalVerticesDrawn += mesh.VerticesAmount;
+        SharpRenderer.TotalAtomicsDrawn++;
+#endif
+    }
+
     public void RenderPipt(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, bool[] atomicFlags, Dictionary<uint, PipeInfo> pipeEntries)
     {
         var objectData = new FogLightObjectRenderData
@@ -265,97 +319,71 @@ public partial class RenderWareModelFile
         SharpRenderer.TotalObjectsDrawn++;
 #endif
 
-        for (int i = meshList.Count - 1; i >= 0; i--)
+        try
         {
-            if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
-                continue;
-
-            float alphaDiscard = 0f;
-            bool ignoreFog = false;
-            renderer.device.SetDefaultDepthState();
-            renderer.device.SetCullModeNone();
-
-            bool drawTwice = false;
-            if (pipeEntries.TryGetValue((uint)i, out PipeInfo pipe) || pipeEntries.TryGetValue(uint.MaxValue, out pipe))
+            for (int i = meshList.Count - 1; i >= 0; i--)
             {
-                alphaDiscard = pipe.AlphaDiscard / 255f;
+                if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
+                    continue;
 
-                if (pipe.SourceBlend == BlendFactorType.None && pipe.DestinationBlend == BlendFactorType.None)
-                {
-                    renderer.device.SetDefaultBlendState();
-                }
-                else
-                {
-                    renderer.device.SetBlend(BlendOperation.Add, pipe.GetSharpBlendMode(true), pipe.GetSharpBlendMode(false));
-                }
+                float alphaDiscard = 0f;
+                bool ignoreFog = false;
+                renderer.device.SetDefaultDepthState();
+                renderer.device.SetCullModeNone();
 
-                if (pipe.ZWriteMode != ZWriteMode.Enabled)
-                {
-                    renderer.device.DisableDepthBufferWrite();
-                    if (pipe.ZWriteMode == ZWriteMode.ZFirst)
-                        drawTwice = true;
-                }
-                if (pipe.IgnoreFog)
-                    ignoreFog = true;
-                if (pipe.CullMode >= PiptCullMode.Back)
-                {
-                    renderer.device.SetCullModeNormal();
-                    if (pipe.CullMode == PiptCullMode.BackThenFront)
-                        drawTwice = true;
-                }
-            }
-            else
-            {
-                renderer.device.SetDefaultBlendState();
-            }
-            renderer.device.ApplyRasterState();
+                bool hasPipe = pipeEntries.TryGetValue((uint)i, out PipeInfo pipe) || pipeEntries.TryGetValue(uint.MaxValue, out pipe);
+                bool backThenFront = hasPipe && pipe.CullMode == PiptCullMode.BackThenFront;
+                bool zFirst = hasPipe && pipe.ZWriteMode == ZWriteMode.ZFirst;
 
-            int passCount = drawTwice ? 2 : 1;
-            for (int pass = 0; pass < passCount; pass++)
-            {
-                if (pass == 1)
+                if (hasPipe)
                 {
-                    if (pipe.CullMode == PiptCullMode.BackThenFront)
-                        renderer.device.SetCullModeReverse();
-                    if (pipe.ZWriteMode == ZWriteMode.ZFirst)
-                        renderer.device.SetDefaultDepthState();
-                    renderer.device.ApplyRasterState();
+                    alphaDiscard = pipe.AlphaDiscard / 255f;
+
+                    if (pipe.ZWriteMode != ZWriteMode.Enabled && !zFirst)
+                        renderer.device.DisableDepthBufferWrite();
+                    if (pipe.IgnoreFog)
+                        ignoreFog = true;
+                    if (pipe.CullMode >= PiptCullMode.Back)
+                        renderer.device.SetCullModeNormal();
                 }
 
-                meshList[i].Begin(renderer.device);
-                for (int j = 0; j < meshList[i].SubSets.Count; j++)
+                renderer.device.ApplyRasterState();
+
+                int cullPassCount = backThenFront ? 2 : 1;
+                for (int cullPass = 0; cullPass < cullPassCount; cullPass++)
                 {
-                    var subset = meshList[i].SubSets[j];
-                    var subsetData = new FogLightSubsetRenderData
+                    if (cullPass == 1)
                     {
-                        MaterialColor = ApplyMaterialTint(subset.DiffuseColor, color),
-                        SelectedObjectColor = (isSelected || highlightAtomic == i || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
-                        DiffuseMult = subset.DiffuseMult,
-                        AmbientMult = subset.AmbientMult,
-                        AlphaDiscard = alphaDiscard,
-                        VertexColorEnable = renderer.RenderVertexColors &&
-                            subset.EnablePrelight &&
-                            ((pipe?.LightingMode == LightingMode.Prelight || pipe?.LightingMode == LightingMode.Both) ||
-                            (pipe?.LightingMode == LightingMode.LightKit && !renderer.frameLighting.HasSceneLightKit)),
-                        LightingEnable = renderer.frameLighting.LightingAllowed && subset.EnableLights && pipe?.LightingMode != LightingMode.Prelight,
-                        IgnoreFog = ignoreFog
-                    };
+                        renderer.device.SetCullModeReverse();
+                        renderer.device.ApplyRasterState();
+                    }
 
-                    renderer.UpdateFogLightSubsetBuffer(in subsetData);
+                    if (zFirst)
+                    {
+                        renderer.device.SetDefaultDepthState();
+                        renderer.device.SetBlendStateNoColorWrite();
+                        DrawPiptSubsets(renderer, meshList[i], i, color, isSelected, pipe, alphaDiscard, ignoreFog, drawDualTexturePass: false);
 
-                    renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
-
-                    renderer.device.UpdateAllStates();
-
-                    meshList[i].Draw(renderer.device, j);
-                    if (subsetData.SelectedObjectColor == Vector4.Zero)
-                        DrawDualTexturePass(renderer, meshList[i], j, renderer.fogLightDualShader, renderer.fogLightShader);
+                        SetPiptBlendState(renderer.device, pipe);
+                        renderer.device.SetDualPassDepthState();
+                        DrawPiptSubsets(renderer, meshList[i], i, color, isSelected, pipe, alphaDiscard, ignoreFog, drawDualTexturePass: true);
+                    }
+                    else
+                    {
+                        SetPiptBlendState(renderer.device, pipe);
+                        DrawPiptSubsets(renderer, meshList[i], i, color, isSelected, pipe, alphaDiscard, ignoreFog, drawDualTexturePass: true);
+                    }
                 }
-#if DEBUG
-                SharpRenderer.TotalVerticesDrawn += meshList[i].VerticesAmount;
-                SharpRenderer.TotalAtomicsDrawn++;
-#endif
             }
+        }
+        finally
+        {
+            renderer.device.SetDefaultBlendState();
+            renderer.device.ApplyBlendState();
+            renderer.device.SetDefaultDepthState();
+            renderer.device.ApplyDepthState();
+            renderer.device.SetCullModeDefault();
+            renderer.device.ApplyRasterState();
         }
     }
 }

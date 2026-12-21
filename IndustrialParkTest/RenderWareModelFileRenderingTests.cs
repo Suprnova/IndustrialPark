@@ -1,6 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
+using RenderWareFile.Sections;
 using SharpDX;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
@@ -13,6 +14,8 @@ using System.Runtime.CompilerServices;
 using Xunit;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 using DxTextureAddressMode = SharpDX.Direct3D11.TextureAddressMode;
+using PiptBlendFactorType = IndustrialPark.Assets.BlendFactorType;
+using RwBlendFactorType = RenderWareFile.Sections.BlendFactorType;
 
 namespace IndustrialParkTest;
 
@@ -59,13 +62,16 @@ public class RenderWareModelFileRenderingTests
         SharpDevice Device,
         RecordingPipelineStateBinder Binder,
         BlendState DefaultBlend,
+        BlendState DefaultMaskBlend,
         BlendState AlphaBlend,
         DepthStencilState DefaultDepth,
         DepthStencilState ReadOnlyDepth,
+        DepthStencilState DualPassDepth,
         RasterizerState RasterBack,
         RasterizerState RasterFront,
         RasterizerState RasterNone,
-        SamplerState SamplerWrap);
+        SamplerState SamplerWrap,
+        Dictionary<BlendState, (BlendStateDescription Description, bool SelectionMaskMode)> BlendDescriptions);
 
     private static T CreateStub<T>() where T : class =>
         (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
@@ -119,6 +125,8 @@ public class RenderWareModelFileRenderingTests
         var readOnlyDepth = CreateStub<DepthStencilState>();
         var dualPassDepth = CreateStub<DepthStencilState>();
 
+        var blendDescriptions = new Dictionary<BlendState, (BlendStateDescription Description, bool SelectionMaskMode)>();
+
         var device = new SharpDevice(
             binder,
             defaultBlend,
@@ -131,7 +139,12 @@ public class RenderWareModelFileRenderingTests
             noDepth,
             readOnlyDepth,
             dualPassDepth,
-            blendStateFactory: (_, _) => CreateStub<BlendState>());
+            blendStateFactory: (description, selectionMaskMode) =>
+            {
+                var state = CreateStub<BlendState>();
+                blendDescriptions[state] = (description, selectionMaskMode);
+                return state;
+            });
 
         var rasterBack = CreateStub<RasterizerState>();
         var rasterFront = CreateStub<RasterizerState>();
@@ -148,13 +161,16 @@ public class RenderWareModelFileRenderingTests
             device,
             binder,
             defaultBlend,
+            defaultMaskBlend,
             alphaBlend,
             defaultDepth,
             readOnlyDepth,
+            dualPassDepth,
             rasterBack,
             rasterFront,
             rasterNone,
-            samplerWrap);
+            samplerWrap,
+            blendDescriptions);
     }
 
     private static SharpRenderer CreateJspTestRenderer(TestDeviceContext ctx)
@@ -343,9 +359,11 @@ public class RenderWareModelFileRenderingTests
         Assert.Same(ctx.RasterFront, draws[1].Raster);
         Assert.Same(ctx.DefaultDepth, draws[1].Depth);
 
-        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        Assert.Equal(3, ctx.Binder.RasterizerStates.Count);
         Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
         Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[1]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[2]);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
     }
 
     [Fact]
@@ -358,25 +376,44 @@ public class RenderWareModelFileRenderingTests
         var pipe = new PipeInfoBFBB(GameVersion.BFBB)
         {
             CullMode = PiptCullMode.None,
-            ZWriteMode = ZWriteMode.ZFirst
+            ZWriteMode = ZWriteMode.ZFirst,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
         };
         var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
 
-        var draws = new List<(RasterizerState Raster, DepthStencilState Depth)>();
+        var draws = new List<(RasterizerState Raster, DepthStencilState Depth, BlendState Blend)>();
         ctx.Device.TestDrawCallback = (_, _) =>
-            draws.Add((ctx.Device.CurrentRasterState, ctx.Device.CurrentDepthState));
+            draws.Add((ctx.Device.CurrentRasterState, ctx.Device.CurrentDepthState, ctx.Device.CurrentBlendState));
 
         model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
 
         Assert.Equal(2, draws.Count);
-        Assert.Same(ctx.RasterNone, draws[0].Raster);
-        Assert.Same(ctx.ReadOnlyDepth, draws[0].Depth);
-        Assert.Same(ctx.RasterNone, draws[1].Raster);
-        Assert.Same(ctx.DefaultDepth, draws[1].Depth);
 
-        Assert.Equal(2, ctx.Binder.DepthStencilStates.Count);
-        Assert.Same(ctx.ReadOnlyDepth, ctx.Binder.DepthStencilStates[0]);
-        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[1]);
+        // Pass 0: depth-only prepass
+        Assert.Same(ctx.RasterNone, draws[0].Raster);
+        Assert.Same(ctx.DefaultDepth, draws[0].Depth);
+        Assert.True(ctx.BlendDescriptions.TryGetValue(draws[0].Blend, out var prepassBlend));
+        Assert.Equal((ColorWriteMaskFlags)0, prepassBlend.Description.RenderTarget[0].RenderTargetWriteMask);
+        Assert.False(prepassBlend.SelectionMaskMode);
+
+        // Pass 1: color pass with read-only LessEqual depth test and PIPT blend
+        Assert.Same(ctx.RasterNone, draws[1].Raster);
+        Assert.Same(ctx.DualPassDepth, draws[1].Depth);
+        Assert.True(ctx.BlendDescriptions.TryGetValue(draws[1].Blend, out var colorBlend));
+        Assert.Equal(ColorWriteMaskFlags.All, colorBlend.Description.RenderTarget[0].RenderTargetWriteMask);
+        Assert.True(colorBlend.Description.RenderTarget[0].IsBlendEnabled);
+        Assert.Equal(BlendOption.SourceAlpha, colorBlend.Description.RenderTarget[0].SourceBlend);
+        Assert.Equal(BlendOption.InverseSourceAlpha, colorBlend.Description.RenderTarget[0].DestinationBlend);
+
+        Assert.Equal(3, ctx.Binder.DepthStencilStates.Count);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[0]);
+        Assert.Same(ctx.DualPassDepth, ctx.Binder.DepthStencilStates[1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[2]);
+
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
     }
 
     [Fact]
@@ -389,27 +426,219 @@ public class RenderWareModelFileRenderingTests
         var pipe = new PipeInfoBFBB(GameVersion.BFBB)
         {
             CullMode = PiptCullMode.BackThenFront,
-            ZWriteMode = ZWriteMode.ZFirst
+            ZWriteMode = ZWriteMode.ZFirst,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
         };
         var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
 
-        var draws = new List<(RasterizerState Raster, DepthStencilState Depth)>();
+        var draws = new List<(RasterizerState Raster, DepthStencilState Depth, BlendState Blend)>();
         ctx.Device.TestDrawCallback = (_, _) =>
-            draws.Add((ctx.Device.CurrentRasterState, ctx.Device.CurrentDepthState));
+            draws.Add((ctx.Device.CurrentRasterState, ctx.Device.CurrentDepthState, ctx.Device.CurrentBlendState));
+
+        model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
+
+        Assert.Equal(4, draws.Count);
+
+        // Cull pass 0 (Back): depth prepass then color pass
+        Assert.Same(ctx.RasterBack, draws[0].Raster);
+        Assert.Same(ctx.DefaultDepth, draws[0].Depth);
+        Assert.Equal((ColorWriteMaskFlags)0, ctx.BlendDescriptions[draws[0].Blend].Description.RenderTarget[0].RenderTargetWriteMask);
+
+        Assert.Same(ctx.RasterBack, draws[1].Raster);
+        Assert.Same(ctx.DualPassDepth, draws[1].Depth);
+        Assert.Equal(ColorWriteMaskFlags.All, ctx.BlendDescriptions[draws[1].Blend].Description.RenderTarget[0].RenderTargetWriteMask);
+
+        // Cull pass 1 (Front): depth prepass then color pass
+        Assert.Same(ctx.RasterFront, draws[2].Raster);
+        Assert.Same(ctx.DefaultDepth, draws[2].Depth);
+        Assert.Same(draws[0].Blend, draws[2].Blend);
+
+        Assert.Same(ctx.RasterFront, draws[3].Raster);
+        Assert.Same(ctx.DualPassDepth, draws[3].Depth);
+        Assert.Same(draws[1].Blend, draws[3].Blend);
+
+        Assert.Equal(3, ctx.Binder.RasterizerStates.Count);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
+        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[1]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[2]);
+
+        Assert.Equal(5, ctx.Binder.DepthStencilStates.Count);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[0]);
+        Assert.Same(ctx.DualPassDepth, ctx.Binder.DepthStencilStates[1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[2]);
+        Assert.Same(ctx.DualPassDepth, ctx.Binder.DepthStencilStates[3]);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[4]);
+
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+    }
+
+    [Fact]
+    public void RenderPipt_ZFirst_SkipsDualTexturePassDuringDepthPrepassAndUploadsAlphaDiscard()
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+
+        var wrapSettings = new SharpDevice.SamplerSettings(DxTextureAddressMode.Wrap, DxTextureAddressMode.Wrap);
+        var diffuseTex = CreateStub<ShaderResourceView>();
+        diffuseTex.Tag = wrapSettings;
+        var dualTex = CreateStub<ShaderResourceView>();
+        dualTex.Tag = wrapSettings;
+        var dualEffect = new MaterialEffectDualTextures
+        {
+            SourceBlendMode = RwBlendFactorType.SourceAlpha,
+            DestBlendMode = RwBlendFactorType.InverseSourceAlpha
+        };
+
+        var mesh = CreateStubMesh(
+        [
+            new SharpSubSet(0, 3, diffuseTex, Vector4.One, "diff0")
+            {
+                DualTextureEffect = dualEffect,
+                DualTextureMap = dualTex
+            }
+        ]);
+        var model = new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>());
+        model.AddToMeshList(mesh);
+
+        var uploadedSubsets = new List<FogLightSubsetRenderData>();
+        renderer._shaderPipeline.FogLightSubsetUploadOverride = data => uploadedSubsets.Add(data);
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.Back,
+            ZWriteMode = ZWriteMode.ZFirst,
+            AlphaDiscard = 128
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        var draws = new List<(DepthStencilState Depth, BlendState Blend, PixelShader PixelShader, int UploadCountAtDraw)>();
+        ctx.Device.TestDrawCallback = (_, _) =>
+            draws.Add((ctx.Device.CurrentDepthState, ctx.Device.CurrentBlendState, ctx.Binder.PixelShaders[^1], uploadedSubsets.Count));
+
+        model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
+
+        // Expect 3 draws: depth prepass (base shader), color pass (base shader), dual-texture pass (dual shader)
+        Assert.Equal(3, draws.Count);
+        Assert.Same(ctx.DefaultDepth, draws[0].Depth);
+        Assert.Equal((ColorWriteMaskFlags)0, ctx.BlendDescriptions[draws[0].Blend].Description.RenderTarget[0].RenderTargetWriteMask);
+        Assert.Same(renderer.fogLightShader.PixelShader, draws[0].PixelShader);
+        Assert.Equal(1, draws[0].UploadCountAtDraw);
+
+        Assert.Same(ctx.DualPassDepth, draws[1].Depth);
+        Assert.Same(ctx.DefaultBlend, draws[1].Blend);
+        Assert.Same(renderer.fogLightShader.PixelShader, draws[1].PixelShader);
+
+        Assert.Same(ctx.DualPassDepth, draws[2].Depth);
+        Assert.Same(renderer.fogLightDualShader.PixelShader, draws[2].PixelShader);
+
+        // AlphaDiscard must be uploaded before the depth prepass draw (deduplicated on identical color pass)
+        var uploaded = Assert.Single(uploadedSubsets);
+        Assert.Equal(128 / 255f, uploaded.AlphaDiscard, precision: 5);
+    }
+
+    [Fact]
+    public void RenderPipt_ZFirst_SelectionMaskMode_KeepsColorWriteMaskNoneDuringDepthPrepass()
+    {
+        var ctx = CreateTestDevice();
+        ctx.Device.SelectionMaskMode = true;
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.None,
+            ZWriteMode = ZWriteMode.ZFirst,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        var draws = new List<(DepthStencilState Depth, BlendState Blend)>();
+        ctx.Device.TestDrawCallback = (_, _) =>
+            draws.Add((ctx.Device.CurrentDepthState, ctx.Device.CurrentBlendState));
 
         model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
 
         Assert.Equal(2, draws.Count);
-        Assert.Same(ctx.RasterBack, draws[0].Raster);
-        Assert.Same(ctx.ReadOnlyDepth, draws[0].Depth);
-        Assert.Same(ctx.RasterFront, draws[1].Raster);
-        Assert.Same(ctx.DefaultDepth, draws[1].Depth);
 
-        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
-        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
-        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[1]);
-        Assert.Equal(2, ctx.Binder.DepthStencilStates.Count);
-        Assert.Same(ctx.ReadOnlyDepth, ctx.Binder.DepthStencilStates[0]);
-        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[1]);
+        // Depth prepass must still have zero color write mask and selectionMaskMode == false
+        var prepassBlend = ctx.BlendDescriptions[draws[0].Blend];
+        Assert.Same(ctx.DefaultDepth, draws[0].Depth);
+        Assert.Equal((ColorWriteMaskFlags)0, prepassBlend.Description.RenderTarget[0].RenderTargetWriteMask);
+        Assert.False(prepassBlend.SelectionMaskMode);
+
+        // Color pass uses selectionMaskMode == true with full write mask
+        var colorBlend = ctx.BlendDescriptions[draws[1].Blend];
+        Assert.Same(ctx.DualPassDepth, draws[1].Depth);
+        Assert.Equal(ColorWriteMaskFlags.All, colorBlend.Description.RenderTarget[0].RenderTargetWriteMask);
+        Assert.True(colorBlend.SelectionMaskMode);
+
+        // Restored default blend respects SelectionMaskMode
+        Assert.Same(ctx.DefaultMaskBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultMaskBlend, ctx.Binder.BlendStates[^1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+    }
+
+    [Fact]
+    public void RenderPipt_RestoresDefaultStates_OnNormalCompletion()
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.None,
+            ZWriteMode = ZWriteMode.Disabled,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        int drawCount = 0;
+        ctx.Device.TestDrawCallback = (_, _) => drawCount++;
+
+        model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
+
+        Assert.Equal(1, drawCount);
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultBlend, ctx.Binder.BlendStates[^1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[^1]);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[^1]);
+    }
+
+    [Fact]
+    public void RenderPipt_RestoresDefaultStates_OnExceptionExit()
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.None,
+            ZWriteMode = ZWriteMode.Disabled,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        ctx.Device.TestDrawCallback = (_, _) => throw new InvalidOperationException("Simulated PIPT draw failure");
+
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+            model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries)));
+
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultBlend, ctx.Binder.BlendStates[^1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[^1]);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[^1]);
     }
 }
