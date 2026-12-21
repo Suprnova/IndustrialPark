@@ -2699,4 +2699,431 @@ public class AssimpIOTests
         };
         return [world];
     }
+
+    private sealed class ReadOnlyVertexList(Vertex3[] items) : IReadOnlyList<Vertex3>
+    {
+        public Vertex3 this[int index] => items[index];
+        public int Count => items.Length;
+        public IEnumerator<Vertex3> GetEnumerator() => ((IEnumerable<Vertex3>)items).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
+    }
+
+    [Fact]
+    public void ComputeBoundingBoxAndSphere_EmptySingleAndMultiVertex_MatchSharpDxFromPoints()
+    {
+        Vertex3[] emptyArray = [];
+        List<Vertex3> emptyList = [];
+        IReadOnlyList<Vertex3> emptyReadOnly = new ReadOnlyVertexList(emptyArray);
+
+        Assert.Equal(default(SharpDX.BoundingBox), AssimpMathAndMaterialHelpers.ComputeBoundingBox((Vertex3[])null));
+        Assert.Equal(default(SharpDX.BoundingBox), AssimpMathAndMaterialHelpers.ComputeBoundingBox((IReadOnlyList<Vertex3>)null));
+        Assert.Equal(default(SharpDX.BoundingBox), AssimpMathAndMaterialHelpers.ComputeBoundingBox(emptyArray));
+        Assert.Equal(default(SharpDX.BoundingBox), AssimpMathAndMaterialHelpers.ComputeBoundingBox(emptyList));
+        Assert.Equal(default(SharpDX.BoundingBox), AssimpMathAndMaterialHelpers.ComputeBoundingBox(emptyReadOnly));
+
+        Assert.Equal(default(SharpDX.BoundingSphere), AssimpMathAndMaterialHelpers.ComputeBoundingSphere((Vertex3[])null));
+        Assert.Equal(default(SharpDX.BoundingSphere), AssimpMathAndMaterialHelpers.ComputeBoundingSphere((IReadOnlyList<Vertex3>)null));
+        Assert.Equal(default(SharpDX.BoundingSphere), AssimpMathAndMaterialHelpers.ComputeBoundingSphere(emptyArray));
+        Assert.Equal(default(SharpDX.BoundingSphere), AssimpMathAndMaterialHelpers.ComputeBoundingSphere(emptyList));
+        Assert.Equal(default(SharpDX.BoundingSphere), AssimpMathAndMaterialHelpers.ComputeBoundingSphere(emptyReadOnly));
+
+        Vertex3[] singleArray = [new Vertex3(1.5f, -2.25f, 3.75f)];
+        SharpDX.Vector3[] singleVectors = [new SharpDX.Vector3(1.5f, -2.25f, 3.75f)];
+        SharpDX.BoundingBox expectedSingleBox = SharpDX.BoundingBox.FromPoints(singleVectors);
+        SharpDX.BoundingSphere expectedSingleSphere = SharpDX.BoundingSphere.FromPoints(singleVectors);
+
+        Assert.Equal(expectedSingleBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(singleArray));
+        Assert.Equal(expectedSingleBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(new List<Vertex3>(singleArray)));
+        Assert.Equal(expectedSingleBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(new ReadOnlyVertexList(singleArray)));
+
+        Assert.Equal(expectedSingleSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(singleArray));
+        Assert.Equal(expectedSingleSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(new List<Vertex3>(singleArray)));
+        Assert.Equal(expectedSingleSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(new ReadOnlyVertexList(singleArray)));
+
+        var multiArray = new Vertex3[128];
+        var multiVectors = new SharpDX.Vector3[128];
+        for (int i = 0; i < multiArray.Length; i++)
+        {
+            float x = ((i * 37) % 101 - 50) * 0.375f;
+            float y = ((i * 53) % 89 - 44) * 0.625f;
+            float z = ((i * 71) % 97 - 48) * 0.25f;
+            multiArray[i] = new Vertex3(x, y, z);
+            multiVectors[i] = new SharpDX.Vector3(x, y, z);
+        }
+
+        SharpDX.BoundingBox expectedMultiBox = SharpDX.BoundingBox.FromPoints(multiVectors);
+        SharpDX.BoundingSphere expectedMultiSphere = SharpDX.BoundingSphere.FromPoints(multiVectors);
+
+        Assert.Equal(expectedMultiBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(multiArray));
+        Assert.Equal(expectedMultiBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(new List<Vertex3>(multiArray)));
+        Assert.Equal(expectedMultiBox, AssimpMathAndMaterialHelpers.ComputeBoundingBox(new ReadOnlyVertexList(multiArray)));
+
+        Assert.Equal(expectedMultiSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(multiArray));
+        Assert.Equal(expectedMultiSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(new List<Vertex3>(multiArray)));
+        Assert.Equal(expectedMultiSphere, AssimpMathAndMaterialHelpers.ComputeBoundingSphere(new ReadOnlyVertexList(multiArray)));
+    }
+
+    [Fact]
+    public void ComputeBoundingBoxAndSphere_AfterWarmup_AllocateZeroBytes()
+    {
+        var array = new Vertex3[10_000];
+        for (int i = 0; i < array.Length; i++)
+            array[i] = new Vertex3((i % 100) * 0.5f, (i / 100) * 0.5f, (i % 19) * 0.25f);
+
+        var list = new List<Vertex3>(array);
+        IReadOnlyList<Vertex3> readOnlyList = new ReadOnlyVertexList(array);
+
+        // Warmup JIT and type initializers
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingBox(array);
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingBox(list);
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingBox(readOnlyList);
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(array);
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(list);
+        _ = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(readOnlyList);
+
+        long MeasureAlloc(Action action)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            action();
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        SharpDX.BoundingBox boxSink = default;
+        SharpDX.BoundingSphere sphereSink = default;
+
+        Assert.Equal(0L, MeasureAlloc(() => boxSink = AssimpMathAndMaterialHelpers.ComputeBoundingBox(array)));
+        Assert.Equal(0L, MeasureAlloc(() => boxSink = AssimpMathAndMaterialHelpers.ComputeBoundingBox(list)));
+        Assert.Equal(0L, MeasureAlloc(() => boxSink = AssimpMathAndMaterialHelpers.ComputeBoundingBox(readOnlyList)));
+        Assert.Equal(0L, MeasureAlloc(() => sphereSink = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(array)));
+        Assert.Equal(0L, MeasureAlloc(() => sphereSink = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(list)));
+        Assert.Equal(0L, MeasureAlloc(() => sphereSink = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(readOnlyList)));
+
+        Assert.True(boxSink.Maximum.X > boxSink.Minimum.X);
+        Assert.True(sphereSink.Radius > 0f);
+    }
+
+    [Fact]
+    public void WorldToScene_InterleavedMaterialsAndPartialChannels_PreservesGeometryAndPreSizesExactly()
+    {
+        // Vertices 0..5; material 0 and material 2 are interleaved and share vertices 1 and 2.
+        // UVs only cover indices 0..3 (so vertices 4 and 5 trigger padding on mat 2).
+        var sector = new AtomicSector_0009
+        {
+            atomicSectorStruct = new AtomicSectorStruct_0001
+            {
+                numVertices = 6,
+                numTriangles = 4,
+                vertexArray =
+                [
+                    new Vertex3(0f, 0f, 0f),
+                    new Vertex3(1f, 0f, 0f),
+                    new Vertex3(0f, 1f, 0f),
+                    new Vertex3(2f, 0f, 0f),
+                    new Vertex3(2f, 1f, 0f),
+                    new Vertex3(3f, 0f, 0f)
+                ],
+                uvArray =
+                [
+                    new Vertex2(0.1f, 0.2f),
+                    new Vertex2(0.3f, 0.4f),
+                    new Vertex2(0.5f, 0.6f),
+                    new Vertex2(0.7f, 0.8f)
+                ],
+                colorArray =
+                [
+                    new RenderWareFile.Color(10, 20, 30, 255),
+                    new RenderWareFile.Color(40, 50, 60, 255),
+                    new RenderWareFile.Color(70, 80, 90, 255),
+                    new RenderWareFile.Color(100, 110, 120, 255),
+                    new RenderWareFile.Color(130, 140, 150, 255),
+                    new RenderWareFile.Color(160, 170, 180, 255)
+                ],
+                triangleArray =
+                [
+                    new RenderWareFile.Triangle(0, 0, 1, 2), // mat 0: verts 0, 1, 2
+                    new RenderWareFile.Triangle(2, 4, 1, 2), // mat 2: verts 4 (no UV), 1 (UV -> pads vert 4), 2
+                    new RenderWareFile.Triangle(0, 1, 3, 2), // mat 0 revisited (interleaved): adds vert 3 -> total 4 unique
+                    new RenderWareFile.Triangle(2, 2, 5, 4)  // mat 2 revisited (interleaved): adds vert 5 (no UV -> pads) -> total 4 unique
+                ]
+            },
+            atomicSectorExtension = new Extension_0003()
+        };
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008([
+                CreateMaterial("w_mat0"),
+                CreateMaterial("w_unused"),
+                CreateMaterial("w_mat2")
+            ]),
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003()
+        };
+
+        Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
+
+        Assert.Equal(2, scene.MeshCount);
+
+        Mesh m0 = scene.Meshes[0];
+        Assert.Equal(0, m0.MaterialIndex);
+        Assert.Equal(4, m0.VertexCount);
+        Assert.Equal(2, m0.FaceCount);
+        Assert.Equal(m0.VertexCount, m0.Vertices.Capacity);
+        Assert.Equal(m0.FaceCount, m0.Faces.Capacity);
+        Assert.Equal(m0.VertexCount, m0.TextureCoordinateChannels[0].Capacity);
+        Assert.Equal(m0.VertexCount, m0.VertexColorChannels[0].Capacity);
+        Assert.Equal([0, 1, 2], m0.Faces[0].Indices);
+        Assert.Equal([1, 3, 2], m0.Faces[1].Indices);
+
+        Mesh m2 = scene.Meshes[1];
+        Assert.Equal(2, m2.MaterialIndex);
+        Assert.Equal(4, m2.VertexCount);
+        Assert.Equal(2, m2.FaceCount);
+        Assert.Equal(m2.VertexCount, m2.Vertices.Capacity);
+        Assert.Equal(m2.FaceCount, m2.Faces.Capacity);
+        Assert.Equal(m2.VertexCount, m2.TextureCoordinateChannels[0].Count);
+        Assert.Equal(m2.VertexCount, m2.TextureCoordinateChannels[0].Capacity);
+        Assert.Equal(m2.VertexCount, m2.VertexColorChannels[0].Capacity);
+        Assert.Equal([0, 1, 2], m2.Faces[0].Indices);
+        Assert.Equal([2, 3, 0], m2.Faces[1].Indices);
+        // Vertex 0 of m2 came from sector vertex 4 (out of uvArray bounds -> padded to 0,0,0)
+        AssertVector3Near(new SharpDX.Vector3(0f, 0f, 0f), m2.TextureCoordinateChannels[0][0]);
+        // Vertex 1 of m2 came from sector vertex 1 (in uvArray bounds)
+        AssertVector3Near(new SharpDX.Vector3(0.3f, 0.4f, 0f), m2.TextureCoordinateChannels[0][1]);
+        // Vertex 3 of m2 came from sector vertex 5 (out of uvArray bounds -> padded to 0,0,0)
+        AssertVector3Near(new SharpDX.Vector3(0f, 0f, 0f), m2.TextureCoordinateChannels[0][3]);
+    }
+
+    [Fact]
+    public void ClumpToScene_GeoTrianglesAndBinMeshListAndStrip_PreSizeChannelsExactlyAndMatchGeometry()
+    {
+        Vertex3[] vertices =
+        [
+            new Vertex3(0f, 0f, 0f),
+            new Vertex3(1f, 0f, 0f),
+            new Vertex3(0f, 1f, 0f),
+            new Vertex3(1f, 1f, 0f),
+            new Vertex3(2f, 0f, 0f),
+            new Vertex3(2f, 1f, 0f)
+        ];
+        Vertex3[] normals =
+        [
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 0f, 1f),
+            new Vertex3(0f, 1f, 0f),
+            new Vertex3(0f, 1f, 0f)
+        ];
+        Vertex2[] uv0 =
+        [
+            new Vertex2(0f, 0f), new Vertex2(1f, 0f), new Vertex2(0f, 1f),
+            new Vertex2(1f, 1f), new Vertex2(0.5f, 0f), new Vertex2(0.5f, 1f)
+        ];
+        Vertex2[] uv1 =
+        [
+            new Vertex2(0.2f, 0.1f), new Vertex2(0.4f, 0.1f), new Vertex2(0.2f, 0.3f),
+            new Vertex2(0.4f, 0.3f), new Vertex2(0.6f, 0.1f), new Vertex2(0.6f, 0.3f)
+        ];
+        RenderWareFile.Color[] colors =
+        [
+            new RenderWareFile.Color(255, 0, 0, 255),
+            new RenderWareFile.Color(0, 255, 0, 255),
+            new RenderWareFile.Color(0, 0, 255, 255),
+            new RenderWareFile.Color(255, 255, 0, 255),
+            new RenderWareFile.Color(0, 255, 255, 255),
+            new RenderWareFile.Color(255, 0, 255, 255)
+        ];
+
+        Material_0007[] MakeMaterials() => [CreateMaterial("c_mat0"), CreateMaterial("c_mat1")];
+
+        GeometryFlags allFlags = GeometryFlags.rpGEOMETRYPOSITIONS
+            | GeometryFlags.rpGEOMETRYNORMALS
+            | GeometryFlags.rpGEOMETRYTEXTURED
+            | GeometryFlags.rpGEOMETRYTEXTURED2
+            | GeometryFlags.rpGEOMETRYPRELIT;
+
+        // 1. geo.triangles path (interleaved materials: mat 0 -> mat 1 -> mat 0)
+        // mat 0: (0,1,2) and (2,1,3) -> 4 unique vertices
+        // mat 1: (1,4,3) and (3,4,5) -> 4 unique vertices
+        Clump_0010 geoClump = new Clump_0010(
+            new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            new GeometryList_001A([
+                new Geometry_000F(
+                    new MaterialList_0008(MakeMaterials()),
+                    new GeometryStruct_0001
+                    {
+                        geometryFlags = allFlags,
+                        numTriangles = 4,
+                        numVertices = vertices.Length,
+                        numMorphTargets = 1,
+                        triangles =
+                        [
+                            new RenderWareFile.Triangle(0, 0, 1, 2),
+                            new RenderWareFile.Triangle(1, 1, 4, 3),
+                            new RenderWareFile.Triangle(0, 2, 1, 3),
+                            new RenderWareFile.Triangle(1, 3, 4, 5)
+                        ],
+                        textCoords = uv0,
+                        textCoords2 = uv1,
+                        vertexColors = colors,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = vertices, normals = normals }]
+                    },
+                    new Extension_0003())
+            ]),
+            [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            new Extension_0003());
+
+        // 2. BinMeshPLG_050E TriangleList path (interleaved bins)
+        var binListPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 3,
+            totalIndexCount = 12,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 0, indexCount = 3, vertexIndices = [0, 1, 2] },
+                new BinMesh { materialIndex = 1, indexCount = 6, vertexIndices = [1, 4, 3, 3, 4, 5] },
+                new BinMesh { materialIndex = 0, indexCount = 3, vertexIndices = [2, 1, 3] }
+            ]
+        };
+        Clump_0010 binListClump = new Clump_0010(
+            new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            new GeometryList_001A([
+                new Geometry_000F(
+                    new MaterialList_0008(MakeMaterials()),
+                    new GeometryStruct_0001
+                    {
+                        geometryFlags = allFlags,
+                        numTriangles = 0,
+                        numVertices = vertices.Length,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        textCoords = uv0,
+                        textCoords2 = uv1,
+                        vertexColors = colors,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = vertices, normals = normals }]
+                    },
+                    new Extension_0003([binListPlg]))
+            ]),
+            [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            new Extension_0003());
+
+        // 3. BinMeshPLG_050E TriangleStrip path (includes degenerate stitch + alternating winding)
+        // Strip [0, 1, 2, 3]: i=2 (even) -> (0,1,2); i=3 (odd) -> (2,1,3)
+        // Strip [1, 4, 3, 3, 5]: i=2 -> (1,4,3); i=3 -> (4,3,3) deg; i=4 -> (3,3,5) deg; let's use [1, 4, 3, 5] -> i=2 (1,4,3), i=3 (3,4,5)
+        var binStripPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleStrip,
+            numMeshes = 2,
+            totalIndexCount = 9,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 0, indexCount = 5, vertexIndices = [0, 1, 2, 3, 3] }, // trailing degenerate
+                new BinMesh { materialIndex = 1, indexCount = 4, vertexIndices = [1, 4, 3, 5] }
+            ]
+        };
+        Clump_0010 binStripClump = new Clump_0010(
+            new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            new GeometryList_001A([
+                new Geometry_000F(
+                    new MaterialList_0008(MakeMaterials()),
+                    new GeometryStruct_0001
+                    {
+                        geometryFlags = allFlags,
+                        numTriangles = 0,
+                        numVertices = vertices.Length,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        textCoords = uv0,
+                        textCoords2 = uv1,
+                        vertexColors = colors,
+                        morphTargets = [new MorphTarget { hasVertices = 1, hasNormals = 1, vertices = vertices, normals = normals }]
+                    },
+                    new Extension_0003([binStripPlg]))
+            ]),
+            [new Atomic_0014 { atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender), atomicExtension = new Extension_0003() }],
+            new Extension_0003());
+
+        Scene geoScene = Assimp_IO.BuildExportScene([geoClump], ".png", SharpDX.Matrix.Identity);
+        Scene binListScene = Assimp_IO.BuildExportScene([binListClump], ".png", SharpDX.Matrix.Identity);
+        Scene binStripScene = Assimp_IO.BuildExportScene([binStripClump], ".png", SharpDX.Matrix.Identity);
+
+        foreach (Scene s in new[] { geoScene, binListScene, binStripScene })
+        {
+            Assert.Equal(2, s.MeshCount);
+            foreach (Mesh mesh in s.Meshes)
+            {
+                Assert.Equal(4, mesh.VertexCount);
+                Assert.Equal(2, mesh.FaceCount);
+                Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
+                Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
+                Assert.Equal(mesh.VertexCount, mesh.Normals.Capacity);
+                Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
+                Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[1].Capacity);
+                Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
+            }
+        }
+
+        // Exact geometry equivalence across all three paths
+        for (int m = 0; m < 2; m++)
+        {
+            Mesh expected = geoScene.Meshes[m];
+            foreach (Mesh actual in new[] { binListScene.Meshes[m], binStripScene.Meshes[m] })
+            {
+                Assert.Equal(expected.MaterialIndex, actual.MaterialIndex);
+                Assert.Equal(expected.Vertices, actual.Vertices);
+                Assert.Equal(expected.Normals, actual.Normals);
+                Assert.Equal(expected.TextureCoordinateChannels[0], actual.TextureCoordinateChannels[0]);
+                Assert.Equal(expected.TextureCoordinateChannels[1], actual.TextureCoordinateChannels[1]);
+                Assert.Equal(expected.VertexColorChannels[0], actual.VertexColorChannels[0]);
+                Assert.Equal(expected.Faces.Count, actual.Faces.Count);
+                for (int f = 0; f < expected.Faces.Count; f++)
+                    Assert.Equal(expected.Faces[f].Indices, actual.Faces[f].Indices);
+            }
+        }
+    }
+
+    [Fact]
+    public void SceneBuilders_LargeMultiMaterialWorkload_PreSizeAllActiveChannelsWithoutResizeChurn()
+    {
+        RWSection[] worldWorkload = CreateSyntheticWorldBspWorkload(vertexCount: 15_000, materialCount: 12);
+        RWSection[] binWorkload = CreateSyntheticBinMeshWorkload(vertexCount: 12_000, materialCount: 8);
+
+        // Warmup ArrayPool and JIT
+        _ = Assimp_IO.BuildExportScene(worldWorkload, ".png", SharpDX.Matrix.Identity);
+        _ = Assimp_IO.BuildExportScene(binWorkload, ".png", SharpDX.Matrix.Identity);
+
+        long beforeWorld = GC.GetAllocatedBytesForCurrentThread();
+        Scene worldScene = Assimp_IO.BuildExportScene(worldWorkload, ".png", SharpDX.Matrix.Identity);
+        long worldAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeWorld;
+
+        Assert.Equal(12, worldScene.MeshCount);
+        foreach (Mesh mesh in worldScene.Meshes)
+        {
+            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
+        }
+
+        long beforeBin = GC.GetAllocatedBytesForCurrentThread();
+        Scene binScene = Assimp_IO.BuildExportScene(binWorkload, ".png", SharpDX.Matrix.Identity);
+        long binAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBin;
+
+        Assert.Equal(8, binScene.MeshCount);
+        foreach (Mesh mesh in binScene.Meshes)
+        {
+            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Normals.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
+        }
+
+        // Deterministic allocation ceilings (well below unsized resize-churn baselines)
+        Assert.InRange(worldAlloc, 1L, 6_000_000L);
+        Assert.InRange(binAlloc, 1L, 5_500_000L);
+    }
 }

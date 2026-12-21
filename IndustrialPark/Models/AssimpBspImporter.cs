@@ -47,9 +47,7 @@ internal static class AssimpBspImporter
         Vertex3[] vertices = morphTarget.vertices ?? [];
         RenderWareFile.Triangle[] triangles = geometryStruct.triangles ?? [];
 
-        SharpDX.BoundingBox bounds = vertices.Length > 0
-            ? SharpDX.BoundingBox.FromPoints(vertices.Select(v => new SharpDX.Vector3(v.X, v.Y, v.Z)).ToArray())
-            : default;
+        SharpDX.BoundingBox bounds = AssimpMathAndMaterialHelpers.ComputeBoundingBox(vertices);
 
         WorldFlags worldFlags = (WorldFlags)0x00010000 | WorldFlags.UseLighting | WorldFlags.WorldSectorsOverlap;
         if (geometryStruct.GeometryTristrip)
