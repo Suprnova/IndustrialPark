@@ -319,10 +319,10 @@ public class EvilHopContainerAdapterTests : IDisposable
         var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
 
-        var busStop = new DynaGObjectBusStop("typed_busstop", 0u, 0u, 0u);
-        uint id = busStop.assetID;
-        byte[] bytes = busStop.Serialize(Endianness.Little);
-        var record = new AssetRecord("typed_busstop", AssetKind.FromDynamic(DynamicKind.BusStop), AssetFlags.SourceFile, bytes, GameVersion.BFBB, Platform.PlayStation2);
+        var emptyRecord = new AssetRecord("typed_busstop", AssetKind.FromDynamic(DynamicKind.BusStop), AssetFlags.SourceFile, [], GameVersion.BFBB, Platform.PlayStation2);
+        Assert.True(EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(emptyRecord, GameVersion.BFBB, Platform.PlayStation2, out var record));
+        uint id = record.AssetID;
+        byte[] bytes = record.Data;
         archive.AddNewAsset(record, layer);
 
         string path = Path.Combine(directory, "typed_dyna.hip");
