@@ -27,6 +27,53 @@ public class CoordinatorExclusionAndArchiveGuardTests
         return archive;
     }
 
+    private sealed class DedicatedThreadUiDispatcher : IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> queue = new();
+        private readonly Thread thread;
+
+        public int ThreadId => thread.ManagedThreadId;
+
+        public DedicatedThreadUiDispatcher()
+        {
+            thread = new Thread(Pump)
+            {
+                IsBackground = true,
+                Name = "TestUiDispatcher"
+            };
+            thread.Start();
+        }
+
+        public bool TryPost(Action action)
+        {
+            if (action == null)
+                return false;
+
+            try
+            {
+                queue.Add(action);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private void Pump()
+        {
+            foreach (Action work in queue.GetConsumingEnumerable())
+                work();
+        }
+
+        public void Dispose()
+        {
+            queue.CompleteAdding();
+            thread.Join(TimeSpan.FromSeconds(5));
+            queue.Dispose();
+        }
+    }
+
     private static (
         AsyncOperationRunner Runner,
         ArchiveEditorTeardownCoordinator Teardown,
@@ -36,7 +83,9 @@ public class CoordinatorExclusionAndArchiveGuardTests
         Action<bool> setHostUiEnabled = null,
         Action disposeUiResources = null,
         Action<bool> disposeArchive = null,
-        Action disposeCoordinators = null)
+        Action disposeCoordinators = null,
+        Func<Action, bool> tryPostToUiThread = null,
+        Action onDeferredArchiveDisposalSkipped = null)
     {
         var runner = new AsyncOperationRunner();
         ArchiveEditorTeardownCoordinator teardown = null;
@@ -56,7 +105,9 @@ public class CoordinatorExclusionAndArchiveGuardTests
                 host?.CancelAndDrainAsync(ct) ?? Task.CompletedTask),
             disposeUiResources: disposeUiResources,
             disposeArchiveAndSubscriptions: disposeArchive,
-            disposeCoordinators: disposeCoordinators);
+            disposeCoordinators: disposeCoordinators,
+            tryPostToUiThread: tryPostToUiThread,
+            onDeferredArchiveDisposalSkipped: onDeferredArchiveDisposalSkipped);
 
         ioCoordinator = new ArchiveIoCoordinator(
             setUiInteractive: setIoUiInteractive,
@@ -255,16 +306,37 @@ public class CoordinatorExclusionAndArchiveGuardTests
     [Fact]
     public async Task TeardownCoordinator_DisposeSynchronously_DefersArchiveDisposalUntilGuardedOperationFinishes()
     {
+        using var uiDispatcher = new DedicatedThreadUiDispatcher();
         var events = new List<string>();
+        var eventsGate = new object();
         var archiveDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int? archiveDisposeThreadId = null;
+        bool? archiveDisposedOnThreadPool = null;
+        int skippedCount = 0;
+
+        void RecordEvent(string name)
+        {
+            lock (eventsGate)
+                events.Add(name);
+        }
+
         var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
-            disposeUiResources: () => events.Add("dispose-ui"),
-            disposeArchive: _ => events.Add("dispose-archive"),
+            disposeUiResources: () => RecordEvent("dispose-ui"),
+            disposeArchive: _ =>
+            {
+                archiveDisposeThreadId = Environment.CurrentManagedThreadId;
+                archiveDisposedOnThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+                RecordEvent("dispose-archive");
+                archiveDisposed.TrySetResult();
+            },
             disposeCoordinators: () =>
             {
-                events.Add("dispose-coordinators");
-                archiveDisposed.TrySetResult();
-            });
+                RecordEvent("dispose-coordinators");
+                coordinatorsDisposed.TrySetResult();
+            },
+            tryPostToUiThread: uiDispatcher.TryPost,
+            onDeferredArchiveDisposalSkipped: () => Interlocked.Increment(ref skippedCount));
 
         using (runner)
         using (ioCoordinator)
@@ -277,7 +349,7 @@ public class CoordinatorExclusionAndArchiveGuardTests
             {
                 started.TrySetResult();
                 await release.Task;
-                events.Add("guarded-finished");
+                RecordEvent("guarded-finished");
             });
 
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -285,14 +357,27 @@ public class CoordinatorExclusionAndArchiveGuardTests
             teardown.DisposeSynchronously();
             Assert.True(teardown.IsClosing);
             Assert.False(teardown.IsTeardownComplete);
-            Assert.Equal(["dispose-ui"], events);
+            lock (eventsGate)
+                Assert.Equal(["dispose-ui"], events);
 
             release.TrySetResult();
             await guardedTask;
-            await archiveDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await Task.WhenAll(archiveDisposed.Task, coordinatorsDisposed.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             Assert.True(teardown.IsTeardownComplete);
-            Assert.Equal(["dispose-ui", "guarded-finished", "dispose-archive", "dispose-coordinators"], events);
+            Assert.False(teardown.DeferredArchiveDisposalSkipped);
+            Assert.Equal(0, skippedCount);
+            Assert.Equal(uiDispatcher.ThreadId, archiveDisposeThreadId);
+            Assert.False(archiveDisposedOnThreadPool);
+            lock (eventsGate)
+            {
+                Assert.Equal(4, events.Count);
+                Assert.Equal("dispose-ui", events[0]);
+                Assert.Equal("guarded-finished", events[1]);
+                Assert.Contains("dispose-archive", events);
+                Assert.Contains("dispose-coordinators", events);
+            }
         }
     }
 
