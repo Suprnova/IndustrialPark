@@ -694,6 +694,241 @@ public class AssetEditorAndToolHardeningTests
         Assert.Null(DiscordRPCController.FindFocusedEditor<FakeEditorState>(null, static _ => false, static _ => true));
     }
 
+    [Fact]
+    public void DiscordRPCController_SetPresence_NullArchiveAndMissingClient_DoNotSendOrMutateCachedState()
+    {
+        var previousSender = DiscordRPCController.PresenceSender;
+        var previousTimestamp = DiscordRPCController.currentTimestamp;
+        try
+        {
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.PresenceSender = null;
+            var initialTimestamp = new Timestamps(DateTime.UtcNow.AddMinutes(-5));
+            DiscordRPCController.currentArchiveEditor = "hb01.hip";
+            DiscordRPCController.alreadyIdling = false;
+            DiscordRPCController.currentTimestamp = initialTimestamp;
+
+            // 1. Without a client or test sender, SetPresence returns early without mutating state.
+            DiscordRPCController.SetPresence(idling: true);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(initialTimestamp, DiscordRPCController.currentTimestamp);
+
+            using var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+            DiscordRPCController.ExecuteSetPresence("jf01.hip", archive, null, idling: false, sendPresence: null);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(initialTimestamp, DiscordRPCController.currentTimestamp);
+
+            // 2. With a test sender, an ArchiveEditor whose archive is null must return early without sending or mutating state.
+            var sent = new List<RichPresence>();
+            DiscordRPCController.PresenceSender = sent.Add;
+
+            var nullArchiveEditor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            var ex = Record.Exception((Action)(() => DiscordRPCController.SetPresence(nullArchiveEditor, idling: false)));
+            Assert.Null(ex);
+            Assert.Empty(sent);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(initialTimestamp, DiscordRPCController.currentTimestamp);
+
+            // 3. ExecuteSetPresence also guards null archive directly without sending or mutating state.
+            DiscordRPCController.ExecuteSetPresence("jf01.hip", null, null, idling: false, sent.Add);
+            Assert.Empty(sent);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(initialTimestamp, DiscordRPCController.currentTimestamp);
+        }
+        finally
+        {
+            DiscordRPCController.PresenceSender = previousSender;
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.currentTimestamp = previousTimestamp;
+        }
+    }
+
+    [Fact]
+    public void DiscordRPCController_ExecuteSetPresence_ActiveFailureDefersCommitRetriesAndSuppressesDuplicates()
+    {
+        var previousSender = DiscordRPCController.PresenceSender;
+        var previousTimestamp = DiscordRPCController.currentTimestamp;
+        try
+        {
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.PresenceSender = null;
+            var initialTimestamp = new Timestamps(DateTime.UtcNow.AddMinutes(-10));
+            DiscordRPCController.currentArchiveEditor = string.Empty;
+            DiscordRPCController.alreadyIdling = true;
+            DiscordRPCController.currentTimestamp = initialTimestamp;
+
+            using var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+
+            var sent = new List<RichPresence>();
+            bool shouldThrow = true;
+            void Send(RichPresence presence)
+            {
+                if (shouldThrow)
+                    throw new InvalidOperationException("Simulated RPC failure");
+                sent.Add(presence);
+            }
+
+            // First attempt throws -> cached state must remain unchanged.
+            DiscordRPCController.ExecuteSetPresence("hb01.hip", archive, null, idling: false, Send);
+            Assert.Empty(sent);
+            Assert.True(DiscordRPCController.alreadyIdling);
+            Assert.Equal(string.Empty, DiscordRPCController.currentArchiveEditor);
+            Assert.Same(initialTimestamp, DiscordRPCController.currentTimestamp);
+
+            // Second attempt succeeds -> retries automatically and commits cached state.
+            shouldThrow = false;
+            DiscordRPCController.ExecuteSetPresence("hb01.hip", archive, null, idling: false, Send);
+            var firstSent = Assert.Single(sent);
+            Assert.Equal("Editing a BFBB level", firstSent.Details);
+            Assert.Equal("hb01.hip - GameCube", firstSent.State);
+            Assert.Equal("bfbb", firstSent.Assets.LargeImageKey);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.NotSame(initialTimestamp, DiscordRPCController.currentTimestamp);
+            Assert.Same(DiscordRPCController.currentTimestamp, firstSent.Timestamps);
+
+            // Third attempt with identical editor text is suppressed after success.
+            DiscordRPCController.ExecuteSetPresence("hb01.hip", archive, null, idling: false, Send);
+            Assert.Single(sent);
+        }
+        finally
+        {
+            DiscordRPCController.PresenceSender = previousSender;
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.currentTimestamp = previousTimestamp;
+        }
+    }
+
+    [Fact]
+    public void DiscordRPCController_ExecuteSetPresence_PreservesTimestampForSameLevelAndHandlesShortOrNullText()
+    {
+        var previousSender = DiscordRPCController.PresenceSender;
+        var previousTimestamp = DiscordRPCController.currentTimestamp;
+        try
+        {
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.PresenceSender = null;
+            DiscordRPCController.currentArchiveEditor = null;
+            DiscordRPCController.alreadyIdling = false;
+            DiscordRPCController.currentTimestamp = null;
+
+            using var archive = new Archive(Platform.PlayStation2, GameVersion.N100F, DateTime.UtcNow, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+
+            var sent = new List<RichPresence>();
+            bool shouldThrow = false;
+            void Send(RichPresence presence)
+            {
+                if (shouldThrow)
+                    throw new InvalidOperationException("Transient pipe error");
+                sent.Add(presence);
+            }
+
+            // Null currentArchiveEditor and short (<4 char) editor text must not throw.
+            var shortEx = Record.Exception((Action)(() => DiscordRPCController.ExecuteSetPresence("ab", archive, null, idling: false, Send)));
+            Assert.Null(shortEx);
+            Assert.Single(sent);
+            Assert.Equal("ab", DiscordRPCController.currentArchiveEditor);
+            Assert.Equal("ab - PS2", sent[0].State);
+
+            // Transition to hb01.hip sets a new timestamp.
+            DiscordRPCController.ExecuteSetPresence("hb01.hip", archive, null, idling: false, Send);
+            Assert.Equal(2, sent.Count);
+            var levelTimestamp = DiscordRPCController.currentTimestamp;
+            Assert.NotNull(levelTimestamp);
+
+            // Transient failure when switching to same-level hb01.hop preserves cached state.
+            shouldThrow = true;
+            DiscordRPCController.ExecuteSetPresence("hb01.hop", archive, null, idling: false, Send);
+            Assert.Equal(2, sent.Count);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(levelTimestamp, DiscordRPCController.currentTimestamp);
+
+            // Retry for hb01.hop succeeds and preserves the same-level timestamp.
+            shouldThrow = false;
+            DiscordRPCController.ExecuteSetPresence("hb01.hop", archive, null, idling: false, Send);
+            Assert.Equal(3, sent.Count);
+            Assert.Equal("hb01.hop", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(levelTimestamp, DiscordRPCController.currentTimestamp);
+            Assert.Same(levelTimestamp, sent[2].Timestamps);
+
+            // Switching to a different level prefix updates the timestamp.
+            DiscordRPCController.ExecuteSetPresence("jf01.hip", archive, null, idling: false, Send);
+            Assert.Equal(4, sent.Count);
+            Assert.Equal("jf01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.NotSame(levelTimestamp, DiscordRPCController.currentTimestamp);
+            Assert.Same(DiscordRPCController.currentTimestamp, sent[3].Timestamps);
+
+            // Null archiveText is normalized to string.Empty without throwing.
+            var nullTextEx = Record.Exception((Action)(() => DiscordRPCController.ExecuteSetPresence(null, archive, null, idling: false, Send)));
+            Assert.Null(nullTextEx);
+            Assert.Equal(5, sent.Count);
+            Assert.Equal(string.Empty, DiscordRPCController.currentArchiveEditor);
+        }
+        finally
+        {
+            DiscordRPCController.PresenceSender = previousSender;
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.currentTimestamp = previousTimestamp;
+        }
+    }
+
+    [Fact]
+    public void DiscordRPCController_SetPresence_IdleFailureDefersAlreadyIdlingRetriesAndSuppressesDuplicates()
+    {
+        var previousSender = DiscordRPCController.PresenceSender;
+        var previousTimestamp = DiscordRPCController.currentTimestamp;
+        try
+        {
+            DiscordRPCController.CleanupResources();
+            var activeTimestamp = new Timestamps(DateTime.UtcNow.AddMinutes(-3));
+            DiscordRPCController.currentArchiveEditor = "hb01.hip";
+            DiscordRPCController.alreadyIdling = false;
+            DiscordRPCController.currentTimestamp = activeTimestamp;
+
+            var sent = new List<RichPresence>();
+            bool shouldThrow = true;
+            DiscordRPCController.PresenceSender = presence =>
+            {
+                if (shouldThrow)
+                    throw new InvalidOperationException("Simulated idle RPC failure");
+                sent.Add(presence);
+            };
+
+            // First idle attempt throws -> alreadyIdling stays false and prior state is preserved.
+            DiscordRPCController.SetPresence(idling: true);
+            Assert.Empty(sent);
+            Assert.False(DiscordRPCController.alreadyIdling);
+            Assert.Equal("hb01.hip", DiscordRPCController.currentArchiveEditor);
+            Assert.Same(activeTimestamp, DiscordRPCController.currentTimestamp);
+
+            // Second idle attempt succeeds -> commits idle state.
+            shouldThrow = false;
+            DiscordRPCController.SetPresence(idling: true);
+            var idleSent = Assert.Single(sent);
+            Assert.Equal("Idling", idleSent.Details);
+            Assert.Null(idleSent.State);
+            Assert.Equal("icon", idleSent.Assets.LargeImageKey);
+            Assert.True(DiscordRPCController.alreadyIdling);
+            Assert.Equal(string.Empty, DiscordRPCController.currentArchiveEditor);
+            Assert.NotSame(activeTimestamp, DiscordRPCController.currentTimestamp);
+            Assert.Same(DiscordRPCController.currentTimestamp, idleSent.Timestamps);
+
+            // Third idle attempt is suppressed after success.
+            DiscordRPCController.SetPresence(idling: true);
+            Assert.Single(sent);
+        }
+        finally
+        {
+            DiscordRPCController.PresenceSender = previousSender;
+            DiscordRPCController.CleanupResources();
+            DiscordRPCController.currentTimestamp = previousTimestamp;
+        }
+    }
+
     #endregion
 
     #region InternalAssetEditor tooltip guard

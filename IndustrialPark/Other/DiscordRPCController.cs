@@ -1,6 +1,7 @@
 using DiscordRPC;
 using DiscordRPC.Logging;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,6 +33,7 @@ namespace IndustrialPark
         internal static Func<DiscordRpcClient> ClientFactory { get; set; }
         internal static bool AutoInitializeClient { get; set; } = true;
         internal static Action PollActiveWindowAction { get; set; }
+        internal static Action<RichPresence> PresenceSender { get; set; }
 
         internal static void CleanupResources()
         {
@@ -109,11 +111,14 @@ namespace IndustrialPark
         {
             try
             {
-                string details = "Idling";
-                string state, largeImageKey, largeImageText, game;
-                state = largeImageKey = largeImageText = game = string.Empty;
-                string smallImageKey = "icon";
-                string smallImageText = $"Industrial Park {new IPversion().version}";
+                Action<RichPresence> sendPresence = PresenceSender;
+                if (sendPresence == null)
+                {
+                    var activeClient = client;
+                    if (activeClient == null)
+                        return;
+                    sendPresence = activeClient.SetPresence;
+                }
 
                 if (!idling)
                 {
@@ -121,19 +126,77 @@ namespace IndustrialPark
                     if (archiveEditor == null || archiveEditor.IsDisposed || archiveEditor.Disposing)
                         return;
 
-                    alreadyIdling = false;
+                    var archive = archiveEditor.archive;
+                    if (archive == null)
+                        return;
+
+                    ExecuteSetPresence(
+                        archiveEditor.Text,
+                        archive,
+                        archiveEditor.GetCurrentFilePath,
+                        idling: false,
+                        sendPresence);
+                }
+                else
+                {
+                    ExecuteSetPresence(
+                        archiveText: null,
+                        archive: null,
+                        getCurrentFilePath: null,
+                        idling: true,
+                        sendPresence);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        internal static void ExecuteSetPresence(
+            string archiveText,
+            Archive archive,
+            Func<string> getCurrentFilePath,
+            bool idling,
+            Action<RichPresence> sendPresence)
+        {
+            if (sendPresence == null)
+                return;
+
+            try
+            {
+                string details = "Idling";
+                string state, largeImageKey, largeImageText, game;
+                state = largeImageKey = largeImageText = game = string.Empty;
+                string smallImageKey = "icon";
+                string smallImageText = $"Industrial Park {new IPversion().version}";
+
+                string nextArchiveEditor;
+                bool nextAlreadyIdling;
+                Timestamps nextTimestamp;
+
+                if (!idling)
+                {
+                    if (archive == null)
+                        return;
+
+                    string normalizedCurrentEditor = currentArchiveEditor ?? string.Empty;
+                    string normalizedArchiveText = archiveText ?? string.Empty;
 
                     // no point updating if it wasn't changed
-                    if (currentArchiveEditor == archiveEditor.Text)
+                    if (!alreadyIdling && normalizedCurrentEditor == normalizedArchiveText)
                         return;
-                    // additionally checking to maintain timestamp if in same level but different file
-                    if (currentArchiveEditor.Substring(0, currentArchiveEditor.Length > 4 ? 4 : currentArchiveEditor.Length) != archiveEditor.Text.Substring(0, archiveEditor.Text.Length > 4 ? 4 : archiveEditor.Text.Length))
-                    {
-                        currentTimestamp = Timestamps.Now;
-                    }
-                    currentArchiveEditor = archiveEditor.Text;
 
-                    game = GameHandler(archiveEditor);
+                    nextAlreadyIdling = false;
+                    nextArchiveEditor = normalizedArchiveText;
+                    nextTimestamp = currentTimestamp;
+
+                    // additionally checking to maintain timestamp if in same level but different file
+                    if (alreadyIdling || currentTimestamp == null || !HasSameLevelPrefix(normalizedCurrentEditor, normalizedArchiveText))
+                    {
+                        nextTimestamp = Timestamps.Now;
+                    }
+
+                    game = GameHandler(archive, getCurrentFilePath);
 
                     switch (game)
                     {
@@ -169,26 +232,27 @@ namespace IndustrialPark
                     // If no match, it's OK to prefix with "a".
                     details = $"Editing {("IU".IndexOf(game.ElementAt(0)) >= 0 || game.StartsWith("RO") ? $"an {game}" : $"a {game}")} level";
 
-                    state = FormatPresenceState(archiveEditor.Text, archiveEditor.archive.Platform);
+                    state = FormatPresenceState(normalizedArchiveText, archive.Platform);
                 }
                 else
                 {
                     if (alreadyIdling)
                         return;
-                    currentArchiveEditor = string.Empty;
-                    alreadyIdling = true;
-                    currentTimestamp = Timestamps.Now;
+
+                    nextArchiveEditor = string.Empty;
+                    nextAlreadyIdling = true;
+                    nextTimestamp = Timestamps.Now;
                     largeImageKey = smallImageKey;
                     largeImageText = smallImageText;
                     smallImageKey = "";
                     smallImageText = "";
                 }
 
-                client?.SetPresence(new RichPresence()
+                sendPresence(new RichPresence()
                 {
                     Details = details,
                     State = state,
-                    Timestamps = currentTimestamp,
+                    Timestamps = nextTimestamp,
                     Assets = new DiscordRPC.Assets()
                     {
                         LargeImageKey = largeImageKey == "icon" ? largeImageKey : GetLargeImageKey(game),
@@ -197,11 +261,22 @@ namespace IndustrialPark
                         SmallImageText = smallImageText
                     }
                 });
+
+                currentArchiveEditor = nextArchiveEditor;
+                alreadyIdling = nextAlreadyIdling;
+                currentTimestamp = nextTimestamp;
             }
             catch
             {
-
             }
+        }
+
+        private static bool HasSameLevelPrefix(string currentText, string nextText)
+        {
+            int currentPrefixLength = Math.Min(4, currentText.Length);
+            int nextPrefixLength = Math.Min(4, nextText.Length);
+            return currentPrefixLength == nextPrefixLength
+                && string.Compare(currentText, 0, nextText, 0, currentPrefixLength, StringComparison.Ordinal) == 0;
         }
 
         public static string GetGameDisplayKey(GameVersion? game, int? gameConfigIniId = null) => game switch
@@ -245,11 +320,14 @@ namespace IndustrialPark
             return string.IsNullOrEmpty(platformLabel) ? archiveText : $"{archiveText} - {platformLabel}";
         }
 
-        private static string GameHandler(ArchiveEditor archiveEditor)
+        private static string GameHandler(Archive archive, Func<string> getCurrentFilePath)
         {
-            GameVersion game = archiveEditor.archive.Game;
+            if (archive == null)
+                return GetGameDisplayKey(null);
+
+            GameVersion game = archive.Game;
             int? gameConfigIniId = game == GameVersion.Incredibles
-                ? ArchiveEditor.GetGameFromGameConfigIni(archiveEditor.GetCurrentFilePath())
+                ? ArchiveEditor.GetGameFromGameConfigIni(getCurrentFilePath?.Invoke())
                 : null;
             return GetGameDisplayKey(game, gameConfigIniId);
         }
