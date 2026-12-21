@@ -343,7 +343,9 @@ public partial class RenderWareModelFile
                         renderer.device.DisableDepthBufferWrite();
                     if (pipe.IgnoreFog)
                         ignoreFog = true;
-                    if (pipe.CullMode >= PiptCullMode.Back)
+                    if (backThenFront)
+                        renderer.device.SetCullModeReverse();
+                    else if (pipe.CullMode == PiptCullMode.Back)
                         renderer.device.SetCullModeNormal();
                 }
 
@@ -354,7 +356,7 @@ public partial class RenderWareModelFile
                 {
                     if (cullPass == 1)
                     {
-                        renderer.device.SetCullModeReverse();
+                        renderer.device.SetCullModeNormal();
                         renderer.device.ApplyRasterState();
                     }
 
