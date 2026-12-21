@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
@@ -662,6 +663,198 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(0, adapterLoaded.Hipb.HasNoLayers);
         Assert.False(adapterLoaded.Hipb.VersionMismatch);
         Assert.Empty(adapterLoaded.Hipb.LayerNames);
+
+        // Legacy Settings.ini without FormatProfile.* keys leaves FormatProfile null.
+        Assert.Null(adapterLoaded.FormatProfile);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F, Platform.PlayStation2)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube)]
+    [InlineData(GameVersion.Incredibles, Platform.Xbox)]
+    public void ExportToIni_WithExplicitRetailDefaultFormatProfile_MatchesHipHopFileByteForByte(
+        GameVersion game,
+        Platform platform)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var hipGame = ToHipGame(game);
+        var hipPlatform = ToHipPlatform(platform);
+
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 1, 2, 3, 4, 5, DateTimeKind.Utc), "Fri Jan 02 03:04:05 2004");
+        var pack = new Section_PACK
+        {
+            PVER = new Section_PVER(unchecked((int)package.SubVersion), unchecked((int)package.ClientVersion), unchecked((int)package.CompatVersion)),
+            PFLG = new Section_PFLG(unchecked((int)package.Flags)),
+            PCNT = new Section_PCNT(),
+            PCRT = new Section_PCRT(package.CreatedDate, package.CreatedDateString),
+            PMOD = new Section_PMOD(package.ModifiedDate),
+            PLAT = package.Platform == null
+                ? null
+                : new Section_PLAT
+                {
+                    targetPlatform = package.Platform.PlatformId,
+                    targetPlatformName = package.Platform.PlatformName,
+                    regionFormat = package.Platform.Region,
+                    language = package.Platform.Language,
+                    targetGame = package.Platform.GameName
+                }
+        };
+
+        var textRecord = new AssetRecord("retail_text", AssetType.Text, AssetFlags.SourceFile, [0x01, 0x02, 0x03], game, platform, "text/retail.txt", 0x12345678, alignment: 16);
+        var dict = new Section_DICT
+        {
+            ATOC = new Section_ATOC
+            {
+                AINF = new Section_AINF(0),
+                AHDRList =
+                [
+                    new Section_AHDR(
+                        textRecord.AssetID,
+                        HipAssetType.Text,
+                        AHDRFlags.SOURCE_FILE,
+                        new Section_ADBG(16, "retail_text", "text/retail.txt", 0x12345678),
+                        textRecord.Data,
+                        hipGame,
+                        hipPlatform)
+                ]
+            },
+            LTOC = new Section_LTOC
+            {
+                LINF = new Section_LINF(0),
+                LHDRList =
+                [
+                    new Section_LHDR
+                    {
+                        layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, game),
+                        assetIDlist = [textRecord.AssetID],
+                        LDBG = new Section_LDBG(-1)
+                    }
+                ]
+            }
+        };
+
+        string hipDir = Path.Combine(directory, $"retail_hip_{game}_{platform}");
+        string adapterDir = Path.Combine(directory, $"retail_adapter_{game}_{platform}");
+
+        var hipFile = new HipFile(hipGame, hipPlatform, pack, dict, new Section_HIPB());
+        hipFile.ToIni(hipDir, multiFolder: true, alphabetical: true);
+
+        var retailProfile = Serializer.Create(game, platform).Profile;
+        var container = new ArchiveContainer(
+            game,
+            platform,
+            package,
+            [textRecord],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [textRecord.AssetID], DebugValue = -1 }],
+            formatProfile: retailProfile);
+
+        adapter.ExportToIni(container, adapterDir, multiFolder: true, alphabetical: true);
+
+        string hipIni = File.ReadAllText(Path.Combine(hipDir, "Settings.ini"));
+        string adapterIni = File.ReadAllText(Path.Combine(adapterDir, "Settings.ini"));
+        Assert.Equal(hipIni, adapterIni);
+        Assert.DoesNotContain("FormatProfile.", adapterIni);
+    }
+
+    [Fact]
+    public void LoadFromIni_FormatProfileOverridesBeforeGame_AndPlatformFieldOrder_AreApplied()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        string iniDir = Path.Combine(directory, "ini_profile_order");
+        Directory.CreateDirectory(iniDir);
+        string iniPath = Path.Combine(iniDir, "Settings.ini");
+
+        File.WriteAllLines(iniPath,
+        [
+            "FormatProfile.PlatformFieldOrder=LanguageRegion",
+            "FormatProfile.UIHasForceAlphaWrite=False",
+            "FormatProfile.FlameEmitterHasSound=False",
+            "Game=Incredibles",
+            "IniVersion=2",
+            "PACK.PVER=2;655375;1",
+            "PACK.PFLG=46",
+            "PACK.PCRT=0;test",
+            "PACK.PLAT.Target=GC",
+            "PACK.PLAT.RegionFormat=NTSC",
+            "PACK.PLAT.Language=US Common",
+            "PACK.PLAT.TargetGame=Incredibles",
+            "DICT.ATOC.AINF=0",
+            "DICT.LTOC.LINF=0",
+        ]);
+
+        var loaded = adapter.LoadFromIni(iniPath);
+        Assert.Empty(loaded.Diagnostics);
+        Assert.Equal(GameVersion.Incredibles, loaded.Game);
+        Assert.Equal(Platform.GameCube, loaded.Platform);
+
+        var expected = Serializer.Create(GameVersion.Incredibles, Platform.GameCube).Profile with
+        {
+            PlatformFieldOrder = PlatformFieldOrder.LanguageRegion,
+            UIHasForceAlphaWrite = false,
+            FlameEmitterHasSound = false,
+        };
+        Assert.Equal(expected, loaded.FormatProfile);
+    }
+
+    [Fact]
+    public void LoadFromIni_MalformedAndUnknownFormatProfileEntries_ReportDiagnosticsWithoutThrowing()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        string iniDir = Path.Combine(directory, "ini_profile_diagnostics");
+        Directory.CreateDirectory(iniDir);
+        string iniPath = Path.Combine(iniDir, "Settings.ini");
+
+        File.WriteAllLines(iniPath,
+        [
+            "Game=Incredibles",
+            "IniVersion=2",
+            "PACK.PVER=2;655375;1",
+            "PACK.PFLG=46",
+            "PACK.PCRT=0;test",
+            "PACK.PLAT.Target=GC",
+            "PACK.PLAT.RegionFormat=NTSC",
+            "PACK.PLAT.Language=US Common",
+            "PACK.PLAT.TargetGame=Incredibles",
+            "FormatProfile.MissingEquals",
+            "FormatProfile.UnknownFlag=True",
+            "FormatProfile.UIHasForceAlphaWrite=NotABool",
+            "FormatProfile.PlatformFieldOrder=NotAnOrder",
+            "FormatProfile.FlameEmitterHasSound=False",
+            "DICT.ATOC.AINF=0",
+            "DICT.LTOC.LINF=0",
+        ]);
+
+        var callbackDiagnostics = new List<ArchiveDiagnostic>();
+        var loaded = adapter.LoadFromIni(iniPath, callbackDiagnostics.Add);
+
+        Assert.Equal(4, callbackDiagnostics.Count);
+        Assert.Equal(4, loaded.Diagnostics.Count);
+        Assert.Contains(loaded.Diagnostics, d => d.Code == "INI_INVALID_FORMAT_PROFILE" && d.Message.Contains("MissingEquals"));
+        Assert.Contains(loaded.Diagnostics, d => d.Code == "INI_UNKNOWN_FORMAT_PROFILE_KEY" && d.Message.Contains("UnknownFlag"));
+        Assert.Contains(loaded.Diagnostics, d => d.Code == "INI_INVALID_FORMAT_PROFILE" && d.Message.Contains("UIHasForceAlphaWrite"));
+        Assert.Contains(loaded.Diagnostics, d => d.Code == "INI_INVALID_FORMAT_PROFILE" && d.Message.Contains("PlatformFieldOrder"));
+
+        var expected = Serializer.Create(GameVersion.Incredibles, Platform.GameCube).Profile with
+        {
+            FlameEmitterHasSound = false,
+        };
+        Assert.Equal(expected, loaded.FormatProfile);
+
+        // When only invalid/unknown FormatProfile entries exist, FormatProfile stays null.
+        string onlyBadDir = Path.Combine(directory, "ini_profile_only_bad");
+        Directory.CreateDirectory(onlyBadDir);
+        string onlyBadPath = Path.Combine(onlyBadDir, "Settings.ini");
+        File.WriteAllLines(onlyBadPath,
+        [
+            "Game=BFBB",
+            "IniVersion=2",
+            "FormatProfile.UnknownFlag=True",
+            "FormatProfile.StreamDataHasPaddingField=InvalidBool",
+        ]);
+
+        var onlyBadLoaded = adapter.LoadFromIni(onlyBadPath);
+        Assert.Equal(2, onlyBadLoaded.Diagnostics.Count);
+        Assert.Null(onlyBadLoaded.FormatProfile);
     }
 
     [Theory]

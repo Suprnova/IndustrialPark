@@ -1458,11 +1458,93 @@ public class N100FPrototypeFormatProfileTests : IDisposable
 
             string iniFile = Path.Combine(iniDir, "Settings.ini");
             Assert.True(File.Exists(iniFile));
+            string iniText = File.ReadAllText(iniFile);
+            Assert.Contains("IniVersion=2", iniText);
+            Assert.Contains("FormatProfile.StreamDataHasPaddingField=False", iniText);
+            Assert.Contains("FormatProfile.EntityHasExtendedFields=False", iniText);
+            Assert.Contains("FormatProfile.LinkHasExtendedFields=False", iniText);
+            Assert.Contains("FormatProfile.TriggerHasDirectionAndFlags=False", iniText);
+            Assert.Contains("FormatProfile.CameraHasExtendedFields=False", iniText);
+            Assert.Contains("FormatProfile.AnimationTableHasStateSpeed=False", iniText);
+            Assert.Contains("FormatProfile.EnvironmentHasExtendedFields=False", iniText);
+            Assert.Contains("FormatProfile.NPCHasExtendedFields=False", iniText);
+
             var loadedIni = ArchiveContainerAdapter.Default.LoadFromIni(iniFile);
+            Assert.Empty(loadedIni.Diagnostics);
+            Assert.Equal(protoProfile with { Platform = null }, loadedIni.FormatProfile);
             var iniStart = Assert.Single(loadedIni.Assets, a => a.AssetID == 0xBC44C2B2u);
             var iniTrigger = Assert.Single(loadedIni.Assets, a => a.AssetID == 0xB0F021A9u);
             Assert.Equal(startBytes, iniStart.Data);
             Assert.Equal(triggerBytes, iniTrigger.Data);
+
+            // Verify INI import decodes prototype payloads via the restored FormatProfile.
+            var importTarget = CreatePrototypeArchive(protoProfile, (0x001239ADu, "ENV ", 0x2u, "ENV", Convert.FromHexString(Foo2EnvHex)));
+            try
+            {
+                var importedIds = importTarget.Transformer.ImportHip(iniFile, forceOverwrite: true).ToList();
+                Assert.Contains(0xBC44C2B2u, importedIds);
+                Assert.Contains(0xB0F021A9u, importedIds);
+                Assert.Equal(protoProfile, importTarget.GetHost(0xBC44C2B2u).FormatProfile);
+                Assert.Equal(startBytes, importTarget.GetHost(0xBC44C2B2u).ToAssetRecord().Data);
+                Assert.Equal(triggerBytes, importTarget.GetHost(0xB0F021A9u).ToAssetRecord().Data);
+            }
+            finally
+            {
+                importTarget.Dispose();
+            }
+
+            // Open Archive directly from loaded INI container (assigning Platform after LoadFromIni for N100F),
+            // save to binary HIP, verify STRM padding is stripped, and reopen cleanly.
+            loadedIni.Platform = Platform.PlayStation2;
+            Assert.Equal(protoProfile, loadedIni.FormatProfile);
+
+            var iniArchive = new Archive(loadedIni, iniFile, subscriptions: false, out List<AssetError> iniOpenErrors);
+            try
+            {
+                Assert.Empty(iniOpenErrors);
+                Assert.Equal(protoProfile, iniArchive.FormatProfile);
+
+                var iniStartHost = iniArchive.GetHost(0xBC44C2B2u);
+                Assert.True(iniStartHost.TryGetEvilHopAsset<PlayerAsset>(out var iniDecodedStart));
+                Assert.Equal(0x96E7F1D5u, iniDecodedStart.Physical.ModelId.Value);
+
+                var iniTriggerHost = iniArchive.GetHost(0xB0F021A9u);
+                Assert.True(iniTriggerHost.TryGetEvilHopAsset<TriggerAsset>(out var iniDecodedTrigger));
+                Assert.Single(iniDecodedTrigger.Links);
+                Assert.Equal(0x85C09C84u, iniDecodedTrigger.Links[0].DestinationAssetId.Value);
+
+                string savedFromIniPath = Path.Combine(directory, "SAVED_FROM_INI_PROTO.HIP");
+                iniArchive.Save(savedFromIniPath);
+
+                using (var savedStream = File.OpenRead(savedFromIniPath))
+                {
+                    var resniff = Serializer.Sniff(savedStream);
+                    Assert.NotNull(resniff.Profile);
+                    Assert.Equal(GameVersion.N100F, resniff.Profile.Game);
+                    Assert.False(resniff.Profile.StreamDataHasPaddingField);
+                }
+
+                var reopenedFromIni = Archive.Open(savedFromIniPath, new ArchiveOpenOptions
+                {
+                    Subscriptions = false,
+                    KnownPlatform = Platform.PlayStation2
+                });
+                try
+                {
+                    Assert.Empty(reopenedFromIni.Errors);
+                    Assert.Equal(protoProfile, reopenedFromIni.Archive.FormatProfile);
+                    Assert.Equal(startBytes, reopenedFromIni.Archive.GetHost(0xBC44C2B2u).ToAssetRecord().Data);
+                    Assert.Equal(triggerBytes, reopenedFromIni.Archive.GetHost(0xB0F021A9u).ToAssetRecord().Data);
+                }
+                finally
+                {
+                    reopenedFromIni.Archive.Dispose();
+                }
+            }
+            finally
+            {
+                iniArchive.Dispose();
+            }
         }
         finally
         {
@@ -1605,6 +1687,139 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         finally
         {
             randomizable.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Incredibles_Prototype20040719_ExportToIni_LoadFromIni_SaveAndReopen_PreserveFormatProfile()
+    {
+        FormatProfile retailProfile = Serializer.Create(GameVersion.Incredibles, Platform.GameCube).Profile;
+        Assert.True(retailProfile.UIHasForceAlphaWrite);
+        Assert.True(retailProfile.FlameEmitterHasSound);
+
+        FormatProfile protoProfile = retailProfile with
+        {
+            UIHasForceAlphaWrite = false,
+            FlameEmitterHasSound = false,
+        };
+
+        uint uiBoxId = AssetRecord.BKDRHash("PROTO_UIBOX");
+        var uiBoxTemplate = new AssetRecord
+        {
+            AssetID = uiBoxId,
+            AssetName = "PROTO_UIBOX",
+            AssetType = AssetType.Dynamic,
+            AssetKind = AssetKind.FromDynamic(DynamicKind.UIBox),
+            Game = GameVersion.Incredibles,
+            Platform = Platform.GameCube,
+        };
+        Assert.True(EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(
+            uiBoxTemplate, GameVersion.Incredibles, Platform.GameCube, out AssetRecord uiBoxRecord, protoProfile));
+        var uiBoxHost = AssetHost.FromRecord(uiBoxRecord, preferEvilHop: true, formatProfile: protoProfile);
+        var uiBox = Assert.IsType<UIBoxDynamicAsset>(uiBoxHost.EvilHopAsset);
+        uiBox.Physical.BorderWidth = 12.5f;
+        byte[] uiBoxBytes = AssetCodec.Write(uiBox, protoProfile);
+        uiBoxRecord = uiBoxRecord with { Data = uiBoxBytes, FileSize = uiBoxBytes.Length };
+
+        uint flameId = AssetRecord.BKDRHash("PROTO_FLAME");
+        var flameTemplate = new AssetRecord
+        {
+            AssetID = flameId,
+            AssetName = "PROTO_FLAME",
+            AssetType = AssetType.Dynamic,
+            AssetKind = AssetKind.FromDynamic(DynamicKind.FlameEmitter),
+            Game = GameVersion.Incredibles,
+            Platform = Platform.GameCube,
+        };
+        Assert.True(EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(
+            flameTemplate, GameVersion.Incredibles, Platform.GameCube, out AssetRecord flameRecord, protoProfile));
+        var flameHost = AssetHost.FromRecord(flameRecord, preferEvilHop: true, formatProfile: protoProfile);
+        var flame = Assert.IsType<FlameEmitterDynamicAsset>(flameHost.EvilHopAsset);
+        flame.Physical.Location = new Vector3(10f, 20f, 30f);
+        byte[] flameBytes = AssetCodec.Write(flame, protoProfile);
+        flameRecord = flameRecord with { Data = flameBytes, FileSize = flameBytes.Length };
+
+        var sourceArchive = new Archive(
+            Platform.GameCube,
+            GameVersion.Incredibles,
+            new DateTime(2004, 7, 19, 12, 0, 0, DateTimeKind.Utc),
+            "Mon Jul 19 12:00:00 2004",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            formatProfile: protoProfile);
+        try
+        {
+            sourceArchive.AddLayer(LayerType.Default);
+            sourceArchive.AddNewAssetHost(AssetHost.FromRecord(uiBoxRecord, preferEvilHop: true, formatProfile: protoProfile), 0);
+            sourceArchive.AddNewAssetHost(AssetHost.FromRecord(flameRecord, preferEvilHop: true, formatProfile: protoProfile), 0);
+
+            string iniDir = Path.Combine(directory, "INCREDIBLES_PROTO_INI");
+            sourceArchive.ExportToIni(iniDir);
+
+            string iniPath = Path.Combine(iniDir, "Settings.ini");
+            string iniText = File.ReadAllText(iniPath);
+            Assert.Contains("IniVersion=2", iniText);
+            Assert.Contains("FormatProfile.UIHasForceAlphaWrite=False", iniText);
+            Assert.Contains("FormatProfile.FlameEmitterHasSound=False", iniText);
+
+            var loadedIni = ArchiveContainerAdapter.Default.LoadFromIni(iniPath);
+            Assert.Empty(loadedIni.Diagnostics);
+            Assert.Equal(GameVersion.Incredibles, loadedIni.Game);
+            Assert.Equal(Platform.GameCube, loadedIni.Platform);
+            Assert.Equal(protoProfile, loadedIni.FormatProfile);
+
+            var iniArchive = new Archive(loadedIni, iniPath, subscriptions: false, out List<AssetError> openErrors);
+            try
+            {
+                Assert.Empty(openErrors);
+                Assert.Equal(protoProfile, iniArchive.FormatProfile);
+
+                var loadedUiBoxHost = iniArchive.GetHost(uiBoxId);
+                Assert.True(loadedUiBoxHost.TryGetEvilHopAsset<UIBoxDynamicAsset>(out var loadedUiBox));
+                Assert.Equal(12.5f, loadedUiBox.Physical.BorderWidth);
+                Assert.Equal(uiBoxBytes, loadedUiBoxHost.ToAssetRecord().Data);
+
+                var loadedFlameHost = iniArchive.GetHost(flameId);
+                Assert.True(loadedFlameHost.TryGetEvilHopAsset<FlameEmitterDynamicAsset>(out var loadedFlame));
+                AssertVector3Close(10f, 20f, 30f, loadedFlame.Physical.Location);
+                Assert.Equal(flameBytes, loadedFlameHost.ToAssetRecord().Data);
+
+                string savedHipPath = Path.Combine(directory, "INCREDIBLES_PROTO_SAVED.HIP");
+                iniArchive.Save(savedHipPath);
+
+                // Binary sniffer does not infer Incredibles prototype_2004-07-19 UI/FlameEmitter flags,
+                // so verify the saved binary archive preserves exact prototype payload bytes and reopens cleanly with protoProfile.
+                var reloadedContainer = ArchiveContainerAdapter.Default.Load(savedHipPath, knownGame: GameVersion.Incredibles);
+                Assert.Equal(uiBoxBytes, Assert.Single(reloadedContainer.Assets, a => a.AssetID == uiBoxId).Data);
+                Assert.Equal(flameBytes, Assert.Single(reloadedContainer.Assets, a => a.AssetID == flameId).Data);
+
+                reloadedContainer.FormatProfile = protoProfile;
+                var reopened = new Archive(reloadedContainer, savedHipPath, subscriptions: false, out List<AssetError> reopenErrors);
+                try
+                {
+                    Assert.Empty(reopenErrors);
+                    Assert.Equal(protoProfile, reopened.FormatProfile);
+                    Assert.True(reopened.GetHost(uiBoxId).TryGetEvilHopAsset<UIBoxDynamicAsset>(out var reopenedUiBox));
+                    Assert.Equal(12.5f, reopenedUiBox.Physical.BorderWidth);
+                    Assert.Equal(uiBoxBytes, reopened.GetHost(uiBoxId).ToAssetRecord().Data);
+                    Assert.True(reopened.GetHost(flameId).TryGetEvilHopAsset<FlameEmitterDynamicAsset>(out var reopenedFlame));
+                    AssertVector3Close(10f, 20f, 30f, reopenedFlame.Physical.Location);
+                    Assert.Equal(flameBytes, reopened.GetHost(flameId).ToAssetRecord().Data);
+                }
+                finally
+                {
+                    reopened.Dispose();
+                }
+            }
+            finally
+            {
+                iniArchive.Dispose();
+            }
+        }
+        finally
+        {
+            sourceArchive.Dispose();
         }
     }
 }
