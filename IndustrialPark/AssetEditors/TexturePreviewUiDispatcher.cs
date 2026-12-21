@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -10,11 +12,22 @@ internal enum UiPostStatus
     TeardownException,
 }
 
-internal sealed class TexturePreviewUiDispatcher
+internal sealed class TexturePreviewUiDispatcher : IDisposable
 {
+    private sealed class PendingBitmapLease(Bitmap bitmap)
+    {
+        private Bitmap bitmap = bitmap;
+
+        public Bitmap TryClaim() => Interlocked.Exchange(ref bitmap, null);
+    }
+
     private readonly Func<Action, bool> postToUi;
     private readonly Action<Bitmap> applyPreviewImage;
     private readonly Action clearPreviewImage;
+    private readonly object pendingBitmapsLock = new();
+    private readonly HashSet<PendingBitmapLease> pendingBitmaps = new();
+
+    private bool disposed;
 
     public TexturePreviewUiDispatcher(
         Func<Action, bool> postToUi,
@@ -25,6 +38,10 @@ internal sealed class TexturePreviewUiDispatcher
         this.applyPreviewImage = applyPreviewImage ?? throw new ArgumentNullException(nameof(applyPreviewImage));
         this.clearPreviewImage = clearPreviewImage ?? throw new ArgumentNullException(nameof(clearPreviewImage));
     }
+
+    public void CancelPendingBitmaps() => DisposeTrackedBitmaps(markDisposed: false);
+
+    public void Dispose() => DisposeTrackedBitmaps(markDisposed: true);
 
     public UiPostStatus TryPost(Action action)
     {
@@ -85,7 +102,25 @@ internal sealed class TexturePreviewUiDispatcher
         ArgumentNullException.ThrowIfNull(shouldApply);
         ArgumentNullException.ThrowIfNull(canClearOnRollback);
 
-        if (!shouldApply())
+        if (Volatile.Read(ref disposed) || !shouldApply())
+        {
+            bitmap?.Dispose();
+            return UiPostStatus.Rejected;
+        }
+
+        PendingBitmapLease lease = null;
+        bool isDisposed;
+        lock (pendingBitmapsLock)
+        {
+            isDisposed = disposed;
+            if (!isDisposed && bitmap != null)
+            {
+                lease = new PendingBitmapLease(bitmap);
+                pendingBitmaps.Add(lease);
+            }
+        }
+
+        if (isDisposed)
         {
             bitmap?.Dispose();
             return UiPostStatus.Rejected;
@@ -98,9 +133,18 @@ internal sealed class TexturePreviewUiDispatcher
             status = TryPost(() =>
             {
                 delegateEntered = true;
+
+                Bitmap claimedBitmap = null;
+                if (lease != null)
+                {
+                    claimedBitmap = TryClaimAndUntrack(lease);
+                    if (claimedBitmap == null)
+                        return;
+                }
+
                 if (!shouldApply())
                 {
-                    bitmap?.Dispose();
+                    claimedBitmap?.Dispose();
                     return;
                 }
 
@@ -110,9 +154,9 @@ internal sealed class TexturePreviewUiDispatcher
                 try
                 {
                     applyInvoked = true;
-                    applyPreviewImage(bitmap);
+                    applyPreviewImage(claimedBitmap);
                     ownershipTransferred = cache.TryApplyDecodedBitmap(
-                        bitmap,
+                        claimedBitmap,
                         fingerprint,
                         quickKey,
                         shouldApply,
@@ -132,7 +176,7 @@ internal sealed class TexturePreviewUiDispatcher
                         }
                         finally
                         {
-                            bitmap?.Dispose();
+                            claimedBitmap?.Dispose();
                         }
                     }
                 }
@@ -143,8 +187,8 @@ internal sealed class TexturePreviewUiDispatcher
         }
         finally
         {
-            if (status != UiPostStatus.Posted && !delegateEntered)
-                bitmap?.Dispose();
+            if (lease != null && status != UiPostStatus.Posted && !delegateEntered)
+                TryClaimAndUntrack(lease)?.Dispose();
         }
     }
 
@@ -172,5 +216,33 @@ internal sealed class TexturePreviewUiDispatcher
             cache.ClearAndTakeBitmap()?.Dispose();
 
         return status;
+    }
+
+    private Bitmap TryClaimAndUntrack(PendingBitmapLease lease)
+    {
+        Bitmap claimed = lease.TryClaim();
+        lock (pendingBitmapsLock)
+            pendingBitmaps.Remove(lease);
+        return claimed;
+    }
+
+    private void DisposeTrackedBitmaps(bool markDisposed)
+    {
+        PendingBitmapLease[] leasesToDispose;
+        lock (pendingBitmapsLock)
+        {
+            if (markDisposed)
+                disposed = true;
+
+            if (pendingBitmaps.Count == 0)
+                return;
+
+            leasesToDispose = new PendingBitmapLease[pendingBitmaps.Count];
+            pendingBitmaps.CopyTo(leasesToDispose);
+            pendingBitmaps.Clear();
+        }
+
+        foreach (PendingBitmapLease lease in leasesToDispose)
+            lease.TryClaim()?.Dispose();
     }
 }

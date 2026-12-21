@@ -101,6 +101,7 @@ public sealed class TexturePreviewController : IDisposable
         }
 
         snapshotCapturer.CancelPending();
+        uiDispatcher.CancelPendingBitmaps();
         Bitmap bitmapToDispose = cache.ClearAndTakeBitmap();
         previewRunner.Cancel();
         if (!isControllerDisposed)
@@ -145,6 +146,7 @@ public sealed class TexturePreviewController : IDisposable
         }
 
         snapshotCapturer.CancelPending();
+        uiDispatcher.Dispose();
         previewRunner.Cancel();
         previewRunner.Dispose();
         cache.Dispose();

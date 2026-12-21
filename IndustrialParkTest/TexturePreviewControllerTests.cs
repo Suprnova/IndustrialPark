@@ -1011,6 +1011,145 @@ public class TexturePreviewControllerTests
         Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
     }
 
+    [Theory]
+    [InlineData("HandleClose")]
+    [InlineData("Dispose")]
+    public async Task Teardown_DisposesInFlightQueuedBitmap_WhenPostToUiDropsDelegate(string teardownMode)
+    {
+        TextureNative_0015 tex = CreatePcRgbaTexture("dropped_teardown_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        int applyCalls = 0;
+        int postCalls = 0;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => tex,
+            postToUi: _ =>
+            {
+                postCalls++;
+                // Simulate UiThreadMarshaler.Post returning true after BeginInvoke and dropping the delegate on close/dispose.
+                return true;
+            },
+            applyPreviewImage: _ => applyCalls++,
+            clearPreviewImage: () => { },
+            decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+        await controller.RequestRefreshAsync();
+        Assert.Equal(1, postCalls);
+        Assert.Equal(2, decodedBitmap.Width);
+
+        if (teardownMode == "HandleClose")
+            controller.HandleClose();
+        else
+            controller.Dispose();
+
+        Assert.Equal(0, applyCalls);
+        Assert.False(controller.HasCachedBitmap);
+        Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+    }
+
+    [Fact]
+    public async Task Invalidate_DisposesInFlightQueuedBitmapImmediately_EvenIfDelegateNeverRuns()
+    {
+        TextureNative_0015 tex = CreatePcRgbaTexture("invalidate_dropped_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+        var uiQueue = new Queue<Action>();
+        int applyCalls = 0;
+        int clearCalls = 0;
+
+        using var controller = new TexturePreviewController(
+            isClosed: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            getLatestNative: () => tex,
+            postToUi: action =>
+            {
+                uiQueue.Enqueue(action);
+                return true;
+            },
+            applyPreviewImage: _ => applyCalls++,
+            clearPreviewImage: () => clearCalls++,
+            decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+        await controller.RequestRefreshAsync();
+        Assert.Single(uiQueue);
+        Assert.Equal(2, decodedBitmap.Width);
+
+        // Invalidate must dispose the queued bitmap immediately before (or without) the queued delegate ever running.
+        controller.Invalidate();
+
+        Assert.Equal(1, clearCalls);
+        Assert.Equal(0, applyCalls);
+        Assert.False(controller.HasCachedBitmap);
+        Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+
+        // If the superseded delegate later executes, it must exit cleanly without applying or double-disposing.
+        while (uiQueue.Count > 0)
+            uiQueue.Dequeue()();
+
+        Assert.Equal(0, applyCalls);
+        Assert.False(controller.HasCachedBitmap);
+    }
+
+    [Fact]
+    public async Task Dispose_RacingWithQueuedCallbackDelivery_DoesNotDoubleDisposeOrUseAfterDispose()
+    {
+        TextureNative_0015 tex = CreatePcRgbaTexture("controller_race_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+
+        for (int i = 0; i < 64; i++)
+        {
+            Bitmap decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+            Action queuedDelegate = null;
+            int applyCalls = 0;
+            int observedWidth = 0;
+
+            using var controller = new TexturePreviewController(
+                isClosed: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                getLatestNative: () => tex,
+                postToUi: action =>
+                {
+                    queuedDelegate = action;
+                    return true;
+                },
+                applyPreviewImage: bmp =>
+                {
+                    // Accessing Width verifies the bitmap is not disposed while owned by applyPreviewImage.
+                    observedWidth = bmp.Width;
+                    Interlocked.Increment(ref applyCalls);
+                },
+                clearPreviewImage: () => { },
+                decodeAsync: (_, _) => Task.FromResult(decodedBitmap));
+
+            await controller.RequestRefreshAsync();
+            Assert.NotNull(queuedDelegate);
+
+            using var barrier = new Barrier(2);
+            Task deliveryTask = Task.Run(() =>
+            {
+                barrier.SignalAndWait(TestContext.Current.CancellationToken);
+                queuedDelegate();
+            }, TestContext.Current.CancellationToken);
+
+            Task disposeTask = Task.Run(() =>
+            {
+                barrier.SignalAndWait(TestContext.Current.CancellationToken);
+                controller.Dispose();
+            }, TestContext.Current.CancellationToken);
+
+            await Task.WhenAll(deliveryTask, disposeTask).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            Assert.True(applyCalls is 0 or 1);
+            if (applyCalls == 1)
+                Assert.Equal(2, observedWidth);
+            Assert.False(controller.HasCachedBitmap);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+    }
+
     private static bool SimulatePostToUiFailure(string failureMode) => failureMode switch
     {
         "false" => false,
