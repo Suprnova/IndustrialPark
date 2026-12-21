@@ -322,11 +322,40 @@ internal static class EvilHopEffectDynamicSync
             emitter.Shape = shape;
     }
 
+    internal static bool TryGetLaserBeamColorAnimType(LaserBeamDynamicAsset.ColorAnimationData colorAnimation, out byte colorAnimType)
+    {
+        switch (colorAnimation)
+        {
+            case LaserBeamDynamicAsset.ColorAnimationData.None:
+                colorAnimType = 0;
+                return true;
+            case LaserBeamDynamicAsset.ColorAnimationData.Pulse:
+                colorAnimType = 1;
+                return true;
+            case LaserBeamDynamicAsset.ColorAnimationData.Flicker:
+                colorAnimType = 2;
+                return true;
+            default:
+                colorAnimType = 0;
+                return false;
+        }
+    }
+
+    internal static void SyncLaserBeamDiscriminator(LaserBeamDynamicAsset laserBeam)
+    {
+        if (laserBeam == null)
+            return;
+
+        if (TryGetLaserBeamColorAnimType(laserBeam.ColorAnimation, out byte colorAnimType))
+            laserBeam.Physical.ColorAnimType = colorAnimType;
+    }
+
     /// <summary>
     /// Synchronizes writable discriminators on polymorphic EvilHop assets
-    /// (<see cref="EffectParticleGeneratorDynamicAsset"/>, <see cref="PlatformAsset"/>, and
-    /// <see cref="ParticleEmitterAsset"/>) from their active concrete subtypes before serialization.
-    /// Null polymorphic properties leave their corresponding discriminators unchanged.
+    /// (<see cref="EffectParticleGeneratorDynamicAsset"/>, <see cref="PlatformAsset"/>,
+    /// <see cref="ParticleEmitterAsset"/>, and <see cref="LaserBeamDynamicAsset"/>) from their
+    /// active concrete subtypes before serialization. Null polymorphic properties leave their
+    /// corresponding discriminators unchanged.
     /// </summary>
     internal static void SyncPolymorphicDiscriminators(EvilAsset asset)
     {
@@ -340,6 +369,9 @@ internal static class EvilHopEffectDynamicSync
                 break;
             case ParticleEmitterAsset emitter:
                 SyncParticleEmitterKindFromShape(emitter);
+                break;
+            case LaserBeamDynamicAsset laserBeam:
+                SyncLaserBeamDiscriminator(laserBeam);
                 break;
         }
     }

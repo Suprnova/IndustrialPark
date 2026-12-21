@@ -212,3 +212,14 @@ public sealed class EvilHopVolumeBoundConverter : EvilHopPolymorphicSubtypeConve
     {
     }
 }
+
+public sealed class EvilHopLaserBeamColorAnimationConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData>
+{
+    public EvilHopLaserBeamColorAnimationConverter()
+        : base(
+            new("None", typeof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.None), static () => new EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.None()),
+            new("Pulse", typeof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.Pulse), static () => new EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.Pulse()),
+            new("Flicker", typeof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.Flicker), static () => new EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData.Flicker()))
+    {
+    }
+}

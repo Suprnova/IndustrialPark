@@ -29,6 +29,10 @@ internal static class EvilHopReferenceMetadataRules
             nameof(EvilHop.Assets.IHasModel.ModelId),
             isValidReferenceRequired: false);
         registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.UIModelDynamicAsset),
+            nameof(EvilHop.Assets.IHasModel.ModelId),
+            isValidReferenceRequired: false);
+        registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.Link),
             nameof(EvilHop.Assets.Link.DestinationAssetId),
             isValidReferenceRequired: true);
@@ -241,6 +245,108 @@ internal static class EvilHopReferenceMetadataRules
             nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.TextureId),
             isValidReferenceRequired: true);
 
+        // EvilHop v0.10.0 DynamicKind assets (ValidReferenceRequired)
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.BoulderGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.BoulderGeneratorDynamicAsset.ObjectId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.BungeeDropDynamicAsset),
+            nameof(EvilHop.Assets.BungeeDropDynamicAsset.MarkerId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.BungeeHookDynamicAsset),
+            nameof(EvilHop.Assets.BungeeHookDynamicAsset.EntityId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.DashCameraSplineDynamicAsset),
+            nameof(EvilHop.Assets.DashCameraSplineDynamicAsset.SplineId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectGrassDynamicAsset),
+            nameof(EvilHop.Assets.EffectGrassDynamicAsset.MeshId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectGrassDynamicAsset),
+            nameof(EvilHop.Assets.EffectGrassDynamicAsset.ModelId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectLensFlareElementDynamicAsset),
+            nameof(EvilHop.Assets.EffectLensFlareElementDynamicAsset.TextureId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.GrappleDynamicAsset),
+            nameof(EvilHop.Assets.GrappleDynamicAsset.ObjectId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.HangableDynamicAsset),
+            nameof(EvilHop.Assets.HangableDynamicAsset.ObjectId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.HUDImageDynamicAsset),
+            nameof(EvilHop.Assets.HUDImageDynamicAsset.TextureId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.HUDModelDynamicAsset),
+            nameof(EvilHop.Assets.HUDModelDynamicAsset.ModelId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.HUDTextDynamicAsset),
+            nameof(EvilHop.Assets.HUDTextDynamicAsset.TextBoxId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.HUDTextDynamicAsset),
+            nameof(EvilHop.Assets.HUDTextDynamicAsset.TextId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.InteractionLaunchDynamicAsset),
+            nameof(EvilHop.Assets.InteractionLaunchDynamicAsset.LaunchObjectId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.InteractionLaunchDynamicAsset),
+            nameof(EvilHop.Assets.InteractionLaunchDynamicAsset.TargetId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.JSPExtraDataDynamicAsset),
+            nameof(EvilHop.Assets.JSPExtraDataDynamicAsset.JSPId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.JSPExtraDataDynamicAsset),
+            nameof(EvilHop.Assets.JSPExtraDataDynamicAsset.GroupId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.LogicReferenceDynamicAsset),
+            nameof(EvilHop.Assets.LogicReferenceDynamicAsset.InitialId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.RubbleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.RubbleGeneratorDynamicAsset.Models),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.MarkerId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.CameraId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.PortalId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.TalkBoxId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.TextId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.TaxiDynamicAsset),
+            nameof(EvilHop.Assets.TaxiDynamicAsset.TaxiId),
+            isValidReferenceRequired: true);
+
         // IgnoreVerification rules
         registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.ParticleEmitterAsset),
@@ -288,6 +394,10 @@ internal static class EvilHopReferenceMetadataRules
         registry.MergeProperty(
             typeof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset),
             nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.NPCPerception),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset),
+            nameof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset.AnimationId),
             uint32AssetReferenceOverride);
 
         // UInt32 hex-formatted pickup type hash (not an archive asset reference)

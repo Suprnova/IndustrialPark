@@ -501,4 +501,132 @@ public class EvilHopPolymorphicSubtypeConverterTests
         voluShapeProp.SetValue(voluWrap1, null);
         Assert.Null(volu1.Shape);
     }
+
+    [Fact]
+    public void LaserBeamDynamicAsset_ColorAnimationConverter_SyncsDiscriminatorIsolatesMultiSelectAndRoundTrips()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(typeof(LaserBeamDynamicAsset));
+
+        PropertyDescriptor colorAnimProp = TypeDescriptor.GetProperties(typeof(LaserBeamDynamicAsset))[nameof(LaserBeamDynamicAsset.ColorAnimation)];
+        Assert.NotNull(colorAnimProp);
+        Assert.IsType<EvilHopLaserBeamColorAnimationConverter>(colorAnimProp.Converter);
+
+        var refreshAttr = colorAnimProp.Attributes[typeof(RefreshPropertiesAttribute)] as RefreshPropertiesAttribute;
+        Assert.NotNull(refreshAttr);
+        Assert.Equal(RefreshProperties.All, refreshAttr.RefreshProperties);
+
+        Assert.True(colorAnimProp.Converter.GetStandardValuesSupported());
+        Assert.True(colorAnimProp.Converter.GetStandardValuesExclusive());
+        Assert.True(colorAnimProp.Converter.CanConvertFrom(typeof(string)));
+        Assert.True(colorAnimProp.Converter.CanConvertTo(typeof(string)));
+        string[] standardNames = colorAnimProp.Converter.GetStandardValues().Cast<string>().ToArray();
+        Assert.Equal(["None", "Pulse", "Flicker"], standardNames);
+        Assert.Equal("(None)", colorAnimProp.Converter.ConvertToInvariantString(null));
+        Assert.Empty(colorAnimProp.Converter.GetProperties(null));
+        Assert.Throws<FormatException>(() => colorAnimProp.Converter.ConvertFromInvariantString("NotARealColorAnim"));
+
+        // ILaserBeamDynamicAsset.ColorAnimType is hidden from browsable Physical child properties
+        var laser = new LaserBeamDynamicAsset
+        {
+            Id = new AssetId(0x65000001u),
+            Name = "LASER_POLY_TEST"
+        };
+        laser.Physical.Version = 2; // Incredibles v2
+        PropertyDescriptor laserPhysicalProp = TypeDescriptor.GetProperties(laser)[nameof(LaserBeamDynamicAsset.Physical)];
+        Assert.NotNull(laserPhysicalProp);
+        PropertyDescriptorCollection physicalChildren = laserPhysicalProp.Converter.GetProperties(
+            context: null,
+            laser.Physical,
+            [BrowsableAttribute.Yes]);
+        Assert.Null(physicalChildren[nameof(EvilHop.Assets.Physical.ILaserBeamDynamicAsset.ColorAnimType)]);
+
+        // Switch across all 3 subtypes, sync ColorAnimType, and round-trip with zero diagnostics
+        var host = AssetHost.FromEvilHop(laser, GameVersion.Incredibles, Platform.GameCube);
+        (string Name, Type ExpectedType, byte ExpectedDiscriminator)[] cases =
+        [
+            ("None", typeof(LaserBeamDynamicAsset.ColorAnimationData.None), 0),
+            ("Pulse", typeof(LaserBeamDynamicAsset.ColorAnimationData.Pulse), 1),
+            ("Flicker", typeof(LaserBeamDynamicAsset.ColorAnimationData.Flicker), 2)
+        ];
+
+        foreach (var (name, expectedType, expectedDiscriminator) in cases)
+        {
+            object converted = colorAnimProp.Converter.ConvertFromInvariantString(name);
+            Assert.IsType(expectedType, converted);
+            Assert.Equal(name, colorAnimProp.Converter.ConvertToInvariantString(converted));
+
+            colorAnimProp.SetValue(laser, converted);
+            Assert.IsType(expectedType, laser.ColorAnimation);
+            Assert.Equal(expectedDiscriminator, laser.Physical.ColorAnimType);
+
+            AssetRecord record = host.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube);
+            AssertZeroDiagnosticsRoundTrip(record, GameVersion.Incredibles, Platform.GameCube);
+
+            // Reload directly via EvilHop archive and verify exact subtype and discriminator
+            var adapter = new EvilHopContainerAdapter();
+            var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.Incredibles, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "laser");
+            var container = new ArchiveContainer(
+                GameVersion.Incredibles,
+                Platform.GameCube,
+                package,
+                [record],
+                [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [record.AssetID], DebugValue = -1 }],
+                hipb: new ArchiveHipbMetadata());
+            byte[] archiveBytes = adapter.SaveToBytes(container, includeHipb: false);
+            using var stream = new MemoryStream(archiveBytes);
+            var reloadedView = EvilArchive.Load(stream, Serializer.Create(GameVersion.Incredibles, Platform.GameCube)).ReadAssets();
+            Assert.Empty(reloadedView.Diagnostics);
+            var reloadedLaser = Assert.IsType<LaserBeamDynamicAsset>(Assert.Single(reloadedView.Layers.SelectMany(l => l.Assets)));
+            Assert.Equal(expectedDiscriminator, reloadedLaser.Physical.ColorAnimType);
+            Assert.IsType(expectedType, reloadedLaser.ColorAnimation);
+        }
+
+        // Multi-select isolation, same-subtype preservation, direct SetValue, null safety, pre-serialization sync
+        var laser1 = new LaserBeamDynamicAsset { Id = new AssetId(0x65000011u), Name = "LASER_1" };
+        var laser2 = new LaserBeamDynamicAsset { Id = new AssetId(0x65000012u), Name = "LASER_2" };
+        laser1.Physical.Version = 2;
+        laser2.Physical.Version = 2;
+        DynamicTypeDescriptor wrap1 = DynamicTypeDescriptor.Create(laser1);
+        DynamicTypeDescriptor wrap2 = DynamicTypeDescriptor.Create(laser2);
+        PropertyDescriptor wrappedColorAnimProp = TypeDescriptor.GetProperties(wrap1)[nameof(LaserBeamDynamicAsset.ColorAnimation)];
+
+        object convertedPulse = wrappedColorAnimProp.Converter.ConvertFromInvariantString("Pulse");
+        wrappedColorAnimProp.SetValue(wrap1, convertedPulse);
+        wrappedColorAnimProp.SetValue(wrap2, convertedPulse);
+
+        var pulse1 = Assert.IsType<LaserBeamDynamicAsset.ColorAnimationData.Pulse>(laser1.ColorAnimation);
+        var pulse2 = Assert.IsType<LaserBeamDynamicAsset.ColorAnimationData.Pulse>(laser2.ColorAnimation);
+        Assert.NotSame(pulse1, pulse2);
+        pulse1.Frequency = 4.5f;
+        Assert.Equal(0f, pulse2.Frequency);
+        Assert.Equal((byte)1, laser1.Physical.ColorAnimType);
+        Assert.Equal((byte)1, laser2.Physical.ColorAnimType);
+
+        // Re-selecting same subtype preserves instance + field values and re-syncs ColorAnimType
+        laser1.Physical.ColorAnimType = 0;
+        wrappedColorAnimProp.SetValue(wrap1, wrappedColorAnimProp.Converter.ConvertFromInvariantString("Pulse"));
+        Assert.Same(pulse1, laser1.ColorAnimation);
+        Assert.Equal(4.5f, pulse1.Frequency);
+        Assert.Equal((byte)1, laser1.Physical.ColorAnimType);
+
+        // Direct programmatic SetValue replaces instance normally
+        var customPulse = new LaserBeamDynamicAsset.ColorAnimationData.Pulse { Frequency = 9.25f };
+        wrappedColorAnimProp.SetValue(wrap1, customPulse);
+        Assert.Same(customPulse, laser1.ColorAnimation);
+
+        // Null leaves Physical.ColorAnimType unchanged
+        laser1.Physical.ColorAnimType = 2;
+        wrappedColorAnimProp.SetValue(wrap1, null);
+        Assert.Null(laser1.ColorAnimation);
+        Assert.Equal((byte)2, laser1.Physical.ColorAnimType);
+
+        // Direct property mutation followed by ToAssetRecord triggers pre-serialization sync
+        laser1.ColorAnimation = new LaserBeamDynamicAsset.ColorAnimationData.Flicker { Dummy = 1.5f };
+        laser1.Physical.ColorAnimType = 0;
+        var laserHost = AssetHost.FromEvilHop(laser1, GameVersion.Incredibles, Platform.GameCube);
+        AssetRecord preSyncRecord = laserHost.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube);
+        Assert.Equal((byte)2, laser1.Physical.ColorAnimType);
+        AssertZeroDiagnosticsRoundTrip(preSyncRecord, GameVersion.Incredibles, Platform.GameCube);
+    }
 }
