@@ -2,6 +2,7 @@ using Assimp;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Models;
@@ -178,13 +179,19 @@ internal static class AssimpClumpSceneBuilder
             mesh.Faces.Add(AssimpSceneExporter.CreateTriangleFace(mapped1, mapped2, mapped3));
         }
 
-        void InitializeMeshesFromFaceCounts(int[] faceCounts)
+        void InitializeMeshesFromCounts(int[] faceCounts, int[] uniqueVertexCounts)
         {
+            bool preSizeNormals = hasNormals && normals.Length > 0;
+            bool preSizeTexCoords1 = hasTexCoords1 && texCoords1.Length > 0;
+            bool preSizeTexCoords2 = hasTexCoords2 && texCoords2.Length > 0;
+            bool preSizeVertexColors = hasVertexColors && vertexColors.Length > 0;
+
             for (int m = 0; m < faceCounts.Length; m++)
             {
                 if (faceCounts[m] <= 0)
                     continue;
 
+                int uniqueVertexCount = uniqueVertexCounts[m];
                 Material material = scene.Materials[m + totalMaterials];
                 Mesh mesh = new Mesh(PrimitiveType.Triangle)
                 {
@@ -192,41 +199,150 @@ internal static class AssimpClumpSceneBuilder
                     Name = "mesh_" + material.Name.Replace("mat_", "")
                 };
                 mesh.Faces.Capacity = faceCounts[m];
+                mesh.Vertices.Capacity = uniqueVertexCount;
+                if (preSizeNormals)
+                    mesh.Normals.Capacity = uniqueVertexCount;
+                if (preSizeTexCoords1)
+                    mesh.TextureCoordinateChannels[0].Capacity = uniqueVertexCount;
+                if (preSizeTexCoords2)
+                    mesh.TextureCoordinateChannels[1].Capacity = uniqueVertexCount;
+                if (preSizeVertexColors)
+                    mesh.VertexColorChannels[0].Capacity = uniqueVertexCount;
                 meshes[m] = mesh;
-                vertexMaps[m] = new Dictionary<int, int>();
+                vertexMaps[m] = new Dictionary<int, int>(uniqueVertexCount);
             }
         }
 
         if (geo.triangles != null && geo.triangles.Length > 0)
         {
-            int[] faceCounts = new int[matList.Length];
-            for (int i = 0; i < geo.triangles.Length; i++)
+            if (vertices.Length > 0)
             {
-                RenderWareFile.Triangle t = geo.triangles[i];
-                if ((uint)t.materialIndex >= (uint)matList.Length)
-                    continue;
-                if ((uint)t.vertex1 >= (uint)vertices.Length || (uint)t.vertex2 >= (uint)vertices.Length || (uint)t.vertex3 >= (uint)vertices.Length)
-                    continue;
+                int[] faceCounts = new int[matList.Length];
+                int[] uniqueVertexCounts = new int[matList.Length];
+                int[] vertexStamp = ArrayPool<int>.Shared.Rent(vertices.Length);
+                try
+                {
+                    Array.Clear(vertexStamp, 0, vertices.Length);
+                    int currentMaterial = -1;
+                    bool[] interleavedMaterials = null;
+                    int interleavedCount = 0;
 
-                faceCounts[t.materialIndex]++;
-            }
+                    for (int i = 0; i < geo.triangles.Length; i++)
+                    {
+                        RenderWareFile.Triangle t = geo.triangles[i];
+                        int mat = t.materialIndex;
+                        if ((uint)mat >= (uint)matList.Length)
+                            continue;
+                        int v1 = t.vertex1;
+                        int v2 = t.vertex2;
+                        int v3 = t.vertex3;
+                        if ((uint)v1 >= (uint)vertices.Length || (uint)v2 >= (uint)vertices.Length || (uint)v3 >= (uint)vertices.Length)
+                            continue;
 
-            InitializeMeshesFromFaceCounts(faceCounts);
+                        if (mat != currentMaterial)
+                        {
+                            if (faceCounts[mat] > 0)
+                            {
+                                interleavedMaterials ??= new bool[matList.Length];
+                                if (!interleavedMaterials[mat])
+                                {
+                                    interleavedMaterials[mat] = true;
+                                    interleavedCount++;
+                                }
+                            }
+                            currentMaterial = mat;
+                        }
 
-            for (int i = 0; i < geo.triangles.Length; i++)
-            {
-                RenderWareFile.Triangle t = geo.triangles[i];
-                AddTriangle(t.materialIndex, t.vertex1, t.vertex2, t.vertex3);
+                        faceCounts[mat]++;
+                        int stamp = mat + 1;
+                        if (vertexStamp[v1] != stamp) { vertexStamp[v1] = stamp; uniqueVertexCounts[mat]++; }
+                        if (vertexStamp[v2] != stamp) { vertexStamp[v2] = stamp; uniqueVertexCounts[mat]++; }
+                        if (vertexStamp[v3] != stamp) { vertexStamp[v3] = stamp; uniqueVertexCounts[mat]++; }
+                    }
+
+                    if (interleavedMaterials != null)
+                    {
+                        if (interleavedCount <= 64)
+                        {
+                            int nextStamp = matList.Length + 1;
+                            for (int m = 0; m < interleavedMaterials.Length; m++)
+                            {
+                                if (!interleavedMaterials[m])
+                                    continue;
+
+                                int stamp = ++nextStamp;
+                                int uniqueCount = 0;
+                                for (int i = 0; i < geo.triangles.Length; i++)
+                                {
+                                    RenderWareFile.Triangle t = geo.triangles[i];
+                                    if (t.materialIndex != m)
+                                        continue;
+                                    int v1 = t.vertex1;
+                                    int v2 = t.vertex2;
+                                    int v3 = t.vertex3;
+                                    if ((uint)v1 >= (uint)vertices.Length || (uint)v2 >= (uint)vertices.Length || (uint)v3 >= (uint)vertices.Length)
+                                        continue;
+
+                                    if (vertexStamp[v1] != stamp) { vertexStamp[v1] = stamp; uniqueCount++; }
+                                    if (vertexStamp[v2] != stamp) { vertexStamp[v2] = stamp; uniqueCount++; }
+                                    if (vertexStamp[v3] != stamp) { vertexStamp[v3] = stamp; uniqueCount++; }
+                                }
+
+                                uniqueVertexCounts[m] = uniqueCount;
+                            }
+                        }
+                        else
+                        {
+                            for (int m = 0; m < interleavedMaterials.Length; m++)
+                            {
+                                if (interleavedMaterials[m] && uniqueVertexCounts[m] > vertices.Length)
+                                    uniqueVertexCounts[m] = vertices.Length;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    ArrayPool<int>.Shared.Return(vertexStamp);
+                }
+
+                InitializeMeshesFromCounts(faceCounts, uniqueVertexCounts);
+
+                for (int i = 0; i < geo.triangles.Length; i++)
+                {
+                    RenderWareFile.Triangle t = geo.triangles[i];
+                    AddTriangle(t.materialIndex, t.vertex1, t.vertex2, t.vertex3);
+                }
             }
         }
         else if (ext?.extensionSectionList != null)
         {
             int[] faceCounts = new int[matList.Length];
-            bool hasBinMesh = CountBinMeshFaces(ext.extensionSectionList, matList.Length, vertices.Length, faceCounts);
+            int[] uniqueVertexCounts = new int[matList.Length];
+            int[] vertexStamp = vertices.Length > 0 ? ArrayPool<int>.Shared.Rent(vertices.Length) : [];
+            bool hasBinMesh;
+            try
+            {
+                if (vertices.Length > 0)
+                    Array.Clear(vertexStamp, 0, vertices.Length);
+
+                hasBinMesh = CountBinMeshFaces(
+                    ext.extensionSectionList,
+                    matList.Length,
+                    vertices.Length,
+                    faceCounts,
+                    uniqueVertexCounts,
+                    vertexStamp);
+            }
+            finally
+            {
+                if (vertexStamp.Length > 0)
+                    ArrayPool<int>.Shared.Return(vertexStamp);
+            }
 
             if (hasBinMesh)
             {
-                InitializeMeshesFromFaceCounts(faceCounts);
+                InitializeMeshesFromCounts(faceCounts, uniqueVertexCounts);
                 EmitBinMeshTriangles(ext.extensionSectionList, matList.Length, vertices.Length, AddTriangle);
             }
         }
@@ -238,9 +354,18 @@ internal static class AssimpClumpSceneBuilder
         }
     }
 
-    private static bool CountBinMeshFaces(RWSection[] sections, int materialCount, int vertexCount, int[] faceCounts)
+    private static bool CountBinMeshFaces(
+        RWSection[] sections,
+        int materialCount,
+        int vertexCount,
+        int[] faceCounts,
+        int[] uniqueVertexCounts,
+        int[] vertexStamp)
     {
         bool hasBinMesh = false;
+        int currentMaterial = -1;
+        bool[] interleavedMaterials = null;
+        int interleavedCount = 0;
 
         for (int s = 0; s < sections.Length; s++)
         {
@@ -257,11 +382,29 @@ internal static class AssimpClumpSceneBuilder
                 for (int b = 0; b < binmesh.binMeshList.Length; b++)
                 {
                     BinMesh bin = binmesh.binMeshList[b];
-                    if ((uint)bin.materialIndex >= (uint)materialCount || bin.vertexIndices == null)
+                    int mat = bin.materialIndex;
+                    if ((uint)mat >= (uint)materialCount || bin.vertexIndices == null)
                         continue;
 
                     int[] indices = bin.vertexIndices;
                     int validCount = 0;
+                    int uniqueCount = 0;
+                    int stamp = mat + 1;
+
+                    if (mat != currentMaterial)
+                    {
+                        if (faceCounts[mat] > 0)
+                        {
+                            interleavedMaterials ??= new bool[materialCount];
+                            if (!interleavedMaterials[mat])
+                            {
+                                interleavedMaterials[mat] = true;
+                                interleavedCount++;
+                            }
+                        }
+                        currentMaterial = mat;
+                    }
+
                     for (int i = 2; i < indices.Length; i++)
                     {
                         int raw0 = indices[i - 2];
@@ -273,9 +416,13 @@ internal static class AssimpClumpSceneBuilder
                             continue;
 
                         validCount++;
+                        if (vertexStamp[raw0] != stamp) { vertexStamp[raw0] = stamp; uniqueCount++; }
+                        if (vertexStamp[raw1] != stamp) { vertexStamp[raw1] = stamp; uniqueCount++; }
+                        if (vertexStamp[raw2] != stamp) { vertexStamp[raw2] = stamp; uniqueCount++; }
                     }
 
-                    faceCounts[bin.materialIndex] += validCount;
+                    faceCounts[mat] += validCount;
+                    uniqueVertexCounts[mat] += uniqueCount;
                 }
             }
             else if (primitiveFlags == BinMeshHeaderFlags.TriangleList)
@@ -286,11 +433,29 @@ internal static class AssimpClumpSceneBuilder
                 for (int b = 0; b < binmesh.binMeshList.Length; b++)
                 {
                     BinMesh bin = binmesh.binMeshList[b];
-                    if ((uint)bin.materialIndex >= (uint)materialCount || bin.vertexIndices == null)
+                    int mat = bin.materialIndex;
+                    if ((uint)mat >= (uint)materialCount || bin.vertexIndices == null)
                         continue;
 
                     int[] indices = bin.vertexIndices;
                     int validCount = 0;
+                    int uniqueCount = 0;
+                    int stamp = mat + 1;
+
+                    if (mat != currentMaterial)
+                    {
+                        if (faceCounts[mat] > 0)
+                        {
+                            interleavedMaterials ??= new bool[materialCount];
+                            if (!interleavedMaterials[mat])
+                            {
+                                interleavedMaterials[mat] = true;
+                                interleavedCount++;
+                            }
+                        }
+                        currentMaterial = mat;
+                    }
+
                     for (int i = 0; i + 2 < indices.Length; i += 3)
                     {
                         int raw0 = indices[i];
@@ -300,14 +465,99 @@ internal static class AssimpClumpSceneBuilder
                             continue;
 
                         validCount++;
+                        if (vertexStamp[raw0] != stamp) { vertexStamp[raw0] = stamp; uniqueCount++; }
+                        if (vertexStamp[raw1] != stamp) { vertexStamp[raw1] = stamp; uniqueCount++; }
+                        if (vertexStamp[raw2] != stamp) { vertexStamp[raw2] = stamp; uniqueCount++; }
                     }
 
-                    faceCounts[bin.materialIndex] += validCount;
+                    faceCounts[mat] += validCount;
+                    uniqueVertexCounts[mat] += uniqueCount;
                 }
             }
             else
             {
                 throw new Exception($"Unsupported BinMeshHeaderFlags");
+            }
+        }
+
+        if (interleavedMaterials != null && vertexCount > 0)
+        {
+            if (interleavedCount <= 64)
+            {
+                int nextStamp = materialCount + 1;
+                for (int m = 0; m < interleavedMaterials.Length; m++)
+                {
+                    if (!interleavedMaterials[m])
+                        continue;
+
+                    int stamp = ++nextStamp;
+                    int uniqueCount = 0;
+                    for (int s = 0; s < sections.Length; s++)
+                    {
+                        if (sections[s] is not BinMeshPLG_050E binmesh || binmesh.binMeshList == null)
+                            continue;
+
+                        BinMeshHeaderFlags primitiveFlags = binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.PrimitiveMask;
+                        if (primitiveFlags == BinMeshHeaderFlags.TriangleStrip)
+                        {
+                            for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                            {
+                                BinMesh bin = binmesh.binMeshList[b];
+                                if (bin.materialIndex != m || bin.vertexIndices == null)
+                                    continue;
+
+                                int[] indices = bin.vertexIndices;
+                                for (int i = 2; i < indices.Length; i++)
+                                {
+                                    int raw0 = indices[i - 2];
+                                    int raw1 = indices[i - 1];
+                                    int raw2 = indices[i];
+                                    if (RenderWareTriangleHelpers.IsDegenerate(raw0, raw1, raw2))
+                                        continue;
+                                    if ((uint)raw0 >= (uint)vertexCount || (uint)raw1 >= (uint)vertexCount || (uint)raw2 >= (uint)vertexCount)
+                                        continue;
+
+                                    if (vertexStamp[raw0] != stamp) { vertexStamp[raw0] = stamp; uniqueCount++; }
+                                    if (vertexStamp[raw1] != stamp) { vertexStamp[raw1] = stamp; uniqueCount++; }
+                                    if (vertexStamp[raw2] != stamp) { vertexStamp[raw2] = stamp; uniqueCount++; }
+                                }
+                            }
+                        }
+                        else if (primitiveFlags == BinMeshHeaderFlags.TriangleList)
+                        {
+                            for (int b = 0; b < binmesh.binMeshList.Length; b++)
+                            {
+                                BinMesh bin = binmesh.binMeshList[b];
+                                if (bin.materialIndex != m || bin.vertexIndices == null)
+                                    continue;
+
+                                int[] indices = bin.vertexIndices;
+                                for (int i = 0; i + 2 < indices.Length; i += 3)
+                                {
+                                    int raw0 = indices[i];
+                                    int raw1 = indices[i + 1];
+                                    int raw2 = indices[i + 2];
+                                    if ((uint)raw0 >= (uint)vertexCount || (uint)raw1 >= (uint)vertexCount || (uint)raw2 >= (uint)vertexCount)
+                                        continue;
+
+                                    if (vertexStamp[raw0] != stamp) { vertexStamp[raw0] = stamp; uniqueCount++; }
+                                    if (vertexStamp[raw1] != stamp) { vertexStamp[raw1] = stamp; uniqueCount++; }
+                                    if (vertexStamp[raw2] != stamp) { vertexStamp[raw2] = stamp; uniqueCount++; }
+                                }
+                            }
+                        }
+                    }
+
+                    uniqueVertexCounts[m] = uniqueCount;
+                }
+            }
+            else
+            {
+                for (int m = 0; m < interleavedMaterials.Length; m++)
+                {
+                    if (interleavedMaterials[m] && uniqueVertexCounts[m] > vertexCount)
+                        uniqueVertexCounts[m] = vertexCount;
+                }
             }
         }
 

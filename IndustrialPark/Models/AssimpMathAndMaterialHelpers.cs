@@ -4,6 +4,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace IndustrialPark.Models;
 
@@ -185,5 +186,147 @@ internal static class AssimpMathAndMaterialHelpers
             return normal / MathF.Sqrt(originalLengthSquared);
 
         return SharpDX.Vector3.Zero;
+    }
+
+    internal static SharpDX.BoundingBox ComputeBoundingBox(ReadOnlySpan<Vertex3> vertices)
+    {
+        if (vertices.IsEmpty)
+            return default;
+
+        float minX = float.MaxValue;
+        float minY = float.MaxValue;
+        float minZ = float.MaxValue;
+        float maxX = float.MinValue;
+        float maxY = float.MinValue;
+        float maxZ = float.MinValue;
+
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vertex3 v = vertices[i];
+            if (v.X < minX) minX = v.X;
+            if (v.Y < minY) minY = v.Y;
+            if (v.Z < minZ) minZ = v.Z;
+            if (v.X > maxX) maxX = v.X;
+            if (v.Y > maxY) maxY = v.Y;
+            if (v.Z > maxZ) maxZ = v.Z;
+        }
+
+        return new SharpDX.BoundingBox(
+            new SharpDX.Vector3(minX, minY, minZ),
+            new SharpDX.Vector3(maxX, maxY, maxZ));
+    }
+
+    internal static SharpDX.BoundingBox ComputeBoundingBox(Vertex3[] vertices) =>
+        vertices == null || vertices.Length == 0
+            ? default
+            : ComputeBoundingBox(vertices.AsSpan());
+
+    internal static SharpDX.BoundingBox ComputeBoundingBox(IReadOnlyList<Vertex3> vertices)
+    {
+        if (vertices == null || vertices.Count == 0)
+            return default;
+
+        if (vertices is Vertex3[] array)
+            return ComputeBoundingBox(array.AsSpan());
+
+        if (vertices is List<Vertex3> list)
+            return ComputeBoundingBox(CollectionsMarshal.AsSpan(list));
+
+        float minX = float.MaxValue;
+        float minY = float.MaxValue;
+        float minZ = float.MaxValue;
+        float maxX = float.MinValue;
+        float maxY = float.MinValue;
+        float maxZ = float.MinValue;
+
+        int count = vertices.Count;
+        for (int i = 0; i < count; i++)
+        {
+            Vertex3 v = vertices[i];
+            if (v.X < minX) minX = v.X;
+            if (v.Y < minY) minY = v.Y;
+            if (v.Z < minZ) minZ = v.Z;
+            if (v.X > maxX) maxX = v.X;
+            if (v.Y > maxY) maxY = v.Y;
+            if (v.Z > maxZ) maxZ = v.Z;
+        }
+
+        return new SharpDX.BoundingBox(
+            new SharpDX.Vector3(minX, minY, minZ),
+            new SharpDX.Vector3(maxX, maxY, maxZ));
+    }
+
+    internal static SharpDX.BoundingSphere ComputeBoundingSphere(ReadOnlySpan<Vertex3> vertices)
+    {
+        if (vertices.IsEmpty)
+            return default;
+
+        SharpDX.Vector3 center = SharpDX.Vector3.Zero;
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vertex3 v = vertices[i];
+            center.X += v.X;
+            center.Y += v.Y;
+            center.Z += v.Z;
+        }
+
+        center /= vertices.Length;
+
+        float maxDistanceSquared = 0f;
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vertex3 v = vertices[i];
+            float dx = center.X - v.X;
+            float dy = center.Y - v.Y;
+            float dz = center.Z - v.Z;
+            float distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared > maxDistanceSquared)
+                maxDistanceSquared = distanceSquared;
+        }
+
+        return new SharpDX.BoundingSphere(center, (float)Math.Sqrt(maxDistanceSquared));
+    }
+
+    internal static SharpDX.BoundingSphere ComputeBoundingSphere(Vertex3[] vertices) =>
+        vertices == null || vertices.Length == 0
+            ? default
+            : ComputeBoundingSphere(vertices.AsSpan());
+
+    internal static SharpDX.BoundingSphere ComputeBoundingSphere(IReadOnlyList<Vertex3> vertices)
+    {
+        if (vertices == null || vertices.Count == 0)
+            return default;
+
+        if (vertices is Vertex3[] array)
+            return ComputeBoundingSphere(array.AsSpan());
+
+        if (vertices is List<Vertex3> list)
+            return ComputeBoundingSphere(CollectionsMarshal.AsSpan(list));
+
+        int count = vertices.Count;
+        SharpDX.Vector3 center = SharpDX.Vector3.Zero;
+        for (int i = 0; i < count; i++)
+        {
+            Vertex3 v = vertices[i];
+            center.X += v.X;
+            center.Y += v.Y;
+            center.Z += v.Z;
+        }
+
+        center /= count;
+
+        float maxDistanceSquared = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            Vertex3 v = vertices[i];
+            float dx = center.X - v.X;
+            float dy = center.Y - v.Y;
+            float dz = center.Z - v.Z;
+            float distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared > maxDistanceSquared)
+                maxDistanceSquared = distanceSquared;
+        }
+
+        return new SharpDX.BoundingSphere(center, (float)Math.Sqrt(maxDistanceSquared));
     }
 }

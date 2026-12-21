@@ -1,6 +1,8 @@
 using Assimp;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using System;
+using System.Buffers;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Models;
@@ -83,19 +85,109 @@ internal static class AssimpWorldSceneBuilder
             return;
 
         Vertex3[] sectorVertices = sector.vertexArray ?? [];
+        if (sectorVertices.Length == 0)
+            return;
+
         Vertex2[] sectorUvs = sector.uvArray ?? [];
         RenderWareFile.Color[] sectorColors = sector.colorArray ?? [];
+        bool sectorHasUvs = sectorUvs.Length > 0;
+        bool sectorHasColors = sectorColors.Length > 0;
 
         int[] faceCounts = new int[meshes.Length];
-        for (int i = 0; i < sector.triangleArray.Length; i++)
-        {
-            RenderWareFile.Triangle t = sector.triangleArray[i];
-            if ((uint)t.materialIndex >= (uint)meshes.Length)
-                continue;
-            if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
-                continue;
+        int[] uniqueVertexCounts = new int[meshes.Length];
+        bool[] materialHasUvs = sectorHasUvs ? new bool[meshes.Length] : null;
+        bool[] materialHasColors = sectorHasColors ? new bool[meshes.Length] : null;
 
-            faceCounts[t.materialIndex]++;
+        int[] vertexStamp = ArrayPool<int>.Shared.Rent(sectorVertices.Length);
+        try
+        {
+            Array.Clear(vertexStamp, 0, sectorVertices.Length);
+            int currentMaterial = -1;
+            bool[] interleavedMaterials = null;
+            int interleavedCount = 0;
+
+            for (int i = 0; i < sector.triangleArray.Length; i++)
+            {
+                RenderWareFile.Triangle t = sector.triangleArray[i];
+                int mat = t.materialIndex;
+                if ((uint)mat >= (uint)meshes.Length)
+                    continue;
+                int v1 = t.vertex1;
+                int v2 = t.vertex2;
+                int v3 = t.vertex3;
+                if ((uint)v1 >= (uint)sectorVertices.Length || (uint)v2 >= (uint)sectorVertices.Length || (uint)v3 >= (uint)sectorVertices.Length)
+                    continue;
+
+                if (mat != currentMaterial)
+                {
+                    if (faceCounts[mat] > 0)
+                    {
+                        interleavedMaterials ??= new bool[meshes.Length];
+                        if (!interleavedMaterials[mat])
+                        {
+                            interleavedMaterials[mat] = true;
+                            interleavedCount++;
+                        }
+                    }
+                    currentMaterial = mat;
+                }
+
+                faceCounts[mat]++;
+                int stamp = mat + 1;
+                if (vertexStamp[v1] != stamp) { vertexStamp[v1] = stamp; uniqueVertexCounts[mat]++; }
+                if (vertexStamp[v2] != stamp) { vertexStamp[v2] = stamp; uniqueVertexCounts[mat]++; }
+                if (vertexStamp[v3] != stamp) { vertexStamp[v3] = stamp; uniqueVertexCounts[mat]++; }
+
+                if (materialHasUvs != null && !materialHasUvs[mat] && (v1 < sectorUvs.Length || v2 < sectorUvs.Length || v3 < sectorUvs.Length))
+                    materialHasUvs[mat] = true;
+                if (materialHasColors != null && !materialHasColors[mat] && (v1 < sectorColors.Length || v2 < sectorColors.Length || v3 < sectorColors.Length))
+                    materialHasColors[mat] = true;
+            }
+
+            if (interleavedMaterials != null)
+            {
+                if (interleavedCount <= 64)
+                {
+                    int nextStamp = meshes.Length + 1;
+                    for (int m = 0; m < interleavedMaterials.Length; m++)
+                    {
+                        if (!interleavedMaterials[m])
+                            continue;
+
+                        int stamp = ++nextStamp;
+                        int uniqueCount = 0;
+                        for (int i = 0; i < sector.triangleArray.Length; i++)
+                        {
+                            RenderWareFile.Triangle t = sector.triangleArray[i];
+                            if (t.materialIndex != m)
+                                continue;
+                            int v1 = t.vertex1;
+                            int v2 = t.vertex2;
+                            int v3 = t.vertex3;
+                            if ((uint)v1 >= (uint)sectorVertices.Length || (uint)v2 >= (uint)sectorVertices.Length || (uint)v3 >= (uint)sectorVertices.Length)
+                                continue;
+
+                            if (vertexStamp[v1] != stamp) { vertexStamp[v1] = stamp; uniqueCount++; }
+                            if (vertexStamp[v2] != stamp) { vertexStamp[v2] = stamp; uniqueCount++; }
+                            if (vertexStamp[v3] != stamp) { vertexStamp[v3] = stamp; uniqueCount++; }
+                        }
+
+                        uniqueVertexCounts[m] = uniqueCount;
+                    }
+                }
+                else
+                {
+                    for (int m = 0; m < interleavedMaterials.Length; m++)
+                    {
+                        if (interleavedMaterials[m] && uniqueVertexCounts[m] > sectorVertices.Length)
+                            uniqueVertexCounts[m] = sectorVertices.Length;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(vertexStamp);
         }
 
         Dictionary<int, int>[] vertexMaps = new Dictionary<int, int>[meshes.Length];
@@ -103,6 +195,10 @@ internal static class AssimpWorldSceneBuilder
         {
             if (faceCounts[i] <= 0)
                 continue;
+
+            int uniqueVertexCount = uniqueVertexCounts[i];
+            bool hasUvsForMaterial = materialHasUvs != null && materialHasUvs[i];
+            bool hasColorsForMaterial = materialHasColors != null && materialHasColors[i];
 
             Mesh mesh = meshes[i];
             if (mesh == null)
@@ -113,14 +209,25 @@ internal static class AssimpWorldSceneBuilder
                     Name = meshNames[i]
                 };
                 mesh.Faces.Capacity = faceCounts[i];
+                mesh.Vertices.Capacity = uniqueVertexCount;
+                if (hasUvsForMaterial)
+                    mesh.TextureCoordinateChannels[0].Capacity = uniqueVertexCount;
+                if (hasColorsForMaterial)
+                    mesh.VertexColorChannels[0].Capacity = uniqueVertexCount;
                 meshes[i] = mesh;
             }
             else
             {
+                int targetVertexCount = mesh.Vertices.Count + uniqueVertexCount;
                 mesh.Faces.EnsureCapacity(mesh.Faces.Count + faceCounts[i]);
+                mesh.Vertices.EnsureCapacity(targetVertexCount);
+                if (hasUvsForMaterial || mesh.TextureCoordinateChannels[0].Count > 0)
+                    mesh.TextureCoordinateChannels[0].EnsureCapacity(targetVertexCount);
+                if (hasColorsForMaterial || mesh.VertexColorChannels[0].Count > 0)
+                    mesh.VertexColorChannels[0].EnsureCapacity(targetVertexCount);
             }
 
-            vertexMaps[i] = new Dictionary<int, int>();
+            vertexMaps[i] = new Dictionary<int, int>(uniqueVertexCount);
         }
 
         int RemapVertex(Mesh mesh, Dictionary<int, int> vertexMap, int sectorVertexIndex)

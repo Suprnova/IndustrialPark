@@ -62,9 +62,7 @@ internal static class AssimpDffImporter
             }
         }
 
-        SharpDX.BoundingSphere boundingSphere = vertices.Count > 0
-            ? SharpDX.BoundingSphere.FromPoints(vertices.Select(v => new SharpDX.Vector3(v.X, v.Y, v.Z)).ToArray())
-            : default;
+        SharpDX.BoundingSphere boundingSphere = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(vertices);
 
         Clump_0010 clump = new Clump_0010(
             frameList: new FrameList_000E([new Frame()], [new Extension_0003()]),
@@ -477,9 +475,7 @@ internal static class AssimpDffImporter
         Vertex3[] vertices, Vertex3[] normals, Vertex2[] textCoords, Vertex2[] textCoords2, RenderWareFile.Color[] vertexColors,
         RenderWareFile.Triangle[] triangles, BinMesh[] binMeshes, bool isTristrip, bool ignoreMeshColor, bool collTree)
     {
-        SharpDX.BoundingSphere boundingSphere = vertices.Length > 0
-            ? SharpDX.BoundingSphere.FromPoints(vertices.Select(v => new SharpDX.Vector3(v.X, v.Y, v.Z)).ToArray())
-            : default;
+        SharpDX.BoundingSphere boundingSphere = AssimpMathAndMaterialHelpers.ComputeBoundingSphere(vertices);
 
         return new Geometry_000F(
             materialList: new MaterialList_0008(materials),
