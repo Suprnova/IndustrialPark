@@ -124,7 +124,7 @@ public class AssetEditorManager
     {
         bool willOpen = true;
         if (hostList.Count > MainForm.MaxDockedEditors && !openAnyway)
-            willOpen = MessageBox.Show($"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+            willOpen = MessageBox.Show(ModalOwnerResolver.Resolve(), $"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
         if (willOpen)
             foreach (var host in hostList)

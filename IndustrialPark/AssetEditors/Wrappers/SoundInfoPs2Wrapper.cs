@@ -5,15 +5,24 @@ namespace IndustrialPark.ArchiveEditors;
 
 public class SoundInfoPs2Wrapper
 {
+    public const string StreamLoopWarningMessage =
+        "Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.";
+
     public EntrySoundInfo_PS2 Entry;
     public byte[] SoundData;
-    private bool isStream;
+    private readonly bool isStream;
+    private readonly Action<string> streamLoopWarningReporter;
 
-    public SoundInfoPs2Wrapper(EntrySoundInfo_PS2 entry, byte[] soundData, bool isStream)
+    public SoundInfoPs2Wrapper(
+        EntrySoundInfo_PS2 entry,
+        byte[] soundData,
+        bool isStream,
+        Action<string> streamLoopWarningReporter = null)
     {
         Entry = entry;
         SoundData = soundData;
         this.isStream = isStream;
+        this.streamLoopWarningReporter = streamLoopWarningReporter;
 
         SyncLoopRange();
     }
@@ -74,8 +83,7 @@ public class SoundInfoPs2Wrapper
                 throw new ArgumentOutOfRangeException(nameof(value), "Start loop block cannot be greater than end loop block.");
 
             if (isStream)
-                MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
-                    "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
+                streamLoopWarningReporter?.Invoke(StreamLoopWarningMessage);
 
             _startLoopBlock = value;
             _endLoopBlock = endBlock;
@@ -97,8 +105,7 @@ public class SoundInfoPs2Wrapper
                 throw new ArgumentOutOfRangeException(nameof(value), "End loop block cannot be less than start loop block.");
 
             if (isStream)
-                MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
-                    "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
+                streamLoopWarningReporter?.Invoke(StreamLoopWarningMessage);
 
             _startLoopBlock = startBlock;
             _endLoopBlock = value;
@@ -130,8 +137,7 @@ public class SoundInfoPs2Wrapper
             }
 
             if (isStream)
-                MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
-                    "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
+                streamLoopWarningReporter?.Invoke(StreamLoopWarningMessage);
 
             if (value)
                 EntrySoundInfo_PS2.SetLoopingRange(ref SoundData);

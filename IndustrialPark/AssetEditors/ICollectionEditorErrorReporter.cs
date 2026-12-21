@@ -16,11 +16,22 @@ public interface ICollectionEditorErrorReporter
 /// </summary>
 internal sealed class WinFormsCollectionEditorErrorReporter : ICollectionEditorErrorReporter
 {
+    private readonly Func<IWin32Window> resolveOwner;
+    private readonly Action<IWin32Window, string> showMessage;
+
     internal static WinFormsCollectionEditorErrorReporter Instance { get; } = new();
+
+    internal WinFormsCollectionEditorErrorReporter(
+        Func<IWin32Window> resolveOwner = null,
+        Action<IWin32Window, string> showMessage = null)
+    {
+        this.resolveOwner = resolveOwner ?? (() => ModalOwnerResolver.Resolve());
+        this.showMessage = showMessage ?? ((owner, message) => MessageBox.Show(owner, message));
+    }
 
     public void ReportError(string message)
     {
-        MessageBox.Show(message);
+        showMessage(resolveOwner(), message);
     }
 }
 

@@ -301,7 +301,7 @@ public abstract class InternalEditor : OwnerFocusForm
             ex =>
             {
                 if (!Lifecycle.IsClosed && !IsDisposed)
-                    MessageBox.Show($"Unable to open wiki page '{url}': {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, $"Unable to open wiki page '{url}': {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             });
     }
 
@@ -352,7 +352,7 @@ public abstract class InternalEditor : OwnerFocusForm
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Unable to copy asset to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, $"Unable to copy asset to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -368,7 +368,7 @@ public abstract class InternalEditor : OwnerFocusForm
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Unable to copy asset hierarchy to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, $"Unable to copy asset hierarchy to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -377,6 +377,7 @@ public abstract class InternalEditor : OwnerFocusForm
         TryRunConfirmedAction(
             canStart: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null && archiveEditor != null,
             confirm: () => MessageBox.Show(
+                this,
                 $"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?",
                 "Confirm asset removal",
                 MessageBoxButtons.YesNo,
@@ -392,7 +393,7 @@ public abstract class InternalEditor : OwnerFocusForm
             onError: ex =>
             {
                 if (!Lifecycle.IsClosed && !IsDisposed)
-                    MessageBox.Show($"Unable to remove asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, $"Unable to remove asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             });
     }
 }

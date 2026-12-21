@@ -25,7 +25,7 @@ public partial class InternalAssetEditor
             Action<Exception> showError = ex =>
             {
                 if (!IsDisposed)
-                    MessageBox.Show($"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, $"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
 
             if (!AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
@@ -245,7 +245,7 @@ public partial class InternalAssetEditor
                 ex =>
                 {
                     if (!Lifecycle.IsClosed && !IsDisposed)
-                        MessageBox.Show($"Unable to export cutscene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(this, $"Unable to export cutscene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
         }, true);
     }
@@ -329,7 +329,7 @@ public partial class InternalAssetEditor
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(ParseWireframeObj(filePath));
                 },
-                ex => MessageBox.Show($"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
 
         AddTool("Export", async (_, _) =>
@@ -351,7 +351,7 @@ public partial class InternalAssetEditor
                     WireframeObjCodec.ExportToFile(snapshot, filePath, ct);
                     return Task.CompletedTask;
                 },
-                ex => MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
     }
 
@@ -429,7 +429,7 @@ public partial class InternalAssetEditor
                 !Lifecycle.IsClosed &&
                 !IsDisposed)
             {
-                MessageBox.Show($"Unable to copy transformation to clipboard: {error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"Unable to copy transformation to clipboard: {error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         });
 
@@ -443,7 +443,7 @@ public partial class InternalAssetEditor
                 !Lifecycle.IsClosed &&
                 !IsDisposed)
             {
-                MessageBox.Show(AssetEditorActionCoordinator.FormatPasteTransformationError(error.Message));
+                MessageBox.Show(this, AssetEditorActionCoordinator.FormatPasteTransformationError(error.Message));
             }
         });
     }
@@ -464,13 +464,13 @@ public partial class InternalAssetEditor
             {
                 TryRunConfirmedAction(
                     canStart: () => !Lifecycle.IsClosed && !IsDisposed && !progressCoordinator.IsRunning && assetHost != null,
-                    confirm: () => MessageBox.Show(description, label, MessageBoxButtons.OKCancel) == DialogResult.OK,
+                    confirm: () => MessageBox.Show(this, description, label, MessageBoxButtons.OKCancel) == DialogResult.OK,
                     canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null,
                     apply: () => applyBake(assetHost),
                     onError: ex =>
                     {
                         if (!Lifecycle.IsClosed && !IsDisposed)
-                            MessageBox.Show($"Unable to {errorAction}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            MessageBox.Show(this, $"Unable to {errorAction}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
             });
             if (button != null)
