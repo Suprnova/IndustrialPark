@@ -251,6 +251,240 @@ public class ArchiveImportExportCoordinatorTests
     }
 
     [Fact]
+    public async Task ImportHipArchivesAsync_AbortsWithoutInspectingOrLoading_WhenBusyStartsDuringSelectFiles()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            int transactions = 0;
+            var coordinator = CreateCoordinator(host, () => archive, beginTransaction: () =>
+            {
+                transactions++;
+                return new NoopScope();
+            });
+
+            bool inspected = false;
+            bool confirmed = false;
+            bool loaded = false;
+            bool applied = false;
+            bool updated = false;
+
+            bool result = await coordinator.ImportHipArchivesAsync(
+                selectFiles: () =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return ["level.hip"];
+                },
+                confirmAssetTypes: _ => { confirmed = true; return true; },
+                getOverwrite: () => true,
+                showInvalidFile: _ => { },
+                showError: _ => { },
+                onEditorUpdate: () => updated = true,
+                inspectManifest: _ =>
+                {
+                    inspected = true;
+                    return [new AssetKind(AssetType.Platform)];
+                },
+                loadContainers: (_, _, _) =>
+                {
+                    loaded = true;
+                    return [CreateEmptyContainer(archive)];
+                },
+                applyImportedContainer: (_, _, _) => applied = true);
+
+            Assert.False(result);
+            Assert.False(inspected);
+            Assert.False(confirmed);
+            Assert.False(loaded);
+            Assert.False(applied);
+            Assert.False(updated);
+            Assert.Equal(0, transactions);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportHipArchivesAsync_AbortsWithoutLoadingOrApplying_WhenBusyStartsDuringConfirmAssetTypes()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            int transactions = 0;
+            var coordinator = CreateCoordinator(host, () => archive, beginTransaction: () =>
+            {
+                transactions++;
+                return new NoopScope();
+            });
+
+            bool inspected = false;
+            bool overwriteChecked = false;
+            bool loaded = false;
+            bool applied = false;
+            bool updated = false;
+
+            bool result = await coordinator.ImportHipArchivesAsync(
+                selectFiles: () => ["level.hip"],
+                confirmAssetTypes: _ =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return true;
+                },
+                getOverwrite: () => { overwriteChecked = true; return true; },
+                showInvalidFile: _ => { },
+                showError: _ => { },
+                onEditorUpdate: () => updated = true,
+                inspectManifest: _ =>
+                {
+                    inspected = true;
+                    return [new AssetKind(AssetType.Platform)];
+                },
+                loadContainers: (_, _, _) =>
+                {
+                    loaded = true;
+                    return [CreateEmptyContainer(archive)];
+                },
+                applyImportedContainer: (_, _, _) => applied = true);
+
+            Assert.False(result);
+            Assert.True(inspected);
+            Assert.False(overwriteChecked);
+            Assert.False(loaded);
+            Assert.False(applied);
+            Assert.False(updated);
+            Assert.Equal(0, transactions);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportMultipleAssetsAsync_AbortsWithoutPreparingOrImporting_WhenBusyStartsDuringPromptRecords()
+    {
+        var archive = CreateArchive();
+        int progressBarCreations = 0;
+        using var host = new AsyncProgressOperationHost(
+            createProgressBar: (_, _) =>
+            {
+                progressBarCreations++;
+                return null;
+            });
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            int transactions = 0;
+            var coordinator = CreateCoordinator(host, () => archive, beginTransaction: () =>
+            {
+                transactions++;
+                return new NoopScope();
+            });
+
+            bool confirmed = false;
+            bool layerChecked = false;
+            bool updated = false;
+            bool selectedSet = false;
+            int initialCount = archive.AssetCount;
+
+            bool result = await coordinator.ImportMultipleAssetsAsync(
+                promptRecords: a =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return ([new AssetRecord("model", new AssetKind(AssetType.Model), AssetFlags.None, [1, 2, 3, 4], a.Game, a.Platform)], false);
+                },
+                confirmAssetTypes: _ => { confirmed = true; return true; },
+                getSelectedLayerIndex: () => { layerChecked = true; return 0; },
+                showError: _ => { },
+                onEditorUpdate: _ => updated = true,
+                setSelectedHosts: _ => selectedSet = true,
+                setSkipNextSelectionRefresh: _ => { });
+
+            Assert.False(result);
+            Assert.Equal(0, progressBarCreations);
+            Assert.False(confirmed);
+            Assert.False(layerChecked);
+            Assert.False(updated);
+            Assert.False(selectedSet);
+            Assert.Equal(0, transactions);
+            Assert.Equal(initialCount, archive.AssetCount);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportMultipleAssetsAsync_AbortsWithoutImporting_WhenBusyStartsDuringConfirmAssetTypes()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            int transactions = 0;
+            var coordinator = CreateCoordinator(host, () => archive, beginTransaction: () =>
+            {
+                transactions++;
+                return new NoopScope();
+            });
+
+            bool layerChecked = false;
+            bool updated = false;
+            bool selectedSet = false;
+            int initialCount = archive.AssetCount;
+
+            bool result = await coordinator.ImportMultipleAssetsAsync(
+                promptRecords: a =>
+                    ([new AssetRecord("model", new AssetKind(AssetType.Model), AssetFlags.None, [1, 2, 3, 4], a.Game, a.Platform)], false),
+                confirmAssetTypes: _ =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return true;
+                },
+                getSelectedLayerIndex: () => { layerChecked = true; return 0; },
+                showError: _ => { },
+                onEditorUpdate: _ => updated = true,
+                setSelectedHosts: _ => selectedSet = true,
+                setSkipNextSelectionRefresh: _ => { });
+
+            Assert.False(result);
+            Assert.False(layerChecked);
+            Assert.False(updated);
+            Assert.False(selectedSet);
+            Assert.Equal(0, transactions);
+            Assert.Equal(initialCount, archive.AssetCount);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task GenerateReportAsync_NoFileOpen_ShowsNoticeAndReturnsFalse()
     {
         var archive = CreateArchive();

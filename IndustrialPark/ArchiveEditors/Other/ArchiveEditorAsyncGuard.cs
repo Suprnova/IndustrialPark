@@ -11,9 +11,10 @@ internal static class ArchiveEditorAsyncGuard
         bool isClosing,
         bool requireArchive = false,
         object archive = null,
-        object expectedArchive = null)
+        object expectedArchive = null,
+        bool isBusy = false)
     {
-        if (isDisposed || disposing || isClosing)
+        if (isBusy || isDisposed || disposing || isClosing)
             return false;
 
         if (expectedArchive != null)
@@ -21,6 +22,23 @@ internal static class ArchiveEditorAsyncGuard
 
         return !requireArchive || archive != null;
     }
+
+    internal static bool CanContinueWhenIdle(
+        bool isBusy,
+        bool isDisposed,
+        bool disposing,
+        bool isClosing,
+        bool requireArchive = false,
+        object archive = null,
+        object expectedArchive = null) =>
+        CanContinue(
+            isDisposed,
+            disposing,
+            isClosing,
+            requireArchive,
+            archive,
+            expectedArchive,
+            isBusy);
 
     internal static bool CanMutateSynchronously(
         bool isBusyOrClosing,
