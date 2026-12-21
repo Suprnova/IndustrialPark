@@ -6,7 +6,9 @@ using IndustrialPark.Assets;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 
@@ -42,28 +44,31 @@ public class ModalOwnerAndSoundWarningTests
     [Fact]
     public void ModalOwnerResolver_SkipsDisposedForms_ZeroHandles_AndThrowingHandles()
     {
-        using var liveForm = new Form();
-        var disposedForm = new Form();
-        disposedForm.Dispose();
+        RunOnSta(() =>
+        {
+            using var liveForm = new Form();
+            var disposedForm = new Form();
+            disposedForm.Dispose();
 
-        var zeroHandle = new StubWindow(IntPtr.Zero);
-        var throwingWindow = new ThrowingWindow();
-        var liveFallback = new StubWindow(new IntPtr(404));
+            var zeroHandle = new StubWindow(IntPtr.Zero);
+            var throwingWindow = new ThrowingWindow();
+            var liveFallback = new StubWindow(new IntPtr(404));
 
-        Assert.True(ModalOwnerResolver.IsLiveOwner(liveForm));
-        Assert.False(ModalOwnerResolver.IsLiveOwner(disposedForm));
-        Assert.False(ModalOwnerResolver.IsLiveOwner(null));
-        Assert.False(ModalOwnerResolver.IsLiveOwner(zeroHandle));
-        Assert.False(ModalOwnerResolver.IsLiveOwner(throwingWindow));
+            Assert.True(ModalOwnerResolver.IsLiveOwner(liveForm));
+            Assert.False(ModalOwnerResolver.IsLiveOwner(disposedForm));
+            Assert.False(ModalOwnerResolver.IsLiveOwner(null));
+            Assert.False(ModalOwnerResolver.IsLiveOwner(zeroHandle));
+            Assert.False(ModalOwnerResolver.IsLiveOwner(throwingWindow));
 
-        // Disposed preferred form falls back to live active form.
-        Assert.Same(liveForm, ModalOwnerResolver.Resolve(disposedForm, () => liveForm, () => liveFallback));
+            // Disposed preferred form falls back to live active form.
+            Assert.Same(liveForm, ModalOwnerResolver.Resolve(disposedForm, () => liveForm, () => liveFallback));
 
-        // Disposed preferred and zero-handle active fall back to live main window.
-        Assert.Same(liveFallback, ModalOwnerResolver.Resolve(disposedForm, () => zeroHandle, () => liveFallback));
+            // Disposed preferred and zero-handle active fall back to live main window.
+            Assert.Same(liveFallback, ModalOwnerResolver.Resolve(disposedForm, () => zeroHandle, () => liveFallback));
 
-        // Throwing preferred and disposed active/main return null.
-        Assert.Null(ModalOwnerResolver.Resolve(throwingWindow, () => disposedForm, () => disposedForm));
+            // Throwing preferred and disposed active/main return null.
+            Assert.Null(ModalOwnerResolver.Resolve(throwingWindow, () => disposedForm, () => disposedForm));
+        });
     }
 
     #endregion
@@ -245,7 +250,7 @@ public class ModalOwnerAndSoundWarningTests
             int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
             var legacySndi = new AssetSNDI_PS2("sound_info");
             legacySndi.SetGame(GameVersion.BFBB);
-            archive.AddNewAsset(legacySndi, sndiLayer);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(legacySndi, Platform.PlayStation2), sndiLayer);
         }
 
         int soundLayer = archive.GetOrCreateLayerOfType(LayerType.SRAM);
@@ -314,6 +319,28 @@ public class ModalOwnerAndSoundWarningTests
         Buffer.BlockCopy(nameBytes, 0, header, 32, 16);
 
         return [.. header, .. body];
+    }
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        ExceptionDispatchInfo captured = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                captured = ExceptionDispatchInfo.Capture(ex);
+            }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "STA test did not complete within timeout.");
+        captured?.Throw();
     }
 
     #endregion
