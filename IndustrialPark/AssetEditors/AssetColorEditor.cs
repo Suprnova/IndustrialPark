@@ -112,6 +112,9 @@ public class AssetColorEditor : UITypeEditor
             ChannelToByte(color.G),
             ChannelToByte(color.B));
 
+    internal static AssetColor ApplyDialogColorToAssetColor(AssetColor existing, Color picked) =>
+        new(picked.R, picked.G, picked.B, existing?.A ?? byte.MaxValue);
+
     internal static Rgba ApplyDialogColorToRgba(Rgba existing, Color picked) =>
         new(picked.R / 255f, picked.G / 255f, picked.B / 255f, existing.A);
 
@@ -167,14 +170,15 @@ public class AssetColorEditor : UITypeEditor
             if (seedValue == null && MultiTargetEditorHelper.TryGetFirstTargetPropertyValue(context, out object firstTargetValue))
                 seedValue = firstTargetValue;
 
-            if (seedValue is AssetColor color || targetType == typeof(AssetColor))
+            if (seedValue is AssetColor || targetType == typeof(AssetColor))
             {
-                Color initialColor = seedValue is AssetColor seedColor
+                AssetColor seedColor = seedValue as AssetColor;
+                Color initialColor = seedColor != null
                     ? Color.FromArgb(seedColor.GetARGB())
                     : Color.White;
                 var result = picker(initialColor);
                 if (result.Result == DialogResult.OK)
-                    value = new AssetColor(result.Color.ToArgb());
+                    value = ApplyDialogColorToAssetColor(seedColor, result.Color);
             }
             else if (seedValue is Rgba rgba || targetType == typeof(Rgba))
             {

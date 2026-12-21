@@ -455,6 +455,71 @@ public sealed class MultiTargetPropertyGridEditorTests
         }
     }
 
+    [Theory]
+    [InlineData((byte)0x00)]
+    [InlineData((byte)0x44)]
+    [InlineData((byte)0xFF)]
+    public void AssetColorEditor_MultiAssetAssetColor_PreservesFirstTargetAlphaWithoutMutatingSeed(byte firstTargetAlpha)
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var firstColor = new AssetColor(0x11, 0x22, 0x33, firstTargetAlpha);
+        var holder1 = new ColorTestHolder { LegacyColor = firstColor };
+        var holder2 = new ColorTestHolder { LegacyColor = new AssetColor(0xAA, 0xBB, 0xCC, 0x99) };
+        PropertyDescriptor prop = TypeDescriptor.GetProperties(typeof(ColorTestHolder))[nameof(ColorTestHolder.LegacyColor)];
+        var context = new SimpleContext(new object[] { holder1, holder2 }, prop);
+
+        Color? observedInitial = null;
+        var okEditor = new AssetColorEditor(initial =>
+        {
+            observedInitial = initial;
+            return (DialogResult.OK, Color.FromArgb(0xFF, 0x44, 0x55, 0x66));
+        });
+
+        var edited = Assert.IsType<AssetColor>(okEditor.EditValue(context, null, null));
+        Assert.Equal(Color.FromArgb(firstTargetAlpha, 0x11, 0x22, 0x33), observedInitial);
+        Assert.NotSame(firstColor, edited);
+        Assert.Equal(0x44, edited.R);
+        Assert.Equal(0x55, edited.G);
+        Assert.Equal(0x66, edited.B);
+        Assert.Equal(firstTargetAlpha, edited.A);
+        Assert.Equal(0x11, firstColor.R);
+        Assert.Equal(0x22, firstColor.G);
+        Assert.Equal(0x33, firstColor.B);
+        Assert.Equal(firstTargetAlpha, firstColor.A);
+
+        var cancelEditor = new AssetColorEditor(_ => (DialogResult.Cancel, Color.Black));
+        Assert.Null(cancelEditor.EditValue(context, null, null));
+    }
+
+    [Fact]
+    public void AssetColorEditor_MultiAssetAssetColor_NullFirstTargetDefaultsAlphaTo255()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var holder1 = new ColorTestHolder { LegacyColor = null };
+        var holder2 = new ColorTestHolder { LegacyColor = new AssetColor(0xAA, 0xBB, 0xCC, 0x44) };
+        PropertyDescriptor prop = TypeDescriptor.GetProperties(typeof(ColorTestHolder))[nameof(ColorTestHolder.LegacyColor)];
+        var context = new SimpleContext(new object[] { holder1, holder2 }, prop);
+
+        Color? observedInitial = null;
+        var okEditor = new AssetColorEditor(initial =>
+        {
+            observedInitial = initial;
+            return (DialogResult.OK, Color.FromArgb(0xFF, 0x44, 0x55, 0x66));
+        });
+
+        var edited = Assert.IsType<AssetColor>(okEditor.EditValue(context, null, null));
+        Assert.Equal(Color.White, observedInitial);
+        Assert.Equal(0x44, edited.R);
+        Assert.Equal(0x55, edited.G);
+        Assert.Equal(0x66, edited.B);
+        Assert.Equal(0xFF, edited.A);
+
+        var cancelEditor = new AssetColorEditor(_ => (DialogResult.Cancel, Color.Black));
+        Assert.Null(cancelEditor.EditValue(context, null, null));
+    }
+
     [Fact]
     public void AssetPropertyCollectionEditor_MultiAssetParticleSystemCommands_UpdatesAllTargetsWithIndependentBuffers()
     {

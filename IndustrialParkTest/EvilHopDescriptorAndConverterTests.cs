@@ -334,7 +334,12 @@ public sealed class EvilHopDescriptorAndConverterTests
         Assert.Equal(0x10, editedLegacy.R);
         Assert.Equal(0x20, editedLegacy.G);
         Assert.Equal(0x30, editedLegacy.B);
-        Assert.Equal(0xFF, editedLegacy.A);
+        Assert.Equal(0x44, editedLegacy.A);
+        Assert.NotSame(legacyColor, editedLegacy);
+        Assert.Equal(0x11, legacyColor.R);
+        Assert.Equal(0x22, legacyColor.G);
+        Assert.Equal(0x33, legacyColor.B);
+        Assert.Equal(0x44, legacyColor.A);
 
         // Null value handled safely
         Assert.Null(okEditor.EditValue(null, null, null));
@@ -397,6 +402,98 @@ public sealed class EvilHopDescriptorAndConverterTests
         Assert.Equal(originalRgb, Assert.IsType<Rgb>(editor.EditValue(null, unexpectedProvider, originalRgb)));
 
         GC.KeepAlive(editor);
+    }
+
+    [Theory]
+    [InlineData((byte)0x00)]
+    [InlineData((byte)0x44)]
+    [InlineData((byte)0x80)]
+    [InlineData((byte)0xFF)]
+    public void AssetColorEditor_ApplyDialogColorToAssetColor_AndEditValue_PreservesAlphaWithoutMutatingSeed(byte initialAlpha)
+    {
+        var seed = new AssetColor(0x11, 0x22, 0x33, initialAlpha);
+        Color picked = Color.FromArgb(0xFF, 0xA1, 0xB2, 0xC3);
+
+        // Direct helper preserves existing alpha and returns a new instance
+        AssetColor applied = AssetColorEditor.ApplyDialogColorToAssetColor(seed, picked);
+        Assert.NotSame(seed, applied);
+        Assert.Equal(0xA1, applied.R);
+        Assert.Equal(0xB2, applied.G);
+        Assert.Equal(0xC3, applied.B);
+        Assert.Equal(initialAlpha, applied.A);
+        Assert.Equal(0x11, seed.R);
+        Assert.Equal(0x22, seed.G);
+        Assert.Equal(0x33, seed.B);
+        Assert.Equal(initialAlpha, seed.A);
+
+        // EditValue OK seeds dialog from existing ARGB, updates RGB, preserves alpha, and does not mutate seed
+        Color? observedInitial = null;
+        var okEditor = new AssetColorEditor(initial =>
+        {
+            observedInitial = initial;
+            return (DialogResult.OK, picked);
+        });
+
+        var edited = Assert.IsType<AssetColor>(okEditor.EditValue(null, null, seed));
+        Assert.Equal(Color.FromArgb(initialAlpha, 0x11, 0x22, 0x33), observedInitial);
+        Assert.NotSame(seed, edited);
+        Assert.Equal(0xA1, edited.R);
+        Assert.Equal(0xB2, edited.G);
+        Assert.Equal(0xC3, edited.B);
+        Assert.Equal(initialAlpha, edited.A);
+        Assert.Equal(0x11, seed.R);
+        Assert.Equal(0x22, seed.G);
+        Assert.Equal(0x33, seed.B);
+        Assert.Equal(initialAlpha, seed.A);
+
+        // EditValue Cancel leaves original value and instance unchanged
+        var cancelEditor = new AssetColorEditor(_ => (DialogResult.Cancel, Color.FromArgb(0xFF, 0xDE, 0xAD, 0xBE)));
+        var cancelled = Assert.IsType<AssetColor>(cancelEditor.EditValue(null, null, seed));
+        Assert.Same(seed, cancelled);
+        Assert.Equal(0x11, cancelled.R);
+        Assert.Equal(0x22, cancelled.G);
+        Assert.Equal(0x33, cancelled.B);
+        Assert.Equal(initialAlpha, cancelled.A);
+    }
+
+    [Fact]
+    public void AssetColorEditor_NullAssetColorSeed_DefaultsAlphaTo255AndHandlesCancel()
+    {
+        Color picked = Color.FromArgb(0xFF, 0x12, 0x34, 0x56);
+
+        // Direct helper with null existing seed defaults alpha to 255
+        AssetColor applied = AssetColorEditor.ApplyDialogColorToAssetColor(null, picked);
+        Assert.Equal(0x12, applied.R);
+        Assert.Equal(0x34, applied.G);
+        Assert.Equal(0x56, applied.B);
+        Assert.Equal(0xFF, applied.A);
+
+        // EditValue with AssetColor property context and null value seeds Color.White and defaults alpha to 255
+        var holder = new AssetColorHolder { Color = null };
+        PropertyDescriptor prop = TypeDescriptor.GetProperties(typeof(AssetColorHolder))[nameof(AssetColorHolder.Color)];
+        var context = new SimpleContext(holder, prop);
+
+        Color? observedInitial = null;
+        var okEditor = new AssetColorEditor(initial =>
+        {
+            observedInitial = initial;
+            return (DialogResult.OK, picked);
+        });
+
+        var edited = Assert.IsType<AssetColor>(okEditor.EditValue(context, null, null));
+        Assert.Equal(Color.White, observedInitial);
+        Assert.Equal(0x12, edited.R);
+        Assert.Equal(0x34, edited.G);
+        Assert.Equal(0x56, edited.B);
+        Assert.Equal(0xFF, edited.A);
+
+        var cancelEditor = new AssetColorEditor(_ => (DialogResult.Cancel, picked));
+        Assert.Null(cancelEditor.EditValue(context, null, null));
+    }
+
+    private sealed class AssetColorHolder
+    {
+        public AssetColor Color { get; set; }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
