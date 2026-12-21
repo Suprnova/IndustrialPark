@@ -138,6 +138,167 @@ public class ArchiveFileLifecycleCoordinatorTests
     }
 
     [Fact]
+    public async Task NewArchiveAsync_AbortsWithoutPromptingOrDisposing_WhenBusyStartsDuringConfirmUnsavedChanges()
+    {
+        Archive current = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool promptedNewArchive = false;
+            bool disposedArchive = false;
+            bool createdArchive = false;
+            bool initializedArchive = false;
+
+            bool ok = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => true,
+                promptUnsavedChanges: () =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return UnsavedChangesChoice.Discard;
+                },
+                saveAsync: () => Task.FromResult(true),
+                promptNewArchive: () =>
+                {
+                    promptedNewArchive = true;
+                    return new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false);
+                },
+                disposeArchive: _ => disposedArchive = true,
+                createArchive: _ =>
+                {
+                    createdArchive = true;
+                    return CreateArchive();
+                },
+                initializeNewArchive: _ => initializedArchive = true,
+                onError: _ => { });
+
+            Assert.False(ok);
+            Assert.False(promptedNewArchive);
+            Assert.False(disposedArchive);
+            Assert.False(createdArchive);
+            Assert.False(initializedArchive);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task NewArchiveAsync_AbortsWithoutDisposingOrCreating_WhenBusyStartsDuringPromptNewArchive()
+    {
+        Archive current = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool disposedArchive = false;
+            bool createdArchive = false;
+            bool initializedArchive = false;
+
+            bool ok = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => false,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                saveAsync: () => Task.FromResult(true),
+                promptNewArchive: () =>
+                {
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false);
+                },
+                disposeArchive: _ => disposedArchive = true,
+                createArchive: _ =>
+                {
+                    createdArchive = true;
+                    return CreateArchive();
+                },
+                initializeNewArchive: _ => initializedArchive = true,
+                onError: _ => { });
+
+            Assert.False(ok);
+            Assert.False(disposedArchive);
+            Assert.False(createdArchive);
+            Assert.False(initializedArchive);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task NewArchiveAsync_SucceedsAfterSaveThroughAsyncOperationHostCompletes()
+    {
+        Archive current = CreateArchive();
+        Archive initial = current;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool saved = false;
+            bool promptedNewArchive = false;
+            bool disposedArchive = false;
+            Archive initialized = null;
+
+            bool ok = await coordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => true,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Save,
+                saveAsync: async () =>
+                {
+                    var outcome = await host.RunWithProgressAsync(
+                        "Saving",
+                        (_, _) =>
+                        {
+                            saved = true;
+                            return Task.CompletedTask;
+                        },
+                        cancellable: false,
+                        cancellationToken: TestContext.Current.CancellationToken);
+                    return outcome.Succeeded;
+                },
+                promptNewArchive: () =>
+                {
+                    promptedNewArchive = true;
+                    return new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false);
+                },
+                disposeArchive: _ =>
+                {
+                    disposedArchive = true;
+                    initial.Dispose();
+                },
+                createArchive: _ => CreateArchive(),
+                initializeNewArchive: a => initialized = a,
+                onError: _ => { });
+
+            Assert.True(ok);
+            Assert.True(saved);
+            Assert.True(promptedNewArchive);
+            Assert.True(disposedArchive);
+            Assert.NotNull(current);
+            Assert.NotSame(initial, current);
+            Assert.Same(current, initialized);
+        }
+        finally
+        {
+            current?.Dispose();
+            if (!ReferenceEquals(current, initial))
+                initial.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task OpenFileAsync_HappyPathErrorAndDisposedCleanup()
     {
         Archive current = null;

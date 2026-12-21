@@ -136,8 +136,11 @@ public sealed class ArchiveFileLifecycleCoordinator
                     () => CanContinue(requireArchive: false)))
                 return false;
 
+            if (asyncOperationHost.IsRunning)
+                return false;
+
             NewArchiveSpec spec = promptNewArchive();
-            if (spec == null || !CanContinue(requireArchive: false))
+            if (spec == null || asyncOperationHost.IsRunning || !CanContinue(requireArchive: false))
                 return false;
 
             disposeArchive(true);
