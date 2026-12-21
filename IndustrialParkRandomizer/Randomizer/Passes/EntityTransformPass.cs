@@ -226,19 +226,20 @@ namespace IndustrialPark.Randomizer
                 .Select(h => (Host: h, Ring: (RingDynamicAsset)h.EvilHopAsset))
                 .ToList();
 
-            bool result = rings.Count != 0;
-            var committed = new List<AssetHost>(rings.Count);
+            var ringPool = new IndexedRemovalPool<(AssetHost Host, RingDynamicAsset Ring)>(rings);
+            bool result = ringPool.RemainingCount != 0;
+            var committed = new List<AssetHost>(ringPool.RemainingCount);
 
-            while (rings.Count > 0)
+            while (ringPool.RemainingCount > 0)
             {
-                int index = context.Random.Next(0, rings.Count);
+                int index = context.Random.Next(0, ringPool.RemainingCount);
                 float scale = NextRandomFloat(context.Random, settings.ringScaleMin, settings.ringScaleMax);
 
-                rings[index].Ring.Physical.Scale *= scale;
-                rings[index].Ring.Physical.Radius *= 2 * scale;
+                var (host, ring) = ringPool.TakeAt(index);
+                ring.Physical.Scale *= scale;
+                ring.Physical.Radius *= 2 * scale;
 
-                committed.Add(rings[index].Host);
-                rings.RemoveAt(index);
+                committed.Add(host);
             }
 
             context.CommitAssetHosts(committed);
@@ -282,16 +283,16 @@ namespace IndustrialPark.Randomizer
 
                     var drivenByPlatform = platforms.Count > 0 ? BuildDrivenByEntityIndex() : null;
 
+                    var positionPool = new IndexedRemovalPool<Vector3>(positions);
                     foreach (var host in platforms)
                     {
-                        int value = context.Random.Next(0, positions.Count);
+                        int value = context.Random.Next(0, positionPool.RemainingCount);
+                        var targetPos = positionPool.TakeAt(value);
                         TryGetEntityPosition(host, out var currentPos);
-                        var delta = positions[value] - currentPos;
+                        var delta = targetPos - currentPos;
 
-                        SetEntityPosition(host, positions[value]);
+                        SetEntityPosition(host, targetPos);
                         SetDeltaToDriven(host.AssetID, delta, drivenByPlatform);
-
-                        positions.RemoveAt(value);
                     }
 
                     context.CommitAssetHosts(platforms);

@@ -58,11 +58,11 @@ namespace IndustrialPark.Randomizer
                 ? new HashSet<AssetId>(pickups.Count)
                 : null;
 
+            var positionPool = new IndexedRemovalPool<Vector3>(positions);
             foreach (var host in pickups)
             {
-                int value = context.Random.Next(0, positions.Count);
-                SetPickupPosition(host, positions[value]);
-                positions.RemoveAt(value);
+                int value = context.Random.Next(0, positionPool.RemainingCount);
+                SetPickupPosition(host, positionPool.TakeAt(value));
 
                 removedPickupIds?.Add(new AssetId(host.AssetID));
             }
@@ -102,12 +102,12 @@ namespace IndustrialPark.Randomizer
                 return null;
 
             var planned = new Dictionary<uint, Vector3>(pickups.Count);
+            var positionPool = new IndexedRemovalPool<Vector3>(positions);
             foreach (var host in pickups)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int value = context.Random.Next(0, positions.Count);
-                planned[host.AssetID] = positions[value];
-                positions.RemoveAt(value);
+                int value = context.Random.Next(0, positionPool.RemainingCount);
+                planned[host.AssetID] = positionPool.TakeAt(value);
             }
 
             return planned;
@@ -147,16 +147,16 @@ namespace IndustrialPark.Randomizer
             if (pickups.Count == 0)
                 return false;
 
-            var food = new List<PickupReference>();
+            var sortedFood = Food.OrderBy(f => f).ToArray();
+            IndexedRemovalPool<PickupReference> foodPool = null;
 
             foreach (var (_, pickup) in pickups)
             {
-                if (food.Count == 0)
-                    food.AddRange(Food.OrderBy(f => f));
+                if (foodPool == null || foodPool.RemainingCount == 0)
+                    foodPool = new IndexedRemovalPool<PickupReference>((IReadOnlyList<PickupReference>)sortedFood);
 
-                int index = context.Random.Next(0, food.Count);
-                pickup.PickupHash = (uint)food[index];
-                food.RemoveAt(index);
+                int index = context.Random.Next(0, foodPool.RemainingCount);
+                pickup.PickupHash = (uint)foodPool.TakeAt(index);
             }
 
             context.CommitAssetHosts(pickups.Select(p => p.Host));
