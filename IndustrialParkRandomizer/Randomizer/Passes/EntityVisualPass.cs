@@ -78,6 +78,12 @@ namespace IndustrialPark.Randomizer
                             enemyRats.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, enemyRats.ColorMultiplier.A);
                             return true;
                         }
+                        case TrainCarDynamicAsset trainCar:
+                        {
+                            var color = GetRandomColorVector(context.Random, brightColors, strongColors);
+                            trainCar.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, trainCar.ColorMultiplier.A);
+                            return true;
+                        }
                         default:
                             return false;
                     }

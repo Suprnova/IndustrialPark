@@ -38,7 +38,7 @@ public class Phase2NonEntityDecouplingTests
     {
         var state = new AssetVisibilityState();
 
-        Assert.Equal(80, state.RegisteredAssetKinds.Count);
+        Assert.Equal(81, state.RegisteredAssetKinds.Count);
         Assert.True(state.IsHidden(DynamicKind.HUDCompassObject));
         Assert.False(state.IsHidden(AssetType.Camera));
         Assert.False(state.IsHidden(AssetType.JSP));

@@ -52,27 +52,17 @@ internal sealed class EvilHopDuplicatorTransformAdapter : EvilHopTransformAdapte
 
 internal sealed class EvilHopEnemySBTransformAdapter : EvilHopTransformAdapterBase
 {
-    private readonly DynamicAsset enemy;
+    private readonly DynamicAsset entity;
 
-    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemySBDynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemyIN2DynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemyRATSDynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    private EvilHopEnemySBTransformAdapter(AssetHost host, DynamicAsset enemy)
+    public EvilHopEnemySBTransformAdapter(AssetHost host, DynamicAsset entity)
         : base(host)
     {
-        this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
+        if (entity == null)
+            throw new ArgumentNullException(nameof(entity));
+        if (entity is not (EnemySBDynamicAsset or EnemyIN2DynamicAsset or EnemyRATSDynamicAsset or TrainCarDynamicAsset or CarryingCarryableObjectDynamicAsset))
+            throw new ArgumentException($"Dynamic asset '{entity.GetType().Name}' is not a supported entity dynamic asset.", nameof(entity));
+
+        this.entity = entity;
     }
 
     public override bool CanRotate => true;
@@ -80,63 +70,75 @@ internal sealed class EvilHopEnemySBTransformAdapter : EvilHopTransformAdapterBa
 
     public override Vector3 Position
     {
-        get => enemy switch
+        get => entity switch
         {
             EnemySBDynamicAsset sb => ToSharp(sb.Position),
             EnemyIN2DynamicAsset in2 => ToSharp(in2.Position),
             EnemyRATSDynamicAsset rats => ToSharp(rats.Position),
+            TrainCarDynamicAsset trainCar => ToSharp(trainCar.Position),
+            CarryingCarryableObjectDynamicAsset carryable => ToSharp(carryable.Position),
             _ => Vector3.Zero
         };
         set
         {
             var pos = ToNumerics(value);
-            switch (enemy)
+            switch (entity)
             {
                 case EnemySBDynamicAsset sb: sb.Position = pos; break;
                 case EnemyIN2DynamicAsset in2: in2.Position = pos; break;
                 case EnemyRATSDynamicAsset rats: rats.Position = pos; break;
+                case TrainCarDynamicAsset trainCar: trainCar.Position = pos; break;
+                case CarryingCarryableObjectDynamicAsset carryable: carryable.Position = pos; break;
             }
         }
     }
 
     public override Vector3 RotationEulerDegrees
     {
-        get => enemy switch
+        get => entity switch
         {
             EnemySBDynamicAsset sb => RadiansToDegrees(sb.Angle),
             EnemyIN2DynamicAsset in2 => RadiansToDegrees(in2.Angle),
             EnemyRATSDynamicAsset rats => RadiansToDegrees(rats.Angle),
+            TrainCarDynamicAsset trainCar => RadiansToDegrees(trainCar.Angle),
+            CarryingCarryableObjectDynamicAsset carryable => RadiansToDegrees(carryable.Angle),
             _ => Vector3.Zero
         };
         set
         {
             var angle = DegreesToRadians(value);
-            switch (enemy)
+            switch (entity)
             {
                 case EnemySBDynamicAsset sb: sb.Angle = angle; break;
                 case EnemyIN2DynamicAsset in2: in2.Angle = angle; break;
                 case EnemyRATSDynamicAsset rats: rats.Angle = angle; break;
+                case TrainCarDynamicAsset trainCar: trainCar.Angle = angle; break;
+                case CarryingCarryableObjectDynamicAsset carryable: carryable.Angle = angle; break;
             }
         }
     }
 
     public override Vector3 Scale
     {
-        get => enemy switch
+        get => entity switch
         {
             EnemySBDynamicAsset sb => ToSharp(sb.Scale),
             EnemyIN2DynamicAsset in2 => ToSharp(in2.Scale),
             EnemyRATSDynamicAsset rats => ToSharp(rats.Scale),
+            TrainCarDynamicAsset trainCar => ToSharp(trainCar.Scale),
+            CarryingCarryableObjectDynamicAsset carryable => ToSharp(carryable.Scale),
             _ => Vector3.One
         };
         set
         {
             var scale = ToNumerics(value);
-            switch (enemy)
+            switch (entity)
             {
                 case EnemySBDynamicAsset sb: sb.Scale = scale; break;
                 case EnemyIN2DynamicAsset in2: in2.Scale = scale; break;
                 case EnemyRATSDynamicAsset rats: rats.Scale = scale; break;
+                case TrainCarDynamicAsset trainCar: trainCar.Scale = scale; break;
+                case CarryingCarryableObjectDynamicAsset carryable: carryable.Scale = scale; break;
             }
         }
     }

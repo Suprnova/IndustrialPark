@@ -94,6 +94,7 @@ public sealed class AssetVisibilityState : IAssetVisibilityRegistry
         DynamicKind.Unknown5,
         DynamicKind.FreezableObject,
         DynamicKind.InteractionSwitchLever,
+        DynamicKind.CarryingCarryableObject,
     ];
 
     private static readonly Dictionary<AssetKind, AssetKind> SharedVisibilityPairs = new()

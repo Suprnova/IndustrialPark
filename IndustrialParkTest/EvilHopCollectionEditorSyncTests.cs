@@ -379,7 +379,7 @@ public sealed class EvilHopCollectionEditorSyncTests
         Assert.NotNull(createDynamicMethod);
 
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(51, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(58, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         var visitedTypes = new HashSet<Type>();
         int collectionPropsChecked = 0;

@@ -19,7 +19,7 @@ public class AssetVisibilityRegistryTests
     {
         var registry = new LegacyAssetVisibilityRegistry();
 
-        Assert.Equal(80, registry.RegisteredAssetKinds.Count);
+        Assert.Equal(81, registry.RegisteredAssetKinds.Count);
         Assert.True(registry.Contains(AssetType.JSP));
         Assert.True(registry.Contains(AssetType.BSP));
         Assert.True(registry.Contains(AssetType.SimpleObject));

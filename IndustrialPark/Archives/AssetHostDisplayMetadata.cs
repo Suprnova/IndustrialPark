@@ -124,6 +124,13 @@ public static class AssetHostDisplayMetadata
             EffectSmokeEmitterDynamicAsset smokeEmitter => formatId(smokeEmitter.TextureId.Value),
             EffectFlamethrowerDynamicAsset or EffectLightDynamicAsset or EffectLightningDynamicAsset or EffectScreenWarpDynamicAsset => string.Empty,
 
+            // Wave 4a v0.10.0 spatial DynamicKind types:
+            TrainCarDynamicAsset trainCar => formatId(trainCar.Physical.ModelId.Value),
+            CarryingCarryableObjectDynamicAsset carryable => formatId(carryable.Physical.ModelId.Value),
+            HUDCompassObjectDynamicAsset compassObj => formatId(compassObj.ObjectId.Value),
+            NPCCoverPointDynamicAsset coverPoint => formatId(coverPoint.ObjectId.Value),
+            EffectSparkEmitterDynamicAsset or FlameEmitterDynamicAsset or IncrediblesIconDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 

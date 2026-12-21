@@ -11,7 +11,10 @@ public sealed class EvilHopDynamicScaleHandler : IEvilHopScaleHandler
             or CameraPresetDynamicAsset or ContextObjectSpringboardDynamicAsset
             or FreezableObjectDynamicAsset or INPickupDynamicAsset
             or InteractionSwitchLeverDynamicAsset or InterestPointerDynamicAsset
-            or VentDynamicAsset;
+            or VentDynamicAsset
+            or TrainCarDynamicAsset or CarryingCarryableObjectDynamicAsset
+            or HUDCompassObjectDynamicAsset or IncrediblesIconDynamicAsset
+            or NPCCoverPointDynamicAsset;
 
     public bool TryApplyScale(AssetHost assetHost, EvilHopScaleContext context)
     {
@@ -120,6 +123,36 @@ public sealed class EvilHopDynamicScaleHandler : IEvilHopScaleHandler
         if (evil is VentDynamicAsset vent)
         {
             vent.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is TrainCarDynamicAsset trainCar)
+        {
+            trainCar.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is CarryingCarryableObjectDynamicAsset carryable)
+        {
+            carryable.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is HUDCompassObjectDynamicAsset compassObj)
+        {
+            compassObj.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is IncrediblesIconDynamicAsset icon)
+        {
+            icon.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is NPCCoverPointDynamicAsset coverPoint)
+        {
+            coverPoint.Physical.Location *= numFactor;
             return true;
         }
 

@@ -595,7 +595,7 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
     public void Wave2Policy_OptsInAll82TypedAssetTypesAnd19DynamicKinds_AndExcludesCutsceneNonTypedAndJspInfo()
     {
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(51, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(58, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (AssetType assetType in AllWave2AssetTypes)
             Assert.True(EvilHopStoragePolicy.IsOptInAssetType(assetType), $"Expected AssetType.{assetType} to be opted in.");

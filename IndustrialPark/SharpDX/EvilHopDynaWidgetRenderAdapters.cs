@@ -298,3 +298,80 @@ public sealed class EvilHopLightningDynaRenderAdapter : AssetRenderAdapterBase, 
         return closestHit;
     }
 }
+
+public sealed class EvilHopCubeDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
+{
+    private readonly AssetHost host;
+    private readonly Func<Vector3> getPosition;
+    private readonly Func<(float Yaw, float Pitch, float Roll)> getRotation;
+    private readonly float widgetScale;
+    private readonly bool rotationInDegrees;
+
+    public EvilHopCubeDynaRenderAdapter(
+        AssetHost host,
+        Func<Vector3> getPosition,
+        Func<(float Yaw, float Pitch, float Roll)> getRotation = null,
+        float widgetScale = 0.5f,
+        bool rotationInDegrees = false)
+    {
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.getPosition = getPosition ?? throw new ArgumentNullException(nameof(getPosition));
+        this.getRotation = getRotation;
+        this.widgetScale = widgetScale;
+        this.rotationInDegrees = rotationInDegrees;
+    }
+
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        Vector3 position = getPosition();
+        if (getRotation != null)
+        {
+            var (yaw, pitch, roll) = getRotation();
+            if (rotationInDegrees)
+            {
+                yaw = MathUtil.DegreesToRadians(yaw);
+                pitch = MathUtil.DegreesToRadians(pitch);
+                roll = MathUtil.DegreesToRadians(roll);
+            }
+
+            world = Matrix.RotationYawPitchRoll(yaw, pitch, roll) * Matrix.Translation(position);
+        }
+        else
+        {
+            world = Matrix.Translation(position);
+        }
+
+        boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.cubeVertices, world, widgetScale);
+    }
+
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawWidget(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            ref boundingBox);
+
+    public override void Draw(SharpRenderer renderer) =>
+        renderer.DrawCube(world, host.IsSelected, widgetScale);
+
+    public override bool SpecialBlendMode(SharpRenderer renderer) => true;
+
+    public override float GetDistanceFrom(Vector3 position) =>
+        Vector3.Distance(position, getPosition());
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
+            return RenderGeometryMath.TriangleIntersection(
+                ray,
+                renderer?.cubeTriangles,
+                renderer?.cubeVertices,
+                Matrix.Scaling(widgetScale) * world);
+        return null;
+    }
+}

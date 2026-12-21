@@ -8,7 +8,8 @@ public sealed class EvilHopEffectScaleHandler : IEvilHopScaleHandler
         host.EvilHopAsset is EffectFlamethrowerDynamicAsset or EffectLightDynamicAsset
             or EffectLightningDynamicAsset or EffectParticleGeneratorDynamicAsset
             or EffectRumbleSphericalEmitterDynamicAsset or EffectScreenWarpDynamicAsset
-            or EffectSmokeEmitterDynamicAsset;
+            or EffectSmokeEmitterDynamicAsset or EffectSparkEmitterDynamicAsset
+            or FlameEmitterDynamicAsset;
 
     public bool TryApplyScale(AssetHost assetHost, EvilHopScaleContext context)
     {
@@ -59,6 +60,18 @@ public sealed class EvilHopEffectScaleHandler : IEvilHopScaleHandler
         if (evil is EffectSmokeEmitterDynamicAsset smokeEmitter)
         {
             smokeEmitter.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectSparkEmitterDynamicAsset sparkEmitter)
+        {
+            sparkEmitter.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is FlameEmitterDynamicAsset flameEmitter)
+        {
+            flameEmitter.Physical.Location *= numFactor;
             return true;
         }
 

@@ -166,6 +166,8 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             EnemySBDynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
             EnemyIN2DynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
             EnemyRATSDynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
+            TrainCarDynamicAsset trainCar => new EvilHopEnemySbRenderAdapter(host, trainCar),
+            CarryingCarryableObjectDynamicAsset carryable => new EvilHopEnemySbRenderAdapter(host, carryable),
             PointerDynamicAsset pointer => new EvilHopPointerDynaRenderAdapter(host, pointer),
             RingDynamicAsset ring => new EvilHopRingDynaRenderAdapter(host, ring, archiveContext),
             TeleportDynamicAsset teleport => new EvilHopTeleportDynaRenderAdapter(host, teleport),
@@ -254,6 +256,27 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
                 widgetScale: 1f,
                 preRotation: Matrix.RotationX(-MathUtil.PiOverTwo),
                 rotationInDegrees: false),
+            EffectSparkEmitterDynamicAsset sparkEmitter => new EvilHopCubeDynaRenderAdapter(
+                host,
+                () => new Vector3(sparkEmitter.Physical.Position.X, sparkEmitter.Physical.Position.Y, sparkEmitter.Physical.Position.Z)),
+            FlameEmitterDynamicAsset flameEmitter => new EvilHopCubeDynaRenderAdapter(
+                host,
+                () => new Vector3(flameEmitter.Physical.Location.X, flameEmitter.Physical.Location.Y, flameEmitter.Physical.Location.Z)),
+            HUDCompassObjectDynamicAsset compassObj => new EvilHopCubeDynaRenderAdapter(
+                host,
+                () => new Vector3(compassObj.Physical.Location.X, compassObj.Physical.Location.Y, compassObj.Physical.Location.Z)),
+            IncrediblesIconDynamicAsset icon => new EvilHopCubeDynaRenderAdapter(
+                host,
+                () => new Vector3(icon.Physical.Position.X, icon.Physical.Position.Y, icon.Physical.Position.Z),
+                () => (icon.Physical.Yaw, icon.Physical.Pitch, icon.Physical.Roll),
+                widgetScale: 0.5f,
+                rotationInDegrees: true),
+            NPCCoverPointDynamicAsset coverPoint => new EvilHopCubeDynaRenderAdapter(
+                host,
+                () => new Vector3(coverPoint.Physical.Location.X, coverPoint.Physical.Location.Y, coverPoint.Physical.Location.Z),
+                () => (coverPoint.Physical.DirectionYaw, coverPoint.Physical.DirectionPitch, coverPoint.Physical.DirectionRoll),
+                widgetScale: 0.5f,
+                rotationInDegrees: true),
             _ => null
         };
     }
