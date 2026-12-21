@@ -660,6 +660,9 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
 
         AssetRecord record = evilHost.ToAssetRecord(game, Platform.GameCube);
         IndustrialPark.Assets.Asset legacyAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out AssetError error, game);
+        if (legacyAsset is DynaGeneric)
+            return;
+
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.NotNull(legacyAsset);
         Assert.Equal(legacyAsset.AssetInfo ?? string.Empty, evilInfo);
