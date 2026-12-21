@@ -2,7 +2,9 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -433,6 +435,254 @@ public class ArchiveSelectionAndListBatchCoordinatorTests
 
         Assert.Equal(0, mutationDepth);
         Assert.Equal(0, updateDepth);
+    }
+
+    [Fact]
+    public void ListViewBatchAdapter_RunBatchedUiMutation_BatchesSelectionClearOnceAndCallsEndUpdateOnThrow()
+    {
+        int beginCount = 0;
+        int endCount = 0;
+        int mutationCount = 0;
+        var events = new List<string>();
+
+        var adapter = new ArchiveListViewBatchAdapter(
+            action =>
+            {
+                mutationCount++;
+                events.Add("mutation-enter");
+                try { action(); }
+                finally { events.Add("mutation-exit"); }
+            },
+            beginUpdate: () =>
+            {
+                beginCount++;
+                events.Add("begin");
+            },
+            endUpdate: () =>
+            {
+                endCount++;
+                events.Add("end");
+            });
+
+        var selectedIndices = new List<int> { 2, 15, 42, 999 };
+        adapter.RunBatchedUiMutation(() =>
+        {
+            events.Add("clear");
+            selectedIndices.Clear();
+        });
+
+        Assert.Empty(selectedIndices);
+        Assert.Equal(1, mutationCount);
+        Assert.Equal(1, beginCount);
+        Assert.Equal(1, endCount);
+        Assert.Equal(["mutation-enter", "begin", "clear", "end", "mutation-exit"], events);
+
+        // EndUpdate must still be called once when the selection-clear mutation throws
+        Assert.Throws<InvalidOperationException>(() =>
+            adapter.RunBatchedUiMutation(() => throw new InvalidOperationException("clear failed")));
+
+        Assert.Equal(2, mutationCount);
+        Assert.Equal(2, beginCount);
+        Assert.Equal(2, endCount);
+    }
+
+    [Fact]
+    public void ListViewBatchAdapter_GetLastSelectedIndex_ReturnsExactMaxIndexInO1Reads()
+    {
+        Assert.Equal(-1, ArchiveListViewBatchAdapter.GetLastSelectedIndex(null));
+        Assert.Equal(-1, ArchiveListViewBatchAdapter.GetLastSelectedIndex(Array.Empty<int>()));
+
+        var emptyCounting = new CountingIntList([]);
+        Assert.Equal(-1, ArchiveListViewBatchAdapter.GetLastSelectedIndex(emptyCounting));
+        Assert.Equal(0, emptyCounting.ReadCount);
+
+        var singleCounting = new CountingIntList([42]);
+        Assert.Equal(42, ArchiveListViewBatchAdapter.GetLastSelectedIndex(singleCounting));
+        Assert.Equal(1, singleCounting.ReadCount);
+
+        var multiSelected = new int[2000];
+        for (int i = 0; i < multiSelected.Length; i++)
+            multiSelected[i] = i * 5 + 3;
+        var multiCounting = new CountingIntList(multiSelected);
+
+        int last = ArchiveListViewBatchAdapter.GetLastSelectedIndex(multiCounting);
+        Assert.Equal(multiSelected[^1], last);
+        Assert.Equal(1, multiCounting.ReadCount);
+
+        // Generic delegate overload used with WinForms ListView.SelectedIndexCollection
+        int genericReads = 0;
+        int genericEmpty = ArchiveListViewBatchAdapter.GetLastSelectedIndex(
+            multiSelected,
+            selectedCount: 0,
+            (indices, idx) =>
+            {
+                genericReads++;
+                return indices[idx];
+            });
+        Assert.Equal(-1, genericEmpty);
+        Assert.Equal(0, genericReads);
+
+        int genericNull = ArchiveListViewBatchAdapter.GetLastSelectedIndex<int[]>(
+            null,
+            selectedCount: 5,
+            (indices, idx) =>
+            {
+                genericReads++;
+                return indices[idx];
+            });
+        Assert.Equal(-1, genericNull);
+        Assert.Equal(0, genericReads);
+
+        int genericLast = ArchiveListViewBatchAdapter.GetLastSelectedIndex(
+            multiSelected,
+            multiSelected.Length,
+            (indices, idx) =>
+            {
+                genericReads++;
+                return indices[idx];
+            });
+        Assert.Equal(multiSelected[^1], genericLast);
+        Assert.Equal(1, genericReads);
+    }
+
+    [Fact]
+    public void ListViewBatchAdapter_Benchmark_LastSelectedLookupAndBatchedRepaintCounts()
+    {
+        const int itemCount = 10_000;
+        const int lookupIterations = 5_000;
+        const int selectedCount = 2_000;
+        const int clearIterations = 500;
+
+        var selectedFlags = new bool[itemCount];
+        var selectedIndices = new int[selectedCount];
+        for (int i = 0; i < selectedCount; i++)
+        {
+            int itemIndex = i * 5;
+            selectedFlags[itemIndex] = true;
+            selectedIndices[i] = itemIndex;
+        }
+        int expectedLastIndex = selectedIndices[^1];
+
+        Func<int[], int, int> getSelectedIndex = static (indices, index) => indices[index];
+
+        // Warmup
+        int warmLinear = FindLastSelectedLinear(selectedFlags);
+        int warmO1 = ArchiveListViewBatchAdapter.GetLastSelectedIndex(
+            selectedIndices,
+            selectedIndices.Length,
+            getSelectedIndex);
+        Assert.Equal(expectedLastIndex, warmLinear);
+        Assert.Equal(expectedLastIndex, warmO1);
+
+        // 1. Linear scan vs O(1) SelectedIndices lookup over 10,000 items
+        long linearAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var sw = Stopwatch.StartNew();
+        int linearChecksum = 0;
+        for (int iter = 0; iter < lookupIterations; iter++)
+            linearChecksum += FindLastSelectedLinear(selectedFlags);
+        sw.Stop();
+        long linearAllocBytes = GC.GetAllocatedBytesForCurrentThread() - linearAllocBefore;
+        double linearMs = sw.Elapsed.TotalMilliseconds;
+
+        long o1AllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        sw.Restart();
+        int o1Checksum = 0;
+        for (int iter = 0; iter < lookupIterations; iter++)
+        {
+            o1Checksum += ArchiveListViewBatchAdapter.GetLastSelectedIndex(
+                selectedIndices,
+                selectedIndices.Length,
+                getSelectedIndex);
+        }
+        sw.Stop();
+        long o1AllocBytes = GC.GetAllocatedBytesForCurrentThread() - o1AllocBefore;
+        double o1Ms = sw.Elapsed.TotalMilliseconds;
+
+        Assert.Equal(linearChecksum, o1Checksum);
+        Assert.Equal(0, o1AllocBytes);
+
+        // 2. Unbatched vs batched selection-clear repaint counts via ArchiveListViewBatchAdapter
+        int unbatchedRepaints = 0;
+        int batchedRepaints = 0;
+        bool isUpdating = false;
+
+        var adapter = new ArchiveListViewBatchAdapter(
+            action => action(),
+            beginUpdate: () => isUpdating = true,
+            endUpdate: () =>
+            {
+                isUpdating = false;
+                batchedRepaints++;
+            });
+
+        long unbatchedClearAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        sw.Restart();
+        for (int iter = 0; iter < clearIterations; iter++)
+        {
+            adapter.RunBatchedUiMutation(() =>
+            {
+                for (int i = 0; i < selectedCount; i++)
+                {
+                    if (!isUpdating)
+                        unbatchedRepaints++;
+                }
+            }, useBeginUpdate: false);
+        }
+        sw.Stop();
+        long unbatchedClearAllocBytes = GC.GetAllocatedBytesForCurrentThread() - unbatchedClearAllocBefore;
+        double unbatchedClearMs = sw.Elapsed.TotalMilliseconds;
+
+        long batchedClearAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        sw.Restart();
+        for (int iter = 0; iter < clearIterations; iter++)
+        {
+            adapter.RunBatchedUiMutation(() =>
+            {
+                for (int i = 0; i < selectedCount; i++)
+                {
+                    if (!isUpdating)
+                        batchedRepaints++;
+                }
+            });
+        }
+        sw.Stop();
+        long batchedClearAllocBytes = GC.GetAllocatedBytesForCurrentThread() - batchedClearAllocBefore;
+        double batchedClearMs = sw.Elapsed.TotalMilliseconds;
+
+        Assert.Equal(clearIterations * selectedCount, unbatchedRepaints);
+        Assert.Equal(clearIterations, batchedRepaints);
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"[Benchmark] LastSelected ({lookupIterations}x over {itemCount} items): linear={linearMs:F3} ms ({linearAllocBytes} B) vs O(1)={o1Ms:F3} ms ({o1AllocBytes} B)");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"[Benchmark] SelectionClear ({clearIterations}x clearing {selectedCount} items): unbatched={unbatchedClearMs:F3} ms ({unbatchedRepaints} repaints, {unbatchedClearAllocBytes} B) vs batched={batchedClearMs:F3} ms ({batchedRepaints} repaints, {batchedClearAllocBytes} B)");
+    }
+
+    private static int FindLastSelectedLinear(bool[] selectedFlags)
+    {
+        int ensureVisible = -1;
+        for (int i = 0; i < selectedFlags.Length; i++)
+            if (selectedFlags[i])
+                ensureVisible = i;
+        return ensureVisible;
+    }
+
+    private sealed class CountingIntList(int[] items) : IReadOnlyList<int>
+    {
+        public int ReadCount { get; private set; }
+        public int Count => items.Length;
+
+        public int this[int index]
+        {
+            get
+            {
+                ReadCount++;
+                return items[index];
+            }
+        }
+
+        public IEnumerator<int> GetEnumerator() => ((IEnumerable<int>)items).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     [Fact]

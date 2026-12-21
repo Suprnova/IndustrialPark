@@ -75,6 +75,26 @@ public sealed class ArchiveListViewBatchAdapter
         });
     }
 
+    public static int GetLastSelectedIndex<TCollection>(
+        TCollection selectedIndices,
+        int selectedCount,
+        Func<TCollection, int, int> getSelectedIndexAt)
+    {
+        ArgumentNullException.ThrowIfNull(getSelectedIndexAt);
+        if (selectedIndices is null || selectedCount <= 0)
+            return -1;
+
+        return getSelectedIndexAt(selectedIndices, selectedCount - 1);
+    }
+
+    public static int GetLastSelectedIndex(IReadOnlyList<int> selectedIndices)
+    {
+        if (selectedIndices == null || selectedIndices.Count == 0)
+            return -1;
+
+        return selectedIndices[selectedIndices.Count - 1];
+    }
+
     public static (string AssetInfo, string AssetInfoLinks) FormatHostListInfo(AssetHost host)
     {
         if (host == null)

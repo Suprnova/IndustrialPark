@@ -439,8 +439,16 @@ public partial class ArchiveEditor
             return;
 
         using var _ = BeginUiMutation();
-        comboBoxLayerTypes.Items.Clear();
-        comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
+        comboBoxLayerTypes.BeginUpdate();
+        try
+        {
+            comboBoxLayerTypes.Items.Clear();
+            comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
+        }
+        finally
+        {
+            comboBoxLayerTypes.EndUpdate();
+        }
     }
 
     public void PopulateLayerComboBox()
