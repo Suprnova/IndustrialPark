@@ -36,9 +36,9 @@ public class AssetVisibilityRegistryTests
 
         try
         {
-            Assert.Equal(80, snapshot.Count);
+            Assert.Equal(81, snapshot.Count);
 
-            // Set deterministic mixed visibility pattern across all 80 registered kinds.
+            // Set deterministic mixed visibility pattern across all 81 registered kinds.
             // Note: JSP/BSP share AssetJSP.dontRender, and SimpleObject/Track share AssetSIMP.dontRender.
             var expected = new Dictionary<AssetKind, bool>();
             int index = 0;
@@ -59,7 +59,7 @@ public class AssetVisibilityRegistryTests
             Assert.Equal(expected[AssetType.SimpleObject], expected[EvilHopExtensions.AssetTypeTrack]);
 
             Dictionary<string, bool> exported = registry.ExportDontRenderFlags();
-            Assert.Equal(80, exported.Count);
+            Assert.Equal(81, exported.Count);
 
             // Reset everything to visible, then import exported flags and verify exact round-trip.
             registry.SetAllVisible();
