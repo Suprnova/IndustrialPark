@@ -636,6 +636,78 @@ public class DeviceLossRecoveryTests
         Assert.Equal(1, backBuffer2.DisposeCount);
     }
 
+    [Theory]
+    [InlineData("updateBackBufferDependents")]
+    [InlineData("createBackBufferView")]
+    public void SharpDevice_PrepareAndResizeSwapChain_ReleasesFontOnPartialFailureAndPreservesOriginalException(string failingStage)
+    {
+        var log = new List<string>();
+        var backBuffer = new TrackingDisposableBackBuffer();
+        int releaseCalls = 0;
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            SharpDevice.PrepareAndResizeSwapChain<TrackingDisposableBackBuffer, object>(
+                releaseFont: () =>
+                {
+                    releaseCalls++;
+                    log.Add($"font:release:{releaseCalls}");
+                },
+                resetRenderTargets: () => log.Add("ctx:resetTargets"),
+                clearPipelineState: null,
+                flushContext: null,
+                invalidateStateCache: null,
+                disposeViews: null,
+                resizeBuffers: () => log.Add("swapchain:resizeBuffers"),
+                acquireBackBuffer: () => backBuffer,
+                updateBackBufferDependents: _ =>
+                {
+                    log.Add("font:updateResources");
+                    if (failingStage == "updateBackBufferDependents")
+                        throw new InvalidOperationException("font update failed");
+                },
+                createBackBufferView: _ =>
+                {
+                    log.Add("rtv:create");
+                    if (failingStage == "createBackBufferView")
+                        throw new InvalidOperationException("rtv creation failed");
+                    return new object();
+                }));
+
+        Assert.Equal(failingStage == "updateBackBufferDependents" ? "font update failed" : "rtv creation failed", ex.Message);
+        Assert.Equal(2, releaseCalls);
+        Assert.Equal(1, backBuffer.DisposeCount);
+        Assert.Equal("font:release:2", log[^1]);
+    }
+
+    [Fact]
+    public void SharpDevice_PrepareAndResizeSwapChain_SuppressesRollbackExceptionFromReleaseFont()
+    {
+        var backBuffer = new TrackingDisposableBackBuffer();
+        int releaseCalls = 0;
+
+        var ex = Assert.Throws<SharpDXException>(() =>
+            SharpDevice.PrepareAndResizeSwapChain<TrackingDisposableBackBuffer, object>(
+                releaseFont: () =>
+                {
+                    releaseCalls++;
+                    if (releaseCalls == 2)
+                        throw new InvalidOperationException("secondary font release error");
+                },
+                resetRenderTargets: null,
+                clearPipelineState: null,
+                flushContext: null,
+                invalidateStateCache: null,
+                disposeViews: null,
+                resizeBuffers: () => { },
+                acquireBackBuffer: () => backBuffer,
+                updateBackBufferDependents: _ => { },
+                createBackBufferView: _ => throw new SharpDXException(SharpDX.DXGI.ResultCode.DeviceRemoved)));
+
+        Assert.Equal(SharpDX.DXGI.ResultCode.DeviceRemoved.Result, ex.ResultCode);
+        Assert.Equal(2, releaseCalls);
+        Assert.Equal(1, backBuffer.DisposeCount);
+    }
+
     [Fact]
     public void SharpRenderer_Dispose_ReleasesAdditionalGpuResourceOwnersAndSurvivesOwnerException()
     {
@@ -976,6 +1048,110 @@ public class DeviceLossRecoveryTests
                 Assert.Equal(["depthTexture", "selectionMaskTexture", "selectionMaskView", "depthView", "backBufferView"], disposeLog);
                 break;
         }
+    }
+
+    [Theory]
+    [InlineData("backBufferView")]
+    [InlineData("depthTexture")]
+    [InlineData("depthView")]
+    [InlineData("selectionMaskTexture")]
+    [InlineData("selectionMaskView")]
+    [InlineData("selectionMaskResourceView")]
+    public void SharpDevice_CreateResizeViews_InvokesReleaseBackBufferDependentsOnPartialFailure(string failingStage)
+    {
+        var disposeLog = new List<string>();
+        var backBufferView = new TrackingDisposableResource("backBufferView", disposeLog);
+        var depthTexture = new TrackingDisposableResource("depthTexture", disposeLog);
+        var depthView = new TrackingDisposableResource("depthView", disposeLog);
+        var selectionMaskTexture = new TrackingDisposableResource("selectionMaskTexture", disposeLog);
+        var selectionMaskView = new TrackingDisposableResource("selectionMaskView", disposeLog);
+        int releaseDependentsCalls = 0;
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            SharpDevice.CreateResizeViews(
+                createBackBufferView: () =>
+                {
+                    if (failingStage == "backBufferView")
+                        throw new InvalidOperationException("backBufferView failed");
+                    return backBufferView;
+                },
+                createDepthTexture: () =>
+                {
+                    if (failingStage == "depthTexture")
+                        throw new InvalidOperationException("depthTexture failed");
+                    return depthTexture;
+                },
+                createDepthView: _ =>
+                {
+                    if (failingStage == "depthView")
+                        throw new InvalidOperationException("depthView failed");
+                    return depthView;
+                },
+                createSelectionMaskTexture: () =>
+                {
+                    if (failingStage == "selectionMaskTexture")
+                        throw new InvalidOperationException("selectionMaskTexture failed");
+                    return selectionMaskTexture;
+                },
+                createSelectionMaskView: _ =>
+                {
+                    if (failingStage == "selectionMaskView")
+                        throw new InvalidOperationException("selectionMaskView failed");
+                    return selectionMaskView;
+                },
+                createSelectionMaskResourceView: _ =>
+                {
+                    if (failingStage == "selectionMaskResourceView")
+                        throw new InvalidOperationException("selectionMaskResourceView failed");
+                    return new TrackingDisposableResource("selectionMaskResourceView", disposeLog);
+                },
+                releaseBackBufferDependents: () =>
+                {
+                    releaseDependentsCalls++;
+                    disposeLog.Add("backBufferDependents");
+                }));
+
+        Assert.Equal($"{failingStage} failed", ex.Message);
+        Assert.Equal(1, releaseDependentsCalls);
+        Assert.Equal("backBufferDependents", disposeLog[^1]);
+    }
+
+    [Fact]
+    public void SharpDevice_CreateResizeViews_DoesNotInvokeReleaseBackBufferDependentsOnSuccessAndSuppressesRollbackExceptionOnFailure()
+    {
+        int successRollbackCalls = 0;
+        var views = SharpDevice.CreateResizeViews(
+            createBackBufferView: () => new TrackingDisposableResource("backBufferView"),
+            createDepthTexture: () => new TrackingDisposableResource("depthTexture"),
+            createDepthView: _ => new TrackingDisposableResource("depthView"),
+            createSelectionMaskTexture: () => new TrackingDisposableResource("selectionMaskTexture"),
+            createSelectionMaskView: _ => new TrackingDisposableResource("selectionMaskView"),
+            createSelectionMaskResourceView: _ => new TrackingDisposableResource("selectionMaskResourceView"),
+            releaseBackBufferDependents: () => successRollbackCalls++);
+
+        Assert.NotNull(views.BackBufferView);
+        Assert.Equal(0, successRollbackCalls);
+
+        var backBufferView = new TrackingDisposableResource("backBufferView");
+        int failureRollbackCalls = 0;
+
+        var ex = Assert.Throws<SharpDXException>(() =>
+            SharpDevice.CreateResizeViews(
+                createBackBufferView: () => backBufferView,
+                createDepthTexture: (Func<TrackingDisposableResource>)(() => throw new SharpDXException(SharpDX.DXGI.ResultCode.DeviceReset)),
+                createDepthView: _ => new TrackingDisposableResource("depthView"),
+                createSelectionMaskTexture: () => new TrackingDisposableResource("selectionMaskTexture"),
+                createSelectionMaskView: _ => new TrackingDisposableResource("selectionMaskView"),
+                createSelectionMaskResourceView: _ => new TrackingDisposableResource("selectionMaskResourceView"),
+                releaseBackBufferDependents: () =>
+                {
+                    failureRollbackCalls++;
+                    throw new InvalidOperationException("secondary rollback error");
+                }));
+
+        Assert.Equal(SharpDX.DXGI.ResultCode.DeviceReset.Result, ex.ResultCode);
+        Assert.Equal(1, failureRollbackCalls);
+        Assert.Equal(1, backBufferView.DisposeCount);
     }
 
     private sealed class FakeRenderTargetView : RenderTargetView
