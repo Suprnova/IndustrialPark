@@ -80,7 +80,7 @@ internal struct GenerationMatrixCache
 /// <summary>
 /// Lightweight value-type generation-stamped cache for <c>LocalWorld</c> shared by legacy and EvilHop render adapters.
 /// Stamped with local preview generation, active <see cref="AssetRenderer"/>, <c>RenderAdaptersVersion</c>,
-/// and (for driven adapters) resolved driver adapter reference and driver <c>TransformGeneration</c>.
+/// resolved driver adapter reference and driver <c>TransformGeneration</c>, and resolved model identity/version.
 /// </summary>
 internal struct LocalWorldTransformCache
 {
@@ -90,9 +90,15 @@ internal struct LocalWorldTransformCache
     private int renderAdaptersVersion;
     private IDriverEntityRenderAdapter driverAdapter;
     private int driverGeneration;
+    private uint modelId;
+    private IModelResourceAdapter modelAdapter;
+    private int modelAdaptersVersion;
     private Matrix value;
 
     public bool HasValue => hasValue;
+    public uint ModelId => modelId;
+    public IModelResourceAdapter ModelAdapter => modelAdapter;
+    public int ModelAdaptersVersion => modelAdaptersVersion;
 
     public bool TryGet(
         int generation,
@@ -100,6 +106,9 @@ internal struct LocalWorldTransformCache
         int renderAdaptersVersion,
         IDriverEntityRenderAdapter driverAdapter,
         int driverGeneration,
+        uint modelId,
+        IModelResourceAdapter modelAdapter,
+        int modelAdaptersVersion,
         out Matrix matrix)
     {
         if (hasValue &&
@@ -107,7 +116,10 @@ internal struct LocalWorldTransformCache
             ReferenceEquals(this.assetRenderer, assetRenderer) &&
             this.renderAdaptersVersion == renderAdaptersVersion &&
             ReferenceEquals(this.driverAdapter, driverAdapter) &&
-            this.driverGeneration == driverGeneration)
+            this.driverGeneration == driverGeneration &&
+            this.modelId == modelId &&
+            ReferenceEquals(this.modelAdapter, modelAdapter) &&
+            this.modelAdaptersVersion == modelAdaptersVersion)
         {
             matrix = value;
             return true;
@@ -122,13 +134,19 @@ internal struct LocalWorldTransformCache
         AssetRenderer assetRenderer,
         int renderAdaptersVersion,
         IDriverEntityRenderAdapter driverAdapter,
-        int driverGeneration) =>
+        int driverGeneration,
+        uint modelId,
+        IModelResourceAdapter modelAdapter,
+        int modelAdaptersVersion) =>
         hasValue &&
         this.generation == generation &&
         ReferenceEquals(this.assetRenderer, assetRenderer) &&
         this.renderAdaptersVersion == renderAdaptersVersion &&
         ReferenceEquals(this.driverAdapter, driverAdapter) &&
-        this.driverGeneration == driverGeneration;
+        this.driverGeneration == driverGeneration &&
+        this.modelId == modelId &&
+        ReferenceEquals(this.modelAdapter, modelAdapter) &&
+        this.modelAdaptersVersion == modelAdaptersVersion;
 
     public void Store(
         int generation,
@@ -136,6 +154,9 @@ internal struct LocalWorldTransformCache
         int renderAdaptersVersion,
         IDriverEntityRenderAdapter driverAdapter,
         int driverGeneration,
+        uint modelId,
+        IModelResourceAdapter modelAdapter,
+        int modelAdaptersVersion,
         in Matrix matrix)
     {
         this.generation = generation;
@@ -143,6 +164,9 @@ internal struct LocalWorldTransformCache
         this.renderAdaptersVersion = renderAdaptersVersion;
         this.driverAdapter = driverAdapter;
         this.driverGeneration = driverGeneration;
+        this.modelId = modelId;
+        this.modelAdapter = modelAdapter;
+        this.modelAdaptersVersion = modelAdaptersVersion;
         value = matrix;
         hasValue = true;
     }
@@ -152,5 +176,8 @@ internal struct LocalWorldTransformCache
         hasValue = false;
         assetRenderer = null;
         driverAdapter = null;
+        modelId = 0;
+        modelAdapter = null;
+        modelAdaptersVersion = 0;
     }
 }

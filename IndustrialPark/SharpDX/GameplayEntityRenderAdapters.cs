@@ -10,9 +10,6 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
     private readonly AssetPKUP pkup;
     private readonly IPickupTableLookup pickupTableLookup;
     private VersionedPickupModelCache pickupModelCache;
-    private uint cachedPickupModelId;
-    private IModelResourceAdapter cachedPickupModelAdapter;
-    private int cachedPickupModelAdaptersVersion;
 
     public PickupEntityRenderAdapter(
         AssetPKUP entity,
@@ -25,43 +22,11 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         this.pickupTableLookup = pickupTableLookup;
     }
 
-    internal uint CachedPickupModelId => cachedPickupModelId;
-    internal IModelResourceAdapter CachedPickupModelAdapter => cachedPickupModelAdapter;
-    internal int CachedPickupModelAdaptersVersion => cachedPickupModelAdaptersVersion;
+    internal uint CachedPickupModelId => localWorldCache.ModelId;
+    internal IModelResourceAdapter CachedPickupModelAdapter => localWorldCache.ModelAdapter;
+    internal int CachedPickupModelAdaptersVersion => localWorldCache.ModelAdaptersVersion;
 
-    public override void ResetMovementPreview()
-    {
-        cachedPickupModelId = 0;
-        cachedPickupModelAdapter = null;
-        cachedPickupModelAdaptersVersion = 0;
-        base.ResetMovementPreview();
-    }
-
-    internal override bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
-    {
-        if (driverTracker.HasDriver)
-        {
-            var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-            int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-            var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
-            if (driverAdapter != null)
-                return base.IsTransformCacheValid(renderer, visited);
-        }
-
-        uint modelId = ResolveRenderModelId(renderer);
-        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
-        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
-        if (cachedPickupModelId != modelId ||
-            !ReferenceEquals(cachedPickupModelAdapter, modelAdapter) ||
-            cachedPickupModelAdaptersVersion != modelAdaptersVersion)
-        {
-            return false;
-        }
-
-        var activeRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-        int renderVersion = activeRenderer?.RenderAdaptersVersion ?? 0;
-        return localWorldCache.Matches(LocalPreviewGeneration, activeRenderer, renderVersion, null, 0);
-    }
+    protected override bool UsesPreviewLocalWorld => true;
 
     protected override uint ResolveRenderModelId(SharpRenderer renderer)
     {
@@ -106,106 +71,40 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         return rotation;
     }
 
-    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
+    private protected override bool TryComputePreviewLocalWorld(
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter,
+        out Matrix previewEntityWorld,
+        out bool canCache)
     {
-        if (MovementPreview)
+        bool cycleBroken = false;
+        if (driverTracker.HasDriver)
         {
-            int generation = LocalPreviewGeneration;
-            var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-            int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-
-            bool cycleBroken = false;
-            if (driverTracker.HasDriver)
+            Matrix localTransform = PlatLocalRotation()
+                * Matrix.Scaling(pkup.ScaleVector)
+                * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians);
+            if (driverTracker.TryComputeDrivenLocalWorld(
+                pkup.assetID,
+                renderer,
+                visited,
+                in localTransform,
+                pkup.PositionVector,
+                out previewEntityWorld,
+                out cycleBroken,
+                driverAdapter))
             {
-                var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
-                int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
-                if (driverAdapter != null &&
-                    localWorldCache.TryGet(
-                        generation,
-                        activeAssetRenderer,
-                        renderAdaptersVersion,
-                        driverAdapter,
-                        driverGeneration,
-                        out Matrix cachedDriven) &&
-                    driverTracker.IsDriverTransformCacheValid(pkup.assetID, renderer, visited, driverAdapter))
-                {
-                    return cachedDriven;
-                }
-
-                Matrix localTransform = PlatLocalRotation()
-                    * Matrix.Scaling(pkup.ScaleVector)
-                    * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians);
-                if (driverTracker.TryComputeDrivenLocalWorld(
-                    pkup.assetID,
-                    renderer,
-                    visited,
-                    in localTransform,
-                    pkup.PositionVector,
-                    out Matrix drivenWorld,
-                    out cycleBroken,
-                    driverAdapter))
-                {
-                    if (!cycleBroken)
-                    {
-                        int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
-                        cachedWorldVersion++;
-                        localWorldCache.Store(
-                            generation,
-                            activeAssetRenderer,
-                            renderAdaptersVersion,
-                            driverAdapter,
-                            freshDriverGeneration,
-                            in drivenWorld);
-                    }
-                    return drivenWorld;
-                }
+                canCache = !cycleBroken;
+                return true;
             }
-
-            uint modelId = ResolveRenderModelId(renderer);
-            IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
-            int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
-            if (!cycleBroken &&
-                cachedPickupModelId == modelId &&
-                ReferenceEquals(cachedPickupModelAdapter, modelAdapter) &&
-                cachedPickupModelAdaptersVersion == modelAdaptersVersion &&
-                localWorldCache.TryGet(
-                    generation,
-                    activeAssetRenderer,
-                    renderAdaptersVersion,
-                    null,
-                    0,
-                    out Matrix cachedPickup))
-            {
-                return cachedPickup;
-            }
-
-            Matrix pickupWorld = EntityRenderAdapterHelpers.ComputePickupLocalWorld(
-                modelAdapter,
-                PlatLocalRotation(),
-                pkup.ScaleVector,
-                pkup.YawRadians,
-                pkup.PitchRadians,
-                pkup.RollRadians,
-                pkup.PositionVector);
-
-            if (!cycleBroken)
-            {
-                cachedPickupModelId = modelId;
-                cachedPickupModelAdapter = modelAdapter;
-                cachedPickupModelAdaptersVersion = modelAdaptersVersion;
-                localWorldCache.Store(
-                    generation,
-                    activeAssetRenderer,
-                    renderAdaptersVersion,
-                    null,
-                    0,
-                    in pickupWorld);
-            }
-
-            return pickupWorld;
         }
 
-        return world;
+        previewEntityWorld = PlatLocalRotation()
+            * Matrix.Scaling(pkup.ScaleVector)
+            * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
+            * Matrix.Translation(pkup.PositionVector);
+        canCache = !cycleBroken;
+        return true;
     }
 }
 
@@ -310,45 +209,65 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
             vil.isSelected);
     }
 
-    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
+    private bool HasActiveMovePoint => vil.MovePoint != 0 && hasCachedMvpt;
+
+    protected override bool UsesPreviewLocalWorld => HasActiveMovePoint || driverTracker.HasDriver;
+
+    protected override bool UsesDriverForPreview => !HasActiveMovePoint && driverTracker.HasDriver;
+
+    protected override void PreparePreviewState()
     {
-        if (MovementPreview)
+        if (vil.MovePoint != 0)
         {
-            if (vil.MovePoint != 0)
+            if (!cachedMvptInitialized || cachedMovePointId != vil.MovePoint)
             {
-                if (!cachedMvptInitialized || cachedMovePointId != vil.MovePoint)
-                {
-                    CacheMovePointParameters();
-                    previewGeneration++;
-                }
-
-                if (hasCachedMvpt)
-                {
-                    int generation = LocalPreviewGeneration;
-                    var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-                    int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-                    if (localWorldCache.TryGet(generation, activeAssetRenderer, version, null, 0, out Matrix cached))
-                        return cached;
-
-                    Matrix result = Matrix.Scaling(vil.ScaleVector)
-                        * Matrix.Translation(cachedMvptPosition)
-                        * Matrix.Translation(
-                            (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
-                            0f,
-                            (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
-                    localWorldCache.Store(generation, activeAssetRenderer, version, null, 0, in result);
-                    return result;
-                }
-            }
-            else if (cachedMovePointId != 0)
-            {
-                cachedMovePointId = 0;
-                hasCachedMvpt = false;
+                CacheMovePointParameters();
                 previewGeneration++;
             }
         }
+        else if (cachedMovePointId != 0)
+        {
+            cachedMovePointId = 0;
+            hasCachedMvpt = false;
+            previewGeneration++;
+        }
+    }
 
-        return base.LocalWorld(renderer, visited);
+    internal override bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (vil.MovePoint != 0)
+        {
+            if (!cachedMvptInitialized || cachedMovePointId != vil.MovePoint)
+                return false;
+        }
+        else if (cachedMovePointId != 0)
+        {
+            return false;
+        }
+
+        return base.IsTransformCacheValid(renderer, visited);
+    }
+
+    private protected override bool TryComputePreviewLocalWorld(
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter,
+        out Matrix previewEntityWorld,
+        out bool canCache)
+    {
+        if (HasActiveMovePoint)
+        {
+            previewEntityWorld = Matrix.Scaling(vil.ScaleVector)
+                * Matrix.Translation(cachedMvptPosition)
+                * Matrix.Translation(
+                    (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
+                    0f,
+                    (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+            canCache = true;
+            return true;
+        }
+
+        return base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out previewEntityWorld, out canCache);
     }
 }
 

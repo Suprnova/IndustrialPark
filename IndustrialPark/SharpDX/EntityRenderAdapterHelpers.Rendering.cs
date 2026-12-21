@@ -12,6 +12,9 @@ namespace IndustrialPark;
 /// </summary>
 public static partial class EntityRenderAdapterHelpers
 {
+    public static Matrix PremultiplyModelTransform(IModelResourceAdapter modelAdapter, in Matrix entityWorld) =>
+        modelAdapter != null ? modelAdapter.TransformMatrix * entityWorld : entityWorld;
+
     public static Matrix ComputeEntityWorld(
         SharpRenderer renderer,
         uint modelId,
@@ -22,10 +25,10 @@ public static partial class EntityRenderAdapterHelpers
         Vector3 position)
     {
         var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
-        return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-            * Matrix.Scaling(scale)
+        Matrix entityWorld = Matrix.Scaling(scale)
             * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
             * Matrix.Translation(position);
+        return PremultiplyModelTransform(modelAdapter, in entityWorld);
     }
 
     private static bool IsFinite(Vector3 v) =>
@@ -177,11 +180,11 @@ public static partial class EntityRenderAdapterHelpers
         float rollRadians,
         Vector3 position)
     {
-        return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-            * localRotation
+        Matrix entityWorld = localRotation
             * Matrix.Scaling(scale)
             * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
             * Matrix.Translation(position);
+        return PremultiplyModelTransform(modelAdapter, in entityWorld);
     }
 
     public static Vector4 EnsureOpaqueAlpha(Vector4 color)
