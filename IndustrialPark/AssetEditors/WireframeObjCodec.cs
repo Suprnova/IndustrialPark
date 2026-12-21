@@ -27,22 +27,75 @@ public sealed record WireframeExportSnapshot(
 
 public static class WireframeObjCodec
 {
+    private const int ExportStreamBufferSize = 16384;
+    private const int CancellationCheckMask = 0x3FF;
+
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(
+        encoderShouldEmitUTF8Identifier: false,
+        throwOnInvalidBytes: true);
+
     public static string Serialize(IReadOnlyList<Vector3> vertices, IReadOnlyList<WireframeEdge> edges)
     {
         ArgumentNullException.ThrowIfNull(vertices);
         ArgumentNullException.ThrowIfNull(edges);
 
-        var sb = new StringBuilder();
+        long estimatedCapacity = 64L + (long)vertices.Count * 36L + (long)edges.Count * 16L;
+        var sb = new StringBuilder((int)Math.Min(estimatedCapacity, int.MaxValue));
+        Span<char> lineBuffer = stackalloc char[128];
+
         sb.AppendLine("# Created by Industrial Park");
         sb.AppendLine();
-        foreach (var v in vertices)
-            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"v {v.X} {v.Y} {v.Z}"));
+        for (int i = 0; i < vertices.Count; i++)
+        {
+            int written = FormatVertexLine(vertices[i], lineBuffer);
+            sb.Append(lineBuffer[..written]);
+            sb.AppendLine();
+        }
         sb.AppendLine();
         sb.AppendLine("o wireframe_01");
-        foreach (var e in edges)
-            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"l {e.Start + 1} {e.End + 1}"));
+        for (int i = 0; i < edges.Count; i++)
+        {
+            int written = FormatEdgeLine(edges[i], lineBuffer);
+            sb.Append(lineBuffer[..written]);
+            sb.AppendLine();
+        }
 
         return sb.ToString();
+    }
+
+    internal static void WriteTo(
+        TextWriter writer,
+        IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<WireframeEdge> edges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(vertices);
+        ArgumentNullException.ThrowIfNull(edges);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        Span<char> lineBuffer = stackalloc char[128];
+
+        writer.WriteLine("# Created by Industrial Park");
+        writer.WriteLine();
+        for (int i = 0; i < vertices.Count; i++)
+        {
+            if ((i & CancellationCheckMask) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+
+            int written = FormatVertexLine(vertices[i], lineBuffer);
+            writer.WriteLine(lineBuffer[..written]);
+        }
+        writer.WriteLine();
+        writer.WriteLine("o wireframe_01");
+        for (int i = 0; i < edges.Count; i++)
+        {
+            if ((i & CancellationCheckMask) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+
+            int written = FormatEdgeLine(edges[i], lineBuffer);
+            writer.WriteLine(lineBuffer[..written]);
+        }
     }
 
     public static WireframeObjData Parse(IEnumerable<string> lines)
@@ -57,37 +110,62 @@ public static class WireframeObjCodec
             if (string.IsNullOrWhiteSpace(rawLine))
                 continue;
 
-            string[] tokens = rawLine.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length == 0)
+            ReadOnlySpan<char> line = rawLine.AsSpan();
+            int pos = 0;
+            if (!TryReadNextToken(line, ref pos, out ReadOnlySpan<char> keyword))
                 continue;
 
-            string keyword = tokens[0];
-            if (keyword == "v" && tokens.Length >= 4)
+            if (keyword.SequenceEqual("v"))
             {
-                float x = float.Parse(tokens[1], CultureInfo.InvariantCulture);
-                float y = float.Parse(tokens[2], CultureInfo.InvariantCulture);
-                float z = float.Parse(tokens[3], CultureInfo.InvariantCulture);
-                vertices.Add(new Vector3(x, y, z));
+                if (TryReadNextToken(line, ref pos, out ReadOnlySpan<char> xToken) &&
+                    TryReadNextToken(line, ref pos, out ReadOnlySpan<char> yToken) &&
+                    TryReadNextToken(line, ref pos, out ReadOnlySpan<char> zToken))
+                {
+                    float x = float.Parse(xToken, CultureInfo.InvariantCulture);
+                    float y = float.Parse(yToken, CultureInfo.InvariantCulture);
+                    float z = float.Parse(zToken, CultureInfo.InvariantCulture);
+                    vertices.Add(new Vector3(x, y, z));
+                }
             }
-            else if (keyword == "f" && tokens.Length >= 3)
+            else if (keyword.SequenceEqual("f"))
             {
-                int faceVertexCount = tokens.Length - 1;
-                for (int i = 1; i < tokens.Length - 1; i++)
-                    edges.Add(new WireframeEdge(
-                        ParseVertexIndex(tokens[i], vertices.Count),
-                        ParseVertexIndex(tokens[i + 1], vertices.Count)));
+                if (TryReadNextToken(line, ref pos, out ReadOnlySpan<char> firstToken) &&
+                    TryReadNextToken(line, ref pos, out ReadOnlySpan<char> secondToken))
+                {
+                    ushort firstIndex = ParseVertexIndex(firstToken, vertices.Count);
+                    ushort prevIndex = ParseVertexIndex(secondToken, vertices.Count);
+                    edges.Add(new WireframeEdge(firstIndex, prevIndex));
 
-                if (faceVertexCount >= 3)
-                    edges.Add(new WireframeEdge(
-                        ParseVertexIndex(tokens[^1], vertices.Count),
-                        ParseVertexIndex(tokens[1], vertices.Count)));
+                    int faceVertexCount = 2;
+                    while (TryReadNextToken(line, ref pos, out ReadOnlySpan<char> nextToken))
+                    {
+                        ushort nextIndex = ParseVertexIndex(nextToken, vertices.Count);
+                        edges.Add(new WireframeEdge(prevIndex, nextIndex));
+                        prevIndex = nextIndex;
+                        faceVertexCount++;
+                    }
+
+                    if (faceVertexCount >= 3)
+                        edges.Add(new WireframeEdge(prevIndex, firstIndex));
+                }
             }
-            else if (keyword == "l" && tokens.Length >= 3)
+            else if (keyword.SequenceEqual("l"))
             {
-                for (int i = 1; i < tokens.Length - 1; i++)
-                    edges.Add(new WireframeEdge(
-                        ParseVertexIndex(tokens[i], vertices.Count),
-                        ParseVertexIndex(tokens[i + 1], vertices.Count)));
+                if (TryReadNextToken(line, ref pos, out ReadOnlySpan<char> firstToken) &&
+                    TryReadNextToken(line, ref pos, out ReadOnlySpan<char> secondToken))
+                {
+                    ushort prevIndex = ParseVertexIndex(firstToken, vertices.Count);
+                    ushort nextIndex = ParseVertexIndex(secondToken, vertices.Count);
+                    edges.Add(new WireframeEdge(prevIndex, nextIndex));
+                    prevIndex = nextIndex;
+
+                    while (TryReadNextToken(line, ref pos, out ReadOnlySpan<char> token))
+                    {
+                        nextIndex = ParseVertexIndex(token, vertices.Count);
+                        edges.Add(new WireframeEdge(prevIndex, nextIndex));
+                        prevIndex = nextIndex;
+                    }
+                }
             }
         }
 
@@ -120,9 +198,8 @@ public static class WireframeObjCodec
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        string objText = Serialize(snapshot.Vertices, snapshot.Edges);
-        cancellationToken.ThrowIfCancellationRequested();
-        File.WriteAllText(filePath, objText);
+        using var writer = new StreamWriter(filePath, append: false, encoding: Utf8NoBom, bufferSize: ExportStreamBufferSize);
+        WriteTo(writer, snapshot.Vertices, snapshot.Edges, cancellationToken);
     }
 
     public static void ExportToFile(AssetHost host, string filePath)
@@ -166,10 +243,59 @@ public static class WireframeObjCodec
         ApplyParsed(host, ParseFromFile(filePath));
     }
 
-    private static ushort ParseVertexIndex(string token, int vertexCount)
+    private static int FormatVertexLine(Vector3 v, Span<char> buffer)
+    {
+        int pos = 0;
+        buffer[pos++] = 'v';
+        buffer[pos++] = ' ';
+        v.X.TryFormat(buffer[pos..], out int written, default, CultureInfo.InvariantCulture);
+        pos += written;
+        buffer[pos++] = ' ';
+        v.Y.TryFormat(buffer[pos..], out written, default, CultureInfo.InvariantCulture);
+        pos += written;
+        buffer[pos++] = ' ';
+        v.Z.TryFormat(buffer[pos..], out written, default, CultureInfo.InvariantCulture);
+        pos += written;
+        return pos;
+    }
+
+    private static int FormatEdgeLine(WireframeEdge e, Span<char> buffer)
+    {
+        int pos = 0;
+        buffer[pos++] = 'l';
+        buffer[pos++] = ' ';
+        (e.Start + 1).TryFormat(buffer[pos..], out int written, default, CultureInfo.InvariantCulture);
+        pos += written;
+        buffer[pos++] = ' ';
+        (e.End + 1).TryFormat(buffer[pos..], out written, default, CultureInfo.InvariantCulture);
+        pos += written;
+        return pos;
+    }
+
+    private static bool TryReadNextToken(ReadOnlySpan<char> line, ref int index, out ReadOnlySpan<char> token)
+    {
+        int length = line.Length;
+        while (index < length && char.IsWhiteSpace(line[index]))
+            index++;
+
+        if (index >= length)
+        {
+            token = default;
+            return false;
+        }
+
+        int start = index;
+        while (index < length && !char.IsWhiteSpace(line[index]))
+            index++;
+
+        token = line[start..index];
+        return true;
+    }
+
+    private static ushort ParseVertexIndex(ReadOnlySpan<char> token, int vertexCount)
     {
         int slashIndex = token.IndexOf('/');
-        ReadOnlySpan<char> indexSpan = slashIndex >= 0 ? token.AsSpan(0, slashIndex) : token.AsSpan();
+        ReadOnlySpan<char> indexSpan = slashIndex >= 0 ? token[..slashIndex] : token;
         if (!int.TryParse(indexSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rawIndex))
         {
             throw new InvalidDataException(
