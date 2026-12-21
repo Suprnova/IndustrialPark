@@ -9,7 +9,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -647,31 +646,12 @@ public class EvilHopEditorVerificationWarningTests
             var sphereTrigger = new AssetTRIG("SPHERE_TRIG", Vector3.Zero, AssetTemplate.Sphere_Trigger);
             Assert.NotNull(sphereTrigger.GetTransformation());
             sphereTrigger.SetTransformation(new AssetTransformation());
-
-            // 3: DynaLogicTask.RequiredTask invalid length warns and normalizes to 16
-            var task = (DynaLogicTask)RuntimeHelpers.GetUninitializedObject(typeof(DynaLogicTask));
-            task.RequiredTask = [0x1u];
-            Assert.Equal(16, task.RequiredTask.Length);
-            task.RequiredTask = new AssetID[16];
-
-            // 4 & 5: DynaLogicMission.RequiredMission (4) and Task (16) invalid lengths warn and normalize
-            var mission = (DynaLogicMission)RuntimeHelpers.GetUninitializedObject(typeof(DynaLogicMission));
-            mission.RequiredMission = [0x1u];
-            Assert.Equal(4, mission.RequiredMission.Length);
-            mission.RequiredMission = new AssetID[4];
-
-            mission.Task = [0x1u];
-            Assert.Equal(16, mission.Task.Length);
-            mission.Task = new AssetID[16];
         });
 
         Assert.Equal(
             [
                 "Cannot copy transformation for box triggers",
                 "Cannot paste transformation for box triggers",
-                "Array of RequiredTask AssetID's must have exactly 16 entries!",
-                "Array of RequiredMission AssetID's must have exactly 4 entries!",
-                "Array of Task AssetID's must have exactly 16 entries!",
             ],
             warnings);
     }

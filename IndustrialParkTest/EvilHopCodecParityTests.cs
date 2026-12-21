@@ -53,6 +53,8 @@ public class EvilHopCodecParityTests
         AssetType.PickupTable,
         AssetType.Projectile,
         AssetType.ReactiveAnimation,
+        AssetType.SceneSettings,
+        AssetType.SlideProperty,
         AssetType.Spline,
         AssetType.SplinePath,
         AssetType.Subtitles,
@@ -63,13 +65,32 @@ public class EvilHopCodecParityTests
 
     private static readonly HashSet<DynamicKind> RemovedLegacyDynamicKinds =
     [
+        DynamicKind.AnalogDeflection,
+        DynamicKind.AnalogDirection,
+        DynamicKind.AudioConversation,
+        DynamicKind.BulletMark,
+        DynamicKind.BulletTime,
+        DynamicKind.CameraBinaryPOI,
+        DynamicKind.CameraParamAsset,
         DynamicKind.CameraPreset,
+        DynamicKind.CameraTransitionTime,
+        DynamicKind.DashCameraSpline,
         DynamicKind.EffectFlamethrower,
+        DynamicKind.EffectGrass,
+        DynamicKind.EffectLensFlareElement,
+        DynamicKind.EffectLensFlareSource,
         DynamicKind.EffectLightning,
         DynamicKind.EffectParticleGenerator,
+        DynamicKind.EffectRumble,
         DynamicKind.EffectRumbleSphericalEmitter,
+        DynamicKind.EffectScreenFade,
         DynamicKind.EffectScreenWarp,
         DynamicKind.EffectSmokeEmitter,
+        DynamicKind.EffectSparkEmitter,
+        DynamicKind.EffectSplash,
+        DynamicKind.EffectSpotlight,
+        DynamicKind.EffectUberLaser,
+        DynamicKind.EffectWaterBody,
         DynamicKind.EnemyNPCGate,
         DynamicKind.EnemyNPCWalls,
         DynamicKind.EnemyRATSLeftArm,
@@ -79,12 +100,48 @@ public class EvilHopCodecParityTests
         DynamicKind.EnemySBFrogFish,
         DynamicKind.EnemySBMindy,
         DynamicKind.EnemySBNeptune,
+        DynamicKind.FlameEmitter,
         DynamicKind.FreezableObject,
+        DynamicKind.Grapple,
+        DynamicKind.Hangable,
+        DynamicKind.HUDImage,
+        DynamicKind.HUDMeterFont,
+        DynamicKind.HUDMeterUnit,
+        DynamicKind.HUDModel,
+        DynamicKind.HUDText,
+        DynamicKind.IncrediblesIcon,
+        DynamicKind.InteractionLaunch,
+        DynamicKind.InteractionLift,
         DynamicKind.InteractionSwitchLever,
+        DynamicKind.InteractionTurn,
         DynamicKind.InterestPointer,
+        DynamicKind.JSPExtraData,
+        DynamicKind.LaserBeam,
+        DynamicKind.LogicFunctionGenerator,
+        DynamicKind.LogicMission,
+        DynamicKind.LogicReference,
+        DynamicKind.LogicTask,
+        DynamicKind.NPCCoverPoint,
+        DynamicKind.NPCGroup,
+        DynamicKind.NPCNPCCustomAV,
+        DynamicKind.PourWidget,
         DynamicKind.RaceTimer,
+        DynamicKind.RbandCameraAsset,
         DynamicKind.TaskBox,
-        DynamicKind.Vent
+        DynamicKind.Taxi,
+        DynamicKind.TextBox,
+        DynamicKind.TrainCar,
+        DynamicKind.TrainJunction,
+        DynamicKind.Turret,
+        DynamicKind.Twiddler,
+        DynamicKind.UIBox,
+        DynamicKind.UIController,
+        DynamicKind.UIImage,
+        DynamicKind.UIModel,
+        DynamicKind.UIText,
+        DynamicKind.UITextUserString,
+        DynamicKind.Vent,
+        DynamicKind.VentType
     ];
 
     public static IEnumerable<object[]> TypedAssetTypeMatrix()
@@ -468,7 +525,7 @@ public class EvilHopCodecParityTests
                 $"reason={error.reason}, exception={error.exception ?? "<none>"}");
 
             Assert.False(
-                ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
+                ipAsset is AssetGeneric or DynaGeneric,
                 $"{codecLabel} [{game}/{platform}] fell back to {ipAsset.GetType().Name} instead of a typed IndustrialPark codec.");
 
             // 3. Re-serialize with IndustrialPark Asset.Serialize(endianness) and verify exact byte parity.
@@ -516,7 +573,7 @@ public class EvilHopCodecParityTests
         if (category == ParityDivergenceCategory.UnimplementedInIndustrialPark)
         {
             Assert.True(
-                error.reason == ErrorReason.NotImplemented || ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
+                error.reason == ErrorReason.NotImplemented || ipAsset is AssetGeneric or DynaGeneric,
                 $"{codecLabel} [{game}/{platform}] is allowlisted as UnimplementedInIndustrialPark ({reason}) but now parsed as {ipAsset.GetType().Name} with error={error.reason}. Remove it from EvilHopCodecParityAllowlist.");
             return;
         }

@@ -197,11 +197,8 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         var profile = CreatePrototype2001Profile(Platform.PlayStation2);
         var record = MakeRecord(fixtureName, assetId, assetType, flags, originalBytes);
 
-        Assert.True(EvilHopStoragePolicy.IsNonDefaultProfile(profile, GameVersion.N100F, Platform.PlayStation2));
-        Assert.True(EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, GameVersion.N100F, Platform.PlayStation2, profile));
-
-        if (!EvilHopStoragePolicy.IsOptInAssetType(assetType))
-            Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, GameVersion.N100F, Platform.PlayStation2));
+        Assert.NotEqual(Serializer.Create(GameVersion.N100F, Platform.PlayStation2).Profile, profile);
+        Assert.True(EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, GameVersion.N100F, Platform.PlayStation2));
 
         var host = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: profile);
 

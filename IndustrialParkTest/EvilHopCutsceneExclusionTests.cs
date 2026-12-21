@@ -194,16 +194,15 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         var (_, n100fRecord, _) = CreateSyntheticCutscene(GameVersion.N100F, Platform.PlayStation2);
         var protoProfile = CreatePrototype2001Profile(Platform.PlayStation2);
 
-        Assert.True(EvilHopStoragePolicy.IsNonDefaultProfile(protoProfile, GameVersion.N100F, Platform.PlayStation2));
+        Assert.NotEqual(Serializer.Create(GameVersion.N100F, Platform.PlayStation2).Profile, protoProfile);
 
         // Guardrail: AssetHost.GetEvilHopSupport still reports raw EvilHop v0.9.0 capability.
         Assert.Equal(SupportState.Typed, AssetHost.GetEvilHopSupport(bfbbRecord, GameVersion.BFBB, Platform.Xbox));
         Assert.Equal(SupportState.Typed, AssetHost.GetEvilHopSupport(n100fRecord, GameVersion.N100F, Platform.PlayStation2));
 
-        // Storage policy rejects Cutscene under both default and non-default profiles.
+        // Storage policy rejects Cutscene regardless of profile.
         Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(bfbbRecord, GameVersion.BFBB, Platform.Xbox));
         Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(n100fRecord, GameVersion.N100F, Platform.PlayStation2));
-        Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(n100fRecord, GameVersion.N100F, Platform.PlayStation2, protoProfile));
     }
 
     [Fact]
@@ -285,7 +284,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         try
         {
             archive.AddLayer(LayerType.Default);
-            Assert.True(EvilHopStoragePolicy.IsNonDefaultProfile(archive.FormatProfile, GameVersion.N100F, Platform.PlayStation2));
+            Assert.Equal(protoProfile, archive.FormatProfile);
 
             var pastedHost = AssetHost.FromLegacy(csn, Platform.PlayStation2, csn.alignment, protoProfile);
             var addedHosts = archive.AddMultipleAssetHosts([pastedHost], layerIndex: 0, overwrite: true);

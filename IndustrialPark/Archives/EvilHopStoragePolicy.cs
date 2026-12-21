@@ -307,19 +307,7 @@ public static class EvilHopStoragePolicy
         return optInAssetTypes.Contains(assetKind.AssetType);
     }
 
-    public static bool IsNonDefaultProfile(FormatProfile profile, GameVersion game, Platform platform)
-    {
-        if (profile == null || profile.Game != game)
-            return false;
-
-        var defaultProfile = Serializer.Create(game, platform).Profile;
-        return (profile with { Platform = platform }) != defaultProfile;
-    }
-
-    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform) =>
-        ShouldStoreAsEvilHop(record, game, platform, formatProfile: null);
-
-    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform, FormatProfile formatProfile)
+    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform)
     {
         if (record == null)
             return false;
