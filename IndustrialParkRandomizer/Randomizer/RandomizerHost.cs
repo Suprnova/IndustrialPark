@@ -173,10 +173,123 @@ namespace IndustrialPark.Randomizer
                 ?? (ct => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct, owner: owner));
             this.resolveUnknownGameDialog = resolveUnknownGameDialog ?? ChooseGame.GetGame;
             this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? ChoosePlatformDialog.GetPlatform;
-            this.showDiagnosticMessage = showDiagnosticMessage ?? (message => MessageBox.Show(message));
+            this.showDiagnosticMessage = showDiagnosticMessage ?? CreateDefaultDiagnosticMessageHandler(owner);
             this.marshalGame = marshalGame ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
             this.marshalPlatform = marshalPlatform ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
             this.marshalAction = marshalAction ?? UiThreadMarshaler.Invoke;
+        }
+
+        internal static Action<string> CreateDefaultDiagnosticMessageHandler(
+            Control owner,
+            Action<IWin32Window, string> showOwnedMessage = null,
+            Action<string> showOwnerlessMessage = null,
+            Func<Control, bool> isOwnerDisposed = null)
+        {
+            Action<IWin32Window, string> owned = showOwnedMessage ?? ((window, message) => MessageBox.Show(window, message));
+            Action<string> ownerless = showOwnerlessMessage ?? (message => MessageBox.Show(message));
+            Func<Control, bool> checkDisposed = isOwnerDisposed ?? (control => control.IsDisposed);
+
+            return message =>
+            {
+                if (owner != null && !checkDisposed(owner))
+                    owned(owner, message);
+                else
+                    ownerless(message);
+            };
+        }
+
+        internal static void ShowDialogMessage(IWin32Window owner, RandomizerDialogMessage dialog)
+        {
+            if (dialog == null)
+                return;
+
+            MessageBoxIcon icon = dialog.Kind switch
+            {
+                RandomizerNoticeKind.Information => MessageBoxIcon.Information,
+                RandomizerNoticeKind.Warning => MessageBoxIcon.Warning,
+                RandomizerNoticeKind.Error => MessageBoxIcon.Error,
+                _ => MessageBoxIcon.None
+            };
+            MessageBox.Show(owner, dialog.Message, dialog.Title, MessageBoxButtons.OK, icon);
+        }
+
+        internal static void ShowErrorWithLiveOwner(Control owner, string message, string title)
+        {
+            if (owner != null && !owner.IsDisposed && owner.IsHandleCreated)
+                MessageBox.Show(owner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else
+                MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        internal static void ShowStartupNotice(
+            IWin32Window owner,
+            RandomizerStartupNotice notice,
+            string settingsPath,
+            Randomizer_JSON_Settings startupSettings)
+        {
+            if (notice == null || notice.Kind == RandomizerStartupNoticeKind.None)
+                return;
+
+            if (notice.Kind == RandomizerStartupNoticeKind.FirstRun)
+            {
+                MessageBox.Show(owner, notice.Message);
+                if (notice.ShouldSaveDefaultSettings)
+                {
+                    RandomizerIoResult saveResult = RandomizerSettingsStore.SaveMenuSettings(settingsPath, startupSettings);
+                    if (!saveResult.Succeeded)
+                        System.Diagnostics.Debug.WriteLine($"Failed to initialize randomizer settings: {saveResult.ErrorMessage}");
+                }
+            }
+            else if (notice.Kind == RandomizerStartupNoticeKind.SettingsWarning)
+            {
+                MessageBox.Show(owner, notice.Message, notice.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        internal static string ShowOpenFileDialog(IWin32Window owner, string filter, string title = null)
+        {
+            using var openFile = new OpenFileDialog { Filter = filter, Title = title ?? string.Empty };
+            return openFile.ShowDialog(owner) == DialogResult.OK ? openFile.FileName : null;
+        }
+
+        internal static string ShowSaveFileDialog(IWin32Window owner, string filter)
+        {
+            using var saveFile = new SaveFileDialog { Filter = filter };
+            return saveFile.ShowDialog(owner) == DialogResult.OK ? saveFile.FileName : null;
+        }
+
+        internal static void CloseProgressBarSafe(Control owner, ProgressBar progressBar)
+        {
+            if (progressBar == null)
+                return;
+
+            void CloseAndDispose()
+            {
+                if (progressBar.IsDisposed)
+                    return;
+
+                try
+                {
+                    if (progressBar.IsHandleCreated)
+                        progressBar.Close();
+                }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+
+                try
+                {
+                    progressBar.Dispose();
+                }
+                catch (ObjectDisposedException) { }
+            }
+
+            if (!UiThreadMarshaler.Invoke(progressBar, CloseAndDispose) &&
+                !UiThreadMarshaler.Invoke(owner, CloseAndDispose) &&
+                !progressBar.IsDisposed &&
+                !progressBar.InvokeRequired)
+            {
+                CloseAndDispose();
+            }
         }
 
         public IArchiveHost ArchiveHost => archiveHost ?? ArchiveHostDefaults.Current;

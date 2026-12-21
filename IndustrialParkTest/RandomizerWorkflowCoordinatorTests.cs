@@ -1029,6 +1029,122 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
         Assert.Equal(UpdateStatus.UserDeclined, await cancelingHost.CheckForUpdatesOnEditorFilesAsync(midFlightCts.Token));
     }
 
+    [Fact]
+    public async Task RunAsync_PropagatesSetupAndCompletionExceptionsViaOnError_AndRestoresUi()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerRunCoordinator(lifecycle);
+
+        // 1. Exception in createCancellableProgress is preserved in Failed result and UI is re-enabled.
+        var progressUiTransitions = new List<bool>();
+        int executeCalls = 0;
+        RandomizerRunResult progressFailure = await coordinator.RunAsync(
+            executeRandomizer: (_, _) =>
+            {
+                executeCalls++;
+                return RandomizerRunResult.Success("ok", "BOOT=HB02", "");
+            },
+            createCancellableProgress: _ => throw new InvalidOperationException("progress handle failed"),
+            setUiEnabled: enabled => progressUiTransitions.Add(enabled));
+
+        Assert.Equal(RandomizerRunStatus.Failed, progressFailure.Status);
+        Assert.IsType<InvalidOperationException>(progressFailure.Error);
+        Assert.Contains("progress handle failed", progressFailure.Message);
+        Assert.Equal([false, true], progressUiTransitions);
+        Assert.Equal(0, executeCalls);
+        Assert.False(coordinator.IsRunning);
+
+        // 2. Exception in setUiEnabled(false) is preserved in Failed result without hanging the gate.
+        RandomizerRunResult uiToggleFailure = await coordinator.RunAsync(
+            executeRandomizer: (_, _) =>
+            {
+                executeCalls++;
+                return RandomizerRunResult.Success("ok", "BOOT=HB02", "");
+            },
+            setUiEnabled: _ => throw new InvalidOperationException("ui toggle failed"));
+
+        Assert.Equal(RandomizerRunStatus.Failed, uiToggleFailure.Status);
+        Assert.IsType<InvalidOperationException>(uiToggleFailure.Error);
+        Assert.Contains("ui toggle failed", uiToggleFailure.Message);
+        Assert.Equal(0, executeCalls);
+        Assert.False(coordinator.IsRunning);
+
+        // 3. Exception in onCompleted overrides stale Succeeded result with Failed preserving the exception.
+        RandomizerRunResult completionFailure = await coordinator.RunAsync(
+            executeRandomizer: (_, _) => RandomizerRunResult.Success("Done", "BOOT=HB02", ""),
+            onCompleted: _ => throw new InvalidOperationException("completion dialog failed"));
+
+        Assert.Equal(RandomizerRunStatus.Failed, completionFailure.Status);
+        Assert.IsType<InvalidOperationException>(completionFailure.Error);
+        Assert.Contains("completion dialog failed", completionFailure.Message);
+        Assert.False(coordinator.IsRunning);
+
+        // 4. Exception during shutdown/disposal returns Disposed instead of surfacing a user error.
+        bool uiDisposed = false;
+        RandomizerRunResult disposedFailure = await coordinator.RunAsync(
+            executeRandomizer: (_, _) => RandomizerRunResult.Success("Done", "BOOT=HB02", ""),
+            createCancellableProgress: _ =>
+            {
+                uiDisposed = true;
+                throw new InvalidOperationException("closing mid-setup");
+            },
+            isUiDisposed: () => uiDisposed);
+
+        Assert.Equal(RandomizerRunStatus.Disposed, disposedFailure.Status);
+        Assert.Null(disposedFailure.Error);
+    }
+
+    [Fact]
+    public void WinFormsRandomizerHost_CreateDefaultDiagnosticMessageHandler_PassesOwnerWhenLiveAndFallsBackWhenNullOrDisposed()
+    {
+        var fakeOwner = (Control)RuntimeHelpers.GetUninitializedObject(typeof(Control));
+        var ownedCalls = new List<(IWin32Window Owner, string Message)>();
+        var ownerlessCalls = new List<string>();
+
+        Action<string> liveHandler = WinFormsRandomizerHost.CreateDefaultDiagnosticMessageHandler(
+            owner: fakeOwner,
+            showOwnedMessage: (w, m) => ownedCalls.Add((w, m)),
+            showOwnerlessMessage: ownerlessCalls.Add);
+
+        liveHandler("Live owner warning");
+        var ownedCall = Assert.Single(ownedCalls);
+        Assert.Same(fakeOwner, ownedCall.Owner);
+        Assert.Equal("Live owner warning", ownedCall.Message);
+        Assert.Empty(ownerlessCalls);
+
+        ownedCalls.Clear();
+        Action<string> nullOwnerHandler = WinFormsRandomizerHost.CreateDefaultDiagnosticMessageHandler(
+            owner: null,
+            showOwnedMessage: (w, m) => ownedCalls.Add((w, m)),
+            showOwnerlessMessage: ownerlessCalls.Add);
+
+        nullOwnerHandler("Ownerless warning");
+        Assert.Empty(ownedCalls);
+        Assert.Equal(["Ownerless warning"], ownerlessCalls);
+
+        ownerlessCalls.Clear();
+        Action<string> disposedOwnerHandler = WinFormsRandomizerHost.CreateDefaultDiagnosticMessageHandler(
+            owner: fakeOwner,
+            showOwnedMessage: (w, m) => ownedCalls.Add((w, m)),
+            showOwnerlessMessage: ownerlessCalls.Add,
+            isOwnerDisposed: _ => true);
+
+        disposedOwnerHandler("Disposed owner warning");
+        Assert.Empty(ownedCalls);
+        Assert.Equal(["Disposed owner warning"], ownerlessCalls);
+    }
+
+    [Fact]
+    public void MainFormAsyncLifecycleCoordinator_DisposeIsIdempotent()
+    {
+        var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        lifecycle.Dispose();
+        lifecycle.Dispose();
+
+        Assert.True(lifecycle.IsShutdownRequested);
+        Assert.True(lifecycle.GetShutdownToken().IsCancellationRequested);
+    }
+
     #endregion
 
     private static void WriteSyntheticScoobyHipWithoutHipb(string path)

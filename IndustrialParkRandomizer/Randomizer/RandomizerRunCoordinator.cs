@@ -99,6 +99,7 @@ namespace IndustrialPark.Randomizer
             ArgumentNullException.ThrowIfNull(executeRandomizer);
 
             RandomizerRunResult finalResult = null;
+            Exception unexpectedError = null;
             bool IsDisposedOrShuttingDown() =>
                 lifecycleCoordinator.IsShutdownRequested ||
                 isUiDisposed?.Invoke() == true ||
@@ -288,7 +289,32 @@ namespace IndustrialPark.Randomizer
                         onCompleted?.Invoke(finalResult);
                     }
                 },
-                isUiDisposed: isUiDisposed);
+                isUiDisposed: isUiDisposed,
+                onError: ex => unexpectedError = ex);
+
+            if (unexpectedError != null)
+            {
+                return IsDisposedOrShuttingDown()
+                    ? RandomizerRunResult.Disposed()
+                    : RandomizerRunResult.Failed(
+                        string.IsNullOrWhiteSpace(unexpectedError.Message)
+                            ? "Randomization failed."
+                            : $"Randomization failed: {unexpectedError.Message}",
+                        unexpectedError);
+            }
+
+            if (workspaceStatus == WorkspaceActionStatus.Disposed)
+                return RandomizerRunResult.Disposed();
+
+            if (workspaceStatus == WorkspaceActionStatus.Canceled)
+                return IsDisposedOrShuttingDown()
+                    ? RandomizerRunResult.Disposed()
+                    : RandomizerRunResult.Canceled();
+
+            if (workspaceStatus == WorkspaceActionStatus.Failed)
+                return IsDisposedOrShuttingDown()
+                    ? RandomizerRunResult.Disposed()
+                    : RandomizerRunResult.Failed("Randomization failed.");
 
             if (finalResult != null)
                 return finalResult;
