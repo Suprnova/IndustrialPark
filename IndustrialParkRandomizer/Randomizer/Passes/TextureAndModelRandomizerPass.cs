@@ -44,11 +44,11 @@ namespace IndustrialPark.Randomizer
             if (validHosts.Count < 2)
                 return false;
 
+            var dataPool = new IndexedRemovalPool<byte[]>(datas);
             foreach (var host in validHosts)
             {
-                int index = context.Random.Next(0, datas.Count);
-                context.SetPayloadData(host, datas[index]);
-                datas.RemoveAt(index);
+                int index = context.Random.Next(0, dataPool.RemainingCount);
+                context.SetPayloadData(host, dataPool.TakeAt(index));
             }
 
             context.CommitAssetHosts(validHosts);

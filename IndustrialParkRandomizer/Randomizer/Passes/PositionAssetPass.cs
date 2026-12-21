@@ -71,11 +71,11 @@ namespace IndustrialPark.Randomizer
                 }
             }
 
+            var positionPool = new IndexedRemovalPool<Vector3>(positions);
             foreach (var host in positionableHosts)
             {
-                int value = context.Random.Next(0, positions.Count);
-                SetPositionableHostPosition(host, positions[value]);
-                positions.RemoveAt(value);
+                int value = context.Random.Next(0, positionPool.RemainingCount);
+                SetPositionableHostPosition(host, positionPool.TakeAt(value));
             }
 
             context.CommitAssetHosts(positionableHosts);

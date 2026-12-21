@@ -196,28 +196,29 @@ namespace IndustrialPark.Randomizer
             if (excludedCameraIds != null)
                 cameras.RemoveAll(c => excludedCameraIds.Contains(c.Host.AssetID));
 
-            var positions = cameras.Select(c => c.Asset.Position).ToList();
-            var angles = cameras.Select(c => new Vector3[]
+            var positions = new Vector3[cameras.Count];
+            var angles = new (Vector3 Forward, Vector3 Up, Vector3 Left, Vector3 ViewOffset)[cameras.Count];
+            for (int i = 0; i < cameras.Count; i++)
             {
-                c.Asset.Forward,
-                c.Asset.Up,
-                c.Asset.Left,
-                c.Asset.ViewOffset
-            }).ToList();
+                var cam = cameras[i].Asset;
+                positions[i] = cam.Position;
+                angles[i] = (cam.Forward, cam.Up, cam.Left, cam.ViewOffset);
+            }
+
+            var positionPool = new IndexedRemovalPool<Vector3>(positions);
+            var anglePool = new IndexedRemovalPool<(Vector3 Forward, Vector3 Up, Vector3 Left, Vector3 ViewOffset)>(angles);
 
             foreach (var (_, cam) in cameras)
             {
-                int value1 = context.Random.Next(0, positions.Count);
-                int value2 = context.Random.Next(0, angles.Count);
+                int value1 = context.Random.Next(0, positionPool.RemainingCount);
+                int value2 = context.Random.Next(0, anglePool.RemainingCount);
 
-                cam.Position = positions[value1];
-                cam.Forward = angles[value2][0];
-                cam.Up = angles[value2][1];
-                cam.Left = angles[value2][2];
-                cam.ViewOffset = angles[value2][3];
-
-                positions.RemoveAt(value1);
-                angles.RemoveAt(value2);
+                cam.Position = positionPool.TakeAt(value1);
+                var (forward, up, left, viewOffset) = anglePool.TakeAt(value2);
+                cam.Forward = forward;
+                cam.Up = up;
+                cam.Left = left;
+                cam.ViewOffset = viewOffset;
             }
 
             context.CommitAssetHosts(cameras.Select(c => c.Host));

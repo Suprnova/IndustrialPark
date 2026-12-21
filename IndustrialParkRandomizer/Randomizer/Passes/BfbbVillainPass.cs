@@ -209,8 +209,16 @@ namespace IndustrialPark.Randomizer
                 .Where(h => TryGetVillainNpcType(h, out var npcType) && chooseFrom.Contains(npcType))
                 .ToList();
 
-            var vilTypes = vilHosts.Select(h => TryGetVillainNpcType(h, out var npcType) ? npcType : default).ToList();
-            var models = vilHosts.Select(h => TryGetVillainModelId(h, out var modelId) ? modelId : 0u).ToList();
+            var vilTypes = new NpcType_BFBB[vilHosts.Count];
+            var models = new uint[vilHosts.Count];
+            for (int i = 0; i < vilHosts.Count; i++)
+            {
+                vilTypes[i] = TryGetVillainNpcType(vilHosts[i], out var npcType) ? npcType : default;
+                models[i] = TryGetVillainModelId(vilHosts[i], out var modelId) ? modelId : 0u;
+            }
+
+            var vilTypesPool = new IndexedRemovalPool<NpcType_BFBB>(vilTypes);
+            var modelsPool = new IndexedRemovalPool<uint>(models);
 
             foreach (var host in vilHosts)
             {
@@ -220,28 +228,28 @@ namespace IndustrialPark.Randomizer
                     VillainChildLifecycleHelper.KillKids(context, host);
                 }
 
-                int vilTypesIndex = context.Random.Next(0, vilTypes.Count);
-                int modelIndex = mixModels ? context.Random.Next(0, vilTypes.Count) : vilTypesIndex;
+                int vilTypesIndex = context.Random.Next(0, vilTypesPool.RemainingCount);
+                int modelIndex = mixModels ? context.Random.Next(0, vilTypesPool.RemainingCount) : vilTypesIndex;
 
-                var nextType = veryRandom ? setTo[context.Random.Next(0, setTo.Count)] : vilTypes[vilTypesIndex];
+                var pulledType = vilTypesPool.TakeAt(vilTypesIndex);
+                uint pulledModelId = modelsPool.TakeAt(modelIndex);
+
+                var nextType = veryRandom ? setTo[context.Random.Next(0, setTo.Count)] : pulledType;
                 uint nextModelId = enemies && veryRandom
                     ? BKDRHash.Calculate(nextType == NpcType_BFBB.robot_sleepytime_bind
                         ? "robot_sleepy-time_bind.MINF"
                         : nextType + ".MINF")
-                    : models[modelIndex];
+                    : pulledModelId;
 
                 SetVillainTypeAndModel(host, nextType, nextModelId);
-
-                vilTypes.RemoveAt(vilTypesIndex);
-                models.RemoveAt(modelIndex);
 
                 if (nextType == NpcType_BFBB.robot_arf_bind || nextType == NpcType_BFBB.tubelet_bind)
                     VillainChildLifecycleHelper.CreateKids(context, host);
 
-                context.CommitAssetHost(host);
                 hipImportService.ImportNpcFile(nextType);
             }
 
+            context.CommitAssetHosts(vilHosts);
             return vilHosts.Count != 0;
         }
 
