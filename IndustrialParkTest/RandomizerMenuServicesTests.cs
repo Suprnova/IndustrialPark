@@ -629,4 +629,271 @@ public sealed class RandomizerMenuServicesTests : IDisposable
     }
 
     #endregion
+
+    #region RandomizerMenuStatePresenter
+
+    [Theory]
+    [InlineData(0, 3, 0)]
+    [InlineData(2, 3, 2)]
+    [InlineData(-1, 3, null)]
+    [InlineData(3, 3, null)]
+    [InlineData(0, 0, null)]
+    public void StatePresenter_ClampGameIndex_ReturnsIndexOnlyWhenInRange(int gameIndex, int gameCount, int? expected)
+    {
+        Assert.Equal(expected, RandomizerMenuStatePresenter.ClampGameIndex(gameIndex, gameCount));
+    }
+
+    [Fact]
+    public void StatePresenter_BuildViewState_FormatsPathsEnableRulesAndSeed()
+    {
+        string hmmExe = Path.Combine(tempRoot, "HMM", "HeavyModManager.exe");
+        string mainDol = Path.Combine(tempRoot, "Extracted", "sys", "main.dol");
+
+        RandomizerMenuViewState hmmMissing = RandomizerMenuStatePresenter.BuildViewState(
+            gameIndex: 0,
+            gameCount: 3,
+            isHmmMode: true,
+            heavyModManagerPath: hmmExe,
+            mainDolPath: mainDol,
+            seedText: "abc",
+            seed: 42u,
+            fileExists: _ => false);
+
+        Assert.Equal(0, hmmMissing.SelectedGameIndex);
+        Assert.Equal("Heavy Mod Manager path not set", hmmMissing.PathStatusText);
+        Assert.False(hmmMissing.CanRun);
+        Assert.Equal("abc", hmmMissing.SeedText);
+        Assert.Equal("Seed: 42", hmmMissing.SeedLabelText);
+
+        RandomizerMenuViewState hmmPresent = RandomizerMenuStatePresenter.BuildViewState(
+            gameIndex: 1,
+            gameCount: 3,
+            isHmmMode: true,
+            heavyModManagerPath: hmmExe,
+            mainDolPath: null,
+            seedText: null,
+            seed: 99u,
+            fileExists: p => p == hmmExe);
+
+        Assert.Equal(1, hmmPresent.SelectedGameIndex);
+        Assert.Equal("Heavy Mod Manager path: " + Path.GetDirectoryName(hmmExe), hmmPresent.PathStatusText);
+        Assert.True(hmmPresent.CanRun);
+        Assert.Equal(string.Empty, hmmPresent.SeedText);
+        Assert.Equal("Seed: 99", hmmPresent.SeedLabelText);
+
+        RandomizerMenuViewState filesMissing = RandomizerMenuStatePresenter.BuildViewState(
+            gameIndex: 5,
+            gameCount: 3,
+            isHmmMode: false,
+            heavyModManagerPath: hmmExe,
+            mainDolPath: mainDol,
+            seedText: "seed",
+            seed: 7u,
+            fileExists: p => p == hmmExe);
+
+        Assert.Null(filesMissing.SelectedGameIndex);
+        Assert.Equal("sys folder path not set", filesMissing.PathStatusText);
+        Assert.False(filesMissing.CanRun);
+
+        RandomizerMenuViewState filesPresent = RandomizerMenuStatePresenter.BuildViewState(
+            gameIndex: 2,
+            gameCount: 3,
+            isHmmMode: false,
+            heavyModManagerPath: null,
+            mainDolPath: mainDol,
+            seedText: "seed",
+            seed: 7u,
+            fileExists: p => p == mainDol);
+
+        Assert.Equal(2, filesPresent.SelectedGameIndex);
+        Assert.Equal("sys folder path: " + Path.GetDirectoryName(mainDol), filesPresent.PathStatusText);
+        Assert.True(filesPresent.CanRun);
+    }
+
+    [Fact]
+    public void StatePresenter_ClassifyStartupNotice_MapsFirstRunWarningAndLoaded()
+    {
+        Assert.Equal(RandomizerStartupNoticeKind.None, RandomizerMenuStatePresenter.ClassifyStartupNotice(null).Kind);
+
+        var loaded = new RandomizerSettingsLoadResult(RandomizerSettingsLoadStatus.Loaded, new Randomizer_JSON_Settings());
+        RandomizerStartupNotice loadedNotice = RandomizerMenuStatePresenter.ClassifyStartupNotice(loaded);
+        Assert.Equal(RandomizerStartupNoticeKind.None, loadedNotice.Kind);
+        Assert.False(loadedNotice.ShouldSaveDefaultSettings);
+
+        var firstRun = new RandomizerSettingsLoadResult(RandomizerSettingsLoadStatus.NotFound, new Randomizer_JSON_Settings());
+        RandomizerStartupNotice firstRunNotice = RandomizerMenuStatePresenter.ClassifyStartupNotice(firstRun);
+        Assert.Equal(RandomizerStartupNoticeKind.FirstRun, firstRunNotice.Kind);
+        Assert.True(firstRunNotice.ShouldSaveDefaultSettings);
+        Assert.Contains("Heavy Iron Modding Wiki", firstRunNotice.Message);
+
+        var failed = new RandomizerSettingsLoadResult(RandomizerSettingsLoadStatus.Failed, new Randomizer_JSON_Settings(), "Corrupt JSON");
+        RandomizerStartupNotice warningNotice = RandomizerMenuStatePresenter.ClassifyStartupNotice(failed);
+        Assert.Equal(RandomizerStartupNoticeKind.SettingsWarning, warningNotice.Kind);
+        Assert.Equal("Settings Warning", warningNotice.Title);
+        Assert.Equal("Corrupt JSON", warningNotice.Message);
+        Assert.False(warningNotice.ShouldSaveDefaultSettings);
+
+        var failedBlank = new RandomizerSettingsLoadResult(RandomizerSettingsLoadStatus.Failed, new Randomizer_JSON_Settings(), "   ");
+        RandomizerStartupNotice fallbackWarning = RandomizerMenuStatePresenter.ClassifyStartupNotice(failedBlank);
+        Assert.Equal(RandomizerStartupNoticeKind.SettingsWarning, fallbackWarning.Kind);
+        Assert.False(string.IsNullOrWhiteSpace(fallbackWarning.Message));
+    }
+
+    [Fact]
+    public void StatePresenter_CreateRunResultDialogAndEditorFilesDialog_MapAllStatuses()
+    {
+        Assert.Null(RandomizerMenuStatePresenter.CreateRunResultDialog(null));
+        Assert.Null(RandomizerMenuStatePresenter.CreateRunResultDialog(RandomizerRunResult.Disposed()));
+        Assert.Null(RandomizerMenuStatePresenter.CreateRunResultDialog(RandomizerRunResult.RejectedBusy()));
+
+        RandomizerDialogMessage success = RandomizerMenuStatePresenter.CreateRunResultDialog(
+            RandomizerRunResult.Success("Done!", "BOOT=HB01", ""));
+        Assert.Equal("Randomization Complete", success.Title);
+        Assert.Equal("Done!", success.Message);
+        Assert.Equal(RandomizerNoticeKind.Information, success.Kind);
+
+        RandomizerDialogMessage canceledDefault = RandomizerMenuStatePresenter.CreateRunResultDialog(
+            new RandomizerRunResult(RandomizerRunStatus.Canceled, ""));
+        Assert.Equal("Randomization Canceled", canceledDefault.Title);
+        Assert.Equal("Randomization was canceled.", canceledDefault.Message);
+        Assert.Equal(RandomizerNoticeKind.Information, canceledDefault.Kind);
+
+        RandomizerDialogMessage failed = RandomizerMenuStatePresenter.CreateRunResultDialog(
+            RandomizerRunResult.Failed("Disk full"));
+        Assert.Equal("Randomization Error", failed.Title);
+        Assert.Equal("Disk full", failed.Message);
+        Assert.Equal(RandomizerNoticeKind.Error, failed.Kind);
+
+        RandomizerDialogMessage failedDefault = RandomizerMenuStatePresenter.CreateRunResultDialog(
+            RandomizerRunResult.Failed(""));
+        Assert.Equal("Randomization failed.", failedDefault.Message);
+        Assert.Equal(RandomizerNoticeKind.Error, failedDefault.Kind);
+
+        RandomizerDialogMessage upToDate = RandomizerMenuStatePresenter.CreateEditorFilesUpdateDialog(UpdateStatus.AlreadyUpToDate);
+        Assert.Equal(RandomizerNoticeKind.Information, upToDate.Kind);
+        Assert.Equal("Info", upToDate.Title);
+
+        RandomizerDialogMessage editorError = RandomizerMenuStatePresenter.CreateEditorFilesUpdateDialog(UpdateStatus.Error);
+        Assert.Equal(RandomizerNoticeKind.Error, editorError.Kind);
+        Assert.Equal("Error", editorError.Title);
+
+        Assert.Null(RandomizerMenuStatePresenter.CreateEditorFilesUpdateDialog(UpdateStatus.Downloaded));
+        Assert.Null(RandomizerMenuStatePresenter.CreateEditorFilesUpdateDialog(UpdateStatus.UserDeclined));
+    }
+
+    #endregion
+
+    #region RandomizerUpdateCoordinator
+
+    [Fact]
+    public async Task UpdateCoordinator_StartupCheck_HandlesDownloadShutdownErrorAndCancellation()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerUpdateCoordinator(lifecycle);
+
+        int closeCalls = 0;
+        int discardCalls = 0;
+        Exception caughtError = null;
+
+        WorkspaceActionStatus downloadedStatus = await coordinator.CheckForUpdatesOnStartupAsync(
+            checkForUpdatesAsync: _ => Task.FromResult(UpdateStatus.Downloaded),
+            discardPendingRelease: () => discardCalls++,
+            closeForUpdate: () => closeCalls++,
+            onError: ex => caughtError = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Completed, downloadedStatus);
+        Assert.Equal(1, closeCalls);
+        Assert.Equal(0, discardCalls);
+        Assert.Null(caughtError);
+
+        // Exception path surfaces to onError and returns Failed.
+        WorkspaceActionStatus failedStatus = await coordinator.CheckForUpdatesOnStartupAsync(
+            checkForUpdatesAsync: _ => Task.FromException<UpdateStatus>(new InvalidOperationException("network down")),
+            discardPendingRelease: () => discardCalls++,
+            closeForUpdate: () => closeCalls++,
+            onError: ex => caughtError = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Failed, failedStatus);
+        Assert.IsType<InvalidOperationException>(caughtError);
+        Assert.Equal("network down", caughtError.Message);
+
+        // Cancellation path returns Canceled without calling onError.
+        caughtError = null;
+        WorkspaceActionStatus canceledStatus = await coordinator.CheckForUpdatesOnStartupAsync(
+            checkForUpdatesAsync: _ => Task.FromException<UpdateStatus>(new OperationCanceledException()),
+            discardPendingRelease: () => discardCalls++,
+            closeForUpdate: () => closeCalls++,
+            onError: ex => caughtError = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Canceled, canceledStatus);
+        Assert.Null(caughtError);
+
+        // Shutdown during download discards pending release instead of closing for update.
+        bool uiDisposed = false;
+        WorkspaceActionStatus shutdownDownloadStatus = await coordinator.CheckForUpdatesOnStartupAsync(
+            checkForUpdatesAsync: _ =>
+            {
+                uiDisposed = true;
+                return Task.FromResult(UpdateStatus.Downloaded);
+            },
+            discardPendingRelease: () => discardCalls++,
+            closeForUpdate: () => closeCalls++,
+            isUiDisposed: () => uiDisposed,
+            onError: ex => caughtError = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Completed, shutdownDownloadStatus);
+        Assert.Equal(1, closeCalls);
+        Assert.Equal(1, discardCalls);
+    }
+
+    [Fact]
+    public async Task UpdateCoordinator_ManualAndEditorFilesChecks_ReportDialogsErrorsAndSuppressOnCancelOrDispose()
+    {
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        var coordinator = new RandomizerUpdateCoordinator(lifecycle);
+        var dialogs = new List<RandomizerDialogMessage>();
+
+        WorkspaceActionStatus nowError = await coordinator.CheckForUpdatesNowAsync(
+            checkForUpdatesNowAsync: _ => Task.FromException(new IOException("timeout")),
+            showDialog: dialogs.Add);
+
+        Assert.Equal(WorkspaceActionStatus.Failed, nowError);
+        RandomizerDialogMessage nowDialog = Assert.Single(dialogs);
+        Assert.Equal(RandomizerNoticeKind.Error, nowDialog.Kind);
+        Assert.Contains("timeout", nowDialog.Message);
+
+        dialogs.Clear();
+        WorkspaceActionStatus nowCanceled = await coordinator.CheckForUpdatesNowAsync(
+            checkForUpdatesNowAsync: _ => Task.FromException(new OperationCanceledException()),
+            showDialog: dialogs.Add);
+        Assert.Equal(WorkspaceActionStatus.Canceled, nowCanceled);
+        Assert.Empty(dialogs);
+
+        WorkspaceActionStatus upToDate = await coordinator.CheckForUpdatesOnEditorFilesAsync(
+            checkForUpdatesOnEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            showDialog: dialogs.Add);
+        Assert.Equal(WorkspaceActionStatus.Completed, upToDate);
+        RandomizerDialogMessage upToDateDialog = Assert.Single(dialogs);
+        Assert.Equal(RandomizerNoticeKind.Information, upToDateDialog.Kind);
+
+        dialogs.Clear();
+        WorkspaceActionStatus editorError = await coordinator.CheckForUpdatesOnEditorFilesAsync(
+            checkForUpdatesOnEditorFilesAsync: _ => Task.FromException<UpdateStatus>(new InvalidOperationException("bad zip")),
+            showDialog: dialogs.Add);
+        Assert.Equal(WorkspaceActionStatus.Failed, editorError);
+        RandomizerDialogMessage editorErrorDialog = Assert.Single(dialogs);
+        Assert.Equal(RandomizerNoticeKind.Error, editorErrorDialog.Kind);
+        Assert.Contains("bad zip", editorErrorDialog.Message);
+
+        // Shutting down suppresses dialog on error and rejects subsequent checks.
+        dialogs.Clear();
+        lifecycle.CancelShutdown();
+        WorkspaceActionStatus rejected = await coordinator.CheckForUpdatesOnEditorFilesAsync(
+            checkForUpdatesOnEditorFilesAsync: _ => Task.FromResult(UpdateStatus.Error),
+            showDialog: dialogs.Add);
+        Assert.Equal(WorkspaceActionStatus.RejectedShuttingDown, rejected);
+        Assert.Empty(dialogs);
+    }
+
+    #endregion
 }

@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.Randomizer
+namespace IndustrialPark.Randomizer
 {
     partial class RandomizerMenu
     {
@@ -13,9 +13,10 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                lifecycleCoordinator.Dispose();
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -120,6 +121,7 @@
             propertyGridSettings.Size = new System.Drawing.Size(503, 339);
             propertyGridSettings.TabIndex = 34;
             propertyGridSettings.ToolbarVisible = false;
+            propertyGridSettings.PropertyValueChanged += propertyGridSettings_PropertyValueChanged;
             propertyGridSettings.SelectedGridItemChanged += propertyGridAsset_SelectedGridItemChanged;
             // 
             // menuStrip1
@@ -251,6 +253,7 @@
             // comboBoxGame
             // 
             comboBoxGame.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+            comboBoxGame.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             comboBoxGame.FormattingEnabled = true;
             comboBoxGame.Items.AddRange(new object[] { "SpongeBob SquarePants: Battle For Bikini Bottom", "Scooby-Doo: Night of 100 Frights", "The SpongeBob SquarePants Movie" });
             comboBoxGame.Location = new System.Drawing.Point(12, 73);
