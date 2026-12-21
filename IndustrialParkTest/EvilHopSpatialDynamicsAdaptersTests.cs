@@ -836,4 +836,144 @@ public sealed class EvilHopSpatialDynamicsAdaptersTests : IDisposable
         Assert.Equal(0.34f, unchangedCarry.ColorMultiplier.B, 4);
         Assert.Equal(0.77f, unchangedCarry.ColorMultiplier.A, 4);
     }
+
+    [Fact]
+    public void HostLookups_AllSevenSpatialDynamics_ResolveWorldPositionLegacyAttachAndSfxAttachment()
+    {
+        var trainCar = new TrainCarDynamicAsset
+        {
+            Id = new AssetId(0x64000001u),
+            Name = "WAVE4A_TRAIN_CAR",
+            Position = new NumVector3(1.5f, 2.5f, 3.5f)
+        };
+        var carryable = new CarryingCarryableObjectDynamicAsset
+        {
+            Id = new AssetId(0x64000002u),
+            Name = "WAVE4A_CARRYABLE",
+            Position = new NumVector3(-4.25f, 5.5f, -6.75f)
+        };
+        var spark = new EffectSparkEmitterDynamicAsset
+        {
+            Id = new AssetId(0x64000003u),
+            Name = "WAVE4A_SPARK"
+        };
+        spark.Physical.Position = new NumVector3(7.125f, -8.25f, 9.5f);
+
+        var flame = new FlameEmitterDynamicAsset
+        {
+            Id = new AssetId(0x64000004u),
+            Name = "WAVE4A_FLAME"
+        };
+        flame.Physical.Location = new NumVector3(10.5f, 11.75f, -12.25f);
+
+        var compass = new HUDCompassObjectDynamicAsset
+        {
+            Id = new AssetId(0x64000005u),
+            Name = "WAVE4A_COMPASS"
+        };
+        compass.Physical.Location = new NumVector3(-13.5f, -14.25f, 15.75f);
+
+        var icon = new IncrediblesIconDynamicAsset
+        {
+            Id = new AssetId(0x64000006u),
+            Name = "WAVE4A_ICON"
+        };
+        icon.Physical.Position = new NumVector3(16.25f, 17.5f, 18.75f);
+
+        var cover = new NPCCoverPointDynamicAsset
+        {
+            Id = new AssetId(0x64000007u),
+            Name = "WAVE4A_COVER"
+        };
+        cover.Physical.Location = new NumVector3(-19.5f, 20.25f, -21.75f);
+
+        (AssetHost Host, NumVector3 ExpectedPosition)[] spatialTargets =
+        [
+            (AssetHost.FromEvilHop(trainCar, GameVersion.Incredibles, Platform.GameCube), new NumVector3(1.5f, 2.5f, 3.5f)),
+            (AssetHost.FromEvilHop(carryable, GameVersion.Ratatouille, Platform.GameCube), new NumVector3(-4.25f, 5.5f, -6.75f)),
+            (AssetHost.FromEvilHop(spark, GameVersion.Incredibles, Platform.GameCube), new NumVector3(7.125f, -8.25f, 9.5f)),
+            (AssetHost.FromEvilHop(flame, GameVersion.Incredibles, Platform.GameCube), new NumVector3(10.5f, 11.75f, -12.25f)),
+            (AssetHost.FromEvilHop(compass, GameVersion.Incredibles, Platform.GameCube), new NumVector3(-13.5f, -14.25f, 15.75f)),
+            (AssetHost.FromEvilHop(icon, GameVersion.Incredibles, Platform.GameCube), new NumVector3(16.25f, 17.5f, 18.75f)),
+            (AssetHost.FromEvilHop(cover, GameVersion.Incredibles, Platform.GameCube), new NumVector3(-19.5f, 20.25f, -21.75f))
+        ];
+
+        // 1. Direct world-position extraction and legacy attach proxy resolution
+        foreach (var (host, expectedPos) in spatialTargets)
+        {
+            Assert.True(EvilHopHostLookups.TryExtractWorldPosition(host, out NumVector3 extracted));
+            Assert.Equal(expectedPos, extracted);
+
+            var legacyAttach = Assert.IsType<AssetMRKR>(EvilHopHostLookups.ResolveLegacyAttachAsset(host));
+            Assert.Equal(host.AssetID, legacyAttach.assetID);
+            Assert.Equal(expectedPos.X, (float)legacyAttach.PositionX, 4);
+            Assert.Equal(expectedPos.Y, (float)legacyAttach.PositionY, 4);
+            Assert.Equal(expectedPos.Z, (float)legacyAttach.PositionZ, 4);
+        }
+
+        // 2. ArchiveSubscriber-wired SFX attachment lookup and EvilHopSoundTransformAdapter behavior
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.Incredibles,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: true,
+            host: HeadlessArchiveHost.Instance);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        foreach (var (host, _) in spatialTargets)
+            archive.AddNewAssetHost(host, layer);
+
+        var nonSpatial = new TaskBoxDynamicAsset
+        {
+            Id = new AssetId(0x64000090u),
+            Name = "WAVE4A_NON_SPATIAL"
+        };
+        var nonSpatialHost = AssetHost.FromEvilHop(nonSpatial, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(nonSpatialHost, layer);
+
+        var rawSfxPos = new NumVector3(100f, 200f, 300f);
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x64000099u),
+            Name = "WAVE4A_ATTACHED_SFX",
+            Position = rawSfxPos,
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(spatialTargets[0].Host.AssetID),
+            InnerRadius = 2f,
+            OuterRadius = 8f
+        };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(sfxHost, layer);
+
+        var soundAdapter = Assert.IsType<EvilHopSoundTransformAdapter>(EvilHopAssetTransformAdapter.Create(sfxHost));
+
+        foreach (var (host, expectedPos) in spatialTargets)
+        {
+            Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, host.AssetID, out NumVector3 attachedPos));
+            Assert.Equal(expectedPos, attachedPos);
+
+            sfx.AttachId = new AssetId(host.AssetID);
+            Assert.False(soundAdapter.CanMove);
+            AssertVectorsEqual(new Vector3(expectedPos.X, expectedPos.Y, expectedPos.Z), soundAdapter.GetScaleGizmoPosition());
+        }
+
+        // 3. Non-spatial dynamic and missing attach ID remain unresolved and leave SFX movable at raw coordinates
+        Assert.False(EvilHopHostLookups.TryExtractWorldPosition(nonSpatialHost, out _));
+        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(nonSpatialHost));
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, nonSpatialHost.AssetID, out _));
+
+        sfx.AttachId = new AssetId(nonSpatialHost.AssetID);
+        Assert.True(soundAdapter.CanMove);
+        AssertVectorsEqual(new Vector3(rawSfxPos.X, rawSfxPos.Y, rawSfxPos.Z), soundAdapter.GetScaleGizmoPosition());
+
+        const uint missingAttachId = 0x64FFFFFFu;
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, missingAttachId, out _));
+        sfx.AttachId = new AssetId(missingAttachId);
+        Assert.True(soundAdapter.CanMove);
+        AssertVectorsEqual(new Vector3(rawSfxPos.X, rawSfxPos.Y, rawSfxPos.Z), soundAdapter.GetScaleGizmoPosition());
+    }
 }
