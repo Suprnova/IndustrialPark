@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -14,6 +15,10 @@ namespace IndustrialPark.ArchiveEditors;
 /// </summary>
 public class NameRepository
 {
+    private const int IoBufferSize = 16384;
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly JsonSerializer Serializer = JsonSerializer.CreateDefault();
+
     private readonly Dictionary<uint, string> nameDictionary;
     private readonly object saveLock = new();
 
@@ -87,35 +92,38 @@ public class NameRepository
         lock (nameDictionary)
             snapshot = new Dictionary<uint, string>(nameDictionary);
 
-        var serialized = JsonConvert.SerializeObject(snapshot, Formatting.Indented);
+        string directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
 
-        lock (saveLock)
+        string tempPath = Path.Combine(
+            string.IsNullOrEmpty(directory) ? "." : directory,
+            $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+
+        try
         {
-            string directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
+            using (var streamWriter = new StreamWriter(tempPath, append: false, Utf8NoBom, IoBufferSize))
+            using (var jsonWriter = new JsonTextWriter(streamWriter) { Formatting = Formatting.Indented })
+            {
+                Serializer.Serialize(jsonWriter, snapshot);
+                jsonWriter.Flush();
+                streamWriter.Flush();
+            }
 
-            string tempPath = Path.Combine(
-                string.IsNullOrEmpty(directory) ? "." : directory,
-                $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
-
+            lock (saveLock)
+                File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
             try
             {
-                File.WriteAllText(tempPath, serialized);
-                File.Move(tempPath, path, overwrite: true);
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
             }
             catch
             {
-                try
-                {
-                    if (File.Exists(tempPath))
-                        File.Delete(tempPath);
-                }
-                catch
-                {
-                }
-                throw;
             }
+            throw;
         }
     }
 
@@ -128,8 +136,11 @@ public class NameRepository
 
         try
         {
-            var serialized = File.ReadAllText(path);
-            var deserialized = JsonConvert.DeserializeObject<Dictionary<uint, string>>(serialized);
+            Dictionary<uint, string> deserialized;
+            using (var streamReader = new StreamReader(path, Utf8NoBom, detectEncodingFromByteOrderMarks: true, IoBufferSize))
+            using (var jsonReader = new JsonTextReader(streamReader))
+                deserialized = Serializer.Deserialize<Dictionary<uint, string>>(jsonReader);
+
             if (deserialized != null)
                 lock (nameDictionary)
                     foreach (var kvp in deserialized.TakeLast(10000))
@@ -146,19 +157,32 @@ public class NameRepository
 
     internal void Reset(IEnumerable<AssetHost> hosts)
     {
-        Clear();
-
         if (hosts == null)
+        {
+            Clear();
             return;
+        }
+
+        var entries = hosts.TryGetNonEnumeratedCount(out int count)
+            ? new List<(uint AssetId, string Name)>(count)
+            : new List<(uint AssetId, string Name)>();
 
         foreach (var host in hosts)
         {
             if (host == null)
                 continue;
 
-            Add(host.AssetID, host.AssetName);
+            entries.Add((host.AssetID, host.AssetName));
             if (host.Game >= GameVersion.Incredibles && AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
-                Add(new AssetID(alias), alias);
+                entries.Add((new AssetID(alias), alias));
+        }
+
+        lock (nameDictionary)
+        {
+            nameDictionary.Clear();
+            nameDictionary.EnsureCapacity(entries.Count);
+            foreach (var (assetId, name) in entries)
+                nameDictionary[assetId] = name;
         }
     }
 }
