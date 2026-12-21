@@ -762,7 +762,7 @@ public class Archive : IDisposable
                       current.LegacyAsset.GetType() == typeof(AssetGeneric))))
                 {
                     var record = current.ToAssetRecord(Game, Platform);
-                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform, session.FormatProfile))
+                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform))
                     {
                         current = CreateAssetHostForStorage(record, testBuild: false, out _);
                     }
@@ -895,7 +895,7 @@ public class Archive : IDisposable
 
         legacyAsset.SetGame(game);
         var record = AssetService.BuildAssetRecord(legacyAsset, platform);
-        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform, resolvedProfile))
+        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         var host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, resolvedProfile);
@@ -920,7 +920,7 @@ public class Archive : IDisposable
 
         legacyAsset.SetGame(game);
         var record = AssetService.BuildAssetRecord(legacyAsset, platform);
-        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform, resolvedProfile))
+        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         var host = CreateDefaultAssetHost(record, game, platform, out _, resolvedProfile);
@@ -967,7 +967,7 @@ public class Archive : IDisposable
             ? record
             : record with { Game = resolvedGame, Platform = resolvedPlatform };
 
-        if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform, resolvedProfile)
+        if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform)
             && normalized.Data is { Length: > 0 })
         {
             AssetError fallbackError = new()

@@ -1076,7 +1076,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         };
     }
 
-    private static DynaGObjectTaxi CreateDynaTaxi(string name, uint cameraAssetId)
+    private static AssetDYNA CreateDynaTaxi(string name, uint cameraAssetId)
     {
         uint assetId = BKDRHash.Calculate(name);
         using var ms = new MemoryStream();
@@ -1091,7 +1091,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             writer.Write((uint)DynamicKind.Taxi);
             writer.Write((short)1);
             writer.Write((short)0);
-            // DynaGObjectTaxi payload
+            // DynamicKind.Taxi payload
             writer.Write(0u);            // Marker
             writer.Write(cameraAssetId); // Camera
             writer.Write(0u);            // Portal
@@ -1118,7 +1118,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         using var readStream = new MemoryStream(record.Data);
         using var reader = new EndianReader(readStream, EvilHop.Primitives.Endianness.Big);
-        return new DynaGObjectTaxi(record, reader);
+        return new DynaGeneric(record, DynamicKind.Taxi, reader);
     }
 
     private static LegacyLink CreateDrivenByLink(uint targetPlatformId)

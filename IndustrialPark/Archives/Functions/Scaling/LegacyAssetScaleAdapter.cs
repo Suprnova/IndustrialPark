@@ -121,12 +121,6 @@ public sealed class LegacyAssetScaleAdapter
             enemysb.PositionY *= factor.Y;
             enemysb.PositionZ *= factor.Z;
         }
-        else if (a is DynaGObjectTrainCar tcar)
-        {
-            tcar.PositionX *= factor.X;
-            tcar.PositionY *= factor.Y;
-            tcar.PositionZ *= factor.Z;
-        }
         else if (a is IPositionableAsset ica && a is not DynaGObjectTeleport)
         {
             ica.PositionX *= factor.X;

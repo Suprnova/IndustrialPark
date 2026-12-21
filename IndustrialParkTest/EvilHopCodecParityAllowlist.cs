@@ -58,20 +58,6 @@ public static class EvilHopCodecParityAllowlist
             "AssetService.ConvertRecordToAsset maps AssetType.MorphTarget to AssetGeneric (NotImplemented)."),
 
         new(
-            AssetType.SceneSettings,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps AssetType.SceneSettings to AssetGenericBase (NotImplemented)."),
-
-        new(
-            AssetType.SlideProperty,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps AssetType.SlideProperty to AssetGenericBase (NotImplemented)."),
-
-        new(
             AssetType.Cutscene,
             Game: null,
             Platform: null,
@@ -87,15 +73,7 @@ public static class EvilHopCodecParityAllowlist
             Version: 1,
             Platform: null,
             ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented)."),
-
-        new(
-            DynamicKind.FlameEmitter,
-            Game: GameVersion.TSSM,
-            Version: 4,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "Legacy DynaGObjectFlameEmitter checks Position != record.Data.Length instead of excluding trailing links, misreading 4 link bytes as Unknown44 on TSSM where EvilHop FormatProfile.FlameEmitterHasSound is false.")
+            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented).")
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>

@@ -61,39 +61,6 @@ public class EvilHopContainerAdapterTests : IDisposable
         return pack;
     }
 
-    private static byte[] BuildTypedDynaTextBoxBytes(uint assetId, Platform platform)
-    {
-        using var writer = new EndianBinaryWriter(platform.Endianness());
-        // BaseAsset header: assetID (4), baseType (1), linkCount (1), baseFlags (2)
-        writer.Write(assetId);
-        writer.Write((byte)0x1D);
-        writer.Write((byte)0);
-        writer.Write((ushort)0x1D);
-        // AssetDYNA header: type hash (4), version (2), handle (2)
-        writer.Write((uint)DynamicKind.TextBox);
-        writer.Write((short)3);
-        writer.Write((short)0);
-        // DynaGObjectTextBox v3 payload:
-        writer.Write(0u); // DefaultTextID
-        writer.Write(0f); writer.Write(0f); writer.Write(1f); writer.Write(1f); // XPosition, YPosition, Width, Height
-        writer.Write(0); // Font
-        writer.Write(16f); writer.Write(16f); // TextWidth, TextHeight
-        writer.Write(0f); writer.Write(0f); // CharSpacingX, CharSpacingY
-        writer.Write((byte)0xFF); writer.Write((byte)0xFF); writer.Write((byte)0xFF); writer.Write((byte)0xFF); // Color
-        writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // LeftMargin, TopMargin, RightMargin, BottomMargin
-        writer.Write((int)XJustify.XJ_LEFT); // XAlignment
-        writer.Write((int)YJustify.YJ_TOP); // YAlignment (Version >= 3)
-        writer.Write((int)Expand.EX_UP); // ExpandMode
-        writer.Write(100f); // MaxHeight
-        writer.Write(0); // BackgroundMode
-        writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); // BackdropColor
-        writer.Write(0u); // BackgroundTextureID
-        writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // BackgroundBorderU, V, Width, Height (Version >= 3)
-        writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x80); // ShadowColor (Version >= 3)
-        writer.Write(1f); writer.Write(1f); // ShadowOffsetX, ShadowOffsetY (Version >= 3)
-        return writer.ToArray();
-    }
-
     [Theory]
     [InlineData(GameVersion.N100F, Platform.PlayStation2)]
     [InlineData(GameVersion.N100F, Platform.GameCube)]
@@ -352,9 +319,10 @@ public class EvilHopContainerAdapterTests : IDisposable
         var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
 
-        uint id = AssetRecord.BKDRHash("typed_textbox");
-        byte[] bytes = BuildTypedDynaTextBoxBytes(id, Platform.PlayStation2);
-        var record = new AssetRecord("typed_textbox", AssetKind.FromDynamic(DynamicKind.TextBox), AssetFlags.SourceFile, bytes, GameVersion.BFBB, Platform.PlayStation2);
+        var emptyRecord = new AssetRecord("typed_busstop", AssetKind.FromDynamic(DynamicKind.BusStop), AssetFlags.SourceFile, [], GameVersion.BFBB, Platform.PlayStation2);
+        Assert.True(EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(emptyRecord, GameVersion.BFBB, Platform.PlayStation2, out var record));
+        uint id = record.AssetID;
+        byte[] bytes = record.Data;
         archive.AddNewAsset(record, layer);
 
         string path = Path.Combine(directory, "typed_dyna.hip");
@@ -362,9 +330,14 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         var container = ArchiveContainerAdapter.Default.Load(path);
         var loadedRecord = Assert.Single(container.Assets, a => a.AssetID == id);
-        Assert.Equal(AssetKind.FromDynamic(DynamicKind.TextBox), loadedRecord.AssetKind);
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.BusStop), loadedRecord.AssetKind);
 
-        var parsed = Assert.IsType<DynaGObjectTextBox>(AssetService.ConvertRecordToAsset(loadedRecord, true, out var error));
+        var host = Archive.CreateAssetHostForStorage(loadedRecord, GameVersion.BFBB, Platform.PlayStation2, testBuild: true, out var hostError);
+        Assert.Equal(ErrorReason.NoError, hostError.reason);
+        Assert.True(host.IsEvilHopBacked);
+        Assert.Equal(bytes, host.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data);
+
+        var parsed = Assert.IsType<DynaGObjectBusStop>(AssetService.ConvertRecordToAsset(loadedRecord, true, out var error));
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal(bytes, parsed.Serialize(Endianness.Little));
     }

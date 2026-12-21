@@ -83,7 +83,7 @@ public static class AssetService
             }
         }
 
-        if ((newAsset is AssetGeneric or AssetGenericBase or DynaGeneric) && error.reason == ErrorReason.NoError)
+        if ((newAsset is AssetGeneric or DynaGeneric) && error.reason == ErrorReason.NoError)
             error.reason = ErrorReason.NotImplemented;
 
         return newAsset;
@@ -200,7 +200,6 @@ public static class AssetService
             AssetType.ZipLine => new AssetZLIN(record, reader),
 
             AssetType.Sound or AssetType.StreamingSound => new AssetSound(record),
-            AssetType.SlideProperty or AssetType.SceneSettings => new AssetGenericBase(record, reader),
             AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN => new AssetGeneric(record),
             _ => new AssetGeneric(record),
         };
@@ -214,81 +213,30 @@ public static class AssetService
 
         return type switch
         {
-            DynamicKind.AudioConversation => new DynaAudioConversation(record, reader),
             DynamicKind.Checkpoint => new DynaCheckpoint(record, reader),
             DynamicKind.EnemySBBucketOTron => new DynaEnemyBucketOTron(record, reader),
             DynamicKind.EnemySBCritter => new DynaEnemyCritter(record, reader),
             DynamicKind.EnemySBStandard => new DynaEnemyStandard(record, reader),
             DynamicKind.EnemySBSupplyCrate => new DynaEnemySupplyCrate(record, reader),
             DynamicKind.EnemySBTurret => new DynaEnemyTurret(record, reader),
-            DynamicKind.IncrediblesIcon => new DynaIncrediblesIcon(record, reader),
-            DynamicKind.JSPExtraData => new DynaJSPExtraData(record, reader),
             DynamicKind.Unknown1 => new DynaSceneProperties(record, reader),
-            DynamicKind.EffectLensFlareElement => new DynaEffectLensFlare(record, reader),
-            DynamicKind.EffectLensFlareSource => new DynaEffectLensFlareSource(record, reader),
-            DynamicKind.EffectRumble => new DynaEffectRumble(record, reader),
-            DynamicKind.EffectScreenFade => new DynaEffectScreenFade(record, reader),
-            DynamicKind.EffectSplash => new DynaEffectSplash(record, reader),
-            DynamicKind.EffectGrass => new DynaEffectGrass(record, reader),
-            DynamicKind.EffectSparkEmitter => new DynaEffectSparkEmitter(record, reader),
-            DynamicKind.EffectSpotlight => new DynaEffectSpotlight(record, reader),
-            DynamicKind.EffectUberLaser => new DynaEffectUberLaser(record, reader),
-            DynamicKind.EffectWaterBody => new DynaEffectWaterBody(record, reader),
             DynamicKind.BoulderGenerator => new DynaGObjectBoulderGen(record, reader),
             DynamicKind.BusStop => new DynaGObjectBusStop(record, reader),
             DynamicKind.CameraTweak => new DynaGObjectCamTweak(record, reader),
             DynamicKind.Flythrough => new DynaGObjectFlythrough(record, reader),
-            DynamicKind.Grapple => new DynaGObjectGrapple(record, reader),
-            DynamicKind.Hangable => new DynaGObjectHangable(record, reader),
             DynamicKind.INPickup => new DynaGObjectInPickup(record, reader),
             DynamicKind.NPCSettings => new DynaGObjectNPCSettings(record, reader),
             DynamicKind.Ring => new DynaGObjectRing(record, reader),
             DynamicKind.RingControl => new DynaGObjectRingControl(record, reader),
             DynamicKind.RubbleGenerator => new DynaGObjectRubbleGenerator(record, reader),
-            DynamicKind.Taxi => new DynaGObjectTaxi(record, reader),
             DynamicKind.Teleport => new DynaGObjectTeleport(record, reader),
-            DynamicKind.Turret => new DynaGObjectTurret(record, reader),
-            DynamicKind.VentType => new DynaGObjectVentType(record, reader),
             DynamicKind.BungeeDrop => new DynaGObjectBungeeDrop(record, reader),
             DynamicKind.BungeeHook => new DynaGObjectBungeeHook(record, reader),
-            DynamicKind.CameraParamAsset => new DynaGObjectCameraParamAsset(record, reader),
-            DynamicKind.DashCameraSpline => new DynaGObjectDashCameraSpline(record, reader),
-            DynamicKind.FlameEmitter => new DynaGObjectFlameEmitter(record, reader),
-            DynamicKind.LaserBeam => new DynaGObjectLaserBeam(record, reader),
             DynamicKind.TalkBox => new DynaGObjectTalkBox(record, reader),
-            DynamicKind.TextBox => new DynaGObjectTextBox(record, reader),
-            DynamicKind.TrainCar => new DynaGObjectTrainCar(record, reader),
-            DynamicKind.TrainJunction => new DynaGObjectTrainJunction(record, reader),
-            DynamicKind.HUDImage => new DynaHudImage(record, reader),
-            DynamicKind.HUDMeterFont => new DynaHudMeterFont(record, reader),
-            DynamicKind.HUDMeterUnit => new DynaHudMeterUnit(record, reader),
-            DynamicKind.HUDModel => new DynaHudModel(record, reader),
-            DynamicKind.HUDText => new DynaHudText(record, reader),
-            DynamicKind.InteractionLaunch => new DynaInteractionLaunch(record, reader),
-            DynamicKind.InteractionLift => new DynaInteractionLift(record, reader),
-            DynamicKind.InteractionTurn => new DynaInteractionTurn(record, reader),
-            DynamicKind.LogicReference => new DynaLogicReference(record, reader),
-            DynamicKind.LogicFunctionGenerator => new DynaLogicFunctionGenerator(record, reader),
-            DynamicKind.NPCGroup => new DynaNPCGroup(record, reader),
             DynamicKind.Pointer => new DynaPointer(record, reader),
-            DynamicKind.UIBox => new DynaUIBox(record, reader),
-            DynamicKind.UIController => new DynaUIController(record, reader),
-            DynamicKind.UIImage => new DynaUIImage(record, reader),
-            DynamicKind.UIModel => new DynaUIModel(record, reader),
-            DynamicKind.UIText => new DynaUIText(record, reader),
-            DynamicKind.UITextUserString => new DynaUITextUserString(record, reader),
-            DynamicKind.CameraBinaryPOI => new DynaCameraBinary(record, reader),
             DynamicKind.EffectLightEffectFlicker => new DynaEffectLightFlicker(record, reader),
             DynamicKind.EffectLightEffectStrobe => new DynaEffectLightStrobe(record, reader),
             DynamicKind.EffectLight => new DynaEffectLight(record, reader),
-            DynamicKind.BulletMark => new DynaGObjectBulletMark(record, reader),
-            DynamicKind.BulletTime => new DynaGObjectBulletTime(record, reader),
-            DynamicKind.RbandCameraAsset => new DynaGObjectCameraRband(record, reader),
-            DynamicKind.NPCCoverPoint => new DynaNPCCoverpoint(record, reader),
-            DynamicKind.NPCNPCCustomAV => new DynaNPCCustomAV(record, reader),
-            DynamicKind.AnalogDeflection => new DynaAnalogDeflection(record, reader),
-            DynamicKind.AnalogDirection => new DynaAnalogDirection(record, reader),
-            DynamicKind.CameraTransitionTime => new DynaCameraTransitionTime(record, reader),
             DynamicKind.CarryingCarryablePropertyGenericUseProperty => new DynaCarryablePropertyGeneric(record, reader),
             DynamicKind.CarryingCarryablePropertyUsePropertyAttract => new DynaCarryablePropertyAttract(record, reader),
             DynamicKind.CarryingCarryablePropertyUsePropertyRepel => new DynaCarryablePropertyRepel(record, reader),
@@ -302,10 +250,6 @@ public static class AssetService
             DynamicKind.EnemyRATSWaiter => new DynaEnemyRATSWaiter(record, reader),
             DynamicKind.HUDCompassObject => new DynaHudCompassObject(record, reader),
             DynamicKind.HUDCompassSystem => new DynaHudCompassSystem(record, reader),
-            DynamicKind.LogicMission => new DynaLogicMission(record, reader),
-            DynamicKind.LogicTask => new DynaLogicTask(record, reader),
-            DynamicKind.PourWidget => new DynaPourWidget(record, reader),
-            DynamicKind.Twiddler => new DynaTwiddler(record, reader),
             DynamicKind.EnemyIN2Bomber => new DynaEnemyIN2Bomber(record, reader),
             DynamicKind.EnemyIN2BossUnderminerDrill => new DynaEnemyIN2BossUnderminerDrill(record, reader),
             DynamicKind.EnemyIN2BossUnderminerUM => new DynaEnemyIN2BossUnderminerUM(record, reader),
@@ -321,7 +265,7 @@ public static class AssetService
             DynamicKind.Unknown5 => new DynaEffectBossBrain(record, reader),
             DynamicKind.Unknown4 => new DynaInteractionIceBridge(record, reader),
 
-            DynamicKind.EffectRumbleBoxEmitter or EvilHopExtensions.DynamicKindWaterHose or EvilHopExtensions.DynamicKindEnemySB or EvilHopExtensions.DynamicKindCameraTransitionPath or DynamicKind.CarryingCarryableObject or DynamicKind.Unknown2 => new DynaGeneric(record, type, reader),
+            DynamicKind.EffectRumbleBoxEmitter or EvilHopExtensions.DynamicKindWaterHose or EvilHopExtensions.DynamicKindEnemySB or EvilHopExtensions.DynamicKindCameraTransitionPath or DynamicKind.Unknown2 => new DynaGeneric(record, type, reader),
             _ when !type.IsKnownDynamicKind() || EvilHopStoragePolicy.IsOptInDynamicKind(type) => new DynaGeneric(record, type, reader),
             _ => throw new Exception("Unknown DYNA type: " + type.ToString("X8")),
         };
@@ -639,7 +583,6 @@ public static class AssetService
             if (asset.assetType == AssetType.SoundInfo ||
                 asset is AssetSound ||
                 asset is AssetGeneric ||
-                asset is AssetGenericBase ||
                 asset is DynaGeneric ||
                 asset is AssetJSP ||
                 asset is AssetJSP_INFO ||
