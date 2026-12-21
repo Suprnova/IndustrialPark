@@ -145,6 +145,36 @@ public sealed class D3D11StateCache : IDisposable
         return state;
     }
 
+    public BlendState GetOrCreateColorWriteDisabledBlendState(Device11 device)
+    {
+        const ColorWriteMaskFlags noColorWriteMask = 0;
+
+        var key = (
+            false,
+            false,
+            BlendOperation.Add,
+            BlendOption.One,
+            BlendOption.Zero,
+            BlendOperation.Add,
+            BlendOption.One,
+            BlendOption.Zero,
+            noColorWriteMask
+        );
+
+        if (!_blendStates.TryGetValue(key, out var state))
+        {
+            var description = BlendStateDescription.Default();
+            var target = description.RenderTarget[0];
+            target.RenderTargetWriteMask = noColorWriteMask;
+            description.RenderTarget[0] = target;
+
+            state = CreateBlendState(device, description, selectionMaskMode: false);
+            _blendStates.Add(key, state);
+        }
+
+        return state;
+    }
+
     public RasterizerState GetOrCreateRasterState(Device11 device, CullMode cullMode, FillMode fillMode, bool graphicsMode)
     {
         var key = (cullMode, fillMode, graphicsMode);
