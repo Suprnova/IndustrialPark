@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (51). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (58). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -183,7 +183,16 @@ public static class EvilHopStoragePolicy
         DynamicKind.EffectParticleGenerator,
         DynamicKind.EffectRumbleSphericalEmitter,
         DynamicKind.EffectScreenWarp,
-        DynamicKind.EffectSmokeEmitter
+        DynamicKind.EffectSmokeEmitter,
+
+        // Wave 4a v0.10.0 spatial dynamics (7):
+        DynamicKind.TrainCar,
+        DynamicKind.CarryingCarryableObject,
+        DynamicKind.EffectSparkEmitter,
+        DynamicKind.FlameEmitter,
+        DynamicKind.HUDCompassObject,
+        DynamicKind.IncrediblesIcon,
+        DynamicKind.NPCCoverPoint
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -540,6 +549,13 @@ public static class EvilHopStoragePolicy
         DynamicKind.EffectRumbleSphericalEmitter => new EffectRumbleSphericalEmitterDynamicAsset(),
         DynamicKind.EffectScreenWarp => new EffectScreenWarpDynamicAsset(),
         DynamicKind.EffectSmokeEmitter => new EffectSmokeEmitterDynamicAsset(),
+        DynamicKind.TrainCar => new TrainCarDynamicAsset(),
+        DynamicKind.CarryingCarryableObject => new CarryingCarryableObjectDynamicAsset(),
+        DynamicKind.EffectSparkEmitter => new EffectSparkEmitterDynamicAsset(),
+        DynamicKind.FlameEmitter => new FlameEmitterDynamicAsset(),
+        DynamicKind.HUDCompassObject => new HUDCompassObjectDynamicAsset(),
+        DynamicKind.IncrediblesIcon => new IncrediblesIconDynamicAsset(),
+        DynamicKind.NPCCoverPoint => new NPCCoverPointDynamicAsset(),
         _ => null
     };
 }

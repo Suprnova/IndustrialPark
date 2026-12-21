@@ -10,27 +10,19 @@ namespace IndustrialPark;
 public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetHost host;
-    private readonly DynamicAsset enemy;
+    private readonly DynamicAsset entity;
+    private readonly IHasModel modelView;
 
-    public EvilHopEnemySbRenderAdapter(AssetHost host, EnemySBDynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    public EvilHopEnemySbRenderAdapter(AssetHost host, EnemyIN2DynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    public EvilHopEnemySbRenderAdapter(AssetHost host, EnemyRATSDynamicAsset enemy)
-        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
-    {
-    }
-
-    private EvilHopEnemySbRenderAdapter(AssetHost host, DynamicAsset enemy)
+    public EvilHopEnemySbRenderAdapter(AssetHost host, DynamicAsset entity)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
-        this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
+        this.entity = entity ?? throw new ArgumentNullException(nameof(entity));
+        if (entity is not (EnemySBDynamicAsset or EnemyIN2DynamicAsset or EnemyRATSDynamicAsset or TrainCarDynamicAsset or CarryingCarryableObjectDynamicAsset))
+            throw new ArgumentException($"Dynamic asset '{entity.GetType().Name}' is not a supported entity dynamic asset.", nameof(entity));
+        if (entity is not IHasModel modelView)
+            throw new ArgumentException($"Dynamic asset '{entity.GetType().Name}' must implement {nameof(IHasModel)}.", nameof(entity));
+
+        this.modelView = modelView;
     }
 
     public override uint AssetID => host.AssetID;
@@ -40,43 +32,45 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
     internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds) =>
         AddReferencedModelId(modelIds, ModelAssetId);
 
-    private uint ModelAssetId => enemy switch
-    {
-        EnemySBDynamicAsset sb => sb.Physical.ModelId.Value,
-        EnemyIN2DynamicAsset in2 => in2.Physical.ModelId.Value,
-        EnemyRATSDynamicAsset rats => rats.Physical.ModelId.Value,
-        _ => 0u
-    };
+    private uint ModelAssetId => modelView.ModelId.Value;
 
-    private Vector3 PositionVector => enemy switch
+    private Vector3 PositionVector => entity switch
     {
         EnemySBDynamicAsset sb => new(sb.Position.X, sb.Position.Y, sb.Position.Z),
         EnemyIN2DynamicAsset in2 => new(in2.Position.X, in2.Position.Y, in2.Position.Z),
         EnemyRATSDynamicAsset rats => new(rats.Position.X, rats.Position.Y, rats.Position.Z),
+        TrainCarDynamicAsset trainCar => new(trainCar.Position.X, trainCar.Position.Y, trainCar.Position.Z),
+        CarryingCarryableObjectDynamicAsset carryable => new(carryable.Position.X, carryable.Position.Y, carryable.Position.Z),
         _ => Vector3.Zero
     };
 
-    private System.Numerics.Vector3 AngleRadians => enemy switch
+    private System.Numerics.Vector3 AngleRadians => entity switch
     {
         EnemySBDynamicAsset sb => sb.Angle,
         EnemyIN2DynamicAsset in2 => in2.Angle,
         EnemyRATSDynamicAsset rats => rats.Angle,
+        TrainCarDynamicAsset trainCar => trainCar.Angle,
+        CarryingCarryableObjectDynamicAsset carryable => carryable.Angle,
         _ => System.Numerics.Vector3.Zero
     };
 
-    private Vector3 ScaleVector => enemy switch
+    private Vector3 ScaleVector => entity switch
     {
         EnemySBDynamicAsset sb => new(sb.Scale.X, sb.Scale.Y, sb.Scale.Z),
         EnemyIN2DynamicAsset in2 => new(in2.Scale.X, in2.Scale.Y, in2.Scale.Z),
         EnemyRATSDynamicAsset rats => new(rats.Scale.X, rats.Scale.Y, rats.Scale.Z),
+        TrainCarDynamicAsset trainCar => new(trainCar.Scale.X, trainCar.Scale.Y, trainCar.Scale.Z),
+        CarryingCarryableObjectDynamicAsset carryable => new(carryable.Scale.X, carryable.Scale.Y, carryable.Scale.Z),
         _ => Vector3.One
     };
 
-    private Vector4 ColorVector => enemy switch
+    private Vector4 ColorVector => entity switch
     {
         EnemySBDynamicAsset sb => new(sb.ColorMultiplier.R, sb.ColorMultiplier.G, sb.ColorMultiplier.B, sb.ColorMultiplier.A),
         EnemyIN2DynamicAsset in2 => new(in2.ColorMultiplier.R, in2.ColorMultiplier.G, in2.ColorMultiplier.B, in2.ColorMultiplier.A),
         EnemyRATSDynamicAsset rats => new(rats.ColorMultiplier.R, rats.ColorMultiplier.G, rats.ColorMultiplier.B, rats.ColorMultiplier.A),
+        TrainCarDynamicAsset trainCar => new(trainCar.ColorMultiplier.R, trainCar.ColorMultiplier.G, trainCar.ColorMultiplier.B, trainCar.ColorMultiplier.A),
+        CarryingCarryableObjectDynamicAsset carryable => new(carryable.ColorMultiplier.R, carryable.ColorMultiplier.G, carryable.ColorMultiplier.B, carryable.ColorMultiplier.A),
         _ => Vector4.One
     };
 

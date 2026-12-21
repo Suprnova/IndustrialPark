@@ -26,6 +26,8 @@ public static class EvilHopAssetTransformAdapter
             EnemySBDynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
             EnemyIN2DynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
             EnemyRATSDynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
+            TrainCarDynamicAsset trainCar => new EvilHopEnemySBTransformAdapter(host, trainCar),
+            CarryingCarryableObjectDynamicAsset carryable => new EvilHopEnemySBTransformAdapter(host, carryable),
             PointerDynamicAsset pointer => new EvilHopPointerTransformAdapter(host, pointer),
             RingDynamicAsset ring => new EvilHopRingTransformAdapter(host, ring),
             TeleportDynamicAsset teleport => new EvilHopTeleportTransformAdapter(host, teleport),
@@ -133,6 +135,45 @@ public static class EvilHopAssetTransformAdapter
                 () => smokeEmitter.Physical.Direction,
                 rot => smokeEmitter.Physical.Direction = rot,
                 rotationInDegrees: false),
+            EffectSparkEmitterDynamicAsset sparkEmitter => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => sparkEmitter.Physical.Position,
+                pos => sparkEmitter.Physical.Position = pos),
+            FlameEmitterDynamicAsset flameEmitter => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => flameEmitter.Physical.Location,
+                pos => flameEmitter.Physical.Location = pos),
+            HUDCompassObjectDynamicAsset compassObj => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => compassObj.Physical.Location,
+                pos => compassObj.Physical.Location = pos),
+            IncrediblesIconDynamicAsset icon => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => icon.Physical.Position,
+                pos => icon.Physical.Position = pos,
+                () => new System.Numerics.Vector3(icon.Physical.Yaw, icon.Physical.Pitch, icon.Physical.Roll),
+                rot =>
+                {
+                    icon.Physical.Yaw = rot.X;
+                    icon.Physical.Pitch = rot.Y;
+                    icon.Physical.Roll = rot.Z;
+                },
+                rotationInDegrees: true),
+            NPCCoverPointDynamicAsset coverPoint => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => coverPoint.Physical.Location,
+                pos => coverPoint.Physical.Location = pos,
+                () => new System.Numerics.Vector3(
+                    coverPoint.Physical.DirectionYaw,
+                    coverPoint.Physical.DirectionPitch,
+                    coverPoint.Physical.DirectionRoll),
+                rot =>
+                {
+                    coverPoint.Physical.DirectionYaw = rot.X;
+                    coverPoint.Physical.DirectionPitch = rot.Y;
+                    coverPoint.Physical.DirectionRoll = rot.Z;
+                },
+                rotationInDegrees: true),
             DashTrackAsset or
             GrassMeshAsset or
             NavigationMeshAsset => new EvilHopNonMovableTransformAdapter(host),

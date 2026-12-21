@@ -47,6 +47,12 @@ internal static class EvilHopSelfIdSync
         if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
             enemyRatsAsset.EntityBaseId = assetId;
 
+        if (physical is ITrainCarDynamicAsset trainCarAsset)
+            trainCarAsset.EntityBaseId = assetId;
+
+        if (physical is ICarryingCarryableObjectDynamicAsset carryableAsset)
+            carryableAsset.EntityBaseId = assetId;
+
         if (physical is ISoundInfoAsset soundInfoAsset)
             soundInfoAsset.SoundInfoId = assetId;
 
@@ -87,6 +93,8 @@ internal static class EvilHopSelfIdSync
                 IEnemySBDynamicAsset enemySbAsset => enemySbAsset.EntityBaseId,
                 IEnemyIN2DynamicAsset enemyIn2Asset => enemyIn2Asset.EntityBaseId,
                 IEnemyRATSDynamicAsset enemyRatsAsset => enemyRatsAsset.EntityBaseId,
+                ITrainCarDynamicAsset trainCarAsset => trainCarAsset.EntityBaseId,
+                ICarryingCarryableObjectDynamicAsset carryableAsset => carryableAsset.EntityBaseId,
                 _ => null
             },
             SoundInfoId: physical is ISoundInfoAsset soundInfoAsset ? soundInfoAsset.SoundInfoId : null,
@@ -115,6 +123,10 @@ internal static class EvilHopSelfIdSync
                 enemyIn2Asset.EntityBaseId = snapshot.EntityBaseId.Value;
             else if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
                 enemyRatsAsset.EntityBaseId = snapshot.EntityBaseId.Value;
+            else if (physical is ITrainCarDynamicAsset trainCarAsset)
+                trainCarAsset.EntityBaseId = snapshot.EntityBaseId.Value;
+            else if (physical is ICarryingCarryableObjectDynamicAsset carryableAsset)
+                carryableAsset.EntityBaseId = snapshot.EntityBaseId.Value;
         }
 
         if (snapshot.SoundInfoId.HasValue && physical is ISoundInfoAsset soundInfoAsset)
