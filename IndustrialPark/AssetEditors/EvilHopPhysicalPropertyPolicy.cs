@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Reflection;
@@ -12,6 +14,8 @@ namespace IndustrialPark;
 /// </summary>
 internal static class EvilHopPhysicalPropertyPolicy
 {
+    private static readonly ConcurrentDictionary<Type, FrozenSet<string>> OwnerPropertyNamesCache = new();
+    private static readonly ConcurrentDictionary<(Type OwnerAssetType, Type PhysicalInterfaceType), bool> NullRegistryExposedPhysicalPropertiesCache = new();
     internal static bool IsStructuralPropertyName(string propertyName)
     {
         if (string.IsNullOrEmpty(propertyName))
@@ -56,11 +60,16 @@ internal static class EvilHopPhysicalPropertyPolicy
         return IsStructuralPropertyName(propertyName);
     }
 
-    internal static HashSet<string> GetOwnerPropertyNames(Type ownerComponentType)
+    internal static IReadOnlySet<string> GetOwnerPropertyNames(Type ownerComponentType)
     {
         if (ownerComponentType == null || ownerComponentType.IsInterface)
             return null;
 
+        return OwnerPropertyNamesCache.GetOrAdd(ownerComponentType, static type => ComputeOwnerPropertyNames(type));
+    }
+
+    private static FrozenSet<string> ComputeOwnerPropertyNames(Type ownerComponentType)
+    {
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (PropertyInfo prop in ownerComponentType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
@@ -68,7 +77,7 @@ internal static class EvilHopPhysicalPropertyPolicy
                 names.Add(prop.Name);
         }
 
-        return names;
+        return names.ToFrozenSet(StringComparer.Ordinal);
     }
 
     internal static bool HasExposedPhysicalProperties(
@@ -85,7 +94,25 @@ internal static class EvilHopPhysicalPropertyPolicy
             return false;
         }
 
-        HashSet<string> ownerPropertyNames = GetOwnerPropertyNames(ownerAssetType);
+        if (registry == null)
+        {
+            return NullRegistryExposedPhysicalPropertiesCache.GetOrAdd(
+                (ownerAssetType, physicalInterfaceType),
+                static key => ComputeHasExposedPhysicalProperties(key.OwnerAssetType, key.PhysicalInterfaceType, registry: null));
+        }
+
+        return registry.GetProviderCache().ExposedPhysicalProperties.GetOrAdd(
+            (ownerAssetType, physicalInterfaceType),
+            static (key, reg) => ComputeHasExposedPhysicalProperties(key.OwnerAssetType, key.PhysicalInterfaceType, reg),
+            registry);
+    }
+
+    private static bool ComputeHasExposedPhysicalProperties(
+        Type ownerAssetType,
+        Type physicalInterfaceType,
+        AssetMetadataRegistry registry)
+    {
+        IReadOnlySet<string> ownerPropertyNames = GetOwnerPropertyNames(ownerAssetType);
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
 
         var interfacesToScan = new List<Type> { physicalInterfaceType };

@@ -523,6 +523,152 @@ public sealed class EvilHopPhysicalExposureTests
         Assert.False(hit2);
     }
 
+    [Fact]
+    public void GetOwnerPropertyNames_CachesImmutableSetAndPreservesNullAndInterfaceHandling()
+    {
+        Assert.Null(EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(null));
+        Assert.Null(EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(typeof(Physical.ISurfaceAsset)));
+
+        IReadOnlySet<string> first = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(typeof(SurfaceAsset));
+        IReadOnlySet<string> second = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(typeof(SurfaceAsset));
+
+        Assert.NotNull(first);
+        Assert.Same(first, second);
+        Assert.DoesNotContain(nameof(EvilAsset.Physical), first);
+        Assert.Contains(nameof(SurfaceAsset.StartsOn), first);
+        Assert.DoesNotContain("startson", first);
+    }
+
+    [Fact]
+    public void HasExposedPhysicalProperties_CachesResultsAndPreservesImmediateFalseEdgeCases()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(null, typeof(Physical.ISurfaceAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), null, AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(SurfaceAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IBaseAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IAsset), null));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IBaseAsset), null));
+
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), AssetMetadataRegistry.Default));
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TimerAsset), typeof(Physical.IBaseAsset), AssetMetadataRegistry.Default));
+    }
+
+    [Fact]
+    public void HasExposedPhysicalProperties_InvalidatesPerRegistryVersionWithoutAffectingOtherRegistries()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var isolatedA = new AssetMetadataRegistry();
+        var isolatedB = new AssetMetadataRegistry();
+
+        long versionBefore = isolatedA.Version;
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedA));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedB));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), null));
+
+        // Opting in a structural property increments Version and swaps ProviderCache
+        isolatedA.RegisterProperty(
+            typeof(Physical.ITextAsset),
+            nameof(Physical.ITextAsset.Length),
+            new PropertyMetadataOverride { IsBrowsable = true });
+
+        Assert.True(isolatedA.Version > versionBefore);
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedA));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedB));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), null));
+
+        // Marking the opted-in property read-only increments Version and invalidates the cached true result
+        isolatedA.RegisterProperty(
+            typeof(Physical.ITextAsset),
+            nameof(Physical.ITextAsset.Length),
+            new PropertyMetadataOverride { IsBrowsable = true, IsReadOnly = true });
+
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedA));
+
+        // Restoring writability re-exposes the property
+        isolatedA.RegisterProperty(
+            typeof(Physical.ITextAsset),
+            nameof(Physical.ITextAsset.Length),
+            new PropertyMetadataOverride { IsBrowsable = true, IsReadOnly = false });
+
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(TextAsset), typeof(Physical.ITextAsset), isolatedA));
+    }
+
+    [Fact]
+    public void HasExposedPhysicalProperties_NullRegistryFallbackIgnoresRegistryOverrides()
+    {
+        var isolated = new AssetMetadataRegistry();
+        isolated.RegisterProperty(
+            typeof(IStructuralOnlyPhysicalSample),
+            nameof(IStructuralOnlyPhysicalSample.ItemCount),
+            new PropertyMetadataOverride { IsBrowsable = true });
+
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(OwnerWithStructuralOnlyPhysical), typeof(IStructuralOnlyPhysicalSample), isolated));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(OwnerWithStructuralOnlyPhysical), typeof(IStructuralOnlyPhysicalSample), null));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(OwnerWithStructuralOnlyPhysical), typeof(IStructuralOnlyPhysicalSample), null));
+
+        // Null registry still exposes non-structural writable properties
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), null));
+        Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), null));
+    }
+
+    [Fact]
+    public void PolicyCaches_SteadyStateQueriesAllocateZeroManagedBytes()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var isolated = new AssetMetadataRegistry();
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            IReadOnlySet<string> names = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(typeof(SurfaceAsset));
+            Assert.NotNull(names);
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            bool exposed = EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(
+                typeof(SurfaceAsset),
+                typeof(Physical.ISurfaceAsset),
+                AssetMetadataRegistry.Default);
+            Assert.True(exposed);
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            bool exposed = EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(
+                typeof(TextAsset),
+                typeof(Physical.ITextAsset),
+                isolated);
+            Assert.False(exposed);
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            bool exposed = EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(
+                typeof(SurfaceAsset),
+                typeof(Physical.ISurfaceAsset),
+                null);
+            Assert.True(exposed);
+        });
+    }
+
+    private interface IStructuralOnlyPhysicalSample
+    {
+        uint ItemCount { get; set; }
+    }
+
+    private sealed class OwnerWithStructuralOnlyPhysical
+    {
+        public IStructuralOnlyPhysicalSample Physical => null;
+    }
+
     private static PropertyDescriptorCollection GetPhysicalSubProperties(EvilAsset asset, out object physicalValue)
     {
         DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(asset);
