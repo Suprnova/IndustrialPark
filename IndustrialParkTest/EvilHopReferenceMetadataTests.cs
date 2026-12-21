@@ -1213,4 +1213,186 @@ public sealed class EvilHopReferenceMetadataTests
             AssetServices.ArchiveContext = previousContext;
         }
     }
+
+    [Fact]
+    public void V010DynamicKinds_16Types25Properties_ReportRequiredZeroWarningsAndPropertyGridStates()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint existingId = 0x61000001u;
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        (EvilHop.Assets.Asset Asset, string[] RequiredProperties)[] cases =
+        [
+            (new BoulderGeneratorDynamicAsset { Id = new AssetId(0x61000010u), Name = "V010_BOULDER" }, [nameof(BoulderGeneratorDynamicAsset.ObjectId)]),
+            (new BungeeDropDynamicAsset { Id = new AssetId(0x61000011u), Name = "V010_BDROP" }, [nameof(BungeeDropDynamicAsset.MarkerId)]),
+            (new BungeeHookDynamicAsset { Id = new AssetId(0x61000012u), Name = "V010_BHOOK" }, [nameof(BungeeHookDynamicAsset.EntityId)]),
+            (new DashCameraSplineDynamicAsset { Id = new AssetId(0x61000013u), Name = "V010_DASHCAM" }, [nameof(DashCameraSplineDynamicAsset.SplineId)]),
+            (new EffectGrassDynamicAsset { Id = new AssetId(0x61000014u), Name = "V010_GRASS" }, [nameof(EffectGrassDynamicAsset.MeshId), nameof(EffectGrassDynamicAsset.ModelId)]),
+            (new EffectLensFlareElementDynamicAsset { Id = new AssetId(0x61000015u), Name = "V010_LENS" }, [nameof(EffectLensFlareElementDynamicAsset.TextureId)]),
+            (new GrappleDynamicAsset { Id = new AssetId(0x61000016u), Name = "V010_GRAPPLE" }, [nameof(GrappleDynamicAsset.ObjectId)]),
+            (new HangableDynamicAsset { Id = new AssetId(0x61000017u), Name = "V010_HANGABLE" }, [nameof(HangableDynamicAsset.ObjectId)]),
+            (new HUDImageDynamicAsset { Id = new AssetId(0x61000018u), Name = "V010_HUDIMG" }, [nameof(HUDImageDynamicAsset.TextureId)]),
+            (new HUDModelDynamicAsset { Id = new AssetId(0x61000019u), Name = "V010_HUDMDL" }, [nameof(HUDModelDynamicAsset.ModelId)]),
+            (new HUDTextDynamicAsset { Id = new AssetId(0x6100001Au), Name = "V010_HUDTXT" }, [nameof(HUDTextDynamicAsset.TextBoxId), nameof(HUDTextDynamicAsset.TextId)]),
+            (new InteractionLaunchDynamicAsset { Id = new AssetId(0x6100001Bu), Name = "V010_LAUNCH" }, [nameof(InteractionLaunchDynamicAsset.LaunchObjectId), nameof(InteractionLaunchDynamicAsset.TargetId)]),
+            (new JSPExtraDataDynamicAsset { Id = new AssetId(0x6100001Cu), Name = "V010_JSPEXTRA" }, [nameof(JSPExtraDataDynamicAsset.JSPId), nameof(JSPExtraDataDynamicAsset.GroupId)]),
+            (new LogicReferenceDynamicAsset { Id = new AssetId(0x6100001Du), Name = "V010_LOGICREF" }, [nameof(LogicReferenceDynamicAsset.InitialId)]),
+            (CreateRubbleWithZeroModel(0x6100001Eu, "V010_RUBBLE"), [nameof(RubbleGeneratorDynamicAsset.Models)]),
+            (new TaxiDynamicAsset { Id = new AssetId(0x6100001Fu), Name = "V010_TAXI" }, [
+                nameof(TaxiDynamicAsset.MarkerId),
+                nameof(TaxiDynamicAsset.CameraId),
+                nameof(TaxiDynamicAsset.PortalId),
+                nameof(TaxiDynamicAsset.TalkBoxId),
+                nameof(TaxiDynamicAsset.TextId),
+                nameof(TaxiDynamicAsset.TaxiId)
+            ]),
+        ];
+
+        Assert.Equal(16, cases.Length);
+        Assert.Equal(25, cases.Sum(c => c.RequiredProperties.Length));
+
+        foreach (var (asset, requiredProperties) in cases)
+        {
+            var warnings = new List<string>();
+            service.VerifyAsset(asset, warnings);
+
+            foreach (string propName in requiredProperties)
+            {
+                Assert.Single(warnings, w => w.Contains(propName) && w.Contains("0"));
+
+                PropertyDescriptor prop = TypeDescriptor.GetProperties(asset)[propName];
+                Assert.NotNull(prop);
+                Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(prop), $"{asset.GetType().Name}.{propName} should be ValidReferenceRequired.");
+                if (prop.PropertyType == typeof(AssetId))
+                {
+                    Assert.Equal(
+                        AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+                        AssetReferencePropertyGrid.ResolveReferenceState(prop, new AssetId(0u), [propName], [asset]));
+                }
+            }
+        }
+    }
+
+    private static RubbleGeneratorDynamicAsset CreateRubbleWithZeroModel(uint id, string name)
+    {
+        var rubble = new RubbleGeneratorDynamicAsset { Id = new AssetId(id), Name = name };
+        rubble.Models.Add(new AssetId(0u));
+        return rubble;
+    }
+
+    [Fact]
+    public void UIModelDynamicAsset_ModelId_IsOptionalWhenZero_AndWarnsWhenNonZeroMissing()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint existingId = 0x62000001u;
+        const uint missingId = 0x6200DEADu;
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        var uiModel = new UIModelDynamicAsset { Id = new AssetId(0x62000010u), Name = "UIMODEL_OPTIONAL" };
+        Assert.IsAssignableFrom<IHasModel>(uiModel);
+
+        // Zero ModelId emits no warnings and resolves to Normal in PropertyGrid
+        var zeroWarnings = new List<string>();
+        service.VerifyAsset(uiModel, zeroWarnings);
+        Assert.Empty(zeroWarnings);
+
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(uiModel)[nameof(UIModelDynamicAsset.Physical)];
+        Assert.NotNull(physicalProp);
+        PropertyDescriptor modelProp = AssetReferenceStateCache.ResolveSegmentProperty(uiModel.Physical, nameof(IHasModel.ModelId), physicalProp);
+        Assert.NotNull(modelProp);
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(modelProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            AssetReferencePropertyGrid.ResolveReferenceState(modelProp, new AssetId(0u), [nameof(UIModelDynamicAsset.Physical), nameof(IHasModel.ModelId)], [uiModel]));
+
+        // Non-zero missing ModelId still produces a verification warning
+        uiModel.Physical.ModelId = new AssetId(missingId);
+        var missingWarnings = new List<string>();
+        service.VerifyAsset(uiModel, missingWarnings);
+        Assert.Single(missingWarnings, w => w.Contains(nameof(IHasModel.ModelId)) && w.Contains($"0x{missingId:X8}"));
+    }
+
+    [Fact]
+    public void NPCNPCCustomAVDynamicAsset_AnimationId_ExposesUInt32ReferenceMetadataTraversalAndVerification()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint existingId = 0x63000001u;
+        const uint missingAnimId = 0x6300DEADu;
+        const uint replacementAnimId = 0x63100001u;
+
+        var customAv = new NPCNPCCustomAVDynamicAsset { Id = new AssetId(0x63000010u), Name = "CUSTOM_AV_TEST" };
+
+        // Converter, editor, and metadata flags
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(customAv)[nameof(NPCNPCCustomAVDynamicAsset.Physical)];
+        Assert.NotNull(physicalProp);
+        PropertyDescriptor animIdProp = AssetReferenceStateCache.ResolveSegmentProperty(
+            customAv.Physical,
+            nameof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset.AnimationId),
+            physicalProp);
+        Assert.NotNull(animIdProp);
+        Assert.IsType<UInt32AssetIdHexTypeConverter>(animIdProp.Converter);
+        Assert.IsType<AssetIDEditor>(animIdProp.GetEditor(typeof(UITypeEditor)));
+        Assert.True(AssetReferenceMetadataResolver.IsAssetReference(animIdProp));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(animIdProp));
+        Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(animIdProp));
+        Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(animIdProp));
+
+        // AssetHost HasReference, GetHierarchy, and ReplaceReferences
+        customAv.Physical.AnimationId = missingAnimId;
+        AssetHost host = AssetHost.FromEvilHop(customAv, GameVersion.Incredibles, Platform.GameCube);
+
+        Assert.True(host.HasReference(missingAnimId));
+        Assert.Contains(missingAnimId, host.GetHierarchy());
+        Assert.True(host.ReplaceReferences(missingAnimId, replacementAnimId));
+        Assert.Equal(replacementAnimId, customAv.Physical.AnimationId);
+        Assert.True(host.HasReference(replacementAnimId));
+        Assert.False(host.HasReference(missingAnimId));
+
+        // DefaultAssetVerificationService: zero -> 0 warnings, non-zero missing -> 1 warning
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        customAv.Physical.AnimationId = 0u;
+        var zeroWarnings = new List<string>();
+        service.VerifyAsset(customAv, zeroWarnings);
+        Assert.Empty(zeroWarnings);
+
+        customAv.Physical.AnimationId = missingAnimId;
+        var missingWarnings = new List<string>();
+        service.VerifyAsset(customAv, missingWarnings);
+        Assert.Single(missingWarnings, w => w.Contains(nameof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset.AnimationId)) && w.Contains($"0x{missingAnimId:X8}"));
+
+        // PropertyGrid & AssetReferenceStateCache resolution
+        IArchiveContext previousContext = AssetServices.ArchiveContext;
+        try
+        {
+            AssetServices.ArchiveContext = new StubArchiveContext(existingId);
+            var cache = new AssetReferenceStateCache((id, required) =>
+                required && id == 0 ? AssetReferencePropertyGrid.ReferenceState.RequiredZero :
+                id != 0 && id != existingId ? AssetReferencePropertyGrid.ReferenceState.NotLoaded :
+                AssetReferencePropertyGrid.ReferenceState.Normal);
+
+            string[] path = [nameof(NPCNPCCustomAVDynamicAsset.Physical), nameof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset.AnimationId)];
+            DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(customAv);
+
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                AssetReferencePropertyGrid.ResolveReferenceState(animIdProp, missingAnimId, path, [wrapped]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                AssetReferencePropertyGrid.ResolveReferenceState(animIdProp, 0u, path, [wrapped]));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                cache.GetOrResolveSingleValue(animIdProp, path, missingAnimId));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                cache.GetOrResolveSingleValue(animIdProp, path, existingId));
+        }
+        finally
+        {
+            AssetServices.ArchiveContext = previousContext;
+        }
+    }
 }

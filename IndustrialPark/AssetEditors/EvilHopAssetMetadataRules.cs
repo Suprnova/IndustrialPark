@@ -83,6 +83,9 @@ internal static class EvilHopAssetMetadataRules
             EditorBaseType = typeof(UITypeEditor)
         });
 
+        // Hide IDynamicAsset-only Physical headers by default; subclasses with typed Physical interfaces opt in below
+        registry.RegisterProperty(typeof(EvilHop.Assets.DynamicAsset), nameof(EvilHop.Assets.DynamicAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
         // Concrete EvilHop DynamicAsset subclasses with typed Physical fields
         var dynamicPhysicalOverride = new PropertyMetadataOverride
         {
@@ -116,6 +119,65 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterProperty(typeof(EvilHop.Assets.EffectScreenWarpDynamicAsset), nameof(EvilHop.Assets.EffectScreenWarpDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset), nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
 
+        // EvilHop v0.10.0 DynamicAsset subclasses with typed Physical interfaces
+        // Shared base registrations cover derived UI, HUD, and CarryingCarryableProperty subclasses (15 classes)
+        registry.RegisterProperty(typeof(EvilHop.Assets.UIDynamicAsset), nameof(EvilHop.Assets.UIDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.HUDDynamicAsset), nameof(EvilHop.Assets.HUDDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CarryingCarryablePropertyDynamicAsset), nameof(EvilHop.Assets.CarryingCarryablePropertyDynamicAsset.Physical), dynamicPhysicalOverride);
+
+        // Direct v0.10.0 DynamicAsset subclasses with custom Physical interfaces (51 classes)
+        registry.RegisterProperty(typeof(EvilHop.Assets.AnalogDeflectionDynamicAsset), nameof(EvilHop.Assets.AnalogDeflectionDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.AnalogDirectionDynamicAsset), nameof(EvilHop.Assets.AnalogDirectionDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.BoulderGeneratorDynamicAsset), nameof(EvilHop.Assets.BoulderGeneratorDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.BulletMarkDynamicAsset), nameof(EvilHop.Assets.BulletMarkDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.BulletTimeDynamicAsset), nameof(EvilHop.Assets.BulletTimeDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.BungeeDropDynamicAsset), nameof(EvilHop.Assets.BungeeDropDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.BungeeHookDynamicAsset), nameof(EvilHop.Assets.BungeeHookDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraBinaryPOIDynamicAsset), nameof(EvilHop.Assets.CameraBinaryPOIDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraParamAssetDynamicAsset), nameof(EvilHop.Assets.CameraParamAssetDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraTransitionTimeDynamicAsset), nameof(EvilHop.Assets.CameraTransitionTimeDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraTweakDynamicAsset), nameof(EvilHop.Assets.CameraTweakDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CarryingCarryableObjectDynamicAsset), nameof(EvilHop.Assets.CarryingCarryableObjectDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CheckpointDynamicAsset), nameof(EvilHop.Assets.CheckpointDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.ContextObjectPoleSwingDynamicAsset), nameof(EvilHop.Assets.ContextObjectPoleSwingDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.ContextObjectTightropeDynamicAsset), nameof(EvilHop.Assets.ContextObjectTightropeDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectGrassDynamicAsset), nameof(EvilHop.Assets.EffectGrassDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLensFlareElementDynamicAsset), nameof(EvilHop.Assets.EffectLensFlareElementDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLensFlareSourceDynamicAsset), nameof(EvilHop.Assets.EffectLensFlareSourceDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightEffectFlickerDynamicAsset), nameof(EvilHop.Assets.EffectLightEffectFlickerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightEffectStrobeDynamicAsset), nameof(EvilHop.Assets.EffectLightEffectStrobeDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectRumbleDynamicAsset), nameof(EvilHop.Assets.EffectRumbleDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectScreenFadeDynamicAsset), nameof(EvilHop.Assets.EffectScreenFadeDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectSparkEmitterDynamicAsset), nameof(EvilHop.Assets.EffectSparkEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectSplashDynamicAsset), nameof(EvilHop.Assets.EffectSplashDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectSpotlightDynamicAsset), nameof(EvilHop.Assets.EffectSpotlightDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectUberLaserDynamicAsset), nameof(EvilHop.Assets.EffectUberLaserDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectWaterBodyDynamicAsset), nameof(EvilHop.Assets.EffectWaterBodyDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.FlameEmitterDynamicAsset), nameof(EvilHop.Assets.FlameEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.GrappleDynamicAsset), nameof(EvilHop.Assets.GrappleDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.HangableDynamicAsset), nameof(EvilHop.Assets.HangableDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.HUDCompassObjectDynamicAsset), nameof(EvilHop.Assets.HUDCompassObjectDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.HUDCompassSystemDynamicAsset), nameof(EvilHop.Assets.HUDCompassSystemDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.IncrediblesIconDynamicAsset), nameof(EvilHop.Assets.IncrediblesIconDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InteractionLaunchDynamicAsset), nameof(EvilHop.Assets.InteractionLaunchDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InteractionTurnDynamicAsset), nameof(EvilHop.Assets.InteractionTurnDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.LaserBeamDynamicAsset), nameof(EvilHop.Assets.LaserBeamDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.LogicFunctionGeneratorDynamicAsset), nameof(EvilHop.Assets.LogicFunctionGeneratorDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.LogicMissionDynamicAsset), nameof(EvilHop.Assets.LogicMissionDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.LogicTaskDynamicAsset), nameof(EvilHop.Assets.LogicTaskDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.NPCCoverPointDynamicAsset), nameof(EvilHop.Assets.NPCCoverPointDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.NPCGroupDynamicAsset), nameof(EvilHop.Assets.NPCGroupDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.NPCNPCCustomAVDynamicAsset), nameof(EvilHop.Assets.NPCNPCCustomAVDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.NPCSettingsDynamicAsset), nameof(EvilHop.Assets.NPCSettingsDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.PourWidgetDynamicAsset), nameof(EvilHop.Assets.PourWidgetDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RbandCameraAssetDynamicAsset), nameof(EvilHop.Assets.RbandCameraAssetDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RubbleGeneratorDynamicAsset), nameof(EvilHop.Assets.RubbleGeneratorDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TextBoxDynamicAsset), nameof(EvilHop.Assets.TextBoxDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TrainCarDynamicAsset), nameof(EvilHop.Assets.TrainCarDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TrainJunctionDynamicAsset), nameof(EvilHop.Assets.TrainJunctionDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TurretDynamicAsset), nameof(EvilHop.Assets.TurretDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TwiddlerDynamicAsset), nameof(EvilHop.Assets.TwiddlerDynamicAsset.Physical), dynamicPhysicalOverride);
+
         // Polymorphic subtype converters for EffectParticleGeneratorDynamicAsset, PlatformAsset,
         // ParticleEmitterAsset, and VolumeAsset with RefreshProperties.All and discriminator sync
         static void SyncPolymorphicDiscriminators(object component, object _)
@@ -138,6 +200,7 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterType(typeof(EvilHop.Assets.Motion), typeof(EvilHopPlatformMotionConverter));
         registry.RegisterType(typeof(EvilHop.Assets.ParticleEmitterShape), typeof(EvilHopParticleEmitterShapeConverter));
         registry.RegisterType(typeof(EvilHop.Assets.VolumeAsset.Bound), typeof(EvilHopVolumeBoundConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData), typeof(EvilHopLaserBeamColorAnimationConverter));
 
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -209,6 +272,15 @@ internal static class EvilHopAssetMetadataRules
                 TypeConverterType = typeof(EvilHopVolumeBoundConverter),
                 AdditionalAttributes = refreshAllAttributes
             });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.LaserBeamDynamicAsset),
+            nameof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimation),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopLaserBeamColorAnimationConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncPolymorphicDiscriminators
+            });
 
         RegisterPhysicalVisibilityOverrides(registry);
     }
@@ -235,6 +307,66 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset),
             nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.MemberCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IBulletMarkDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IBulletMarkDynamicAsset.Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IContextObjectPoleSwingDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IContextObjectPoleSwingDynamicAsset.Length),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectLensFlareSourceDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectLensFlareSourceDynamicAsset.ElementCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectLensFlareSourceDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectLensFlareSourceDynamicAsset.Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectSparkEmitterDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectSparkEmitterDynamicAsset.SparkCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IHUDCompassSystemDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IHUDCompassSystemDynamicAsset.MaxBeadSize),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IHUDCompassSystemDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IHUDCompassSystemDynamicAsset.MinBeadSize),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IHUDDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IHUDDynamicAsset.Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IHUDMeterUnitDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IHUDMeterUnitDynamicAsset.Model0Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IHUDMeterUnitDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IHUDMeterUnitDynamicAsset.Model1Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset.MaxRotationCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset.MinRotationCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ITextBoxDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ITextBoxDynamicAsset.BoundsSize),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ITextBoxDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ITextBoxDynamicAsset.Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ITurretDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ITurretDynamicAsset.TargetTextureSize),
             explicitPhysicalVisible);
 
         // Embedded self-ID header fields managed automatically by EvilHopSelfIdSync
@@ -274,6 +406,18 @@ internal static class EvilHopAssetMetadataRules
             typeof(EvilHop.Assets.Physical.ICutsceneHeader),
             nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId),
             explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ICarryingCarryableObjectDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ICarryingCarryableObjectDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ITrainCarDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ITrainCarDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset.ModelOffset),
+            explicitPhysicalHidden);
 
         // Polymorphic subtype discriminator bytes managed automatically by EvilHopEffectDynamicSync
         registry.RegisterProperty(
@@ -295,6 +439,10 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.IPlatformAsset),
             nameof(EvilHop.Assets.Physical.IPlatformAsset.PlatformType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ILaserBeamDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ILaserBeamDynamicAsset.ColorAnimType),
             explicitPhysicalHidden);
     }
 }
