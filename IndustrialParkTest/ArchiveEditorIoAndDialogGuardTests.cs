@@ -1402,5 +1402,525 @@ public class ArchiveEditorIoAndDialogGuardTests
         Assert.Equal(0, autoRefreshCalls);
     }
 
+    [Fact]
+    public void TryRemoveLayerWithArchiveGuard_EmptyLayer_SkipsConfirmationRemovesLayerAndClampsSelection()
+    {
+        using var archive = CreateManualLayerArchive(2);
+        bool dialogShown = false;
+        int transactionStarts = 0;
+        int transactionDisposals = 0;
+
+        bool removed = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 1,
+            showConfirmDialog: (_, _, _) =>
+            {
+                dialogShown = true;
+                return DialogResult.Yes;
+            },
+            out Archive targetArchive,
+            out int nextLayerIndex,
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.True(removed);
+        Assert.False(dialogShown);
+        Assert.Same(archive, targetArchive);
+        Assert.Equal(1, archive.LayerCount);
+        Assert.Equal(0, nextLayerIndex);
+        Assert.Equal(1, transactionStarts);
+        Assert.Equal(1, transactionDisposals);
+
+        // Removing the last remaining empty layer works even with null showConfirmDialog and clamps to -1.
+        bool removedLast = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 0,
+            showConfirmDialog: null,
+            out Archive lastTargetArchive,
+            out int lastNextLayerIndex,
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.True(removedLast);
+        Assert.Same(archive, lastTargetArchive);
+        Assert.Equal(0, archive.LayerCount);
+        Assert.Equal(-1, lastNextLayerIndex);
+        Assert.Equal(2, transactionStarts);
+        Assert.Equal(2, transactionDisposals);
+    }
+
+    [Fact]
+    public void TryRemoveLayerWithArchiveGuard_NonEmptyLayer_RequiresExplicitYesConfirmation()
+    {
+        using var archive = CreateManualLayerArchive(2);
+        archive.AddNewAssetHost(
+            AssetHost.FromLegacy(new AssetTRIG("trig_remove_1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+            1);
+        archive.AddNewAssetHost(
+            AssetHost.FromLegacy(new AssetTRIG("trig_remove_2", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+            1);
+
+        int observedLayerIndex = -1;
+        int observedAssetCount = -1;
+        int transactionStarts = 0;
+        int transactionDisposals = 0;
+
+        // DialogResult.No cancels removal.
+        bool declined = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 1,
+            showConfirmDialog: (_, idx, count) =>
+            {
+                observedLayerIndex = idx;
+                observedAssetCount = count;
+                return DialogResult.No;
+            },
+            out Archive declinedArchive,
+            out int declinedNextIndex,
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.False(declined);
+        Assert.Null(declinedArchive);
+        Assert.Equal(-1, declinedNextIndex);
+        Assert.Equal(1, observedLayerIndex);
+        Assert.Equal(2, observedAssetCount);
+        Assert.Equal(2, archive.LayerCount);
+        Assert.Equal(0, transactionStarts);
+
+        // DialogResult.Cancel also cancels removal (only explicit Yes proceeds).
+        bool canceled = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 1,
+            showConfirmDialog: (_, _, _) => DialogResult.Cancel,
+            out Archive canceledArchive,
+            out int canceledNextIndex,
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.False(canceled);
+        Assert.Null(canceledArchive);
+        Assert.Equal(-1, canceledNextIndex);
+        Assert.Equal(2, archive.LayerCount);
+        Assert.Equal(0, transactionStarts);
+
+        // Null confirm dialog rejects non-empty layer removal.
+        Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 1,
+            showConfirmDialog: null,
+            out _,
+            out _));
+
+        // Explicit DialogResult.Yes removes layer inside transaction scope and clamps next selection.
+        bool confirmed = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+            isBusy: () => false,
+            isDisposed: () => false,
+            isDisposing: () => false,
+            isClosing: () => false,
+            getCurrentArchive: () => archive,
+            getSelectedLayerIndex: () => 1,
+            showConfirmDialog: (_, _, _) => DialogResult.Yes,
+            out Archive confirmedArchive,
+            out int confirmedNextIndex,
+            beginTransactionScope: () =>
+            {
+                transactionStarts++;
+                return new TrackingScope(() => transactionDisposals++);
+            });
+
+        Assert.True(confirmed);
+        Assert.Same(archive, confirmedArchive);
+        Assert.Equal(1, archive.LayerCount);
+        Assert.Equal(0, confirmedNextIndex);
+        Assert.Equal(1, transactionStarts);
+        Assert.Equal(1, transactionDisposals);
+    }
+
+    [Fact]
+    public void TryRemoveLayerWithArchiveGuard_RejectsOnArchiveSwapSelectionDriftLifecycleBusyAutoLayersOrBounds()
+    {
+        // 1. Archive swap during modal
+        using (var originalArchive = CreateManualLayerArchive(2))
+        using (var replacementArchive = CreateManualLayerArchive(2))
+        {
+            originalArchive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_swap", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            Archive currentArchive = originalArchive;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => currentArchive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (_, _, _) =>
+                {
+                    currentArchive = replacementArchive;
+                    return DialogResult.Yes;
+                },
+                out Archive targetArchive,
+                out int nextLayerIndex,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Null(targetArchive);
+            Assert.Equal(-1, nextLayerIndex);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(2, originalArchive.LayerCount);
+            Assert.Equal(2, replacementArchive.LayerCount);
+        }
+
+        // 2. Layer selection drift during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_drift", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            int selectedLayerIndex = 0;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => selectedLayerIndex,
+                showConfirmDialog: (_, _, _) =>
+                {
+                    selectedLayerIndex = 1;
+                    return DialogResult.Yes;
+                },
+                out Archive targetArchive,
+                out int nextLayerIndex,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Null(targetArchive);
+            Assert.Equal(-1, nextLayerIndex);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(2, archive.LayerCount);
+        }
+
+        // 3. Closing state entered during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_closing", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            bool isClosing = false;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => isClosing,
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (_, _, _) =>
+                {
+                    isClosing = true;
+                    return DialogResult.Yes;
+                },
+                out _,
+                out _,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(2, archive.LayerCount);
+        }
+
+        // 4. Busy state entered during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_busy", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            bool isBusy = false;
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => isBusy,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (_, _, _) =>
+                {
+                    isBusy = true;
+                    return DialogResult.Yes;
+                },
+                out _,
+                out _,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(2, archive.LayerCount);
+        }
+
+        // 5. AutoLayers toggled on during modal
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_auto", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (captured, _, _) =>
+                {
+                    captured.Transformer.SetAutoLayers(true);
+                    return DialogResult.Yes;
+                },
+                out _,
+                out _,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.True(archive.AutoLayers);
+        }
+
+        // 6. Target layer removed during modal (index becomes out-of-bounds)
+        using (var archive = CreateManualLayerArchive(2))
+        {
+            archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_removed", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                1);
+            int transactionStarts = 0;
+
+            bool result = ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => 1,
+                showConfirmDialog: (captured, idx, _) =>
+                {
+                    captured.RemoveLayer(idx);
+                    return DialogResult.Yes;
+                },
+                out _,
+                out _,
+                beginTransactionScope: () =>
+                {
+                    transactionStarts++;
+                    return new TrackingScope(null);
+                });
+
+            Assert.False(result);
+            Assert.Equal(0, transactionStarts);
+            Assert.Equal(1, archive.LayerCount);
+        }
+
+        // 7. Pre-modal rejections (busy, AutoLayers, out-of-bounds) do not show confirmation dialog
+        using (var manualArchive = CreateManualLayerArchive(1))
+        using (var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance))
+        {
+            manualArchive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_pre", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            bool dialogShown = false;
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => true,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => manualArchive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (_, _, _) => { dialogShown = true; return DialogResult.Yes; },
+                out _,
+                out _));
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => autoArchive,
+                getSelectedLayerIndex: () => 0,
+                showConfirmDialog: (_, _, _) => { dialogShown = true; return DialogResult.Yes; },
+                out _,
+                out _));
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => manualArchive,
+                getSelectedLayerIndex: () => -1,
+                showConfirmDialog: (_, _, _) => { dialogShown = true; return DialogResult.Yes; },
+                out _,
+                out _));
+
+            Assert.False(ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => false,
+                isDisposed: () => false,
+                isDisposing: () => false,
+                isClosing: () => false,
+                getCurrentArchive: () => manualArchive,
+                getSelectedLayerIndex: () => 1,
+                showConfirmDialog: (_, _, _) => { dialogShown = true; return DialogResult.Yes; },
+                out _,
+                out _));
+
+            Assert.False(dialogShown);
+            Assert.Equal(1, manualArchive.LayerCount);
+        }
+    }
+
+    [Fact]
+    public void TryResolvePostRemovalLayerSelection_EnforcesLifecycleArchiveComboBoxAndBoundsGuards()
+    {
+        using var expectedArchive = CreateManualLayerArchive(2);
+        using var swappedArchive = CreateManualLayerArchive(2);
+        using var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
+
+        // Valid clamped selection resolves
+        Assert.True(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false,
+            isDisposing: false,
+            isClosing: false,
+            currentArchive: expectedArchive,
+            expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true,
+            comboBoxItemCount: 2,
+            nextLayerIndex: 1,
+            out int resolvedIndex));
+        Assert.Equal(1, resolvedIndex);
+
+        // Empty-remaining-layers (-1) selection resolves when editor and comboBox are healthy
+        Assert.True(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false,
+            isDisposing: false,
+            isClosing: false,
+            currentArchive: expectedArchive,
+            expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true,
+            comboBoxItemCount: 0,
+            nextLayerIndex: -1,
+            out int emptyResolvedIndex));
+        Assert.Equal(-1, emptyResolvedIndex);
+
+        // Disposed, disposing, or closing editor is rejected
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: true, isDisposing: false, isClosing: false,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: true, isClosing: false,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: true,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        // Null or swapped archive is rejected
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: null, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: swappedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        // Disposed/unavailable comboBoxLayers is rejected
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: false, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: false, comboBoxItemCount: 0, nextLayerIndex: -1, out _));
+
+        // AutoLayers archive is rejected
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: autoArchive, expectedArchive: autoArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 2, nextLayerIndex: 0, out _));
+
+        // Out-of-bounds comboBoxItemCount is rejected
+        Assert.False(ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+            isDisposed: false, isDisposing: false, isClosing: false,
+            currentArchive: expectedArchive, expectedArchive: expectedArchive,
+            isLayerComboBoxAvailable: true, comboBoxItemCount: 1, nextLayerIndex: 1, out _));
+    }
+
     #endregion
 }
