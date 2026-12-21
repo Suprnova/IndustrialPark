@@ -368,7 +368,7 @@ internal static class EvilHopReferenceMetadataRules
             nameof(EvilHop.Assets.PickupTypesAsset.Entry.TypeHash),
             ignoreReferenceDisplay: true);
 
-        // Opt-in UInt32 archive-reference fields on Wave 3 dynamic hosts
+        // Opt-in UInt32 archive-reference fields on Wave 3 and Wave 4 dynamic hosts
         var uint32AssetReferenceOverride = new PropertyMetadataOverride
         {
             IsAssetReference = true,
@@ -402,6 +402,34 @@ internal static class EvilHopReferenceMetadataRules
         registry.MergeProperty(
             typeof(EvilHop.Assets.Physical.IUIDynamicAsset),
             nameof(EvilHop.Assets.Physical.IUIDynamicAsset.Custom),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IAnalogDeflectionDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IAnalogDeflectionDynamicAsset.Stick),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IAnalogDirectionDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IAnalogDirectionDynamicAsset.Stick),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.ICarryingCarryablePropertyGenericUsePropertyDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyGenericUsePropertyDynamicAsset.UseAnimCode),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.ICarryingCarryablePropertyUsePropertySwipeDynamicAsset),
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyUsePropertySwipeDynamicAsset.UseAnimCode),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset.MotionType),
+            uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset.LightDirection),
             uint32AssetReferenceOverride);
 
         // UInt32 hex-formatted pickup type hash (not an archive asset reference)
