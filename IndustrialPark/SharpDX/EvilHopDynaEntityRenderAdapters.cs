@@ -245,6 +245,34 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
         driverTracker.SetDriver(resolvedDriver, useRotation: true);
     }
 
+    internal bool IsTransformCacheValid(SharpRenderer renderer)
+    {
+        if (!driverTracker.HasDriver)
+            return true;
+
+        var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+        int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        uint modelId = ResolveRingModelAssetId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+        if (!localWorldCache.Matches(
+            previewGeneration,
+            activeAssetRenderer,
+            renderAdaptersVersion,
+            driverAdapter,
+            driverGeneration,
+            modelId,
+            modelAdapter,
+            modelAdaptersVersion))
+        {
+            return false;
+        }
+
+        return driverAdapter == null || driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, null, driverAdapter);
+    }
+
     internal Matrix LocalWorld(SharpRenderer renderer)
     {
         if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
@@ -253,6 +281,10 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
             var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
             int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+            uint modelId = ResolveRingModelAssetId(renderer);
+            IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+            int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+
             if (driverAdapter != null &&
                 localWorldCache.TryGet(
                     previewGeneration,
@@ -260,6 +292,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
                     renderAdaptersVersion,
                     driverAdapter,
                     driverGeneration,
+                    modelId,
+                    modelAdapter,
+                    modelAdaptersVersion,
                     out Matrix cached) &&
                 driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, null, driverAdapter))
             {
@@ -283,6 +318,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
                 out bool cycleBroken,
                 driverAdapter))
             {
+                Matrix finalWorld = EntityRenderAdapterHelpers.PremultiplyModelTransform(modelAdapter, in drivenWorld);
                 if (!cycleBroken)
                 {
                     int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
@@ -292,9 +328,12 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
                         renderAdaptersVersion,
                         driverAdapter,
                         freshDriverGeneration,
-                        in drivenWorld);
+                        modelId,
+                        modelAdapter,
+                        modelAdaptersVersion,
+                        in finalWorld);
                 }
-                return drivenWorld;
+                return finalWorld;
             }
         }
 

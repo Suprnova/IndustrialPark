@@ -236,59 +236,86 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     internal bool IsTransformCacheValid(SharpRenderer renderer) =>
         IsTransformCacheValid(renderer, null);
 
+    private bool HasActiveVillainMovePoint =>
+        entity is VillainAsset villain && villain.MovePointId.Value != 0 && hasCachedMvpt;
+
+    protected virtual bool UsesPreviewLocalWorld => HasActiveVillainMovePoint || driverTracker.HasDriver;
+
+    protected virtual bool UsesDriverForPreview => !HasActiveVillainMovePoint && driverTracker.HasDriver;
+
+    protected virtual bool CanUseLocalWorldCache(SharpRenderer renderer) => true;
+
+    protected virtual void PreparePreviewState()
+    {
+        if (entity is VillainAsset villain)
+        {
+            uint movePointId = villain.MovePointId.Value;
+            if (movePointId != 0)
+            {
+                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+                {
+                    CacheMovePointParameters(villain);
+                    previewGeneration++;
+                }
+            }
+            else if (cachedMovePointId != 0)
+            {
+                cachedMovePointId = 0;
+                hasCachedMvpt = false;
+                previewGeneration++;
+            }
+        }
+    }
+
     internal virtual bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (!driverTracker.HasDriver)
+        if (entity is VillainAsset villain)
+        {
+            uint movePointId = villain.MovePointId.Value;
+            if (movePointId != 0)
+            {
+                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+                    return false;
+            }
+            else if (cachedMovePointId != 0)
+            {
+                return false;
+            }
+        }
+
+        if (!CanUseLocalWorldCache(renderer))
+            return false;
+
+        if (!UsesPreviewLocalWorld)
             return true;
 
         var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
         int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-        var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
-        int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
-        if (!localWorldCache.Matches(LocalPreviewGeneration, activeAssetRenderer, version, driverAdapter, driverGeneration))
-            return false;
-
-        return driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter);
-    }
-
-    private protected bool TryGetCachedLocalWorld(
-        SharpRenderer renderer,
-        HashSet<uint> visited,
-        out int generation,
-        out AssetRenderer activeAssetRenderer,
-        out int renderAdaptersVersion,
-        out IDriverEntityRenderAdapter driverAdapter,
-        out int driverGeneration,
-        out Matrix cached)
-    {
-        generation = LocalPreviewGeneration;
-        activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-        renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-        if (driverTracker.HasDriver)
+        IDriverEntityRenderAdapter driverAdapter = null;
+        int driverGeneration = 0;
+        if (UsesDriverForPreview)
         {
-            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
             driverGeneration = driverAdapter?.TransformGeneration ?? 0;
         }
-        else
-        {
-            driverAdapter = null;
-            driverGeneration = 0;
-        }
 
-        if (localWorldCache.TryGet(
-            generation,
+        uint modelId = ResolveRenderModelId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+        if (!localWorldCache.Matches(
+            LocalPreviewGeneration,
             activeAssetRenderer,
-            renderAdaptersVersion,
+            version,
             driverAdapter,
             driverGeneration,
-            out cached))
+            modelId,
+            modelAdapter,
+            modelAdaptersVersion))
         {
-            if (driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter))
-                return true;
+            return false;
         }
 
-        cached = default;
-        return false;
+        return driverAdapter == null || driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter);
     }
 
     public override void UpdateMovementPreview(double frames)
@@ -351,58 +378,105 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected internal virtual Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (EntityRenderAdapter.MovementPreview && entity is VillainAsset villain)
+        if (!EntityRenderAdapter.MovementPreview)
+            return world;
+
+        PreparePreviewState();
+        if (!UsesPreviewLocalWorld)
+            return world;
+
+        int generation = LocalPreviewGeneration;
+        var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        IDriverEntityRenderAdapter driverAdapter = null;
+        int driverGeneration = 0;
+        bool usesDriver = UsesDriverForPreview;
+        if (usesDriver)
         {
-            uint movePointId = villain.MovePointId.Value;
-            if (movePointId != 0)
-            {
-                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
-                {
-                    CacheMovePointParameters(villain);
-                    previewGeneration++;
-                }
-
-                if (hasCachedMvpt)
-                {
-                    int generation = LocalPreviewGeneration;
-                    var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-                    int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-                    if (localWorldCache.TryGet(generation, activeAssetRenderer, version, null, 0, out Matrix cachedVillain))
-                        return cachedVillain;
-
-                    Matrix villainWorld = Matrix.Scaling(ScaleVector)
-                        * Matrix.Translation(cachedMvptPosition)
-                        * Matrix.Translation(
-                            (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
-                            0f,
-                            (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
-                    localWorldCache.Store(generation, activeAssetRenderer, version, null, 0, in villainWorld);
-                    return villainWorld;
-                }
-            }
-            else if (cachedMovePointId != 0)
-            {
-                cachedMovePointId = 0;
-                hasCachedMvpt = false;
-                previewGeneration++;
-            }
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverGeneration = driverAdapter?.TransformGeneration ?? 0;
         }
 
-        if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
+        uint modelId = ResolveRenderModelId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+
+        if (CanUseLocalWorldCache(renderer) &&
+            localWorldCache.TryGet(
+                generation,
+                activeAssetRenderer,
+                renderAdaptersVersion,
+                driverAdapter,
+                driverGeneration,
+                modelId,
+                modelAdapter,
+                modelAdaptersVersion,
+                out Matrix cached) &&
+            (driverAdapter == null || driverTracker.IsDriverTransformCacheValid(host.AssetID, renderer, visited, driverAdapter)))
         {
-            if (TryGetCachedLocalWorld(
-                renderer,
-                visited,
-                out int generation,
-                out var activeAssetRenderer,
-                out int renderAdaptersVersion,
-                out var driverAdapter,
-                out int driverGeneration,
-                out Matrix cached))
+            return cached;
+        }
+
+        if (!TryComputePreviewLocalWorld(
+            renderer,
+            visited,
+            driverAdapter,
+            out Matrix previewEntityWorld,
+            out bool canCache))
+        {
+            return world;
+        }
+
+        Matrix finalWorld = EntityRenderAdapterHelpers.PremultiplyModelTransform(modelAdapter, in previewEntityWorld);
+
+        if (canCache)
+        {
+            int freshGeneration = LocalPreviewGeneration;
+            int freshDriverGeneration = 0;
+            IDriverEntityRenderAdapter storedDriver = null;
+            if (usesDriver && driverAdapter != null)
             {
-                return cached;
+                storedDriver = driverAdapter;
+                freshDriverGeneration = driverAdapter.TransformGeneration;
+                cachedWorldVersion++;
             }
 
+            localWorldCache.Store(
+                freshGeneration,
+                activeAssetRenderer,
+                renderAdaptersVersion,
+                storedDriver,
+                freshDriverGeneration,
+                modelId,
+                modelAdapter,
+                modelAdaptersVersion,
+                in finalWorld);
+        }
+
+        return finalWorld;
+    }
+
+    private protected virtual bool TryComputePreviewLocalWorld(
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter,
+        out Matrix previewEntityWorld,
+        out bool canCache)
+    {
+        if (HasActiveVillainMovePoint)
+        {
+            previewEntityWorld = Matrix.Scaling(ScaleVector)
+                * Matrix.Translation(cachedMvptPosition)
+                * Matrix.Translation(
+                    (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
+                    0f,
+                    (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+            canCache = true;
+            return true;
+        }
+
+        if (driverTracker.HasDriver)
+        {
             Matrix localTransform = scaleRotationCache.GetOrCompute(
                 ScaleVector,
                 entity.Angle.X,
@@ -414,27 +488,18 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
                 visited,
                 in localTransform,
                 PositionVector,
-                out Matrix drivenWorld,
+                out previewEntityWorld,
                 out bool cycleBroken,
                 driverAdapter))
             {
-                if (!cycleBroken)
-                {
-                    int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
-                    cachedWorldVersion++;
-                    localWorldCache.Store(
-                        generation,
-                        activeAssetRenderer,
-                        renderAdaptersVersion,
-                        driverAdapter,
-                        freshDriverGeneration,
-                        in drivenWorld);
-                }
-                return drivenWorld;
+                canCache = !cycleBroken;
+                return true;
             }
         }
 
-        return world;
+        previewEntityWorld = default;
+        canCache = false;
+        return false;
     }
 
     protected (DriverEntityReference? driver, bool useRotation) FindDriverAsset()

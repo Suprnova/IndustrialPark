@@ -219,59 +219,49 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     internal bool IsTransformCacheValid(SharpRenderer renderer) =>
         IsTransformCacheValid(renderer, null);
 
+    protected virtual bool UsesPreviewLocalWorld => driverTracker.HasDriver;
+
+    protected virtual bool UsesDriverForPreview => driverTracker.HasDriver;
+
+    protected virtual bool CanUseLocalWorldCache(SharpRenderer renderer) => true;
+
+    protected virtual void PreparePreviewState() { }
+
     internal virtual bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (!driverTracker.HasDriver)
+        if (!CanUseLocalWorldCache(renderer))
+            return false;
+
+        if (!UsesPreviewLocalWorld)
             return true;
 
         var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
         int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-        var driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
-        int driverGeneration = driverAdapter?.TransformGeneration ?? 0;
-        if (!localWorldCache.Matches(LocalPreviewGeneration, activeAssetRenderer, version, driverAdapter, driverGeneration))
-            return false;
-
-        return driverTracker.IsDriverTransformCacheValid(entity.assetID, renderer, visited, driverAdapter);
-    }
-
-    private protected bool TryGetCachedLocalWorld(
-        SharpRenderer renderer,
-        HashSet<uint> visited,
-        out int generation,
-        out AssetRenderer activeAssetRenderer,
-        out int renderAdaptersVersion,
-        out IDriverEntityRenderAdapter driverAdapter,
-        out int driverGeneration,
-        out Matrix cached)
-    {
-        generation = LocalPreviewGeneration;
-        activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
-        renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
-        if (driverTracker.HasDriver)
+        IDriverEntityRenderAdapter driverAdapter = null;
+        int driverGeneration = 0;
+        if (UsesDriverForPreview)
         {
-            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, version);
             driverGeneration = driverAdapter?.TransformGeneration ?? 0;
         }
-        else
-        {
-            driverAdapter = null;
-            driverGeneration = 0;
-        }
 
-        if (localWorldCache.TryGet(
-            generation,
+        uint modelId = ResolveRenderModelId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+        if (!localWorldCache.Matches(
+            LocalPreviewGeneration,
             activeAssetRenderer,
-            renderAdaptersVersion,
+            version,
             driverAdapter,
             driverGeneration,
-            out cached))
+            modelId,
+            modelAdapter,
+            modelAdaptersVersion))
         {
-            if (driverTracker.IsDriverTransformCacheValid(entity.assetID, renderer, visited, driverAdapter))
-                return true;
+            return false;
         }
 
-        cached = default;
-        return false;
+        return driverAdapter == null || driverTracker.IsDriverTransformCacheValid(entity.assetID, renderer, visited, driverAdapter);
     }
 
     public override void UpdateMovementPreview(double frames)
@@ -301,21 +291,93 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
 
     protected internal virtual Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (MovementPreview && driverTracker.HasDriver)
+        if (!MovementPreview)
+            return world;
+
+        PreparePreviewState();
+        if (!UsesPreviewLocalWorld)
+            return world;
+
+        int generation = LocalPreviewGeneration;
+        var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
+        int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+        IDriverEntityRenderAdapter driverAdapter = null;
+        int driverGeneration = 0;
+        bool usesDriver = UsesDriverForPreview;
+        if (usesDriver)
         {
-            if (TryGetCachedLocalWorld(
-                renderer,
-                visited,
-                out int generation,
-                out var activeAssetRenderer,
-                out int renderAdaptersVersion,
-                out var driverAdapter,
-                out int driverGeneration,
-                out Matrix cached))
+            driverAdapter = driverTracker.ResolveAdapter(activeAssetRenderer, renderAdaptersVersion);
+            driverGeneration = driverAdapter?.TransformGeneration ?? 0;
+        }
+
+        uint modelId = ResolveRenderModelId(renderer);
+        IModelResourceAdapter modelAdapter = ResolveModelAdapter(renderer, modelId);
+        int modelAdaptersVersion = renderer?.Assets?.ModelAdaptersVersion ?? 0;
+
+        if (CanUseLocalWorldCache(renderer) &&
+            localWorldCache.TryGet(
+                generation,
+                activeAssetRenderer,
+                renderAdaptersVersion,
+                driverAdapter,
+                driverGeneration,
+                modelId,
+                modelAdapter,
+                modelAdaptersVersion,
+                out Matrix cached) &&
+            (driverAdapter == null || driverTracker.IsDriverTransformCacheValid(entity.assetID, renderer, visited, driverAdapter)))
+        {
+            return cached;
+        }
+
+        if (!TryComputePreviewLocalWorld(
+            renderer,
+            visited,
+            driverAdapter,
+            out Matrix previewEntityWorld,
+            out bool canCache))
+        {
+            return world;
+        }
+
+        Matrix finalWorld = EntityRenderAdapterHelpers.PremultiplyModelTransform(modelAdapter, in previewEntityWorld);
+
+        if (canCache)
+        {
+            int freshGeneration = LocalPreviewGeneration;
+            int freshDriverGeneration = 0;
+            IDriverEntityRenderAdapter storedDriver = null;
+            if (usesDriver && driverAdapter != null)
             {
-                return cached;
+                storedDriver = driverAdapter;
+                freshDriverGeneration = driverAdapter.TransformGeneration;
+                cachedWorldVersion++;
             }
 
+            localWorldCache.Store(
+                freshGeneration,
+                activeAssetRenderer,
+                renderAdaptersVersion,
+                storedDriver,
+                freshDriverGeneration,
+                modelId,
+                modelAdapter,
+                modelAdaptersVersion,
+                in finalWorld);
+        }
+
+        return finalWorld;
+    }
+
+    private protected virtual bool TryComputePreviewLocalWorld(
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter,
+        out Matrix previewEntityWorld,
+        out bool canCache)
+    {
+        if (driverTracker.HasDriver)
+        {
             Matrix localTransform = scaleRotationCache.GetOrCompute(
                 entity.ScaleVector,
                 entity.YawRadians,
@@ -327,27 +389,18 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
                 visited,
                 in localTransform,
                 entity.PositionVector,
-                out Matrix drivenWorld,
+                out previewEntityWorld,
                 out bool cycleBroken,
                 driverAdapter))
             {
-                if (!cycleBroken)
-                {
-                    int freshDriverGeneration = driverAdapter?.TransformGeneration ?? 0;
-                    cachedWorldVersion++;
-                    localWorldCache.Store(
-                        generation,
-                        activeAssetRenderer,
-                        renderAdaptersVersion,
-                        driverAdapter,
-                        freshDriverGeneration,
-                        in drivenWorld);
-                }
-                return drivenWorld;
+                canCache = !cycleBroken;
+                return true;
             }
         }
 
-        return world;
+        previewEntityWorld = default;
+        canCache = false;
+        return false;
     }
 
     public override void ResetMovementPreview()
