@@ -13,10 +13,15 @@ public sealed class ArchiveEditorTeardownCoordinator
     private readonly Action disposeUiResources;
     private readonly Action<bool> disposeArchiveAndSubscriptions;
     private readonly Action disposeCoordinators;
+    private readonly Func<Action, bool> tryPostToUiThread;
+    private readonly Action onDeferredArchiveDisposalSkipped;
 
     private bool isClosing;
     private bool uiResourcesDisposed;
-    private bool archiveAndCoordinatorsDisposed;
+    private bool archiveDisposed;
+    private bool coordinatorsDisposed;
+    private bool deferredArchiveDisposalSkipped;
+    private bool deferredDrainAttached;
     private Task activeCloseTask;
 
     public ArchiveEditorTeardownCoordinator(
@@ -25,7 +30,9 @@ public sealed class ArchiveEditorTeardownCoordinator
         Func<CancellationToken, Task> cancelAndDrainAsync,
         Action disposeUiResources,
         Action<bool> disposeArchiveAndSubscriptions,
-        Action disposeCoordinators)
+        Action disposeCoordinators,
+        Func<Action, bool> tryPostToUiThread = null,
+        Action onDeferredArchiveDisposalSkipped = null)
     {
         this.hasActiveOperation = hasActiveOperation ?? (() => false);
         this.cancelOperations = cancelOperations;
@@ -33,6 +40,8 @@ public sealed class ArchiveEditorTeardownCoordinator
         this.disposeUiResources = disposeUiResources;
         this.disposeArchiveAndSubscriptions = disposeArchiveAndSubscriptions;
         this.disposeCoordinators = disposeCoordinators;
+        this.tryPostToUiThread = tryPostToUiThread;
+        this.onDeferredArchiveDisposalSkipped = onDeferredArchiveDisposalSkipped;
     }
 
     public bool IsClosing
@@ -49,7 +58,16 @@ public sealed class ArchiveEditorTeardownCoordinator
         get
         {
             lock (gate)
-                return uiResourcesDisposed && archiveAndCoordinatorsDisposed;
+                return uiResourcesDisposed && archiveDisposed && coordinatorsDisposed;
+        }
+    }
+
+    public bool DeferredArchiveDisposalSkipped
+    {
+        get
+        {
+            lock (gate)
+                return deferredArchiveDisposalSkipped;
         }
     }
 
@@ -65,7 +83,7 @@ public sealed class ArchiveEditorTeardownCoordinator
         lock (gate)
         {
             isClosing = true;
-            if (uiResourcesDisposed && archiveAndCoordinatorsDisposed)
+            if (uiResourcesDisposed && archiveDisposed && coordinatorsDisposed)
                 return Task.CompletedTask;
 
             if (activeCloseTask != null)
@@ -95,6 +113,12 @@ public sealed class ArchiveEditorTeardownCoordinator
         BeginClosing();
         DisposeUiResourcesOnce();
 
+        lock (gate)
+        {
+            if ((archiveDisposed && coordinatorsDisposed) || deferredDrainAttached)
+                return;
+        }
+
         if (!hasActiveOperation())
         {
             cancelOperations?.Invoke();
@@ -102,32 +126,26 @@ public sealed class ArchiveEditorTeardownCoordinator
             return;
         }
 
-        var syncContext = SynchronizationContext.Current;
         Task drainTask = cancelAndDrainAsync(CancellationToken.None);
         if (drainTask.IsCompleted)
         {
+            _ = drainTask.Exception;
             DisposeArchiveAndCoordinatorsOnce(showProgressBar: false);
             return;
         }
 
-        _ = drainTask.ContinueWith(_ =>
+        lock (gate)
         {
-            if (syncContext != null)
-            {
-                try
-                {
-                    syncContext.Post(
-                        static state => ((ArchiveEditorTeardownCoordinator)state).DisposeArchiveAndCoordinatorsOnce(showProgressBar: false),
-                        this);
-                    return;
-                }
-                catch
-                {
-                }
-            }
+            if ((archiveDisposed && coordinatorsDisposed) || deferredDrainAttached)
+                return;
+            deferredDrainAttached = true;
+        }
 
-            DisposeArchiveAndCoordinatorsOnce(showProgressBar: false);
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _ = drainTask.ContinueWith(static (completedTask, state) =>
+        {
+            _ = completedTask.Exception;
+            ((ArchiveEditorTeardownCoordinator)state).CompleteDeferredDisposalAfterDrain();
+        }, this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private async Task ExecuteCloseAsync(bool showProgressBar, CancellationToken cancellationToken)
@@ -140,6 +158,66 @@ public sealed class ArchiveEditorTeardownCoordinator
         {
             DisposeUiResourcesOnce();
             DisposeArchiveAndCoordinatorsOnce(showProgressBar);
+        }
+    }
+
+    private void CompleteDeferredDisposalAfterDrain()
+    {
+        bool shouldPostArchiveDisposal;
+        lock (gate)
+        {
+            shouldPostArchiveDisposal = !archiveDisposed;
+        }
+
+        try
+        {
+            if (shouldPostArchiveDisposal && !TryPostDeferredArchiveDisposal())
+            {
+                MarkDeferredArchiveDisposalSkipped();
+            }
+        }
+        finally
+        {
+            DisposeCoordinatorsOnce();
+        }
+    }
+
+    private bool TryPostDeferredArchiveDisposal()
+    {
+        if (tryPostToUiThread == null)
+            return false;
+
+        try
+        {
+            return tryPostToUiThread(() => DisposeArchiveOnce(showProgressBar: false));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void MarkDeferredArchiveDisposalSkipped()
+    {
+        bool shouldNotify = false;
+        lock (gate)
+        {
+            if (!archiveDisposed && !deferredArchiveDisposalSkipped)
+            {
+                deferredArchiveDisposalSkipped = true;
+                shouldNotify = true;
+            }
+        }
+
+        if (shouldNotify)
+        {
+            try
+            {
+                onDeferredArchiveDisposalSkipped?.Invoke();
+            }
+            catch
+            {
+            }
         }
     }
 
@@ -157,20 +235,37 @@ public sealed class ArchiveEditorTeardownCoordinator
 
     private void DisposeArchiveAndCoordinatorsOnce(bool showProgressBar)
     {
-        lock (gate)
-        {
-            if (archiveAndCoordinatorsDisposed)
-                return;
-            archiveAndCoordinatorsDisposed = true;
-        }
-
         try
         {
-            disposeArchiveAndSubscriptions?.Invoke(showProgressBar);
+            DisposeArchiveOnce(showProgressBar);
         }
         finally
         {
-            disposeCoordinators?.Invoke();
+            DisposeCoordinatorsOnce();
         }
+    }
+
+    private void DisposeArchiveOnce(bool showProgressBar)
+    {
+        lock (gate)
+        {
+            if (archiveDisposed)
+                return;
+            archiveDisposed = true;
+        }
+
+        disposeArchiveAndSubscriptions?.Invoke(showProgressBar);
+    }
+
+    private void DisposeCoordinatorsOnce()
+    {
+        lock (gate)
+        {
+            if (coordinatorsDisposed)
+                return;
+            coordinatorsDisposed = true;
+        }
+
+        disposeCoordinators?.Invoke();
     }
 }

@@ -176,7 +176,22 @@ public partial class ArchiveEditor
         if (findAssetDebounceTimer != null)
             findAssetDebounceTimer.Tick -= FindAssetDebounceTimer_Tick;
 
+        selectionCoordinator?.CancelPendingSelectionUpdate();
+        filesizeStatusUpdater?.Invalidate();
+        refreshCoordinator?.ClearPending();
+        autocompleteTracker?.Clear();
+        if (assetListController != null)
+            ResetSearchFilterState();
+        if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
+            textBoxFindAsset.AutoCompleteCustomSource.Clear();
+
+        ArchiveStateChanged -= HandleArchiveStateChanged;
         AssetIconPackLoader.Shared.ImageListChanged -= HandleAssetIconImageListChanged;
+        if (hostPropertySubscriptions != null)
+            ClearHostPropertySubscriptions(hostPropertySubscriptions);
+        referencedTransformIndex?.Clear();
+        Program.UndoBuffer?.RemoveActionsOfArchive(this);
+
         if (listViewAssets != null && !listViewAssets.IsDisposed)
             listViewAssets.SmallImageList = null;
         if (AssetListDocked)
@@ -206,5 +221,37 @@ public partial class ArchiveEditor
         asyncOperationHost?.Dispose();
         operationRunner?.Cancel();
         operationRunner?.Dispose();
+    }
+
+    private bool TryPostDeferredTeardownToUiThread(Action action)
+    {
+        if (action == null)
+            return false;
+
+        Form mainForm = Program.MainForm;
+        if (mainForm != null)
+            return UiThreadMarshaler.Post(mainForm, action);
+
+        if (!IsDisposed && !Disposing && UiThreadMarshaler.Post(this, action))
+            return true;
+
+        if (uiSyncContext == null)
+            return false;
+
+        try
+        {
+            uiSyncContext.Post(static state => ((Action)state)(), action);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void OnDeferredArchiveDisposalSkipped()
+    {
+        System.Diagnostics.Debug.WriteLine(
+            "ArchiveEditor deferred archive disposal skipped because the UI thread dispatcher is unavailable.");
     }
 }
