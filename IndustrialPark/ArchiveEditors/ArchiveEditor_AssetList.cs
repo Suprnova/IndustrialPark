@@ -21,14 +21,22 @@ public partial class ArchiveEditor
 
     private void PopulateAssetTypeComboBox(bool selectAllOption)
     {
-        comboBoxAssetTypes.Items.Clear();
-        comboBoxAssetTypes.SelectedIndex = -1;
-        if (archive.AutoLayers || SelectedLayerIndex != -1)
+        comboBoxAssetTypes.BeginUpdate();
+        try
         {
-            comboBoxAssetTypes.Items.Add(new AssetTypeContainer(null));
-            comboBoxAssetTypes.Items.AddRange([.. archive.AssetTypesOnLayer(SelectedLayerIndex).Select(f => new AssetTypeContainer(f)).OrderBy(f => f.ToString())]);
-            if (selectAllOption)
-                comboBoxAssetTypes.SelectedIndex = 0;
+            comboBoxAssetTypes.Items.Clear();
+            comboBoxAssetTypes.SelectedIndex = -1;
+            if (archive.AutoLayers || SelectedLayerIndex != -1)
+            {
+                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(null));
+                comboBoxAssetTypes.Items.AddRange([.. archive.AssetTypesOnLayer(SelectedLayerIndex).Select(f => new AssetTypeContainer(f)).OrderBy(f => f.ToString())]);
+                if (selectAllOption)
+                    comboBoxAssetTypes.SelectedIndex = 0;
+            }
+        }
+        finally
+        {
+            comboBoxAssetTypes.EndUpdate();
         }
     }
 
@@ -69,10 +77,11 @@ public partial class ArchiveEditor
 
             if (select)
             {
-                int ensureVisible = -1;
-                for (int i = 0; i < listViewAssets.Items.Count; i++)
-                    if (listViewAssets.Items[i].Selected)
-                        ensureVisible = i;
+                ListView.SelectedIndexCollection selectedIndices = listViewAssets.SelectedIndices;
+                int ensureVisible = ArchiveListViewBatchAdapter.GetLastSelectedIndex(
+                    selectedIndices,
+                    selectedIndices.Count,
+                    static (indices, index) => indices[index]);
                 if (ensureVisible != -1)
                     listViewAssets.EnsureVisible(ensureVisible);
 

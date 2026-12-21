@@ -369,8 +369,7 @@ public partial class ArchiveEditor
         ButtonRemoveAsset_Click(null, null);
         SyncSelectionMutation(
             () => listViewAssets.SelectedIndices.Clear(),
-            clearSelection: true,
-            useBeginUpdate: false);
+            clearSelection: true);
     }
 
     public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position) =>

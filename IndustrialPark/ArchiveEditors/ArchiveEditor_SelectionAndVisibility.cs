@@ -70,8 +70,7 @@ public partial class ArchiveEditor
     public void ClearSelectedAssets() =>
         SyncSelectionMutation(
             () => listViewAssets.SelectedIndices.Clear(),
-            clearSelection: true,
-            useBeginUpdate: false);
+            clearSelection: true);
 
     public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
 
