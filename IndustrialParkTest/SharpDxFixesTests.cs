@@ -292,6 +292,106 @@ public class SharpDxFixesTests
     }
 
     [Fact]
+    public void Sharp2D_UpdateResourcesCore_ReleasesBeforeInitializingAndDoesNotRollBackOnSuccess()
+    {
+        var log = new List<string>();
+
+        Sharp2D.UpdateResourcesCore(
+            releaseResources: () => log.Add("release"),
+            createRenderTarget: () => log.Add("createRenderTarget"),
+            initializeFont: () => log.Add("initFont"));
+
+        Assert.Equal(["release", "createRenderTarget", "initFont"], log);
+    }
+
+    [Theory]
+    [InlineData("createRenderTarget")]
+    [InlineData("initFont")]
+    public void Sharp2D_UpdateResourcesCore_RollsBackResourcesWhenInitializationThrows(string failingStage)
+    {
+        var log = new List<string>();
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Sharp2D.UpdateResourcesCore(
+                releaseResources: () => log.Add("release"),
+                createRenderTarget: () =>
+                {
+                    log.Add("createRenderTarget");
+                    if (failingStage == "createRenderTarget")
+                        throw new InvalidOperationException("render target creation failed");
+                },
+                initializeFont: () =>
+                {
+                    log.Add("initFont");
+                    if (failingStage == "initFont")
+                        throw new InvalidOperationException("font init failed");
+                }));
+
+        if (failingStage == "createRenderTarget")
+        {
+            Assert.Equal("render target creation failed", ex.Message);
+            Assert.Equal(["release", "createRenderTarget", "release"], log);
+        }
+        else
+        {
+            Assert.Equal("font init failed", ex.Message);
+            Assert.Equal(["release", "createRenderTarget", "initFont", "release"], log);
+        }
+    }
+
+    [Fact]
+    public void Sharp2D_UpdateResourcesCore_SuppressesRollbackExceptionAndPreservesOriginalException()
+    {
+        int releaseCalls = 0;
+
+        var ex = Assert.Throws<SharpDXException>(() =>
+            Sharp2D.UpdateResourcesCore(
+                releaseResources: () =>
+                {
+                    releaseCalls++;
+                    if (releaseCalls == 2)
+                        throw new InvalidOperationException("secondary release failure");
+                },
+                createRenderTarget: () => { },
+                initializeFont: () => throw new SharpDXException(SharpDX.DXGI.ResultCode.DeviceRemoved)));
+
+        Assert.Equal(SharpDX.DXGI.ResultCode.DeviceRemoved.Result, ex.ResultCode);
+        Assert.Equal(2, releaseCalls);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, null, false)]
+    [InlineData(false, true, true, "fps", false)]
+    [InlineData(true, false, true, "fps", false)]
+    [InlineData(true, true, false, "fps", false)]
+    [InlineData(true, true, true, null, false)]
+    [InlineData(true, false, false, "fps", false)]
+    [InlineData(true, true, true, "", true)]
+    [InlineData(true, true, true, "Draw Calls: 1", true)]
+    public void Sharp2D_CanDrawText_RequiresAllResourcesAndNonNullText(
+        bool hasRenderTarget,
+        bool hasTextFormat,
+        bool hasFontColor,
+        string text,
+        bool expected)
+    {
+        object renderTarget = hasRenderTarget ? new object() : null;
+        object textFormat = hasTextFormat ? new object() : null;
+        object fontColor = hasFontColor ? new object() : null;
+
+        Assert.Equal(expected, Sharp2D.CanDrawText(renderTarget, textFormat, fontColor, text));
+    }
+
+    [Fact]
+    public void Sharp2D_DrawString_DoesNotThrowWhenResourcesAreNull()
+    {
+        var sharp2D = (Sharp2D)RuntimeHelpers.GetUninitializedObject(typeof(Sharp2D));
+
+        sharp2D.DrawString("Draw Calls: 0", 0, 0);
+        sharp2D.DrawString(null, 0, 0);
+    }
+
+    [Fact]
     public void RenderWareModelFile_ImplementsIDisposableAndDisposeIsIdempotent()
     {
         var model = new RenderWareModelFile(null, Array.Empty<RWSection>());

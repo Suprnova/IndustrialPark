@@ -220,8 +220,16 @@ public partial class SharpDevice
         resizeBuffers();
 
         using TBackBuffer backBuffer = acquireBackBuffer();
-        updateBackBufferDependents?.Invoke(backBuffer);
-        return createBackBufferView(backBuffer);
+        try
+        {
+            updateBackBufferDependents?.Invoke(backBuffer);
+            return createBackBufferView(backBuffer);
+        }
+        catch
+        {
+            InvokeQuietly(releaseFont, "releasing backbuffer dependents");
+            throw;
+        }
     }
 
     internal readonly record struct ResizeViews<TBackBufferView, TDepthView, TSelectionMaskView, TSelectionMaskResourceView>(
@@ -237,7 +245,8 @@ public partial class SharpDevice
             Func<TDepthTexture, TDepthView> createDepthView,
             Func<TSelectionMaskTexture> createSelectionMaskTexture,
             Func<TSelectionMaskTexture, TSelectionMaskView> createSelectionMaskView,
-            Func<TSelectionMaskTexture, TSelectionMaskResourceView> createSelectionMaskResourceView)
+            Func<TSelectionMaskTexture, TSelectionMaskResourceView> createSelectionMaskResourceView,
+            Action releaseBackBufferDependents = null)
         where TBackBufferView : class, IDisposable
         where TDepthTexture : IDisposable
         where TDepthView : class, IDisposable
@@ -284,7 +293,23 @@ public partial class SharpDevice
             DisposeQuietly(selectionMaskView);
             DisposeQuietly(depthView);
             DisposeQuietly(backBufferView);
+            InvokeQuietly(releaseBackBufferDependents, "releasing backbuffer dependents");
             throw;
+        }
+    }
+
+    private static void InvokeQuietly(Action action, string operation)
+    {
+        if (action == null)
+            return;
+
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Ignoring exception while {operation}: {ex.Message}");
         }
     }
 
@@ -307,6 +332,10 @@ public partial class SharpDevice
     {
         _viewportWidth = 0;
         _viewportHeight = 0;
+#if DEBUG
+        if (Font != null)
+            InvokeQuietly(Font.Release, "releasing debug overlay font");
+#endif
         Utilities.Dispose(ref _backbufferView);
         Utilities.Dispose(ref _zbufferView);
         Utilities.Dispose(ref _selectionMaskView);
@@ -385,7 +414,14 @@ public partial class SharpDevice
                     BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource
                 }),
                 createSelectionMaskView: selectionMaskTexture => new RenderTargetView(Device, selectionMaskTexture),
-                createSelectionMaskResourceView: selectionMaskTexture => new ShaderResourceView(Device, selectionMaskTexture));
+                createSelectionMaskResourceView: selectionMaskTexture => new ShaderResourceView(Device, selectionMaskTexture),
+                releaseBackBufferDependents:
+#if DEBUG
+                    () => Font?.Release()
+#else
+                    null
+#endif
+                );
 
             _backbufferView = views.BackBufferView;
             _zbufferView = views.DepthView;

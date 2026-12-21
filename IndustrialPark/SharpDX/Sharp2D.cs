@@ -81,24 +81,61 @@ public class Sharp2D : IDisposable
         Utilities.Dispose(ref _direct2DRenderTarget);
     }
 
+    internal static void UpdateResourcesCore(
+        Action releaseResources,
+        Action createRenderTarget,
+        Action initializeFont)
+    {
+        ArgumentNullException.ThrowIfNull(releaseResources);
+        ArgumentNullException.ThrowIfNull(createRenderTarget);
+        ArgumentNullException.ThrowIfNull(initializeFont);
+
+        releaseResources();
+
+        try
+        {
+            createRenderTarget();
+            initializeFont();
+        }
+        catch
+        {
+            try
+            {
+                releaseResources();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Ignoring exception while releasing partial Sharp2D resources: {ex.Message}");
+            }
+
+            throw;
+        }
+    }
+
     /// <summary>
     /// Update all resources
     /// </summary>
     /// <param name="backBuffer">BackBuffer</param>
     internal void UpdateResources(SharpDX.Direct3D11.Texture2D backBuffer)
     {
-        Release();
+        UpdateResourcesCore(
+            releaseResources: Release,
+            createRenderTarget: () =>
+            {
+                using var d2dFactory = new SharpDX.Direct2D1.Factory();
+                using var d2dSurface = backBuffer.QueryInterface<Surface>();
+                _direct2DRenderTarget = new SharpDX.Direct2D1.RenderTarget(
+                    d2dFactory,
+                    d2dSurface,
+                    new SharpDX.Direct2D1.RenderTargetProperties(
+                        new SharpDX.Direct2D1.PixelFormat(Format.Unknown, SharpDX.Direct2D1.AlphaMode.Premultiplied)));
 
-        using var d2dFactory = new SharpDX.Direct2D1.Factory();
-        using var d2dSurface = backBuffer.QueryInterface<Surface>();
-        _direct2DRenderTarget = new SharpDX.Direct2D1.RenderTarget(d2dFactory, d2dSurface, new SharpDX.Direct2D1.RenderTargetProperties(new SharpDX.Direct2D1.PixelFormat(Format.Unknown, SharpDX.Direct2D1.AlphaMode.Premultiplied)));
-
-        if (initialWidth <= 0 && _direct2DRenderTarget.Size.Width > 0)
-            initialWidth = (int)_direct2DRenderTarget.Size.Width;
-        if (initialHeight <= 0 && _direct2DRenderTarget.Size.Height > 0)
-            initialHeight = (int)_direct2DRenderTarget.Size.Height;
-
-        InitFont();
+                if (initialWidth <= 0 && _direct2DRenderTarget.Size.Width > 0)
+                    initialWidth = (int)_direct2DRenderTarget.Size.Width;
+                if (initialHeight <= 0 && _direct2DRenderTarget.Size.Height > 0)
+                    initialHeight = (int)_direct2DRenderTarget.Size.Height;
+            },
+            initializeFont: InitFont);
     }
 
     /// <summary>
@@ -124,10 +161,37 @@ public class Sharp2D : IDisposable
         if (_direct2DRenderTarget == null)
             return;
 
-        using var directWriteFactory = new SharpDX.DirectWrite.Factory();
-        _directWriteTextFormat = new SharpDX.DirectWrite.TextFormat(directWriteFactory, _fontName, _fontSize) { TextAlignment = SharpDX.DirectWrite.TextAlignment.Leading, ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Near };
-        _directWriteFontColor = new SharpDX.Direct2D1.SolidColorBrush(_direct2DRenderTarget, _fontColor);
+        try
+        {
+            using var directWriteFactory = new SharpDX.DirectWrite.Factory();
+            _directWriteTextFormat = new SharpDX.DirectWrite.TextFormat(directWriteFactory, _fontName, _fontSize)
+            {
+                TextAlignment = SharpDX.DirectWrite.TextAlignment.Leading,
+                ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Near
+            };
+            _directWriteFontColor = new SharpDX.Direct2D1.SolidColorBrush(_direct2DRenderTarget, _fontColor);
+        }
+        catch
+        {
+            try
+            {
+                Utilities.Dispose(ref _directWriteTextFormat);
+                Utilities.Dispose(ref _directWriteFontColor);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Ignoring exception while releasing partial Sharp2D font resources: {ex.Message}");
+            }
+
+            throw;
+        }
     }
+
+    internal static bool CanDrawText(object renderTarget, object textFormat, object fontColor, string text) =>
+        renderTarget != null &&
+        textFormat != null &&
+        fontColor != null &&
+        text != null;
 
     internal static float ScaleOverlayCoordinate(int coordinate, float targetExtent, int referenceExtent) =>
         referenceExtent > 0 && targetExtent > 0f
@@ -144,7 +208,7 @@ public class Sharp2D : IDisposable
     /// <param name="height">Max heigh</param>
     public void DrawString(string text, int x, int y)
     {
-        if (_direct2DRenderTarget == null)
+        if (!CanDrawText(_direct2DRenderTarget, _directWriteTextFormat, _directWriteFontColor, text))
             return;
 
         if (initialWidth <= 0 && _direct2DRenderTarget.Size.Width > 0)
