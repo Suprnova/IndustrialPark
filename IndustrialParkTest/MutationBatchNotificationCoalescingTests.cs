@@ -104,7 +104,7 @@ public class MutationBatchNotificationCoalescingTests
             });
 
             var undoHost = enableUndoBuffer ? new HeadlessUndoHost(UndoBuffer) : null;
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 Archive,
                 subscriptions,
                 new AssetAutocompleteTracker(),

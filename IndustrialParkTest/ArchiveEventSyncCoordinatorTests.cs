@@ -70,7 +70,6 @@ public class ArchiveEventSyncCoordinatorTests
         var archive = CreateArchive();
         try
         {
-            var coordinator = new ArchiveEventSyncCoordinator();
             var subscriptions = new Dictionary<AssetHost, Action>();
             var autocompleteTracker = new AssetAutocompleteTracker();
             var addedToHistory = new List<uint>();
@@ -80,7 +79,7 @@ public class ArchiveEventSyncCoordinatorTests
             var refreshKinds = new List<ArchiveRefreshKind>();
             bool simulateDataSwap = false;
 
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 archive,
                 subscriptions,
                 autocompleteTracker,
@@ -134,14 +133,13 @@ public class ArchiveEventSyncCoordinatorTests
         var archive = CreateArchive();
         try
         {
-            var coordinator = new ArchiveEventSyncCoordinator();
             var applied = new List<ArchiveRefreshBatch>();
             var refreshCoordinator = new ArchiveRefreshCoordinator(
                 action => action(),
                 () => true,
                 batch => applied.Add(batch));
 
-            ArchiveEventSyncCoordinator.RecordStateChange(
+            ArchiveViewRefreshCoordinator.RecordStateChange(
                 refreshCoordinator,
                 ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete,
                 assetID: 0x42u,
@@ -165,13 +163,12 @@ public class ArchiveEventSyncCoordinatorTests
         var archive = CreateArchive();
         try
         {
-            var coordinator = new ArchiveEventSyncCoordinator();
             var refreshCoordinator = new ArchiveRefreshCoordinator(a => a(), () => true, _ => { });
             bool populated = false;
             var emptyBatch = new ArchiveRefreshBatch(
                 ArchiveRefreshKind.None, [], [], [], [], new HashSet<uint>(), new HashSet<uint>(), false, false);
 
-            ArchiveEventSyncCoordinator.RefreshArchiveView(
+            ArchiveViewRefreshCoordinator.RefreshArchiveView(
                 archive,
                 refreshCoordinator,
                 emptyBatch,
@@ -183,7 +180,7 @@ public class ArchiveEventSyncCoordinatorTests
 
             Assert.False(populated);
 
-            ArchiveEventSyncCoordinator.RefreshArchiveView(
+            ArchiveViewRefreshCoordinator.RefreshArchiveView(
                 null,
                 refreshCoordinator,
                 emptyBatch,
@@ -208,7 +205,6 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             AssetHost host = AddTestHost(archive, "mrkr_a");
-            var coordinator = new ArchiveEventSyncCoordinator();
             var refreshCoordinator = new ArchiveRefreshCoordinator(a => a(), () => true, _ => { });
 
             bool incrementalCalled = false;
@@ -227,7 +223,7 @@ public class ArchiveEventSyncCoordinatorTests
                 InvalidateAssetReferences: false,
                 InvalidateLinkAutocomplete: false);
 
-            ArchiveEventSyncCoordinator.RefreshArchiveView(
+            ArchiveViewRefreshCoordinator.RefreshArchiveView(
                 archive,
                 refreshCoordinator,
                 batch,
@@ -276,7 +272,7 @@ public class ArchiveEventSyncCoordinatorTests
         {
             AssetHost host1 = AddTestHost(archive, "mrkr_1");
             AssetHost host2 = AddTestHost(archive, "mrkr_2");
-            var coordinator = new ArchiveEventSyncCoordinator();
+            var coordinator = new AssetPropertyChangeCoordinator();
 
             int flushCount = 0;
             IReadOnlyCollection<AssetHost> flushedHosts = null;
@@ -331,7 +327,7 @@ public class ArchiveEventSyncCoordinatorTests
             AssetHost host = AddTestHost(archive, "mrkr_x");
             int called = 0;
 
-            ArchiveEventSyncCoordinator.FlushCoalescedPropertyChanges(
+            AssetPropertyChangeCoordinator.FlushCoalescedPropertyChanges(
                 isDisposed: true,
                 updatedHosts: [host],
                 movedAssetIDs: new HashSet<uint>(),
@@ -341,7 +337,7 @@ public class ArchiveEventSyncCoordinatorTests
                 notifyStateChanged: () => called++);
             Assert.Equal(0, called);
 
-            ArchiveEventSyncCoordinator.FlushCoalescedPropertyChanges(
+            AssetPropertyChangeCoordinator.FlushCoalescedPropertyChanges(
                 isDisposed: false,
                 updatedHosts: [],
                 movedAssetIDs: new HashSet<uint>(),
@@ -351,7 +347,7 @@ public class ArchiveEventSyncCoordinatorTests
                 notifyStateChanged: () => called++);
             Assert.Equal(0, called);
 
-            ArchiveEventSyncCoordinator.FlushCoalescedPropertyChanges(
+            AssetPropertyChangeCoordinator.FlushCoalescedPropertyChanges(
                 isDisposed: false,
                 updatedHosts: [host],
                 movedAssetIDs: new HashSet<uint> { host.AssetID },
@@ -380,7 +376,7 @@ public class ArchiveEventSyncCoordinatorTests
 
             var observedThreads = new List<(string EventName, int ThreadId)>();
 
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 archive,
                 subscriptions,
                 autocompleteTracker,
@@ -464,7 +460,7 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             AssetHost host = AddTestHost(archive, "mrkr_prop_bg");
-            var coordinator = new ArchiveEventSyncCoordinator();
+            var coordinator = new AssetPropertyChangeCoordinator();
             var uiQueue = new ConcurrentQueue<Action>();
             int runOnUiThreadCalls = 0;
             var callbackThreads = new List<(string Name, int ThreadId)>();
@@ -536,7 +532,7 @@ public class ArchiveEventSyncCoordinatorTests
             int isAssetDataSwapCalls = 0;
             bool isArchiveActive = true;
 
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 archive,
                 subscriptions,
                 autocompleteTracker,
@@ -627,7 +623,7 @@ public class ArchiveEventSyncCoordinatorTests
             var closedEditors = new List<uint>();
             var notifications = new List<ArchiveRefreshKind>();
 
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 archive,
                 subscriptions,
                 autocompleteTracker,
@@ -716,8 +712,9 @@ public class ArchiveEventSyncCoordinatorTests
             var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
             var autocompleteTracker = new AssetAutocompleteTracker();
             var index = new ReferencedTransformIndex();
+            var propertyChangeCoordinator = new AssetPropertyChangeCoordinator();
 
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 archive,
                 subscriptions,
                 autocompleteTracker,
@@ -728,7 +725,15 @@ public class ArchiveEventSyncCoordinatorTests
                     RecordTransformMutation = (_, _) => { },
                     RunOnUiThread = action => action(),
                     IsArchiveActive = _ => true,
-                    OnHostPropertyChanged = (_, _) => { },
+                    OnHostPropertyChanged = (host, hard) => propertyChangeCoordinator.HandleAssetPropertyChanged(
+                        host,
+                        hard,
+                        flushHistory: null,
+                        enableTextureDisplay: null,
+                        refreshReferencedTransforms: null,
+                        updateListView: null,
+                        notifyStateChanged: null,
+                        referencedTransformIndex: index),
                 },
                 index);
 
@@ -868,7 +873,7 @@ public class ArchiveEventSyncCoordinatorTests
             Assert.Empty(found);
 
             // 6. Rebinding to a new archive clears previous entries so disposed hosts are not retained
-            ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
                 secondArchive,
                 subscriptions,
                 autocompleteTracker,
@@ -915,7 +920,7 @@ public class ArchiveEventSyncCoordinatorTests
             var index = new ReferencedTransformIndex();
             index.Reset(archive.Hosts);
 
-            var coordinator = new ArchiveEventSyncCoordinator();
+            var coordinator = new AssetPropertyChangeCoordinator();
 
             // Mutate Attach/AttachId and commit through CommitAssetPropertyChanges (which suppresses HandleAssetPropertyChanged)
             if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
@@ -932,14 +937,14 @@ public class ArchiveEventSyncCoordinatorTests
                 enableTextureDisplay: null,
                 flushCoalesced: (_, _, _) =>
                 {
-                    ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+                    ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
                         index,
                         targetA,
                         isMarker: false,
                         id => refreshedIds.Add(id));
                     Assert.Empty(refreshedIds);
 
-                    ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+                    ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
                         index,
                         targetB,
                         isMarker: false,
@@ -976,7 +981,7 @@ public class ArchiveEventSyncCoordinatorTests
         var index = new ReferencedTransformIndex();
         index.Reset([legacySfxHost, legacyTeleportHost]);
 
-        var coordinator = new ArchiveEventSyncCoordinator();
+        var coordinator = new AssetPropertyChangeCoordinator();
         var found = new List<AssetHost>();
 
         // Change legacy AssetSFX.Attach targetA -> targetB
@@ -1029,5 +1034,449 @@ public class ArchiveEventSyncCoordinatorTests
         Assert.Empty(found);
         index.CollectReferencedTransformHosts(new HashSet<uint> { markerB }, new HashSet<uint> { markerB }, found);
         Assert.Equal([legacyTeleportHost], found);
+    }
+
+    [Fact]
+    public void PropertyEdit_UpdatesReferencedTransformIndexOnceWithoutWrapperPost()
+    {
+        const uint targetA = 0x84000001u;
+        const uint targetB = 0x84000002u;
+
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var sfx = new AssetSFX("SINGLE_UPDATE_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            {
+                UseAttach = true,
+                Attach = targetA,
+            };
+            archive.AddNewAsset(sfx, layer);
+            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var index = new ReferencedTransformIndex();
+            var propertyCoordinator = new AssetPropertyChangeCoordinator();
+            var uiQueue = new Queue<Action>();
+
+            int flushHistoryCalls = 0;
+            int refreshCalls = 0;
+            int listViewCalls = 0;
+            int notifyStateCalls = 0;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, _, _, _) => { },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = uiQueue.Enqueue,
+                    IsArchiveActive = _ => true,
+                    OnHostPropertyChanged = (host, hard) => propertyCoordinator.HandleAssetPropertyChanged(
+                        host,
+                        hard,
+                        flushHistory: (_, _) => flushHistoryCalls++,
+                        enableTextureDisplay: null,
+                        refreshReferencedTransforms: _ => refreshCalls++,
+                        updateListView: _ => listViewCalls++,
+                        notifyStateChanged: () => notifyStateCalls++,
+                        runOnUiThread: uiQueue.Enqueue,
+                        referencedTransformIndex: index,
+                        canContinue: () => true),
+                },
+                index);
+
+            Assert.Empty(uiQueue);
+
+            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
+                backedSfx.AttachId = new AssetId(targetB);
+            else
+                sfx.Attach = targetB;
+
+            sfxHost.NotifyAssetChanged(false);
+
+            // Exactly one UI action is queued (owned by AssetPropertyChangeCoordinator, not duplicated by WireArchiveSubscriptions).
+            Assert.Single(uiQueue);
+
+            // Before draining the single queued UI callback, the index still reflects targetA.
+            var found = new List<AssetHost>();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+
+            uiQueue.Dequeue()();
+
+            found.Clear();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Empty(found);
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+            Assert.Equal(1, flushHistoryCalls);
+            Assert.Equal(1, refreshCalls);
+            Assert.Equal(1, listViewCalls);
+            Assert.Equal(1, notifyStateCalls);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_DoesNotWrapOnHostPropertyChangedWithUpdateHost()
+    {
+        const uint targetA = 0x84100001u;
+        const uint targetB = 0x84100002u;
+
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var sfx = new AssetSFX("NO_WRAPPER_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            {
+                UseAttach = true,
+                Attach = targetA,
+            };
+            archive.AddNewAsset(sfx, layer);
+            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var index = new ReferencedTransformIndex();
+            var uiQueue = new Queue<Action>();
+            int propertyCallbackCalls = 0;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, _, _, _) => { },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = uiQueue.Enqueue,
+                    IsArchiveActive = _ => true,
+                    OnHostPropertyChanged = (_, _) => propertyCallbackCalls++,
+                },
+                index);
+
+            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
+                backedSfx.AttachId = new AssetId(targetB);
+            else
+                sfx.Attach = targetB;
+
+            sfxHost.NotifyAssetChanged(false);
+
+            Assert.Equal(1, propertyCallbackCalls);
+            Assert.Empty(uiQueue);
+
+            // WireArchiveSubscriptions no longer runs UpdateHost on property edits.
+            var found = new List<AssetHost>();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+            found.Clear();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
+            Assert.Empty(found);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void CommitAssetPropertyChanges_UpdatesIndexOnceWithZeroReentrantUiPosts()
+    {
+        const uint targetA = 0x85000001u;
+        const uint targetB = 0x85000002u;
+
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var sfx = new AssetSFX("COMMIT_NO_REENTRANT_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            {
+                UseAttach = true,
+                Attach = targetA,
+            };
+            archive.AddNewAsset(sfx, layer);
+            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var index = new ReferencedTransformIndex();
+            var propertyCoordinator = new AssetPropertyChangeCoordinator();
+            var uiQueue = new Queue<Action>();
+
+            int handlerFlushHistoryCalls = 0;
+            int commitFlushHistoryCalls = 0;
+            int flushCoalescedCalls = 0;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, _, _, _) => { },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = uiQueue.Enqueue,
+                    IsArchiveActive = _ => true,
+                    OnHostPropertyChanged = (host, hard) => propertyCoordinator.HandleAssetPropertyChanged(
+                        host,
+                        hard,
+                        flushHistory: (_, _) => handlerFlushHistoryCalls++,
+                        enableTextureDisplay: null,
+                        refreshReferencedTransforms: null,
+                        updateListView: null,
+                        notifyStateChanged: null,
+                        runOnUiThread: uiQueue.Enqueue,
+                        referencedTransformIndex: index,
+                        canContinue: () => true),
+                },
+                index);
+
+            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
+                backedSfx.AttachId = new AssetId(targetB);
+            else
+                sfx.Attach = targetB;
+
+            propertyCoordinator.CommitAssetPropertyChanges(
+                archive,
+                [sfxHost],
+                hard: false,
+                flushHistory: (_, _) => commitFlushHistoryCalls++,
+                enableTextureDisplay: null,
+                flushCoalesced: (_, _, _) => flushCoalescedCalls++,
+                referencedTransformIndex: index,
+                canContinue: () => true);
+
+            // Commit suppresses re-entrant HandleAssetPropertyChanged before marshaling and WireArchiveSubscriptions has no wrapper.
+            Assert.Empty(uiQueue);
+            Assert.Equal(0, handlerFlushHistoryCalls);
+            Assert.Equal(1, commitFlushHistoryCalls);
+            Assert.Equal(1, flushCoalescedCalls);
+
+            var found = new List<AssetHost>();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Empty(found);
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void HandleAssetPropertyChanged_DropsCallbackWhenCanContinueIsFalseBeforeOrAfterMarshaling()
+    {
+        const uint targetA = 0x86000001u;
+        const uint targetB = 0x86000002u;
+
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var sfx = new AssetSFX("GUARD_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            {
+                UseAttach = true,
+                Attach = targetA,
+            };
+            archive.AddNewAsset(sfx, layer);
+            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+            AssetHost texHost = AddTestTextureHost(archive, "tex_guard");
+
+            var index = new ReferencedTransformIndex();
+            index.Reset(archive.Hosts);
+            var coordinator = new AssetPropertyChangeCoordinator();
+            var uiQueue = new Queue<Action>();
+
+            int flushHistoryCalls = 0;
+            int enableTextureCalls = 0;
+            int refreshCalls = 0;
+            int listViewCalls = 0;
+            int notifyStateCalls = 0;
+
+            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
+                backedSfx.AttachId = new AssetId(targetB);
+            else
+                sfx.Attach = targetB;
+
+            // Case 1: canContinue is false before marshaling -> nothing queued and no callbacks invoked.
+            coordinator.HandleAssetPropertyChanged(
+                sfxHost,
+                hard: false,
+                flushHistory: (_, _) => flushHistoryCalls++,
+                enableTextureDisplay: _ => enableTextureCalls++,
+                refreshReferencedTransforms: _ => refreshCalls++,
+                updateListView: _ => listViewCalls++,
+                notifyStateChanged: () => notifyStateCalls++,
+                runOnUiThread: uiQueue.Enqueue,
+                referencedTransformIndex: index,
+                canContinue: () => false);
+
+            Assert.Empty(uiQueue);
+            Assert.Equal(0, flushHistoryCalls);
+            Assert.Equal(0, enableTextureCalls);
+            Assert.Equal(0, refreshCalls);
+            Assert.Equal(0, listViewCalls);
+            Assert.Equal(0, notifyStateCalls);
+
+            // Case 2: canContinue turns false after marshaling (editor disposed or archive switched before UI drain).
+            bool canContinue = true;
+            coordinator.HandleAssetPropertyChanged(
+                sfxHost,
+                hard: false,
+                flushHistory: (_, _) => flushHistoryCalls++,
+                enableTextureDisplay: _ => enableTextureCalls++,
+                refreshReferencedTransforms: _ => refreshCalls++,
+                updateListView: _ => listViewCalls++,
+                notifyStateChanged: () => notifyStateCalls++,
+                runOnUiThread: uiQueue.Enqueue,
+                referencedTransformIndex: index,
+                canContinue: () => canContinue);
+
+            coordinator.HandleAssetPropertyChanged(
+                texHost,
+                hard: false,
+                flushHistory: (_, _) => flushHistoryCalls++,
+                enableTextureDisplay: _ => enableTextureCalls++,
+                refreshReferencedTransforms: _ => refreshCalls++,
+                updateListView: _ => listViewCalls++,
+                notifyStateChanged: () => notifyStateCalls++,
+                runOnUiThread: uiQueue.Enqueue,
+                referencedTransformIndex: index,
+                canContinue: () => canContinue);
+
+            Assert.Equal(2, uiQueue.Count);
+
+            canContinue = false;
+            while (uiQueue.Count > 0)
+                uiQueue.Dequeue()();
+
+            Assert.Equal(0, flushHistoryCalls);
+            Assert.Equal(0, enableTextureCalls);
+            Assert.Equal(0, refreshCalls);
+            Assert.Equal(0, listViewCalls);
+            Assert.Equal(0, notifyStateCalls);
+
+            // Index must not have been mutated by dropped callbacks.
+            var found = new List<AssetHost>();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+            found.Clear();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
+            Assert.Empty(found);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void CommitAssetPropertyChanges_DropsWorkWhenCanContinueIsFalse()
+    {
+        const uint targetA = 0x87000001u;
+        const uint targetB = 0x87000002u;
+
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var sfx = new AssetSFX("COMMIT_GUARD_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            {
+                UseAttach = true,
+                Attach = targetA,
+            };
+            archive.AddNewAsset(sfx, layer);
+            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+
+            var index = new ReferencedTransformIndex();
+            index.Reset(archive.Hosts);
+            var coordinator = new AssetPropertyChangeCoordinator();
+
+            int flushHistoryCalls = 0;
+            int enableTextureCalls = 0;
+            int flushCoalescedCalls = 0;
+
+            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
+                backedSfx.AttachId = new AssetId(targetB);
+            else
+                sfx.Attach = targetB;
+
+            coordinator.CommitAssetPropertyChanges(
+                archive,
+                [sfxHost],
+                hard: false,
+                flushHistory: (_, _) => flushHistoryCalls++,
+                enableTextureDisplay: _ => enableTextureCalls++,
+                flushCoalesced: (_, _, _) => flushCoalescedCalls++,
+                referencedTransformIndex: index,
+                canContinue: () => false);
+
+            Assert.Equal(0, flushHistoryCalls);
+            Assert.Equal(0, enableTextureCalls);
+            Assert.Equal(0, flushCoalescedCalls);
+
+            var found = new List<AssetHost>();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
+            Assert.Equal([sfxHost], found);
+            found.Clear();
+            index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
+            Assert.Empty(found);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ReferencedTransformRefreshCoordinator_PreservesZeroAllocationFastPath()
+    {
+        const uint targetAssetId = 0x88000001u;
+        const uint targetMarkerId = 0x88000002u;
+
+        var sfxHost = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x88000010u),
+            Name = "ZERO_ALLOC_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(targetAssetId),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var teleportHost = AssetHost.FromLegacy(
+            new DynaGObjectTeleport("ZERO_ALLOC_TELEPORT", targetMarkerId),
+            Platform.GameCube,
+            0);
+
+        var index = new ReferencedTransformIndex();
+        index.Reset([sfxHost, teleportHost]);
+
+        var movedAssets = new HashSet<uint> { targetAssetId, targetMarkerId };
+        var movedMarkers = new HashSet<uint> { targetMarkerId };
+        int refreshedCount = 0;
+        Action<uint> recalc = _ => refreshedCount++;
+
+        // Warmup JIT and caches
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+        Assert.Equal(2, refreshedCount);
+
+        refreshedCount = 0;
+        long beforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+
+        Assert.Equal(2, refreshedCount);
+        Assert.Equal(0, allocBytes);
     }
 }

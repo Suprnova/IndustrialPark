@@ -1348,7 +1348,7 @@ public class ArchiveEditorIoAndDialogGuardTests
             InvalidateAssetReferences: false,
             InvalidateLinkAutocomplete: false);
 
-        ArchiveEventSyncCoordinator.RefreshArchiveView(
+        ArchiveViewRefreshCoordinator.RefreshArchiveView(
             manualArchive,
             refreshCoordinator,
             batch,
@@ -1386,7 +1386,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance);
         int autoRefreshCalls = 0;
 
-        ArchiveEventSyncCoordinator.RefreshArchiveView(
+        ArchiveViewRefreshCoordinator.RefreshArchiveView(
             autoArchive,
             refreshCoordinator,
             batch,
