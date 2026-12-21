@@ -79,7 +79,7 @@ namespace IndustrialPark.Assets
         public override string TypeString => "Repel Carryable";
         protected override short constVersion => 1;
 
-        public DynaCarryablePropertyRepel(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyGenericUseProperty) { }
+        public DynaCarryablePropertyRepel(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyUsePropertyRepel) { }
         public DynaCarryablePropertyRepel(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CarryingCarryablePropertyUsePropertyRepel, reader)
         {
         }

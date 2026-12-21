@@ -141,6 +141,41 @@ public static class AssetHostDisplayMetadata
             HUDCompassSystemDynamicAsset compassSystem => formatId(compassSystem.TextureId.Value),
             UIBoxDynamicAsset or UIControllerDynamicAsset or HUDMeterFontDynamicAsset or HUDMeterUnitDynamicAsset => string.Empty,
 
+            // Wave 4c v0.10.0 gameplay, camera, carryable-property, interaction, and NPC DynamicKind types:
+            BoulderGeneratorDynamicAsset boulderGen => formatId(boulderGen.ObjectId.Value),
+            BulletMarkDynamicAsset bulletMark => formatId(bulletMark.TextureId.Value),
+            BungeeDropDynamicAsset bungeeDrop => formatId(bungeeDrop.MarkerId.Value),
+            BungeeHookDynamicAsset bungeeHook => formatId(bungeeHook.EntityId.Value),
+            CameraBinaryPOIDynamicAsset camBinary => formatId(camBinary.TargetId.Value),
+            CameraTransitionTimeDynamicAsset camTransition => formatId(camTransition.DestinationCameraId.Value),
+            ContextObjectPoleSwingDynamicAsset poleSwing => formatId(poleSwing.PoleId.Value),
+            ContextObjectTightropeDynamicAsset tightrope => formatId(tightrope.CurveId.Value),
+            DashCameraSplineDynamicAsset dashCamSpline => formatId(dashCamSpline.SplineId.Value),
+            GrappleDynamicAsset grapple => formatId(grapple.ObjectId.Value),
+            HangableDynamicAsset hangable => formatId(hangable.ObjectId.Value),
+            InteractionLaunchDynamicAsset launch => formatId(launch.LaunchObjectId.Value),
+            JSPExtraDataDynamicAsset jspExtra => $"{formatId(jspExtra.JSPId.Value)} {formatId(jspExtra.GroupId.Value)}",
+            LaserBeamDynamicAsset laserBeam => formatId(laserBeam.TargetId.Value),
+            RubbleGeneratorDynamicAsset rubbleGen => $"{rubbleGen.Models.Count} models",
+            TaxiDynamicAsset taxi => $"{formatId(taxi.MarkerId.Value)} {formatId(taxi.PortalId.Value)}",
+            TextBoxDynamicAsset textBox => formatId(textBox.TextId.Value),
+            TurretDynamicAsset turret => formatId(turret.BaseObjectId.Value),
+            BulletTimeDynamicAsset or
+            TrainJunctionDynamicAsset or
+            VentTypeDynamicAsset or
+            CameraParamAssetDynamicAsset or
+            CameraTweakDynamicAsset or
+            RbandCameraAssetDynamicAsset or
+            CarryingCarryablePropertyGenericUsePropertyDynamicAsset or
+            CarryingCarryablePropertyUsePropertyAttractDynamicAsset or
+            CarryingCarryablePropertyUsePropertyRepelDynamicAsset or
+            CarryingCarryablePropertyUsePropertySwipeDynamicAsset or
+            InteractionLiftDynamicAsset or
+            InteractionTurnDynamicAsset or
+            NPCGroupDynamicAsset or
+            NPCNPCCustomAVDynamicAsset or
+            NPCSettingsDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 

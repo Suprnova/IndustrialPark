@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (70). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (103). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -206,7 +206,51 @@ public static class EvilHopStoragePolicy
         DynamicKind.HUDMeterFont,
         DynamicKind.HUDMeterUnit,
         DynamicKind.HUDModel,
-        DynamicKind.HUDText
+        DynamicKind.HUDText,
+
+        // Wave 4c v0.10.0 non-renderable gameplay, camera, carryable-property, interaction, and NPC dynamics (33):
+        // Gameplay (15):
+        DynamicKind.BoulderGenerator,
+        DynamicKind.BulletMark,
+        DynamicKind.BulletTime,
+        DynamicKind.BungeeDrop,
+        DynamicKind.BungeeHook,
+        DynamicKind.Grapple,
+        DynamicKind.Hangable,
+        DynamicKind.JSPExtraData,
+        DynamicKind.LaserBeam,
+        DynamicKind.RubbleGenerator,
+        DynamicKind.Taxi,
+        DynamicKind.TextBox,
+        DynamicKind.TrainJunction,
+        DynamicKind.Turret,
+        DynamicKind.VentType,
+
+        // Camera (6):
+        DynamicKind.CameraBinaryPOI,
+        DynamicKind.CameraParamAsset,
+        DynamicKind.CameraTransitionTime,
+        DynamicKind.CameraTweak,
+        DynamicKind.DashCameraSpline,
+        DynamicKind.RbandCameraAsset,
+
+        // Carryable-property (4):
+        DynamicKind.CarryingCarryablePropertyGenericUseProperty,
+        DynamicKind.CarryingCarryablePropertyUsePropertyAttract,
+        DynamicKind.CarryingCarryablePropertyUsePropertyRepel,
+        DynamicKind.CarryingCarryablePropertyUsePropertySwipe,
+
+        // Context-object and interaction (5):
+        DynamicKind.ContextObjectPoleSwing,
+        DynamicKind.ContextObjectTightrope,
+        DynamicKind.InteractionLaunch,
+        DynamicKind.InteractionLift,
+        DynamicKind.InteractionTurn,
+
+        // NPC (3):
+        DynamicKind.NPCGroup,
+        DynamicKind.NPCNPCCustomAV,
+        DynamicKind.NPCSettings
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -348,6 +392,8 @@ public static class EvilHopStoragePolicy
                 return false;
 
             dynamicAsset.Physical.Version = version;
+            if (dynamicAsset is TextBoxDynamicAsset textBox)
+                textBox.Physical.LayoutVersion = version;
             defaultAsset = dynamicAsset;
         }
         else
@@ -582,6 +628,39 @@ public static class EvilHopStoragePolicy
         DynamicKind.HUDMeterUnit => new HUDMeterUnitDynamicAsset(),
         DynamicKind.HUDModel => new HUDModelDynamicAsset(),
         DynamicKind.HUDText => new HUDTextDynamicAsset(),
+        DynamicKind.BoulderGenerator => new BoulderGeneratorDynamicAsset(),
+        DynamicKind.BulletMark => new BulletMarkDynamicAsset(),
+        DynamicKind.BulletTime => new BulletTimeDynamicAsset(),
+        DynamicKind.BungeeDrop => new BungeeDropDynamicAsset(),
+        DynamicKind.BungeeHook => new BungeeHookDynamicAsset(),
+        DynamicKind.Grapple => new GrappleDynamicAsset(),
+        DynamicKind.Hangable => new HangableDynamicAsset(),
+        DynamicKind.JSPExtraData => new JSPExtraDataDynamicAsset(),
+        DynamicKind.LaserBeam => new LaserBeamDynamicAsset(),
+        DynamicKind.RubbleGenerator => new RubbleGeneratorDynamicAsset(),
+        DynamicKind.Taxi => new TaxiDynamicAsset(),
+        DynamicKind.TextBox => new TextBoxDynamicAsset(),
+        DynamicKind.TrainJunction => new TrainJunctionDynamicAsset(),
+        DynamicKind.Turret => new TurretDynamicAsset(),
+        DynamicKind.VentType => new VentTypeDynamicAsset(),
+        DynamicKind.CameraBinaryPOI => new CameraBinaryPOIDynamicAsset(),
+        DynamicKind.CameraParamAsset => new CameraParamAssetDynamicAsset(),
+        DynamicKind.CameraTransitionTime => new CameraTransitionTimeDynamicAsset(),
+        DynamicKind.CameraTweak => new CameraTweakDynamicAsset(),
+        DynamicKind.DashCameraSpline => new DashCameraSplineDynamicAsset(),
+        DynamicKind.RbandCameraAsset => new RbandCameraAssetDynamicAsset(),
+        DynamicKind.CarryingCarryablePropertyGenericUseProperty => new CarryingCarryablePropertyGenericUsePropertyDynamicAsset(),
+        DynamicKind.CarryingCarryablePropertyUsePropertyAttract => new CarryingCarryablePropertyUsePropertyAttractDynamicAsset(),
+        DynamicKind.CarryingCarryablePropertyUsePropertyRepel => new CarryingCarryablePropertyUsePropertyRepelDynamicAsset(),
+        DynamicKind.CarryingCarryablePropertyUsePropertySwipe => new CarryingCarryablePropertyUsePropertySwipeDynamicAsset(),
+        DynamicKind.ContextObjectPoleSwing => new ContextObjectPoleSwingDynamicAsset(),
+        DynamicKind.ContextObjectTightrope => new ContextObjectTightropeDynamicAsset(),
+        DynamicKind.InteractionLaunch => new InteractionLaunchDynamicAsset(),
+        DynamicKind.InteractionLift => new InteractionLiftDynamicAsset(),
+        DynamicKind.InteractionTurn => new InteractionTurnDynamicAsset(),
+        DynamicKind.NPCGroup => new NPCGroupDynamicAsset(),
+        DynamicKind.NPCNPCCustomAV => new NPCNPCCustomAVDynamicAsset(),
+        DynamicKind.NPCSettings => new NPCSettingsDynamicAsset(),
         _ => null
     };
 }
