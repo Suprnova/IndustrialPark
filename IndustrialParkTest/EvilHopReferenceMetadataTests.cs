@@ -1395,4 +1395,202 @@ public sealed class EvilHopReferenceMetadataTests
             AssetServices.ArchiveContext = previousContext;
         }
     }
+
+    [Fact]
+    public void Wave4DynamicAssets_SevenUInt32Fields_ExposeReferenceMetadataTraversalAndVerification()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        static void AssertUInt32PhysicalReference<TAsset>(
+            TAsset asset,
+            object physical,
+            string propertyName,
+            Func<TAsset, uint> getter,
+            Action<TAsset, uint> setter,
+            GameVersion game,
+            uint seedOffset)
+            where TAsset : EvilHop.Assets.Asset
+        {
+            uint existingId = 0x64000001u + seedOffset;
+            uint missingId = 0x6400DE00u + seedOffset;
+            uint replacementId = 0x64100001u + seedOffset;
+
+            // Converter, editor, and metadata flags
+            PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(asset)[nameof(EvilHop.Assets.Asset.Physical)];
+            Assert.NotNull(physicalProp);
+            PropertyDescriptor prop = AssetReferenceStateCache.ResolveSegmentProperty(
+                physical,
+                propertyName,
+                physicalProp);
+            Assert.NotNull(prop);
+            Assert.IsType<UInt32AssetIdHexTypeConverter>(prop.Converter);
+            Assert.IsType<AssetIDEditor>(prop.GetEditor(typeof(UITypeEditor)));
+            Assert.True(AssetReferenceMetadataResolver.IsAssetReference(prop));
+            Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(prop));
+            Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(prop));
+            Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(prop));
+
+            // AssetHost HasReference, GetHierarchy, and ReplaceReferences
+            setter(asset, missingId);
+            AssetHost host = AssetHost.FromEvilHop(asset, game, Platform.GameCube);
+
+            Assert.True(host.HasReference(missingId));
+            Assert.Contains(missingId, host.GetHierarchy());
+            Assert.True(host.ReplaceReferences(missingId, replacementId));
+            Assert.Equal(replacementId, getter(asset));
+            Assert.True(host.HasReference(replacementId));
+            Assert.False(host.HasReference(missingId));
+
+            // DefaultAssetVerificationService: zero -> 0 warnings, non-zero missing -> 1 warning
+            var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+            setter(asset, 0u);
+            var zeroWarnings = new List<string>();
+            service.VerifyAsset(asset, zeroWarnings);
+            Assert.Empty(zeroWarnings);
+
+            setter(asset, missingId);
+            var missingWarnings = new List<string>();
+            service.VerifyAsset(asset, missingWarnings);
+            Assert.Single(missingWarnings, w => w.Contains(propertyName) && w.Contains($"0x{missingId:X8}"));
+
+            // PropertyGrid & AssetReferenceStateCache resolution
+            IArchiveContext previousContext = AssetServices.ArchiveContext;
+            try
+            {
+                AssetServices.ArchiveContext = new StubArchiveContext(existingId);
+                var cache = new AssetReferenceStateCache((id, required) =>
+                    required && id == 0 ? AssetReferencePropertyGrid.ReferenceState.RequiredZero :
+                    id != 0 && id != existingId ? AssetReferencePropertyGrid.ReferenceState.NotLoaded :
+                    AssetReferencePropertyGrid.ReferenceState.Normal);
+
+                string[] path = [nameof(EvilHop.Assets.Asset.Physical), propertyName];
+                DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(asset);
+
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                    AssetReferencePropertyGrid.ResolveReferenceState(prop, missingId, path, [wrapped]));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.Normal,
+                    AssetReferencePropertyGrid.ResolveReferenceState(prop, 0u, path, [wrapped]));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+                    cache.GetOrResolveSingleValue(prop, path, missingId));
+                Assert.Equal(
+                    AssetReferencePropertyGrid.ReferenceState.Normal,
+                    cache.GetOrResolveSingleValue(prop, path, existingId));
+            }
+            finally
+            {
+                AssetServices.ArchiveContext = previousContext;
+            }
+        }
+
+        // 1. IAnalogDeflectionDynamicAsset.Stick
+        var analogDeflection = new AnalogDeflectionDynamicAsset { Id = new AssetId(0x64000010u), Name = "ANALOG_DEFLECTION_TEST" };
+        AssertUInt32PhysicalReference(
+            analogDeflection,
+            analogDeflection.Physical,
+            nameof(EvilHop.Assets.Physical.IAnalogDeflectionDynamicAsset.Stick),
+            a => a.Physical.Stick,
+            (a, v) => a.Physical.Stick = v,
+            GameVersion.Ratatouille,
+            0x10u);
+
+        // 2. IAnalogDirectionDynamicAsset.Stick
+        var analogDirection = new AnalogDirectionDynamicAsset { Id = new AssetId(0x64000020u), Name = "ANALOG_DIRECTION_TEST" };
+        AssertUInt32PhysicalReference(
+            analogDirection,
+            analogDirection.Physical,
+            nameof(EvilHop.Assets.Physical.IAnalogDirectionDynamicAsset.Stick),
+            a => a.Physical.Stick,
+            (a, v) => a.Physical.Stick = v,
+            GameVersion.Ratatouille,
+            0x20u);
+
+        // 3. ICarryingCarryablePropertyDynamicAsset.AnimCode across all four carryable-property subclasses
+        var carryGeneric = new CarryingCarryablePropertyGenericUsePropertyDynamicAsset { Id = new AssetId(0x64000030u), Name = "CARRY_GENERIC_TEST" };
+        AssertUInt32PhysicalReference(
+            carryGeneric,
+            carryGeneric.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+            a => a.Physical.AnimCode,
+            (a, v) => a.Physical.AnimCode = v,
+            GameVersion.Ratatouille,
+            0x30u);
+
+        var carryAttract = new CarryingCarryablePropertyUsePropertyAttractDynamicAsset { Id = new AssetId(0x64000040u), Name = "CARRY_ATTRACT_TEST" };
+        AssertUInt32PhysicalReference(
+            carryAttract,
+            carryAttract.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+            a => a.Physical.AnimCode,
+            (a, v) => a.Physical.AnimCode = v,
+            GameVersion.Ratatouille,
+            0x40u);
+
+        var carryRepel = new CarryingCarryablePropertyUsePropertyRepelDynamicAsset { Id = new AssetId(0x64000050u), Name = "CARRY_REPEL_TEST" };
+        AssertUInt32PhysicalReference(
+            carryRepel,
+            carryRepel.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+            a => a.Physical.AnimCode,
+            (a, v) => a.Physical.AnimCode = v,
+            GameVersion.Ratatouille,
+            0x50u);
+
+        var carrySwipe = new CarryingCarryablePropertyUsePropertySwipeDynamicAsset { Id = new AssetId(0x64000060u), Name = "CARRY_SWIPE_TEST" };
+        AssertUInt32PhysicalReference(
+            carrySwipe,
+            carrySwipe.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+            a => a.Physical.AnimCode,
+            (a, v) => a.Physical.AnimCode = v,
+            GameVersion.Ratatouille,
+            0x60u);
+
+        // 4. ICarryingCarryablePropertyGenericUsePropertyDynamicAsset.UseAnimCode
+        var carryGenericUse = new CarryingCarryablePropertyGenericUsePropertyDynamicAsset { Id = new AssetId(0x64000070u), Name = "CARRY_GENERIC_USE_TEST" };
+        AssertUInt32PhysicalReference(
+            carryGenericUse,
+            carryGenericUse.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyGenericUsePropertyDynamicAsset.UseAnimCode),
+            a => a.Physical.UseAnimCode,
+            (a, v) => a.Physical.UseAnimCode = v,
+            GameVersion.Ratatouille,
+            0x70u);
+
+        // 5. ICarryingCarryablePropertyUsePropertySwipeDynamicAsset.UseAnimCode
+        var carrySwipeUse = new CarryingCarryablePropertyUsePropertySwipeDynamicAsset { Id = new AssetId(0x64000080u), Name = "CARRY_SWIPE_USE_TEST" };
+        AssertUInt32PhysicalReference(
+            carrySwipeUse,
+            carrySwipeUse.Physical,
+            nameof(EvilHop.Assets.Physical.ICarryingCarryablePropertyUsePropertySwipeDynamicAsset.UseAnimCode),
+            a => a.Physical.UseAnimCode,
+            (a, v) => a.Physical.UseAnimCode = v,
+            GameVersion.Ratatouille,
+            0x80u);
+
+        // 6. IEffectWaterBodyDynamicAsset.MotionType
+        var waterBodyMotion = new EffectWaterBodyDynamicAsset { Id = new AssetId(0x64000090u), Name = "WATER_BODY_MOTION_TEST" };
+        AssertUInt32PhysicalReference(
+            waterBodyMotion,
+            waterBodyMotion.Physical,
+            nameof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset.MotionType),
+            a => a.Physical.MotionType,
+            (a, v) => a.Physical.MotionType = v,
+            GameVersion.Incredibles,
+            0x90u);
+
+        // 7. IEffectWaterBodyDynamicAsset.LightDirection
+        var waterBodyLight = new EffectWaterBodyDynamicAsset { Id = new AssetId(0x640000A0u), Name = "WATER_BODY_LIGHT_TEST" };
+        AssertUInt32PhysicalReference(
+            waterBodyLight,
+            waterBodyLight.Physical,
+            nameof(EvilHop.Assets.Physical.IEffectWaterBodyDynamicAsset.LightDirection),
+            a => a.Physical.LightDirection,
+            (a, v) => a.Physical.LightDirection = v,
+            GameVersion.Incredibles,
+            0xA0u);
+    }
 }

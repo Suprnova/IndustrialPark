@@ -461,6 +461,75 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
     }
 
     [Fact]
+    public void ReferenceMetadata_ExposesCarryablePropertyAnimCodeAndUseAnimCodeAsUInt32AssetReferences()
+    {
+        const uint existingId = 0x74100001u;
+        const uint missingId = 0x7410DEADu;
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        static void AssertUInt32ReferenceProperty(
+            EvilAsset asset,
+            string propertyName,
+            uint testId,
+            DefaultAssetVerificationService verificationService)
+        {
+            PropertyDescriptorCollection physProps = GetPhysicalSubProperties(asset, out object physObj);
+            PropertyDescriptor prop = physProps[propertyName];
+            Assert.NotNull(prop);
+            Assert.True(prop.IsBrowsable);
+            Assert.Equal(typeof(uint), prop.PropertyType);
+            Assert.IsType<UInt32AssetIdHexTypeConverter>(prop.Converter);
+            Assert.IsType<AssetIDEditor>(prop.GetEditor(typeof(UITypeEditor)));
+            Assert.True(AssetReferenceMetadataResolver.IsAssetReference(prop));
+            Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(prop));
+            Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(prop));
+
+            prop.SetValue(physObj, 0u);
+            var zeroWarnings = new List<string>();
+            verificationService.VerifyAsset(asset, zeroWarnings);
+            Assert.Empty(zeroWarnings);
+
+            prop.SetValue(physObj, testId);
+            Assert.Equal(testId, prop.GetValue(physObj));
+            var missingWarnings = new List<string>();
+            verificationService.VerifyAsset(asset, missingWarnings);
+            Assert.Single(missingWarnings, w => w.Contains(propertyName) && w.Contains($"0x{testId:X8}"));
+
+            prop.SetValue(physObj, 0u);
+        }
+
+        // AnimCode on all four carryable-property subclasses via ICarryingCarryablePropertyDynamicAsset
+        EvilAsset[] carryableAssets =
+        [
+            new CarryingCarryablePropertyGenericUsePropertyDynamicAsset { Id = new AssetId(0x74100010u), Name = "CARRY_GENERIC" },
+            new CarryingCarryablePropertyUsePropertyAttractDynamicAsset { Id = new AssetId(0x74100020u), Name = "CARRY_ATTRACT" },
+            new CarryingCarryablePropertyUsePropertyRepelDynamicAsset { Id = new AssetId(0x74100030u), Name = "CARRY_REPEL" },
+            new CarryingCarryablePropertyUsePropertySwipeDynamicAsset { Id = new AssetId(0x74100040u), Name = "CARRY_SWIPE" }
+        ];
+
+        foreach (EvilAsset asset in carryableAssets)
+        {
+            AssertUInt32ReferenceProperty(
+                asset,
+                nameof(EvilPhysical.ICarryingCarryablePropertyDynamicAsset.AnimCode),
+                missingId,
+                service);
+        }
+
+        // UseAnimCode on GenericUseProperty and UsePropertySwipe
+        AssertUInt32ReferenceProperty(
+            carryableAssets[0],
+            nameof(EvilPhysical.ICarryingCarryablePropertyGenericUsePropertyDynamicAsset.UseAnimCode),
+            missingId + 1u,
+            service);
+        AssertUInt32ReferenceProperty(
+            carryableAssets[3],
+            nameof(EvilPhysical.ICarryingCarryablePropertyUsePropertySwipeDynamicAsset.UseAnimCode),
+            missingId + 2u,
+            service);
+    }
+
+    [Fact]
     public void FormatInfo_MatchesLegacyAssetInfo_ForAll33DynamicKinds()
     {
         const uint refA = 0x11223344u;
