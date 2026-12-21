@@ -181,7 +181,7 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
     public void Policy_OptsInAll33GameplayCameraNpcDynamicKinds_AndCreatesTypedDefaultsAcrossSupportedGames()
     {
         Assert.Equal(33, All33DynamicKinds.Length);
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in All33DynamicKinds)
         {

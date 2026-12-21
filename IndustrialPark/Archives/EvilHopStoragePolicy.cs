@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (103). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (124). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -250,7 +250,33 @@ public static class EvilHopStoragePolicy
         // NPC (3):
         DynamicKind.NPCGroup,
         DynamicKind.NPCNPCCustomAV,
-        DynamicKind.NPCSettings
+        DynamicKind.NPCSettings,
+
+        // Wave 4d v0.10.0 non-renderable effect, audio, logic, mission, and control dynamics (21):
+        // Effect (11):
+        DynamicKind.EffectGrass,
+        DynamicKind.EffectLensFlareElement,
+        DynamicKind.EffectLensFlareSource,
+        DynamicKind.EffectLightEffectFlicker,
+        DynamicKind.EffectLightEffectStrobe,
+        DynamicKind.EffectRumble,
+        DynamicKind.EffectScreenFade,
+        DynamicKind.EffectSplash,
+        DynamicKind.EffectSpotlight,
+        DynamicKind.EffectUberLaser,
+        DynamicKind.EffectWaterBody,
+
+        // Audio, logic, mission, and control (10):
+        DynamicKind.AnalogDeflection,
+        DynamicKind.AnalogDirection,
+        DynamicKind.AudioConversation,
+        DynamicKind.Checkpoint,
+        DynamicKind.LogicFunctionGenerator,
+        DynamicKind.LogicMission,
+        DynamicKind.LogicReference,
+        DynamicKind.LogicTask,
+        DynamicKind.PourWidget,
+        DynamicKind.Twiddler
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -661,6 +687,27 @@ public static class EvilHopStoragePolicy
         DynamicKind.NPCGroup => new NPCGroupDynamicAsset(),
         DynamicKind.NPCNPCCustomAV => new NPCNPCCustomAVDynamicAsset(),
         DynamicKind.NPCSettings => new NPCSettingsDynamicAsset(),
+        DynamicKind.EffectGrass => new EffectGrassDynamicAsset(),
+        DynamicKind.EffectLensFlareElement => new EffectLensFlareElementDynamicAsset(),
+        DynamicKind.EffectLensFlareSource => new EffectLensFlareSourceDynamicAsset(),
+        DynamicKind.EffectLightEffectFlicker => new EffectLightEffectFlickerDynamicAsset(),
+        DynamicKind.EffectLightEffectStrobe => new EffectLightEffectStrobeDynamicAsset(),
+        DynamicKind.EffectRumble => new EffectRumbleDynamicAsset(),
+        DynamicKind.EffectScreenFade => new EffectScreenFadeDynamicAsset(),
+        DynamicKind.EffectSplash => new EffectSplashDynamicAsset(),
+        DynamicKind.EffectSpotlight => new EffectSpotlightDynamicAsset(),
+        DynamicKind.EffectUberLaser => new EffectUberLaserDynamicAsset(),
+        DynamicKind.EffectWaterBody => new EffectWaterBodyDynamicAsset(),
+        DynamicKind.AnalogDeflection => new AnalogDeflectionDynamicAsset(),
+        DynamicKind.AnalogDirection => new AnalogDirectionDynamicAsset(),
+        DynamicKind.AudioConversation => new AudioConversationDynamicAsset(),
+        DynamicKind.Checkpoint => new CheckpointDynamicAsset(),
+        DynamicKind.LogicFunctionGenerator => new LogicFunctionGeneratorDynamicAsset(),
+        DynamicKind.LogicMission => new LogicMissionDynamicAsset(),
+        DynamicKind.LogicReference => new LogicReferenceDynamicAsset(),
+        DynamicKind.LogicTask => new LogicTaskDynamicAsset(),
+        DynamicKind.PourWidget => new PourWidgetDynamicAsset(),
+        DynamicKind.Twiddler => new TwiddlerDynamicAsset(),
         _ => null
     };
 }

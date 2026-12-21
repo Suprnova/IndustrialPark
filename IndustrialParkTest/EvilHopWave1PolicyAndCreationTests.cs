@@ -110,7 +110,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
     public void Policy_DynamicKinds_EvaluatesTypedSupportAndExcludesJspInfoAndNonLogicDynamics()
     {
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (var assetType in Wave1AssetTypes)
         {
@@ -147,7 +147,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         }
 
         // Non-opted-in dynamics remain excluded.
-        var excludedDynaRecord = new AssetRecord("EXCLUDED_WATERBODY", AssetKind.FromDynamic(DynamicKind.EffectWaterBody), AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+        var excludedDynaRecord = new AssetRecord("EXCLUDED_RUMBLEBOX", AssetKind.FromDynamic(DynamicKind.EffectRumbleBoxEmitter), AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
         Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(excludedDynaRecord, GameVersion.BFBB, Platform.GameCube));
 
         // JSPInfo remains excluded.
@@ -504,7 +504,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         [
             new AssetKind(AssetType.Cutscene),
             new AssetKind(AssetType.RawImage),
-            AssetKind.FromDynamic(DynamicKind.EffectWaterBody),
+            AssetKind.FromDynamic(DynamicKind.EffectRumbleBoxEmitter),
             AssetKind.JspInfo
         ];
 
