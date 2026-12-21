@@ -15,6 +15,21 @@ namespace IndustrialPark
     {
         public static readonly TimeSpan DefaultCloseTimeout = TimeSpan.FromSeconds(5);
         public static readonly TimeSpan DefaultLaunchTimeout = TimeSpan.FromSeconds(10);
+        public static readonly TimeSpan DefaultIpcTimeout = TimeSpan.FromSeconds(5);
+
+        internal enum HeavyModManagerIpcStatus
+        {
+            NotRunning,
+            Delivered,
+            Rejected,
+            TimedOut,
+            Failed,
+        }
+
+        internal interface IHeavyModManagerIpc
+        {
+            HeavyModManagerIpcStatus SendMessage(string message, TimeSpan timeout);
+        }
 
         internal interface IManagedProcess : IDisposable
         {
@@ -63,6 +78,7 @@ namespace IndustrialPark
         }
 
         internal static IProcessController ProcessController { get; set; } = DefaultProcessController.Instance;
+        internal static IHeavyModManagerIpc HeavyModManagerIpc { get; set; } = DefaultHeavyModManagerIpc.Instance;
 
         public static string FormatGameForHeavyModManager(GameVersion? game) => game switch
         {
@@ -154,9 +170,32 @@ namespace IndustrialPark
         public static void RunGame(GameVersion game, Platform platform, string hipFileName) =>
             RunGameAsync(game, platform, hipFileName).GetAwaiter().GetResult();
 
-        public static async Task RunGameAsync(GameVersion game, Platform platform, string hipFileName, CancellationToken cancellationToken = default)
+        public static Task RunGameAsync(GameVersion game, Platform platform, string hipFileName, CancellationToken cancellationToken = default) =>
+            RunGameAsync(
+                game,
+                platform,
+                hipFileName,
+                HeavyModManagerIpc,
+                ProcessController,
+                DolphinPath,
+                DefaultIpcTimeout,
+                cancellationToken);
+
+        internal static async Task RunGameAsync(
+            GameVersion game,
+            Platform platform,
+            string hipFileName,
+            IHeavyModManagerIpc heavyModManagerIpc,
+            IProcessController processController,
+            string dolphinPath,
+            TimeSpan? ipcTimeout = null,
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            var effectiveIpc = heavyModManagerIpc ?? DefaultHeavyModManagerIpc.Instance;
+            var effectiveProcessController = processController ?? DefaultProcessController.Instance;
+            TimeSpan effectiveIpcTimeout = ipcTimeout ?? DefaultIpcTimeout;
 
             var levelName = GetLevelNameFromHipPath(hipFileName);
             var rootFolderName = ResolveGameRootDirectory(hipFileName);
@@ -170,15 +209,39 @@ namespace IndustrialPark
             {
                 var modId = Path.GetFileNameWithoutExtension(rootFolderName);
                 var message = BuildHeavyModManagerRunCommand(game, platform, levelName, modId);
-                bool hmm = SendMessageToHeavyModManager(message);
-                if (hmm)
-                    return;
-                hmmMessage = "Heavy Mod Manager is not running.";
+                HeavyModManagerIpcStatus ipcStatus = await SendMessageToHeavyModManagerAsync(
+                    message,
+                    effectiveIpc,
+                    effectiveIpcTimeout,
+                    cancellationToken).ConfigureAwait(false);
+
+                switch (ipcStatus)
+                {
+                    case HeavyModManagerIpcStatus.Delivered:
+                        return;
+                    case HeavyModManagerIpcStatus.NotRunning:
+                        hmmMessage = "Heavy Mod Manager is not running.";
+                        break;
+                    case HeavyModManagerIpcStatus.Rejected:
+                        hmmMessage = "Heavy Mod Manager rejected the launch request.";
+                        break;
+                    case HeavyModManagerIpcStatus.TimedOut:
+                        throw new TimeoutException(
+                            $"Timed out after {effectiveIpcTimeout.TotalSeconds:0.#} seconds waiting for Heavy Mod Manager to respond. " +
+                            "Check whether Heavy Mod Manager is busy, hung, or showing a modal dialog, then try again.");
+                    case HeavyModManagerIpcStatus.Failed:
+                        hmmMessage = "Failed to communicate with Heavy Mod Manager.";
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unexpected Heavy Mod Manager IPC status: {ipcStatus}.");
+                }
             }
             else
             {
                 hmmMessage = "Heavy Mod Manager mod not identified.";
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (!Directory.Exists(filesPath) || !File.Exists(dolPath))
                 throw new Exception($"{hmmMessage}\nCould not find necessary game files for launching Dolphin.");
@@ -187,9 +250,9 @@ namespace IndustrialPark
             if (string.IsNullOrEmpty(iniFileName) || !File.Exists(iniFileName))
                 throw new Exception($"{hmmMessage}\nCould not find necessary game files for launching Dolphin.");
 
-            if (!string.IsNullOrEmpty(DolphinPath) && File.Exists(DolphinPath))
+            if (!string.IsNullOrEmpty(dolphinPath) && File.Exists(dolphinPath))
             {
-                bool closed = await CloseDolphinAsync(DefaultCloseTimeout, cancellationToken).ConfigureAwait(false);
+                bool closed = await CloseDolphinAsync(DefaultCloseTimeout, effectiveProcessController, cancellationToken).ConfigureAwait(false);
                 if (!closed)
                     throw new TimeoutException("Timed out waiting for Dolphin to close.");
 
@@ -201,11 +264,11 @@ namespace IndustrialPark
                 {
                     var startInfo = new ProcessStartInfo
                     {
-                        FileName = DolphinPath,
+                        FileName = dolphinPath,
                     };
                     startInfo.ArgumentList.Add(dolPath);
 
-                    using var result = ProcessController.Start(startInfo);
+                    using var result = effectiveProcessController.Start(startInfo);
                     if (result != null)
                     {
                         launched = true;
@@ -379,7 +442,13 @@ namespace IndustrialPark
             }
         }
 
-        public static async Task<bool> CloseDolphinAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        public static Task<bool> CloseDolphinAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+            CloseDolphinAsync(timeout, ProcessController, cancellationToken);
+
+        private static async Task<bool> CloseDolphinAsync(
+            TimeSpan? timeout,
+            IProcessController processController,
+            CancellationToken cancellationToken)
         {
             TimeSpan effectiveTimeout = timeout ?? DefaultCloseTimeout;
             if (effectiveTimeout <= TimeSpan.Zero)
@@ -390,7 +459,7 @@ namespace IndustrialPark
             using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
-            var processes = ProcessController.GetProcessesByName("Dolphin");
+            var processes = (processController ?? DefaultProcessController.Instance).GetProcessesByName("Dolphin");
             try
             {
                 foreach (var p in processes)
@@ -436,7 +505,9 @@ namespace IndustrialPark
             }
         }
 
-        private const int WM_COPYDATA = 0x004A;
+        private const uint WM_COPYDATA = 0x004A;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
+        internal const int ERROR_TIMEOUT = 1460;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct COPYDATASTRUCT
@@ -449,32 +520,137 @@ namespace IndustrialPark
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, ref COPYDATASTRUCT lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd,
+            uint Msg,
+            IntPtr wParam,
+            ref COPYDATASTRUCT lParam,
+            uint fuFlags,
+            uint uTimeout,
+            out IntPtr lpdwResult);
 
-        public static bool SendMessageToHeavyModManager(string message)
+        private sealed class DefaultHeavyModManagerIpc : IHeavyModManagerIpc
         {
-            IntPtr window = FindWindow(null, "Heavy Mod Manager");
+            public static readonly DefaultHeavyModManagerIpc Instance = new();
 
-            if (window == IntPtr.Zero)
-                return false;
+            public HeavyModManagerIpcStatus SendMessage(string message, TimeSpan timeout)
+            {
+                ArgumentNullException.ThrowIfNull(message);
+                uint timeoutMs = ToWin32TimeoutMilliseconds(timeout);
 
-            IntPtr textPtr = Marshal.StringToHGlobalUni(message);
+                IntPtr window = FindWindow(null, "Heavy Mod Manager");
+                if (window == IntPtr.Zero)
+                    return HeavyModManagerIpcStatus.NotRunning;
 
+                IntPtr textPtr = Marshal.StringToHGlobalUni(message);
+
+                try
+                {
+                    var data = new COPYDATASTRUCT
+                    {
+                        dwData = IntPtr.Zero,
+                        cbData = (message.Length + 1) * sizeof(char),
+                        lpData = textPtr
+                    };
+
+                    IntPtr sendResult = SendMessageTimeout(
+                        window,
+                        WM_COPYDATA,
+                        IntPtr.Zero,
+                        ref data,
+                        SMTO_ABORTIFHUNG,
+                        timeoutMs,
+                        out IntPtr messageResult);
+
+                    int lastError = sendResult == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+                    return InterpretSendMessageTimeoutResult(sendResult, messageResult, lastError);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(textPtr);
+                }
+            }
+        }
+
+        internal static uint ToWin32TimeoutMilliseconds(TimeSpan timeout)
+        {
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            double totalMs = Math.Ceiling(timeout.TotalMilliseconds);
+            if (totalMs >= uint.MaxValue)
+                return uint.MaxValue;
+
+            return (uint)Math.Max(1, totalMs);
+        }
+
+        internal static HeavyModManagerIpcStatus InterpretSendMessageTimeoutResult(
+            IntPtr sendResult,
+            IntPtr messageResult,
+            int lastWin32Error)
+        {
+            if (sendResult == IntPtr.Zero)
+                return lastWin32Error == ERROR_TIMEOUT
+                    ? HeavyModManagerIpcStatus.TimedOut
+                    : HeavyModManagerIpcStatus.Failed;
+
+            return messageResult != IntPtr.Zero
+                ? HeavyModManagerIpcStatus.Delivered
+                : HeavyModManagerIpcStatus.Rejected;
+        }
+
+        public static bool SendMessageToHeavyModManager(string message) =>
+            SendMessageToHeavyModManager(message, DefaultIpcTimeout) == HeavyModManagerIpcStatus.Delivered;
+
+        internal static HeavyModManagerIpcStatus SendMessageToHeavyModManager(string message, TimeSpan timeout)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            return (HeavyModManagerIpc ?? DefaultHeavyModManagerIpc.Instance).SendMessage(message, timeout);
+        }
+
+        internal static Task<HeavyModManagerIpcStatus> SendMessageToHeavyModManagerAsync(
+            string message,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default) =>
+            SendMessageToHeavyModManagerAsync(
+                message,
+                HeavyModManagerIpc,
+                timeout ?? DefaultIpcTimeout,
+                cancellationToken);
+
+        private static async Task<HeavyModManagerIpcStatus> SendMessageToHeavyModManagerAsync(
+            string message,
+            IHeavyModManagerIpc heavyModManagerIpc,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var effectiveIpc = heavyModManagerIpc ?? DefaultHeavyModManagerIpc.Instance;
+            if (!cancellationToken.CanBeCanceled)
+                return effectiveIpc.SendMessage(message, timeout);
+
+            var ipcTask = Task.Run(() => effectiveIpc.SendMessage(message, timeout), cancellationToken);
             try
             {
-                var data = new COPYDATASTRUCT
-                {
-                    dwData = IntPtr.Zero,
-                    cbData = (message.Length + 1) * sizeof(char),
-                    lpData = textPtr
-                };
-
-                return SendMessage(window, WM_COPYDATA, IntPtr.Zero, ref data) != IntPtr.Zero;
+                return await ipcTask.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                Marshal.FreeHGlobal(textPtr);
+                _ = ipcTask.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                throw;
             }
         }
 
