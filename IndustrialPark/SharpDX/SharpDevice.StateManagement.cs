@@ -99,6 +99,62 @@ public partial class SharpDevice
     private BlendState CreateBlendState(BlendStateDescription description, bool selectionMaskMode) =>
         _d3d11StateCache.CreateBlendState(Device, description, selectionMaskMode);
 
+    private void InitializeDepthStates()
+    {
+        _defaultDepthState = new DepthStencilState(Device, DepthStencilStateDescription.Default());
+
+        var noDepthDescription = DepthStencilStateDescription.Default();
+        noDepthDescription.IsDepthEnabled = false;
+
+        _noDepthState = new DepthStencilState(Device, noDepthDescription);
+
+        var readOnlyDescription = DepthStencilStateDescription.Default();
+        readOnlyDescription.DepthWriteMask = DepthWriteMask.Zero;
+
+        _readOnlyDepthState = new DepthStencilState(Device, readOnlyDescription);
+        readOnlyDescription.DepthComparison = Comparison.LessEqual;
+        _dualPassDepthState = new DepthStencilState(Device, readOnlyDescription);
+
+        _depthState = _defaultDepthState;
+    }
+
+    private void InitializeBlendStates()
+    {
+        var defaultDescription = BlendStateDescription.Default();
+        _defaultBlendState = CreateBlendState(defaultDescription, selectionMaskMode: false);
+        _defaultSelectionMaskBlendState = CreateBlendState(defaultDescription, selectionMaskMode: true);
+
+        var alphaDescription = BlendStateDescription.Default();
+        var alphaTarget = alphaDescription.RenderTarget[0];
+
+        alphaTarget.IsBlendEnabled = true;
+        alphaTarget.BlendOperation = BlendOperation.Add;
+        alphaTarget.SourceBlend = BlendOption.SourceAlpha;
+        alphaTarget.DestinationBlend = BlendOption.InverseSourceAlpha;
+        alphaTarget.SourceAlphaBlend = BlendOption.One;
+        alphaTarget.DestinationAlphaBlend = BlendOption.InverseSourceAlpha;
+
+        alphaDescription.RenderTarget[0] = alphaTarget;
+        _alphaBlendState = CreateBlendState(alphaDescription, selectionMaskMode: false);
+        _alphaSelectionMaskBlendState = CreateBlendState(alphaDescription, selectionMaskMode: true);
+
+        var additiveDescription = BlendStateDescription.Default();
+        var additiveTarget = additiveDescription.RenderTarget[0];
+
+        additiveTarget.IsBlendEnabled = true;
+        additiveTarget.BlendOperation = BlendOperation.Add;
+        additiveTarget.SourceBlend = BlendOption.SourceAlpha;
+        additiveTarget.SourceAlphaBlend = BlendOption.SourceAlpha;
+        additiveTarget.DestinationBlend = BlendOption.One;
+        additiveTarget.DestinationAlphaBlend = BlendOption.One;
+
+        additiveDescription.RenderTarget[0] = additiveTarget;
+        _additiveBlendState = CreateBlendState(additiveDescription, selectionMaskMode: false);
+        _additiveSelectionMaskBlendState = CreateBlendState(additiveDescription, selectionMaskMode: true);
+
+        _blendState = _defaultBlendState;
+    }
+
     public void SetDefaultBlendState()
     {
         _blendState = SelectionMaskMode ? _defaultSelectionMaskBlendState : _defaultBlendState;

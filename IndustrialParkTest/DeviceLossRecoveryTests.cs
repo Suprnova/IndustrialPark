@@ -1623,4 +1623,24 @@ public class DeviceLossRecoveryTests
         renderer.RequestManualDeviceReset();
         Assert.Single(stateHistory);
     }
+
+    [Fact]
+    public void SharpDevice_RecreateDevice_ThrowsObjectDisposedExceptionAfterDispose()
+    {
+        var resizeHost = new HeadlessResizeHost();
+        var device = CreateHeadlessSharpDevice(resizeHost);
+        device.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => device.RecreateDevice());
+    }
+
+    [Fact]
+    public void SharpDevice_RecreateDevice_ThrowsInvalidOperationExceptionWhenControlIsNull()
+    {
+        var resizeHost = new HeadlessResizeHost();
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+
+        Assert.Null(device.Control);
+        Assert.Throws<InvalidOperationException>(() => device.RecreateDevice());
+    }
 }
