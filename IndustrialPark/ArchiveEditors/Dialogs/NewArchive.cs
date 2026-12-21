@@ -5,10 +5,10 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class NewArchive : Form
     {
-        public static (Platform platform, GameVersion game, DateTime fileDate, string dateString, bool addDefaultAssets, bool autoLayers)? GetNewArchive()
+        public static (Platform platform, GameVersion game, DateTime fileDate, string dateString, bool addDefaultAssets, bool autoLayers)? GetNewArchive(IWin32Window owner = null)
         {
             using NewArchive newArchive = new NewArchive();
-            if (newArchive.ShowDialog() == DialogResult.OK)
+            if (newArchive.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                 return (
                     newArchive.platform,
                     newArchive.game,
@@ -20,10 +20,10 @@ namespace IndustrialPark.ArchiveEditors
             return null;
         }
 
-        public static (Platform newPlatform, GameVersion newGame, DateTime fileDate, string dateString)? GetExistingArchive(Platform previousPlatform, GameVersion previousGame, int previousDate, string previousDateString)
+        public static (Platform newPlatform, GameVersion newGame, DateTime fileDate, string dateString)? GetExistingArchive(Platform previousPlatform, GameVersion previousGame, int previousDate, string previousDateString, IWin32Window owner = null)
         {
             using NewArchive newArchive = new NewArchive(previousPlatform, previousGame, previousDate, previousDateString);
-            if (newArchive.ShowDialog() == DialogResult.OK)
+            if (newArchive.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                 return (
                     newArchive.platform,
                     newArchive.game,

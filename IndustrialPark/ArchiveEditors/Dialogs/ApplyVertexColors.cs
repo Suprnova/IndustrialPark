@@ -56,10 +56,10 @@ namespace IndustrialPark.ArchiveEditors
                 numericUpDownZ.Value);
         }
 
-        public static (Vector4?, Operation) GetColor()
+        public static (Vector4?, Operation) GetColor(IWin32Window owner = null)
         {
             using ApplyVertexColors edit = new ApplyVertexColors();
-            edit.ShowDialog();
+            edit.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
             if (edit.OK)
                 return (new Vector4((float)edit.numericUpDownX.Value, (float)edit.numericUpDownY.Value, (float)edit.numericUpDownZ.Value, (float)edit.numericUpDownW.Value),

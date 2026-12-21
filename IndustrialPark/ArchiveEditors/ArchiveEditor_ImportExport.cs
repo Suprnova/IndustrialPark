@@ -49,7 +49,7 @@ public partial class ArchiveEditor
                 showInvalidFile: message => MessageBox.Show(message),
                 showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 onEditorUpdate: () => OnEditorUpdate(),
-                resolveAmbiguousGame: candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates))),
+                resolveAmbiguousGame: candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates, this))),
             requireArchive: true);
     }
 
@@ -89,7 +89,7 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Import Multiple Assets", () =>
             importExportCoordinator.ImportMultipleAssetsAsync(
-                promptRecords: targetArchive => ArchiveEditors.AddMultipleAssets.GetAssets(targetArchive.Game, targetArchive.Platform),
+                promptRecords: targetArchive => ArchiveEditors.AddMultipleAssets.GetAssets(targetArchive.Game, targetArchive.Platform, this),
                 confirmAssetTypes: ConfirmAssetTypes,
                 getSelectedLayerIndex: () => SelectedLayerIndex,
                 showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
@@ -144,7 +144,7 @@ public partial class ArchiveEditor
                         .Select(a => new AssetTypeContainer(a))
                         .OrderBy(t => t.ToString())
                         .ToArray();
-                    var applyScale = ApplyScale.GetScaleWithAssets(assetTypes);
+                    var applyScale = ApplyScale.GetScaleWithAssets(assetTypes, this);
                     if (!applyScale.HasValue)
                         return null;
 

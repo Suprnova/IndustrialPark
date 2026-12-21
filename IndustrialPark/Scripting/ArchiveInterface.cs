@@ -23,8 +23,8 @@ public class ArchiveInterface
         var openResult = Archive.Open(fileName, new ArchiveOpenOptions
         {
             KnownPlatform = platform,
-            ResolveUnknownGame = ChooseGame.GetGame,
-            ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform
+            ResolveUnknownGame = candidates => ChooseGame.GetGame(candidates),
+            ResolveUnknownPlatform = () => ChoosePlatformDialog.GetPlatform()
         });
 
         Archive = openResult.Archive;

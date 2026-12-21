@@ -31,10 +31,10 @@ namespace IndustrialPark.ArchiveEditors
 
         private Platform platform = Platform.GameCube;
 
-        public static Platform? GetPlatform()
+        public static Platform? GetPlatform(IWin32Window owner = null)
         {
             using (var dialog = new ChoosePlatformDialog())
-                if (dialog.ShowDialog() == DialogResult.OK)
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                     return dialog.platform;
             return null;
         }

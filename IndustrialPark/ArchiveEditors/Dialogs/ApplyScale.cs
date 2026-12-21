@@ -115,10 +115,10 @@ namespace IndustrialPark.ArchiveEditors
             return converted;
         }
 
-        public static Vector3? GetVector(bool isRotation)
+        public static Vector3? GetVector(bool isRotation, IWin32Window owner = null)
         {
             using ApplyScale edit = new ApplyScale(false, isRotation);
-            edit.ShowDialog();
+            edit.ShowDialog(ModalOwnerResolver.Resolve(owner));
             return edit.CommitIfAccepted();
         }
 
@@ -137,10 +137,10 @@ namespace IndustrialPark.ArchiveEditors
             return SaveValues();
         }
 
-        public static (Vector3, IReadOnlyCollection<AssetType>, bool, bool)? GetScaleWithAssets(IEnumerable<AssetTypeContainer> assetTypes)
+        public static (Vector3, IReadOnlyCollection<AssetType>, bool, bool)? GetScaleWithAssets(IEnumerable<AssetTypeContainer> assetTypes, IWin32Window owner = null)
         {
             using ApplyScale edit = new ApplyScale(assetTypes);
-            edit.ShowDialog();
+            edit.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
             if (edit.CommitIfAccepted() is Vector3 savedValue)
                 return (savedValue, edit.GetAssetTypes(), edit.checkBoxBakeScales.Checked, edit.checkBoxBakeNpcScales.Checked);

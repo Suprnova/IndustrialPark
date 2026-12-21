@@ -343,7 +343,7 @@ namespace IndustrialPark
             if (listBoxTemplates.SelectedItem is not string currentName)
                 return;
 
-            string newName = EditName.GetName(currentName, "Template Name", out bool okED);
+            string newName = EditName.GetName(currentName, "Template Name", out bool okED, this);
 
             if (okED)
             {

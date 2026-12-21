@@ -35,7 +35,7 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = filter
             };
 
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
+            if (openFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 AddFiles(openFileDialog.FileNames);
         }
 
@@ -82,7 +82,7 @@ namespace IndustrialPark.ArchiveEditors
                 return (null, false);
 
             using ImportTextures a = new ImportTextures();
-            if (a.ShowDialog(owner) != DialogResult.OK)
+            if (a.ShowDialog(ModalOwnerResolver.Resolve(owner)) != DialogResult.OK)
                 return (null, false);
 
             List<string> filePaths = [.. a.filePaths];

@@ -12,10 +12,10 @@ namespace IndustrialPark
             textBox1.Text = oldName;
         }
 
-        public static string GetName(string oldName, string windowText, out bool OKed)
+        public static string GetName(string oldName, string windowText, out bool OKed, IWin32Window owner = null)
         {
             using EditName edit = new EditName(oldName, windowText);
-            edit.ShowDialog();
+            edit.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
             OKed = edit.OKed;
 

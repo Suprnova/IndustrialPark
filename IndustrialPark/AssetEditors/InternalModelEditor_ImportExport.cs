@@ -102,7 +102,7 @@ namespace IndustrialPark.ArchiveEditors
             long generation = AssetGeneration;
             AssetHost expectedHost = assetHost;
 
-            (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
+            (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget(this);
 
             if (!ok || !CanContinueModalAction(generation, expectedHost))
                 return;

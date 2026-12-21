@@ -165,10 +165,10 @@ namespace IndustrialPark.ArchiveEditors
             return material.materialStruct != null ? material.ToString() : null;
         }
 
-        public static Material_0007[] GetMaterials(Material_0007[] materials)
+        public static Material_0007[] GetMaterials(Material_0007[] materials, IWin32Window owner = null)
         {
             using MaterialEffectEditor materialEffectEditor = new MaterialEffectEditor(materials);
-            DialogResult result = materialEffectEditor.ShowDialog();
+            DialogResult result = materialEffectEditor.ShowDialog(ModalOwnerResolver.Resolve(owner));
             return CommitEditedMaterials([.. materialEffectEditor.listBoxMaterials.Items.Cast<Material_0007>()], result);
         }
 

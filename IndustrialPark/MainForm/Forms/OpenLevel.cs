@@ -236,7 +236,7 @@ namespace IndustrialPark
                 dialog.Filter = "HIP Files|*.hip";
                 dialog.Title = "Please choose a HIP file";
 
-                if (dialog.ShowDialog() == DialogResult.OK)
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 {
                     txtHIP.Text = dialog.FileName;
                     chkHIP.Checked = true;
@@ -268,7 +268,7 @@ namespace IndustrialPark
                 dialog.Filter = "HOP Files|*.hop";
                 dialog.Title = "Please choose a HOP file";
 
-                if (dialog.ShowDialog() == DialogResult.OK)
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 {
                     txtHOP.Text = dialog.FileName;
                     chkHOP.Checked = true;
@@ -298,7 +298,7 @@ namespace IndustrialPark
             dialog.Filter = "BOOT HIP Files|BOOT.hip";
             dialog.Title = "Please choose a BOOT.HIP file";
 
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 txtBOOT.Text = dialog.FileName;
                 chkBOOT.Checked = true;
@@ -332,7 +332,7 @@ namespace IndustrialPark
             dialog.Title = "Please choose one or more localization HIP files";
             dialog.Multiselect = true;
 
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 AddLocalizationPaths(dialog.FileNames);
                 RefreshImportButtonState();

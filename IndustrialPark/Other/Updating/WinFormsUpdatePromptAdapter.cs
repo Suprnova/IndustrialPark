@@ -77,28 +77,13 @@ namespace IndustrialPark
                 ? control
                 : null;
 
-        private static bool ShowConfirmDialog(IWin32Window owner, string message, string title)
-        {
-            DialogResult result = owner != null
-                ? MessageBox.Show(owner, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information)
-                : MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-            return result == DialogResult.Yes;
-        }
+        private static bool ShowConfirmDialog(IWin32Window owner, string message, string title) =>
+            MessageBox.Show(owner, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
 
-        private static void ShowInfoDialog(IWin32Window owner, string message)
-        {
-            if (owner != null)
-                MessageBox.Show(owner, message);
-            else
-                MessageBox.Show(message);
-        }
+        private static void ShowInfoDialog(IWin32Window owner, string message) =>
+            MessageBox.Show(owner, message);
 
-        private static void ShowErrorDialog(IWin32Window owner, string message)
-        {
-            if (owner != null)
-                MessageBox.Show(owner, message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            else
-                MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        private static void ShowErrorDialog(IWin32Window owner, string message) =>
+            MessageBox.Show(owner, message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 }

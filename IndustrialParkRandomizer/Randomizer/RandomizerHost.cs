@@ -171,8 +171,8 @@ namespace IndustrialPark.Randomizer
             this.checkForUpdatesOnEditorFiles = checkForUpdatesOnEditorFiles;
             this.checkForUpdatesOnEditorFilesAsync = checkForUpdatesOnEditorFilesAsync
                 ?? (ct => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct, owner: owner));
-            this.resolveUnknownGameDialog = resolveUnknownGameDialog ?? ChooseGame.GetGame;
-            this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? ChoosePlatformDialog.GetPlatform;
+            this.resolveUnknownGameDialog = resolveUnknownGameDialog ?? (candidates => ChooseGame.GetGame(candidates, owner));
+            this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? (() => ChoosePlatformDialog.GetPlatform(owner));
             this.showDiagnosticMessage = showDiagnosticMessage ?? CreateDefaultDiagnosticMessageHandler(owner);
             this.marshalGame = marshalGame ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
             this.marshalPlatform = marshalPlatform ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
@@ -215,10 +215,8 @@ namespace IndustrialPark.Randomizer
 
         internal static void ShowErrorWithLiveOwner(Control owner, string message, string title)
         {
-            if (owner != null && !owner.IsDisposed && owner.IsHandleCreated)
-                MessageBox.Show(owner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            else
-                MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            IWin32Window liveOwner = owner != null && !owner.IsDisposed && owner.IsHandleCreated ? owner : null;
+            MessageBox.Show(liveOwner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         internal static void ShowStartupNotice(
@@ -249,13 +247,13 @@ namespace IndustrialPark.Randomizer
         internal static string ShowOpenFileDialog(IWin32Window owner, string filter, string title = null)
         {
             using var openFile = new OpenFileDialog { Filter = filter, Title = title ?? string.Empty };
-            return openFile.ShowDialog(owner) == DialogResult.OK ? openFile.FileName : null;
+            return openFile.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK ? openFile.FileName : null;
         }
 
         internal static string ShowSaveFileDialog(IWin32Window owner, string filter)
         {
             using var saveFile = new SaveFileDialog { Filter = filter };
-            return saveFile.ShowDialog(owner) == DialogResult.OK ? saveFile.FileName : null;
+            return saveFile.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK ? saveFile.FileName : null;
         }
 
         internal static void CloseProgressBarSafe(Control owner, ProgressBar progressBar)

@@ -301,10 +301,10 @@ public partial class MainForm : Form, IViewportHost
             TrySaveProjectInteractive);
     }
 
-    private static string SelectSaveProjectPath()
+    private string SelectSaveProjectPath()
     {
         using SaveFileDialog saveFile = new SaveFileDialog() { Filter = "JSON files|*.json" };
-        return saveFile.ShowDialog() == DialogResult.OK ? saveFile.FileName : null;
+        return saveFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK ? saveFile.FileName : null;
     }
 
     internal static void MarshalToUiThread(Control control, Action action) =>

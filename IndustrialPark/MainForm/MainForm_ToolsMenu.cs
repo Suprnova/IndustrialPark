@@ -92,7 +92,7 @@ public partial class MainForm
                 while (format == null)
                 {
                     bool ok;
-                    (ok, format, textureExtension) = Models.ChooseTarget.GetTarget();
+                    (ok, format, textureExtension) = Models.ChooseTarget.GetTarget(this);
 
                     if (!ok)
                     {
@@ -172,7 +172,7 @@ public partial class MainForm
     private void archiveComparerToolStripMenuItem_Click(object sender, EventArgs e)
     {
         using var comparer = new ArchiveComparerForm(Program.ArchiveManager);
-        comparer.ShowDialog();
+        comparer.ShowDialog(ModalOwnerResolver.Resolve(this));
     }
 
     private async void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
@@ -248,7 +248,7 @@ public partial class MainForm
             Title = "Please select your Dolphin executable or a shortcut"
         };
 
-        if (openFile.ShowDialog() == DialogResult.OK)
+        if (openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
         {
             RemoteControl.DolphinPath = openFile.FileName;
             MessageBox.Show($"Dolphin path set successfully:\n{RemoteControl.DolphinPath}", "Dolphin path set", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -316,7 +316,7 @@ public partial class MainForm
             selectPaths: () =>
             {
                 using var openFolder = new FolderBrowserDialog() { Multiselect = true };
-                return openFolder.ShowDialog() == DialogResult.OK ? openFolder.SelectedPaths : null;
+                return openFolder.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK ? openFolder.SelectedPaths : null;
             },
             setMenuEnabled: enabled =>
             {
@@ -358,8 +358,8 @@ public partial class MainForm
                 });
 
                 Func<IReadOnlyList<GameVersion>, GameVersion?> selectGame =
-                    candidates => UiThreadMarshaler.InvokeOrDefault(this, () => ChooseGame.GetGame(candidates), ct);
-                Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, ct);
+                    candidates => UiThreadMarshaler.InvokeOrDefault(this, () => ChooseGame.GetGame(candidates, this), ct);
+                Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, () => ChoosePlatformDialog.GetPlatform(this), ct);
 
                 return Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, ct), ct);
             },

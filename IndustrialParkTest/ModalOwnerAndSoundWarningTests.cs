@@ -3,11 +3,15 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Randomizer;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
@@ -68,7 +72,336 @@ public class ModalOwnerAndSoundWarningTests
 
             // Throwing preferred and disposed active/main return null.
             Assert.Null(ModalOwnerResolver.Resolve(throwingWindow, () => disposedForm, () => disposedForm));
+
+            // MessageBox.Show with a disposed Form owner falls back to a live owner via ModalOwnerResolver.
+            IWin32Window capturedOwner = null;
+            using (IndustrialPark.MessageBox.OverrideForTesting(
+                (resolvedOwner, _, _, _, _, _) =>
+                {
+                    capturedOwner = resolvedOwner;
+                    return DialogResult.OK;
+                },
+                preferred => ModalOwnerResolver.Resolve(preferred, () => liveForm, () => liveFallback)))
+            {
+                Assert.Equal(DialogResult.OK, IndustrialPark.MessageBox.Show(disposedForm, "disposed fallback"));
+                Assert.Same(liveForm, capturedOwner);
+            }
         });
+    }
+
+    [Fact]
+    public void MessageBox_AllOverloads_ResolvePreferredActiveAndMainOwners_AndForwardArguments()
+    {
+        var preferred = new StubWindow(new IntPtr(101));
+        var active = new StubWindow(new IntPtr(202));
+        var main = new StubWindow(new IntPtr(303));
+        var zeroHandle = new StubWindow(IntPtr.Zero);
+        var throwingWindow = new ThrowingWindow();
+
+        IWin32Window currentActive = active;
+        IWin32Window currentMain = main;
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon, MessageBoxDefaultButton? DefaultButton)>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, defaultButton) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon, defaultButton));
+                return DialogResult.Yes;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => currentActive, () => currentMain)))
+        {
+            // Ownerless overloads resolve active form when live.
+            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t1"));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t2", "c2", MessageBoxButtons.YesNo));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t3", "c3", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t4", "c4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3));
+
+            Assert.Equal(4, calls.Count);
+            Assert.All(calls, c => Assert.Same(active, c.Owner));
+            Assert.Equal(("t1", (string)null, (MessageBoxButtons?)null, (MessageBoxIcon?)null, (MessageBoxDefaultButton?)null), (calls[0].Text, calls[0].Caption, calls[0].Buttons, calls[0].Icon, calls[0].DefaultButton));
+            Assert.Equal(("t2", "c2", (MessageBoxButtons?)MessageBoxButtons.YesNo, (MessageBoxIcon?)null, (MessageBoxDefaultButton?)null), (calls[1].Text, calls[1].Caption, calls[1].Buttons, calls[1].Icon, calls[1].DefaultButton));
+            Assert.Equal(("t3", "c3", (MessageBoxButtons?)MessageBoxButtons.OKCancel, (MessageBoxIcon?)MessageBoxIcon.Warning, (MessageBoxDefaultButton?)null), (calls[2].Text, calls[2].Caption, calls[2].Buttons, calls[2].Icon, calls[2].DefaultButton));
+            Assert.Equal(("t4", "c4", (MessageBoxButtons?)MessageBoxButtons.YesNoCancel, (MessageBoxIcon?)MessageBoxIcon.Question, (MessageBoxDefaultButton?)MessageBoxDefaultButton.Button3), (calls[3].Text, calls[3].Caption, calls[3].Buttons, calls[3].Icon, calls[3].DefaultButton));
+
+            // Owned overloads prefer a live preferred owner over active and main.
+            calls.Clear();
+            IndustrialPark.MessageBox.Show(preferred, "o1");
+            IndustrialPark.MessageBox.Show(preferred, "o2", "oc2", MessageBoxButtons.OK);
+            IndustrialPark.MessageBox.Show(preferred, "o3", "oc3", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
+            IndustrialPark.MessageBox.Show(preferred, "o4", "oc4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            Assert.Equal(4, calls.Count);
+            Assert.All(calls, c => Assert.Same(preferred, c.Owner));
+
+            // Dead/throwing/null preferred owners fall back to active, and when active is dead fall back to main.
+            calls.Clear();
+            IndustrialPark.MessageBox.Show(zeroHandle, "dead-preferred");
+            IndustrialPark.MessageBox.Show(throwingWindow, "throwing-preferred", "cap", MessageBoxButtons.OK);
+            Assert.Equal(2, calls.Count);
+            Assert.All(calls, c => Assert.Same(active, c.Owner));
+
+            calls.Clear();
+            currentActive = throwingWindow;
+            IndustrialPark.MessageBox.Show("fallback-main-1");
+            IndustrialPark.MessageBox.Show(zeroHandle, "fallback-main-2", "cap", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Assert.Equal(2, calls.Count);
+            Assert.All(calls, c => Assert.Same(main, c.Owner));
+        }
+    }
+
+    [Fact]
+    public void MessageBox_AllOverloads_StartupNullOwnerFallback_DoesNotThrow()
+    {
+        var observedOwners = new List<IWin32Window>();
+        var zeroHandle = new StubWindow(IntPtr.Zero);
+        var throwingWindow = new ThrowingWindow();
+
+        // Simulate startup before any Form.ActiveForm or Program.MainForm exists.
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, _, _, _, _, _) =>
+            {
+                observedOwners.Add(resolvedOwner);
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => null, () => null)))
+        {
+            IndustrialPark.MessageBox.Show("startup1");
+            IndustrialPark.MessageBox.Show(null, "startup2");
+            IndustrialPark.MessageBox.Show("startup3", "Startup", MessageBoxButtons.OK);
+            IndustrialPark.MessageBox.Show(zeroHandle, "startup4", "Startup", MessageBoxButtons.OK);
+            IndustrialPark.MessageBox.Show("startup5", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            IndustrialPark.MessageBox.Show(throwingWindow, "startup6", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            IndustrialPark.MessageBox.Show("startup7", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
+            IndustrialPark.MessageBox.Show(null, "startup8", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
+        }
+
+        Assert.Equal(8, observedOwners.Count);
+        Assert.All(observedOwners, Assert.Null);
+    }
+
+    [Fact]
+    public void SharedPromptHosts_RouteNullOwnersThroughMessageBoxOwnerResolver()
+    {
+        var active = new StubWindow(new IntPtr(707));
+        var capturedOwners = new List<IWin32Window>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, _, _, _, _, _) =>
+            {
+                capturedOwners.Add(resolvedOwner);
+                return DialogResult.Yes;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => active, () => null)))
+        {
+            var updatePrompts = WinFormsUpdatePromptAdapter.CreateWinForms(owner: null);
+            Assert.True(updatePrompts.Confirm("Update?", "Updater"));
+            updatePrompts.ShowInfo("Up to date");
+            updatePrompts.ShowError("Failed");
+
+            WinFormsRandomizerHost.ShowErrorWithLiveOwner(owner: null, "Randomizer failed", "Error");
+            WinFormsRandomizerHost.CreateDefaultDiagnosticMessageHandler(owner: null)("Diagnostic notice");
+        }
+
+        Assert.Equal(5, capturedOwners.Count);
+        Assert.All(capturedOwners, owner => Assert.Same(active, owner));
+    }
+
+    [Fact]
+    public void ProductionSource_HasNoOwnerlessShowDialogOrDirectSystemMessageBoxCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string[] projectDirs =
+        [
+            Path.Combine(repoRoot, "IndustrialPark"),
+            Path.Combine(repoRoot, "IndustrialParkRandomizer"),
+        ];
+
+        var ownerlessShowDialogRegex = new Regex(@"\.\s*ShowDialog\s*\(\s*\)", RegexOptions.Compiled);
+        var directSystemMessageBoxRegex = new Regex(@"System\s*\.\s*Windows\s*\.\s*Forms\s*\.\s*MessageBox\s*\.\s*Show\b", RegexOptions.Compiled);
+        string allowedMessageBoxFile = Path.GetFullPath(Path.Combine(repoRoot, "IndustrialPark", "Other", "MessageBox.cs"));
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+
+        foreach (string projectDir in projectDirs)
+        {
+            Assert.True(Directory.Exists(projectDir), $"Expected project directory to exist: {projectDir}");
+
+            foreach (string file in Directory.EnumerateFiles(projectDir, "*.cs", SearchOption.AllDirectories))
+            {
+                string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+                if (IsBuildArtifactPath(relativePath))
+                    continue;
+
+                scannedFiles++;
+                string source = StripCSharpComments(File.ReadAllText(file));
+                string[] lines = source.Split('\n');
+
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (ownerlessShowDialogRegex.IsMatch(lines[i]))
+                        violations.Add($"{relativePath}:{i + 1}: ownerless ShowDialog() call");
+
+                    if (!string.Equals(Path.GetFullPath(file), allowedMessageBoxFile, StringComparison.OrdinalIgnoreCase) &&
+                        directSystemMessageBoxRegex.IsMatch(lines[i]))
+                    {
+                        violations.Add($"{relativePath}:{i + 1}: direct System.Windows.Forms.MessageBox.Show call outside IndustrialPark/Other/MessageBox.cs");
+                    }
+                }
+            }
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files.");
+        Assert.True(violations.Count == 0, "Modal ownership policy violations found:\n" + string.Join("\n", violations));
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "IndustrialPark.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException($"Could not locate IndustrialPark.sln above '{AppContext.BaseDirectory}'.");
+    }
+
+    private static bool IsBuildArtifactPath(string relativePath)
+    {
+        string[] segments = relativePath.Split('/');
+        return segments.Any(segment =>
+            segment.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+            segment.Equals("obj", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string StripCSharpComments(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        bool inLineComment = false;
+        bool inBlockComment = false;
+        bool inString = false;
+        bool inVerbatimString = false;
+        bool inChar = false;
+
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            char next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+            if (inLineComment)
+            {
+                if (c == '\n')
+                {
+                    inLineComment = false;
+                    sb.Append('\n');
+                }
+                continue;
+            }
+
+            if (inBlockComment)
+            {
+                if (c == '*' && next == '/')
+                {
+                    inBlockComment = false;
+                    i++;
+                }
+                else if (c == '\n')
+                {
+                    sb.Append('\n');
+                }
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                sb.Append(c);
+                if (c == '"')
+                {
+                    if (next == '"')
+                    {
+                        sb.Append(next);
+                        i++;
+                    }
+                    else
+                    {
+                        inVerbatimString = false;
+                    }
+                }
+                continue;
+            }
+
+            if (inString)
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                {
+                    sb.Append(next);
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+                continue;
+            }
+
+            if (inChar)
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                {
+                    sb.Append(next);
+                    i++;
+                }
+                else if (c == '\'')
+                {
+                    inChar = false;
+                }
+                continue;
+            }
+
+            if (c == '/' && next == '/')
+            {
+                inLineComment = true;
+                i++;
+                continue;
+            }
+
+            if (c == '/' && next == '*')
+            {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+
+            if (c == '@' && next == '"')
+            {
+                inVerbatimString = true;
+                sb.Append(c);
+                sb.Append(next);
+                i++;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                sb.Append(c);
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                sb.Append(c);
+                continue;
+            }
+
+            sb.Append(c);
+        }
+
+        return sb.ToString();
     }
 
     #endregion
