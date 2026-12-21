@@ -40,7 +40,7 @@ namespace IndustrialPark.ArchiveEditors
             if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
-            (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
+            (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget(this);
 
             if (!ok || Lifecycle.IsClosed || IsDisposed)
                 return;

@@ -185,7 +185,7 @@ namespace IndustrialPark.ArchiveEditors
 
             long generation = AssetGeneration;
             AssetHost expectedHost = assetHost;
-            var (color, operation) = ApplyVertexColors.GetColor();
+            var (color, operation) = ApplyVertexColors.GetColor(this);
             if (!color.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
@@ -199,7 +199,7 @@ namespace IndustrialPark.ArchiveEditors
 
             long generation = AssetGeneration;
             AssetHost expectedHost = assetHost;
-            var factor = ApplyScale.GetVector(true);
+            var factor = ApplyScale.GetVector(true, this);
             if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
@@ -213,7 +213,7 @@ namespace IndustrialPark.ArchiveEditors
 
             long generation = AssetGeneration;
             AssetHost expectedHost = assetHost;
-            var factor = ApplyScale.GetVector(false);
+            var factor = ApplyScale.GetVector(false, this);
             if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
                 return;
 
@@ -233,7 +233,7 @@ namespace IndustrialPark.ArchiveEditors
                 return;
             }
 
-            var materials = MaterialEffectEditor.GetMaterials(currentMaterials);
+            var materials = MaterialEffectEditor.GetMaterials(currentMaterials, this);
             if (materials == null || !CanContinueModalAction(generation, expectedHost))
                 return;
 

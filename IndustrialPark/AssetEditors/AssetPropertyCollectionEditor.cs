@@ -45,10 +45,12 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         var editorService = provider?.GetService(typeof(ICollectionEditorService)) as ICollectionEditorService;
         Platform? platform = CollectionEditorContextResolver.ResolvePlatform(context?.Instance, provider);
+        var owner = provider?.GetService(typeof(System.Windows.Forms.IWin32Window)) as System.Windows.Forms.IWin32Window
+            ?? provider as System.Windows.Forms.IWin32Window;
         Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor =
             editorService != null
                 ? editorService.EditCollection
-                : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts);
+                : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts, owner);
 
         List<Physical.IParticleSystemAsset> particleTargets = MultiTargetEditorHelper.UnwrapTargets(context?.Instance)
             .OfType<Physical.IParticleSystemAsset>()

@@ -148,10 +148,10 @@ namespace IndustrialPark.ArchiveEditors
             base.OnFormClosed(e);
         }
 
-        public static Link[] GetLinks(GameVersion game, Link[] links, LinkType linkType, uint thisAssetID)
+        public static Link[] GetLinks(GameVersion game, Link[] links, LinkType linkType, uint thisAssetID, IWin32Window owner = null)
         {
             using LinkEditor linkEditor = new LinkEditor(game, links, linkType, thisAssetID);
-            if (linkEditor.ShowDialog() == DialogResult.OK)
+            if (linkEditor.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                 return LinkEditorCoordinator.FinalizeLinks(linkEditor.listBoxLinks.Items.Cast<Link>(), linkType);
 
             return null;

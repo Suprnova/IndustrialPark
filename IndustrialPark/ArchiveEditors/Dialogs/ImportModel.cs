@@ -26,7 +26,7 @@ public partial class ImportModel : Form
             return null;
 
         using ImportModel a = new ImportModel(game, platform, null);
-        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+        if (a.ShowDialog(ModalOwnerResolver.Resolve(owner)) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
             return null;
 
         List<string> filePaths = [.. a.filePaths];
@@ -79,7 +79,7 @@ public partial class ImportModel : Form
             return null;
 
         using ImportModel a = new ImportModel(game, platform, assetType);
-        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+        if (a.ShowDialog(ModalOwnerResolver.Resolve(owner)) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
             return null;
 
         string filePath = a.filePaths[0];
@@ -334,7 +334,7 @@ public partial class ImportModel : Form
             Filter = GetImportFilter()
         };
 
-        if (openFileDialog.ShowDialog() == DialogResult.OK)
+        if (openFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
         {
             ApplyDroppedFiles(filePaths, isReplacing ? [openFileDialog.FileName] : openFileDialog.FileNames, isReplacing);
             UpdateListBox();

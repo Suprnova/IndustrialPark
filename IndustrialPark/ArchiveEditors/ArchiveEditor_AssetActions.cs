@@ -33,13 +33,13 @@ public partial class ArchiveEditor
             targetArchive,
             SelectedLayerIndex,
             canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
-            showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform),
+            showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, owner: this),
             showOverwriteDialog: r => MessageBox.Show(
                 $"Archive already contains asset with id [{r.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.",
                 "Asset already exists",
                 MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Warning),
-            showRetryHeaderDialog: r => AssetHeader.GetAsset(r.Game ?? targetArchive.Game, r.Platform ?? targetArchive.Platform, r),
+            showRetryHeaderDialog: r => AssetHeader.GetAsset(r.Game ?? targetArchive.Game, r.Platform ?? targetArchive.Platform, r, this),
             confirmAssetType: kind => ConfirmAssetTypes([kind]),
             beginTransactionScope: BeginTransactionScope);
 
@@ -170,7 +170,7 @@ public partial class ArchiveEditor
         PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
             targetArchive.AutoLayers, SelectedLayerIndex, targetArchive.Platform, targetArchive.Game,
             UpdateReferencesOnCopy, ReplaceAssetsOnPaste, targetArchive.ContainsAsset,
-            () => System.Windows.Forms.MessageBox.Show(this,
+            () => MessageBox.Show(this,
                 "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
                 "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3) switch
             {
@@ -212,7 +212,7 @@ public partial class ArchiveEditor
             return false;
 
         var warning = GetAssetTypeWarning(archive.Game, types);
-        return warning == null || System.Windows.Forms.MessageBox.Show(this, warning + "\n\nDo you want to proceed anyway?", "Asset type compatibility",
+        return warning == null || MessageBox.Show(this, warning + "\n\nDo you want to proceed anyway?", "Asset type compatibility",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
@@ -304,13 +304,14 @@ public partial class ArchiveEditor
                 showInitialHeaderDialog: initialRecord => AssetHeader.GetAsset(
                     targetArchive.Game,
                     targetArchive.Platform,
-                    initialRecord),
+                    initialRecord,
+                    this),
                 showOverwriteDialog: r => MessageBox.Show(
                     $"Archive already contains asset with id [{r.AssetID:X8}]: {targetArchive.GetHost(r.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.",
                     "Asset already exists",
                     MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Warning),
-                showRetryHeaderDialog: r => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, r),
+                showRetryHeaderDialog: r => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, r, this),
                 confirmAssetType: kind => ConfirmAssetTypes([kind]),
                 beginTransactionScope: BeginTransactionScope,
                 updateReferences: UpdateReferencesOnCopy,

@@ -78,11 +78,11 @@ namespace IndustrialPark.ArchiveEditors
 
         private GameVersion game = GameVersion.TSSM;
 
-        public static GameVersion? GetGame(IReadOnlyList<GameVersion> candidates = null)
+        public static GameVersion? GetGame(IReadOnlyList<GameVersion> candidates = null, IWin32Window owner = null)
         {
             using (var dialog = new ChooseGame(candidates))
             {
-                if (dialog.ShowDialog() == DialogResult.OK)
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                     return dialog.game;
                 return null;
             }

@@ -34,7 +34,7 @@ public partial class ArchiveEditor
             saveAsync: () => SaveAsync(),
             promptNewArchive: () =>
             {
-                var result = NewArchive.GetNewArchive();
+                var result = NewArchive.GetNewArchive(this);
                 return result.HasValue
                     ? new NewArchiveSpec(result.Value.platform, result.Value.game, result.Value.fileDate, result.Value.dateString, result.Value.autoLayers, result.Value.addDefaultAssets)
                     : null;
@@ -158,8 +158,8 @@ public partial class ArchiveEditor
                     Subscriptions = false,
                     PreDecodeTextures = true,
                     KnownPlatform = knownPlatform,
-                    ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates)),
-                    ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
+                    ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates, this)),
+                    ResolveUnknownPlatform = () => InvokeOnUiThread(() => ChoosePlatformDialog.GetPlatform(this)),
                     ProgressBar = progressAdapter,
                     Host = WinFormsArchiveHost.Instance
                 });
@@ -251,7 +251,7 @@ public partial class ArchiveEditor
             path: path,
             createBackupSetting: CreateBackupWhenSaving,
             fileExists: File.Exists,
-            promptBackupChoice: localFileName => MapYesNoCancel(System.Windows.Forms.MessageBox.Show(
+            promptBackupChoice: localFileName => MapYesNoCancel(MessageBox.Show(
                 this,
                 $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
                 "Create Backup",

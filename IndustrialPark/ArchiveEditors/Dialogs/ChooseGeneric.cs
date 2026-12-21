@@ -7,12 +7,12 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class ChooseGeneric<T> : Form where T : Enum
     {
-        public static (T selected, bool ok) Get() => Get(Enum.GetValues(typeof(T)).Cast<T>());
+        public static (T selected, bool ok) Get(IWin32Window owner = null) => Get(Enum.GetValues(typeof(T)).Cast<T>(), owner);
 
-        public static (T selected, bool ok) Get(IEnumerable<T> options)
+        public static (T selected, bool ok) Get(IEnumerable<T> options, IWin32Window owner = null)
         {
             using var dialog = new ChooseGeneric<T>(options);
-            return dialog.ShowDialog() == DialogResult.OK ? ((T)dialog.Selection, true) : (default, false);
+            return dialog.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK ? ((T)dialog.Selection, true) : (default, false);
         }
 
         private object Selection => comboBoxItems.SelectedItem;

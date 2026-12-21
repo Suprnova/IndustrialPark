@@ -30,7 +30,7 @@ namespace IndustrialPark.ArchiveEditors
             return new RWVersion(BitConverter.ToInt32(data, 8));
         }
 
-        public static byte[] ChangeVersion(string assetName, byte[] data, ref RWVersion? targetVersion, ref bool rememberForAll)
+        public static byte[] ChangeVersion(string assetName, byte[] data, ref RWVersion? targetVersion, ref bool rememberForAll, IWin32Window owner = null)
         {
             if (rememberForAll && targetVersion.HasValue)
             {
@@ -39,7 +39,7 @@ namespace IndustrialPark.ArchiveEditors
 
             using (var dialog = new ChangeRWVersion(assetName, data))
             {
-                if (dialog.ShowDialog() == DialogResult.OK)
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
                 {
                     rememberForAll = dialog.checkBoxRemember.Checked;
                     targetVersion = dialog.TargetRWVersion;

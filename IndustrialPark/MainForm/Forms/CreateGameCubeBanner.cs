@@ -55,7 +55,7 @@ namespace IndustrialPark
                 DefaultExt = "bnr"
             };
 
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 using Bitmap image = GameCubeBannerDialogHelper.RenderBannerBitmap(sourceImage);
 
@@ -88,7 +88,7 @@ namespace IndustrialPark
                 Title = "Select an image file"
             };
             
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 // Update PictureBox with image
                 try
@@ -161,7 +161,7 @@ namespace IndustrialPark
                 Title = "Select a GameCube Banner file"
             };
             
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 UpdateFieldsFromBanner(dialog.FileName);
             }

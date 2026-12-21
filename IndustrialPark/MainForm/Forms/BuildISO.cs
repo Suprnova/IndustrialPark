@@ -90,14 +90,14 @@ namespace IndustrialPark
         private void button1_Click(object sender, EventArgs e)
         {
             using OpenFileDialog dialog = new() { Filter = "EXE Files|*.exe", Title = "Please select the PCSX2 exe" };
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 pcsx2PathTextBox.Text = dialog.FileName;
         }
 
         private void button2_Click(object sender, EventArgs e)
         {
             using var dialog = new FolderBrowserDialog();
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
                 gameDirBox.Text = dialog.SelectedPath;
                 CreateDirectoryNodeTree(dialog.SelectedPath);
@@ -107,7 +107,7 @@ namespace IndustrialPark
         private void button4_Click(object sender, EventArgs e)
         {
             using SaveFileDialog dialog = new() { Filter = "ISO Files|*.ISO" };
-            if (dialog.ShowDialog() == DialogResult.OK)
+            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 outputIsoPath.Text = Path.GetFullPath(dialog.FileName);
         }
 

@@ -150,12 +150,12 @@ namespace IndustrialPark.ArchiveEditors
             return (preservedNonCheckboxFlags & ~CheckboxFlagsMask) | checkboxFlags;
         }
 
-        public static AssetRecord GetAsset(GameVersion game, Platform platform, AssetRecord existing = null)
+        public static AssetRecord GetAsset(GameVersion game, Platform platform, AssetRecord existing = null, IWin32Window owner = null)
         {
             using var a = existing == null
                 ? new AssetHeader(game, platform)
                 : new AssetHeader(existing, game, platform);
-            if (a.ShowDialog() == DialogResult.OK)
+            if (a.ShowDialog(ModalOwnerResolver.Resolve(owner)) == DialogResult.OK)
             {
                 AssetFlags flags = CombineFlags(
                     a.checkSourceFile.Checked,

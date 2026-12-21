@@ -44,10 +44,10 @@ public partial class ChooseTarget : Form
         return null;
     }
 
-    public static (bool ok, ExportFormatDescription format, string textureExtension) GetTarget()
+    public static (bool ok, ExportFormatDescription format, string textureExtension) GetTarget(IWin32Window owner = null)
     {
         using ChooseTarget c = new ChooseTarget();
-        DialogResult d = c.ShowDialog();
+        DialogResult d = c.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
         if (c.OKed || d == DialogResult.OK)
             return (true, c.comboBoxFormat.SelectedIndex == 0 ? null : c.formats[c.comboBoxFormat.SelectedIndex - 1], "." + c.textBoxExtension.Text);

@@ -113,7 +113,7 @@ public partial class ArchiveComparerForm : Form
         catch (Exception ex)
         {
             if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -141,7 +141,7 @@ public partial class ArchiveComparerForm : Form
                 onError: ex =>
                 {
                     if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
         }
         finally
@@ -186,7 +186,7 @@ public partial class ArchiveComparerForm : Form
         catch (Exception ex)
         {
             if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -215,12 +215,12 @@ public partial class ArchiveComparerForm : Form
                 onSuccess: () =>
                 {
                     if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 },
                 onError: ex =>
                 {
                     if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
         }
         finally
@@ -237,7 +237,7 @@ public partial class ArchiveComparerForm : Form
         var validation = ArchiveComparerCoordinator.ValidateSelection(source, destination);
         if (!validation.IsValid)
         {
-            System.Windows.Forms.MessageBox.Show(this, validation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, validation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
 

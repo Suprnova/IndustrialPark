@@ -204,7 +204,7 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         }
         catch (Exception ex)
         {
-            System.Windows.Forms.MessageBox.Show(this, ex.Message, "Could not open script", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Could not open script", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -230,7 +230,7 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         }
         catch (Exception ex)
         {
-            System.Windows.Forms.MessageBox.Show(this, ex.Message, "Could not save script", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Could not save script", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

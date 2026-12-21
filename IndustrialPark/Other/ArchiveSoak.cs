@@ -97,8 +97,8 @@ public static class ArchiveSoak
         var files = CollectFiles(inputs, out var invalidInputs);
         var results = new List<SoakFileResult>(files.Count);
 
-        selectGame ??= ChooseGame.GetGame;
-        selectPlatform ??= ChoosePlatformDialog.GetPlatform;
+        selectGame ??= candidates => ChooseGame.GetGame(candidates);
+        selectPlatform ??= () => ChoosePlatformDialog.GetPlatform();
 
         progress?.Report(new ArchiveSoakProgress(0, files.Count, "Starting..."));
 

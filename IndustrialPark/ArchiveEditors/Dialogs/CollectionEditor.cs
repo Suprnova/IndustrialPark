@@ -12,13 +12,13 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class CollectionEditor : Form
     {
-        public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options) =>
-            Get(game, null, type, items, options);
+        public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner = null) =>
+            Get(game, null, type, items, options, owner);
 
-        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner = null)
         {
             using var editor = new CollectionEditor(game, platform, type, items, options);
-            editor.ShowDialog();
+            editor.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
             if (editor.OK)
                 return BuildResultArray(editor.type, editor.allItems);
@@ -438,35 +438,35 @@ namespace IndustrialPark.ArchiveEditors
         internal static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText) =>
             CollectionEditorCoordinator.DeserializeItemsFromClipboard(type, game, clipboardText);
 
-        private static (object selected, bool ok) ChooseEnumValue(Type enumType, IEnumerable allowedValues)
+        private (object selected, bool ok) ChooseEnumValue(Type enumType, IEnumerable allowedValues)
         {
             if (enumType == typeof(ParticleCommandType))
             {
-                var (selected, ok) = ChooseGeneric<ParticleCommandType>.Get(allowedValues.Cast<ParticleCommandType>());
+                var (selected, ok) = ChooseGeneric<ParticleCommandType>.Get(allowedValues.Cast<ParticleCommandType>(), this);
                 return (selected, ok);
             }
 
             if (enumType == typeof(IShrapnelType))
             {
-                var (selected, ok) = ChooseGeneric<IShrapnelType>.Get(allowedValues.Cast<IShrapnelType>());
+                var (selected, ok) = ChooseGeneric<IShrapnelType>.Get(allowedValues.Cast<IShrapnelType>(), this);
                 return (selected, ok);
             }
 
             if (enumType == typeof(ShrapnelAsset.FragmentKind))
             {
-                var (selected, ok) = ChooseGeneric<ShrapnelAsset.FragmentKind>.Get(allowedValues.Cast<ShrapnelAsset.FragmentKind>());
+                var (selected, ok) = ChooseGeneric<ShrapnelAsset.FragmentKind>.Get(allowedValues.Cast<ShrapnelAsset.FragmentKind>(), this);
                 return (selected, ok);
             }
 
             if (enumType == typeof(UIMotionCommand.Command))
             {
-                var (selected, ok) = ChooseGeneric<UIMotionCommand.Command>.Get(allowedValues.Cast<UIMotionCommand.Command>());
+                var (selected, ok) = ChooseGeneric<UIMotionCommand.Command>.Get(allowedValues.Cast<UIMotionCommand.Command>(), this);
                 return (selected, ok);
             }
 
             if (enumType == typeof(Platform))
             {
-                var (selected, ok) = ChooseGeneric<Platform>.Get(allowedValues.Cast<Platform>());
+                var (selected, ok) = ChooseGeneric<Platform>.Get(allowedValues.Cast<Platform>(), this);
                 return (selected, ok);
             }
 

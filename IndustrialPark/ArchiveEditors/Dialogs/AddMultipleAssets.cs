@@ -313,10 +313,10 @@ namespace IndustrialPark.ArchiveEditors
             return records;
         }
 
-        public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
+        public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform, IWin32Window owner = null)
         {
             using AddMultipleAssets a = new AddMultipleAssets(game, platform);
-            DialogResult d = a.ShowDialog();
+            DialogResult d = a.ShowDialog(ModalOwnerResolver.Resolve(owner));
             if (d == DialogResult.OK)
             {
                 return (a.BuildRecords(game, platform), a.checkBoxOverwrite.Checked);
