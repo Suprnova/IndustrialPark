@@ -26,10 +26,10 @@ public static class Assimp_IO
     /// <returns></returns>
     /// <exception cref="System.ArgumentException"></exception>
     public static RWSection CreateCollDFFFromAssimp(string fileName) =>
-        AssimpDffImporter.CreateCollDFFFromAssimp(fileName);
+        AssimpCollisionDffImporter.CreateCollDFFFromAssimp(fileName);
 
     internal static RWSection BuildCollDFFFromScene(Scene scene) =>
-        AssimpDffImporter.BuildCollDFFFromScene(scene);
+        AssimpCollisionDffImporter.BuildCollDFFFromScene(scene);
 
     internal static SharpDX.Matrix ComputeNormalTransformMatrix(SharpDX.Matrix transform) =>
         AssimpMathAndMaterialHelpers.ComputeNormalTransformMatrix(transform);

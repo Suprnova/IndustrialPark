@@ -1842,6 +1842,161 @@ public class AssimpIOTests
     }
 
     [Fact]
+    public void BuildDFFFromScene_BinMeshDisabled_MultiMeshSingleAtomic_SkipsNegativeAndOutOfRangeIndicesWithoutWrapping()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+        scene.Materials.Add(new Material { Name = "mat1" });
+        scene.Materials.Add(new Material { Name = "mat2" });
+
+        // Mesh 0 contributes 4 vertices (indices 0..3), so totalVertices == 4 when Mesh 1 is processed.
+        var mesh0 = new Mesh("mesh0", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+        mesh0.Faces.Add(new Face([0, 2, 3]));
+
+        // Mesh 1 contributes 3 vertices (offset 4..6). Invalid faces must not wrap into Mesh 0 or reach into Mesh 2.
+        var mesh1 = new Mesh("mesh1", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([-1, 1, 2]));                         // wraps to vertex 3 in mesh0 -> skipped
+        mesh1.Faces.Add(new Face([-4, 1, 2]));                         // -totalVertices wraps to vertex 0 -> skipped
+        mesh1.Faces.Add(new Face([0, 3, 2]));                          // == mesh1.VertexCount (reaches mesh2) -> skipped
+        mesh1.Faces.Add(new Face([0, 4, 2]));                          // > mesh1.VertexCount (reaches mesh2) -> skipped
+        mesh1.Faces.Add(new Face([0, 1, 2]));                          // valid -> (4, 5, 6)
+
+        // Mesh 2 contributes 3 vertices (offset 7..9).
+        var mesh2 = new Mesh("mesh2", PrimitiveType.Triangle) { MaterialIndex = 2 };
+        mesh2.Vertices.AddRange([new(4f, 0f, 0f), new(5f, 0f, 0f), new(4f, 1f, 0f)]);
+        mesh2.Faces.Add(new Face([0, 1, 2]));                          // valid -> (7, 8, 9)
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+        scene.Meshes.Add(mesh2);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+        scene.RootNode.MeshIndices.Add(2);
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = false,
+                GeoTriangles = true,
+                TriStrips = false,
+                MultiAtomic = false,
+                Normals = false,
+                TexCoords = false
+            }));
+
+        GeometryStruct_0001 geo = Assert.Single(clump.geometryList.geometryList).geometryStruct;
+        Assert.Equal(10, geo.numVertices);
+        Assert.Equal(4, geo.numTriangles);
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3),
+                new RenderWareFile.Triangle(1, 4, 5, 6),
+                new RenderWareFile.Triangle(2, 7, 8, 9)
+            ],
+            geo.triangles);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_BinMeshEnabled_MultiMeshSingleAtomic_SkipsNegativeAndOutOfRangeIndicesWithoutWrapping()
+    {
+        var scene = new Scene
+        {
+            RootNode = new Node("root")
+        };
+        scene.Materials.Add(new Material { Name = "mat0" });
+        scene.Materials.Add(new Material { Name = "mat1" });
+        scene.Materials.Add(new Material { Name = "mat2" });
+
+        var mesh0 = new Mesh("mesh0", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+        mesh0.Faces.Add(new Face([0, 2, 3]));
+
+        var mesh1 = new Mesh("mesh1", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([-1, 1, 2]));
+        mesh1.Faces.Add(new Face([-4, 1, 2]));
+        mesh1.Faces.Add(new Face([0, 3, 2]));
+        mesh1.Faces.Add(new Face([0, 4, 2]));
+        mesh1.Faces.Add(new Face([0, 1, 2]));
+
+        var mesh2 = new Mesh("mesh2", PrimitiveType.Triangle) { MaterialIndex = 2 };
+        mesh2.Vertices.AddRange([new(4f, 0f, 0f), new(5f, 0f, 0f), new(4f, 1f, 0f)]);
+        mesh2.Faces.Add(new Face([0, 1, 2]));
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+        scene.Meshes.Add(mesh2);
+        scene.RootNode.MeshIndices.Add(0);
+        scene.RootNode.MeshIndices.Add(1);
+        scene.RootNode.MeshIndices.Add(2);
+
+        bool StripifierFallback(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            outputIndices = [];
+            return false;
+        }
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                BinMesh = true,
+                GeoTriangles = true,
+                TriStrips = false,
+                MultiAtomic = false,
+                Normals = false,
+                TexCoords = false
+            },
+            StripifierFallback));
+
+        Geometry_000F geo = Assert.Single(clump.geometryList.geometryList);
+        BinMeshPLG_050E binPlg = geo.geometryExtension.extensionSectionList.OfType<BinMeshPLG_050E>().Single();
+        Assert.Equal(3, binPlg.binMeshList.Length);
+        Assert.Equal([0, 1, 2, 0, 2, 3], binPlg.binMeshList[0].vertexIndices);
+        Assert.Equal([4, 5, 6], binPlg.binMeshList[1].vertexIndices);
+        Assert.Equal([7, 8, 9], binPlg.binMeshList[2].vertexIndices);
+
+        Assert.Equal(
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+                new RenderWareFile.Triangle(0, 0, 2, 3),
+                new RenderWareFile.Triangle(1, 4, 5, 6),
+                new RenderWareFile.Triangle(2, 7, 8, 9)
+            ],
+            geo.geometryStruct.triangles);
+    }
+
+    [Fact]
+    public void AssimpDffGeometryBuilder_TryResolveTriangleIndices_ValidatesRawAndOffsetBounds()
+    {
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(null, 3, 0, out _, out _, out _));
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(new Face([0, 1]), 3, 0, out _, out _, out _));
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(new Face([0, 1, 2, 3]), 4, 0, out _, out _, out _));
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(new Face([-1, 1, 2]), 3, 10, out _, out _, out _));
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(new Face([0, 3, 2]), 3, 10, out _, out _, out _));
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(new Face([0, 1, 2]), 3, -1, out _, out _, out _));
+
+        // Offset reaching ushort.MaxValue is valid; ushort.MaxValue + 1 is rejected.
+        Assert.True(AssimpDffGeometryBuilder.TryResolveTriangleIndices(
+            new Face([0, 1, 2]), 3, ushort.MaxValue - 2, out ushort v0, out ushort v1, out ushort v2));
+        Assert.Equal((ushort)(ushort.MaxValue - 2), v0);
+        Assert.Equal((ushort)(ushort.MaxValue - 1), v1);
+        Assert.Equal(ushort.MaxValue, v2);
+
+        Assert.False(AssimpDffGeometryBuilder.TryResolveTriangleIndices(
+            new Face([0, 1, 2]), 3, ushort.MaxValue - 1, out _, out _, out _));
+    }
+
+    [Fact]
     public void BuildCollDFFFromScene_SkipsNegativeAndOutOfRangeFaceIndicesWithoutWrapping()
     {
         var scene = new Scene
