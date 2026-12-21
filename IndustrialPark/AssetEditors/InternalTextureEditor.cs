@@ -87,6 +87,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;
 
+        protected internal override bool IsModalActionBusy => importCoordinator?.IsRunning ?? false;
+
         private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
             asset.InvokePropertyChanged(true);
@@ -94,8 +96,16 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || importCoordinator.IsRunning || archiveEditor?.archive == null)
+            if (!InternalEditorActionHelper.CanStartModalAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    IsModalActionBusy,
+                    assetHost,
+                    archiveEditor?.archive,
+                    requireArchive: true))
                 return;
+
+            EditorModalContext context = CaptureModalContext();
 
             using SaveFileDialog a = new SaveFileDialog()
             {
@@ -114,7 +124,7 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+            if (!CanContinueModalAction(context, requireArchive: true))
                 return;
 
             string fileName = a.FileName;
@@ -177,7 +187,8 @@ namespace IndustrialPark.ArchiveEditors
                 bitmapCopy,
                 imageFormat,
                 ex => MessageBox.Show(this, $"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                nativeSnapshotBytes: nativeSnapshotBytes);
+                nativeSnapshotBytes: nativeSnapshotBytes,
+                modalContext: context);
         }
 
         internal async Task<AsyncProgressResult<bool>> RunExportTextureAsync(
@@ -191,7 +202,8 @@ namespace IndustrialPark.ArchiveEditors
             Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync = null,
             CancellationToken cancellationToken = default,
             byte[] nativeSnapshotBytes = null,
-            Func<IProgress<OperationProgress>, CancellationToken, Task> exportWorkAsync = null)
+            Func<IProgress<OperationProgress>, CancellationToken, Task> exportWorkAsync = null,
+            EditorModalContext? modalContext = null)
         {
             using (bitmapCopy)
             {
@@ -210,14 +222,23 @@ namespace IndustrialPark.ArchiveEditors
                     cancellable: true,
                     initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                     cancellationToken: cancellationToken,
-                    onError: onError);
+                    onError: onError,
+                    modalContext: modalContext);
             }
         }
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || importCoordinator.IsRunning)
+            if (!InternalEditorActionHelper.CanStartModalAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    IsModalActionBusy,
+                    assetHost,
+                    archiveEditor?.archive,
+                    requireArchive: true))
                 return;
+
+            EditorModalContext context = CaptureModalContext();
 
             using OpenFileDialog a = new OpenFileDialog()
             {
@@ -227,9 +248,10 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
+            if (!CanContinueModalAction(context, requireArchive: true))
                 return;
 
+            Archive importArchive = context.ExpectedArchive;
             string filePath = a.FileName;
             ITextureEditorAssetSource source = CreateAssetSource();
             var game = source.Game;
@@ -255,7 +277,8 @@ namespace IndustrialPark.ArchiveEditors
                     progress,
                     ct),
                 ex => MessageBox.Show(this, $"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                source);
+                source,
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportTextureAsync(
@@ -263,7 +286,8 @@ namespace IndustrialPark.ArchiveEditors
             string displayName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> importAsync,
             Action<Exception> onError,
-            ITextureEditorAssetSource source = null)
+            ITextureEditorAssetSource source = null,
+            EditorModalContext? modalContext = null)
         {
             ITextureEditorAssetSource targetSource = source ?? CreateAssetSource();
             return RunAssetGuardedAsync(
@@ -282,7 +306,8 @@ namespace IndustrialPark.ArchiveEditors
                     }
                 },
                 onError: onError,
-                expectedArchive: importArchive);
+                expectedArchive: importArchive,
+                modalContext: modalContext);
         }
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)

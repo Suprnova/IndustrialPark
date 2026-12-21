@@ -131,10 +131,10 @@ namespace IndustrialPark.ArchiveEditors
 
         private new AssetRenderWareModel asset => (AssetRenderWareModel)base.asset;
 
+        protected internal override bool IsModalActionBusy => progressCoordinator?.IsRunning ?? false;
+
         internal bool CanContinueModalAction(long generation, AssetHost expectedHost) =>
-            ModelEditorWorkflowCoordinator.CanContinueModalAction(
-                IsAssetCurrent(generation, expectedHost),
-                progressCoordinator?.IsRunning ?? false);
+            base.CanContinueModalAction(new EditorModalContext(generation, expectedHost, archiveEditor?.archive));
 
         protected override void OnAssetReplaced()
         {

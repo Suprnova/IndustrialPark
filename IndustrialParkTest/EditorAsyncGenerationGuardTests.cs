@@ -184,6 +184,34 @@ public sealed class EditorAsyncGenerationGuardTests
                 Assert.Equal("fresh-result", observedSuccess);
                 Assert.True(finallyCalled);
             }
+
+            // 5. Stale pre-modal EditorModalContext prevents async work from starting.
+            {
+                EditorModalContext preModalContext = editor.CaptureModalContext();
+                Assert.True(editor.CanContinueModalAction(preModalContext));
+
+                editor.SetAsset(new AssetTEXT("guarded_text") { Text = "v5" });
+                Assert.False(editor.CanContinueModalAction(preModalContext));
+
+                bool workExecuted = false;
+                bool successCalled = false;
+                var task = editor.RunAssetGuardedAsync(
+                    editor.Coordinator,
+                    "Stale Modal Context",
+                    (_, _) =>
+                    {
+                        workExecuted = true;
+                        return Task.FromResult("should-not-run");
+                    },
+                    cancellationToken: ct,
+                    onSuccess: _ => successCalled = true,
+                    modalContext: preModalContext);
+
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.False(result.Executed);
+                Assert.False(workExecuted);
+                Assert.False(successCalled);
+            }
         });
     }
 
@@ -566,7 +594,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     }
                 }
 
-                // 2b. SetupForWire Export: SetAssetHost during save dialog -> snapshot captures post-dialog replacement host (wire3).
+                // 2b. SetupForWire Export: SetAsset during save dialog aborts export instead of exporting replacement host (wire3).
                 WireframeExportSnapshot capturedSnapshot = null;
                 Exception exportError = null;
 
@@ -584,11 +612,9 @@ public sealed class EditorAsyncGenerationGuardTests
                     ex => exportError = ex);
 
                 AsyncProgressResult<bool> exportResult = WaitWithDoEvents(exportTask, TimeSpan.FromSeconds(10));
-                Assert.True(exportResult.Succeeded);
+                Assert.False(exportResult.Executed);
                 Assert.Null(exportError);
-                Assert.NotNull(capturedSnapshot);
-                var exportedVertex = Assert.Single(capturedSnapshot.Vertices);
-                Assert.Equal(new Vector3(7f, 8f, 9f), exportedVertex);
+                Assert.Null(capturedSnapshot);
 
                 // 2c. Stale export error after SetAssetHost is suppressed.
                 {

@@ -24,7 +24,7 @@ public static class ModelEditorWorkflowCoordinator
         !isClosed && !isDisposed && !isBusy;
 
     public static bool CanContinueModalAction(bool isAssetCurrent, bool isBusy) =>
-        isAssetCurrent && !isBusy;
+        InternalEditorActionHelper.CanContinueModalAction(isAssetCurrent, isBusy);
 
     public static bool CanRefreshPropertyGrid(bool isClosed, bool isDisposed, bool isHandleCreated) =>
         !isClosed && !isDisposed && isHandleCreated;

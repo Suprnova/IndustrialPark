@@ -255,14 +255,19 @@ public partial class InternalAssetEditor
         Func<CutsceneExtractionSnapshot, string, CancellationToken, Task> exportAsync,
         Action<Exception> onError)
     {
-        if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+        if (!InternalEditorActionHelper.CanStartModalAction(
+                Lifecycle.IsClosed,
+                IsDisposed || Disposing,
+                IsModalActionBusy,
+                assetHost))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
+        EditorModalContext context = CaptureModalContext();
         string targetFolder = selectTargetFolder?.Invoke();
         if (string.IsNullOrEmpty(targetFolder))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
-        if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+        if (!CanContinueModalAction(context))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
         if (!AssetEditorActionCoordinator.TryPrepareCutsceneExport(
@@ -286,7 +291,8 @@ public partial class InternalAssetEditor
             {
                 if (!Lifecycle.IsClosed && !IsDisposed)
                     onError?.Invoke(ex);
-            });
+            },
+            modalContext: context);
     }
 
     internal static ParsedWireframeObj ParseWireframeObj(string filePath) =>
@@ -304,9 +310,14 @@ public partial class InternalAssetEditor
 
         AddTool("Import", async (_, _) =>
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!InternalEditorActionHelper.CanStartModalAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    IsModalActionBusy,
+                    assetHost))
                 return;
 
+            EditorModalContext context = CaptureModalContext();
             using OpenFileDialog openFile = new OpenFileDialog
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
@@ -315,10 +326,10 @@ public partial class InternalAssetEditor
             if (openFile.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (!CanContinueModalAction(context))
                 return;
 
-            var currentHost = assetHost;
+            var currentHost = context.ExpectedHost;
             string filePath = openFile.FileName;
 
             await RunWireframeImportAsync(
@@ -329,7 +340,8 @@ public partial class InternalAssetEditor
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(ParseWireframeObj(filePath));
                 },
-                ex => MessageBox.Show(this, $"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         });
 
         AddTool("Export", async (_, _) =>
@@ -359,7 +371,8 @@ public partial class InternalAssetEditor
         AssetHost targetHost,
         string displayName,
         Func<IProgress<OperationProgress>, CancellationToken, Task<ParsedWireframeObj>> parseAsync,
-        Action<Exception> onError) =>
+        Action<Exception> onError,
+        EditorModalContext? modalContext = null) =>
         RunAssetGuardedAsync(
             progressCoordinator,
             "Importing Wireframe OBJ",
@@ -374,25 +387,31 @@ public partial class InternalAssetEditor
                 else
                     targetHost.NotifyAssetChanged(true);
             },
-            onError: onError);
+            onError: onError,
+            modalContext: modalContext);
 
     internal async Task<AsyncProgressResult<bool>> RunWireframeExportAsync(
         Func<string, string> selectOutputPath,
         Func<WireframeExportSnapshot, string, CancellationToken, Task> exportAsync,
         Action<Exception> onError)
     {
-        if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+        if (!InternalEditorActionHelper.CanStartModalAction(
+                Lifecycle.IsClosed,
+                IsDisposed || Disposing,
+                IsModalActionBusy,
+                assetHost))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
-        string initialFileName = assetHost.AssetName;
+        EditorModalContext context = CaptureModalContext();
+        string initialFileName = context.ExpectedHost.AssetName;
         string filePath = selectOutputPath(initialFileName);
         if (string.IsNullOrEmpty(filePath))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
-        if (Lifecycle.IsClosed || IsDisposed)
+        if (!CanContinueModalAction(context))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
-        var currentHost = assetHost;
+        var currentHost = context.ExpectedHost;
         string assetName = currentHost.AssetName;
 
         WireframeExportSnapshot snapshot;
@@ -412,7 +431,8 @@ public partial class InternalAssetEditor
             (_, ct) => exportAsync(snapshot, filePath, ct),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-            onError: onError);
+            onError: onError,
+            modalContext: context);
     }
 
     private void SetupForCopyPasteTransformation()
@@ -462,11 +482,25 @@ public partial class InternalAssetEditor
         {
             (var button, var menuItem) = AddTool(label, (_, _) =>
             {
+                EditorModalContext context = default;
                 TryRunConfirmedAction(
-                    canStart: () => !Lifecycle.IsClosed && !IsDisposed && !progressCoordinator.IsRunning && assetHost != null,
+                    canStart: () =>
+                    {
+                        if (!InternalEditorActionHelper.CanStartModalAction(
+                                Lifecycle.IsClosed,
+                                IsDisposed || Disposing,
+                                IsModalActionBusy,
+                                assetHost))
+                        {
+                            return false;
+                        }
+
+                        context = CaptureModalContext();
+                        return true;
+                    },
                     confirm: () => MessageBox.Show(this, description, label, MessageBoxButtons.OKCancel) == DialogResult.OK,
-                    canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null,
-                    apply: () => applyBake(assetHost),
+                    canApplyAfterConfirm: () => CanContinueModalAction(context),
+                    apply: () => applyBake(context.ExpectedHost),
                     onError: ex =>
                     {
                         if (!Lifecycle.IsClosed && !IsDisposed)
