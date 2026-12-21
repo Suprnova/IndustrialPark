@@ -282,6 +282,7 @@ public partial class ArchiveEditor
                 if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
                     textBoxFindAsset.AutoCompleteCustomSource.Clear();
                 ClearHostPropertySubscriptions(hostPropertySubscriptions);
+                referencedTransformIndex.Clear();
                 Program.UndoBuffer?.RemoveActionsOfArchive(this);
             },
             beginTextureUpdates: textureManager != null ? textureManager.BeginTextureUpdates : null,

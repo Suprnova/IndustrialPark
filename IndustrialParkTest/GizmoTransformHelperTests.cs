@@ -1,11 +1,14 @@
 using EvilHop.Assets;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -310,5 +313,366 @@ public class GizmoTransformHelperTests
         Assert.Contains(evilTeleportHost, setDestination);
         Assert.Contains(legacySfxHost, setDestination);
         Assert.Contains(legacyTeleportHost, setDestination);
+    }
+
+    private sealed class TestDeduplicatingCollection : IDeduplicatingAssetHostCollection
+    {
+        private readonly List<AssetHost> list = [];
+        private readonly HashSet<AssetHost> set = new(ReferenceEqualityComparer.Instance);
+
+        public int Count => list.Count;
+        public bool IsReadOnly => false;
+        public IReadOnlyList<AssetHost> Items => list;
+
+        public void Add(AssetHost item)
+        {
+            if (item != null && set.Add(item))
+                list.Add(item);
+        }
+
+        public void Clear()
+        {
+            list.Clear();
+            set.Clear();
+        }
+
+        public bool Contains(AssetHost item) => item != null && set.Contains(item);
+        public void CopyTo(AssetHost[] array, int arrayIndex) => list.CopyTo(array, arrayIndex);
+
+        public bool Remove(AssetHost item)
+        {
+            if (item == null || !set.Remove(item))
+                return false;
+            return list.Remove(item);
+        }
+
+        public IEnumerator<AssetHost> GetEnumerator() => list.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => list.GetEnumerator();
+    }
+
+    [Fact]
+    public void ReferencedTransformIndex_MatchesFullScanAcrossAllEvilHopAndLegacyRules()
+    {
+        const uint movedAssetA = 0x61000001u;
+        const uint movedAssetB = 0x61000002u;
+        const uint movedMarkerA = 0x61000003u;
+        const uint unmovedMarker = 0x61000004u;
+
+        var evilSfxMatch = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x61000010u),
+            Name = "IDX_EVIL_SFX_MATCH",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var evilSfxNonPositional = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x61000011u),
+            Name = "IDX_EVIL_SFX_NONPOS",
+            Positional = false,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var evilSfxNoPlayFromEntity = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x61000012u),
+            Name = "IDX_EVIL_SFX_NOPLAY",
+            Positional = true,
+            PlayFromEntity = false,
+            AttachId = new AssetId(movedAssetA),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var evilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport.Id = new AssetId(0x61000013u);
+        evilTeleport.Name = "IDX_EVIL_TELEPORT";
+        evilTeleport.MarkerId = new AssetId(movedMarkerA);
+        var evilTeleportHost = AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube);
+
+        var evilTeleportUnmoved = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleportUnmoved.Id = new AssetId(0x61000014u);
+        evilTeleportUnmoved.Name = "IDX_EVIL_TELEPORT_UNMOVED";
+        evilTeleportUnmoved.MarkerId = new AssetId(unmovedMarker);
+        var evilTeleportUnmovedHost = AssetHost.FromEvilHop(evilTeleportUnmoved, GameVersion.BFBB, Platform.GameCube);
+
+        var legacySfxMatch = AssetHost.FromLegacy(new AssetSFX("IDX_LEGACY_SFX_MATCH", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = movedAssetB,
+        }, Platform.GameCube, 0);
+
+        var legacySfxDetached = AssetHost.FromLegacy(new AssetSFX("IDX_LEGACY_SFX_DETACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = false,
+            Attach = movedAssetB,
+        }, Platform.GameCube, 0);
+
+        var legacyTeleportHost = AssetHost.FromLegacy(
+            new DynaGObjectTeleport("IDX_LEGACY_TELEPORT", movedMarkerA), Platform.GameCube, 0);
+
+        var allHosts = new[]
+        {
+            evilSfxMatch,
+            evilSfxNonPositional,
+            evilSfxNoPlayFromEntity,
+            evilTeleportHost,
+            evilTeleportUnmovedHost,
+            legacySfxMatch,
+            legacySfxDetached,
+            legacyTeleportHost,
+        };
+
+        var index = new ReferencedTransformIndex();
+        index.Reset(allHosts);
+
+        // Case 1: Both moved assets and moved markers
+        var movedAssets = new HashSet<uint> { movedAssetA, movedAssetB, movedMarkerA };
+        var movedMarkers = new HashSet<uint> { movedMarkerA };
+        var expected = new List<AssetHost>();
+        var actual = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(allHosts, movedAssets, movedMarkers, expected);
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, actual);
+
+        Assert.Equal(expected.Count, actual.Count);
+        Assert.Equal(new HashSet<AssetHost>(expected, ReferenceEqualityComparer.Instance), new HashSet<AssetHost>(actual, ReferenceEqualityComparer.Instance));
+
+        // Case 2: Marker ID in movedAssets, but movedMarkers is empty (hasMovedMarkers gating)
+        expected.Clear();
+        actual.Clear();
+        GizmoTransformMath.CollectReferencedTransformHosts(allHosts, new HashSet<uint> { movedMarkerA }, new HashSet<uint>(), expected);
+        index.CollectReferencedTransformHosts(new HashSet<uint> { movedMarkerA }, new HashSet<uint>(), actual);
+        Assert.Empty(expected);
+        Assert.Empty(actual);
+
+        // Case 3: Empty movedAssets with non-empty movedMarkers matches fallback early return
+        expected.Clear();
+        actual.Clear();
+        GizmoTransformMath.CollectReferencedTransformHosts(allHosts, new HashSet<uint>(), movedMarkers, expected);
+        index.CollectReferencedTransformHosts(new HashSet<uint>(), movedMarkers, actual);
+        Assert.Empty(expected);
+        Assert.Empty(actual);
+    }
+
+    [Fact]
+    public void ReferencedTransformIndex_DeduplicatesWithoutAllocatingHashSetForSetsDeduplicatingAndEmptyLists()
+    {
+        const uint movedAssetA = 0x62000001u;
+        const uint movedMarkerA = 0x62000002u;
+
+        var evilSfxHost = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x62000010u),
+            Name = "ALLOC_EVIL_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var legacyTeleportHost = AssetHost.FromLegacy(
+            new DynaGObjectTeleport("ALLOC_LEGACY_TELEPORT", movedMarkerA), Platform.GameCube, 0);
+
+        var index = new ReferencedTransformIndex();
+        index.Reset([evilSfxHost, legacyTeleportHost]);
+
+        var movedAssets = new HashSet<uint> { movedAssetA, movedMarkerA };
+        var movedMarkers = new HashSet<uint> { movedMarkerA };
+
+        // Pre-populated List<AssetHost> deduplicates pre-existing entries while preserving order
+        var prePopulatedList = new List<AssetHost> { evilSfxHost };
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, prePopulatedList);
+        Assert.Equal([evilSfxHost, legacyTeleportHost], prePopulatedList);
+
+        // Warm up zero-allocation paths
+        var setDest = new HashSet<AssetHost>(4, ReferenceEqualityComparer.Instance);
+        var dedupDest = new TestDeduplicatingCollection();
+        var emptyListDest = new List<AssetHost>(4);
+
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, setDest);
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, dedupDest);
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, emptyListDest);
+        int refreshedCount = 0;
+        Action<uint> recalc = _ => refreshedCount++;
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+
+        // Verify zero heap allocation for ISet, IDeduplicatingAssetHostCollection, empty List, and direct refresh
+        setDest.Clear();
+        long beforeSet = GC.GetAllocatedBytesForCurrentThread();
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, setDest);
+        long allocSet = GC.GetAllocatedBytesForCurrentThread() - beforeSet;
+        Assert.Equal(2, setDest.Count);
+        Assert.Equal(0, allocSet);
+
+        dedupDest.Clear();
+        long beforeDedup = GC.GetAllocatedBytesForCurrentThread();
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, dedupDest);
+        long allocDedup = GC.GetAllocatedBytesForCurrentThread() - beforeDedup;
+        Assert.Equal(2, dedupDest.Count);
+        Assert.Equal(0, allocDedup);
+
+        emptyListDest.Clear();
+        long beforeEmptyList = GC.GetAllocatedBytesForCurrentThread();
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, emptyListDest);
+        long allocEmptyList = GC.GetAllocatedBytesForCurrentThread() - beforeEmptyList;
+        Assert.Equal(2, emptyListDest.Count);
+        Assert.Equal(0, allocEmptyList);
+
+        refreshedCount = 0;
+        long beforeRefresh = GC.GetAllocatedBytesForCurrentThread();
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+        long allocRefresh = GC.GetAllocatedBytesForCurrentThread() - beforeRefresh;
+        Assert.Equal(2, refreshedCount);
+        Assert.Equal(0, allocRefresh);
+    }
+
+    [Fact]
+    public void ReferencedTransformIndex_InspectsOnlyIndexedEntriesForMovedIdInFiveThousandHostArchive()
+    {
+        const int totalHosts = 5000;
+        const int dependentCount = 50;
+        const int moveEvents = 1000;
+        const uint hotTargetAssetId = 0x70000001u;
+        const uint hotTargetMarkerId = 0x70000002u;
+        const uint unreferencedAssetId = 0x7FFFFFFFu;
+
+        var hosts = new List<AssetHost>(totalHosts);
+
+        // 2 dependents on hotTargetAssetId (1 EvilHop SFX + 1 Legacy SFX)
+        var hotEvilSfx = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x71000001u),
+            Name = "BENCH_HOT_EVIL_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(hotTargetAssetId),
+        }, GameVersion.BFBB, Platform.GameCube);
+        hosts.Add(hotEvilSfx);
+
+        var hotLegacySfx = AssetHost.FromLegacy(new AssetSFX("BENCH_HOT_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = hotTargetAssetId,
+        }, Platform.GameCube, 0);
+        hosts.Add(hotLegacySfx);
+
+        // 2 dependents on hotTargetMarkerId (1 EvilHop Teleport + 1 Legacy Teleport)
+        var hotEvilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        hotEvilTeleport.Id = new AssetId(0x71000003u);
+        hotEvilTeleport.Name = "BENCH_HOT_EVIL_TELEPORT";
+        hotEvilTeleport.MarkerId = new AssetId(hotTargetMarkerId);
+        hosts.Add(AssetHost.FromEvilHop(hotEvilTeleport, GameVersion.BFBB, Platform.GameCube));
+
+        hosts.Add(AssetHost.FromLegacy(
+            new DynaGObjectTeleport("BENCH_HOT_LEGACY_TELEPORT", hotTargetMarkerId), Platform.GameCube, 0));
+
+        // Remaining 46 dependent assets pointing to other targets
+        for (int i = 4; i < dependentCount; i++)
+        {
+            uint targetId = 0x72000000u + (uint)i;
+            if ((i & 1) == 0)
+            {
+                hosts.Add(AssetHost.FromEvilHop(new SoundFXAsset
+                {
+                    Id = new AssetId(0x71000000u + (uint)i),
+                    Name = $"BENCH_SFX_{i}",
+                    Positional = true,
+                    PlayFromEntity = true,
+                    AttachId = new AssetId(targetId),
+                }, GameVersion.BFBB, Platform.GameCube));
+            }
+            else
+            {
+                hosts.Add(AssetHost.FromLegacy(
+                    new DynaGObjectTeleport($"BENCH_TELEPORT_{i}", targetId), Platform.GameCube, 0));
+            }
+        }
+
+        // Fill remaining 4,950 hosts with non-dependent marker hosts
+        for (int i = dependentCount; i < totalHosts; i++)
+        {
+            hosts.Add(AssetHost.FromEvilHop(new MarkerAsset
+            {
+                Id = new AssetId(0x73000000u + (uint)i),
+                Name = $"BENCH_HOST_{i}",
+            }, GameVersion.BFBB, Platform.GameCube));
+        }
+
+        var index = new ReferencedTransformIndex();
+        index.Reset(hosts);
+
+        Assert.Equal(dependentCount, index.IndexedHostCount);
+
+        var movedSingleAsset = new HashSet<uint> { hotTargetAssetId };
+        var noMovedMarkers = new HashSet<uint>();
+        var movedUnreferenced = new HashSet<uint> { unreferencedAssetId };
+        var dedupCollector = new TestDeduplicatingCollection();
+
+        // O(M) lookup invariant: 1 moved asset inspects only 1 bucket and its 2 indexed entries (not 5,000 hosts)
+        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
+        Assert.Equal(2, dedupCollector.Count);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(2, index.LastLookupInspectedHostCount);
+
+        // Unreferenced ID inspects 1 bucket and 0 hosts
+        dedupCollector.Clear();
+        index.CollectReferencedTransformHosts(movedUnreferenced, noMovedMarkers, dedupCollector);
+        Assert.Empty(dedupCollector);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(0, index.LastLookupInspectedHostCount);
+
+        // Parity check against full scan
+        var baselineDependents = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, baselineDependents);
+        dedupCollector.Clear();
+        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
+        Assert.Equal(baselineDependents.Count, dedupCollector.Count);
+        Assert.Equal(
+            new HashSet<AssetHost>(baselineDependents, ReferenceEqualityComparer.Instance),
+            new HashSet<AssetHost>(dedupCollector.Items, ReferenceEqualityComparer.Instance));
+
+        // Headless microbenchmark across 1,000 move events (asserts allocation & count invariants, not brittle wall-clock)
+        int baselineHits = 0;
+        int indexedHits = 0;
+        Action<uint> countHit = _ => indexedHits++;
+
+        // Warmup
+        var warmupList = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, warmupList);
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+        indexedHits = 0;
+
+        long beforeBaselineAlloc = GC.GetAllocatedBytesForCurrentThread();
+        long baselineStart = Stopwatch.GetTimestamp();
+        for (int i = 0; i < moveEvents; i++)
+        {
+            var dependents = new List<AssetHost>();
+            GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, dependents);
+            baselineHits += dependents.Count;
+        }
+        TimeSpan baselineElapsed = Stopwatch.GetElapsedTime(baselineStart);
+        long baselineAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBaselineAlloc;
+
+        long beforeIndexedAlloc = GC.GetAllocatedBytesForCurrentThread();
+        long indexedStart = Stopwatch.GetTimestamp();
+        for (int i = 0; i < moveEvents; i++)
+        {
+            ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+        }
+        TimeSpan indexedElapsed = Stopwatch.GetElapsedTime(indexedStart);
+        long indexedAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeIndexedAlloc;
+
+        Assert.Equal(moveEvents * 2, baselineHits);
+        Assert.Equal(baselineHits, indexedHits);
+        Assert.Equal(0, indexedAlloc);
+        Assert.True(baselineAlloc > 0);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(2, index.LastLookupInspectedHostCount);
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"5000 hosts / 50 dependents / 1000 moves -> Baseline: {baselineElapsed.TotalMilliseconds:F3} ms ({baselineAlloc} B), Indexed: {indexedElapsed.TotalMilliseconds:F3} ms ({indexedAlloc} B)");
     }
 }

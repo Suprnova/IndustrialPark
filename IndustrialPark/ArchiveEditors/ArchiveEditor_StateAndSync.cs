@@ -19,8 +19,11 @@ public partial class ArchiveEditor
 
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
+    private static readonly Action<uint> RecalculateRendererTransformation = static id => Program.Renderer?.Assets.RecalculateTransformation(id);
+
     private readonly ArchiveEventSyncCoordinator eventSyncCoordinator = new();
     private readonly Dictionary<AssetHost, Action> hostPropertySubscriptions = new(ReferenceEqualityComparer.Instance);
+    private readonly ReferencedTransformIndex referencedTransformIndex = new();
 
     public IDisposable BeginPropertyChangeBatch() =>
         eventSyncCoordinator.BeginPropertyChangeBatch(FlushCoalescedPropertyChanges);
@@ -61,7 +64,8 @@ public partial class ArchiveEditor
                 },
                 SetupArchiveUndoBuffer = () => archive.Subscriber.SetupUndoBuffer(this, WinFormsArchiveHost.Instance.Undo),
                 NotifyAssetReferencesChanged = () => Program.ArchiveManager.NotifyAssetReferencesChanged()
-            });
+            },
+            referencedTransformIndex);
     }
 
     private void RunOnUiThreadIfNeeded(Action action) =>
@@ -191,7 +195,8 @@ public partial class ArchiveEditor
             refreshReferencedTransforms: RefreshReferencedTransformMatrices,
             updateListView: UpdateListView,
             notifyStateChanged: () => NotifyArchiveStateChanged(),
-            runOnUiThread: RunOnUiThreadIfNeeded);
+            runOnUiThread: RunOnUiThreadIfNeeded,
+            referencedTransformIndex: referencedTransformIndex);
 
     internal void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard = false)
     {
@@ -208,7 +213,8 @@ public partial class ArchiveEditor
             hard,
             flushHistory: (h, isHard) => historyManager?.FlushChangesToUndoBuffer(this, h, isHard),
             enableTextureDisplay: rwtx => TextureConverter.EnableTextureForDisplay(rwtx),
-            flushCoalesced: FlushCoalescedPropertyChanges);
+            flushCoalesced: FlushCoalescedPropertyChanges,
+            referencedTransformIndex: referencedTransformIndex);
 
     private void FlushCoalescedPropertyChanges(
         IReadOnlyCollection<AssetHost> updatedHosts,
@@ -238,15 +244,20 @@ public partial class ArchiveEditor
         ICollection<AssetHost> destination)
     {
         if (archive != null)
-            GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, destination);
+            referencedTransformIndex.CollectReferencedTransformHosts(movedAssetIDs, movedMarkerIDs, destination);
     }
 
-    internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs) =>
+    internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs)
+    {
+        if (archive == null || Program.Renderer == null)
+            return;
+
         ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
-            archive,
+            referencedTransformIndex,
             movedAssetIDs,
             movedMarkerIDs,
-            Program.Renderer != null ? id => Program.Renderer.Assets.RecalculateTransformation(id) : null);
+            RecalculateRendererTransformation);
+    }
 
     internal void RefreshReferencedTransformMatrices(AssetHost host)
     {
@@ -257,9 +268,11 @@ public partial class ArchiveEditor
         if (adapter == null || !adapter.IsPositionable)
             return;
 
-        RefreshReferencedTransformMatrices(
-            new HashSet<uint> { host.AssetID },
-            adapter.IsMarker ? new HashSet<uint> { host.AssetID } : new HashSet<uint>());
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+            referencedTransformIndex,
+            host.AssetID,
+            adapter.IsMarker,
+            RecalculateRendererTransformation);
     }
 
     internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
@@ -267,9 +280,11 @@ public partial class ArchiveEditor
         if (archive == null || Program.Renderer == null || asset == null)
             return;
 
-        RefreshReferencedTransformMatrices(
-            new HashSet<uint> { asset.assetID },
-            asset is AssetMRKR ? new HashSet<uint> { asset.assetID } : new HashSet<uint>());
+        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+            referencedTransformIndex,
+            asset.assetID,
+            asset is AssetMRKR,
+            RecalculateRendererTransformation);
     }
 
     public void SubscribeToSelectionChanged(Action action) => selectionManager.SelectionChanged += action;

@@ -197,6 +197,7 @@ public partial class ArchiveEditor
         historyManager?.Dispose();
         historyManager = null;
         ClearHostPropertySubscriptions(hostPropertySubscriptions);
+        referencedTransformIndex.Clear();
     }
 
     private void DisposeAsyncCoordinators()

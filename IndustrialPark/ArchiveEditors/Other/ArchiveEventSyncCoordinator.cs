@@ -124,7 +124,8 @@ public sealed class ArchiveEventSyncCoordinator
         Archive archive,
         Dictionary<AssetHost, Action> subscriptions,
         AssetAutocompleteTracker autocompleteTracker,
-        ArchiveEventSyncAdapters adapters)
+        ArchiveEventSyncAdapters adapters,
+        ReferencedTransformIndex referencedTransformIndex = null)
     {
         ArgumentNullException.ThrowIfNull(archive);
         ArgumentNullException.ThrowIfNull(subscriptions);
@@ -132,12 +133,27 @@ public sealed class ArchiveEventSyncCoordinator
         ArgumentNullException.ThrowIfNull(adapters);
 
         ClearHostPropertySubscriptions(subscriptions);
+        referencedTransformIndex?.Clear();
 
         string[] initialNames = autocompleteTracker.Reset(archive.Hosts.Select(h => h.AssetName));
         adapters.InitializeAutocompleteNames?.Invoke(initialNames);
 
         Action<ArchiveRefreshKind, uint?, bool?, string> notify =
             adapters.NotifyArchiveStateChanged ?? ((_, _, _, _) => { });
+
+        Action<AssetHost, bool> onHostPropertyChanged = referencedTransformIndex == null
+            ? adapters.OnHostPropertyChanged
+            : (host, hard) =>
+            {
+                MarshalToUiThread(adapters.RunOnUiThread, () =>
+                {
+                    if (adapters.IsArchiveActive?.Invoke(archive) == false)
+                        return;
+
+                    referencedTransformIndex.UpdateHost(host);
+                });
+                adapters.OnHostPropertyChanged?.Invoke(host, hard);
+            };
 
         archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => notify(ArchiveRefreshKind.None, null, null, null));
         archive.Subscriber.SubscribeToModDateSet(_ => notify(ArchiveRefreshKind.None, null, null, null));
@@ -158,6 +174,8 @@ public sealed class ArchiveEventSyncCoordinator
                 if (adapters.IsArchiveActive?.Invoke(archive) == false)
                     return;
 
+                referencedTransformIndex?.TrackHost(host);
+
                 var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
                 var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
                 if (adapter != null && adapter.IsPositionable)
@@ -169,7 +187,7 @@ public sealed class ArchiveEventSyncCoordinator
                 notify(refreshKind, host.AssetID, true, host.AssetName);
                 adapters.TryRebindAssetEditor?.Invoke(archive, host);
                 adapters.AddAssetToHistory?.Invoke(host);
-                TrackHostPropertySubscription(subscriptions, host, adapters.OnHostPropertyChanged);
+                TrackHostPropertySubscription(subscriptions, host, onHostPropertyChanged);
             }));
 
         archive.Subscriber.SubscribeToHostRemoved((host, _) =>
@@ -178,6 +196,7 @@ public sealed class ArchiveEventSyncCoordinator
                 if (adapters.IsArchiveActive?.Invoke(archive) == false)
                     return;
 
+                referencedTransformIndex?.UntrackHost(host);
                 UntrackHostPropertySubscription(subscriptions, host);
                 notify(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
                 adapters.UnselectHost?.Invoke(host);
@@ -189,7 +208,10 @@ public sealed class ArchiveEventSyncCoordinator
             }));
 
         foreach (var host in archive.Hosts)
-            TrackHostPropertySubscription(subscriptions, host, adapters.OnHostPropertyChanged);
+        {
+            referencedTransformIndex?.TrackHost(host);
+            TrackHostPropertySubscription(subscriptions, host, onHostPropertyChanged);
+        }
 
         adapters.ResetAndBindUndoTransactions?.Invoke();
         adapters.SetupArchiveUndoBuffer?.Invoke();
@@ -319,7 +341,8 @@ public sealed class ArchiveEventSyncCoordinator
         Action<AssetHost> refreshReferencedTransforms,
         Action<AssetHost> updateListView,
         Action notifyStateChanged,
-        Action<Action> runOnUiThread = null)
+        Action<Action> runOnUiThread = null,
+        ReferencedTransformIndex referencedTransformIndex = null)
     {
         if (host == null)
             return;
@@ -329,6 +352,7 @@ public sealed class ArchiveEventSyncCoordinator
             if (suppressAssetPropertyChanged)
                 return;
 
+            referencedTransformIndex?.UpdateHost(host);
             flushHistory?.Invoke(host, hard);
             if (host.LegacyAsset is AssetRWTX rwtx)
                 enableTextureDisplay?.Invoke(rwtx);
@@ -356,7 +380,8 @@ public sealed class ArchiveEventSyncCoordinator
         bool hard,
         Action<AssetHost, bool> flushHistory,
         Action<AssetRWTX> enableTextureDisplay,
-        Action<IReadOnlyCollection<AssetHost>, IReadOnlySet<uint>, IReadOnlySet<uint>> flushCoalesced)
+        Action<IReadOnlyCollection<AssetHost>, IReadOnlySet<uint>, IReadOnlySet<uint>> flushCoalesced,
+        ReferencedTransformIndex referencedTransformIndex = null)
     {
         if (archive == null || hosts == null)
             return;
@@ -381,6 +406,7 @@ public sealed class ArchiveEventSyncCoordinator
         {
             foreach (var host in updatedHosts.Values)
             {
+                referencedTransformIndex?.UpdateHost(host);
                 flushHistory?.Invoke(host, hard);
                 if (host.LegacyAsset is AssetRWTX rwtx)
                     enableTextureDisplay?.Invoke(rwtx);
@@ -422,13 +448,52 @@ public sealed class ArchiveEventSyncCoordinator
     }
 
     public static void RefreshReferencedTransformMatrices(
-        Archive archive,
+        ReferencedTransformIndex referencedTransformIndex,
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
         Action<uint> recalculateTransformation)
     {
+        if (referencedTransformIndex == null || recalculateTransformation == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
+            return;
+
+        referencedTransformIndex.ForEachDependent(
+            movedAssetIDs,
+            movedMarkerIDs,
+            recalculateTransformation,
+            static (host, callback) => callback(host.AssetID));
+    }
+
+    public static void RefreshReferencedTransformMatrices(
+        ReferencedTransformIndex referencedTransformIndex,
+        uint movedAssetID,
+        bool isMarker,
+        Action<uint> recalculateTransformation)
+    {
+        if (referencedTransformIndex == null || recalculateTransformation == null)
+            return;
+
+        referencedTransformIndex.ForEachDependent(
+            movedAssetID,
+            isMarker,
+            recalculateTransformation,
+            static (host, callback) => callback(host.AssetID));
+    }
+
+    public static void RefreshReferencedTransformMatrices(
+        Archive archive,
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        Action<uint> recalculateTransformation,
+        ReferencedTransformIndex referencedTransformIndex = null)
+    {
         if (archive == null || recalculateTransformation == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
             return;
+
+        if (referencedTransformIndex != null)
+        {
+            RefreshReferencedTransformMatrices(referencedTransformIndex, movedAssetIDs, movedMarkerIDs, recalculateTransformation);
+            return;
+        }
 
         var dependents = new List<AssetHost>();
         GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, dependents);
