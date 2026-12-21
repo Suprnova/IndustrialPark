@@ -756,16 +756,17 @@ public class Archive : IDisposable
                 }
 
                 if (!current.IsEvilHopBacked && current.LegacyAsset != null &&
-                    (EvilHopStoragePolicy.IsOptInKind(current.AssetKind) ||
-                     (!current.AssetKind.IsDynamic && !current.AssetKind.IsJspInfo &&
-                      EvilHopStoragePolicy.IsOptInPayloadAssetType(current.AssetType) &&
-                      current.LegacyAsset.GetType() == typeof(AssetGeneric))))
+                    IsLegacyAssetEligibleForEvilHopPromotion(current.LegacyAsset))
                 {
                     var record = current.ToAssetRecord(Game, Platform);
-                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform))
-                    {
-                        current = CreateAssetHostForStorage(record, testBuild: false, out _);
-                    }
+                    current = PromoteLegacyRecordToEvilHop(
+                        record,
+                        current.LegacyAsset,
+                        Game,
+                        Platform,
+                        session.FormatProfile,
+                        current.Alignment,
+                        allowDefaultOnEmptyData: false);
                 }
 
                 AddNewAssetHost(current, layerIndex);
@@ -880,26 +881,61 @@ public class Archive : IDisposable
     private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error) =>
         CreateAssetHostForStorage(record, session.Game, session.Platform, testBuild, out error, session.FormatProfile);
 
+    private static bool IsLegacyAssetEligibleForEvilHopPromotion(Asset legacyAsset) =>
+        EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind) ||
+        (!legacyAsset.AssetKind.IsDynamic &&
+         !legacyAsset.AssetKind.IsJspInfo &&
+         EvilHopStoragePolicy.IsOptInPayloadAssetType(legacyAsset.assetType) &&
+         legacyAsset.GetType() == typeof(AssetGeneric));
+
+    private static AssetHost PromoteLegacyRecordToEvilHop(
+        AssetRecord record,
+        Asset legacyAsset,
+        GameVersion game,
+        Platform platform,
+        FormatProfile resolvedProfile,
+        int alignment,
+        bool allowDefaultOnEmptyData)
+    {
+        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
+            return AssetHost.FromLegacy(legacyAsset, platform, alignment, resolvedProfile);
+
+        AssetHost host;
+        if (allowDefaultOnEmptyData && (record.Data == null || record.Data.Length == 0))
+        {
+            host = CreateDefaultAssetHost(record, game, platform, out _, resolvedProfile);
+        }
+        else
+        {
+            var retailProfile = Serializer.Create(game, platform).Profile;
+            host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, retailProfile);
+            if (host.IsEvilHopBacked)
+                host.SetArchiveTarget(game, platform, resolvedProfile);
+        }
+
+        return host.IsEvilHopBacked
+            ? host
+            : AssetHost.FromLegacy(legacyAsset, platform, alignment, resolvedProfile);
+    }
+
     internal static AssetHost CreateAssetHostForStorage(Asset legacyAsset, GameVersion game, Platform platform, FormatProfile formatProfile = null)
     {
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        bool isOptInPayloadGeneric = !legacyAsset.AssetKind.IsDynamic &&
-            !legacyAsset.AssetKind.IsJspInfo &&
-            EvilHopStoragePolicy.IsOptInPayloadAssetType(legacyAsset.assetType) &&
-            legacyAsset.GetType() == typeof(AssetGeneric);
-
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind) && !isOptInPayloadGeneric)
+        if (!IsLegacyAssetEligibleForEvilHopPromotion(legacyAsset))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);
         var record = AssetService.BuildAssetRecord(legacyAsset, platform);
-        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
-            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
-
-        var host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, resolvedProfile);
-        return host.IsEvilHopBacked ? host : AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
+        return PromoteLegacyRecordToEvilHop(
+            record,
+            legacyAsset,
+            game,
+            platform,
+            resolvedProfile,
+            legacyAsset.alignment,
+            allowDefaultOnEmptyData: false);
     }
 
     public AssetHost CreateDefaultAssetHost(AssetRecord record, out AssetError error) =>
@@ -910,21 +946,19 @@ public class Archive : IDisposable
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        bool isOptInPayloadGeneric = !legacyAsset.AssetKind.IsDynamic &&
-            !legacyAsset.AssetKind.IsJspInfo &&
-            EvilHopStoragePolicy.IsOptInPayloadAssetType(legacyAsset.assetType) &&
-            legacyAsset.GetType() == typeof(AssetGeneric);
-
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind) && !isOptInPayloadGeneric)
+        if (!IsLegacyAssetEligibleForEvilHopPromotion(legacyAsset))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);
         var record = AssetService.BuildAssetRecord(legacyAsset, platform);
-        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
-            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
-
-        var host = CreateDefaultAssetHost(record, game, platform, out _, resolvedProfile);
-        return host.IsEvilHopBacked ? host : AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
+        return PromoteLegacyRecordToEvilHop(
+            record,
+            legacyAsset,
+            game,
+            platform,
+            resolvedProfile,
+            legacyAsset.alignment,
+            allowDefaultOnEmptyData: true);
     }
 
     public static AssetHost CreateDefaultAssetHost(
