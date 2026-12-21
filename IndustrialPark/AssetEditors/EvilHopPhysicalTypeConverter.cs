@@ -105,7 +105,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         Type ownerComponentType,
         Attribute[] attributes)
     {
-        HashSet<string> ownerPropertyNames = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(ownerComponentType);
+        IReadOnlySet<string> ownerPropertyNames = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(ownerComponentType);
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var collected = new List<PropertyDescriptor>();
 
