@@ -21,16 +21,16 @@ public partial class ArchiveEditor
 
     private static readonly Action<uint> RecalculateRendererTransformation = static id => Program.Renderer?.Assets.RecalculateTransformation(id);
 
-    private readonly ArchiveEventSyncCoordinator eventSyncCoordinator = new();
+    private readonly AssetPropertyChangeCoordinator propertyChangeCoordinator = new();
     private readonly Dictionary<AssetHost, Action> hostPropertySubscriptions = new(ReferenceEqualityComparer.Instance);
     private readonly ReferencedTransformIndex referencedTransformIndex = new();
 
     public IDisposable BeginPropertyChangeBatch() =>
-        eventSyncCoordinator.BeginPropertyChangeBatch(FlushCoalescedPropertyChanges);
+        propertyChangeCoordinator.BeginPropertyChangeBatch(FlushCoalescedPropertyChanges);
 
     private void ArchiveSubscriptions()
     {
-        ArchiveEventSyncCoordinator.WireArchiveSubscriptions(
+        ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
             archive,
             hostPropertySubscriptions,
             autocompleteTracker,
@@ -75,7 +75,7 @@ public partial class ArchiveEditor
         UiThreadMarshaler.InvokeOrDefault(this, func);
 
     internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null, string assetName = null) =>
-        ArchiveEventSyncCoordinator.RecordStateChange(
+        ArchiveViewRefreshCoordinator.RecordStateChange(
             refreshCoordinator,
             refreshKind,
             assetID,
@@ -94,7 +94,7 @@ public partial class ArchiveEditor
 
     private void RefreshArchiveView(ArchiveRefreshBatch batch)
     {
-        ArchiveEventSyncCoordinator.RefreshArchiveView(
+        ArchiveViewRefreshCoordinator.RefreshArchiveView(
             archive,
             refreshCoordinator,
             batch,
@@ -162,21 +162,21 @@ public partial class ArchiveEditor
     }
 
     internal static Action WireHostPropertyChanged(AssetHost host, Action<AssetHost, bool> onChanged) =>
-        ArchiveEventSyncCoordinator.WireHostPropertyChanged(host, onChanged);
+        ArchiveSubscriptionCoordinator.WireHostPropertyChanged(host, onChanged);
 
     internal static void TrackHostPropertySubscription(
         Dictionary<AssetHost, Action> subscriptions,
         AssetHost host,
         Action<AssetHost, bool> onChanged) =>
-        ArchiveEventSyncCoordinator.TrackHostPropertySubscription(subscriptions, host, onChanged);
+        ArchiveSubscriptionCoordinator.TrackHostPropertySubscription(subscriptions, host, onChanged);
 
     internal static bool UntrackHostPropertySubscription(
         Dictionary<AssetHost, Action> subscriptions,
         AssetHost host) =>
-        ArchiveEventSyncCoordinator.UntrackHostPropertySubscription(subscriptions, host);
+        ArchiveSubscriptionCoordinator.UntrackHostPropertySubscription(subscriptions, host);
 
     internal static void ClearHostPropertySubscriptions(Dictionary<AssetHost, Action> subscriptions) =>
-        ArchiveEventSyncCoordinator.ClearHostPropertySubscriptions(subscriptions);
+        ArchiveSubscriptionCoordinator.ClearHostPropertySubscriptions(subscriptions);
 
     public void AssetPropertyChanged(Asset asset, bool hard)
     {
@@ -186,8 +186,10 @@ public partial class ArchiveEditor
         AssetPropertyChanged(ArchiveSelectionCoordinator.ResolveLegacyHost(archive, asset), hard);
     }
 
-    public void AssetPropertyChanged(AssetHost host, bool hard) =>
-        eventSyncCoordinator.HandleAssetPropertyChanged(
+    public void AssetPropertyChanged(AssetHost host, bool hard)
+    {
+        Archive targetArchive = archive;
+        propertyChangeCoordinator.HandleAssetPropertyChanged(
             host,
             hard,
             flushHistory: (h, isHard) => historyManager?.FlushChangesToUndoBuffer(this, h, isHard),
@@ -196,7 +198,9 @@ public partial class ArchiveEditor
             updateListView: UpdateListView,
             notifyStateChanged: () => NotifyArchiveStateChanged(),
             runOnUiThread: RunOnUiThreadIfNeeded,
-            referencedTransformIndex: referencedTransformIndex);
+            referencedTransformIndex: referencedTransformIndex,
+            canContinue: () => CanContinueAsyncOperation(targetArchive));
+    }
 
     internal void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard = false)
     {
@@ -206,21 +210,25 @@ public partial class ArchiveEditor
         CommitAssetPropertyChanges(ArchiveSelectionCoordinator.ResolveContainedLegacyHosts(archive, assets), hard);
     }
 
-    internal void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard = false) =>
-        eventSyncCoordinator.CommitAssetPropertyChanges(
-            archive,
+    internal void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard = false)
+    {
+        Archive targetArchive = archive;
+        propertyChangeCoordinator.CommitAssetPropertyChanges(
+            targetArchive,
             hosts,
             hard,
             flushHistory: (h, isHard) => historyManager?.FlushChangesToUndoBuffer(this, h, isHard),
             enableTextureDisplay: rwtx => TextureConverter.EnableTextureForDisplay(rwtx),
             flushCoalesced: FlushCoalescedPropertyChanges,
-            referencedTransformIndex: referencedTransformIndex);
+            referencedTransformIndex: referencedTransformIndex,
+            canContinue: () => CanContinueAsyncOperation(targetArchive));
+    }
 
     private void FlushCoalescedPropertyChanges(
         IReadOnlyCollection<AssetHost> updatedHosts,
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs) =>
-        ArchiveEventSyncCoordinator.FlushCoalescedPropertyChanges(
+        AssetPropertyChangeCoordinator.FlushCoalescedPropertyChanges(
             IsDisposed,
             updatedHosts,
             movedAssetIDs,
@@ -252,7 +260,7 @@ public partial class ArchiveEditor
         if (archive == null || Program.Renderer == null)
             return;
 
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
             referencedTransformIndex,
             movedAssetIDs,
             movedMarkerIDs,
@@ -268,7 +276,7 @@ public partial class ArchiveEditor
         if (adapter == null || !adapter.IsPositionable)
             return;
 
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
             referencedTransformIndex,
             host.AssetID,
             adapter.IsMarker,
@@ -280,7 +288,7 @@ public partial class ArchiveEditor
         if (archive == null || Program.Renderer == null || asset == null)
             return;
 
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
             referencedTransformIndex,
             asset.assetID,
             asset is AssetMRKR,

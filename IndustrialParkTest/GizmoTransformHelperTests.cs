@@ -496,7 +496,7 @@ public class GizmoTransformHelperTests
         index.CollectReferencedTransformHosts(movedAssets, movedMarkers, emptyListDest);
         int refreshedCount = 0;
         Action<uint> recalc = _ => refreshedCount++;
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
 
         // Verify zero heap allocation for ISet, IDeduplicatingAssetHostCollection, empty List, and direct refresh
         setDest.Clear();
@@ -522,7 +522,7 @@ public class GizmoTransformHelperTests
 
         refreshedCount = 0;
         long beforeRefresh = GC.GetAllocatedBytesForCurrentThread();
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, recalc);
         long allocRefresh = GC.GetAllocatedBytesForCurrentThread() - beforeRefresh;
         Assert.Equal(2, refreshedCount);
         Assert.Equal(0, allocRefresh);
@@ -642,7 +642,7 @@ public class GizmoTransformHelperTests
         // Warmup
         var warmupList = new List<AssetHost>();
         GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, warmupList);
-        ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
         indexedHits = 0;
 
         long beforeBaselineAlloc = GC.GetAllocatedBytesForCurrentThread();
@@ -660,7 +660,7 @@ public class GizmoTransformHelperTests
         long indexedStart = Stopwatch.GetTimestamp();
         for (int i = 0; i < moveEvents; i++)
         {
-            ArchiveEventSyncCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+            ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
         }
         TimeSpan indexedElapsed = Stopwatch.GetElapsedTime(indexedStart);
         long indexedAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeIndexedAlloc;
