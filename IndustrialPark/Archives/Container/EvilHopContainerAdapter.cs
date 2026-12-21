@@ -353,6 +353,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         int currentRawLayerType = 0;
         int currentLayerDebug = 0;
         GameVersion? game = null;
+        var formatProfileOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
+        string iniFileName = Path.GetFileName(iniPath);
 
         string[] lines = File.ReadAllLines(iniPath);
         const char sep = ';';
@@ -364,6 +366,23 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 game = ParseIniGame(GetIniValue(line));
                 if (game == GameVersion.BFBB || game >= GameVersion.Incredibles)
                     hasPlatform = true;
+            }
+            else if (line.StartsWith(FormatProfileIniPrefix, StringComparison.Ordinal))
+            {
+                int separator = line.IndexOf('=');
+                if (separator < 0)
+                {
+                    ReportDiagnostic(new ArchiveDiagnostic(
+                        "INI_INVALID_FORMAT_PROFILE",
+                        $"Invalid FormatProfile entry in INI file: {line}",
+                        FileName: iniFileName));
+                }
+                else
+                {
+                    string key = line[FormatProfileIniPrefix.Length..separator].Trim();
+                    string value = line[(separator + 1)..].Trim();
+                    formatProfileOverrides[key] = value;
+                }
             }
             else if (line.StartsWith("IniVersion"))
             {
@@ -472,6 +491,12 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         };
 
         Platform? platform = platMetadata?.ResolvePlatform();
+        FormatProfile resolvedFormatProfile = ResolveIniFormatProfile(
+            game,
+            platform,
+            formatProfileOverrides,
+            iniFileName,
+            ReportDiagnostic);
 
         var assetDataDictionary = new Dictionary<uint, byte[]>();
         string baseDirectory = Path.GetDirectoryName(iniPath);
@@ -540,7 +565,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             new ArchiveHipbMetadata(),
             assetTableInf,
             layerTableInf,
-            diagnostics);
+            diagnostics,
+            formatProfile: resolvedFormatProfile);
     }
 
     public void ExportToIni(ArchiveContainer container, string unpackFolder, bool multiFolder = true, bool alphabetical = true)
@@ -575,6 +601,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         {
             throw new InvalidOperationException("Unknown game");
         }
+
+        WriteFormatProfileOverrides(iniWriter, container.FormatProfile, game, container.Platform);
 
         iniWriter.WriteLine();
         ExtractAssetsToFolders(container.Assets, unpackFolder, multiFolder);
@@ -1235,6 +1263,130 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         GameVersion.Ratatouille => HIPBGame.Ratatouille,
         _ => HIPBGame.Unknown
     };
+
+    private const string FormatProfileIniPrefix = "FormatProfile.";
+
+    private static readonly (string Name, Func<FormatProfile, bool> Get, Func<FormatProfile, bool, FormatProfile> Set)[] FormatProfileBoolProperties =
+    [
+        (nameof(FormatProfile.StreamDataHasPaddingField), p => p.StreamDataHasPaddingField, (p, v) => p with { StreamDataHasPaddingField = v }),
+        (nameof(FormatProfile.EntityHasPadding), p => p.EntityHasPadding, (p, v) => p with { EntityHasPadding = v }),
+        (nameof(FormatProfile.EntityHasExtendedFields), p => p.EntityHasExtendedFields, (p, v) => p with { EntityHasExtendedFields = v }),
+        (nameof(FormatProfile.PickupTypesHasPulseFields), p => p.PickupTypesHasPulseFields, (p, v) => p with { PickupTypesHasPulseFields = v }),
+        (nameof(FormatProfile.LinkHasExtendedFields), p => p.LinkHasExtendedFields, (p, v) => p with { LinkHasExtendedFields = v }),
+        (nameof(FormatProfile.TriggerHasDirectionAndFlags), p => p.TriggerHasDirectionAndFlags, (p, v) => p with { TriggerHasDirectionAndFlags = v }),
+        (nameof(FormatProfile.CameraHasExtendedFields), p => p.CameraHasExtendedFields, (p, v) => p with { CameraHasExtendedFields = v }),
+        (nameof(FormatProfile.AnimationTableHasStateSpeed), p => p.AnimationTableHasStateSpeed, (p, v) => p with { AnimationTableHasStateSpeed = v }),
+        (nameof(FormatProfile.EnvironmentHasExtendedFields), p => p.EnvironmentHasExtendedFields, (p, v) => p with { EnvironmentHasExtendedFields = v }),
+        (nameof(FormatProfile.NPCHasExtendedFields), p => p.NPCHasExtendedFields, (p, v) => p with { NPCHasExtendedFields = v }),
+        (nameof(FormatProfile.SurfaceHasDamageFields), p => p.SurfaceHasDamageFields, (p, v) => p with { SurfaceHasDamageFields = v }),
+        (nameof(FormatProfile.VillainHasTaskWidgetSecondId), p => p.VillainHasTaskWidgetSecondId, (p, v) => p with { VillainHasTaskWidgetSecondId = v }),
+        (nameof(FormatProfile.TimerHasRandomRange), p => p.TimerHasRandomRange, (p, v) => p with { TimerHasRandomRange = v }),
+        (nameof(FormatProfile.DestructibleObjectHasSwapEffects), p => p.DestructibleObjectHasSwapEffects, (p, v) => p with { DestructibleObjectHasSwapEffects = v }),
+        (nameof(FormatProfile.BoulderHasSoundFalloff), p => p.BoulderHasSoundFalloff, (p, v) => p with { BoulderHasSoundFalloff = v }),
+        (nameof(FormatProfile.ShrapnelHasExtendedFragFields), p => p.ShrapnelHasExtendedFragFields, (p, v) => p with { ShrapnelHasExtendedFragFields = v }),
+        (nameof(FormatProfile.ShrapnelSoundHasExtendedFields), p => p.ShrapnelSoundHasExtendedFields, (p, v) => p with { ShrapnelSoundHasExtendedFields = v }),
+        (nameof(FormatProfile.ShrapnelProjectileHasIntermediateFields), p => p.ShrapnelProjectileHasIntermediateFields, (p, v) => p with { ShrapnelProjectileHasIntermediateFields = v }),
+        (nameof(FormatProfile.UIHasForceAlphaWrite), p => p.UIHasForceAlphaWrite, (p, v) => p with { UIHasForceAlphaWrite = v }),
+        (nameof(FormatProfile.FlameEmitterHasSound), p => p.FlameEmitterHasSound, (p, v) => p with { FlameEmitterHasSound = v }),
+    ];
+
+    private static readonly Dictionary<string, Func<FormatProfile, bool, FormatProfile>> FormatProfileBoolSetters =
+        FormatProfileBoolProperties.ToDictionary(entry => entry.Name, entry => entry.Set, StringComparer.Ordinal);
+
+    private static FormatProfile GetRetailDefaultProfile(GameVersion game, Platform? platform) =>
+        platform.HasValue
+            ? Serializer.Create(game, platform.Value).Profile
+            : CreateSerializer(game).Profile;
+
+    private static void WriteFormatProfileOverrides(
+        StreamWriter iniWriter,
+        FormatProfile formatProfile,
+        GameVersion game,
+        Platform? platform)
+    {
+        if (formatProfile == null || formatProfile.Game != game)
+            return;
+
+        FormatProfile defaultProfile = GetRetailDefaultProfile(game, platform);
+        if (formatProfile.PlatformFieldOrder != defaultProfile.PlatformFieldOrder)
+            iniWriter.WriteLine($"{FormatProfileIniPrefix}{nameof(FormatProfile.PlatformFieldOrder)}={formatProfile.PlatformFieldOrder}");
+
+        foreach (var (name, get, _) in FormatProfileBoolProperties)
+        {
+            bool actualValue = get(formatProfile);
+            if (actualValue != get(defaultProfile))
+                iniWriter.WriteLine($"{FormatProfileIniPrefix}{name}={actualValue}");
+        }
+    }
+
+    private static FormatProfile ResolveIniFormatProfile(
+        GameVersion? game,
+        Platform? platform,
+        Dictionary<string, string> overrides,
+        string iniFileName,
+        Action<ArchiveDiagnostic> reportDiagnostic)
+    {
+        if (overrides.Count == 0)
+            return null;
+
+        if (!game.HasValue)
+        {
+            reportDiagnostic(new ArchiveDiagnostic(
+                "INI_INVALID_FORMAT_PROFILE",
+                "FormatProfile overrides were specified, but Game was not found in INI file.",
+                FileName: iniFileName));
+            return null;
+        }
+
+        FormatProfile profile = GetRetailDefaultProfile(game.Value, platform);
+        int appliedCount = 0;
+
+        foreach (var (key, value) in overrides)
+        {
+            if (string.Equals(key, nameof(FormatProfile.PlatformFieldOrder), StringComparison.Ordinal))
+            {
+                if (Enum.TryParse<PlatformFieldOrder>(value, ignoreCase: true, out var order) && Enum.IsDefined(order))
+                {
+                    profile = profile with { PlatformFieldOrder = order };
+                    appliedCount++;
+                }
+                else
+                {
+                    reportDiagnostic(new ArchiveDiagnostic(
+                        "INI_INVALID_FORMAT_PROFILE",
+                        $"Invalid value '{value}' for {FormatProfileIniPrefix}{key}.",
+                        FileName: iniFileName));
+                }
+
+                continue;
+            }
+
+            if (FormatProfileBoolSetters.TryGetValue(key, out var setter))
+            {
+                if (bool.TryParse(value, out bool boolValue))
+                {
+                    profile = setter(profile, boolValue);
+                    appliedCount++;
+                }
+                else
+                {
+                    reportDiagnostic(new ArchiveDiagnostic(
+                        "INI_INVALID_FORMAT_PROFILE",
+                        $"Invalid boolean value '{value}' for {FormatProfileIniPrefix}{key}.",
+                        FileName: iniFileName));
+                }
+
+                continue;
+            }
+
+            reportDiagnostic(new ArchiveDiagnostic(
+                "INI_UNKNOWN_FORMAT_PROFILE_KEY",
+                $"Unknown FormatProfile property '{key}' in INI file.",
+                FileName: iniFileName));
+        }
+
+        return appliedCount > 0 ? profile : null;
+    }
 
     private static string FormatIniGame(GameVersion game) => game switch
     {
