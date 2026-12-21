@@ -56,7 +56,7 @@ internal static class GizmoScaleTransformHelper
         for (int i = 0; i < session.CurrentlyScaling.Count; i++)
         {
             var target = session.CurrentlyScaling[i];
-            Vector3 originalScale = session.OriginalPositions[target.Host];
+            Vector3 originalScale = session.OriginalScales[target.Host];
             Vector3 currentScale = target.Scale;
             Vector3 nextScale = currentScale;
 

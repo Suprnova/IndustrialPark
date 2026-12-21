@@ -87,7 +87,7 @@ internal static class GizmoRotationTransformHelper
         for (int i = 0; i < session.CurrentlyRotating.Count; i++)
         {
             var target = session.CurrentlyRotating[i];
-            Vector3 original = session.OriginalPositions[target.Host];
+            Vector3 original = session.OriginalRotationEulers[target.Host];
             Vector3 current = target.RotationEulerDegrees;
             Vector3 next = current;
 
