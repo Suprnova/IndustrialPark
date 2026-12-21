@@ -129,12 +129,22 @@ public class JspPassOutlineAndCameraOptimizationTests
     {
         public int MeshDrawCalls { get; private set; }
         public int AxisLineDrawCalls { get; private set; }
+        public Action<SharpRenderer> OnDrawMesh { get; init; }
+        public Action<SharpRenderer> OnDrawAxisLine { get; init; }
 
         public HeadlessLineGizmo() : base(GizmoType.X) { }
         protected override SharpMesh GetMesh(IRenderContext context) => null;
         protected override bool drawLine => true;
-        public override void DrawMesh(SharpRenderer renderer, bool isMoving) => MeshDrawCalls++;
-        public override void DrawAxisLine(SharpRenderer renderer, bool isMoving) => AxisLineDrawCalls++;
+        public override void DrawMesh(SharpRenderer renderer, bool isMoving)
+        {
+            MeshDrawCalls++;
+            OnDrawMesh?.Invoke(renderer);
+        }
+        public override void DrawAxisLine(SharpRenderer renderer, bool isMoving)
+        {
+            AxisLineDrawCalls++;
+            OnDrawAxisLine?.Invoke(renderer);
+        }
     }
 
     private static T CreateStub<T>() where T : class =>
@@ -685,6 +695,105 @@ public class JspPassOutlineAndCameraOptimizationTests
         Assert.Equal(1, gizmo.AxisLineDrawCalls);
         Assert.Contains(PrimitiveTopology.LineList, ctx.Binder.PrimitiveTopologies);
         Assert.Contains((gizmoVb, 12, 0), ctx.Binder.VertexBuffers);
+    }
+
+    [Fact]
+    public void GizmoBatchRenderer_RestoresWireframeFillModeAndRasterState_OnNormalExit()
+    {
+        var ctx = CreateTestDevice();
+        var rasterNoneWireframe = CreateStub<RasterizerState>();
+        var rasterBackWireframe = CreateStub<RasterizerState>();
+        ctx.Device.RegisterCachedRasterState(CullMode.None, FillMode.Wireframe, true, rasterNoneWireframe);
+        ctx.Device.RegisterCachedRasterState(CullMode.Back, FillMode.Wireframe, true, rasterBackWireframe);
+
+        ctx.Device.SetNormalFillMode(FillMode.Wireframe);
+        ctx.Device.SetFillModeDefault();
+        ctx.Device.ApplyRasterState();
+
+        var renderer = new SharpRenderer { device = ctx.Device };
+        var basicBuf = CreateStub<Buffer11>();
+        var gizmoVb = CreateStub<Buffer11>();
+        renderer.basicBuffer = new ConstantBuffer<DefaultRenderData>(basicBuf);
+        renderer.basicShader = CreateStubShader(ctx.Device, CreateStub<InputLayout>(), CreateStub<VertexShader>(), CreateStub<PixelShader>());
+        SetAutoProperty(renderer._widgetRenderer, nameof(WidgetMeshRenderer.GizmoVertexBuffer), gizmoVb);
+
+        FillMode? meshFillMode = null;
+        RasterizerState meshRasterState = null;
+        FillMode? lineFillMode = null;
+        RasterizerState lineRasterState = null;
+
+        var gizmo = new HeadlessLineGizmo
+        {
+            OnDrawMesh = r =>
+            {
+                meshFillMode = r.device.CurrentFillMode;
+                meshRasterState = r.device.CurrentRasterState;
+            },
+            OnDrawAxisLine = r =>
+            {
+                lineFillMode = r.device.CurrentFillMode;
+                lineRasterState = r.device.CurrentRasterState;
+            }
+        };
+
+        var batchRenderer = new GizmoBatchRenderer();
+        batchRenderer.RenderGizmoBatch(renderer, [gizmo], sortByCameraDistance: false, isMovingGizmo: false);
+
+        Assert.Equal(FillMode.Solid, meshFillMode);
+        Assert.Same(ctx.RasterNone, meshRasterState);
+        Assert.Equal(FillMode.Solid, lineFillMode);
+        Assert.Same(ctx.RasterNone, lineRasterState);
+
+        Assert.Equal(FillMode.Wireframe, ctx.Device.CurrentFillMode);
+        Assert.Same(rasterNoneWireframe, ctx.Device.CurrentRasterState);
+        Assert.Same(rasterNoneWireframe, ctx.Binder.RasterizerStates[^1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[^1]);
+    }
+
+    [Fact]
+    public void GizmoBatchRenderer_RestoresWireframeFillModeAndRasterState_WhenDrawThrows()
+    {
+        var ctx = CreateTestDevice();
+        var rasterNoneWireframe = CreateStub<RasterizerState>();
+        var rasterBackWireframe = CreateStub<RasterizerState>();
+        ctx.Device.RegisterCachedRasterState(CullMode.None, FillMode.Wireframe, true, rasterNoneWireframe);
+        ctx.Device.RegisterCachedRasterState(CullMode.Back, FillMode.Wireframe, true, rasterBackWireframe);
+
+        ctx.Device.SetNormalFillMode(FillMode.Wireframe);
+        ctx.Device.SetFillModeDefault();
+        ctx.Device.ApplyRasterState();
+
+        var renderer = new SharpRenderer { device = ctx.Device };
+        var basicBuf = CreateStub<Buffer11>();
+        renderer.basicBuffer = new ConstantBuffer<DefaultRenderData>(basicBuf);
+        renderer.basicShader = CreateStubShader(ctx.Device, CreateStub<InputLayout>(), CreateStub<VertexShader>(), CreateStub<PixelShader>());
+
+        FillMode? meshFillMode = null;
+        RasterizerState meshRasterState = null;
+
+        var gizmo = new HeadlessLineGizmo
+        {
+            OnDrawMesh = r =>
+            {
+                meshFillMode = r.device.CurrentFillMode;
+                meshRasterState = r.device.CurrentRasterState;
+                throw new InvalidOperationException("Simulated gizmo draw failure");
+            }
+        };
+
+        var batchRenderer = new GizmoBatchRenderer();
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+            batchRenderer.RenderGizmoBatch(renderer, [gizmo], sortByCameraDistance: false, isMovingGizmo: false)));
+
+        Assert.Equal(FillMode.Solid, meshFillMode);
+        Assert.Same(ctx.RasterNone, meshRasterState);
+
+        Assert.Equal(FillMode.Wireframe, ctx.Device.CurrentFillMode);
+        Assert.Same(rasterNoneWireframe, ctx.Device.CurrentRasterState);
+        Assert.Same(rasterNoneWireframe, ctx.Binder.RasterizerStates[^1]);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[^1]);
     }
 
     [Fact]

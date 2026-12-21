@@ -54,32 +54,39 @@ public sealed class GizmoBatchRenderer
         renderer.device.ApplyRasterState();
         renderer.device.SetDepthStateNone();
         renderer.device.UpdateAllStates();
-        renderer.device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
-        renderer.basicShader.Apply();
-
-        bool anyLines = false;
-        for (int i = 0; i < count; i++)
+        try
         {
-            var gizmo = gizmoDrawBuffer[i];
-            gizmo.DrawMesh(renderer, isMovingGizmo);
-            if (gizmo.HasLine)
-                anyLines = true;
-        }
+            renderer.device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
+            renderer.basicShader.Apply();
 
-        if (anyLines && renderer.GizmoVertexBuffer != null)
-        {
-            renderer.device.SetPrimitiveTopology(PrimitiveTopology.LineList);
-            renderer.device.SetVertexBuffer(renderer.GizmoVertexBuffer, 12, 0);
-
+            bool anyLines = false;
             for (int i = 0; i < count; i++)
             {
                 var gizmo = gizmoDrawBuffer[i];
+                gizmo.DrawMesh(renderer, isMovingGizmo);
                 if (gizmo.HasLine)
-                    gizmo.DrawAxisLine(renderer, isMovingGizmo);
+                    anyLines = true;
+            }
+
+            if (anyLines && renderer.GizmoVertexBuffer != null)
+            {
+                renderer.device.SetPrimitiveTopology(PrimitiveTopology.LineList);
+                renderer.device.SetVertexBuffer(renderer.GizmoVertexBuffer, 12, 0);
+
+                for (int i = 0; i < count; i++)
+                {
+                    var gizmo = gizmoDrawBuffer[i];
+                    if (gizmo.HasLine)
+                        gizmo.DrawAxisLine(renderer, isMovingGizmo);
+                }
             }
         }
-
-        renderer.device.SetDefaultDepthState();
-        renderer.device.UpdateAllStates();
+        finally
+        {
+            renderer.device.SetFillModeDefault();
+            renderer.device.ApplyRasterState();
+            renderer.device.SetDefaultDepthState();
+            renderer.device.UpdateAllStates();
+        }
     }
 }
