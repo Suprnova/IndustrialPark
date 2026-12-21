@@ -29,6 +29,14 @@ public static class ModelEditorWorkflowCoordinator
     public static bool CanRefreshPropertyGrid(bool isClosed, bool isDisposed, bool isHandleCreated) =>
         !isClosed && !isDisposed && isHandleCreated;
 
+    public static bool ShouldRefreshAtomicFlagsUi(
+        bool isClosed,
+        bool isDisposed,
+        bool executed,
+        bool canceled,
+        bool applied) =>
+        !isClosed && !isDisposed && (!executed || canceled || !applied);
+
     public static bool ClearAtomicHighlight(uint assetId, Func<uint, RenderWareModelFile> resolveModel)
     {
         var model = resolveModel?.Invoke(assetId);

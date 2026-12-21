@@ -103,6 +103,14 @@ namespace IndustrialPark.ArchiveEditors
                 if (asset.assetType == AssetType.Model)
                     ReloadAllTableBoxes();
 
+                if (ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                        Lifecycle.IsClosed,
+                        IsDisposed,
+                        progressCoordinator?.IsRunning ?? false))
+                {
+                    RefreshAtomicsBoxIfOpen();
+                }
+
                 RefreshGridIfAlive(propertyGridCollision);
                 RefreshGridIfAlive(propertyGridPipeInfo);
                 RefreshGridIfAlive(propertyGridShadow);

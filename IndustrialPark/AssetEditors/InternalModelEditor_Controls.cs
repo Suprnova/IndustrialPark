@@ -8,6 +8,7 @@ namespace IndustrialPark.ArchiveEditors
     public partial class InternalModelEditor
     {
         internal static readonly object[] CachedAtomicFlags = Enum.GetValues(typeof(AtomicFlags)).Cast<object>().ToArray();
+        private bool programChanging;
 
         private static void ClearAndDisposeControls(Control.ControlCollection controls)
         {
@@ -49,8 +50,36 @@ namespace IndustrialPark.ArchiveEditors
 
         private void RefreshAtomicsBoxIfOpen()
         {
-            if (atomicsEditorOpen)
-                SetupAtomicsBox();
+            if (!atomicsEditorOpen || Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            SetupAtomicsBox();
+        }
+
+        private void RestoreOrRefreshAtomicSelector(ComboBox cb, int index)
+        {
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            var currentFlags = asset?.AtomicFlags;
+            if (currentFlags != null && index >= 0 && index < currentFlags.Length)
+            {
+                if (!cb.IsDisposed)
+                {
+                    programChanging = true;
+                    try
+                    {
+                        cb.SelectedItem = currentFlags[index];
+                    }
+                    finally
+                    {
+                        programChanging = false;
+                    }
+                }
+                return;
+            }
+
+            RefreshAtomicsBoxIfOpen();
         }
 
         private void SetupAtomicsBox()
@@ -59,7 +88,7 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 ClearAndDisposeControls(tableLayoutPanelAtomics.Controls);
-                var atomics = asset.AtomicFlags;
+                var atomics = asset.AtomicFlags ?? [];
                 tableLayoutPanelAtomics.RowCount = atomics.Length;
                 for (int i = 0; i < atomics.Length; i++)
                 {
@@ -90,28 +119,56 @@ namespace IndustrialPark.ArchiveEditors
             cb.SelectedItem = a;
             cb.SelectedIndexChanged += async (object sender, EventArgs e) =>
             {
+                if (programChanging)
+                    return;
+
                 if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+                {
+                    if (ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(Lifecycle.IsClosed, IsDisposed, executed: false, canceled: false, applied: false))
+                        RestoreOrRefreshAtomicSelector(cb, index);
                     return;
+                }
+
                 if (cb.SelectedItem is not AtomicFlags selectedFlag)
+                {
+                    if (ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(Lifecycle.IsClosed, IsDisposed, executed: false, canceled: false, applied: false))
+                        RestoreOrRefreshAtomicSelector(cb, index);
                     return;
+                }
+
                 if (!ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags(asset.AtomicFlags, index, selectedFlag, out var flags))
+                {
+                    if (ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(Lifecycle.IsClosed, IsDisposed, executed: false, canceled: false, applied: false))
+                        RestoreOrRefreshAtomicSelector(cb, index);
                     return;
+                }
 
                 byte[] originalData = asset.Data?.ToArray();
                 string assetName = asset.assetName;
+                bool applied = false;
+                bool refreshedOnError = false;
 
                 var result = await RunModelTransformAsync(
                     "Updating Atomic Flags",
                     $"Updating atomic flags for {assetName}...",
                     (_, ct) => ModelExportAndCollisionCoordinator.ApplyAtomicFlagsAsync(originalData, flags, ct),
+                    onAfterApply: _ => applied = true,
                     onError: ex =>
                     {
+                        refreshedOnError = true;
                         RefreshAtomicsBoxIfOpen();
                         MessageBox.Show(this, $"Unable to update atomic flags: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
 
-                if (result.Canceled && !Lifecycle.IsClosed && !IsDisposed)
+                if (!refreshedOnError && ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+                        Lifecycle.IsClosed,
+                        IsDisposed,
+                        result.Executed,
+                        result.Canceled,
+                        applied))
+                {
                     RefreshAtomicsBoxIfOpen();
+                }
             };
             return cb;
         }
