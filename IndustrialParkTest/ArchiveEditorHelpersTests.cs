@@ -1,7 +1,9 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -699,6 +701,328 @@ public class ArchiveEditorHelpersTests
             Assert.False(findAsset.Enabled);
             Assert.False(assetList.Enabled);
         });
+    }
+
+    [Fact]
+    public void AssetHostSearchAndDiffHelper_TryParseSearchAssetId_MatchesLegacyParityAndThrowsNoExceptionsOnHex()
+    {
+        string[] hexCases =
+        [
+            "0x",
+            "0X",
+            "0x0",
+            "0x1",
+            "0x1234abcd",
+            "0XDEADBEEF",
+            "0xFFFFFFFF",
+            "0x000000000001",
+            "0xFFFFFFFFF",
+            "0x1G",
+            "0x 1",
+            "0x1 ",
+            "0x\t1",
+            "0x1\n",
+            "0x+1",
+            "0x-1",
+            "0x0x1",
+        ];
+
+        foreach (string query in hexCases)
+        {
+            bool expectedOk;
+            uint expectedId = 0;
+            try
+            {
+                expectedId = HexUIntTypeConverter.AssetIDFromString(query);
+                expectedOk = true;
+            }
+            catch
+            {
+                expectedOk = false;
+            }
+
+            bool actualOk = AssetHostSearchAndDiffHelper.TryParseSearchAssetId(query, null, out uint actualId);
+            Assert.Equal(expectedOk, actualOk);
+            Assert.Equal(expectedId, actualId);
+        }
+
+        // Null query returns false without throwing.
+        Assert.False(AssetHostSearchAndDiffHelper.TryParseSearchAssetId(null, null, out uint nullId));
+        Assert.Equal(0u, nullId);
+
+        // Plain-text BKDRHash fallback matches HexUIntTypeConverter.AssetIDFromString.
+        const string plainText = "SPAWN_MARKER_01";
+        uint expectedPlainId = HexUIntTypeConverter.AssetIDFromString(plainText);
+        Assert.True(AssetHostSearchAndDiffHelper.TryParseSearchAssetId(plainText, null, out uint actualPlainId));
+        Assert.Equal(expectedPlainId, actualPlainId);
+
+        // JSON clipboard array fallback matches HexUIntTypeConverter.AssetIDFromString.
+        const string clipboardJson = "[{\"AHDR\":{\"assetID\":305419896}}]";
+        uint expectedClipboardId = HexUIntTypeConverter.AssetIDFromString(clipboardJson);
+        Assert.Equal(0x12345678u, expectedClipboardId);
+        Assert.True(AssetHostSearchAndDiffHelper.TryParseSearchAssetId(clipboardJson, null, out uint actualClipboardId));
+        Assert.Equal(expectedClipboardId, actualClipboardId);
+
+        // Custom parseAssetId delegate is preserved (both success and exception paths).
+        Assert.True(AssetHostSearchAndDiffHelper.TryParseSearchAssetId("0x", _ => 0xCAFEBABEu, out uint customId));
+        Assert.Equal(0xCAFEBABEu, customId);
+        Assert.False(AssetHostSearchAndDiffHelper.TryParseSearchAssetId("0x1234", _ => throw new FormatException("custom"), out uint failedCustomId));
+        Assert.Equal(0u, failedCustomId);
+
+        // Verify zero FirstChanceExceptions are thrown on partial/invalid 0x prefixes on this thread.
+        int currentThreadId = Environment.CurrentManagedThreadId;
+        int exceptionsOnThread = 0;
+        EventHandler<FirstChanceExceptionEventArgs> handler = (_, _) =>
+        {
+            if (Environment.CurrentManagedThreadId == currentThreadId)
+                Interlocked.Increment(ref exceptionsOnThread);
+        };
+
+        AppDomain.CurrentDomain.FirstChanceException += handler;
+        try
+        {
+            string[] invalidHexPrefixes = ["0x", "0X", "0x1G", "0xFFFFFFFFF", "0x 1", "0x1 ", "0x\t1", "0x1\n", "0x+1", "0x-1"];
+            foreach (string invalid in invalidHexPrefixes)
+            {
+                Assert.False(AssetHostSearchAndDiffHelper.TryParseSearchAssetId(invalid, null, out uint parsed));
+                Assert.Equal(0u, parsed);
+            }
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= handler;
+        }
+
+        Assert.Equal(0, exceptionsOnThread);
+    }
+
+    [Fact]
+    public void AssetHostSearchAndDiffHelper_FilterHosts_ParityEdgeCasesAndOverflowFallback()
+    {
+        AssetHost hostA = CreateSyntheticSearchHost(0x10000001u, "PLAYER_SPAWN", AssetType.Marker);
+        AssetHost hostB = CreateSyntheticSearchHost(0x10000002u, "BOX_01", AssetType.Trigger);
+        AssetHost hostC = CreateSyntheticSearchHost(0x12345678u, "CAMERA_MAIN", AssetType.Camera);
+        AssetHost hostHash = CreateSyntheticSearchHost(new AssetID("SECRET_HASH_QUERY"), "UNRELATED_NAME", AssetType.Counter);
+        AssetHost[] hosts = [hostA, hostB, hostC, hostHash];
+        var byId = new Dictionary<uint, AssetHost>
+        {
+            [hostA.AssetID] = hostA,
+            [hostB.AssetID] = hostB,
+            [hostC.AssetID] = hostC,
+            [hostHash.AssetID] = hostHash,
+        };
+
+        // Name match
+        AssetHostSearchResult byName = AssetHostSearchAndDiffHelper.FilterHosts(
+            "spawn", hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+        Assert.False(byName.IsEmptyQuery);
+        Assert.False(byName.HasInvalidAssetId);
+        Assert.Single(byName.Hosts);
+        Assert.Same(hostA, byName.Hosts[0]);
+
+        // Type display-name match
+        AssetHostSearchResult byType = AssetHostSearchAndDiffHelper.FilterHosts(
+            "trigger", hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+        Assert.False(byType.HasInvalidAssetId);
+        Assert.Single(byType.Hosts);
+        Assert.Same(hostB, byType.Hosts[0]);
+
+        // Valid 0x hex ID match
+        AssetHostSearchResult byHex = AssetHostSearchAndDiffHelper.FilterHosts(
+            "0x12345678", hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+        Assert.False(byHex.HasInvalidAssetId);
+        Assert.Equal(0x12345678u, byHex.ParsedAssetId);
+        Assert.Single(byHex.Hosts);
+        Assert.Same(hostC, byHex.Hosts[0]);
+
+        // Invalid / whitespace-padded 0x prefix sets HasInvalidAssetId while preserving name/type matches
+        foreach (string invalidHex in new[] { "0x", "0x1G", "0xFFFFFFFFF", "0x 12345678", "0x12345678 " })
+        {
+            AssetHostSearchResult invalidRes = AssetHostSearchAndDiffHelper.FilterHosts(
+                invalidHex, hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+            Assert.True(invalidRes.HasInvalidAssetId, $"Expected HasInvalidAssetId=true for '{invalidHex}'");
+            Assert.Equal(0u, invalidRes.ParsedAssetId);
+        }
+
+        // JSON clipboard array query
+        AssetHostSearchResult byClipboard = AssetHostSearchAndDiffHelper.FilterHosts(
+            "[{\"AHDR\":{\"assetID\":305419896}}]", hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+        Assert.False(byClipboard.HasInvalidAssetId);
+        Assert.Equal(0x12345678u, byClipboard.ParsedAssetId);
+        Assert.Single(byClipboard.Hosts);
+        Assert.Same(hostC, byClipboard.Hosts[0]);
+
+        // Plain-text BKDRHash query
+        AssetHostSearchResult byPlainHash = AssetHostSearchAndDiffHelper.FilterHosts(
+            "SECRET_HASH_QUERY", hosts, byId.ContainsKey, id => byId[id], t => t.ToString());
+        Assert.False(byPlainHash.HasInvalidAssetId);
+        Assert.Equal((uint)new AssetID("SECRET_HASH_QUERY"), byPlainHash.ParsedAssetId);
+        Assert.Single(byPlainHash.Hosts);
+        Assert.Same(hostHash, byPlainHash.Hosts[0]);
+
+        // Null getTypeDisplayName is handled cleanly (name and ID matches still work)
+        AssetHostSearchResult nullDisplayName = AssetHostSearchAndDiffHelper.FilterHosts(
+            "spawn", hosts, byId.ContainsKey, id => byId[id], getTypeDisplayName: null);
+        Assert.Single(nullDisplayName.Hosts);
+        Assert.Same(hostA, nullDisplayName.Hosts[0]);
+
+        // Custom parseAssetId delegate is preserved
+        AssetHostSearchResult customParser = AssetHostSearchAndDiffHelper.FilterHosts(
+            "0x", hosts, byId.ContainsKey, id => byId[id], t => t.ToString(), _ => hostC.AssetID);
+        Assert.False(customParser.HasInvalidAssetId);
+        Assert.Equal(hostC.AssetID, customParser.ParsedAssetId);
+        Assert.Single(customParser.Hosts);
+        Assert.Same(hostC, customParser.Hosts[0]);
+
+        // >256 distinct out-of-range AssetType values exercise the overflow dictionary fallback cleanly
+        var overflowHosts = new List<AssetHost>(600);
+        for (int i = 0; i < 300; i++)
+        {
+            var customType = (AssetType)(0x7F000000u + (uint)i);
+            overflowHosts.Add(CreateSyntheticSearchHost((uint)(i * 2 + 1), $"ASSET_{i}_A", customType));
+            overflowHosts.Add(CreateSyntheticSearchHost((uint)(i * 2 + 2), $"ASSET_{i}_B", customType));
+        }
+
+        int overflowCalls = 0;
+        AssetHostSearchResult overflowResult = AssetHostSearchAndDiffHelper.FilterHosts(
+            "CUSTOM_MATCH_299",
+            overflowHosts,
+            _ => false,
+            _ => null,
+            t =>
+            {
+                overflowCalls++;
+                return (uint)t == 0x7F000000u + 299u ? "CUSTOM_MATCH_299" : "OTHER";
+            });
+        Assert.Equal(300, overflowCalls);
+        Assert.Equal(2, overflowResult.Hosts.Count);
+    }
+
+    [Fact]
+    public void AssetHostSearchAndDiffHelper_FilterHosts_CachesTypeDisplayNameAtMostOncePerDistinctAssetType()
+    {
+        AssetType[] distinctTypes =
+        [
+            AssetType.SimpleObject, AssetType.Platform, AssetType.Trigger, AssetType.Marker, AssetType.Counter,
+            AssetType.Timer, AssetType.Dispatcher, AssetType.Group, AssetType.Camera, AssetType.Light,
+            AssetType.Button, AssetType.Boulder, AssetType.Pickup, AssetType.Player, AssetType.Portal,
+            AssetType.Script, AssetType.Surface, AssetType.Texture, AssetType.Model, AssetType.Sound
+        ];
+
+        const int hostCount = 5000;
+        var hosts = new AssetHost[hostCount];
+        var byId = new Dictionary<uint, AssetHost>(hostCount);
+        for (int i = 0; i < hostCount; i++)
+        {
+            AssetType type = distinctTypes[i % distinctTypes.Length];
+            uint id = (uint)(0x20000000 + i);
+            var host = CreateSyntheticSearchHost(id, $"LEVEL_ASSET_{i:D4}", type);
+            hosts[i] = host;
+            byId[id] = host;
+        }
+
+        int displayNameCalls = 0;
+        AssetHostSearchResult result = AssetHostSearchAndDiffHelper.FilterHosts(
+            "Trigger",
+            hosts,
+            byId.ContainsKey,
+            id => byId[id],
+            t =>
+            {
+                displayNameCalls++;
+                return ArchiveEditor.GetAssetTypeDisplayName(t);
+            });
+
+        Assert.Equal(hostCount / distinctTypes.Length, result.Hosts.Count);
+        Assert.Equal(distinctTypes.Length, displayNameCalls);
+    }
+
+    [Fact]
+    public void AssetHostSearchAndDiffHelper_Microbenchmark_SearchAndInvalidHexParsing()
+    {
+        AssetType[] distinctTypes =
+        [
+            AssetType.SimpleObject, AssetType.Platform, AssetType.Trigger, AssetType.Marker, AssetType.Counter,
+            AssetType.Timer, AssetType.Dispatcher, AssetType.Group, AssetType.Camera, AssetType.Light,
+            AssetType.Button, AssetType.Boulder, AssetType.Pickup, AssetType.Player, AssetType.Portal,
+            AssetType.Script, AssetType.Surface, AssetType.Texture, AssetType.Model, AssetType.Sound
+        ];
+
+        const int hostCount = 5000;
+        var hosts = new AssetHost[hostCount];
+        var byId = new Dictionary<uint, AssetHost>(hostCount);
+        for (int i = 0; i < hostCount; i++)
+        {
+            AssetType type = distinctTypes[i % distinctTypes.Length];
+            uint id = (uint)(0x30000000 + i);
+            var host = CreateSyntheticSearchHost(id, $"HB01_OBJECT_{i:D4}", type);
+            hosts[i] = host;
+            byId[id] = host;
+        }
+
+        string[] invalidHexQueries = ["0x", "0x1G", "0xFFFFFFFFF", "0x 1", "0x1 "];
+
+        // Warmup
+        for (int i = 0; i < 10; i++)
+        {
+            AssetHostSearchAndDiffHelper.FilterHosts("nomatch_xyz", hosts, byId.ContainsKey, id => byId[id], ArchiveEditor.GetAssetTypeDisplayName);
+            AssetHostSearchAndDiffHelper.TryParseSearchAssetId(invalidHexQueries[i % invalidHexQueries.Length], null, out _);
+        }
+
+        // Measure 500 FilterHosts passes on 5,000 hosts
+        const int filterPasses = 500;
+        long filterAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        long filterStart = Stopwatch.GetTimestamp();
+        int totalMatches = 0;
+        for (int i = 0; i < filterPasses; i++)
+        {
+            AssetHostSearchResult res = AssetHostSearchAndDiffHelper.FilterHosts(
+                "nomatch_xyz",
+                hosts,
+                byId.ContainsKey,
+                id => byId[id],
+                ArchiveEditor.GetAssetTypeDisplayName);
+            totalMatches += res.Hosts.Count;
+        }
+        TimeSpan filterElapsed = Stopwatch.GetElapsedTime(filterStart);
+        long filterAllocBytes = GC.GetAllocatedBytesForCurrentThread() - filterAllocBefore;
+
+        // Measure 500 invalid 0x hex parses
+        const int invalidParsePasses = 500;
+        long hexAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        long hexStart = Stopwatch.GetTimestamp();
+        int invalidCount = 0;
+        for (int i = 0; i < invalidParsePasses; i++)
+        {
+            if (!AssetHostSearchAndDiffHelper.TryParseSearchAssetId(invalidHexQueries[i % invalidHexQueries.Length], null, out _))
+                invalidCount++;
+        }
+        TimeSpan hexElapsed = Stopwatch.GetElapsedTime(hexStart);
+        long hexAllocBytes = GC.GetAllocatedBytesForCurrentThread() - hexAllocBefore;
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"FilterHosts ({filterPasses} passes x {hostCount} hosts): {filterElapsed.TotalMilliseconds:F3} ms, {filterAllocBytes:N0} B allocated");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"TryParseSearchAssetId invalid 0x ({invalidParsePasses} passes): {hexElapsed.TotalMilliseconds:F3} ms, {hexAllocBytes:N0} B allocated");
+
+        Assert.Equal(0, totalMatches);
+        Assert.Equal(invalidParsePasses, invalidCount);
+        Assert.Equal(0, hexAllocBytes);
+    }
+
+    private static AssetHost CreateSyntheticSearchHost(uint assetId, string name, AssetType assetType)
+    {
+        var record = new AssetRecord
+        {
+            AssetID = assetId,
+            AssetName = name,
+            AssetFileName = string.Empty,
+            AssetKind = assetType,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube,
+            Data = []
+        };
+        return AssetHost.FromRecord(record, preferEvilHop: false);
     }
 
     private static void RunOnSta(Action action)
