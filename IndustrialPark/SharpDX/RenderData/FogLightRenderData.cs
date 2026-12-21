@@ -129,12 +129,22 @@ public struct FrameLightingData
 
     public static FrameLightingData Create(SceneFogState? fog, bool fogDontRender, SceneLightKitState sceneLightKit, bool lightKitDontRender)
     {
+        float fogStart = fog?.StartDistance ?? 0f;
+        float fogEnd = fog?.EndDistance ?? 0f;
+        float fogSpan = fogEnd - fogStart;
+        bool fogValid = fog.HasValue
+            && !fogDontRender
+            && float.IsFinite(fogStart)
+            && float.IsFinite(fogEnd)
+            && float.IsFinite(fogSpan)
+            && fogSpan > 0f;
+
         var snapshot = new FrameLightingData
         {
             FogColor = fog?.FogColor ?? Vector4.Zero,
-            FogStart = fog?.StartDistance ?? 0f,
-            FogEnd = fog?.EndDistance ?? 0f,
-            FogEnable = fog.HasValue && !fogDontRender,
+            FogStart = fogValid ? fogStart : 0f,
+            FogEnd = fogValid ? fogEnd : 0f,
+            FogEnable = fogValid,
             AmbientColor = new Vector4(0f, 0f, 0f, 1f),
             HasSceneLightKit = sceneLightKit != null,
             LightingAllowed = !lightKitDontRender && sceneLightKit != null
