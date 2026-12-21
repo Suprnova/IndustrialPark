@@ -395,6 +395,8 @@ public class ModelEditorLifecycleGuardTests
                 // 1. CreateComboBox SelectedIndexChanged must return early without mutating asset.
                 combo.SelectedItem = AtomicFlags.Render;
                 Assert.Equal(AtomicFlags.CollisionTest, model.AtomicFlags[0]);
+                Assert.Equal(AtomicFlags.CollisionTest, combo.SelectedItem);
+                Assert.False(combo.IsDisposed);
                 Assert.Equal(0, modelChanged);
 
                 // 2. buttonMaterialEditor_Click must return early without opening modal dialog or mutating asset.

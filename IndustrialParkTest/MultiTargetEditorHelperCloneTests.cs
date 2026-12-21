@@ -396,4 +396,109 @@ public sealed class MultiTargetEditorHelperCloneTests
             minAllocated > 0 && minAllocated <= 160_000,
             $"Expected 1,000 warmed Link clones to allocate only the Link copies (<= 160,000 B), but measured {minAllocated:N0} B.");
     }
+
+    [Fact]
+    public void MultiTargetValueCloner_CloneElement_DirectlyHandlesImmutableCyclesMultiDimensionalArraysAndParity()
+    {
+        Assert.Null(MultiTargetValueCloner.CloneElement(null));
+        Assert.Null(MultiTargetEditorHelper.CloneElement(null));
+
+        string text = "direct-cloner";
+        Assert.Same(text, MultiTargetValueCloner.CloneElement(text));
+        Assert.Same(text, MultiTargetEditorHelper.CloneElement(text));
+
+        var immutableStruct = new ImmutableCompositeStruct(3, "imm", 0xCAFEBABEu, ImmutableArray.Create(4, 5));
+        object boxedImmutable = immutableStruct;
+        Assert.Same(boxedImmutable, MultiTargetValueCloner.CloneElement(boxedImmutable));
+        Assert.Same(boxedImmutable, MultiTargetEditorHelper.CloneElement(boxedImmutable));
+
+        var nodeA = new CyclicNode { Name = "NodeA" };
+        var nodeB = new CyclicNode { Name = "NodeB" };
+        nodeA.Self = nodeA;
+        nodeA.Next = nodeB;
+        nodeB.Self = nodeB;
+        nodeB.Next = nodeA;
+
+        var directCyclic = Assert.IsType<CyclicNode>(MultiTargetValueCloner.CloneElement(nodeA));
+        var forwardedCyclic = Assert.IsType<CyclicNode>(MultiTargetEditorHelper.CloneElement(nodeA));
+
+        Assert.NotSame(nodeA, directCyclic);
+        Assert.NotSame(nodeA, forwardedCyclic);
+        Assert.NotSame(directCyclic, forwardedCyclic);
+        Assert.Same(directCyclic, directCyclic.Self);
+        Assert.Same(directCyclic, directCyclic.Next.Next);
+        Assert.Same(forwardedCyclic, forwardedCyclic.Self);
+        Assert.Same(forwardedCyclic, forwardedCyclic.Next.Next);
+        Assert.Equal("NodeA", directCyclic.Name);
+        Assert.Equal("NodeB", directCyclic.Next.Name);
+        Assert.Equal(directCyclic.Name, forwardedCyclic.Name);
+        Assert.Equal(directCyclic.Next.Name, forwardedCyclic.Next.Name);
+
+        var sharedLeaf = new MutableLeaf { Value = 12, Name = "shared" };
+        Array nonZeroLowerBound = Array.CreateInstance(typeof(MutableLeaf), [2, 2], [1, 2]);
+        nonZeroLowerBound.SetValue(sharedLeaf, 1, 2);
+        nonZeroLowerBound.SetValue(new MutableLeaf { Value = 34, Name = "unique" }, 1, 3);
+        nonZeroLowerBound.SetValue(sharedLeaf, 2, 3);
+
+        var directArray = Assert.IsAssignableFrom<Array>(MultiTargetValueCloner.CloneElement(nonZeroLowerBound));
+        var forwardedArray = Assert.IsAssignableFrom<Array>(MultiTargetEditorHelper.CloneElement(nonZeroLowerBound));
+
+        Assert.Equal(1, directArray.GetLowerBound(0));
+        Assert.Equal(2, directArray.GetLowerBound(1));
+        Assert.Equal(1, forwardedArray.GetLowerBound(0));
+        Assert.Equal(2, forwardedArray.GetLowerBound(1));
+
+        var directCell00 = Assert.IsType<MutableLeaf>(directArray.GetValue(1, 2));
+        var directCell11 = Assert.IsType<MutableLeaf>(directArray.GetValue(2, 3));
+        var forwardedCell00 = Assert.IsType<MutableLeaf>(forwardedArray.GetValue(1, 2));
+        var forwardedCell11 = Assert.IsType<MutableLeaf>(forwardedArray.GetValue(2, 3));
+
+        Assert.NotSame(sharedLeaf, directCell00);
+        Assert.Same(directCell00, directCell11);
+        Assert.NotSame(sharedLeaf, forwardedCell00);
+        Assert.Same(forwardedCell00, forwardedCell11);
+        Assert.NotSame(directCell00, forwardedCell00);
+        Assert.Null(directArray.GetValue(2, 2));
+        Assert.Null(forwardedArray.GetValue(2, 2));
+
+        directCell00.Value = 77;
+        Assert.Equal(77, directCell11.Value);
+        Assert.Equal(12, forwardedCell00.Value);
+        Assert.Equal(12, sharedLeaf.Value);
+    }
+
+    [Fact]
+    public void MultiTargetValueCloner_CloneElement_WarmedLinkFastPath_ExcludesPerCallDictionaryAndReflectionAllocations()
+    {
+        const int Iterations = 1_000;
+        var link = new Link(GameVersion.BFBB)
+        {
+            TargetAsset = 0x12345678u,
+            EventReceiveID = 3,
+            EventSendID = 4,
+            Parameter1 = 0x00000001u,
+            Time = 1.5f,
+            Enabled = true
+        };
+
+        for (int i = 0; i < 32; i++)
+            _ = MultiTargetValueCloner.CloneElement(link);
+
+        long minAllocated = long.MaxValue;
+        for (int trial = 0; trial < 8; trial++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < Iterations; i++)
+            {
+                _ = MultiTargetValueCloner.CloneElement(link);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (allocated < minAllocated)
+                minAllocated = allocated;
+        }
+
+        Assert.True(
+            minAllocated > 0 && minAllocated <= 160_000,
+            $"Expected 1,000 warmed MultiTargetValueCloner Link clones to allocate <= 160,000 B, but measured {minAllocated:N0} B.");
+    }
 }

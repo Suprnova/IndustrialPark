@@ -119,6 +119,11 @@ public partial class SharpDevice
         _blendState = SelectionMaskMode ? _additiveSelectionMaskBlendState : _additiveBlendState;
     }
 
+    public void SetBlendStateNoColorWrite()
+    {
+        _blendState = _d3d11StateCache.GetOrCreateColorWriteDisabledBlendState(Device);
+    }
+
     public void SetDefaultDepthState()
     {
         _depthState = _defaultDepthState;
@@ -132,6 +137,11 @@ public partial class SharpDevice
     public void DisableDepthBufferWrite()
     {
         _depthState = _readOnlyDepthState;
+    }
+
+    public void SetDualPassDepthState()
+    {
+        _depthState = _dualPassDepthState;
     }
 
     /// <summary>

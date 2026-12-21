@@ -271,6 +271,115 @@ public sealed class EvilHopEffectAudioLogicDynamicsTests
     }
 
     [Fact]
+    public void ReferenceMetadata_ExposesAnalogStickAndWaterBodyUInt32References_AndKeepsSiblingNonReferenceUInt32Plain()
+    {
+        const uint existingId = 0x75100001u;
+        const uint missingId = 0x7510DEADu;
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        static void AssertUInt32ReferenceProperty(
+            EvilAsset asset,
+            string propertyName,
+            uint testId,
+            DefaultAssetVerificationService verificationService)
+        {
+            PropertyDescriptorCollection physProps = GetPhysicalSubProperties(asset, out object physObj);
+            PropertyDescriptor prop = physProps[propertyName];
+            Assert.NotNull(prop);
+            Assert.True(prop.IsBrowsable);
+            Assert.Equal(typeof(uint), prop.PropertyType);
+            Assert.IsType<UInt32AssetIdHexTypeConverter>(prop.Converter);
+            Assert.IsType<AssetIDEditor>(prop.GetEditor(typeof(UITypeEditor)));
+            Assert.True(AssetReferenceMetadataResolver.IsAssetReference(prop));
+            Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(prop));
+            Assert.True(AssetReferencePropertyGrid.IsAssetReferenceProperty(prop));
+
+            prop.SetValue(physObj, 0u);
+            var zeroWarnings = new List<string>();
+            verificationService.VerifyAsset(asset, zeroWarnings);
+            Assert.Empty(zeroWarnings);
+
+            prop.SetValue(physObj, testId);
+            Assert.Equal(testId, prop.GetValue(physObj));
+            var missingWarnings = new List<string>();
+            verificationService.VerifyAsset(asset, missingWarnings);
+            Assert.Single(missingWarnings, w => w.Contains(propertyName) && w.Contains($"0x{testId:X8}"));
+
+            prop.SetValue(physObj, 0u);
+        }
+
+        static void AssertPlainUInt32Property(
+            EvilAsset asset,
+            string propertyName,
+            uint testValue,
+            GameVersion game,
+            DefaultAssetVerificationService verificationService)
+        {
+            PropertyDescriptorCollection physProps = GetPhysicalSubProperties(asset, out object physObj);
+            PropertyDescriptor prop = physProps[propertyName];
+            Assert.NotNull(prop);
+            Assert.True(prop.IsBrowsable);
+            Assert.Equal(typeof(uint), prop.PropertyType);
+            Assert.IsNotType<UInt32AssetIdHexTypeConverter>(prop.Converter);
+            Assert.IsNotType<AssetIDEditor>(prop.GetEditor(typeof(UITypeEditor)));
+            Assert.False(AssetReferenceMetadataResolver.IsAssetReference(prop));
+            Assert.False(AssetReferencePropertyGrid.IsAssetReferenceProperty(prop));
+
+            prop.SetValue(physObj, testValue);
+            Assert.Equal(testValue, prop.GetValue(physObj));
+            var warnings = new List<string>();
+            verificationService.VerifyAsset(asset, warnings);
+            Assert.Empty(warnings);
+
+            AssetHost host = AssetHost.FromEvilHop(asset, game, Platform.GameCube);
+            Assert.False(host.HasReference(testValue));
+        }
+
+        // Positive Wave 4d UInt32 asset reference properties
+        var analogDeflection = new AnalogDeflectionDynamicAsset { Id = new AssetId(0x75100010u), Name = "ANALOG_DEFLECTION" };
+        AssertUInt32ReferenceProperty(
+            analogDeflection,
+            nameof(EvilPhysical.IAnalogDeflectionDynamicAsset.Stick),
+            missingId,
+            service);
+
+        var analogDirection = new AnalogDirectionDynamicAsset { Id = new AssetId(0x75100020u), Name = "ANALOG_DIRECTION" };
+        AssertUInt32ReferenceProperty(
+            analogDirection,
+            nameof(EvilPhysical.IAnalogDirectionDynamicAsset.Stick),
+            missingId + 1u,
+            service);
+
+        var waterBody = new EffectWaterBodyDynamicAsset { Id = new AssetId(0x75100030u), Name = "WATER_BODY" };
+        AssertUInt32ReferenceProperty(
+            waterBody,
+            nameof(EvilPhysical.IEffectWaterBodyDynamicAsset.MotionType),
+            missingId + 2u,
+            service);
+        AssertUInt32ReferenceProperty(
+            waterBody,
+            nameof(EvilPhysical.IEffectWaterBodyDynamicAsset.LightDirection),
+            missingId + 3u,
+            service);
+
+        // Negative assertions: sibling non-reference uint properties remain plain uint
+        AssertPlainUInt32Property(
+            analogDeflection,
+            nameof(EvilPhysical.IAnalogDeflectionDynamicAsset.Axis),
+            missingId + 4u,
+            GameVersion.Ratatouille,
+            service);
+
+        var effectSplash = new EffectSplashDynamicAsset { Id = new AssetId(0x75100040u), Name = "EFFECT_SPLASH" };
+        AssertPlainUInt32Property(
+            effectSplash,
+            nameof(EvilPhysical.IEffectSplashDynamicAsset.MotionType),
+            missingId + 5u,
+            GameVersion.Incredibles,
+            service);
+    }
+
+    [Fact]
     public void CollectionMetadata_ProtectsAllFiveFixedLengthImmutableArrayProperties()
     {
         static void AssertFixedLengthCollection(PropertyDescriptor prop, string label)

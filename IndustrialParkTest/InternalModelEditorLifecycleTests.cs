@@ -207,6 +207,207 @@ public class InternalModelEditorLifecycleTests
         Assert.True(exportButtonEnabled);
     }
 
+    [Theory]
+    [InlineData(false, false, false, false, false, true)]  // busy-rejected / invalid-index / gated
+    [InlineData(false, false, true, true, false, true)]    // canceled
+    [InlineData(false, false, true, false, false, true)]   // stale-unapplied or failed without apply
+    [InlineData(false, false, true, false, true, false)]   // applied
+    [InlineData(true, false, false, false, false, false)]  // closed
+    [InlineData(true, false, true, true, false, false)]    // closed + canceled
+    [InlineData(true, false, true, false, false, false)]   // closed + unapplied
+    [InlineData(false, true, false, false, false, false)]  // disposed
+    [InlineData(false, true, true, true, false, false)]    // disposed + canceled
+    [InlineData(false, true, true, false, false, false)]   // disposed + unapplied
+    [InlineData(true, true, false, false, false, false)]   // closed + disposed
+    public void ShouldRefreshAtomicFlagsUi_CoversLifecycleAndOutcomeCombinations(
+        bool isClosed,
+        bool isDisposed,
+        bool executed,
+        bool canceled,
+        bool applied,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(isClosed, isDisposed, executed, canceled, applied));
+    }
+
+    [Fact]
+    public void AtomicFlagPreflightRejections_RequireRefreshOnlyWhenOpenAndUndisposed()
+    {
+        // Busy-rejected while open and undisposed -> must resync UI.
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(isClosed: false, isDisposed: false, isBusy: true));
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            isClosed: false,
+            isDisposed: false,
+            executed: false,
+            canceled: false,
+            applied: false));
+
+        // Invalid-index / null flags while open and undisposed -> must resync UI.
+        Assert.False(ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags(
+            [AtomicFlags.Render],
+            index: 1,
+            AtomicFlags.CollisionTest,
+            out _));
+        Assert.False(ModelEditorWorkflowCoordinator.TryBuildUpdatedAtomicFlags(
+            null,
+            index: 0,
+            AtomicFlags.CollisionTest,
+            out _));
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            isClosed: false,
+            isDisposed: false,
+            executed: false,
+            canceled: false,
+            applied: false));
+
+        // Closed or disposed -> must skip UI updates.
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(isClosed: true, isDisposed: false, isBusy: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            isClosed: true,
+            isDisposed: false,
+            executed: false,
+            canceled: false,
+            applied: false));
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(isClosed: false, isDisposed: true, isBusy: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            isClosed: false,
+            isDisposed: true,
+            executed: false,
+            canceled: false,
+            applied: false));
+    }
+
+    [Fact]
+    public async Task AtomicFlagTransformOutcomes_WithAsyncProgressCoordinator_DecideRefreshAccurately()
+    {
+        var lifecycle = new EditorLifecycleHelper();
+        bool externalBusy = false;
+        using var coordinator = lifecycle.Track(new AsyncProgressCoordinator(isExternalBusy: () => externalBusy));
+        var ct = TestContext.Current.CancellationToken;
+
+        // 1. Gated (Executed = false, Canceled = false) -> requires refresh while open.
+        externalBusy = true;
+        bool gatedApplied = false;
+        var gatedResult = await coordinator.RunAsync(
+            "Updating Atomic Flags",
+            (_, _) => Task.FromResult(true),
+            cancellationToken: ct,
+            onSuccess: _ => gatedApplied = true);
+        externalBusy = false;
+
+        Assert.False(gatedResult.Executed);
+        Assert.False(gatedResult.Canceled);
+        Assert.False(gatedApplied);
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            lifecycle.IsClosed,
+            isDisposed: false,
+            gatedResult.Executed,
+            gatedResult.Canceled,
+            gatedApplied));
+
+        // 2. Canceled (Executed = true, Canceled = true) -> requires refresh while open.
+        using var cancelSource = new System.Threading.CancellationTokenSource();
+        cancelSource.Cancel();
+        bool canceledApplied = false;
+        var canceledResult = await coordinator.RunAsync(
+            "Updating Atomic Flags",
+            async (_, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.Yield();
+                return true;
+            },
+            cancellationToken: cancelSource.Token,
+            onSuccess: _ => canceledApplied = true);
+
+        Assert.True(canceledResult.Executed);
+        Assert.True(canceledResult.Canceled);
+        Assert.False(canceledApplied);
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            lifecycle.IsClosed,
+            isDisposed: false,
+            canceledResult.Executed,
+            canceledResult.Canceled,
+            canceledApplied));
+
+        // 3. Stale-unapplied (Executed = true, Canceled = false, onSuccess skipped) -> requires refresh while open.
+        long generation = 1;
+        long capturedGeneration = generation;
+        bool staleApplied = false;
+        var staleResult = await coordinator.RunAsync(
+            "Updating Atomic Flags",
+            (_, _) =>
+            {
+                generation++;
+                return Task.FromResult(true);
+            },
+            cancellationToken: ct,
+            onSuccess: _ =>
+            {
+                if (generation == capturedGeneration)
+                    staleApplied = true;
+            });
+
+        Assert.True(staleResult.Executed);
+        Assert.False(staleResult.Canceled);
+        Assert.False(staleApplied);
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            lifecycle.IsClosed,
+            isDisposed: false,
+            staleResult.Executed,
+            staleResult.Canceled,
+            staleApplied));
+
+        // 4. Applied (Executed = true, Canceled = false, onSuccess applied) -> no refresh needed.
+        long currentGeneration = generation;
+        bool applied = false;
+        var appliedResult = await coordinator.RunAsync(
+            "Updating Atomic Flags",
+            (_, _) => Task.FromResult(true),
+            cancellationToken: ct,
+            onSuccess: _ =>
+            {
+                if (generation == currentGeneration)
+                    applied = true;
+            });
+
+        Assert.True(appliedResult.Executed);
+        Assert.False(appliedResult.Canceled);
+        Assert.True(applied);
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            lifecycle.IsClosed,
+            isDisposed: false,
+            appliedResult.Executed,
+            appliedResult.Canceled,
+            applied));
+
+        // 5. Closed / disposed -> never refresh even when unexecuted or unapplied.
+        Assert.True(lifecycle.CompleteClose(cancelled: false));
+        bool closedApplied = false;
+        var closedResult = await coordinator.RunAsync(
+            "Updating Atomic Flags",
+            (_, _) => Task.FromResult(true),
+            cancellationToken: ct,
+            onSuccess: _ => closedApplied = true);
+
+        Assert.False(closedResult.Executed);
+        Assert.False(closedApplied);
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            lifecycle.IsClosed,
+            isDisposed: false,
+            closedResult.Executed,
+            closedResult.Canceled,
+            closedApplied));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
+            isClosed: false,
+            isDisposed: true,
+            canceledResult.Executed,
+            canceledResult.Canceled,
+            canceledApplied));
+    }
+
     private static byte[] CreateClumpBytes()
     {
         var atomic = new Atomic_0014

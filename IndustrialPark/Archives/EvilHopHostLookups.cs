@@ -253,6 +253,27 @@ public static class EvilHopHostLookups
                 case EffectSmokeEmitterDynamicAsset smokeEmitter:
                     position = smokeEmitter.Physical.Location;
                     return true;
+                case TrainCarDynamicAsset trainCar:
+                    position = trainCar.Position;
+                    return true;
+                case CarryingCarryableObjectDynamicAsset carryable:
+                    position = carryable.Position;
+                    return true;
+                case EffectSparkEmitterDynamicAsset sparkEmitter:
+                    position = sparkEmitter.Physical.Position;
+                    return true;
+                case FlameEmitterDynamicAsset flameEmitter:
+                    position = flameEmitter.Physical.Location;
+                    return true;
+                case HUDCompassObjectDynamicAsset compassObject:
+                    position = compassObject.Physical.Location;
+                    return true;
+                case IncrediblesIconDynamicAsset incrediblesIcon:
+                    position = incrediblesIcon.Physical.Position;
+                    return true;
+                case NPCCoverPointDynamicAsset coverPoint:
+                    position = coverPoint.Physical.Location;
+                    return true;
                 default:
                     return false;
             }

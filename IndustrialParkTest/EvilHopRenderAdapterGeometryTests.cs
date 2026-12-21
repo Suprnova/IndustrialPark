@@ -766,6 +766,125 @@ public class EvilHopRenderAdapterGeometryTests
     }
 
     [Fact]
+    public void EvilHopNgmsRenderAdapter_MixTriangleIndices_DistinguishesFullWidthIndicesAbove1024And4096()
+    {
+        // Previously, 10-bit packing ((uint)a | ((uint)b << 10) | ((uint)c << 20)) collided for (1024, 0, 0) vs (0, 1, 0)
+        var h1024A = EvilHopGeometryHasher.Create();
+        EvilHopNgmsRenderAdapter.MixTriangleIndices(ref h1024A, 1024, 0, 0);
+
+        var h1024B = EvilHopGeometryHasher.Create();
+        EvilHopNgmsRenderAdapter.MixTriangleIndices(ref h1024B, 0, 1, 0);
+
+        Assert.NotEqual((h1024A.Hash1, h1024A.Hash2), (h1024B.Hash1, h1024B.Hash2));
+
+        // Previously, 10-bit packing truncated bit 12 of C under (uint)c << 20, colliding C = 4096 vs C = 0
+        var h4096A = EvilHopGeometryHasher.Create();
+        EvilHopNgmsRenderAdapter.MixTriangleIndices(ref h4096A, 0, 1, 4096);
+
+        var h4096B = EvilHopGeometryHasher.Create();
+        EvilHopNgmsRenderAdapter.MixTriangleIndices(ref h4096B, 0, 1, 0);
+
+        Assert.NotEqual((h4096A.Hash1, h4096A.Hash2), (h4096B.Hash1, h4096B.Hash2));
+    }
+
+    [Fact]
+    public void EvilHopNgmsRenderAdapter_LargeSubMesh_DetectsTriangleChangesAbove1024And4096Vertices_AndInvalidatesOnGpuLifecycle()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        // Navigation mesh with >= 1,024 vertices across submeshes (built indices >= 1,024)
+        const uint assetId1024 = 0x91000054u;
+        var ngms1024 = new NavigationMeshAsset
+        {
+            Id = new AssetId(assetId1024),
+            Name = "NGMS_LARGE_1024"
+        };
+        var sub1024Lead = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 1024; i++)
+            sub1024Lead.Vertices.Add(new System.Numerics.Vector3(i, 0f, 0f));
+        var sub1024Tail = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4; i++)
+            sub1024Tail.Vertices.Add(new System.Numerics.Vector3(1024 + i, 1f, 0f));
+        sub1024Tail.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        ngms1024.SubMeshes.Add(sub1024Lead);
+        ngms1024.SubMeshes.Add(sub1024Tail);
+
+        var host1024 = AssetHost.FromEvilHop(ngms1024, GameVersion.Incredibles, Platform.GameCube);
+        var adapter1024 = new EvilHopNgmsRenderAdapter(host1024, ngms1024, registry);
+
+        adapter1024.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter1024.BuildCount);
+        Assert.Equal(1028, adapter1024.BuiltVertices.Length);
+        Assert.Equal(new[] { 1024, 1025, 1026 }, adapter1024.BuiltIndices.ToArray());
+
+        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter1024.BuildCount);
+
+        sub1024Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 3 };
+        adapter1024.CalculateTransformation(renderer);
+        Assert.Equal(2, adapter1024.BuildCount);
+        Assert.Equal(new[] { 1024, 1025, 1027 }, adapter1024.BuiltIndices.ToArray());
+
+        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        Assert.Equal(2, adapter1024.BuildCount);
+
+        // Navigation mesh with >= 4,096 vertices across submeshes (built indices >= 4,096)
+        const uint assetId4096 = 0x91000055u;
+        var ngms4096 = new NavigationMeshAsset
+        {
+            Id = new AssetId(assetId4096),
+            Name = "NGMS_LARGE_4096"
+        };
+        var sub4096Lead = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4096; i++)
+            sub4096Lead.Vertices.Add(new System.Numerics.Vector3(i, 0f, 0f));
+        var sub4096Tail = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4; i++)
+            sub4096Tail.Vertices.Add(new System.Numerics.Vector3(4096 + i, 1f, 0f));
+        sub4096Tail.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        ngms4096.SubMeshes.Add(sub4096Lead);
+        ngms4096.SubMeshes.Add(sub4096Tail);
+
+        var host4096 = AssetHost.FromEvilHop(ngms4096, GameVersion.Incredibles, Platform.GameCube);
+        var adapter4096 = new EvilHopNgmsRenderAdapter(host4096, ngms4096, registry);
+
+        adapter4096.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter4096.BuildCount);
+        Assert.Equal(4100, adapter4096.BuiltVertices.Length);
+        Assert.Equal(new[] { 4096, 4097, 4098 }, adapter4096.BuiltIndices.ToArray());
+
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter4096.BuildCount);
+
+        sub4096Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 1, B = 2, C = 3 };
+        adapter4096.CalculateTransformation(renderer);
+        Assert.Equal(2, adapter4096.BuildCount);
+        Assert.Equal(new[] { 4097, 4098, 4099 }, adapter4096.BuiltIndices.ToArray());
+
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(2, adapter4096.BuildCount);
+
+        // ReleaseGpuResources invalidates cache and disposes owned GPU mesh
+        var (fakeMesh, fakeVb) = CreateTrackedFakeMesh(706);
+        registry.SetMesh(assetId4096, fakeMesh);
+        adapter4096.TrackCurrentMeshIfUnset(registry);
+        adapter4096.ReleaseGpuResources();
+        Assert.Equal(1, fakeVb.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId4096));
+
+        adapter4096.CalculateTransformation(renderer);
+        Assert.Equal(3, adapter4096.BuildCount);
+
+        // RebuildGpuResources invalidates cache and forces rebuild on unchanged geometry
+        adapter4096.RebuildGpuResources(renderer);
+        Assert.Equal(4, adapter4096.BuildCount);
+
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(4, adapter4096.BuildCount);
+    }
+
+    [Fact]
     public void EvilHopGrsmRenderAdapter_Equivalence_DirtyCheckInvalidation_AndEmptyRelease()
     {
         var renderer = CreateHeadlessRenderer();
