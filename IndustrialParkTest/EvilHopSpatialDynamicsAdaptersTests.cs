@@ -204,7 +204,7 @@ public sealed class EvilHopSpatialDynamicsAdaptersTests : IDisposable
     [Fact]
     public void Policy_OptsInAllSevenSpatialDynamicKinds_AndCreatesTypedDefaults()
     {
-        Assert.Equal(70, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in SevenSpatialDynamicKinds)
         {

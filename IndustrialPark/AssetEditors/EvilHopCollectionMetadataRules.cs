@@ -222,5 +222,9 @@ internal static class EvilHopCollectionMetadataRules
             typeof(EvilHop.Assets.RingControlDynamicAsset),
             nameof(EvilHop.Assets.RingControlDynamicAsset.Rings),
             CreateCollectionOverride("Dynamic"));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.RubbleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.RubbleGeneratorDynamicAsset.Models),
+            CreateCollectionOverride("Dynamic"));
     }
 }

@@ -35,7 +35,8 @@ internal static class EvilHopAddSelectedAdapter
             SoundGroupAsset or
             MovePointAsset or
             AnimationListAsset or
-            RingControlDynamicAsset;
+            RingControlDynamicAsset or
+            RubbleGeneratorDynamicAsset;
     }
 
     internal static string GetItemsText(AssetHost host)
@@ -54,6 +55,7 @@ internal static class EvilHopAddSelectedAdapter
             MovePointAsset => "next",
             AnimationListAsset => "entries",
             RingControlDynamicAsset => "rings",
+            RubbleGeneratorDynamicAsset => "models",
             _ => "items"
         };
     }
@@ -106,6 +108,11 @@ internal static class EvilHopAddSelectedAdapter
                 : alst.Ids.Select(id => id.Value).Where(id => id != 0).ToList(),
 
             RingControlDynamicAsset ringControl => ringControl.Rings
+                .Select(id => id.Value)
+                .Where(id => id != 0)
+                .ToList(),
+
+            RubbleGeneratorDynamicAsset rubble => rubble.Models
                 .Select(id => id.Value)
                 .Where(id => id != 0)
                 .ToList(),
@@ -256,6 +263,18 @@ internal static class EvilHopAddSelectedAdapter
                 {
                     if (id != 0 && existing.Add(id))
                         ringControl.Rings.Add(new AssetId(id));
+                }
+                host.NotifyAssetChanged(true);
+                return true;
+            }
+
+            case RubbleGeneratorDynamicAsset rubble:
+            {
+                var existing = new HashSet<uint>(rubble.Models.Select(id => id.Value));
+                foreach (uint id in ids)
+                {
+                    if (id != 0 && existing.Add(id))
+                        rubble.Models.Add(new AssetId(id));
                 }
                 host.NotifyAssetChanged(true);
                 return true;

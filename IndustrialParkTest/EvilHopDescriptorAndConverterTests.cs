@@ -630,7 +630,7 @@ public sealed class EvilHopDescriptorAndConverterTests
         }
 
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(70, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
         Assert.True(vectorPropsChecked > 0, "Expected at least one System.Numerics vector property across opt-in EvilHop assets.");
         Assert.True(rgbaPropsChecked > 0, "Expected at least one EvilHop.Primitives.Rgba property across opt-in EvilHop assets.");
         Assert.True(nestedEvilHopPropsChecked > 0, "Expected at least one convention-expanded nested EvilHop property across opt-in EvilHop assets.");
