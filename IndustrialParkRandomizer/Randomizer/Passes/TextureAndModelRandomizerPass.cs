@@ -3,8 +3,8 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 
@@ -167,9 +167,13 @@ namespace IndustrialPark.Randomizer
             if (tokens == null || context.LevelName == "h003")
                 return;
 
-            var modelHosts = context.GetHostsWhere(h => h.AssetType == AssetType.Model && h.AssetName.Contains("token"));
+            var modelHosts = context.GetHostsByType(AssetType.Model);
+            List<AssetHost> textureHosts = null;
             foreach (var modelHost in modelHosts)
             {
+                if (!modelHost.AssetName.Contains("token", StringComparison.Ordinal))
+                    continue;
+
                 if (!tokens.TryGetValue(modelHost.AssetID, out var list))
                 {
                     list = new List<AssetHost>();
@@ -184,10 +188,16 @@ namespace IndustrialPark.Randomizer
 
                 if (textureNames.Length > 0)
                 {
-                    var textureHosts = context.GetHostsWhere(
-                        h => h.AssetType == AssetType.Texture &&
-                             textureNames.Any(t => h.AssetName.Contains(t)));
-                    list.AddRange(textureHosts);
+                    textureHosts ??= context.GetHostsByType(AssetType.Texture);
+                    if (textureHosts.Count > 0)
+                    {
+                        var searchValues = SearchValues.Create(textureNames, StringComparison.Ordinal);
+                        foreach (var textureHost in textureHosts)
+                        {
+                            if (textureHost.AssetName.AsSpan().ContainsAny(searchValues))
+                                list.Add(textureHost);
+                        }
+                    }
                 }
             }
         }
