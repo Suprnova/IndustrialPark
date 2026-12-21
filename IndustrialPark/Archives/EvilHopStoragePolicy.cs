@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (58). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (70). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -192,7 +192,21 @@ public static class EvilHopStoragePolicy
         DynamicKind.FlameEmitter,
         DynamicKind.HUDCompassObject,
         DynamicKind.IncrediblesIcon,
-        DynamicKind.NPCCoverPoint
+        DynamicKind.NPCCoverPoint,
+
+        // Wave 4b v0.10.0 UI and HUD dynamics (12):
+        DynamicKind.UIBox,
+        DynamicKind.UIController,
+        DynamicKind.UIImage,
+        DynamicKind.UIModel,
+        DynamicKind.UIText,
+        DynamicKind.UITextUserString,
+        DynamicKind.HUDCompassSystem,
+        DynamicKind.HUDImage,
+        DynamicKind.HUDMeterFont,
+        DynamicKind.HUDMeterUnit,
+        DynamicKind.HUDModel,
+        DynamicKind.HUDText
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -556,6 +570,18 @@ public static class EvilHopStoragePolicy
         DynamicKind.HUDCompassObject => new HUDCompassObjectDynamicAsset(),
         DynamicKind.IncrediblesIcon => new IncrediblesIconDynamicAsset(),
         DynamicKind.NPCCoverPoint => new NPCCoverPointDynamicAsset(),
+        DynamicKind.UIBox => new UIBoxDynamicAsset(),
+        DynamicKind.UIController => new UIControllerDynamicAsset(),
+        DynamicKind.UIImage => new UIImageDynamicAsset(),
+        DynamicKind.UIModel => new UIModelDynamicAsset(),
+        DynamicKind.UIText => new UITextDynamicAsset(),
+        DynamicKind.UITextUserString => new UITextUserStringDynamicAsset(),
+        DynamicKind.HUDCompassSystem => new HUDCompassSystemDynamicAsset(),
+        DynamicKind.HUDImage => new HUDImageDynamicAsset(),
+        DynamicKind.HUDMeterFont => new HUDMeterFontDynamicAsset(),
+        DynamicKind.HUDMeterUnit => new HUDMeterUnitDynamicAsset(),
+        DynamicKind.HUDModel => new HUDModelDynamicAsset(),
+        DynamicKind.HUDText => new HUDTextDynamicAsset(),
         _ => null
     };
 }

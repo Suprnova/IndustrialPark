@@ -113,7 +113,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     public void EvilHopStoragePolicy_OptsInUnimplementedAndNonRenderedTypes_AndExcludesDivergencesAndRenderedTypes()
     {
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(58, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(70, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         AssetType[] requiredOptInTypes =
         [

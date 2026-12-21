@@ -399,6 +399,10 @@ internal static class EvilHopReferenceMetadataRules
             typeof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset),
             nameof(EvilHop.Assets.Physical.INPCNPCCustomAVDynamicAsset.AnimationId),
             uint32AssetReferenceOverride);
+        registry.MergeProperty(
+            typeof(EvilHop.Assets.Physical.IUIDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IUIDynamicAsset.Custom),
+            uint32AssetReferenceOverride);
 
         // UInt32 hex-formatted pickup type hash (not an archive asset reference)
         registry.MergeProperty(

@@ -131,6 +131,16 @@ public static class AssetHostDisplayMetadata
             NPCCoverPointDynamicAsset coverPoint => formatId(coverPoint.ObjectId.Value),
             EffectSparkEmitterDynamicAsset or FlameEmitterDynamicAsset or IncrediblesIconDynamicAsset => string.Empty,
 
+            // Wave 4b v0.10.0 UI and HUD DynamicKind types:
+            UITextDynamicAsset uiText => formatId(uiText.TextId.Value),
+            UIImageDynamicAsset uiImage => formatId(uiImage.TextureId.Value),
+            UIModelDynamicAsset uiModel => formatId(uiModel.Physical.ModelId.Value),
+            HUDTextDynamicAsset hudText => $"{formatId(hudText.TextBoxId.Value)} {formatId(hudText.TextId.Value)}",
+            HUDModelDynamicAsset hudModel => formatId(hudModel.ModelId.Value),
+            HUDImageDynamicAsset hudImage => formatId(hudImage.TextureId.Value),
+            HUDCompassSystemDynamicAsset compassSystem => formatId(compassSystem.TextureId.Value),
+            UIBoxDynamicAsset or UIControllerDynamicAsset or HUDMeterFontDynamicAsset or HUDMeterUnitDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 
