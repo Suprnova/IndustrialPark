@@ -646,4 +646,268 @@ public class EvilHopRenderAdapterGeometryTests
             EntityRenderAdapter.MovementPreview = previousPreview;
         }
     }
+
+    // 7. EvilHopNgmsRenderAdapter, EvilHopGrsmRenderAdapter, EvilHopWireRenderAdapter buffer pre-sizing & dirty-checks
+
+    private sealed class TrackingFakeBuffer(int handleSeed) : SharpDX.Direct3D11.Buffer(new IntPtr(handleSeed))
+    {
+        public int DisposeCount { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            DisposeCount++;
+            GC.SuppressFinalize(this);
+        }
+    }
+
+    private static (SharpMesh Mesh, TrackingFakeBuffer VertexBuffer) CreateTrackedFakeMesh(int handleSeed)
+    {
+        var mesh = CreateStub<SharpMesh>();
+        var vb = new TrackingFakeBuffer(handleSeed);
+        SetField(mesh, "VertexBuffer", vb);
+        return (mesh, vb);
+    }
+
+    [Fact]
+    public void EvilHopNgmsRenderAdapter_MultiSubMeshEquivalence_DirtyCheckInvalidation_AndEmptyRelease()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000050u;
+        var ngms = new NavigationMeshAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "NGMS_DIRTY_TEST"
+        };
+
+        var sub0 = new NavigationMeshAsset.SubMesh();
+        sub0.Vertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        sub0.Vertices.Add(new System.Numerics.Vector3(2f, 0f, 0f));
+        sub0.Vertices.Add(new System.Numerics.Vector3(0f, 2f, 0f));
+        sub0.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        sub0.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 5 }); // out-of-range
+
+        var sub1 = new NavigationMeshAsset.SubMesh();
+        sub1.Vertices.Add(new System.Numerics.Vector3(10f, 0f, 1f));
+        sub1.Vertices.Add(new System.Numerics.Vector3(12f, 0f, 1f));
+        sub1.Vertices.Add(new System.Numerics.Vector3(10f, 2f, 1f));
+        sub1.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+
+        ngms.SubMeshes.Add(sub0);
+        ngms.SubMeshes.Add(null); // null submesh entry must be skipped safely
+        ngms.SubMeshes.Add(sub1);
+
+        var host = AssetHost.FromEvilHop(ngms, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopNgmsRenderAdapter(host, ngms, registry);
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+        Assert.Equal(6, adapter.BuiltVertices.Length);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, adapter.BuiltIndices.ToArray());
+        Assert.Equal(new BoundingBox(new Vector3(0f, 0f, 0f), new Vector3(12f, 2f, 1f)), adapter.GetBoundingBox());
+
+        // Picking hits second submesh triangle at Z=1 from Z=-5 => distance 6
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(10.5f, 0.5f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.Equal(6f, hit.Value, precision: 4);
+
+        // Repeated unchanged call skips rebuild and allocates 0 bytes in steady state
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
+
+        // Mutating a vertex invalidates signature and updates bounds
+        sub1.Vertices[1] = new System.Numerics.Vector3(20f, 0f, 1f);
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(2, adapter.BuildCount);
+        Assert.Equal(20f, adapter.GetBoundingBox().Maximum.X, precision: 4);
+
+        // Mutating a triangle invalidates signature
+        sub0.Triangles.Add(new NavigationMeshAsset.Triangle { A = 2, B = 1, C = 0 });
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(3, adapter.BuildCount);
+        Assert.Equal(9, adapter.BuiltIndices.Length);
+
+        // ReleaseGpuResources clears cached signature and releases tracked mesh
+        var (fakeMesh, fakeVb) = CreateTrackedFakeMesh(701);
+        registry.SetMesh(assetId, fakeMesh);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        adapter.ReleaseGpuResources();
+        Assert.Equal(1, fakeVb.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(4, adapter.BuildCount);
+
+        // RebuildGpuResources forces a fresh build even when geometry is unchanged
+        adapter.RebuildGpuResources(renderer);
+        Assert.Equal(5, adapter.BuildCount);
+
+        // Transitioning from headless (device == null) to non-null device does not skip rebuild
+        var rendererWithStubDevice = CreateHeadlessRenderer();
+        rendererWithStubDevice.device = CreateStub<SharpDevice>();
+        Assert.Throws<NullReferenceException>(() => adapter.CalculateTransformation(rendererWithStubDevice));
+        Assert.Equal(6, adapter.BuildCount);
+
+        // Clearing SubMeshes resets geometry/bounds and releases owned GPU mesh
+        var (fakeMesh2, fakeVb2) = CreateTrackedFakeMesh(702);
+        registry.SetMesh(assetId, fakeMesh2);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        ngms.SubMeshes.Clear();
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(7, adapter.BuildCount);
+        Assert.Equal(0, adapter.BuiltVertices.Length);
+        Assert.Equal(0, adapter.BuiltIndices.Length);
+        Assert.Equal(new BoundingBox(), adapter.GetBoundingBox());
+        Assert.Equal(1, fakeVb2.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+    }
+
+    [Fact]
+    public void EvilHopGrsmRenderAdapter_Equivalence_DirtyCheckInvalidation_AndEmptyRelease()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000051u;
+        var grsm = new GrassMeshAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "GRSM_DIRTY_TEST"
+        };
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 0f, 0f), Color = new(255, 0, 0, 255) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(4f, 0f, 0f), Color = new(0, 255, 0, 255) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 4f, 0f), Color = new(0, 0, 255, 255) });
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 2 });
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 99 }); // out-of-range
+
+        var host = AssetHost.FromEvilHop(grsm, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopGrsmRenderAdapter(host, grsm, registry);
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+        Assert.Equal(3, adapter.BuiltVertices.Count);
+        Assert.Single(adapter.BuiltTriangles);
+        Assert.Equal(new BoundingBox(new Vector3(0f, 0f, 0f), new Vector3(4f, 4f, 0f)), adapter.GetBoundingBox());
+
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(1f, 1f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.Equal(5f, hit.Value, precision: 4);
+
+        // Repeated unchanged call skips rebuild and allocates 0 bytes in steady state
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
+
+        // Mutating vertex position invalidates signature
+        grsm.Vertices[1] = new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(8f, 0f, 0f), Color = new(0, 255, 0, 255) };
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(2, adapter.BuildCount);
+        Assert.Equal(8f, adapter.GetBoundingBox().Maximum.X, precision: 4);
+
+        // Mutating vertex color invalidates signature
+        grsm.Vertices[1] = new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(8f, 0f, 0f), Color = new(128, 128, 128, 255) };
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(3, adapter.BuildCount);
+
+        // Mutating faces invalidates signature
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 2, VertexB = 1, VertexC = 0 });
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(4, adapter.BuildCount);
+        Assert.Equal(2, adapter.BuiltTriangles.Count);
+
+        // ReleaseGpuResources clears cached signature and releases tracked mesh
+        var (fakeMesh, fakeVb) = CreateTrackedFakeMesh(703);
+        registry.SetMesh(assetId, fakeMesh);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        adapter.ReleaseGpuResources();
+        Assert.Equal(1, fakeVb.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(5, adapter.BuildCount);
+
+        // RebuildGpuResources forces a fresh build
+        adapter.RebuildGpuResources(renderer);
+        Assert.Equal(6, adapter.BuildCount);
+
+        // Transitioning from headless (device == null) to non-null device does not skip rebuild
+        var rendererWithStubDevice = CreateHeadlessRenderer();
+        rendererWithStubDevice.device = CreateStub<SharpDevice>();
+        Assert.Throws<NullReferenceException>(() => adapter.CalculateTransformation(rendererWithStubDevice));
+        Assert.Equal(7, adapter.BuildCount);
+
+        // Emptying faces releases owned GPU mesh
+        var (fakeMesh2, fakeVb2) = CreateTrackedFakeMesh(704);
+        registry.SetMesh(assetId, fakeMesh2);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        grsm.Faces.Clear();
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(8, adapter.BuildCount);
+        Assert.Empty(adapter.BuiltTriangles);
+        Assert.Equal(1, fakeVb2.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        // Emptying vertices resets bounding box
+        grsm.Vertices.Clear();
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(9, adapter.BuildCount);
+        Assert.Empty(adapter.BuiltVertices);
+        Assert.Equal(new BoundingBox(), adapter.GetBoundingBox());
+    }
+
+    [Fact]
+    public void EvilHopWireRenderAdapter_BuildLineVertices_HandlesValidOutOfRangeAndEmptyCases()
+    {
+        // Null wire
+        Assert.Equal(0, EvilHopWireRenderAdapter.BuildLineVertices(null, out var nullVerts));
+        Assert.Empty(nullVerts);
+
+        // Empty wire
+        var emptyWire = new WireframeAsset { Id = new AssetId(0x91000052u), Name = "EMPTY_WIRE" };
+        Assert.Equal(0, EvilHopWireRenderAdapter.BuildLineVertices(emptyWire, out var emptyVerts));
+        Assert.Empty(emptyVerts);
+
+        // Valid + out-of-range lines: out-of-range skipped and array trimmed to exact valid count
+        var wire = new WireframeAsset { Id = new AssetId(0x91000053u), Name = "MIXED_WIRE" };
+        wire.Vertices.Add(new System.Numerics.Vector3(1f, 2f, 3f));
+        wire.Vertices.Add(new System.Numerics.Vector3(4f, 5f, 6f));
+        wire.Vertices.Add(new System.Numerics.Vector3(7f, 8f, 9f));
+        wire.Lines.Add(new WireframeAsset.Line { Start = 0, End = 1 });
+        wire.Lines.Add(new WireframeAsset.Line { Start = 0, End = 99 }); // invalid End
+        wire.Lines.Add(new WireframeAsset.Line { Start = 50, End = 1 }); // invalid Start
+        wire.Lines.Add(new WireframeAsset.Line { Start = 1, End = 2 });
+
+        int count = EvilHopWireRenderAdapter.BuildLineVertices(wire, out var lineVerts);
+        Assert.Equal(4, count);
+        Assert.Equal(4, lineVerts.Length);
+        Assert.Equal(new Vector3(1f, 2f, 3f), lineVerts[0]);
+        Assert.Equal(new Vector3(4f, 5f, 6f), lineVerts[1]);
+        Assert.Equal(new Vector3(4f, 5f, 6f), lineVerts[2]);
+        Assert.Equal(new Vector3(7f, 8f, 9f), lineVerts[3]);
+
+        // All out-of-range lines => 0 vertices and Setup releases owned GPU buffer
+        wire.Lines.Clear();
+        wire.Lines.Add(new WireframeAsset.Line { Start = 10, End = 20 });
+        Assert.Equal(0, EvilHopWireRenderAdapter.BuildLineVertices(wire, out var invalidOnlyVerts));
+        Assert.Empty(invalidOnlyVerts);
+
+        using var registry = new GpuResourceRegistry();
+        var host = AssetHost.FromEvilHop(wire, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopWireRenderAdapter(host, wire, registry);
+        var fakeVb = new TrackingFakeBuffer(705);
+        registry.SetVertexBuffer(host.AssetID, fakeVb, 6);
+        adapter.TrackCurrentVertexBufferIfUnset(registry);
+
+        var renderer = CreateHeadlessRenderer();
+        renderer.device = CreateStub<SharpDevice>();
+        SetField(renderer.Assets, "<GpuResources>k__BackingField", registry);
+        adapter.Setup(renderer);
+
+        Assert.Equal(1, fakeVb.DisposeCount);
+        Assert.False(registry.TryGetVertexBuffer(host.AssetID, out _, out _));
+    }
 }

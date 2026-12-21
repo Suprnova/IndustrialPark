@@ -3,6 +3,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace IndustrialPark;
@@ -86,6 +87,15 @@ internal static class MeshRenderAdapterHelpers
             gpuResources?.ReleaseMeshIfMatches(assetId, ownedMesh);
     }
 
+    public static bool IsOwnedMeshRegistered(
+        GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId)
+    {
+        var ownedMesh = Volatile.Read(ref registeredMesh);
+        return ownedMesh != null && ReferenceEquals(gpuResources?.PeekMesh(assetId), ownedMesh);
+    }
+
     public static void UploadOrReleaseTriangleListMesh(
         SharpRenderer renderer,
         ref GpuResourceRegistry gpuResources,
@@ -95,17 +105,55 @@ internal static class MeshRenderAdapterHelpers
         List<int> indices,
         ShaderResourceView texture)
     {
+        UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ref registeredMesh,
+            assetId,
+            vertices != null ? CollectionsMarshal.AsSpan(vertices) : ReadOnlySpan<VertexColoredTextured>.Empty,
+            indices != null ? CollectionsMarshal.AsSpan(indices) : ReadOnlySpan<int>.Empty,
+            texture);
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        VertexColoredTextured[] vertices,
+        int[] indices,
+        ShaderResourceView texture)
+    {
+        UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ref registeredMesh,
+            assetId,
+            vertices != null ? vertices.AsSpan() : ReadOnlySpan<VertexColoredTextured>.Empty,
+            indices != null ? indices.AsSpan() : ReadOnlySpan<int>.Empty,
+            texture);
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        ReadOnlySpan<VertexColoredTextured> vertices,
+        ReadOnlySpan<int> indices,
+        ShaderResourceView texture)
+    {
         if (renderer?.device == null)
             return;
 
         gpuResources = renderer.GpuResources ?? gpuResources;
-        if (indices != null && indices.Count != 0 && vertices != null && vertices.Count != 0)
+        if (!indices.IsEmpty && !vertices.IsEmpty)
         {
             var mesh = SharpMesh.Create(
                 renderer.device,
-                vertices.ToArray(),
-                indices.ToArray(),
-                new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
+                vertices,
+                indices,
+                new List<SharpSubSet> { new SharpSubSet(0, indices.Length, texture) },
                 SharpDX.Direct3D.PrimitiveTopology.TriangleList);
             renderer.GpuResources.SetMesh(assetId, mesh);
             Volatile.Write(ref registeredMesh, mesh);
@@ -125,25 +173,65 @@ internal static class MeshRenderAdapterHelpers
         List<Triangle> triangles,
         ShaderResourceView texture)
     {
+        UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ref registeredMesh,
+            assetId,
+            vertices != null ? CollectionsMarshal.AsSpan(vertices) : ReadOnlySpan<VertexColoredTextured>.Empty,
+            triangles,
+            texture);
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        VertexColoredTextured[] vertices,
+        List<Triangle> triangles,
+        ShaderResourceView texture)
+    {
+        UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ref registeredMesh,
+            assetId,
+            vertices != null ? vertices.AsSpan() : ReadOnlySpan<VertexColoredTextured>.Empty,
+            triangles,
+            texture);
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        ReadOnlySpan<VertexColoredTextured> vertices,
+        List<Triangle> triangles,
+        ShaderResourceView texture)
+    {
         if (renderer?.device == null)
             return;
 
         gpuResources = renderer.GpuResources ?? gpuResources;
-        if (triangles != null && triangles.Count > 0 && vertices != null && vertices.Count > 0)
+        if (triangles != null && triangles.Count > 0 && !vertices.IsEmpty)
         {
-            var indices = new List<int>(triangles.Count * 3);
-            foreach (var t in triangles)
+            var indices = new int[checked(triangles.Count * 3)];
+            int writeIndex = 0;
+            for (int i = 0; i < triangles.Count; i++)
             {
-                indices.Add(t.vertex1);
-                indices.Add(t.vertex2);
-                indices.Add(t.vertex3);
+                var t = triangles[i];
+                indices[writeIndex++] = t.vertex1;
+                indices[writeIndex++] = t.vertex2;
+                indices[writeIndex++] = t.vertex3;
             }
 
             var mesh = SharpMesh.Create(
                 renderer.device,
-                vertices.ToArray(),
-                indices.ToArray(),
-                new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
+                vertices,
+                indices.AsSpan(),
+                new List<SharpSubSet> { new SharpSubSet(0, indices.Length, texture) },
                 SharpDX.Direct3D.PrimitiveTopology.TriangleList);
             renderer.GpuResources.SetMesh(assetId, mesh);
             Volatile.Write(ref registeredMesh, mesh);
