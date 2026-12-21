@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Reflection;
+using System.Threading;
 
 namespace IndustrialPark.Assets;
 
@@ -21,6 +22,34 @@ internal static class MultiTargetEditorHelper
     private static readonly ConcurrentDictionary<Type, bool> ImmutableTypeCache = new();
     private static readonly ConcurrentDictionary<Type, FieldInfo[]> MutableFieldsCache = new();
     private static readonly Func<Type, FieldInfo[]> ComputeMutableFieldsDelegate = ComputeMutableFields;
+
+    private sealed class PropertyDescriptorCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<(Type TargetType, string PropertyName), PropertyDescriptor> Entries { get; } = new();
+    }
+
+    private static PropertyDescriptorCache _propertyDescriptorCache = new(AssetMetadataRegistry.Default.Version);
+
+    private static PropertyDescriptorCache GetPropertyDescriptorCache()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        PropertyDescriptorCache current = Volatile.Read(ref _propertyDescriptorCache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new PropertyDescriptorCache(currentVersion);
+        PropertyDescriptorCache previous = Interlocked.CompareExchange(ref _propertyDescriptorCache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    internal static void ClearPropertyDescriptorCache()
+    {
+        Volatile.Write(ref _propertyDescriptorCache, new PropertyDescriptorCache(AssetMetadataRegistry.Default.Version));
+    }
 
     /// <summary>
     /// Unwraps a single <see cref="DynamicTypeDescriptor"/> to its underlying component.
@@ -176,41 +205,64 @@ internal static class MultiTargetEditorHelper
         if (string.IsNullOrEmpty(propertyName))
             return false;
 
-        PropertyDescriptor rawProp = TypeDescriptor.GetProperties(rawTarget)[propertyName];
-        if (rawProp != null)
+        if (rawTarget is ICustomTypeDescriptor rawCtd)
         {
-            object owner = rawTarget is ICustomTypeDescriptor ctd
-                ? ctd.GetPropertyOwner(rawProp) ?? unwrapped ?? rawTarget
-                : (rawProp.ComponentType.IsInstanceOfType(rawTarget) ? rawTarget : unwrapped);
-
-            if (owner != null && rawProp.ComponentType.IsInstanceOfType(owner))
+            PropertyDescriptor rawProp = TypeDescriptor.GetProperties(rawTarget)[propertyName];
+            if (rawProp != null)
             {
-                targetDescriptor = rawProp;
-                propertyOwner = owner;
-                return true;
-            }
-        }
-
-        if (unwrapped != null)
-        {
-            PropertyDescriptor unwrappedProp = TypeDescriptor.GetProperties(unwrapped)[propertyName];
-            if (unwrappedProp != null && unwrappedProp.ComponentType.IsInstanceOfType(unwrapped))
-            {
-                targetDescriptor = unwrappedProp;
-                propertyOwner = unwrapped;
-                return true;
-            }
-
-            foreach (Type iface in unwrapped.GetType().GetInterfaces())
-            {
-                PropertyDescriptor ifaceProp = TypeDescriptor.GetProperties(iface)[propertyName];
-                if (ifaceProp != null && ifaceProp.ComponentType.IsInstanceOfType(unwrapped))
+                object owner = rawCtd.GetPropertyOwner(rawProp) ?? unwrapped ?? rawTarget;
+                if (owner != null && rawProp.ComponentType.IsInstanceOfType(owner))
                 {
-                    targetDescriptor = ifaceProp;
-                    propertyOwner = unwrapped;
+                    targetDescriptor = rawProp;
+                    propertyOwner = owner;
                     return true;
                 }
             }
+
+            if (unwrapped != null)
+            {
+                if (unwrapped is ICustomTypeDescriptor)
+                {
+                    PropertyDescriptor unwrappedProp = TypeDescriptor.GetProperties(unwrapped)[propertyName];
+                    if (unwrappedProp != null && unwrappedProp.ComponentType.IsInstanceOfType(unwrapped))
+                    {
+                        targetDescriptor = unwrappedProp;
+                        propertyOwner = unwrapped;
+                        return true;
+                    }
+
+                    foreach (Type iface in unwrapped.GetType().GetInterfaces())
+                    {
+                        PropertyDescriptor ifaceProp = TypeDescriptor.GetProperties(iface)[propertyName];
+                        if (ifaceProp != null && ifaceProp.ComponentType.IsInstanceOfType(unwrapped))
+                        {
+                            targetDescriptor = ifaceProp;
+                            propertyOwner = unwrapped;
+                            return true;
+                        }
+                    }
+                }
+                else
+                {
+                    PropertyDescriptor cachedUnwrappedProp = ResolveStandardTypePropertyDescriptor(unwrapped.GetType(), propertyName);
+                    if (cachedUnwrappedProp != null)
+                    {
+                        targetDescriptor = cachedUnwrappedProp;
+                        propertyOwner = unwrapped;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        PropertyDescriptor cachedRawProp = ResolveStandardTypePropertyDescriptor(rawTarget.GetType(), propertyName);
+        if (cachedRawProp != null)
+        {
+            targetDescriptor = cachedRawProp;
+            propertyOwner = rawTarget;
+            return true;
         }
 
         return false;
@@ -280,6 +332,34 @@ internal static class MultiTargetEditorHelper
 
     private static bool IsMergePropertyDescriptor(PropertyDescriptor descriptor) =>
         descriptor != null && string.Equals(descriptor.GetType().Name, "MergePropertyDescriptor", StringComparison.Ordinal);
+
+    private static PropertyDescriptor ResolveStandardTypePropertyDescriptor(Type targetType, string propertyName)
+    {
+        ConcurrentDictionary<(Type TargetType, string PropertyName), PropertyDescriptor> entries =
+            GetPropertyDescriptorCache().Entries;
+        var key = (targetType, propertyName);
+        if (entries.TryGetValue(key, out PropertyDescriptor cached))
+            return cached;
+
+        PropertyDescriptor resolved = ComputeStandardTypePropertyDescriptor(targetType, propertyName);
+        return entries.GetOrAdd(key, resolved);
+    }
+
+    private static PropertyDescriptor ComputeStandardTypePropertyDescriptor(Type targetType, string propertyName)
+    {
+        PropertyDescriptor directProp = TypeDescriptor.GetProperties(targetType)[propertyName];
+        if (directProp != null && directProp.ComponentType.IsAssignableFrom(targetType))
+            return directProp;
+
+        foreach (Type iface in targetType.GetInterfaces())
+        {
+            PropertyDescriptor ifaceProp = TypeDescriptor.GetProperties(iface)[propertyName];
+            if (ifaceProp != null && ifaceProp.ComponentType.IsAssignableFrom(targetType))
+                return ifaceProp;
+        }
+
+        return null;
+    }
 
     private static bool IsImmutableType(Type type)
     {

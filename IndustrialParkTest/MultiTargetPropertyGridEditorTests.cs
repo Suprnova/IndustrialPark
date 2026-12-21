@@ -944,6 +944,269 @@ public sealed class MultiTargetPropertyGridEditorTests
         }
     }
 
+    [Fact]
+    public void TryResolvePropertyDescriptorForTarget_MergePropertyDescriptor_MatchesDirectExplicitInterfaceAndMissingLookups()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. Direct property on EvilHop ModelInfoAsset
+        var minf1 = new ModelInfoAsset { Id = new AssetId(0x9A000001u) };
+        var minf2 = new ModelInfoAsset { Id = new AssetId(0x9A000002u) };
+        PropertyDescriptor expectedDirect = TypeDescriptor.GetProperties(typeof(ModelInfoAsset))[nameof(ModelInfoAsset.Parameters)];
+        Assert.NotNull(expectedDirect);
+
+        var directMerge = new MergePropertyDescriptor(nameof(ModelInfoAsset.Parameters));
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(directMerge, minf1, out PropertyDescriptor resolvedDirect1, out object ownerDirect1));
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(directMerge, minf2, out PropertyDescriptor resolvedDirect2, out object ownerDirect2));
+        Assert.Same(minf1, ownerDirect1);
+        Assert.Same(minf2, ownerDirect2);
+        Assert.Same(expectedDirect, resolvedDirect1);
+        Assert.Same(expectedDirect, resolvedDirect2);
+        Assert.Same(minf1.Parameters, resolvedDirect1.GetValue(ownerDirect1));
+        Assert.Same(minf2.Parameters, resolvedDirect2.GetValue(ownerDirect2));
+
+        // 2. Explicit-interface property on EvilHop SurfaceAsset.Physical (Physical.ISurfaceAsset.HitDecals)
+        var surf1 = new SurfaceAsset { Id = new AssetId(0x9A000011u) };
+        surf1.Physical.HitDecals = ImmutableArray.Create(
+            new SurfaceAsset.HitDecal(new AssetId(0x1111u), 1f, 2f),
+            new SurfaceAsset.HitDecal(new AssetId(0x1112u), 3f, 4f),
+            new SurfaceAsset.HitDecal(new AssetId(0x1113u), 5f, 6f));
+        var surf2 = new SurfaceAsset { Id = new AssetId(0x9A000012u) };
+        surf2.Physical.HitDecals = ImmutableArray.Create(
+            new SurfaceAsset.HitDecal(new AssetId(0x2221u), 7f, 8f),
+            new SurfaceAsset.HitDecal(new AssetId(0x2222u), 9f, 10f),
+            new SurfaceAsset.HitDecal(new AssetId(0x2223u), 11f, 12f));
+
+        PropertyDescriptor expectedIface = TypeDescriptor.GetProperties(typeof(Physical.ISurfaceAsset))[nameof(Physical.ISurfaceAsset.HitDecals)];
+        Assert.NotNull(expectedIface);
+
+        var ifaceMerge = new MergePropertyDescriptor(nameof(Physical.ISurfaceAsset.HitDecals));
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(ifaceMerge, surf1.Physical, out PropertyDescriptor resolvedIface1, out object ownerIface1));
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(ifaceMerge, surf2.Physical, out PropertyDescriptor resolvedIface2, out object ownerIface2));
+        Assert.Same(surf1.Physical, ownerIface1);
+        Assert.Same(surf2.Physical, ownerIface2);
+        Assert.Same(expectedIface, resolvedIface1);
+        Assert.Same(expectedIface, resolvedIface2);
+        Assert.Equal(surf1.Physical.HitDecals, Assert.IsType<ImmutableArray<SurfaceAsset.HitDecal>>(resolvedIface1.GetValue(ownerIface1)));
+        Assert.Equal(surf2.Physical.HitDecals, Assert.IsType<ImmutableArray<SurfaceAsset.HitDecal>>(resolvedIface2.GetValue(ownerIface2)));
+
+        // 3. Missing property (null miss cached cleanly on both direct and explicit-interface targets)
+        var missingMerge = new MergePropertyDescriptor("NonExistentProperty_CacheTest");
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(missingMerge, minf1, out PropertyDescriptor missingDesc1, out object missingOwner1));
+        Assert.Null(missingDesc1);
+        Assert.Null(missingOwner1);
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(missingMerge, minf2, out PropertyDescriptor missingDesc2, out object missingOwner2));
+        Assert.Null(missingDesc2);
+        Assert.Null(missingOwner2);
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(missingMerge, surf1.Physical, out PropertyDescriptor missingDesc3, out object missingOwner3));
+        Assert.Null(missingDesc3);
+        Assert.Null(missingOwner3);
+    }
+
+    [Fact]
+    public void TryResolvePropertyDescriptorForTarget_ICustomTypeDescriptorAndGenericAssetDataContainer_BypassTypeKeyedCacheAndReflectMutations()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. Two GenericAssetDataContainer instances of the same CLR type with different dynamic properties
+        var withDynamic = new DynamicPropertyTestContainer { ExposeDynamicProperty = true, DynamicBackingValue = "alpha", StandardValue = 11 };
+        var withoutDynamic = new DynamicPropertyTestContainer { ExposeDynamicProperty = false, DynamicBackingValue = "beta", StandardValue = 22 };
+
+        DynamicTypeDescriptor dtdWith = DynamicTypeDescriptor.Create(withDynamic);
+        DynamicTypeDescriptor dtdWithout = DynamicTypeDescriptor.Create(withoutDynamic);
+
+        var dynamicMerge = new MergePropertyDescriptor(DynamicPropertyTestContainer.DynamicPropertyName);
+
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(dynamicMerge, dtdWith, out PropertyDescriptor dynProp1, out object dynOwner1));
+        Assert.Same(withDynamic, dynOwner1);
+        Assert.Equal("alpha", dynProp1.GetValue(dynOwner1));
+
+        // Same CLR type, different instance without dynamic property -> must not leak cached descriptor
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(dynamicMerge, dtdWithout, out PropertyDescriptor dynProp2, out object dynOwner2));
+        Assert.Null(dynProp2);
+        Assert.Null(dynOwner2);
+
+        // Mutate dynamic properties on both instances after initial lookup
+        dtdWithout.AddProperty(new DynamicPropertyTestContainer.DynamicBackingPropertyDescriptor());
+        dtdWith.RemoveProperty(DynamicPropertyTestContainer.DynamicPropertyName);
+
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(dynamicMerge, dtdWithout, out PropertyDescriptor dynPropAfterAdd, out object dynOwnerAfterAdd));
+        Assert.Same(withoutDynamic, dynOwnerAfterAdd);
+        Assert.Equal("beta", dynPropAfterAdd.GetValue(dynOwnerAfterAdd));
+
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(dynamicMerge, dtdWith, out PropertyDescriptor dynPropAfterRemove, out object dynOwnerAfterRemove));
+        Assert.Null(dynPropAfterRemove);
+        Assert.Null(dynOwnerAfterRemove);
+
+        // 2. Non-DynamicTypeDescriptor ICustomTypeDescriptor with per-instance mutable descriptors
+        var custom1 = new MutableCustomTypeDescriptorTarget("first");
+        var custom2 = new MutableCustomTypeDescriptorTarget(null);
+        var customMerge = new MergePropertyDescriptor(MutableCustomTypeDescriptorTarget.DynamicPropName);
+
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(customMerge, custom1, out PropertyDescriptor customDesc1, out object customOwner1));
+        Assert.Same(custom1, customOwner1);
+        Assert.Equal("first", customDesc1.GetValue(customOwner1));
+
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(customMerge, custom2, out _, out _));
+
+        custom2.DynamicValue = "second";
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(customMerge, custom2, out PropertyDescriptor customDesc2, out object customOwner2));
+        Assert.Same(custom2, customOwner2);
+        Assert.Equal("second", customDesc2.GetValue(customOwner2));
+    }
+
+    [Fact]
+    public void TryResolvePropertyDescriptorForTarget_AssetMetadataRegistryVersionBump_InvalidatesCachedDescriptors()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        AssetMetadataRegistration.RegisterProviderForType(typeof(VersionedCacheTarget));
+
+        var target = new VersionedCacheTarget { Value = 42 };
+        var mergeProp = new MergePropertyDescriptor(nameof(VersionedCacheTarget.Value));
+
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(mergeProp, target, out PropertyDescriptor before, out object ownerBefore));
+        Assert.Same(target, ownerBefore);
+        Assert.Equal(nameof(VersionedCacheTarget.Value), before.DisplayName);
+
+        // Second lookup at same version hits cache
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(mergeProp, target, out PropertyDescriptor cachedHit, out _));
+        Assert.Same(before, cachedHit);
+
+        long versionBefore = AssetMetadataRegistry.Default.Version;
+        AssetMetadataRegistry.Default.RegisterProperty(
+            typeof(VersionedCacheTarget),
+            nameof(VersionedCacheTarget.Value),
+            new PropertyMetadataOverride { DisplayName = "Refreshed Value" });
+
+        Assert.True(AssetMetadataRegistry.Default.Version > versionBefore);
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(mergeProp, target, out PropertyDescriptor after, out object ownerAfter));
+        Assert.Same(target, ownerAfter);
+        Assert.NotSame(before, after);
+        Assert.Equal("Refreshed Value", after.DisplayName);
+        Assert.Equal(42, after.GetValue(ownerAfter));
+    }
+
+    [Fact]
+    public void TryResolvePropertyDescriptorForTarget_MergePropertyDescriptor_SteadyStateAllocationsRemainBounded()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const int targetCount = 2000;
+        var directTargets = new ModelInfoAsset[targetCount];
+        var ifaceTargets = new object[targetCount];
+        for (int i = 0; i < targetCount; i++)
+        {
+            directTargets[i] = new ModelInfoAsset { Id = new AssetId((uint)(0x9B000000u + i)) };
+            ifaceTargets[i] = new SurfaceAsset { Id = new AssetId((uint)(0x9C000000u + i)) }.Physical;
+        }
+
+        var directMerge = new MergePropertyDescriptor(nameof(ModelInfoAsset.Parameters));
+        var ifaceMerge = new MergePropertyDescriptor(nameof(Physical.ISurfaceAsset.HitDecals));
+        var missingMerge = new MergePropertyDescriptor("NonExistentProperty_AllocTest");
+
+        // Warm up cache and JIT
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(directMerge, directTargets[0], out _, out _));
+        Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(ifaceMerge, ifaceTargets[0], out _, out _));
+        Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(missingMerge, directTargets[0], out _, out _));
+
+        long allocBeforeDirect = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < targetCount; i++)
+            Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(directMerge, directTargets[i], out _, out _));
+        long directBytes = GC.GetAllocatedBytesForCurrentThread() - allocBeforeDirect;
+
+        long allocBeforeIface = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < targetCount; i++)
+            Assert.True(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(ifaceMerge, ifaceTargets[i], out _, out _));
+        long ifaceBytes = GC.GetAllocatedBytesForCurrentThread() - allocBeforeIface;
+
+        long allocBeforeMissing = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < targetCount; i++)
+            Assert.False(MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(missingMerge, directTargets[i], out _, out _));
+        long missingBytes = GC.GetAllocatedBytesForCurrentThread() - allocBeforeMissing;
+
+        // Uncached lookups allocate >400 KB across 2,000 targets; cached steady-state lookups should stay near zero.
+        Assert.InRange(directBytes, 0, 4096);
+        Assert.InRange(ifaceBytes, 0, 4096);
+        Assert.InRange(missingBytes, 0, 4096);
+    }
+
+    private sealed class MergePropertyDescriptor(string name) : PropertyDescriptor(name, null)
+    {
+        public override Type ComponentType => typeof(object);
+        public override bool IsReadOnly => false;
+        public override Type PropertyType => typeof(object);
+        public override bool CanResetValue(object component) => false;
+        public override object GetValue(object component) => null;
+        public override void ResetValue(object component) { }
+        public override void SetValue(object component, object value) { }
+        public override bool ShouldSerializeValue(object component) => false;
+    }
+
+    private sealed class VersionedCacheTarget
+    {
+        public int Value { get; set; }
+    }
+
+    private sealed class DynamicPropertyTestContainer : GenericAssetDataContainer
+    {
+        public const string DynamicPropertyName = "DynamicValue";
+
+        public bool ExposeDynamicProperty { get; set; }
+        public string DynamicBackingValue { get; set; }
+        public int StandardValue { get; set; }
+
+        public override void Serialize(EndianWriter writer) { }
+
+        public override void SetDynamicProperties(DynamicTypeDescriptor dt)
+        {
+            if (ExposeDynamicProperty)
+                dt.AddProperty(new DynamicBackingPropertyDescriptor());
+        }
+
+        public sealed class DynamicBackingPropertyDescriptor() : PropertyDescriptor(DynamicPropertyName, null)
+        {
+            public override Type ComponentType => typeof(DynamicPropertyTestContainer);
+            public override bool IsReadOnly => false;
+            public override Type PropertyType => typeof(string);
+            public override bool CanResetValue(object component) => false;
+            public override object GetValue(object component) => ((DynamicPropertyTestContainer)component).DynamicBackingValue;
+            public override void ResetValue(object component) => ((DynamicPropertyTestContainer)component).DynamicBackingValue = null;
+            public override void SetValue(object component, object value) => ((DynamicPropertyTestContainer)component).DynamicBackingValue = (string)value;
+            public override bool ShouldSerializeValue(object component) => false;
+        }
+    }
+
+    private sealed class MutableCustomTypeDescriptorTarget(string initialValue) : CustomTypeDescriptor
+    {
+        public const string DynamicPropName = "InstanceDynamicProp";
+
+        public string DynamicValue { get; set; } = initialValue;
+
+        public override PropertyDescriptorCollection GetProperties()
+        {
+            if (DynamicValue == null)
+                return PropertyDescriptorCollection.Empty;
+
+            return new PropertyDescriptorCollection([new InstancePropertyDescriptor()]);
+        }
+
+        public override PropertyDescriptorCollection GetProperties(Attribute[] attributes) => GetProperties();
+
+        public override object GetPropertyOwner(PropertyDescriptor pd) => this;
+
+        private sealed class InstancePropertyDescriptor() : PropertyDescriptor(DynamicPropName, null)
+        {
+            public override Type ComponentType => typeof(MutableCustomTypeDescriptorTarget);
+            public override bool IsReadOnly => false;
+            public override Type PropertyType => typeof(string);
+            public override bool CanResetValue(object component) => false;
+            public override object GetValue(object component) => ((MutableCustomTypeDescriptorTarget)component).DynamicValue;
+            public override void ResetValue(object component) => ((MutableCustomTypeDescriptorTarget)component).DynamicValue = null;
+            public override void SetValue(object component, object value) => ((MutableCustomTypeDescriptorTarget)component).DynamicValue = (string)value;
+            public override bool ShouldSerializeValue(object component) => false;
+        }
+    }
+
     private sealed class MutableCollectionElement
     {
         public string Label { get; set; }
