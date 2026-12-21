@@ -209,7 +209,7 @@ public sealed class EvilHopEffectDynamicsTests
     [Fact]
     public void Policy_OptsInAllSevenEffectDynamicKinds_AndCreatesTypedDefaults()
     {
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in EffectDynamicKinds)
         {

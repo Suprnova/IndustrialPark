@@ -176,6 +176,29 @@ public static class AssetHostDisplayMetadata
             NPCNPCCustomAVDynamicAsset or
             NPCSettingsDynamicAsset => string.Empty,
 
+            // Wave 4d v0.10.0 effect, audio, logic, mission, and control DynamicKind types:
+            AudioConversationDynamicAsset audioConv => formatId(audioConv.SoundGroupId.Value),
+            CheckpointDynamicAsset checkpoint => formatId(checkpoint.TriggerId.Value),
+            LogicReferenceDynamicAsset logicRef => formatId(logicRef.InitialId.Value),
+            AnalogDeflectionDynamicAsset analogDeflection => formatId(analogDeflection.Physical.Stick),
+            AnalogDirectionDynamicAsset analogDirection => formatId(analogDirection.Physical.Stick),
+            TwiddlerDynamicAsset twiddler => formatId(twiddler.TwiddleeId.Value),
+            EffectGrassDynamicAsset grass => formatId(grass.MeshId.Value),
+            EffectLensFlareElementDynamicAsset lensFlareElement => formatId(lensFlareElement.TextureId.Value),
+            EffectSpotlightDynamicAsset spotlight => formatId(spotlight.AttachToId.Value),
+            EffectUberLaserDynamicAsset uberLaser => formatId(uberLaser.StartMarkerId.Value),
+            EffectWaterBodyDynamicAsset waterBody => formatId(waterBody.BodyId.Value),
+            EffectLensFlareSourceDynamicAsset or
+            EffectLightEffectFlickerDynamicAsset or
+            EffectLightEffectStrobeDynamicAsset or
+            EffectRumbleDynamicAsset or
+            EffectScreenFadeDynamicAsset or
+            EffectSplashDynamicAsset or
+            LogicFunctionGeneratorDynamicAsset or
+            LogicMissionDynamicAsset or
+            LogicTaskDynamicAsset or
+            PourWidgetDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 

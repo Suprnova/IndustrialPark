@@ -113,7 +113,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     public void EvilHopStoragePolicy_OptsInUnimplementedAndNonRenderedTypes_AndExcludesDivergencesAndRenderedTypes()
     {
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         AssetType[] requiredOptInTypes =
         [
@@ -211,8 +211,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         // Non-opted-in dynamic kinds remain excluded.
         DynamicKind[] excludedDynamicKinds =
         [
-            DynamicKind.AudioConversation,
-            DynamicKind.EffectWaterBody
+            DynamicKind.EffectRumbleBoxEmitter,
+            DynamicKind.Unknown1
         ];
 
         foreach (var excludedDynamic in excludedDynamicKinds)

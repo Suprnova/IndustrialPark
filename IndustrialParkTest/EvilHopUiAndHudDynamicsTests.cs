@@ -132,7 +132,7 @@ public sealed class EvilHopUiAndHudDynamicsTests
     [Fact]
     public void Policy_OptsInAllTwelveUiAndHudDynamicKinds_AndCreatesTypedDefaultsAcrossSupportedGames()
     {
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in TwelveUiAndHudDynamicKinds)
         {

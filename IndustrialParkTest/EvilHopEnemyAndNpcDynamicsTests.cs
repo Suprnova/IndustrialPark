@@ -189,7 +189,7 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
     [Fact]
     public void Policy_OptsInAll18EnemyAndNpcKinds_CreatesTypedDefaults_AndExcludesUnknown3()
     {
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in All18EnemyAndNpcKinds)
         {

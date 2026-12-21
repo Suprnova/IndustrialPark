@@ -428,7 +428,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         ];
 
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(103, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(124, EvilHopStoragePolicy.OptInDynamicKinds.Count);
         Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.PickupTable, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.PickupTypes, EvilHopStoragePolicy.OptInAssetTypes);
