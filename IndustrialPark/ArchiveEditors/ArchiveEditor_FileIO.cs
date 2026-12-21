@@ -28,44 +28,45 @@ public partial class ArchiveEditor
 
     private async void newToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await fileLifecycleCoordinator.NewArchiveAsync(
-            hasUnsavedChanges: () => UnsavedChanges,
-            promptUnsavedChanges: PromptUnsavedChangesDialog,
-            saveAsync: () => SaveAsync(),
-            promptNewArchive: () =>
-            {
-                var result = NewArchive.GetNewArchive();
-                return result.HasValue
-                    ? new NewArchiveSpec(result.Value.platform, result.Value.game, result.Value.fileDate, result.Value.dateString, result.Value.autoLayers, result.Value.addDefaultAssets)
-                    : null;
-            },
-            disposeArchive: DisposeArchive,
-            createArchive: spec => new Archive(
-                spec.Platform,
-                spec.Game,
-                spec.FileDate,
-                spec.DateString,
-                spec.AutoLayers,
-                spec.AddDefaultAssets,
-                host: WinFormsArchiveHost.Instance),
-            initializeNewArchive: created =>
-            {
-                historyManager?.Dispose();
-                historyManager = new AssetHistoryManager(created);
-                foreach (var (assetID, data) in created.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(created.Game, created.Platform).Data)))
-                    historyManager.AddAsset(assetID, data);
+        await RunGuardedAsyncHandlerAsync("New Archive", () =>
+            fileLifecycleCoordinator.NewArchiveAsync(
+                hasUnsavedChanges: () => UnsavedChanges,
+                promptUnsavedChanges: PromptUnsavedChangesDialog,
+                saveAsync: () => SaveAsync(),
+                promptNewArchive: () =>
+                {
+                    var result = NewArchive.GetNewArchive();
+                    return result.HasValue
+                        ? new NewArchiveSpec(result.Value.platform, result.Value.game, result.Value.fileDate, result.Value.dateString, result.Value.autoLayers, result.Value.addDefaultAssets)
+                        : null;
+                },
+                disposeArchive: DisposeArchive,
+                createArchive: spec => new Archive(
+                    spec.Platform,
+                    spec.Game,
+                    spec.FileDate,
+                    spec.DateString,
+                    spec.AutoLayers,
+                    spec.AddDefaultAssets,
+                    host: WinFormsArchiveHost.Instance),
+                initializeNewArchive: created =>
+                {
+                    historyManager?.Dispose();
+                    historyManager = new AssetHistoryManager(created);
+                    foreach (var (assetID, data) in created.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(created.Game, created.Platform).Data)))
+                        historyManager.AddAsset(assetID, data);
 
-                ArchiveSubscriptions();
-                SetMenuItemsEnabled();
-                SetAutoLayers();
-                ResetEditorMetadata();
-            },
-            onError: ex =>
-            {
-                Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
-                if (CanContinueAsyncOperation())
-                    MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            });
+                    ArchiveSubscriptions();
+                    SetMenuItemsEnabled();
+                    SetAutoLayers();
+                    ResetEditorMetadata();
+                },
+                onError: ex =>
+                {
+                    Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
+                    if (CanContinueAsyncOperation())
+                        MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }));
     }
 
     private bool CanContinueAsyncOperation(bool requireArchive = false) =>
