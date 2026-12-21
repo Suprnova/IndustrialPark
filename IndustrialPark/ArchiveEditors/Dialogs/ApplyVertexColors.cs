@@ -95,7 +95,7 @@ namespace IndustrialPark.ArchiveEditors
             var (result, color) = AssetColorEditor.GetColorFromDialog(ComputePreviewColor(
                 numericUpDownX.Value,
                 numericUpDownY.Value,
-                numericUpDownZ.Value));
+                numericUpDownZ.Value), this);
 
             if (result == DialogResult.OK)
             {

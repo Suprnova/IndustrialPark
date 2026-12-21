@@ -73,7 +73,7 @@ namespace IndustrialPark.ArchiveEditors
                     allowBspToObj: false,
                     progress: p,
                     cancellationToken: ct),
-                ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<bool>> RunExportCollisionModelAsync(
@@ -110,7 +110,7 @@ namespace IndustrialPark.ArchiveEditors
             await RunImportCollisionModelAsync(
                 Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
@@ -144,7 +144,7 @@ namespace IndustrialPark.ArchiveEditors
             await RunBuildCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
-                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
@@ -175,7 +175,7 @@ namespace IndustrialPark.ArchiveEditors
             await RunRemoveCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.RemoveCollisionTreeAsync(originalData, ct),
-                ex => MessageBox.Show($"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunRemoveCollisionTreeAsync(

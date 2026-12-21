@@ -223,7 +223,10 @@ namespace IndustrialPark.ArchiveEditors
         public static string FormatSoundLength(TimeSpan? duration) =>
             duration.HasValue ? $"Length: {duration.Value:mm\\:ss\\.fff}" : "Length: Unknown";
 
-        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(AssetHost sndiHost, AssetSound asset)
+        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(
+            AssetHost sndiHost,
+            AssetSound asset,
+            Action<string> onStreamLoopWarning = null)
         {
             ArgumentNullException.ThrowIfNull(asset);
             string sizeText = ArchiveSizeFormatter.FormatSize(asset.Data?.Length ?? 0);
@@ -237,7 +240,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     var entry = EvilHopSoundInfoAdapter.GetPs2Entry(evilSndi, asset.assetID, asset.assetType);
                     return new SoundInfoDisplaySnapshot(
-                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound),
+                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound, onStreamLoopWarning),
                         sizeText,
                         CalculateSoundDuration(entry));
                 }
@@ -272,10 +275,13 @@ namespace IndustrialPark.ArchiveEditors
                 return new SoundInfoDisplaySnapshot(null, sizeText, null);
             }
 
-            return BuildDisplaySnapshot(sndiHost.LegacyAsset, asset);
+            return BuildDisplaySnapshot(sndiHost.LegacyAsset, asset, onStreamLoopWarning);
         }
 
-        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(Asset sndi, AssetSound asset)
+        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(
+            Asset sndi,
+            AssetSound asset,
+            Action<string> onStreamLoopWarning = null)
         {
             ArgumentNullException.ThrowIfNull(asset);
             string sizeText = ArchiveSizeFormatter.FormatSize(asset.Data?.Length ?? 0);
@@ -289,7 +295,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     var entry = ps2.GetEntry(asset.assetID, asset.assetType);
                     return new SoundInfoDisplaySnapshot(
-                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound),
+                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound, onStreamLoopWarning),
                         sizeText,
                         CalculateSoundDuration(entry));
                 }

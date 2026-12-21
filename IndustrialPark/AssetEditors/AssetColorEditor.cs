@@ -29,15 +29,25 @@ public class AssetColorEditor : UITypeEditor
 
     public static (DialogResult Result, Color Color) GetColorFromDialog()
     {
-        return ShowColorDialog(initialColor: null);
+        return ShowColorDialog(initialColor: null, owner: null);
+    }
+
+    public static (DialogResult Result, Color Color) GetColorFromDialog(IWin32Window owner)
+    {
+        return ShowColorDialog(initialColor: null, owner: owner);
     }
 
     public static (DialogResult Result, Color Color) GetColorFromDialog(Color color)
     {
-        return ShowColorDialog(initialColor: color);
+        return ShowColorDialog(initialColor: color, owner: null);
     }
 
-    private static (DialogResult Result, Color Color) ShowColorDialog(Color? initialColor)
+    public static (DialogResult Result, Color Color) GetColorFromDialog(Color color, IWin32Window owner)
+    {
+        return ShowColorDialog(initialColor: color, owner: owner);
+    }
+
+    private static (DialogResult Result, Color Color) ShowColorDialog(Color? initialColor, IWin32Window owner = null)
     {
         using var dialog = new ColorDialog
         {
@@ -53,7 +63,7 @@ public class AssetColorEditor : UITypeEditor
         if (CustomColors != null)
             dialog.CustomColors = (int[])CustomColors.Clone();
 
-        DialogResult result = dialog.ShowDialog();
+        DialogResult result = dialog.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
         int[] updatedCustomColors = dialog.CustomColors;
         if (updatedCustomColors != null)

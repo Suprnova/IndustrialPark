@@ -134,7 +134,7 @@ namespace IndustrialPark.ArchiveEditors
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, $"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
             }
@@ -143,7 +143,7 @@ namespace IndustrialPark.ArchiveEditors
                 imageFormat = TextureEditorCoordinator.ResolveImageFormat(extension);
                 if (imageFormat == null)
                 {
-                    MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, "Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
 
@@ -153,7 +153,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (cloneError != null)
                     {
                         if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
-                            MessageBox.Show($"Unable to export texture: {cloneError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            MessageBox.Show(this, $"Unable to export texture: {cloneError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
 
@@ -164,7 +164,7 @@ namespace IndustrialPark.ArchiveEditors
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(this, $"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
                 }
@@ -176,7 +176,7 @@ namespace IndustrialPark.ArchiveEditors
                 serializedPayload,
                 bitmapCopy,
                 imageFormat,
-                ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                ex => MessageBox.Show(this, $"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 nativeSnapshotBytes: nativeSnapshotBytes);
         }
 
@@ -254,7 +254,7 @@ namespace IndustrialPark.ArchiveEditors
                     isScooby,
                     progress,
                     ct),
-                ex => MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                ex => MessageBox.Show(this, $"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 source);
         }
 

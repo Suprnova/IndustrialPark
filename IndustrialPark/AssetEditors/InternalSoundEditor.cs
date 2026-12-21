@@ -67,7 +67,14 @@ namespace IndustrialPark.ArchiveEditors
                 try
                 {
                     var sndiHost = SoundEditorCoordinator.TryGetSndiHost(archiveEditor?.archive);
-                    var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, asset);
+                    var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(
+                        sndiHost,
+                        asset,
+                        warning =>
+                        {
+                            if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
+                                MessageBox.Show(this, warning, "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        });
                     soundSizeLabel.Text = snapshot.SizeText;
                     propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
                     SetSoundLengthLabel(snapshot.Duration);
@@ -121,7 +128,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (onSndiError != null)
                         onSndiError(ex);
                     else
-                        MessageBox.Show(ex.Message);
+                        MessageBox.Show(this, ex.Message);
                 },
                 onAfterCommit: () =>
                 {
@@ -139,7 +146,7 @@ namespace IndustrialPark.ArchiveEditors
         private void ShowTransferError(string message)
         {
             if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
-                MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private async void buttonImportRaw_Click(object sender, EventArgs e)
@@ -291,7 +298,7 @@ namespace IndustrialPark.ArchiveEditors
                 onError: ex =>
                 {
                     if (!IsDisposed)
-                        MessageBox.Show(ex.Message);
+                        MessageBox.Show(this, ex.Message);
                 });
         }
 
@@ -418,7 +425,7 @@ namespace IndustrialPark.ArchiveEditors
                     sampleRate,
                     p,
                     ct),
-                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportSoundAsync(

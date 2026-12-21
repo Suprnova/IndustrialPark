@@ -245,7 +245,7 @@ namespace IndustrialPark.ArchiveEditors
             if (firstMaterialWithStruct == null || !TryGetMaterialColor(firstMaterialWithStruct, out Color initialColor))
                 return;
 
-            var dialog = AssetColorEditor.GetColorFromDialog(initialColor);
+            var dialog = AssetColorEditor.GetColorFromDialog(initialColor, this);
 
             if (dialog.Result == DialogResult.OK && ApplyColorToMaterials(materials, dialog.Color))
                 panelColor.BackColor = dialog.Color;

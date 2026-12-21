@@ -107,7 +107,7 @@ namespace IndustrialPark.ArchiveEditors
                     onError: ex =>
                     {
                         RefreshAtomicsBoxIfOpen();
-                        MessageBox.Show($"Unable to update atomic flags: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(this, $"Unable to update atomic flags: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
 
                 if (result.Canceled && !Lifecycle.IsClosed && !IsDisposed)

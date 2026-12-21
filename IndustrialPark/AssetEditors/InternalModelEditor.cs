@@ -176,7 +176,7 @@ namespace IndustrialPark.ArchiveEditors
                 workItem.StatusMessage,
                 workItem.WorkAsync,
                 onAfterApply: onAfterApply,
-                onError: ex => MessageBox.Show($"{workItem.ErrorPrefix}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: ex => MessageBox.Show(this, $"{workItem.ErrorPrefix}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
 
         private async void buttonApplyVertexColors_Click(object sender, EventArgs e)
         {
@@ -229,7 +229,7 @@ namespace IndustrialPark.ArchiveEditors
             AssetHost expectedHost = assetHost;
             if (!ModelEditorWorkflowCoordinator.TryReadValidatedMaterials(asset, out var currentMaterials, out var readError))
             {
-                MessageBox.Show($"Unable to read model materials: {readError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"Unable to read model materials: {readError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -288,7 +288,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to analyze RenderWare model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"Unable to analyze RenderWare model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

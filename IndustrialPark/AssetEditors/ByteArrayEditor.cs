@@ -36,7 +36,7 @@ namespace IndustrialPark.Assets
         public bool TryPickImportFile(out string filePath)
         {
             using var openFile = new OpenFileDialog();
-            if (openFile.ShowDialog() == DialogResult.OK)
+            if (openFile.ShowDialog(ModalOwnerResolver.Resolve()) == DialogResult.OK)
             {
                 filePath = openFile.FileName;
                 return true;
@@ -49,7 +49,7 @@ namespace IndustrialPark.Assets
         public bool TryPickExportFile(out string filePath)
         {
             using var saveFile = new SaveFileDialog();
-            if (saveFile.ShowDialog() == DialogResult.OK)
+            if (saveFile.ShowDialog(ModalOwnerResolver.Resolve()) == DialogResult.OK)
             {
                 filePath = saveFile.FileName;
                 return true;
@@ -71,11 +71,23 @@ namespace IndustrialPark.Assets
 
     internal sealed class WinFormsByteArrayErrorReporter : IByteArrayErrorReporter
     {
+        private readonly Func<IWin32Window> resolveOwner;
+        private readonly Action<IWin32Window, string, string, MessageBoxButtons, MessageBoxIcon> showMessage;
+
         public static WinFormsByteArrayErrorReporter Instance { get; } = new();
+
+        internal WinFormsByteArrayErrorReporter(
+            Func<IWin32Window> resolveOwner = null,
+            Action<IWin32Window, string, string, MessageBoxButtons, MessageBoxIcon> showMessage = null)
+        {
+            this.resolveOwner = resolveOwner ?? (() => ModalOwnerResolver.Resolve());
+            this.showMessage = showMessage ?? ((owner, text, caption, buttons, icon) =>
+                MessageBox.Show(owner, text, caption, buttons, icon));
+        }
 
         public void ReportError(string title, string message, Exception exception)
         {
-            MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            showMessage(resolveOwner(), message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

@@ -89,7 +89,7 @@ namespace IndustrialPark.ArchiveEditors
                     UpdateExportButtonState();
                     RefreshRwAnalyzeIfOpen();
                 },
-                onError: ex => MessageBox.Show($"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                onError: ex => MessageBox.Show(this, $"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 isDisposed: () => Lifecycle.IsClosed || IsDisposed,
                 canApply: () => IsAssetCurrent(generation, expectedHost));
         }
@@ -139,8 +139,8 @@ namespace IndustrialPark.ArchiveEditors
                     archiveTextures: archiveTextures,
                     progress: p,
                     cancellationToken: ct),
-                warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
-                ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                warnings => MessageBox.Show(this, string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
+                ex => MessageBox.Show(this, $"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<IReadOnlyList<string>>> RunExportModelAsync(
@@ -181,7 +181,7 @@ namespace IndustrialPark.ArchiveEditors
             await RunBuildCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
-                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
@@ -255,7 +255,7 @@ namespace IndustrialPark.ArchiveEditors
                 importArchive,
                 Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
