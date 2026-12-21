@@ -83,35 +83,60 @@ public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResou
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
 
+    internal static int BuildLineVertices(WireframeAsset wire, out Vector3[] lineVertices)
+    {
+        var lines = wire?.Lines;
+        var vertices = wire?.Vertices;
+        if (lines == null || vertices == null || lines.Count == 0 || vertices.Count == 0)
+        {
+            lineVertices = Array.Empty<Vector3>();
+            return 0;
+        }
+
+        int vertexCount = vertices.Count;
+        var buffer = new Vector3[checked(lines.Count * 2)];
+        int writeIndex = 0;
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if ((uint)line.Start < (uint)vertexCount && (uint)line.End < (uint)vertexCount)
+            {
+                var v0 = vertices[line.Start];
+                var v1 = vertices[line.End];
+                buffer[writeIndex++] = new Vector3(v0.X, v0.Y, v0.Z);
+                buffer[writeIndex++] = new Vector3(v1.X, v1.Y, v1.Z);
+            }
+        }
+
+        if (writeIndex == 0)
+        {
+            lineVertices = Array.Empty<Vector3>();
+            return 0;
+        }
+
+        if (writeIndex != buffer.Length)
+            Array.Resize(ref buffer, writeIndex);
+
+        lineVertices = buffer;
+        return writeIndex;
+    }
+
     public void Setup(SharpRenderer renderer)
     {
         if (renderer?.device == null)
             return;
 
         gpuResources = renderer.GpuResources ?? gpuResources;
-        var lineList = new List<Vector3>();
-        if (wire.Lines != null && wire.Vertices != null)
-        {
-            foreach (var l in wire.Lines)
-            {
-                if (l.Start < wire.Vertices.Count && l.End < wire.Vertices.Count)
-                {
-                    var v0 = wire.Vertices[l.Start];
-                    var v1 = wire.Vertices[l.End];
-                    lineList.Add(new Vector3(v0.X, v0.Y, v0.Z));
-                    lineList.Add(new Vector3(v1.X, v1.Y, v1.Z));
-                }
-            }
-        }
-
-        if (lineList.Count == 0)
+        int vertexCount = BuildLineVertices(wire, out var lineVertices);
+        if (vertexCount == 0)
         {
             ReleaseOwnedGpuResources();
             return;
         }
 
-        var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
-        renderer.GpuResources.SetVertexBuffer(host.AssetID, buffer, lineList.Count);
+        var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineVertices);
+        renderer.GpuResources.SetVertexBuffer(host.AssetID, buffer, vertexCount);
         Volatile.Write(ref registeredBuffer, buffer);
     }
 
