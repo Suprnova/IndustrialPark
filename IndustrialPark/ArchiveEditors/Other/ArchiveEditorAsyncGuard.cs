@@ -1,6 +1,7 @@
 using IndustrialPark.Archives;
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -394,5 +395,128 @@ internal static class ArchiveEditorAsyncGuard
         {
             return targetArchive.RenameLayer(layerIndex, normalizedName);
         }
+    }
+
+    internal static bool TryRemoveLayerWithArchiveGuard(
+        Func<bool> isBusy,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<Archive> getCurrentArchive,
+        Func<int> getSelectedLayerIndex,
+        Func<Archive, int, int, DialogResult> showConfirmDialog,
+        out Archive targetArchive,
+        out int nextLayerIndex,
+        Func<IDisposable> beginTransactionScope = null)
+    {
+        targetArchive = null;
+        nextLayerIndex = -1;
+
+        if (isBusy?.Invoke() == true)
+            return false;
+
+        Archive initialArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        if (!CanContinue(
+                isDisposed?.Invoke() ?? false,
+                isDisposing?.Invoke() ?? false,
+                isClosing?.Invoke() ?? false,
+                requireArchive: true,
+                archive: initialArchive)
+            || initialArchive.AutoLayers)
+        {
+            return false;
+        }
+
+        int layerIndex = getSelectedLayerIndex != null ? getSelectedLayerIndex() : -1;
+        if (layerIndex < 0 || layerIndex >= initialArchive.LayerCount)
+            return false;
+
+        int assetCount = initialArchive.GetLayerAssetIDs(layerIndex).Count();
+        Archive verifiedArchive = initialArchive;
+
+        if (assetCount > 0)
+        {
+            if (showConfirmDialog == null)
+                return false;
+
+            if (!TryPromptWithArchiveGuard(
+                    isBusy,
+                    isDisposed,
+                    isDisposing,
+                    isClosing,
+                    getCurrentArchive,
+                    capturedArchive => (showConfirmDialog(capturedArchive, layerIndex, assetCount) == DialogResult.Yes, true),
+                    out verifiedArchive,
+                    out _))
+            {
+                return false;
+            }
+        }
+
+        Archive currentArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        int currentSelectedLayerIndex = getSelectedLayerIndex != null ? getSelectedLayerIndex() : -1;
+        if (isBusy?.Invoke() == true
+            || !CanContinue(
+                isDisposed?.Invoke() ?? false,
+                isDisposing?.Invoke() ?? false,
+                isClosing?.Invoke() ?? false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: initialArchive)
+            || !ReferenceEquals(verifiedArchive, initialArchive)
+            || verifiedArchive.AutoLayers
+            || layerIndex < 0
+            || layerIndex >= verifiedArchive.LayerCount
+            || currentSelectedLayerIndex != layerIndex)
+        {
+            return false;
+        }
+
+        using (beginTransactionScope?.Invoke())
+        {
+            verifiedArchive.RemoveLayer(layerIndex);
+        }
+
+        targetArchive = verifiedArchive;
+        nextLayerIndex = ArchiveEditorLayerAndImportHelper.ClampLayerSelectionAfterRemoval(layerIndex, verifiedArchive.LayerCount);
+        return true;
+    }
+
+    internal static bool TryResolvePostRemovalLayerSelection(
+        bool isDisposed,
+        bool isDisposing,
+        bool isClosing,
+        Archive currentArchive,
+        Archive expectedArchive,
+        bool isLayerComboBoxAvailable,
+        int comboBoxItemCount,
+        int nextLayerIndex,
+        out int targetLayerIndex)
+    {
+        targetLayerIndex = -1;
+        if (!isLayerComboBoxAvailable
+            || !CanContinue(
+                isDisposed,
+                isDisposing,
+                isClosing,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: expectedArchive)
+            || currentArchive.AutoLayers)
+        {
+            return false;
+        }
+
+        if (nextLayerIndex == -1)
+        {
+            targetLayerIndex = -1;
+            return true;
+        }
+
+        return ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+            currentArchive.AutoLayers,
+            nextLayerIndex,
+            comboBoxItemCount,
+            out targetLayerIndex);
     }
 }

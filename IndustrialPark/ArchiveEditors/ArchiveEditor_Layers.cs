@@ -1,5 +1,4 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Undo;
 using System;
@@ -98,24 +97,6 @@ public partial class ArchiveEditor
         SetMenuItemsEnabled();
     }
 
-    private void ResetSearchFilterState(int targetLayerIndex = -1)
-    {
-        if (!IsDisposed && !Disposing)
-            findAssetDebounceTimer?.Stop();
-
-        assetListController.SwitchLayerManually(targetLayerIndex);
-
-        if (IsDisposed || Disposing || textBoxFindAsset == null || textBoxFindAsset.IsDisposed)
-            return;
-
-        using (BeginUiMutation())
-        {
-            if (!string.IsNullOrEmpty(textBoxFindAsset.Text))
-                textBoxFindAsset.Text = string.Empty;
-            textBoxFindAsset.BackColor = defaultColor;
-        }
-    }
-
     private void comboBoxLayers_SelectedIndexChanged(object sender, EventArgs e)
     {
         if (programIsChangingStuff || archive == null || archive.AutoLayers)
@@ -207,42 +188,55 @@ public partial class ArchiveEditor
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to add layer: " + ex.Message);
+            MessageBox.Show(this, "Unable to add layer: " + ex.Message);
         }
     }
 
     private void buttonRemoveLayer_Click(object sender, EventArgs e)
     {
-        if (!CanMutateSynchronously() || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
+        if (!CanMutateSynchronously())
             return;
 
-        int cnt = archive.GetLayerAssetIDs(SelectedLayerIndex).Count();
-        if (cnt > 0 &&
-            MessageBox.Show($"Are you sure you want to delete this layer with {cnt} assets?", "Warning",
-            MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No)
-            return;
-
-        if (!CanMutateSynchronously() || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
-            return;
-
-        var index = SelectedLayerIndex;
-        using (BeginTransactionScope())
+        if (!ArchiveEditorAsyncGuard.TryRemoveLayerWithArchiveGuard(
+                isBusy: () => (asyncOperationHost?.IsRunning ?? false)
+                    || (operationRunner?.IsRunning ?? false)
+                    || (operationRunner?.HasActiveOperation ?? false),
+                isDisposed: () => IsDisposed,
+                isDisposing: () => Disposing,
+                isClosing: () => isClosingEditor || (teardownCoordinator?.IsClosing ?? false),
+                getCurrentArchive: () => archive,
+                getSelectedLayerIndex: () => comboBoxLayers is { IsDisposed: false } ? SelectedLayerIndex : -1,
+                showConfirmDialog: (_, _, assetCount) => MessageBox.Show(
+                    this,
+                    $"Are you sure you want to delete this layer with {assetCount} assets?",
+                    "Warning",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning),
+                out Archive removedFromArchive,
+                out int nextLayerIndex,
+                beginTransactionScope: BeginTransactionScope))
         {
-            archive.RemoveLayer(index);
+            return;
         }
 
-        int nextLayerIndex = ArchiveEditorLayerAndImportHelper.ClampLayerSelectionAfterRemoval(index, archive.LayerCount);
-        refreshCoordinator.RequestedLayerIndex = nextLayerIndex;
+        if (refreshCoordinator != null)
+            refreshCoordinator.RequestedLayerIndex = nextLayerIndex;
+
         UiThreadMarshaler.Invoke(this, () =>
         {
-            if (nextLayerIndex == -1)
-                SelectedLayerIndex = -1;
-            else if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
-                archive.AutoLayers,
-                nextLayerIndex,
-                comboBoxLayers.Items.Count,
-                out int safeLayerIndex))
+            if (ArchiveEditorAsyncGuard.TryResolvePostRemovalLayerSelection(
+                    isDisposed: IsDisposed,
+                    isDisposing: Disposing,
+                    isClosing: isClosingEditor || (teardownCoordinator?.IsClosing ?? false),
+                    currentArchive: archive,
+                    expectedArchive: removedFromArchive,
+                    isLayerComboBoxAvailable: comboBoxLayers is { IsDisposed: false },
+                    comboBoxItemCount: comboBoxLayers is { IsDisposed: false } ? comboBoxLayers.Items.Count : 0,
+                    nextLayerIndex: nextLayerIndex,
+                    out int safeLayerIndex))
+            {
                 SelectedLayerIndex = safeLayerIndex;
+            }
         });
     }
 
@@ -270,167 +264,6 @@ public partial class ArchiveEditor
             if (archive.MoveLayerDown(selected))
                 refreshCoordinator.RequestedLayerIndex = selected + 1;
         }
-    }
-
-    private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
-    {
-        if (programIsChangingStuff || archive == null || comboBoxAssetTypes.SelectedIndex == -1)
-            return;
-
-        AssetKind? selectedType = ((AssetTypeContainer)comboBoxAssetTypes.SelectedItem).assetType;
-        AssetTypeSelectionPlan plan = assetListController.ResolveTypeSelection(
-            selectedType,
-            archive.AutoLayers,
-            SelectedLayerIndex,
-            archive.LayerCount,
-            archive.GetFirstActiveLayerIndex(),
-            archive.AssetTypesOnLayer);
-
-        if (plan.ExitSearch)
-            ResetSearchFilterState(plan.TargetLayerIndex);
-
-        if (plan.RefreshAssetTypes)
-        {
-            using (BeginUiMutation())
-            {
-                if (plan.RestoreLayer && plan.TargetLayerIndex >= 0 && plan.TargetLayerIndex < comboBoxLayers.Items.Count)
-                {
-                    comboBoxLayers.SelectedIndex = plan.TargetLayerIndex;
-                    ShowSelectedLayerType();
-                }
-                else if (plan.TargetLayerIndex < 0)
-                {
-                    comboBoxLayers.SelectedIndex = -1;
-                    comboBoxLayerTypes.SelectedItem = null;
-                }
-
-                PopulateAssetTypeComboBox(false);
-
-                if (plan.TargetType.HasValue)
-                {
-                    comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
-                        .Cast<AssetTypeContainer>()
-                        .FirstOrDefault(container => container.assetType == plan.TargetType);
-                }
-                else if (comboBoxAssetTypes.Items.Count > 0)
-                {
-                    comboBoxAssetTypes.SelectedIndex = 0;
-                }
-            }
-        }
-
-        PopulateAssetList(plan.TargetType);
-    }
-
-    internal void textBoxFindAsset_TextChanged(object sender, EventArgs e)
-    {
-        if (IsDisposed || Disposing || IsBusyOrClosing)
-        {
-            StopFindAssetDebounceTimer();
-            return;
-        }
-
-        if (programIsChangingStuff || archive == null || findAssetDebounceTimer == null)
-            return;
-
-        findAssetDebounceTimer.Stop();
-        findAssetDebounceTimer.Start();
-    }
-
-    internal void FindAssetDebounceTimer_Tick(object sender, EventArgs e)
-    {
-        StopFindAssetDebounceTimer();
-        if (IsDisposed || Disposing || IsBusyOrClosing)
-            return;
-
-        ApplyAssetSearchFilter();
-    }
-
-    internal bool CanApplyAssetSearchFilter() =>
-        !IsDisposed &&
-        !Disposing &&
-        !IsBusyOrClosing &&
-        archive != null &&
-        assetListController != null &&
-        textBoxFindAsset is { IsDisposed: false } &&
-        comboBoxLayers is { IsDisposed: false } &&
-        comboBoxLayerTypes is { IsDisposed: false } &&
-        comboBoxAssetTypes is { IsDisposed: false } &&
-        listViewAssets is { IsDisposed: false };
-
-    internal void ApplyAssetSearchFilter()
-    {
-        if (!CanApplyAssetSearchFilter())
-            return;
-
-        AssetHostSearchResult searchResult = AssetHostSearchAndDiffHelper.FilterHosts(
-            textBoxFindAsset.Text,
-            archive.Hosts,
-            archive.ContainsAsset,
-            archive.GetHost,
-            GetAssetTypeDisplayName);
-
-        if (searchResult.IsEmptyQuery)
-        {
-            textBoxFindAsset.BackColor = defaultColor;
-            if (assetListController.IsSearchActive)
-            {
-                int restoredLayerIndex = assetListController.ClearSearch(
-                    archive.LayerCount,
-                    archive.GetFirstActiveLayerIndex(),
-                    archive.AutoLayers);
-
-                if (!archive.AutoLayers)
-                {
-                    using (BeginUiMutation())
-                    {
-                        if (restoredLayerIndex >= 0 && restoredLayerIndex < comboBoxLayers.Items.Count)
-                        {
-                            comboBoxLayers.SelectedIndex = restoredLayerIndex;
-                            ShowSelectedLayerType();
-                        }
-                        else
-                        {
-                            comboBoxLayers.SelectedIndex = -1;
-                            comboBoxLayerTypes.SelectedItem = null;
-                        }
-
-                        PopulateAssetTypeComboBox(true);
-                    }
-
-                    PopulateAssetList();
-                }
-                else
-                {
-                    PopulateAssetListAndComboBox();
-                }
-            }
-            return;
-        }
-
-        textBoxFindAsset.BackColor = searchResult.HasInvalidAssetId ? Color.Red : defaultColor;
-
-        if (!assetListController.IsSearchActive)
-            assetListController.BeginSearch(textBoxFindAsset.Text, SelectedLayerIndex, archive.AutoLayers);
-        else
-            assetListController.UpdateSearch(textBoxFindAsset.Text, SelectedLayerIndex, archive.AutoLayers);
-
-        using (BeginUiMutation())
-        {
-            if (!archive.AutoLayers && searchResult.Hosts.Count != 0)
-                comboBoxLayers.SelectedIndex = -1;
-
-            if (comboBoxAssetTypes.Items.Count > 0)
-                comboBoxAssetTypes.SelectedIndex = 0;
-        }
-
-        if (AssetListSelectionAndFilterPlanner.MatchesListedAssetIds(searchResult.Hosts, listViewItemsByAssetId))
-        {
-            curSelectedType = null;
-            return;
-        }
-
-        PopulateAssetList(null, searchResult.Hosts, preserveSearchState: true);
     }
 
     private void PopulateLayerTypeComboBox()
