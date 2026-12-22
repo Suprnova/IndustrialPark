@@ -4,7 +4,6 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace IndustrialPark.Randomizer
 {
@@ -158,53 +157,88 @@ namespace IndustrialPark.Randomizer
 
         public bool ShuffleBoxDynaTypes(List<EnemySupplyCrateType> chooseFrom, List<EnemySupplyCrateType> setTo)
         {
-            if (setTo.Count == 0)
+            if (setTo.Count == 0 || chooseFrom.Count == 0)
                 return false;
 
-            var crateHosts = context.GetHostsByKind(AssetKind.FromDynamic(DynamicKind.EnemySBSupplyCrate))
-                .Where(h => TryGetSupplyCrateType(h, out var crateType) && chooseFrom.Contains(crateType))
-                .ToList();
+            var allHosts = context.GetHostsByKind(AssetKind.FromDynamic(DynamicKind.EnemySBSupplyCrate));
+            if (allHosts.Count == 0)
+                return false;
 
-            var committed = new List<AssetHost>();
-            foreach (var host in crateHosts)
+            var chooseFromSet = new HashSet<EnemySupplyCrateType>(chooseFrom);
+            var crateHosts = new List<AssetHost>(allHosts.Count);
+            for (int i = 0; i < allHosts.Count; i++)
             {
+                var host = allHosts[i];
+                if (TryGetSupplyCrateType(host, out var crateType) && chooseFromSet.Contains(crateType))
+                    crateHosts.Add(host);
+            }
+
+            if (crateHosts.Count == 0)
+                return false;
+
+            var importedTypes = new HashSet<EnemySupplyCrateType>();
+            for (int i = 0; i < crateHosts.Count; i++)
+            {
+                var host = crateHosts[i];
                 int index = context.Random.Next(0, setTo.Count);
                 var nextType = setTo[index];
 
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBSupplyCrateDynamicAsset evilCrate))
                 {
                     evilCrate.Physical.ModelId = new AssetId((uint)nextType);
-                    committed.Add(host);
                 }
                 else if (host.TryGetLegacyAsset(out DynaEnemySupplyCrate legacyCrate))
                 {
                     legacyCrate.CrateType = nextType;
-                    committed.Add(host);
                 }
 
-                hipImportService.ImportCrateType(nextType, false);
+                if (importedTypes.Add(nextType))
+                    hipImportService.ImportCrateType(nextType, false);
             }
 
-            context.CommitAssetHosts(committed);
-            return crateHosts.Count != 0;
+            context.CommitAssetHosts(crateHosts);
+            return true;
         }
 
         public bool ShuffleEnemyDynaTypes(List<EnemyStandardType> chooseFrom, List<EnemyStandardType> setTo, bool veryRandom)
         {
-            if (setTo.Count == 0)
+            if (setTo.Count == 0 || chooseFrom.Count == 0)
                 return false;
 
-            var enemyHosts = context.GetHostsByKind(AssetKind.FromDynamic(DynamicKind.EnemySBStandard))
-                .Where(h => TryGetStandardEnemyType(h, out var enemyType) && chooseFrom.Contains(enemyType))
-                .ToList();
+            var allHosts = context.GetHostsByKind(AssetKind.FromDynamic(DynamicKind.EnemySBStandard));
+            if (allHosts.Count == 0)
+                return false;
 
-            var altSetTo = enemyHosts
-                .Select(h => TryGetStandardEnemyType(h, out var enemyType) ? enemyType : default)
-                .ToList();
+            var chooseFromSet = new HashSet<EnemyStandardType>(chooseFrom);
+            var enemyHosts = new List<AssetHost>(allHosts.Count);
+            EnemyStandardType[] altTypes = veryRandom ? null : new EnemyStandardType[allHosts.Count];
 
-            var committed = new List<AssetHost>();
-            foreach (var host in enemyHosts)
+            for (int i = 0; i < allHosts.Count; i++)
             {
+                var host = allHosts[i];
+                if (TryGetStandardEnemyType(host, out var enemyType) && chooseFromSet.Contains(enemyType))
+                {
+                    if (!veryRandom)
+                        altTypes[enemyHosts.Count] = enemyType;
+                    enemyHosts.Add(host);
+                }
+            }
+
+            if (enemyHosts.Count == 0)
+                return false;
+
+            IndexedRemovalPool<EnemyStandardType> altPool = null;
+            if (!veryRandom)
+            {
+                if (enemyHosts.Count < altTypes.Length)
+                    Array.Resize(ref altTypes, enemyHosts.Count);
+                altPool = new IndexedRemovalPool<EnemyStandardType>(altTypes);
+            }
+
+            var importedTypes = new HashSet<EnemyStandardType>();
+            for (int i = 0; i < enemyHosts.Count; i++)
+            {
+                var host = enemyHosts[i];
                 EnemyStandardType nextType;
                 if (veryRandom)
                 {
@@ -219,7 +253,6 @@ namespace IndustrialPark.Randomizer
                         evilEnemy.Physical.Unknown2 = 0;
                         evilEnemy.Physical.Unknown3 = 0;
                         evilEnemy.Physical.Unknown4 = 0;
-                        committed.Add(host);
                     }
                     else if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
                     {
@@ -229,32 +262,29 @@ namespace IndustrialPark.Randomizer
                         legacyEnemy.Unknown60 = 0;
                         legacyEnemy.Unknown64 = 0;
                         legacyEnemy.Unknown68 = 0;
-                        committed.Add(host);
                     }
                 }
                 else
                 {
-                    int index = context.Random.Next(0, altSetTo.Count);
-                    nextType = altSetTo[index];
-                    altSetTo.RemoveAt(index);
+                    int index = context.Random.Next(0, altPool.RemainingCount);
+                    nextType = altPool.TakeAt(index);
 
                     if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBStandardDynamicAsset evilEnemy))
                     {
                         evilEnemy.Physical.ModelId = new AssetId((uint)nextType);
-                        committed.Add(host);
                     }
                     else if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
                     {
                         legacyEnemy.EnemyType = nextType;
-                        committed.Add(host);
                     }
                 }
 
-                hipImportService.ImportDynaEnemyTypes(nextType, false);
+                if (importedTypes.Add(nextType))
+                    hipImportService.ImportDynaEnemyTypes(nextType, false);
             }
 
-            context.CommitAssetHosts(committed);
-            return enemyHosts.Count != 0;
+            context.CommitAssetHosts(enemyHosts);
+            return true;
         }
 
         private static bool TryGetSupplyCrateType(AssetHost host, out EnemySupplyCrateType crateType)
