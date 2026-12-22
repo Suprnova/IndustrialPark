@@ -1,5 +1,6 @@
 using EvilHop.Assets;
 using EvilHop.Common;
+using System.Buffers.Binary;
 using static EvilHop.Assets.Physical;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -23,35 +24,44 @@ internal static class EvilHopSelfIdSync
 
     /// <summary>
     /// Synchronizes embedded self-ID fields on <paramref name="asset"/>'s physical view to <paramref name="assetId"/>.
-    /// When <paramref name="preserveExistingSpecialIds"/> is <see langword="true"/>, non-zero
-    /// <see cref="IShrapnelAsset.ShrapnelId"/> prefix hashes and non-zero <see cref="ICreditsAsset.CreditsId"/>
-    /// values are preserved for shipped-archive round-trip compatibility.
+    /// When <paramref name="preserveExistingSpecialIds"/> is <see langword="true"/>, the values official archives
+    /// hold in place of the asset's ID are kept, so an unedited archive saves unchanged.
     /// </summary>
+    /// <remarks>
+    /// Those values are zero <c>EntityBaseId</c>s, any <see cref="ICreditsAsset.CreditsId"/>,
+    /// <see cref="IShrapnelAsset.ShrapnelId"/>s hashed from a prefix of the asset's name, and the byte-swapped
+    /// <see cref="IBaseAsset.BaseId"/> of GameCube <see cref="SubtitlesAsset"/>s.
+    /// </remarks>
     internal static void Sync(EvilAsset asset, AssetId assetId, bool preserveExistingSpecialIds = false)
     {
         if (asset?.Physical is not { } physical)
             return;
 
-        if (physical is IBaseAsset baseAsset)
+        AssetId EntityBaseId(AssetId existing) =>
+            preserveExistingSpecialIds && existing.Value == 0 ? existing : assetId;
+
+        if (physical is IBaseAsset baseAsset &&
+            !(preserveExistingSpecialIds && asset is SubtitlesAsset &&
+              baseAsset.BaseId.Value == BinaryPrimitives.ReverseEndianness(assetId.Value)))
             baseAsset.BaseId = assetId;
 
         if (physical is IDuplicatorAsset duplicatorAsset)
             duplicatorAsset.TemplateBaseId = assetId;
 
         if (physical is IEnemySBDynamicAsset enemySbAsset)
-            enemySbAsset.EntityBaseId = assetId;
+            enemySbAsset.EntityBaseId = EntityBaseId(enemySbAsset.EntityBaseId);
 
         if (physical is IEnemyIN2DynamicAsset enemyIn2Asset)
-            enemyIn2Asset.EntityBaseId = assetId;
+            enemyIn2Asset.EntityBaseId = EntityBaseId(enemyIn2Asset.EntityBaseId);
 
         if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
-            enemyRatsAsset.EntityBaseId = assetId;
+            enemyRatsAsset.EntityBaseId = EntityBaseId(enemyRatsAsset.EntityBaseId);
 
         if (physical is ITrainCarDynamicAsset trainCarAsset)
-            trainCarAsset.EntityBaseId = assetId;
+            trainCarAsset.EntityBaseId = EntityBaseId(trainCarAsset.EntityBaseId);
 
         if (physical is ICarryingCarryableObjectDynamicAsset carryableAsset)
-            carryableAsset.EntityBaseId = assetId;
+            carryableAsset.EntityBaseId = EntityBaseId(carryableAsset.EntityBaseId);
 
         if (physical is ISoundInfoAsset soundInfoAsset)
             soundInfoAsset.SoundInfoId = assetId;
@@ -72,12 +82,8 @@ internal static class EvilHopSelfIdSync
                 shrapnelAsset.ShrapnelId = assetId;
         }
 
-        if (physical is ICreditsAsset creditsAsset)
-        {
-            bool preserve = preserveExistingSpecialIds && creditsAsset.CreditsId.Value != 0;
-            if (!preserve)
-                creditsAsset.CreditsId = assetId;
-        }
+        if (physical is ICreditsAsset creditsAsset && !preserveExistingSpecialIds)
+            creditsAsset.CreditsId = assetId;
     }
 
     internal static SelfIdSnapshot Capture(EvilAsset asset)

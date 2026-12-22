@@ -506,6 +506,45 @@ public sealed class EvilHopEmbeddedSelfIdSyncTests : IDisposable
         Assert.Equal(newCrdtId, loadedCrdt.Physical.CreditsId.Value);
     }
 
+    public static TheoryData<EvilAsset, GameVersion> AssetsWithShippedSelfIds => new()
+    {
+        { new EnemySBStandardDynamicAsset(), GameVersion.TSSM },
+        { new EnemyIN2HumanoidDynamicAsset(), GameVersion.ROTU },
+        { new EnemyRATSWaiterDynamicAsset(), GameVersion.Ratatouille },
+        { new TrainCarDynamicAsset(), GameVersion.Incredibles },
+        { new CarryingCarryableObjectDynamicAsset(), GameVersion.Ratatouille },
+        { new CreditsAsset(), GameVersion.BFBB },
+        { new SubtitlesAsset(), GameVersion.Incredibles },
+    };
+
+    [Theory]
+    [MemberData(nameof(AssetsWithShippedSelfIds))]
+    public void ToAssetRecord_WhenAnUneditedAssetHoldsAShippedSelfId_WritesTheSameBytes(EvilAsset asset, GameVersion game)
+    {
+        const uint id = 0x288395FAu;
+        asset.Id = new AssetId(id);
+        asset.Name = "SHIPPED";
+        if (asset.Physical is IBaseAsset physical)
+            physical.BaseId = new AssetId(asset is SubtitlesAsset ? 0xFA958328u : id);
+        byte[] data = AssetCodec.Write(asset, Serializer.Create(game, Platform.GameCube).Profile);
+        var record = new AssetRecord
+        {
+            AssetID = id,
+            AssetKind = asset is DynamicAsset dynamic ? AssetKind.FromDynamic(dynamic.Kind) : new AssetKind(asset.Type),
+            AssetName = "SHIPPED",
+            AssetFileName = "",
+            Data = data,
+            Game = game,
+            Platform = Platform.GameCube
+        };
+        var host = AssetHost.FromRecord(record);
+
+        byte[] saved = host.ToAssetRecord().Data;
+
+        Assert.True(host.IsEvilHopBacked);
+        Assert.Equal(data, saved);
+    }
+
     private static void AssertEmbeddedSelfIdsMatch(EvilAsset asset, uint expectedId)
     {
         var physical = asset.Physical;
