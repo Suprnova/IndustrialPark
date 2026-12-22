@@ -8,6 +8,8 @@ using IndustrialPark.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -436,6 +438,389 @@ public class UiMarshalingAndEditorLifecycleTests
             Application.DoEvents();
 
             Assert.Equal(refreshesBefore + 2, grid.RefreshCallCount);
+        });
+    }
+
+    #endregion
+
+    #region AssetReferenceGridWindowLifecycleCoordinator & AssetReferencePropertyGrid handle lifecycle
+
+    [Fact]
+    public void AssetReferenceGridWindowLifecycleCoordinator_AttachDetachAndReattach_TracksHandleAndPreventsDuplicateAssign()
+    {
+        bool ownerAlive = true;
+        bool viewAlive = true;
+        IntPtr currentHandle = IntPtr.Zero;
+        var assignedHandles = new List<IntPtr>();
+        var callLog = new List<string>();
+        int releaseCount = 0;
+        int unsubscribeCount = 0;
+        int disposeResourcesCount = 0;
+
+        using var coordinator = new AssetReferenceGridWindowLifecycleCoordinator(
+            isOwnerAlive: () => ownerAlive,
+            isViewAlive: () => viewAlive,
+            getViewHandle: () => currentHandle,
+            assignHandle: handle =>
+            {
+                assignedHandles.Add(handle);
+                callLog.Add($"assign:{handle}");
+            },
+            releaseHandle: () =>
+            {
+                releaseCount++;
+                callLog.Add("release");
+            },
+            unsubscribeEvents: () => unsubscribeCount++,
+            disposeResources: () => disposeResourcesCount++);
+
+        // Initial state before any handle is created.
+        Assert.False(coordinator.IsDisposed);
+        Assert.False(coordinator.IsAttached);
+        Assert.Equal(IntPtr.Zero, coordinator.AttachedHandle);
+        Assert.False(coordinator.CanInteract);
+
+        // Zero handle, dead owner, or dead view must not attach.
+        Assert.False(coordinator.OnViewHandleCreated());
+        currentHandle = new IntPtr(0x1001);
+        ownerAlive = false;
+        Assert.False(coordinator.OnViewHandleCreated());
+        ownerAlive = true;
+        viewAlive = false;
+        Assert.False(coordinator.OnViewHandleCreated());
+        Assert.Empty(assignedHandles);
+        Assert.False(coordinator.IsAttached);
+
+        // Valid handle attaches once.
+        viewAlive = true;
+        Assert.True(coordinator.OnViewHandleCreated());
+        Assert.True(coordinator.IsAttached);
+        Assert.Equal(new IntPtr(0x1001), coordinator.AttachedHandle);
+        Assert.True(coordinator.CanInteract);
+        Assert.Equal([new IntPtr(0x1001)], assignedHandles);
+
+        // Duplicate notification for the same handle is a no-op.
+        Assert.False(coordinator.OnViewHandleCreated());
+        Assert.Single(assignedHandles);
+        Assert.Equal(0, releaseCount);
+
+        // Handle destruction detaches once.
+        Assert.True(coordinator.OnViewHandleDestroyed());
+        Assert.False(coordinator.IsAttached);
+        Assert.Equal(IntPtr.Zero, coordinator.AttachedHandle);
+        Assert.False(coordinator.CanInteract);
+        Assert.Equal(1, releaseCount);
+
+        // Duplicate destruction is a no-op.
+        Assert.False(coordinator.OnViewHandleDestroyed());
+        Assert.Equal(1, releaseCount);
+
+        // Child handle recreation re-attaches cleanly.
+        currentHandle = new IntPtr(0x2002);
+        Assert.True(coordinator.OnViewHandleCreated());
+        Assert.True(coordinator.IsAttached);
+        Assert.Equal(new IntPtr(0x2002), coordinator.AttachedHandle);
+        Assert.True(coordinator.CanInteract);
+        Assert.Equal([new IntPtr(0x1001), new IntPtr(0x2002)], assignedHandles);
+
+        // Changing to a new handle while still attached detaches old handle before assigning new handle.
+        callLog.Clear();
+        currentHandle = new IntPtr(0x3003);
+        Assert.True(coordinator.OnViewHandleCreated());
+        Assert.Equal(["release", $"assign:{new IntPtr(0x3003)}"], callLog);
+        Assert.Equal(new IntPtr(0x3003), coordinator.AttachedHandle);
+        Assert.Equal(2, releaseCount);
+        Assert.Equal(0, unsubscribeCount);
+        Assert.Equal(0, disposeResourcesCount);
+    }
+
+    [Fact]
+    public void AssetReferenceGridWindowLifecycleCoordinator_Dispose_IsIdempotentAndPreventsReattach()
+    {
+        IntPtr currentHandle = new IntPtr(0x4004);
+        int assignCount = 0;
+        int releaseCount = 0;
+        int unsubscribeCount = 0;
+        int disposeResourcesCount = 0;
+
+        var attachedCoordinator = new AssetReferenceGridWindowLifecycleCoordinator(
+            isOwnerAlive: () => true,
+            isViewAlive: () => true,
+            getViewHandle: () => currentHandle,
+            assignHandle: _ => assignCount++,
+            releaseHandle: () => releaseCount++,
+            unsubscribeEvents: () => unsubscribeCount++,
+            disposeResources: () => disposeResourcesCount++);
+
+        Assert.True(attachedCoordinator.OnViewHandleCreated());
+        Assert.Equal(1, assignCount);
+
+        // First Dispose unsubscribes, disposes resources, and releases handle once.
+        attachedCoordinator.Dispose();
+        Assert.True(attachedCoordinator.IsDisposed);
+        Assert.False(attachedCoordinator.IsAttached);
+        Assert.Equal(IntPtr.Zero, attachedCoordinator.AttachedHandle);
+        Assert.False(attachedCoordinator.CanInteract);
+        Assert.Equal(1, unsubscribeCount);
+        Assert.Equal(1, disposeResourcesCount);
+        Assert.Equal(1, releaseCount);
+
+        // Repeated Dispose and subsequent handle events are no-ops.
+        attachedCoordinator.Dispose();
+        attachedCoordinator.Dispose();
+        Assert.False(attachedCoordinator.OnViewHandleCreated());
+        Assert.False(attachedCoordinator.OnViewHandleDestroyed());
+        Assert.Equal(1, assignCount);
+        Assert.Equal(1, unsubscribeCount);
+        Assert.Equal(1, disposeResourcesCount);
+        Assert.Equal(1, releaseCount);
+
+        // If already detached by HandleDestroyed, Dispose must not call releaseHandle again.
+        int detachedReleaseCount = 0;
+        int detachedUnsubscribeCount = 0;
+        int detachedDisposeResourcesCount = 0;
+
+        var detachedCoordinator = new AssetReferenceGridWindowLifecycleCoordinator(
+            isOwnerAlive: () => true,
+            isViewAlive: () => true,
+            getViewHandle: () => new IntPtr(0x5005),
+            assignHandle: _ => { },
+            releaseHandle: () => detachedReleaseCount++,
+            unsubscribeEvents: () => detachedUnsubscribeCount++,
+            disposeResources: () => detachedDisposeResourcesCount++);
+
+        Assert.True(detachedCoordinator.OnViewHandleCreated());
+        Assert.True(detachedCoordinator.OnViewHandleDestroyed());
+        Assert.Equal(1, detachedReleaseCount);
+
+        detachedCoordinator.Dispose();
+        detachedCoordinator.Dispose();
+        Assert.Equal(1, detachedUnsubscribeCount);
+        Assert.Equal(1, detachedDisposeResourcesCount);
+        Assert.Equal(1, detachedReleaseCount);
+    }
+
+    [Fact]
+    public void AssetReferenceGridWindowLifecycleCoordinator_CanInteract_GuardsReentrantWndProcDisposalAndPostDisposeMouseEvents()
+    {
+        bool ownerAlive = true;
+        bool viewAlive = true;
+        int postBasePaintCount = 0;
+        int toolTipUpdateCount = 0;
+
+        var coordinator = new AssetReferenceGridWindowLifecycleCoordinator(
+            isOwnerAlive: () => ownerAlive,
+            isViewAlive: () => viewAlive,
+            getViewHandle: () => new IntPtr(0x6006),
+            assignHandle: _ => { },
+            releaseHandle: () => { },
+            unsubscribeEvents: () => { },
+            disposeResources: () => { });
+
+        Assert.True(coordinator.OnViewHandleCreated());
+        Assert.True(coordinator.CanInteract);
+
+        // Simulate WndProc where base.WndProc re-entrantly disposes the window.
+        void SimulateWndProc(Action baseWndProc)
+        {
+            if (!coordinator.CanInteract)
+                return;
+            baseWndProc();
+            if (!coordinator.CanInteract)
+                return;
+            postBasePaintCount++;
+        }
+
+        void SimulateMouseOrToolTip()
+        {
+            if (!coordinator.CanInteract)
+                return;
+            toolTipUpdateCount++;
+        }
+
+        // Normal live WndProc and mouse events run.
+        SimulateWndProc(() => { });
+        SimulateMouseOrToolTip();
+        Assert.Equal(1, postBasePaintCount);
+        Assert.Equal(1, toolTipUpdateCount);
+
+        // Dead owner or dead view blocks interaction even before Dispose.
+        ownerAlive = false;
+        SimulateMouseOrToolTip();
+        Assert.Equal(1, toolTipUpdateCount);
+        ownerAlive = true;
+        viewAlive = false;
+        SimulateMouseOrToolTip();
+        Assert.Equal(1, toolTipUpdateCount);
+        viewAlive = true;
+
+        // Re-entrant HandleDestroyed during base.WndProc skips post-base paint.
+        SimulateWndProc(() => coordinator.OnViewHandleDestroyed());
+        Assert.Equal(1, postBasePaintCount);
+
+        // Post-detach mouse events are skipped.
+        SimulateMouseOrToolTip();
+        Assert.Equal(1, toolTipUpdateCount);
+
+        // Re-attach, then simulate re-entrant Dispose during base.WndProc.
+        Assert.True(coordinator.OnViewHandleCreated());
+        SimulateWndProc(() => coordinator.Dispose());
+        Assert.Equal(1, postBasePaintCount);
+
+        // Post-dispose WndProc and mouse events are skipped.
+        SimulateWndProc(() => { });
+        SimulateMouseOrToolTip();
+        Assert.Equal(1, postBasePaintCount);
+        Assert.Equal(1, toolTipUpdateCount);
+    }
+
+    private sealed class LifecycleTestAssetReferencePropertyGrid : AssetReferencePropertyGrid
+    {
+        public void InvokeOnHandleCreated() => OnHandleCreated(EventArgs.Empty);
+
+        public void RemoveTableChildren()
+        {
+            Control[] tables = Controls.Cast<Control>()
+                .Where(control => control.AccessibilityObject.Role == AccessibleRole.Table)
+                .ToArray();
+            foreach (Control table in tables)
+                Controls.Remove(table);
+        }
+    }
+
+    private static ReferenceGridWindow GetGridWindow(AssetReferencePropertyGrid grid) =>
+        (ReferenceGridWindow)typeof(AssetReferencePropertyGrid)
+            .GetField("gridWindow", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(grid);
+
+    [Fact]
+    public void AssetReferencePropertyGrid_RepeatedOnHandleCreated_DisposesPreviousGridWindow()
+    {
+        RunOnSta(() =>
+        {
+            var notifier = new FakeAssetReferenceNotifier();
+            using var form = new Form { ShowInTaskbar = false };
+            using var grid = new LifecycleTestAssetReferencePropertyGrid
+            {
+                AssetReferenceNotifier = notifier,
+            };
+            form.Controls.Add(grid);
+            _ = grid.Handle;
+
+            ReferenceGridWindow firstWindow = GetGridWindow(grid);
+            Assert.NotNull(firstWindow);
+            Assert.False(firstWindow.IsDisposed);
+            Assert.NotEqual(IntPtr.Zero, firstWindow.Handle);
+            Assert.Equal(1, notifier.SubscriberCount);
+
+            grid.InvokeOnHandleCreated();
+
+            ReferenceGridWindow secondWindow = GetGridWindow(grid);
+            Assert.NotNull(secondWindow);
+            Assert.NotSame(firstWindow, secondWindow);
+            Assert.True(firstWindow.IsDisposed);
+            Assert.Equal(IntPtr.Zero, firstWindow.Handle);
+            Assert.False(secondWindow.IsDisposed);
+            Assert.NotEqual(IntPtr.Zero, secondWindow.Handle);
+            Assert.Equal(1, notifier.SubscriberCount);
+        });
+    }
+
+    [Fact]
+    public void AssetReferencePropertyGrid_OnHandleCreated_WithoutTableChild_SkipsHookWithoutThrowing()
+    {
+        RunOnSta(() =>
+        {
+            var notifier = new FakeAssetReferenceNotifier();
+            using var grid = new LifecycleTestAssetReferencePropertyGrid
+            {
+                AssetReferenceNotifier = notifier,
+            };
+
+            grid.RemoveTableChildren();
+            grid.InvokeOnHandleCreated();
+
+            Assert.Null(GetGridWindow(grid));
+            Assert.Equal(0, notifier.SubscriberCount);
+        });
+    }
+
+    [Fact]
+    public void AssetReferencePropertyGrid_DisposeWithoutHandleDestruction_UnsubscribesAndGuardsNotifierSetter()
+    {
+        RunOnSta(() =>
+        {
+            // Case 1: Dispose without ever creating a handle.
+            var notifier1 = new FakeAssetReferenceNotifier();
+            var notifier2 = new FakeAssetReferenceNotifier();
+            var uncreatedGrid = new AssetReferencePropertyGrid
+            {
+                AssetReferenceNotifier = notifier1,
+            };
+
+            Assert.False(uncreatedGrid.IsHandleCreated);
+            uncreatedGrid.Dispose();
+            Assert.Equal(0, notifier1.SubscriberCount);
+            Assert.Null(GetGridWindow(uncreatedGrid));
+
+            // Setting AssetReferenceNotifier after disposal must not subscribe.
+            uncreatedGrid.AssetReferenceNotifier = notifier2;
+            Assert.Equal(0, notifier2.SubscriberCount);
+
+            // Case 2: Dispose after handle creation unsubscribes and disposes gridWindow.
+            using var form = new Form { ShowInTaskbar = false };
+            var createdGrid = new AssetReferencePropertyGrid
+            {
+                AssetReferenceNotifier = notifier1,
+            };
+            form.Controls.Add(createdGrid);
+            _ = createdGrid.Handle;
+
+            ReferenceGridWindow window = GetGridWindow(createdGrid);
+            Assert.NotNull(window);
+            Assert.Equal(1, notifier1.SubscriberCount);
+
+            createdGrid.Dispose();
+            Assert.Equal(0, notifier1.SubscriberCount);
+            Assert.Null(GetGridWindow(createdGrid));
+            Assert.True(window.IsDisposed);
+            Assert.Equal(IntPtr.Zero, window.Handle);
+
+            createdGrid.AssetReferenceNotifier = notifier2;
+            Assert.Equal(0, notifier2.SubscriberCount);
+        });
+    }
+
+    [Fact]
+    public void ReferenceGridWindow_MultipleDisposeAndPostDisposeEvents_DoNotThrow()
+    {
+        RunOnSta(() =>
+        {
+            using var form = new Form { ShowInTaskbar = false };
+            using var grid = new AssetReferencePropertyGrid();
+            form.Controls.Add(grid);
+            _ = grid.Handle;
+
+            ReferenceGridWindow window = GetGridWindow(grid);
+            Assert.NotNull(window);
+            Assert.False(window.IsDisposed);
+            Assert.NotEqual(IntPtr.Zero, window.Handle);
+
+            // Repeated Dispose must be idempotent.
+            window.Dispose();
+            window.Dispose();
+            window.Dispose();
+            Assert.True(window.IsDisposed);
+            Assert.Equal(IntPtr.Zero, window.Handle);
+
+            // Post-dispose mouse and tooltip handlers must exit cleanly without throwing.
+            MethodInfo onMouseMove = typeof(ReferenceGridWindow).GetMethod("ViewMouseMove", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo onMouseLeave = typeof(ReferenceGridWindow).GetMethod("ViewMouseLeave", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo updateToolTip = typeof(ReferenceGridWindow).GetMethod("UpdateToolTip", BindingFlags.Instance | BindingFlags.NonPublic);
+
+            onMouseMove.Invoke(window, [grid, new MouseEventArgs(MouseButtons.None, 0, 10, 10, 0)]);
+            onMouseLeave.Invoke(window, [grid, EventArgs.Empty]);
+            updateToolTip.Invoke(window, null);
         });
     }
 

@@ -95,6 +95,7 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
     private readonly Control view;
     private readonly Func<int> getLabelWidth;
     private readonly ToolTip referenceToolTip = new();
+    private readonly AssetReferenceGridWindowLifecycleCoordinator lifecycleCoordinator;
     private readonly MissingReferenceBoundsTracker missingBoundsTracker = new();
     private readonly List<Rectangle> paintedMissingBounds = [];
     private readonly List<GridItem> visibleItems = [];
@@ -121,15 +122,56 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
         MethodInfo labelWidthGetter = labelWidthProperty.GetGetMethod()
             ?? throw new MissingMemberException(view.GetType().FullName, "LabelWidth");
         getLabelWidth = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), view, labelWidthGetter);
-        AssignHandle(view.Handle);
+        lifecycleCoordinator = new AssetReferenceGridWindowLifecycleCoordinator(
+            isOwnerAlive: () => !owner.IsDisposed && !owner.Disposing,
+            isViewAlive: () => !view.IsDisposed && !view.Disposing && view.IsHandleCreated,
+            getViewHandle: () => view.IsHandleCreated ? view.Handle : IntPtr.Zero,
+            assignHandle: AssignHandle,
+            releaseHandle: ReleaseHandle,
+            unsubscribeEvents: UnsubscribeViewEvents,
+            disposeResources: DisposeOwnedResources);
+
+        view.HandleCreated += ViewHandleCreated;
+        view.HandleDestroyed += ViewHandleDestroyed;
         view.MouseMove += ViewMouseMove;
         view.MouseLeave += ViewMouseLeave;
+
+        if (!view.IsDisposed && !view.Disposing)
+        {
+            if (!view.IsHandleCreated)
+                _ = view.Handle;
+            lifecycleCoordinator.OnViewHandleCreated();
+        }
     }
 
-    public void Dispose()
+    internal bool IsDisposed => lifecycleCoordinator.IsDisposed;
+
+    public void Dispose() => lifecycleCoordinator.Dispose();
+
+    private void ViewHandleCreated(object sender, EventArgs e)
     {
+        visibleItemsDirty = true;
+        lifecycleCoordinator.OnViewHandleCreated();
+    }
+
+    private void ViewHandleDestroyed(object sender, EventArgs e)
+    {
+        editControl = null;
+        currentAccessible = null;
+        visibleItemsDirty = true;
+        lifecycleCoordinator.OnViewHandleDestroyed();
+    }
+
+    private void UnsubscribeViewEvents()
+    {
+        view.HandleCreated -= ViewHandleCreated;
+        view.HandleDestroyed -= ViewHandleDestroyed;
         view.MouseMove -= ViewMouseMove;
         view.MouseLeave -= ViewMouseLeave;
+    }
+
+    private void DisposeOwnedResources()
+    {
         referenceToolTip.Dispose();
         missingBrush?.Dispose();
         missingBrush = null;
@@ -145,7 +187,7 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
         cachedRoot = null;
         cachedAccessibleChildCount = -1;
         visibleItemsDirty = true;
-        ReleaseHandle();
+        mouseLocation = null;
     }
 
     internal void InvalidateVisibleItems() => visibleItemsDirty = true;
@@ -217,18 +259,24 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
 
     private void ViewMouseMove(object sender, MouseEventArgs e)
     {
+        if (!lifecycleCoordinator.CanInteract)
+            return;
         mouseLocation = e.Location;
         UpdateToolTip();
     }
 
     private void ViewMouseLeave(object sender, EventArgs e)
     {
+        if (!lifecycleCoordinator.CanInteract)
+            return;
         mouseLocation = null;
         UpdateToolTip();
     }
 
     private void UpdateToolTip()
     {
+        if (!lifecycleCoordinator.CanInteract)
+            return;
         bool overMissing = mouseLocation is Point location && missingBoundsTracker.Contains(location);
         string text = overMissing ? AssetReferenceDisplay.MissingToolTip : "";
         if (referenceToolTip.GetToolTip(view) != text)
@@ -237,6 +285,12 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message m)
     {
+        if (!lifecycleCoordinator.CanInteract)
+        {
+            base.WndProc(ref m);
+            return;
+        }
+
         if (m.Msg is 0x0201 or 0x0203 or 0x0100) // WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_KEYDOWN
             visibleItemsDirty = true;
 
@@ -249,6 +303,9 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
         }
 
         base.WndProc(ref m);
+        if (!lifecycleCoordinator.CanInteract)
+            return;
+
         if (m.Msg == WmPaint)
         {
             if (!hasUpdateRect)
@@ -272,6 +329,8 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
 
     private void PaintReferences(Graphics graphics, Rectangle paintClip)
     {
+        if (!lifecycleCoordinator.CanInteract)
+            return;
         GridItem root = owner.SelectedGridItem;
         if (root == null)
         {
@@ -356,7 +415,7 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
 
     private void UpdateEditControl(TextBox edit)
     {
-        if (edit == null)
+        if (edit == null || !lifecycleCoordinator.CanInteract)
             return;
         AssetReferencePropertyGrid.ReferenceState state = owner.GetReferenceState(owner.SelectedGridItem);
         string text = state == AssetReferencePropertyGrid.ReferenceState.NotLoaded ? AssetReferenceDisplay.MissingToolTip : "";
