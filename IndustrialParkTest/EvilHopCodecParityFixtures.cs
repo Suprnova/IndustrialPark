@@ -526,35 +526,30 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case AnimationTableAsset animTable:
-                // EvilHop v0.9.0 preserves the trailing RawData index matrix via unparsed tail;
-                // place a 1x1 raw index (0) immediately after the structured header/raw/files/states.
-                uint rawDataOffset = game == GameVersion.N100F ? 80u : 88u;
                 animTable.ConstructFunc = 1u;
                 animTable.Raw.Add(new AssetId(0x2B000001u));
                 animTable.Raw.Add(new AssetId(0x2B000002u));
-                animTable.Files.Add(new AnimationTableAsset.File
+                var animFile = new AnimationTableAsset.File
                 {
                     Flags = AnimationTableAsset.File.Behavior.Reverse,
                     Duration = 1.5f,
                     TimeOffset = 0.25f,
                     NumAnimsX = 1,
                     NumAnimsY = 1,
-                    RawDataOffset = rawDataOffset,
                     Physics = 0,
                     StartPose = 0,
                     EndPose = 0
-                });
+                };
+                animFile.RawIndices.Add(0);
+                animTable.Files.Add(animFile);
                 animTable.States.Add(new AnimationTableAsset.State
                 {
                     StateId = 0x2B000100u,
                     FileIndex = 0u,
-                    EffectCount = 0u,
-                    EffectOffset = rawDataOffset,
                     Speed = 1.25f,
                     SubStateId = 0u,
                     SubStateCount = 0u
                 });
-                animTable.SetUnparsedTail(new byte[4]);
                 break;
             case CreditsAsset credits:
                 credits.Duration = 12.0f;

@@ -146,7 +146,8 @@ public class AssetDestAndPendRoundTripTests
 
         int headerSize = game >= GameVersion.ROTU ? 60 : 40;
         int statesSize = (52 + 2 * 4) + 52;
-        Assert.Equal(headerSize + statesSize, serialized.Length);
+        int endPaddingSize = 4;
+        Assert.Equal(headerSize + statesSize + endPaddingSize, serialized.Length);
 
         var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
         Assert.True(parsedHost.IsEvilHopBacked);
@@ -203,7 +204,7 @@ public class AssetDestAndPendRoundTripTests
         var host = AssetHost.FromEvilHop(original, game, platform);
         AssetRecord record = host.ToAssetRecord(game, platform);
         byte[] serialized = record.Data;
-        int expectedLength = game >= GameVersion.ROTU ? 60 : 40;
+        int expectedLength = (game >= GameVersion.ROTU ? 60 : 40) + 4;
         Assert.Equal(expectedLength, serialized.Length);
 
         var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
