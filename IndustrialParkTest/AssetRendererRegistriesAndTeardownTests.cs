@@ -86,7 +86,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
     private sealed class StubAssetWithModel(uint id, string fileNameWithoutExtension = null) : IAssetWithModel
     {
         public uint assetID { get; } = id;
-        public string fileNameWithoutExtension { get; } = fileNameWithoutExtension;
+        public string fileNameWithoutExtension { get; set; } = fileNameWithoutExtension;
         public Matrix TransformMatrix => Matrix.Identity;
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
         public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
@@ -97,26 +97,66 @@ public sealed class AssetRendererRegistriesAndTeardownTests
     private sealed class TrackingModelAdapter(
         uint assetId,
         string fileNameWithoutExtension = null,
-        object targetAsset = null) : IModelResourceAdapter, IGpuResourceOwner
+        object targetAsset = null,
+        Action onRelease = null,
+        Func<AssetRenderer, AssetMODL> exportableModlResolver = null,
+        Func<AssetRenderer, RenderWareModelFile> modelFileResolver = null) : IModelResourceAdapter, IGpuResourceOwner
     {
         public uint AssetID { get; } = assetId;
         public object TargetAsset { get; } = targetAsset;
-        public string FileNameWithoutExtension { get; } = fileNameWithoutExtension;
+        public string FileNameWithoutExtension { get; set; } = fileNameWithoutExtension;
         public Matrix TransformMatrix => Matrix.Identity;
 
         public int ReleaseCalls { get; private set; }
         public int RebuildCalls { get; private set; }
         public int ResetPipelineCalls { get; private set; }
+        public int ModelLookupCalls { get; private set; }
         public List<IEnumerable<PipeInfo>> AppliedPipelines { get; } = [];
 
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
-        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA)
+        {
+            ModelLookupCalls++;
+            return modelFileResolver?.Invoke(rendererA);
+        }
+        public AssetMODL ResolveExportableModl(AssetRenderer renderer) => exportableModlResolver?.Invoke(renderer);
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
         public void ApplyScale(Vector3 factor) { }
         public void SetPipeline(IEnumerable<PipeInfo> entries) => AppliedPipelines.Add(entries);
         public void ResetPipeline() => ResetPipelineCalls++;
-        public void ReleaseGpuResources() => ReleaseCalls++;
+        public void ReleaseGpuResources()
+        {
+            ReleaseCalls++;
+            onRelease?.Invoke();
+        }
         public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
+    }
+
+    private sealed class ExportableReferenceRenderAdapter(uint assetId, uint modelAssetId, string assetName, Matrix world) : IAssetRenderAdapter
+    {
+        public uint AssetID => assetId;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public Matrix World => world;
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public bool TryGetExportableModel(AssetRenderer renderer, out uint resolvedModelAssetId, out string resolvedAssetName, out Matrix resolvedWorld)
+        {
+            resolvedModelAssetId = modelAssetId;
+            resolvedAssetName = assetName;
+            resolvedWorld = world;
+            return true;
+        }
     }
 
     private sealed class RecordingSceneDescriptor(uint assetId, Action<AssetRenderer, bool> onRemovedCallback = null) : ISceneDescriptor
@@ -351,6 +391,462 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.False(registry.TryPeekModelAdapter(aliasId, out _));
         Assert.Null(registry.GetFromRenderingDictionary(modelId));
         Assert.Null(registry.GetFromRenderingDictionary(aliasId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ModelAdapterRegistry_CrossAdapterAliasCollision_PreservesBothPrimaryAdaptersInEitherOrder(bool modlFirst)
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const string sharedStem = "hero_shared_stem";
+        uint modlId = new AssetID($"{sharedStem}.dff");
+        uint minfId = new AssetID($"{sharedStem}.MINF");
+        uint aliasId = new AssetID(sharedStem);
+
+        var modlAsset = new StubAssetWithModel(modlId, sharedStem);
+        var minfAsset = new StubAssetWithModel(minfId, sharedStem);
+        var modlAdapter = new TrackingModelAdapter(modlId, sharedStem, modlAsset);
+        var minfAdapter = new TrackingModelAdapter(minfId, sharedStem, minfAsset);
+
+        TrackingModelAdapter first = modlFirst ? modlAdapter : minfAdapter;
+        TrackingModelAdapter second = modlFirst ? minfAdapter : modlAdapter;
+        StubAssetWithModel secondAsset = modlFirst ? minfAsset : modlAsset;
+
+        Assert.Equal(aliasId, registry.Add(first, registerNameAlias: true));
+        Assert.Equal(aliasId, registry.Add(second, registerNameAlias: true));
+
+        // Alias overwrite must never dispose the displaced primary adapter.
+        Assert.Equal(0, first.ReleaseCalls);
+        Assert.Equal(0, second.ReleaseCalls);
+
+        // Both primaries stay live under their own AssetIDs; alias resolves to latest writer.
+        Assert.True(registry.TryPeekModelAdapter(modlId, out var resolvedModl));
+        Assert.Same(modlAdapter, resolvedModl);
+        Assert.True(registry.TryPeekModelAdapter(minfId, out var resolvedMinf));
+        Assert.Same(minfAdapter, resolvedMinf);
+        Assert.True(registry.TryPeekModelAdapter(aliasId, out var resolvedAlias));
+        Assert.Same(second, resolvedAlias);
+        Assert.Same(modlAsset, registry.GetFromRenderingDictionary(modlId));
+        Assert.Same(minfAsset, registry.GetFromRenderingDictionary(minfId));
+        Assert.Same(secondAsset, registry.GetFromRenderingDictionary(aliasId));
+
+        // Values contains primary adapters only (visited once each).
+        Assert.Equal(2, registry.Values.Count);
+        Assert.Contains(modlAdapter, registry.Values);
+        Assert.Contains(minfAdapter, registry.Values);
+
+        // Removing the first adapter disposes only the first and does not clobber the second's alias.
+        registry.Remove(first);
+        Assert.Equal(1, first.ReleaseCalls);
+        Assert.Equal(0, second.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(first.AssetID, out _));
+        Assert.True(registry.TryPeekModelAdapter(second.AssetID, out var stillLiveSecond));
+        Assert.Same(second, stillLiveSecond);
+        Assert.True(registry.TryPeekModelAdapter(aliasId, out var stillLiveAlias));
+        Assert.Same(second, stillLiveAlias);
+        Assert.Same(secondAsset, registry.GetFromRenderingDictionary(aliasId));
+
+        // Removing the second adapter disposes it and clears the alias.
+        registry.Remove(second);
+        Assert.Equal(1, second.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(second.AssetID, out _));
+        Assert.False(registry.TryPeekModelAdapter(aliasId, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(aliasId));
+        Assert.Empty(registry.Values);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ModelAdapterRegistry_PairedModlAndMinfWithSharedStem_PreservesLiveGpuModelInRegistry(bool modlFirst)
+    {
+        using var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+
+        const string sharedStem = "incredibles_paired_model";
+        var modl = new AssetMODL($"{sharedStem}.dff", []);
+        modl.SetGame(GameVersion.Incredibles);
+        var minf = new AssetMINF($"{sharedStem}.MINF");
+        minf.SetGame(GameVersion.Incredibles);
+
+        var modlAdapter = new ModlModelResourceAdapter(modl, renderer.GpuResources);
+        var minfAdapter = new MinfModelResourceAdapter(minf);
+
+        var gpuModel = (RenderWareModelFile)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        renderer.GpuResources.SetModel(modl.assetID, gpuModel);
+
+        if (modlFirst)
+        {
+            renderer.AddModelAdapter(modlAdapter, registerNameAlias: true);
+            renderer.AddModelAdapter(minfAdapter, registerNameAlias: true);
+        }
+        else
+        {
+            renderer.AddModelAdapter(minfAdapter, registerNameAlias: true);
+            renderer.AddModelAdapter(modlAdapter, registerNameAlias: true);
+        }
+
+        // The MODL's RenderWareModelFile must remain live in GpuResourceRegistry regardless of load order.
+        Assert.Same(gpuModel, renderer.GpuResources.PeekModel(modl.assetID));
+        Assert.True(renderer.TryGetModelAdapter(modl.assetID, out var resolvedModl));
+        Assert.Same(modlAdapter, resolvedModl);
+        Assert.True(renderer.TryGetModelAdapter(minf.assetID, out var resolvedMinf));
+        Assert.Same(minfAdapter, resolvedMinf);
+
+        // Removing the MINF must not dispose the MODL's GPU model.
+        renderer.RemoveModelAdapter(minfAdapter);
+        Assert.Same(gpuModel, renderer.GpuResources.PeekModel(modl.assetID));
+
+        // Removing the MODL disposes its owned GPU model.
+        renderer.RemoveModelAdapter(modlAdapter);
+        Assert.Null(renderer.GpuResources.PeekModel(modl.assetID));
+    }
+
+    [Fact]
+    public void ModelAdapterRegistry_PrimaryReplacement_WithDifferentStemOrAliasDisabled_EvictsOldAliasAndDisposesOldPrimary()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const uint modelId = 0x52000001u;
+        const string stem1 = "old_primary_stem";
+        const string stem2 = "new_primary_stem";
+        uint alias1 = new AssetID(stem1);
+        uint alias2 = new AssetID(stem2);
+
+        var asset1 = new StubAssetWithModel(modelId, stem1);
+        var asset2 = new StubAssetWithModel(modelId, stem2);
+        var asset3 = new StubAssetWithModel(modelId, "unused_stem");
+
+        var adapter1 = new TrackingModelAdapter(modelId, stem1, asset1);
+        var adapter2 = new TrackingModelAdapter(modelId, stem2, asset2);
+        var adapter3 = new TrackingModelAdapter(modelId, "unused_stem", asset3);
+
+        registry.Add(adapter1, registerNameAlias: true);
+        Assert.True(registry.TryPeekModelAdapter(alias1, out _));
+        Assert.Same(asset1, registry.GetFromRenderingDictionary(alias1));
+
+        // Replace with different stem: old alias evicted, new alias registered, adapter1 disposed once.
+        Assert.Equal(alias2, registry.Add(adapter2, registerNameAlias: true));
+        Assert.Equal(1, adapter1.ReleaseCalls);
+        Assert.Equal(0, adapter2.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(alias1, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(alias1));
+        Assert.True(registry.TryPeekModelAdapter(alias2, out var resolvedAlias2));
+        Assert.Same(adapter2, resolvedAlias2);
+        Assert.Same(asset2, registry.GetFromRenderingDictionary(alias2));
+
+        // Replace with registerNameAlias: false: previous alias evicted, adapter2 disposed once.
+        Assert.Equal(0u, registry.Add(adapter3, registerNameAlias: false));
+        Assert.Equal(1, adapter2.ReleaseCalls);
+        Assert.Equal(0, adapter3.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(alias2, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(alias2));
+        Assert.True(registry.TryPeekModelAdapter(modelId, out var resolvedPrimary));
+        Assert.Same(adapter3, resolvedPrimary);
+        Assert.Same(asset3, registry.GetFromRenderingDictionary(modelId));
+    }
+
+    [Fact]
+    public void ModelAdapterRegistry_SameInstanceRenameReRegistration_EvictsOldAliasWithoutDisposing()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const uint modelId = 0x52000002u;
+        const string initialStem = "rename_before";
+        const string renamedStem = "rename_after";
+        uint initialAlias = new AssetID(initialStem);
+        uint renamedAlias = new AssetID(renamedStem);
+
+        var modelAsset = new StubAssetWithModel(modelId, initialStem);
+        var adapter = new TrackingModelAdapter(modelId, initialStem, modelAsset);
+
+        Assert.Equal(initialAlias, registry.Add(adapter, registerNameAlias: true));
+        Assert.True(registry.TryPeekModelAdapter(initialAlias, out _));
+        Assert.Same(modelAsset, registry.GetFromRenderingDictionary(initialAlias));
+
+        // Mutate name on same instance and re-register.
+        adapter.FileNameWithoutExtension = renamedStem;
+        modelAsset.fileNameWithoutExtension = renamedStem;
+        Assert.Equal(renamedAlias, registry.Add(adapter, registerNameAlias: true));
+
+        Assert.Equal(0, adapter.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(initialAlias, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(initialAlias));
+        Assert.True(registry.TryPeekModelAdapter(renamedAlias, out var resolvedRenamed));
+        Assert.Same(adapter, resolvedRenamed);
+        Assert.Same(modelAsset, registry.GetFromRenderingDictionary(renamedAlias));
+
+        // Re-registering same instance with registerNameAlias: false evicts the tracked alias without disposing.
+        Assert.Equal(0u, registry.Add(adapter, registerNameAlias: false));
+        Assert.Equal(0, adapter.ReleaseCalls);
+        Assert.False(registry.TryPeekModelAdapter(renamedAlias, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(renamedAlias));
+        Assert.True(registry.TryPeekModelAdapter(modelId, out var resolvedPrimary));
+        Assert.Same(adapter, resolvedPrimary);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ModelAdapterRegistry_RemoveAfterRename_EvictsTrackedAliasSymmetrically(bool removeViaAdapter)
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const uint modelId = 0x52000003u;
+        const string registeredStem = "registered_before_rename";
+        const string mutatedStem = "mutated_after_registration";
+        uint registeredAlias = new AssetID(registeredStem);
+        uint mutatedAlias = new AssetID(mutatedStem);
+
+        var modelAsset = new StubAssetWithModel(modelId, registeredStem);
+        var adapter = new TrackingModelAdapter(modelId, registeredStem, modelAsset);
+
+        // Add another adapter owning mutatedAlias to confirm Remove does not touch unrelated aliases.
+        var bystanderAsset = new StubAssetWithModel(0x52000099u, mutatedStem);
+        var bystanderAdapter = new TrackingModelAdapter(0x52000099u, mutatedStem, bystanderAsset);
+
+        registry.Add(adapter, registerNameAlias: true);
+        registry.Add(bystanderAdapter, registerNameAlias: true);
+
+        // Rename without re-registering, then remove.
+        adapter.FileNameWithoutExtension = mutatedStem;
+        modelAsset.fileNameWithoutExtension = mutatedStem;
+
+        int versionBeforeRemove = registry.Version;
+        if (removeViaAdapter)
+            registry.Remove(adapter);
+        else
+            registry.Remove(modelAsset);
+
+        Assert.Equal(versionBeforeRemove + 1, registry.Version);
+        Assert.Equal(1, adapter.ReleaseCalls);
+        Assert.Equal(0, bystanderAdapter.ReleaseCalls);
+
+        Assert.False(registry.TryPeekModelAdapter(modelId, out _));
+        Assert.False(registry.TryPeekModelAdapter(registeredAlias, out _));
+        Assert.Null(registry.GetFromRenderingDictionary(modelId));
+        Assert.Null(registry.GetFromRenderingDictionary(registeredAlias));
+
+        // Bystander's alias and primary stay intact.
+        Assert.True(registry.TryPeekModelAdapter(mutatedAlias, out var resolvedBystanderAlias));
+        Assert.Same(bystanderAdapter, resolvedBystanderAlias);
+        Assert.Same(bystanderAsset, registry.GetFromRenderingDictionary(mutatedAlias));
+
+        // Second removal is a safe no-op.
+        int versionAfterFirstRemove = registry.Version;
+        if (removeViaAdapter)
+            registry.Remove(adapter);
+        else
+            registry.Remove(modelAsset);
+
+        Assert.Equal(versionAfterFirstRemove, registry.Version);
+        Assert.Equal(1, adapter.ReleaseCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ModelAdapterRegistry_PrimaryTakesPrecedenceOverAlias_AcrossAllLookups(bool primaryFirst)
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const string collidingName = "primary_vs_alias_key";
+        uint collidingKey = new AssetID(collidingName);
+        const uint otherPrimaryId = 0x52000010u;
+
+        var primaryAsset = new StubAssetWithModel(collidingKey, collidingName);
+        var aliasOwnerAsset = new StubAssetWithModel(otherPrimaryId, collidingName);
+
+        var primaryAdapter = new TrackingModelAdapter(collidingKey, collidingName, primaryAsset);
+        var aliasOwnerAdapter = new TrackingModelAdapter(otherPrimaryId, collidingName, aliasOwnerAsset);
+
+        if (primaryFirst)
+        {
+            registry.Add(primaryAdapter, registerNameAlias: true);
+            registry.Add(aliasOwnerAdapter, registerNameAlias: true);
+        }
+        else
+        {
+            registry.Add(aliasOwnerAdapter, registerNameAlias: true);
+            registry.Add(primaryAdapter, registerNameAlias: true);
+        }
+
+        Assert.Equal(0, primaryAdapter.ReleaseCalls);
+        Assert.Equal(0, aliasOwnerAdapter.ReleaseCalls);
+
+        Assert.True(registry.TryPeekModelAdapter(collidingKey, out var peeked));
+        Assert.Same(primaryAdapter, peeked);
+        Assert.True(registry.TryGetModelAdapter(collidingKey, out var fetched));
+        Assert.Same(primaryAdapter, fetched);
+        Assert.Same(primaryAdapter, registry.GetModelAdapter(collidingKey));
+        Assert.Same(primaryAsset, registry.GetFromRenderingDictionary(collidingKey));
+
+        _ = registry.GetModelFromRenderingDictionary(collidingKey, renderer: null, visited: null);
+        Assert.Equal(1, primaryAdapter.ModelLookupCalls);
+        Assert.Equal(0, aliasOwnerAdapter.ModelLookupCalls);
+
+        // Once the primary is removed, lookups fall back to the alias owner.
+        registry.Remove(primaryAdapter);
+        Assert.Equal(1, primaryAdapter.ReleaseCalls);
+        Assert.Equal(0, aliasOwnerAdapter.ReleaseCalls);
+        Assert.True(registry.TryPeekModelAdapter(collidingKey, out var fallback));
+        Assert.Same(aliasOwnerAdapter, fallback);
+        Assert.Same(aliasOwnerAsset, registry.GetFromRenderingDictionary(collidingKey));
+    }
+
+    [Fact]
+    public void ModelAdapterRegistry_ReleaseGpuResources_IsInvokedOutsideMutationLock()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        const uint modelId = 0x52000020u;
+        const uint probeId = 0x52000021u;
+        bool crossThreadMutationCompletedOnReplace = false;
+        bool crossThreadMutationCompletedOnRemove = false;
+
+        var probeAdapter = new TrackingModelAdapter(probeId, "probe_stem");
+
+        var adapter1 = new TrackingModelAdapter(
+            modelId,
+            "lock_test_1",
+            onRelease: () =>
+            {
+                var task = Task.Run(() =>
+                {
+                    registry.Add(probeAdapter, registerNameAlias: true);
+                    Assert.True(registry.TryPeekModelAdapter(probeId, out var found));
+                    Assert.Same(probeAdapter, found);
+                });
+                crossThreadMutationCompletedOnReplace = task.Wait(TimeSpan.FromSeconds(5));
+            });
+
+        var adapter2 = new TrackingModelAdapter(
+            modelId,
+            "lock_test_2",
+            onRelease: () =>
+            {
+                var task = Task.Run(() =>
+                {
+                    registry.Remove(probeAdapter);
+                    Assert.False(registry.TryPeekModelAdapter(probeId, out _));
+                });
+                crossThreadMutationCompletedOnRemove = task.Wait(TimeSpan.FromSeconds(5));
+            });
+
+        registry.Add(adapter1, registerNameAlias: true);
+        registry.Add(adapter2, registerNameAlias: true);
+        Assert.True(crossThreadMutationCompletedOnReplace);
+
+        registry.Remove(adapter2);
+        Assert.True(crossThreadMutationCompletedOnRemove);
+    }
+
+    [Fact]
+    public async Task ModelAdapterRegistry_ConcurrentAliasReadsAndWrites_CompleteWithoutExceptions()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new ModelAdapterRegistry(gpuResources);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(5));
+
+        Task writer = Task.Run(() =>
+        {
+            for (uint i = 0; i < 400 && !cts.IsCancellationRequested; i++)
+            {
+                string stem = "concurrent_stem_" + (i % 16);
+                uint id = 0x53000000u + (i % 32);
+                var asset = new StubAssetWithModel(id, stem);
+                var adapter = new TrackingModelAdapter(id, stem, asset);
+                registry.Add(adapter, registerNameAlias: (i & 1) == 0);
+                if ((i % 3) == 0)
+                    registry.Remove(adapter);
+            }
+        }, cts.Token);
+
+        Task[] readers = Enumerable.Range(0, 4).Select(readerIndex => Task.Run(() =>
+        {
+            for (uint iter = 0; iter < 500 && !cts.IsCancellationRequested; iter++)
+            {
+                uint primaryId = 0x53000000u + ((iter + (uint)readerIndex) % 32);
+                uint aliasId = new AssetID("concurrent_stem_" + ((iter + (uint)readerIndex) % 16));
+                _ = registry.TryPeekModelAdapter(primaryId, out _);
+                _ = registry.TryGetModelAdapter(aliasId, out _);
+                _ = registry.GetModelAdapter(primaryId);
+                _ = registry.GetFromRenderingDictionary(aliasId);
+                _ = registry.GetModelFromRenderingDictionary(aliasId, renderer: null, visited: null);
+                _ = registry.Values.Count;
+            }
+        }, cts.Token)).ToArray();
+
+        await Task.WhenAll(readers.Append(writer));
+    }
+
+    [Fact]
+    public void SceneExportService_ResolvesPrimaryAndAliasModelsWithPrimaryPrecedence()
+    {
+        using var renderer = new AssetRenderer();
+
+        const string primaryName = "export_primary.dff";
+        const string aliasOnlyStem = "export_alias_only";
+        const string collidingStem = "export_colliding_stem";
+        uint collidingKey = new AssetID(collidingStem);
+
+        var primaryModl = new AssetMODL(primaryName, []);
+        var aliasOnlyModl = new AssetMODL($"{aliasOnlyStem}.dff", []);
+        var collidingPrimaryModl = new AssetMODL(collidingStem, []);
+        var collidingAliasModl = new AssetMODL($"{collidingStem}.dff", []);
+
+        renderer.AddModelAdapter(
+            new TrackingModelAdapter(primaryModl.assetID, primaryModl.fileNameWithoutExtension, primaryModl, exportableModlResolver: _ => primaryModl),
+            registerNameAlias: true);
+        renderer.AddModelAdapter(
+            new TrackingModelAdapter(aliasOnlyModl.assetID, aliasOnlyStem, aliasOnlyModl, exportableModlResolver: _ => aliasOnlyModl),
+            registerNameAlias: true);
+        renderer.AddModelAdapter(
+            new TrackingModelAdapter(collidingAliasModl.assetID, collidingStem, collidingAliasModl, exportableModlResolver: _ => collidingAliasModl),
+            registerNameAlias: true);
+        renderer.AddModelAdapter(
+            new TrackingModelAdapter(collidingKey, collidingStem, collidingPrimaryModl, exportableModlResolver: _ => collidingPrimaryModl),
+            registerNameAlias: true);
+
+        int lookupCountBefore = renderer.ModelAdapterLookupCount;
+
+        // Primary lookup succeeds.
+        var primaryRef = new ExportableReferenceRenderAdapter(1u, primaryModl.assetID, "inst_primary", Matrix.Identity);
+        Assert.True(renderer.TryResolveExportableModel(primaryRef, out var resolvedPrimary, out string primaryAssetName, out _, out string primarySkipped));
+        Assert.Same(primaryModl, resolvedPrimary);
+        Assert.Equal("inst_primary", primaryAssetName);
+        Assert.Null(primarySkipped);
+
+        // Name-alias fallback lookup succeeds.
+        var aliasRef = new ExportableReferenceRenderAdapter(2u, new AssetID(aliasOnlyStem), "inst_alias", Matrix.Identity);
+        Assert.True(renderer.TryResolveExportableModel(aliasRef, out var resolvedAlias, out string aliasAssetName, out _, out string aliasSkipped));
+        Assert.Same(aliasOnlyModl, resolvedAlias);
+        Assert.Equal("inst_alias", aliasAssetName);
+        Assert.Null(aliasSkipped);
+
+        // Primary takes precedence over alias when keys collide.
+        var collidingRef = new ExportableReferenceRenderAdapter(3u, collidingKey, "inst_colliding", Matrix.Identity);
+        Assert.True(renderer.TryResolveExportableModel(collidingRef, out var resolvedColliding, out _, out _, out string collidingSkipped));
+        Assert.Same(collidingPrimaryModl, resolvedColliding);
+        Assert.Null(collidingSkipped);
+
+        // Missing model reports skippedAssetName.
+        var missingRef = new ExportableReferenceRenderAdapter(4u, 0xDEADBEEFu, "inst_missing", Matrix.Identity);
+        Assert.False(renderer.TryResolveExportableModel(missingRef, out var resolvedMissing, out _, out _, out string missingSkipped));
+        Assert.Null(resolvedMissing);
+        Assert.Equal("inst_missing", missingSkipped);
+
+        // SceneExportService peeks without mutating ModelAdapterLookupCount.
+        Assert.Equal(lookupCountBefore, renderer.ModelAdapterLookupCount);
     }
 
     [Fact]

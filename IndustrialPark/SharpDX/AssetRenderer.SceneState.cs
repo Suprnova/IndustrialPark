@@ -174,7 +174,7 @@ public partial class AssetRenderer
     }
 
     internal bool TryResolveExportableModel(IAssetRenderAdapter renderAdapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName) =>
-        SceneExportService.TryResolveExportableModel(this, modelRegistry.Adapters, renderAdapter, out modl, out assetName, out world, out skippedAssetName);
+        SceneExportService.TryResolveExportableModel(this, modelRegistry, renderAdapter, out modl, out assetName, out world, out skippedAssetName);
 
     internal bool TryResolveExportableModel(AssetHost host, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
     {
@@ -209,7 +209,7 @@ public partial class AssetRenderer
     }
 
     public SceneExportSnapshot CaptureSceneExportSnapshot() =>
-        SceneExportService.CaptureSceneExportSnapshot(this, modelRegistry.Adapters);
+        SceneExportService.CaptureSceneExportSnapshot(this, modelRegistry);
 
     public SceneExportResult ExportScene(
         SceneExportSnapshot snapshot,
@@ -233,7 +233,7 @@ public partial class AssetRenderer
         string textureExtension,
         IProgress<IndustrialPark.Async.OperationProgress> progress,
         CancellationToken cancellationToken) =>
-        SceneExportService.ExportScene(this, modelRegistry.Adapters, folderName, format, textureExtension, progress, cancellationToken);
+        SceneExportService.ExportScene(this, modelRegistry, folderName, format, textureExtension, progress, cancellationToken);
 
     internal IEnumerable<AssetJSP> GetSelectedJSPs() =>
         SceneExportService.GetSelectedJSPs(this);
