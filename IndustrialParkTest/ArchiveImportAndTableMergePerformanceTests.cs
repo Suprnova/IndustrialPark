@@ -373,4 +373,249 @@ public class ArchiveImportAndTableMergePerformanceTests
         });
         return bank;
     }
+
+    private static Archive CreatePopulatedTargetArchive(int existingNonTableCount, bool includeSoundInfo)
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube, autoLayers: false);
+        int defaultLayer = archive.AddLayer(LayerType.Default);
+
+        for (int i = 0; i < existingNonTableCount; i++)
+        {
+            var rec = new AssetRecord(
+                $"TARGET_JSP_{i:D5}",
+                AssetType.JSP,
+                AssetFlags.SourceFile,
+                [1, 2, 3, 4],
+                GameVersion.BFBB,
+                Platform.GameCube);
+            var host = Archive.CreateAssetHostForStorage(rec, GameVersion.BFBB, Platform.GameCube, testBuild: true, out _);
+            archive.AddNewAssetHost(host, defaultLayer);
+        }
+
+        if (includeSoundInfo)
+            _ = archive.TableManager.GetSNDIHost(create: true);
+
+        return archive;
+    }
+
+    private static ArchiveContainer CreateNonTableImportContainer(int incomingCount)
+    {
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "import_nontable");
+        var records = new List<AssetRecord>(incomingCount);
+        var assetIds = new List<uint>(incomingCount);
+
+        for (int i = 0; i < incomingCount; i++)
+        {
+            var rec = new AssetRecord(
+                $"INCOMING_TEX_{i:D5}",
+                AssetType.Texture,
+                AssetFlags.SourceFile,
+                [5, 6, 7, 8],
+                GameVersion.BFBB,
+                Platform.GameCube);
+            records.Add(rec);
+            assetIds.Add(rec.AssetID);
+        }
+
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = assetIds }
+        };
+
+        return new ArchiveContainer(GameVersion.BFBB, Platform.GameCube, package, records, layers);
+    }
+
+    private static long MeasureNonTableImportAllocations(int existingTargetCount, int incomingCount, out int importedCount, out int finalAssetCount)
+    {
+        var target = CreatePopulatedTargetArchive(existingTargetCount, includeSoundInfo: true);
+        var incoming = CreateNonTableImportContainer(incomingCount);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var importedIds = target.Transformer.ImportHip(incoming, forceOverwrite: true).ToList();
+        long after = GC.GetAllocatedBytesForCurrentThread();
+
+        importedCount = importedIds.Count;
+        finalAssetCount = target.AssetCount;
+        return after - before;
+    }
+
+    [Fact]
+    public void ImportHip_NonTableAssets_ImportsAllNewAssetsAndPreservesExistingTargetHosts()
+    {
+        var target = CreatePopulatedTargetArchive(existingNonTableCount: 10, includeSoundInfo: false);
+        var existingIds = target.Hosts.Select(h => h.AssetID).ToHashSet();
+
+        var incoming = CreateNonTableImportContainer(incomingCount: 5);
+        var expectedIncomingIds = incoming.Assets.Select(a => a.AssetID).ToList();
+
+        var importedIds = target.Transformer.ImportHip(incoming, forceOverwrite: true).ToList();
+
+        Assert.Equal(expectedIncomingIds, importedIds);
+        Assert.Equal(15, target.AssetCount);
+        foreach (uint id in existingIds)
+            Assert.True(target.ContainsAsset(id));
+        foreach (uint id in expectedIncomingIds)
+            Assert.True(target.ContainsAsset(id));
+    }
+
+    [Fact]
+    public void ImportHip_ExistingTableAssets_MergesSoundInfoAndPipeInfoTableWithoutAddingDuplicates()
+    {
+        // 1. PipeInfoTable merge through ImportHip
+        var piptArchive = CreateArchive(GameVersion.BFBB, Platform.GameCube, autoLayers: false);
+        var targetPiptHost = piptArchive.TableManager.GetPIPTHost(create: true);
+        var targetPipt = Assert.IsType<PipeInfoTableAsset>(targetPiptHost.EvilHopAsset);
+        targetPipt.Entries.Clear();
+        targetPipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(0x30000001u),
+            SubObjectBits = 0xFFFFFFFFu,
+            Flags = new PipeInfoTableAsset.RenderBehavior(1u)
+        });
+        targetPipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(0x30000002u),
+            SubObjectBits = 0xFFFFFFFFu,
+            Flags = new PipeInfoTableAsset.RenderBehavior(2u)
+        });
+
+        var incomingPipt = new PipeInfoTableAsset { Id = new AssetId(0x31000001u), Name = "IMPORT_PIPT" };
+        incomingPipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(0x30000002u),
+            SubObjectBits = 0xFFFFFFFFu,
+            Flags = new PipeInfoTableAsset.RenderBehavior(20u)
+        });
+        incomingPipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(0x30000003u),
+            SubObjectBits = 0xFFFFFFFFu,
+            Flags = new PipeInfoTableAsset.RenderBehavior(30u)
+        });
+        var incomingPiptRecord = AssetHost.FromEvilHop(incomingPipt, GameVersion.BFBB, Platform.GameCube)
+            .ToAssetRecord(GameVersion.BFBB, Platform.GameCube, includePayload: true);
+        var companionNonTable = new AssetRecord("COMPANION_TEX", AssetType.Texture, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+
+        var piptPackage = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "pipt_merge");
+        var piptLayer = new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [incomingPiptRecord.AssetID, companionNonTable.AssetID] };
+        var piptContainer = new ArchiveContainer(GameVersion.BFBB, Platform.GameCube, piptPackage, [incomingPiptRecord, companionNonTable], [piptLayer]);
+
+        var piptImportedIds = piptArchive.Transformer.ImportHip(piptContainer, forceOverwrite: true).ToList();
+
+        Assert.Equal([companionNonTable.AssetID], piptImportedIds);
+        Assert.DoesNotContain(incomingPiptRecord.AssetID, piptLayer.AssetIds);
+        Assert.Single(piptArchive.Hosts, h => h.AssetType == AssetType.PipeInfoTable);
+        Assert.Equal(3, targetPipt.Entries.Count);
+        Assert.Equal(new PipeInfoTableAsset.RenderBehavior(1u), targetPipt.Entries.Single(e => e.ModelId.Value == 0x30000001u).Flags);
+        Assert.Equal(new PipeInfoTableAsset.RenderBehavior(20u), targetPipt.Entries.Single(e => e.ModelId.Value == 0x30000002u).Flags);
+        Assert.Equal(new PipeInfoTableAsset.RenderBehavior(30u), targetPipt.Entries.Single(e => e.ModelId.Value == 0x30000003u).Flags);
+
+        // 2. SoundInfo merge through ImportHip (GCN V2 with banks and sounds)
+        var sndiArchive = CreateArchive(GameVersion.Incredibles, Platform.GameCube, autoLayers: false);
+        var targetSndiHost = sndiArchive.TableManager.GetSNDIHost(create: true);
+        var targetSndi = Assert.IsType<SoundInfoAsset>(targetSndiHost.EvilHopAsset);
+        targetSndi.Sounds.Clear();
+        targetSndi.SoundBanks.Clear();
+        targetSndi.SoundBanks.Add(CreateBankWithSample("TARGET_BANK_0"));
+        targetSndi.Sounds.Add(new SoundInfoAsset.Sound
+        {
+            SoundAssetId = new AssetId(0x70000002u),
+            SoundBankIndex = 0,
+            SampleIndex = 0
+        });
+
+        var incomingSndi = new SoundInfoAsset { Id = new AssetId(0x71000001u), Name = "IMPORT_SNDI" };
+        incomingSndi.SoundBanks.Add(CreateBankWithSample("INCOMING_BANK_0"));
+        incomingSndi.Sounds.Add(new SoundInfoAsset.Sound
+        {
+            SoundAssetId = new AssetId(0x70000001u),
+            SoundBankIndex = 0,
+            SampleIndex = 0
+        });
+        var incomingSndiRecord = AssetHost.FromEvilHop(incomingSndi, GameVersion.Incredibles, Platform.GameCube)
+            .ToAssetRecord(GameVersion.Incredibles, Platform.GameCube, includePayload: true);
+
+        var sndiPackage = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.Incredibles, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "sndi_merge");
+        var sndiLayer = new ArchiveLayerEntry { Type = LayerType.SoundTable, AssetIds = [incomingSndiRecord.AssetID] };
+        var sndiContainer = new ArchiveContainer(GameVersion.Incredibles, Platform.GameCube, sndiPackage, [incomingSndiRecord], [sndiLayer]);
+
+        var sndiImportedIds = sndiArchive.Transformer.ImportHip(sndiContainer, forceOverwrite: true).ToList();
+
+        Assert.Empty(sndiImportedIds);
+        Assert.Empty(sndiLayer.AssetIds);
+        Assert.Single(sndiArchive.Hosts, h => h.AssetType == AssetType.SoundInfo);
+        Assert.Equal([0x70000001u, 0x70000002u], targetSndi.Sounds.Select(s => s.SoundAssetId.Value).ToArray());
+        Assert.Equal(2, targetSndi.SoundBanks.Count);
+        Assert.Equal(1, targetSndi.Sounds[0].SoundBankIndex);
+        Assert.Equal(0, targetSndi.Sounds[1].SoundBankIndex);
+    }
+
+    [Fact]
+    public void ImportHip_NewTableAssetWhenNoneExists_ImportsTableHostIntoTargetArchive()
+    {
+        var target = CreatePopulatedTargetArchive(existingNonTableCount: 5, includeSoundInfo: false);
+        Assert.DoesNotContain(target.Hosts, h => h.AssetType == AssetType.PipeInfoTable || h.AssetType == AssetType.SoundInfo);
+
+        var incomingPipt = new PipeInfoTableAsset { Id = new AssetId(0x41000001u), Name = "NEW_PIPT" };
+        incomingPipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(0x40000001u),
+            SubObjectBits = 0xFFFFFFFFu,
+            Flags = new PipeInfoTableAsset.RenderBehavior(7u)
+        });
+        var incomingPiptRecord = AssetHost.FromEvilHop(incomingPipt, GameVersion.BFBB, Platform.GameCube)
+            .ToAssetRecord(GameVersion.BFBB, Platform.GameCube, includePayload: true);
+
+        var tempSndiArchive = CreateArchive(GameVersion.BFBB, Platform.GameCube, autoLayers: false);
+        var incomingSndiRecord = tempSndiArchive.TableManager.GetSNDIHost(create: true)
+            .ToAssetRecord(GameVersion.BFBB, Platform.GameCube, includePayload: true);
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "new_tables");
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [incomingPiptRecord.AssetID] },
+            new() { Type = LayerType.SoundTable, AssetIds = [incomingSndiRecord.AssetID] }
+        };
+        var container = new ArchiveContainer(GameVersion.BFBB, Platform.GameCube, package, [incomingPiptRecord, incomingSndiRecord], layers);
+
+        var importedIds = target.Transformer.ImportHip(container, forceOverwrite: true).ToList();
+
+        Assert.Equal([incomingPiptRecord.AssetID, incomingSndiRecord.AssetID], importedIds);
+        Assert.Equal(7, target.AssetCount);
+        Assert.True(target.ContainsAsset(incomingPiptRecord.AssetID));
+        Assert.True(target.ContainsAsset(incomingSndiRecord.AssetID));
+
+        var importedPipt = Assert.IsType<PipeInfoTableAsset>(target.GetHost(incomingPiptRecord.AssetID).EvilHopAsset);
+        Assert.Single(importedPipt.Entries);
+        Assert.Equal(0x40000001u, importedPipt.Entries[0].ModelId.Value);
+    }
+
+    [Fact]
+    public void ImportHip_NonTableAllocationScaling_RemainsLinearAcrossSmallAndLargeTargetArchives()
+    {
+        const int smallTargetCount = 100;
+        const int largeTargetCount = 2000;
+        const int incomingCount = 200;
+
+        // Warm up JIT and static metadata caches before measuring allocations.
+        _ = MeasureNonTableImportAllocations(existingTargetCount: 40, incomingCount: 20, out _, out _);
+
+        long smallAlloc = MeasureNonTableImportAllocations(smallTargetCount, incomingCount, out int smallImported, out int smallFinalCount);
+        long largeAlloc = MeasureNonTableImportAllocations(largeTargetCount, incomingCount, out int largeImported, out int largeFinalCount);
+
+        Assert.Equal(incomingCount, smallImported);
+        Assert.Equal(incomingCount, largeImported);
+        Assert.Equal(smallTargetCount + 1 + incomingCount, smallFinalCount);
+        Assert.Equal(largeTargetCount + 1 + incomingCount, largeFinalCount);
+
+        double smallBytesPerImported = (double)smallAlloc / incomingCount;
+        double largeBytesPerImported = (double)largeAlloc / incomingCount;
+        double ratio = largeBytesPerImported / smallBytesPerImported;
+
+        // With O(1) non-table checks, allocation per imported asset is independent of target archive size (ratio ~1.0x).
+        // A quadratic ContainsType scan scales ~20x between N=100 and N=2,000.
+        Assert.True(
+            ratio <= 2.0,
+            $"Expected ImportHip bytes-per-imported-asset ratio (N={largeTargetCount} vs N={smallTargetCount}) to remain <= 2.0x, but got {ratio:F2}x ({largeBytesPerImported:N0} B/asset vs {smallBytesPerImported:N0} B/asset).");
+    }
 }

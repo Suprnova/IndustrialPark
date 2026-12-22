@@ -81,7 +81,7 @@ public sealed class ArchiveHipImportService
                 : record with { Game = hipGame, Platform = hipPlatform };
             AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError _, importProfile);
 
-            if (assetRepository.ContainsType(assetHost.AssetType) && tableManager.TryMergeHost(assetHost))
+            if (tableManager.TryMergeHost(assetHost))
             {
                 (excludedAssetIds ??= new HashSet<uint>()).Add(assetHost.AssetID);
                 continue;
