@@ -141,14 +141,21 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         if (!batcher.End())
             return;
 
-        if (batcher.ConsumePendingRemovals())
+        if (!batcher.HasPendingChanges)
+            return;
+
+        if (subsetIndex.TryApplyBatch(TrackedMeshes, batcher, catalog, retirementTracker, DefaultWhiteTexture))
+        {
+            retirementTracker.DisposeRetired(renderContext?.Device);
+            batcher.ClearPending();
+            return;
+        }
+
+        if (batcher.HasPendingRemovals)
         {
             ReapplyTextures();
             return;
         }
-
-        if (!batcher.HasPendingNames)
-            return;
 
         batcher.ApplyPendingMeshes(TrackedMeshes, catalog, DefaultWhiteTexture);
         retirementTracker.DisposeRetired(renderContext?.Device);
@@ -194,7 +201,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         retirementTracker.Retire(texture, DefaultWhiteTexture);
         if (batcher.IsBatching)
         {
-            batcher.MarkPendingRemoval();
+            batcher.RecordRemoval(textureName, texture);
             return;
         }
 
