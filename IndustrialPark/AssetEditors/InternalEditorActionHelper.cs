@@ -152,13 +152,24 @@ public static class InternalEditorActionHelper
         }
     }
 
-    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor)
+    internal static bool TryEditHeader(
+        AssetHost host,
+        Func<AssetHost, AssetHost> editHeader,
+        Action<AssetHost> openEditor,
+        Func<bool> canStart = null,
+        Func<bool> canOpenEditor = null)
     {
+        if (canStart != null && !canStart())
+            return false;
+
         if (host == null || editHeader == null)
             return false;
 
         if (editHeader(host) is AssetHost newHost)
         {
+            if (canOpenEditor != null && !canOpenEditor())
+                return false;
+
             openEditor?.Invoke(newHost);
             return true;
         }

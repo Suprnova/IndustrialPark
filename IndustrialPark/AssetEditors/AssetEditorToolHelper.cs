@@ -16,10 +16,12 @@ public static class AssetEditorToolHelper
         bool isDisposing,
         AssetHost currentHost,
         Archive currentArchive = null,
-        bool requireArchive = false) =>
+        bool requireArchive = false,
+        bool isBusy = false) =>
         !isClosed &&
         !isDisposed &&
         !isDisposing &&
+        !isBusy &&
         currentHost != null &&
         (!requireArchive || currentArchive != null);
 

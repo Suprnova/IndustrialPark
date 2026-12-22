@@ -333,8 +333,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonEditHeader_Click(object sender, EventArgs e)
         {
-            TryEditHeader(
-                assetHost,
+            TryEditHeaderWithModalGuard(
                 host => archiveEditor?.archive != null ? archiveEditor.EditHeader(host) : null,
                 newHost => Program.EditorManager?.OpenAssetEditor(newHost, MousePosition));
         }

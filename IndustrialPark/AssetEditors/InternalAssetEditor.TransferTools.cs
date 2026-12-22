@@ -26,7 +26,8 @@ public partial class InternalAssetEditor
                     archiveEditor?.archive))
                 return;
 
-            Archive archive = archiveEditor.archive;
+            EditorModalContext context = CaptureModalContext();
+            Archive archive = context.ExpectedArchive;
             Action<Exception> showError = ex => ShowToolError($"Unable to generate JSPInfo: {ex.Message}");
 
             if (!AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
@@ -53,14 +54,18 @@ public partial class InternalAssetEditor
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(JSPService.BuildJSPInfoData(game, platform, jspData, ct));
                 },
-                showError);
+                showError,
+                expectedArchive: archive,
+                modalContext: context);
         });
     }
 
     internal Task<AsyncProgressResult<JspInfoBuildResult>> RunGenerateJspInfoAsync(
         AssetJSP_INFO targetAsset,
         Func<IProgress<OperationProgress>, CancellationToken, Task<JspInfoBuildResult>> buildAsync,
-        Action<Exception> onError) =>
+        Action<Exception> onError,
+        Archive expectedArchive = null,
+        EditorModalContext? modalContext = null) =>
         RunAssetGuardedAsync(
             progressCoordinator,
             "Generating JSPInfo",
@@ -72,7 +77,9 @@ public partial class InternalAssetEditor
                 built?.ApplyTo(targetAsset);
                 targetAsset.InvokePropertyChanged(true);
             },
-            onError: onError);
+            onError: onError,
+            expectedArchive: expectedArchive ?? modalContext?.ExpectedArchive ?? archiveEditor?.archive,
+            modalContext: modalContext);
 
     private void SetupForCsn()
     {

@@ -10,10 +10,12 @@ using RenderWareFile.Textures;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
 
@@ -370,6 +372,268 @@ public class InternalEditorsAndWrappersTests
         });
     }
 
+    [Fact]
+    public void InternalEditor_HeaderEditGuard_BlocksBusyClosedAndStaleContext()
+    {
+        RunOnSta(() =>
+        {
+            var initialAsset = new AssetTEXT("header_guard_text") { Text = "v1" };
+            var reboundAsset = new AssetTEXT("header_guard_text") { Text = "v2" };
+            var editedHost = AssetHost.FromLegacy(new AssetTEXT("header_guard_text_edited"), Platform.GameCube);
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new BusyGuardTestEditor(initialAsset, archiveEditor);
+
+            // Busy editor must not invoke editHeader.
+            editor.SimulatedBusy = true;
+            int editCalls = 0;
+            int openCalls = 0;
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ => { editCalls++; return editedHost; },
+                _ => openCalls++));
+            Assert.Equal(0, editCalls);
+            Assert.Equal(0, openCalls);
+
+            // Archive swap during EditHeader must prevent opening the new editor.
+            editor.SimulatedBusy = false;
+            var originalArchive = archiveEditor.archive;
+            var replacementArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "replacement_archive", false, false, false);
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ =>
+                {
+                    editCalls++;
+                    archiveEditor.archive = replacementArchive;
+                    return editedHost;
+                },
+                _ => openCalls++));
+            Assert.Equal(1, editCalls);
+            Assert.Equal(0, openCalls);
+
+            // Restore archive and verify host rebind during EditHeader prevents opening the new editor.
+            archiveEditor.archive = originalArchive;
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ =>
+                {
+                    editCalls++;
+                    editor.SetAsset(reboundAsset);
+                    return editedHost;
+                },
+                _ => openCalls++));
+            Assert.Equal(2, editCalls);
+            Assert.Equal(0, openCalls);
+
+            // Valid, unchanged context opens the new editor.
+            AssetHost openedHost = null;
+            Assert.True(editor.TryEditHeaderWithModalGuard(
+                _ => { editCalls++; return editedHost; },
+                h => { openCalls++; openedHost = h; }));
+            Assert.Equal(3, editCalls);
+            Assert.Equal(1, openCalls);
+            Assert.Same(editedHost, openedHost);
+
+            // Disposed editor must not invoke editHeader.
+            editor.Dispose();
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ => { editCalls++; return editedHost; },
+                _ => openCalls++));
+            Assert.Equal(3, editCalls);
+            Assert.Equal(1, openCalls);
+        });
+    }
+
+    [Fact]
+    public void InternalEditor_ClipboardCopyGuards_SkipWhenClosedOrDisposed_AndSuppressErrors()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTEXT("clipboard_guard_text") { Text = "hello" };
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new BusyGuardTestEditor(asset, archiveEditor);
+
+            // Open editor invokes error callback when serialization throws.
+            int errorCount = 0;
+            Assert.False(editor.TryCopyToClipboardWithGuard(
+                (_, _) => throw new InvalidOperationException("simulated serialize failure"),
+                _ => Assert.Fail("Clipboard should not be written on error"),
+                _ => errorCount++));
+            Assert.Equal(1, errorCount);
+
+            // If editor is disposed before the catch block runs, error dialog callback is suppressed.
+            Assert.False(editor.TryCopyToClipboardWithGuard(
+                (_, _) =>
+                {
+                    editor.Dispose();
+                    throw new InvalidOperationException("failure during disposal");
+                },
+                _ => Assert.Fail("Clipboard should not be written on error"),
+                _ => errorCount++));
+            Assert.Equal(1, errorCount);
+
+            // Disposed editor exits immediately on entry without invoking serialize, clipboard, or error callback.
+            int serializeCalls = 0;
+            Assert.False(editor.TryCopyToClipboardWithGuard(
+                (_, _) => { serializeCalls++; return "{}"; },
+                _ => Assert.Fail("Clipboard should not be written when disposed"),
+                _ => errorCount++));
+            Assert.Equal(0, serializeCalls);
+            Assert.Equal(1, errorCount);
+
+            // Invoking copy click handlers directly on disposed editor does not throw or show MessageBox.
+            var copyMethod = typeof(InternalEditor).GetMethod("copyToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic);
+            var copyHierarchyMethod = typeof(InternalEditor).GetMethod("copyHierarchyToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(copyMethod);
+            Assert.NotNull(copyHierarchyMethod);
+            Assert.Null(Record.Exception(() => copyMethod.Invoke(editor, [editor, EventArgs.Empty])));
+            Assert.Null(Record.Exception(() => copyHierarchyMethod.Invoke(editor, [editor, EventArgs.Empty])));
+        });
+    }
+
+    [Fact]
+    public void InternalAssetEditor_CanRunToolAction_BlocksWhileModalActionBusy()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTRIG("busy_tool_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalAssetEditor(asset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+
+            Assert.True(editor.CanRunToolAction());
+            Assert.True(editor.CanRunToolAction(requireArchive: true));
+
+            var coordinator = GetPrivateField<AsyncProgressCoordinator>(editor, "progressCoordinator");
+            var activeGateField = typeof(AsyncProgressCoordinator).GetField("activeGate", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(activeGateField);
+
+            activeGateField.SetValue(coordinator, 1);
+            try
+            {
+                Assert.True(editor.IsModalActionBusy);
+                Assert.False(editor.CanRunToolAction());
+                Assert.False(editor.CanRunToolAction(requireArchive: true));
+            }
+            finally
+            {
+                activeGateField.SetValue(coordinator, 0);
+            }
+
+            Assert.True(editor.CanRunToolAction());
+            Assert.True(editor.CanRunToolAction(requireArchive: true));
+        });
+    }
+
+    [Fact]
+    public void InternalAssetEditor_BakeToolGuard_RejectsApplyWhenArchiveReplacedOrBusy()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTRIG("bake_guard_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalAssetEditor(asset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+
+            var originalArchive = archiveEditor.archive;
+            var replacementArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "bake_replacement", false, false, false);
+
+            // Archive replaced during confirm dialog must block apply.
+            int applyCount = 0;
+            Assert.False(editor.TryRunBakeToolWithModalGuard(
+                confirm: () =>
+                {
+                    archiveEditor.archive = replacementArchive;
+                    return true;
+                },
+                applyBake: _ => applyCount++));
+            Assert.Equal(0, applyCount);
+
+            // Archive cleared during confirm dialog must block apply.
+            archiveEditor.archive = originalArchive;
+            Assert.False(editor.TryRunBakeToolWithModalGuard(
+                confirm: () =>
+                {
+                    archiveEditor.archive = null;
+                    return true;
+                },
+                applyBake: _ => applyCount++));
+            Assert.Equal(0, applyCount);
+
+            // Busy editor must not even prompt confirm.
+            archiveEditor.archive = originalArchive;
+            var coordinator = GetPrivateField<AsyncProgressCoordinator>(editor, "progressCoordinator");
+            var activeGateField = typeof(AsyncProgressCoordinator).GetField("activeGate", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(activeGateField);
+            int confirmCount = 0;
+            activeGateField.SetValue(coordinator, 1);
+            try
+            {
+                Assert.False(editor.TryRunBakeToolWithModalGuard(
+                    confirm: () => { confirmCount++; return true; },
+                    applyBake: _ => applyCount++));
+            }
+            finally
+            {
+                activeGateField.SetValue(coordinator, 0);
+            }
+            Assert.Equal(0, confirmCount);
+            Assert.Equal(0, applyCount);
+
+            // Unchanged archive applies bake cleanly.
+            AssetHost appliedHost = null;
+            Assert.True(editor.TryRunBakeToolWithModalGuard(
+                confirm: () => true,
+                applyBake: h => { applyCount++; appliedHost = h; }));
+            Assert.Equal(1, applyCount);
+            Assert.Same(editor.GetAssetHost(), appliedHost);
+        });
+    }
+
+    [Fact]
+    public void InternalAssetEditor_RunGenerateJspInfoAsync_RejectsApplyWhenArchiveReplaced()
+    {
+        RunOnSta(() =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var jspInfo = new AssetJSP_INFO("archive_guard_jsp_info", GameVersion.BFBB, Platform.GameCube) { renderWareVersion = 7 };
+            int changedCount = 0;
+            jspInfo.PropertyChanged += _ => changedCount++;
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalAssetEditor(jspInfo, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
+
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Exception reportedError = null;
+
+            try
+            {
+                var context = editor.CaptureModalContext();
+                var task = editor.RunGenerateJspInfoAsync(
+                    jspInfo,
+                    async (_, _) =>
+                    {
+                        started.TrySetResult();
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                        return new JspInfoBuildResult(0x0014FFFF, null, null, null, null);
+                    },
+                    ex => reportedError = ex,
+                    expectedArchive: context.ExpectedArchive,
+                    modalContext: context);
+
+                WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                archiveEditor.archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "swapped_jsp_archive", false, false, false);
+                release.TrySetResult();
+
+                var result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
+                Assert.True(result.Succeeded);
+                Assert.Null(reportedError);
+                Assert.Equal(7, jspInfo.renderWareVersion);
+                Assert.Equal(0, changedCount);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+        });
+    }
+
     #endregion
 
     #region InternalTextEditor
@@ -486,6 +750,64 @@ public class InternalEditorsAndWrappersTests
             Assert.True(editor.ApplyImportedCollisionBytes(modelBytes));
             Assert.True(archiveEditor.archive.ContainsAsset(expectedCollId));
             Assert.Equal(expectedCollId, evilColl.Entries.Single(e => e.ModelId.Value == model.assetID).CollisionModelId.Value);
+        });
+    }
+
+    [Fact]
+    public void InternalModelEditor_HeaderEditGuard_BlocksBusyAndArchiveSwap()
+    {
+        RunOnSta(() =>
+        {
+            byte[] modelBytes = SerializeClumpBytes(AtomicFlags.Render);
+            var model = new AssetMODL("header_guard_modl", modelBytes);
+            var editedHost = AssetHost.FromLegacy(new AssetMODL("header_guard_modl_edited", modelBytes), Platform.GameCube);
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            archiveEditor.archive.AddNewAsset(model, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Model));
+
+            using var editor = new InternalModelEditor(model, archiveEditor);
+            var coordinator = GetPrivateField<AsyncProgressCoordinator>(editor, "progressCoordinator");
+            var activeGateField = typeof(AsyncProgressCoordinator).GetField("activeGate", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(activeGateField);
+
+            int editCalls = 0;
+            int openCalls = 0;
+            activeGateField.SetValue(coordinator, 1);
+            try
+            {
+                Assert.False(editor.TryEditHeaderWithModalGuard(
+                    _ => { editCalls++; return editedHost; },
+                    _ => openCalls++));
+            }
+            finally
+            {
+                activeGateField.SetValue(coordinator, 0);
+            }
+            Assert.Equal(0, editCalls);
+            Assert.Equal(0, openCalls);
+
+            // Archive swap during EditHeader blocks opening the replacement editor.
+            var originalArchive = archiveEditor.archive;
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ =>
+                {
+                    editCalls++;
+                    archiveEditor.archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "modl_swapped_archive", false, false, false);
+                    return editedHost;
+                },
+                _ => openCalls++));
+            Assert.Equal(1, editCalls);
+            Assert.Equal(0, openCalls);
+
+            // Unchanged archive opens the replacement editor.
+            archiveEditor.archive = originalArchive;
+            AssetHost openedHost = null;
+            Assert.True(editor.TryEditHeaderWithModalGuard(
+                _ => { editCalls++; return editedHost; },
+                h => { openCalls++; openedHost = h; }));
+            Assert.Equal(2, editCalls);
+            Assert.Equal(1, openCalls);
+            Assert.Same(editedHost, openedHost);
         });
     }
 
@@ -647,6 +969,18 @@ public class InternalEditorsAndWrappersTests
 
     #region Helpers
 
+    private sealed class HeadlessNoOpProgressDialogFactory : IProgressDialogFactory
+    {
+        public static readonly HeadlessNoOpProgressDialogFactory Instance = new();
+        public IProgressDialog Create(string title, bool cancellable) => null;
+    }
+
+    private sealed class BusyGuardTestEditor(Asset asset, ArchiveEditor archiveEditor) : InternalEditor(asset, archiveEditor)
+    {
+        public bool SimulatedBusy;
+        protected internal override bool IsModalActionBusy => SimulatedBusy;
+    }
+
     private sealed class CancelableTestEditor : InternalEditor
     {
         public bool CancelClose;
@@ -699,12 +1033,42 @@ public class InternalEditorsAndWrappersTests
         return (T)field.GetValue(target);
     }
 
+    private static void WaitWithDoEvents(Task task, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!task.IsCompleted && sw.Elapsed < timeout)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+
+        Assert.True(task.IsCompleted, "Async WinForms task did not complete within timeout.");
+        task.GetAwaiter().GetResult();
+    }
+
+    private static T WaitWithDoEvents<T>(Task<T> task, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!task.IsCompleted && sw.Elapsed < timeout)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+
+        Assert.True(task.IsCompleted, "Async WinForms task did not complete within timeout.");
+        return task.GetAwaiter().GetResult();
+    }
+
     private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         Exception failure = null;
         var thread = new Thread(() =>
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+
+            var previousSyncContext = SynchronizationContext.Current;
+            using var winFormsSyncContext = new WindowsFormsSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(winFormsSyncContext);
 
             var previousArchiveManager = Program.ArchiveManager;
             var previousNameRepository = Program.NameRepository;
@@ -725,6 +1089,7 @@ public class InternalEditorsAndWrappersTests
                 Program.ArchiveManager = previousArchiveManager;
                 Program.NameRepository = previousNameRepository;
                 Program.UndoBuffer = previousUndoBuffer;
+                SynchronizationContext.SetSynchronizationContext(previousSyncContext);
             }
         });
         thread.IsBackground = true;

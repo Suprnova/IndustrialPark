@@ -341,8 +341,63 @@ public abstract class InternalEditor : OwnerFocusForm
         OpenWikiPage();
     }
 
-    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor) =>
-        InternalEditorActionHelper.TryEditHeader(host, editHeader, openEditor);
+    internal static bool TryEditHeader(
+        AssetHost host,
+        Func<AssetHost, AssetHost> editHeader,
+        Action<AssetHost> openEditor,
+        Func<bool> canStart = null,
+        Func<bool> canOpenEditor = null) =>
+        InternalEditorActionHelper.TryEditHeader(host, editHeader, openEditor, canStart, canOpenEditor);
+
+    private bool IsClosedOrDisposing => (Lifecycle?.IsClosed ?? false) || IsDisposed || Disposing;
+
+    protected internal bool TryEditHeaderWithModalGuard(
+        Func<AssetHost, AssetHost> editHeader,
+        Action<AssetHost> openEditor)
+    {
+        if (Lifecycle == null ||
+            !InternalEditorActionHelper.CanStartModalAction(
+                Lifecycle.IsClosed,
+                IsDisposed || Disposing,
+                IsModalActionBusy,
+                assetHost) ||
+            archiveEditor == null)
+        {
+            return false;
+        }
+
+        EditorModalContext context = CaptureModalContext();
+        return TryEditHeader(
+            context.ExpectedHost,
+            editHeader,
+            openEditor,
+            canOpenEditor: () => CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null));
+    }
+
+    protected internal bool TryCopyToClipboardWithGuard(
+        Func<AssetHost, Archive, string> serialize,
+        Action<string> setClipboardText,
+        Action<Exception> onError)
+    {
+        if (IsClosedOrDisposing || assetHost == null || archiveEditor?.archive == null || serialize == null)
+            return false;
+
+        try
+        {
+            var json = serialize(assetHost, archiveEditor.archive);
+            if (json == null || IsClosedOrDisposing)
+                return false;
+
+            setClipboardText?.Invoke(json);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (!IsClosedOrDisposing)
+                onError?.Invoke(ex);
+            return false;
+        }
+    }
 
     internal static bool TryViewHost(AssetHost host, SharpCamera camera, AssetRenderer assetRenderer = null) =>
         InternalEditorActionHelper.TryViewHost(host, camera, assetRenderer);
@@ -355,8 +410,7 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void editHeaderToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        TryEditHeader(
-            assetHost,
+        TryEditHeaderWithModalGuard(
             host => archiveEditor?.EditHeader(host),
             newHost => Program.EditorManager?.OpenAssetEditor(newHost, MousePosition));
     }
@@ -368,34 +422,18 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void copyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (assetHost == null || archiveEditor?.archive == null)
-            return;
-        try
-        {
-            var json = SerializeHostForClipboard(assetHost, archiveEditor.archive);
-            if (json != null)
-                Clipboard.SetText(json);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Unable to copy asset to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        TryCopyToClipboardWithGuard(
+            SerializeHostForClipboard,
+            Clipboard.SetText,
+            ex => MessageBox.Show(this, $"Unable to copy asset to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     protected void copyHierarchyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (assetHost == null || archiveEditor?.archive == null)
-            return;
-        try
-        {
-            var json = SerializeHostHierarchyForClipboard(assetHost, archiveEditor.archive);
-            if (json != null)
-                Clipboard.SetText(json);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Unable to copy asset hierarchy to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        TryCopyToClipboardWithGuard(
+            (host, archive) => SerializeHostHierarchyForClipboard(host, archive),
+            Clipboard.SetText,
+            ex => MessageBox.Show(this, $"Unable to copy asset hierarchy to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     protected void removeToolStripMenuItem_Click(object sender, EventArgs e)
