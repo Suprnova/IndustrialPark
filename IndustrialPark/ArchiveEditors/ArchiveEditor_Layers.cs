@@ -64,7 +64,7 @@ public partial class ArchiveEditor
             showRenameDialog: (capturedArchive, layerIndex) =>
             {
                 using var renameLayer = new RenameLayer(capturedArchive.GetLayerName(layerIndex));
-                return (renameLayer.ShowDialog(this) == DialogResult.OK, renameLayer.LayerName);
+                return (renameLayer.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK, renameLayer.LayerName);
             },
             beginTransactionScope: BeginTransactionScope);
     }

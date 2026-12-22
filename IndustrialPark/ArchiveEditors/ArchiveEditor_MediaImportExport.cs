@@ -44,7 +44,7 @@ public partial class ArchiveEditor
                 selectOutputFolder: _ =>
                 {
                     using var saveFileDialog = new FolderBrowserDialog();
-                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                    return saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, saveFileDialog.SelectedPath)
                         : (false, (string)null);
                 },
@@ -81,7 +81,7 @@ public partial class ArchiveEditor
                         return (false, (string)null);
 
                     using var saveFileDialog = new FolderBrowserDialog();
-                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                    return saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, saveFileDialog.SelectedPath)
                         : (false, (string)null);
                 },
@@ -101,7 +101,7 @@ public partial class ArchiveEditor
                         return (false, (string)null);
 
                     using var saveFileDialog = new FolderBrowserDialog();
-                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                    return saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, saveFileDialog.SelectedPath)
                         : (false, (string)null);
                 },
@@ -115,7 +115,7 @@ public partial class ArchiveEditor
             selectTxdFile: _ =>
             {
                 using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
-                return openTXD.ShowDialog(this) == DialogResult.OK
+                return openTXD.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                     ? (true, openTXD.FileName)
                     : (false, (string)null);
             },
@@ -130,7 +130,7 @@ public partial class ArchiveEditor
             selectOutputFile: _ =>
             {
                 using SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
-                return saveTXD.ShowDialog(this) == DialogResult.OK
+                return saveTXD.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                     ? (true, saveTXD.FileName)
                     : (false, (string)null);
             },
@@ -148,7 +148,7 @@ public partial class ArchiveEditor
                     Filter = "Audio files|*",
                     Multiselect = true
                 };
-                return openFile.ShowDialog(this) == DialogResult.OK
+                return openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                     ? (true, openFile.FileNames)
                     : (false, (string[])null);
             },
@@ -197,14 +197,14 @@ public partial class ArchiveEditor
                 selectSingleSaveFile: (_, defaultFileName) =>
                 {
                     using SaveFileDialog saveFileDialog = new SaveFileDialog() { FileName = defaultFileName };
-                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                    return saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, saveFileDialog.FileName)
                         : (false, (string)null);
                 },
                 selectOutputFolder: _ =>
                 {
                     using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
-                    return folderBrowserDialog.ShowDialog(this) == DialogResult.OK
+                    return folderBrowserDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, folderBrowserDialog.SelectedPath)
                         : (false, (string)null);
                 },

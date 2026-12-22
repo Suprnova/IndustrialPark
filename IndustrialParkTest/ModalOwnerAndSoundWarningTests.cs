@@ -561,6 +561,81 @@ public class ModalOwnerAndSoundWarningTests
         Assert.True(violations.Count == 0, "Modal ownership policy violations found:\n" + string.Join("\n", violations));
     }
 
+    [Fact]
+    public void ArchiveEditorsSource_HasNoRawShowDialogThisCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string archiveEditorsDir = Path.Combine(repoRoot, "IndustrialPark", "ArchiveEditors");
+        Assert.True(Directory.Exists(archiveEditorsDir), $"Expected directory to exist: {archiveEditorsDir}");
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+        int totalCalls = 0;
+
+        foreach (string file in Directory.EnumerateFiles(archiveEditorsDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (IsBuildArtifactPath(relativePath))
+                continue;
+
+            scannedFiles++;
+            string source = StripCSharpComments(File.ReadAllText(file));
+            var (callCount, fileViolations) = FindRawShowDialogThisViolations(source, relativePath);
+            totalCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/ArchiveEditors.");
+        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/ArchiveEditors.");
+        Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/ArchiveEditors (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void ArchiveEditorsShowDialogPolicyScanner_FlagsRawThisCallsAndAllowsResolvedCalls()
+    {
+        string sample = StripCSharpComments("""
+            // dialog.ShowDialog(this);
+            /* other.ShowDialog(this); */
+            openFileDialog.ShowDialog(this);
+            saveFileDialog.ShowDialog( this );
+            renameLayer.ShowDialog(
+                this);
+
+            openFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this));
+            dialog.ShowDialog(ModalOwnerResolver.Resolve(owner));
+            """);
+
+        var (callCount, violations) = FindRawShowDialogThisViolations(sample, "Sample.cs");
+        Assert.Equal(5, callCount);
+        Assert.Equal(3, violations.Count);
+    }
+
+    private static readonly Regex ShowDialogCallRegex = new(@"\.\s*ShowDialog\s*\(", RegexOptions.Compiled);
+
+    private static (int CallCount, List<string> Violations) FindRawShowDialogThisViolations(string strippedSource, string relativePath)
+    {
+        var violations = new List<string>();
+        int callCount = 0;
+
+        foreach (Match match in ShowDialogCallRegex.Matches(strippedSource))
+        {
+            callCount++;
+            int openParenIndex = match.Index + match.Length - 1;
+            int lineNumber = 1;
+            for (int i = 0; i < match.Index; i++)
+            {
+                if (strippedSource[i] == '\n')
+                    lineNumber++;
+            }
+
+            List<string> args = ParseTopLevelCallArguments(strippedSource, openParenIndex);
+            if (args.Count == 1 && string.Equals(args[0].Trim(), "this", StringComparison.Ordinal))
+                violations.Add($"{relativePath}:{lineNumber}: raw ShowDialog(this) call without ModalOwnerResolver.Resolve");
+        }
+
+        return (callCount, violations);
+    }
+
     private static string FindRepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

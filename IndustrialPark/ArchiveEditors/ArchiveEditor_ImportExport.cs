@@ -42,7 +42,7 @@ public partial class ArchiveEditor
                         Filter = "All supported file types|*.hip;*.hop;*.ini|HIP archives|*.hip|HOP archives|*.hop|HipHopTool INI|*.ini",
                         Multiselect = true
                     };
-                    return openFile.ShowDialog(this) == DialogResult.OK ? openFile.FileNames : null;
+                    return openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK ? openFile.FileNames : null;
                 },
                 confirmAssetTypes: ConfirmAssetTypes,
                 getOverwrite: () => overwriteAssetsOnImportToolStripMenuItem.Checked,
@@ -60,7 +60,7 @@ public partial class ArchiveEditor
                 selectOutputFolder: _ =>
                 {
                     using var openFile = new FolderBrowserDialog();
-                    return openFile.ShowDialog(this) == DialogResult.OK
+                    return openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                         ? (true, openFile.SelectedPath)
                         : (false, (string)null);
                 },
