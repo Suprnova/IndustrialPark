@@ -6,19 +6,47 @@ using System.Threading;
 
 namespace IndustrialPark;
 
-internal sealed class ModelAdapterRegistry
+internal interface IReadOnlyModelAdapterRegistry
 {
+    bool TryPeekModelAdapter(uint assetID, out IModelResourceAdapter adapter);
+}
+
+internal sealed class ModelAdapterRegistry : IReadOnlyModelAdapterRegistry
+{
+    private readonly struct AliasRegistration
+    {
+        public uint? AdapterAliasId { get; }
+        public IModelResourceAdapter Adapter { get; }
+        public uint? RenderingAliasId { get; }
+        public IAssetWithModel RenderingAsset { get; }
+
+        public AliasRegistration(
+            uint? adapterAliasId,
+            IModelResourceAdapter adapter,
+            uint? renderingAliasId,
+            IAssetWithModel renderingAsset)
+        {
+            AdapterAliasId = adapterAliasId;
+            Adapter = adapter;
+            RenderingAliasId = renderingAliasId;
+            RenderingAsset = renderingAsset;
+        }
+    }
+
     private readonly GpuResourceRegistry _gpuResources;
-    private readonly ConcurrentDictionary<uint, IModelResourceAdapter> _modelAdapters = new();
-    private readonly ConcurrentDictionary<uint, IAssetWithModel> _renderingDictionary = new();
+    private readonly object _mutationLock = new();
+    private readonly ConcurrentDictionary<uint, IModelResourceAdapter> _primaryAdapters = new();
+    private readonly ConcurrentDictionary<uint, IModelResourceAdapter> _aliasAdapters = new();
+    private readonly ConcurrentDictionary<uint, IAssetWithModel> _primaryRenderingDictionary = new();
+    private readonly ConcurrentDictionary<uint, IAssetWithModel> _aliasRenderingDictionary = new();
+    private readonly Dictionary<uint, AliasRegistration> _primaryRegisteredAliases = new();
     private int _version;
     private int _lookupCount;
 
     public int Version => Volatile.Read(ref _version);
     public int LookupCount => Volatile.Read(ref _lookupCount);
-    public ICollection<IModelResourceAdapter> Values => _modelAdapters.Values;
-    public ConcurrentDictionary<uint, IModelResourceAdapter> Adapters => _modelAdapters;
-    public ConcurrentDictionary<uint, IAssetWithModel> RenderingDictionary => _renderingDictionary;
+    public ICollection<IModelResourceAdapter> Values => _primaryAdapters.Values;
+    public ConcurrentDictionary<uint, IAssetWithModel> RenderingDictionary => _primaryRenderingDictionary;
 
     public ModelAdapterRegistry(GpuResourceRegistry gpuResources)
     {
@@ -28,16 +56,17 @@ internal sealed class ModelAdapterRegistry
     public bool TryGetModelAdapter(uint assetID, out IModelResourceAdapter adapter)
     {
         Interlocked.Increment(ref _lookupCount);
-        return _modelAdapters.TryGetValue(assetID, out adapter);
+        return TryPeekModelAdapter(assetID, out adapter);
     }
 
     public bool TryPeekModelAdapter(uint assetID, out IModelResourceAdapter adapter) =>
-        _modelAdapters.TryGetValue(assetID, out adapter);
+        _primaryAdapters.TryGetValue(assetID, out adapter) ||
+        _aliasAdapters.TryGetValue(assetID, out adapter);
 
     public IModelResourceAdapter GetModelAdapter(uint assetID)
     {
         Interlocked.Increment(ref _lookupCount);
-        return _modelAdapters.TryGetValue(assetID, out var adapter) ? adapter : null;
+        return TryPeekModelAdapter(assetID, out var adapter) ? adapter : null;
     }
 
     public uint Add(IModelResourceAdapter modelAdapter, bool registerNameAlias = false)
@@ -45,55 +74,96 @@ internal sealed class ModelAdapterRegistry
         if (modelAdapter == null)
             return 0u;
 
+        uint primaryId = modelAdapter.AssetID;
         IModelResourceAdapter replacedPrimary = null;
-        _modelAdapters.AddOrUpdate(
-            modelAdapter.AssetID,
-            modelAdapter,
-            (_, existing) =>
-            {
-                replacedPrimary = ReferenceEquals(existing, modelAdapter) ? null : existing;
-                return modelAdapter;
-            });
+        uint? newAdapterAliasId = null;
 
-        IModelResourceAdapter replacedAlias = null;
-        uint aliasId = 0;
-        bool hasDistinctAlias = false;
-        if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
+        lock (_mutationLock)
         {
-            aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
-            if (aliasId != modelAdapter.AssetID)
+            if (_primaryAdapters.TryGetValue(primaryId, out var existingPrimary) &&
+                !ReferenceEquals(existingPrimary, modelAdapter))
             {
-                hasDistinctAlias = true;
-                _modelAdapters.AddOrUpdate(
-                    aliasId,
-                    modelAdapter,
-                    (_, existing) =>
-                    {
-                        replacedAlias = ReferenceEquals(existing, modelAdapter) || ReferenceEquals(existing, replacedPrimary)
-                            ? null
-                            : existing;
-                        return modelAdapter;
-                    });
+                replacedPrimary = existingPrimary;
             }
-        }
-        Interlocked.Increment(ref _version);
 
-        if (modelAdapter.TargetAsset is IAssetWithModel withModel)
-        {
-            _renderingDictionary[withModel.assetID] = withModel;
-            if (registerNameAlias && withModel.fileNameWithoutExtension != null)
-                _renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
+            _primaryAdapters[primaryId] = modelAdapter;
+
+            if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
+            {
+                uint candidateAliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
+                if (candidateAliasId != primaryId)
+                {
+                    newAdapterAliasId = candidateAliasId;
+                    _aliasAdapters[candidateAliasId] = modelAdapter;
+                }
+            }
+
+            uint? newRenderingAliasId = null;
+            IAssetWithModel withModel = modelAdapter.TargetAsset as IAssetWithModel;
+
+            if (replacedPrimary != null &&
+                replacedPrimary.TargetAsset is IAssetWithModel replacedWithModel &&
+                (withModel == null || replacedWithModel.assetID != withModel.assetID))
+            {
+                _primaryRenderingDictionary.TryRemove(
+                    new KeyValuePair<uint, IAssetWithModel>(replacedWithModel.assetID, replacedWithModel));
+            }
+
+            if (withModel != null)
+            {
+                _primaryRenderingDictionary[withModel.assetID] = withModel;
+                if (registerNameAlias && withModel.fileNameWithoutExtension != null)
+                {
+                    uint candidateRenderingAliasId = new AssetID(withModel.fileNameWithoutExtension);
+                    if (candidateRenderingAliasId != withModel.assetID)
+                    {
+                        newRenderingAliasId = candidateRenderingAliasId;
+                        _aliasRenderingDictionary[candidateRenderingAliasId] = withModel;
+                    }
+                }
+            }
+
+            if (_primaryRegisteredAliases.TryGetValue(primaryId, out var previousAlias))
+            {
+                if (previousAlias.AdapterAliasId.HasValue &&
+                    previousAlias.AdapterAliasId != newAdapterAliasId)
+                {
+                    _aliasAdapters.TryRemove(
+                        new KeyValuePair<uint, IModelResourceAdapter>(previousAlias.AdapterAliasId.Value, previousAlias.Adapter));
+                }
+
+                if (previousAlias.RenderingAliasId.HasValue &&
+                    previousAlias.RenderingAsset != null &&
+                    previousAlias.RenderingAliasId != newRenderingAliasId)
+                {
+                    _aliasRenderingDictionary.TryRemove(
+                        new KeyValuePair<uint, IAssetWithModel>(previousAlias.RenderingAliasId.Value, previousAlias.RenderingAsset));
+                }
+            }
+
+            if (newAdapterAliasId.HasValue || (newRenderingAliasId.HasValue && withModel != null))
+            {
+                _primaryRegisteredAliases[primaryId] = new AliasRegistration(
+                    newAdapterAliasId,
+                    modelAdapter,
+                    newRenderingAliasId,
+                    withModel);
+            }
+            else
+            {
+                _primaryRegisteredAliases.Remove(primaryId);
+            }
+
+            Interlocked.Increment(ref _version);
         }
 
         if (replacedPrimary is IGpuResourceOwner replacedPrimaryGpuOwner)
             replacedPrimaryGpuOwner.ReleaseGpuResources();
-        if (replacedAlias is IGpuResourceOwner replacedAliasGpuOwner)
-            replacedAliasGpuOwner.ReleaseGpuResources();
 
         if (modelAdapter is ITrackedGpuResourceOwner trackedGpuOwner)
             trackedGpuOwner.TrackCurrentGpuResourceIfUnset(_gpuResources);
 
-        return hasDistinctAlias ? aliasId : 0u;
+        return newAdapterAliasId ?? 0u;
     }
 
     public void Remove(IModelResourceAdapter modelAdapter)
@@ -101,32 +171,27 @@ internal sealed class ModelAdapterRegistry
         if (modelAdapter == null)
             return;
 
-        bool removedPrimary = _modelAdapters.TryRemove(
-            new KeyValuePair<uint, IModelResourceAdapter>(modelAdapter.AssetID, modelAdapter));
-        bool removedAlias = false;
-        uint aliasId = 0;
-        if (modelAdapter.FileNameWithoutExtension != null)
+        bool removedPrimary;
+        lock (_mutationLock)
         {
-            aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
-            if (aliasId != modelAdapter.AssetID)
+            removedPrimary = _primaryAdapters.TryRemove(
+                new KeyValuePair<uint, IModelResourceAdapter>(modelAdapter.AssetID, modelAdapter));
+
+            if (removedPrimary)
             {
-                removedAlias = _modelAdapters.TryRemove(
-                    new KeyValuePair<uint, IModelResourceAdapter>(aliasId, modelAdapter));
+                EvictTrackedAliasLocked(modelAdapter.AssetID);
+
+                if (modelAdapter.TargetAsset is IAssetWithModel withModel)
+                {
+                    _primaryRenderingDictionary.TryRemove(
+                        new KeyValuePair<uint, IAssetWithModel>(withModel.assetID, withModel));
+                }
+
+                Interlocked.Increment(ref _version);
             }
         }
 
-        if (removedPrimary || removedAlias)
-            Interlocked.Increment(ref _version);
-
-        if (modelAdapter.TargetAsset is IAssetWithModel withModel)
-        {
-            if (removedPrimary)
-                _renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(modelAdapter.AssetID, withModel));
-            if (removedAlias)
-                _renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(aliasId, withModel));
-        }
-
-        if ((removedPrimary || removedAlias) && modelAdapter is IGpuResourceOwner gpuOwner)
+        if (removedPrimary && modelAdapter is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
@@ -136,51 +201,61 @@ internal sealed class ModelAdapterRegistry
             return;
 
         IModelResourceAdapter removedPrimary = null;
-        if (_modelAdapters.TryGetValue(withModel.assetID, out var currentPrimary) &&
-            ReferenceEquals(currentPrimary.TargetAsset, withModel) &&
-            _modelAdapters.TryRemove(new KeyValuePair<uint, IModelResourceAdapter>(withModel.assetID, currentPrimary)))
+        lock (_mutationLock)
         {
-            removedPrimary = currentPrimary;
-        }
-        _renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(withModel.assetID, withModel));
-
-        IModelResourceAdapter removedAlias = null;
-        if (withModel.fileNameWithoutExtension != null)
-        {
-            uint alias = new AssetID(withModel.fileNameWithoutExtension);
-            if (alias != withModel.assetID)
+            if (_primaryAdapters.TryGetValue(withModel.assetID, out var currentPrimary) &&
+                ReferenceEquals(currentPrimary.TargetAsset, withModel) &&
+                _primaryAdapters.TryRemove(new KeyValuePair<uint, IModelResourceAdapter>(withModel.assetID, currentPrimary)))
             {
-                if (_modelAdapters.TryGetValue(alias, out var currentAlias) &&
-                    ReferenceEquals(currentAlias.TargetAsset, withModel) &&
-                    _modelAdapters.TryRemove(new KeyValuePair<uint, IModelResourceAdapter>(alias, currentAlias)))
-                {
-                    removedAlias = currentAlias;
-                }
-                _renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(alias, withModel));
+                removedPrimary = currentPrimary;
+                EvictTrackedAliasLocked(withModel.assetID);
             }
-        }
 
-        if (removedPrimary != null || removedAlias != null)
-            Interlocked.Increment(ref _version);
+            bool removedRendering = _primaryRenderingDictionary.TryRemove(
+                new KeyValuePair<uint, IAssetWithModel>(withModel.assetID, withModel));
+
+            if (removedPrimary != null || removedRendering)
+                Interlocked.Increment(ref _version);
+        }
 
         if (removedPrimary is IGpuResourceOwner removedPrimaryGpuOwner)
             removedPrimaryGpuOwner.ReleaseGpuResources();
-        if (removedAlias is IGpuResourceOwner removedAliasGpuOwner && !ReferenceEquals(removedAlias, removedPrimary))
-            removedAliasGpuOwner.ReleaseGpuResources();
+    }
+
+    private void EvictTrackedAliasLocked(uint primaryId)
+    {
+        if (!_primaryRegisteredAliases.Remove(primaryId, out var previousAlias))
+            return;
+
+        if (previousAlias.AdapterAliasId.HasValue)
+        {
+            _aliasAdapters.TryRemove(
+                new KeyValuePair<uint, IModelResourceAdapter>(previousAlias.AdapterAliasId.Value, previousAlias.Adapter));
+        }
+
+        if (previousAlias.RenderingAliasId.HasValue && previousAlias.RenderingAsset != null)
+        {
+            _aliasRenderingDictionary.TryRemove(
+                new KeyValuePair<uint, IAssetWithModel>(previousAlias.RenderingAliasId.Value, previousAlias.RenderingAsset));
+        }
     }
 
     public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>
-        _renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
+        _primaryRenderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ||
+        _aliasRenderingDictionary.TryGetValue(assetID, out value)
+            ? value
+            : null;
 
     public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID, AssetRenderer renderer, HashSet<uint> visited)
     {
         if (visited != null && visited.Contains(assetID))
             return null;
 
-        if (_modelAdapters.TryGetValue(assetID, out IModelResourceAdapter adapter))
+        if (TryPeekModelAdapter(assetID, out IModelResourceAdapter adapter))
             return adapter.GetRenderWareModelFile(renderer, visited);
 
-        return _renderingDictionary.TryGetValue(assetID, out IAssetWithModel value)
+        IAssetWithModel value = GetFromRenderingDictionary(assetID);
+        return value != null
             ? value.GetRenderWareModelFile(renderer)
             : null;
     }
@@ -199,7 +274,7 @@ internal sealed class ModelAdapterRegistry
             return;
 
         foreach (var pair in blendModes)
-            if (_modelAdapters.TryGetValue(pair.Key, out var modelAdapter))
+            if (TryPeekModelAdapter(pair.Key, out var modelAdapter))
                 modelAdapter.SetPipeline(pair.Value);
     }
 
@@ -209,7 +284,7 @@ internal sealed class ModelAdapterRegistry
             return;
 
         foreach (uint assetID in assetIDs)
-            if (_modelAdapters.TryGetValue(assetID, out var modelAdapter))
+            if (TryPeekModelAdapter(assetID, out var modelAdapter))
                 modelAdapter.ResetPipeline();
     }
 }

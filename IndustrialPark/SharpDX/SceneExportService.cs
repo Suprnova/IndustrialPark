@@ -5,7 +5,6 @@ using IndustrialPark.Models;
 using RenderWareFile;
 using SharpDX;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -57,7 +56,7 @@ internal static class SceneExportService
 {
     public static bool TryResolveExportableModel(
         AssetRenderer owner,
-        ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters,
+        IReadOnlyModelAdapterRegistry modelLookup,
         IAssetRenderAdapter renderAdapter,
         out AssetMODL modl,
         out string assetName,
@@ -76,7 +75,7 @@ internal static class SceneExportService
             ? assetName
             : GetAdapterDisplayName(renderAdapter);
 
-        if (!modelAdapters.TryGetValue(modelAssetId, out var modelAdapter))
+        if (modelLookup == null || !modelLookup.TryPeekModelAdapter(modelAssetId, out var modelAdapter))
         {
             skippedAssetName = fallbackName;
             return false;
@@ -102,10 +101,10 @@ internal static class SceneExportService
 
     public static SceneExportSnapshot CaptureSceneExportSnapshot(
         AssetRenderer owner,
-        ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters)
+        IReadOnlyModelAdapterRegistry modelLookup)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        ArgumentNullException.ThrowIfNull(modelAdapters);
+        ArgumentNullException.ThrowIfNull(modelLookup);
 
         List<SceneExportItem> items = new List<SceneExportItem>();
         List<string> failedAssets = new List<string>();
@@ -147,7 +146,7 @@ internal static class SceneExportService
                 string displayName = GetAdapterDisplayName(adapter);
                 try
                 {
-                    if (!TryResolveExportableModel(owner, modelAdapters, adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
+                    if (!TryResolveExportableModel(owner, modelLookup, adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
                     {
                         if (skippedAssetName != null)
                             skippedAssets.Add(skippedAssetName);
@@ -184,14 +183,14 @@ internal static class SceneExportService
 
     public static SceneExportResult ExportScene(
         AssetRenderer owner,
-        ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters,
+        IReadOnlyModelAdapterRegistry modelLookup,
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
         IProgress<IndustrialPark.Async.OperationProgress> progress,
         CancellationToken cancellationToken)
     {
-        SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(owner, modelAdapters);
+        SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(owner, modelLookup);
         return ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
     }
 
