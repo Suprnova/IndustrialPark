@@ -4,6 +4,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -41,11 +42,11 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             if (context.Game == GameVersion.BFBB)
-                VerifyPickupsBFBB(ref pickups);
+                VerifyPickupsBFBB(pickups);
             else if (context.Game.IsIncrediblesOrTssm())
-                VerifyPickupsMovie(ref pickups);
+                VerifyPickupsMovie(pickups);
             else if (context.Game == GameVersion.N100F)
-                VerifyPickupsScooby(ref pickups, skipSprings);
+                VerifyPickupsScooby(pickups, skipSprings);
 
             var positions = new List<Vector3>(pickups.Count);
             foreach (var host in pickups)
@@ -85,7 +86,7 @@ namespace IndustrialPark.Randomizer
             if (pickups.Count < 2)
                 return null;
 
-            VerifyPickupsScooby(ref pickups, skipSprings);
+            VerifyPickupsScooby(pickups, skipSprings);
 
             if (pickups.Count < 2)
                 return null;
@@ -182,10 +183,24 @@ namespace IndustrialPark.Randomizer
         private static bool HasBfbbMountLink(AssetHost host)
         {
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
-                return evilPickup.Links.Any(link => link.DestinationEvent == (short)BFBBEvent.Mount);
+            {
+                foreach (var link in evilPickup.Links)
+                {
+                    if (link.DestinationEvent == (short)BFBBEvent.Mount)
+                        return true;
+                }
+                return false;
+            }
 
             if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
-                return legacyPickup.Links.Any(link => link.EventSendBFBB == BFBBEvent.Mount);
+            {
+                foreach (var link in legacyPickup.Links)
+                {
+                    if (link.EventSendBFBB == BFBBEvent.Mount)
+                        return true;
+                }
+                return false;
+            }
 
             return false;
         }
@@ -204,55 +219,116 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private static void RemovePickupHostsByName(ref List<AssetHost> assets, params string[] names)
+        private static void RemovePickupHostsByName(List<AssetHost> assets, params ReadOnlySpan<string> names)
         {
-            for (int i = 0; i < assets.Count; i++)
-                foreach (string s in names)
-                    if (assets[i].AssetName.Equals(s))
+            int writeIndex = 0;
+            for (int readIndex = 0; readIndex < assets.Count; readIndex++)
+            {
+                var host = assets[readIndex];
+                string assetName = host.AssetName;
+                bool remove = false;
+                for (int j = 0; j < names.Length; j++)
+                {
+                    if (assetName.Equals(names[j]))
                     {
-                        assets.RemoveAt(i--);
+                        remove = true;
                         break;
                     }
+                }
+
+                if (!remove)
+                {
+                    if (writeIndex != readIndex)
+                        assets[writeIndex] = host;
+                    writeIndex++;
+                }
+            }
+
+            if (writeIndex < assets.Count)
+                assets.RemoveRange(writeIndex, assets.Count - writeIndex);
         }
 
-        private static void RemovePickupHostsByContains(ref List<AssetHost> assets, params string[] names)
+        private static void RemovePickupHostsByContains(List<AssetHost> assets, params ReadOnlySpan<string> names)
         {
-            for (int i = 0; i < assets.Count; i++)
-                foreach (string s in names)
-                    if (assets[i].AssetName.Contains(s))
+            int writeIndex = 0;
+            for (int readIndex = 0; readIndex < assets.Count; readIndex++)
+            {
+                var host = assets[readIndex];
+                string assetName = host.AssetName;
+                bool remove = false;
+                for (int j = 0; j < names.Length; j++)
+                {
+                    if (assetName.Contains(names[j]))
                     {
-                        assets.RemoveAt(i--);
+                        remove = true;
                         break;
                     }
+                }
+
+                if (!remove)
+                {
+                    if (writeIndex != readIndex)
+                        assets[writeIndex] = host;
+                    writeIndex++;
+                }
+            }
+
+            if (writeIndex < assets.Count)
+                assets.RemoveRange(writeIndex, assets.Count - writeIndex);
         }
 
-        private void VerifyPickupsBFBB(ref List<AssetHost> assets)
+        internal static bool ShouldRemoveBfbbHb02RedPickup(string assetName)
+        {
+            if (!assetName.Contains("RED"))
+                return false;
+
+            ReadOnlySpan<char> span = assetName.AsSpan();
+            int firstUnderscore = span.IndexOf('_');
+            if (firstUnderscore < 0)
+                throw new IndexOutOfRangeException();
+
+            span = span.Slice(firstUnderscore + 1);
+            int secondUnderscore = span.IndexOf('_');
+            if (secondUnderscore < 0)
+                throw new IndexOutOfRangeException();
+
+            span = span.Slice(secondUnderscore + 1);
+            int thirdUnderscore = span.IndexOf('_');
+            if (thirdUnderscore >= 0)
+                span = span.Slice(0, thirdUnderscore);
+
+            int shinyNum = int.Parse(span, NumberStyles.Integer, CultureInfo.CurrentCulture);
+            return shinyNum >= 32 && shinyNum <= 47 && shinyNum != 42;
+        }
+
+        private static AssetHost FindHostById(List<AssetHost> assets, uint assetId)
+        {
+            for (int i = 0; i < assets.Count; i++)
+            {
+                if (assets[i].AssetID == assetId)
+                    return assets[i];
+            }
+            return null;
+        }
+
+        internal void VerifyPickupsBFBB(List<AssetHost> assets)
         {
             switch (context.LevelName)
             {
                 case "hb01":
-                    RemovePickupHostsByName(ref assets, "GREENSHINY_PICKUP_02", "GREENSHINY_PICKUP_03", "GREENSHINY_PICKUP_18", "GREENSHINY_PICKUP_20", "YELLOWSHINY_PICKUP_21");
-                    RemovePickupHostsByContains(ref assets, "GS_MRKRABS_PICKUP", "GS_PATRICK_PICKUP");
+                    RemovePickupHostsByName(assets, "GREENSHINY_PICKUP_02", "GREENSHINY_PICKUP_03", "GREENSHINY_PICKUP_18", "GREENSHINY_PICKUP_20", "YELLOWSHINY_PICKUP_21");
+                    RemovePickupHostsByContains(assets, "GS_MRKRABS_PICKUP", "GS_PATRICK_PICKUP");
                     break;
                 case "hb02":
-                    for (int i = 0; i < assets.Count; i++)
-                        if (assets[i].AssetName.Contains("RED"))
-                        {
-                            int shinyNum = Convert.ToInt32(assets[i].AssetName.Split('_')[2]);
-                            if (shinyNum >= 32 && shinyNum <= 47 && shinyNum != 42)
-                            {
-                                assets.RemoveAt(i);
-                                i--;
-                            }
-                        }
+                    assets.RemoveAll(static host => ShouldRemoveBfbbHb02RedPickup(host.AssetName));
                     break;
                 case "bb01":
-                    RemovePickupHostsByName(ref assets, "SHINY_RED_018", "SHINY_RED_019");
+                    RemovePickupHostsByName(assets, "SHINY_RED_018", "SHINY_RED_019");
                     break;
                 case "gl01":
-                    RemovePickupHostsByName(ref assets, "SHINY_YELLOW_004");
+                    RemovePickupHostsByName(assets, "SHINY_YELLOW_004");
                     uint goldenSpatulaId = BKDRHash.Calculate("GOLDENSPATULA_04");
-                    var existingSpatula = assets.FirstOrDefault(p => p.AssetID == goldenSpatulaId);
+                    var existingSpatula = FindHostById(assets, goldenSpatulaId);
                     if (existingSpatula != null && TryGetPickupPosition(existingSpatula, out var existingPos))
                     {
                         SetPickupPosition(existingSpatula, new Vector3(existingPos.X, existingPos.Y + 2f, existingPos.Z));
@@ -274,7 +350,7 @@ namespace IndustrialPark.Randomizer
                             evil => evil.Links.Clear(),
                             legacy => legacy.Links = []))
                     {
-                        var targetEntry = assets.FirstOrDefault(p => p.AssetID == 0xF70F6FEEu);
+                        var targetEntry = FindHostById(assets, 0xF70F6FEEu);
                         if (targetEntry != null)
                         {
                             EnableAndShowPickup(targetEntry);
@@ -291,25 +367,18 @@ namespace IndustrialPark.Randomizer
                     }
                     break;
                 case "sm02":
-                    RemovePickupHostsByName(ref assets, "PU_SHINY_RED", "PU_SHINY_GREEN", "PU_SHINY_YELLOW", "PU_SHINY_BLUE", "PU_SHINY_PURPLE");
+                    RemovePickupHostsByName(assets, "PU_SHINY_RED", "PU_SHINY_GREEN", "PU_SHINY_YELLOW", "PU_SHINY_BLUE", "PU_SHINY_PURPLE");
                     break;
                 case "jf01":
                 case "bc01":
                 case "rb03":
                 case "sm01":
-                    for (int i = 0; i < assets.Count; i++)
-                    {
-                        if (HasBfbbMountLink(assets[i]))
-                        {
-                            assets.RemoveAt(i);
-                            i--;
-                        }
-                    }
+                    assets.RemoveAll(static host => HasBfbbMountLink(host));
                     break;
             }
         }
 
-        private void VerifyPickupsMovie(ref List<AssetHost> assets)
+        internal void VerifyPickupsMovie(List<AssetHost> assets)
         {
             switch (context.LevelName)
             {
@@ -329,36 +398,33 @@ namespace IndustrialPark.Randomizer
                 case "sc02":
                 case "tr01":
                 case "tt02":
-                    for (int i = 0; i < assets.Count; i++)
-                        if (TryGetPickupHash(assets[i], out var pickupHash) && pickupHash == 0x60F808B7u)
-                            assets.RemoveAt(i--);
+                    assets.RemoveAll(static host => TryGetPickupHash(host, out var pickupHash) && pickupHash == 0x60F808B7u);
                     break;
             }
         }
 
-        private void VerifyPickupsScooby(ref List<AssetHost> assets, bool skipSprings)
+        internal void VerifyPickupsScooby(List<AssetHost> assets, bool skipSprings)
         {
             switch (context.LevelName)
             {
                 case "e002":
-                    RemovePickupHostsByContains(ref assets, "SLIPPERS");
-                    RemovePickupHostsByContains(ref assets, "LAMPSHADE");
+                    RemovePickupHostsByContains(assets, "SLIPPERS", "LAMPSHADE");
                     break;
                 case "f010" when skipSprings:
-                    RemovePickupHostsByContains(ref assets, "SPRINGS");
+                    RemovePickupHostsByContains(assets, "SPRINGS");
                     break;
                 case "g009":
-                    RemovePickupHostsByContains(ref assets, "FLOAT");
+                    RemovePickupHostsByContains(assets, "FLOAT");
                     break;
                 case "o008":
-                    RemovePickupHostsByContains(ref assets, "BOOTS");
+                    RemovePickupHostsByContains(assets, "BOOTS");
                     break;
                 case "w028":
-                    RemovePickupHostsByContains(ref assets, "GUMMACHINE");
+                    RemovePickupHostsByContains(assets, "GUMMACHINE");
                     break;
             }
             if (DontRandomizeKeys.Contains(context.LevelName))
-                assets.RemoveAll(entry => TryGetPickupHash(entry, out var pickupHash) && pickupHash == 0x6F24CBD8u);
+                assets.RemoveAll(static entry => TryGetPickupHash(entry, out var pickupHash) && pickupHash == 0x6F24CBD8u);
         }
     }
 }
