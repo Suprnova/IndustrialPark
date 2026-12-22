@@ -52,6 +52,8 @@ public partial class ArchiveEditor
                 CloseAssetEditor = host => Program.EditorManager?.CloseEditor(host),
                 AddAssetToHistory = host => historyManager?.AddAsset(host),
                 RemoveAssetFromHistory = assetID => historyManager?.RemoveAsset(assetID),
+                IsHostSelected = host => selectionManager?.IsSelected(host) == true,
+                SelectHost = host => selectionManager?.Select(host),
                 UnselectHost = host => selectionManager?.Unselect(host),
                 RemoveTexture = (name, arch, assetID) => Program.TextureManager.RemoveTexture(name, arch, assetID),
                 OnHostPropertyChanged = AssetPropertyChanged,

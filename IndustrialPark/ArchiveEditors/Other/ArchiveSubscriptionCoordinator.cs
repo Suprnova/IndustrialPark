@@ -19,6 +19,8 @@ public sealed class ArchiveEventSyncAdapters
     public Action<AssetHost> CloseAssetEditor { get; init; }
     public Action<AssetHost> AddAssetToHistory { get; init; }
     public Action<uint> RemoveAssetFromHistory { get; init; }
+    public Func<AssetHost, bool> IsHostSelected { get; init; }
+    public Action<AssetHost> SelectHost { get; init; }
     public Action<AssetHost> UnselectHost { get; init; }
     public Action<string, Archive, uint> RemoveTexture { get; init; }
     public Action<AssetHost, bool> OnHostPropertyChanged { get; init; }
@@ -119,6 +121,8 @@ public static class ArchiveSubscriptionCoordinator
         archive.Subscriber.SubscribeToLayerAssetAdded((_, assetID) => notify(ArchiveRefreshKind.LayerMetadata, assetID, true, null));
         archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => notify(ArchiveRefreshKind.LayerMetadata, assetID, false, null));
 
+        var pendingSwappedSelectedAssetIds = new HashSet<uint>();
+
         archive.Subscriber.SubscribeToHostAdded(host =>
             MarshalToUiThread(adapters.RunOnUiThread, () =>
             {
@@ -135,6 +139,9 @@ public static class ArchiveSubscriptionCoordinator
                     refreshKind |= ArchiveRefreshKind.ReferencedTransforms;
                 }
 
+                if (pendingSwappedSelectedAssetIds.Remove(host.AssetID))
+                    adapters.SelectHost?.Invoke(host);
+
                 notify(refreshKind, host.AssetID, true, host.AssetName);
                 adapters.TryRebindAssetEditor?.Invoke(archive, host);
                 adapters.AddAssetToHistory?.Invoke(host);
@@ -147,6 +154,12 @@ public static class ArchiveSubscriptionCoordinator
                 if (adapters.IsArchiveActive?.Invoke(archive) == false)
                     return;
 
+                bool isDataSwap = adapters.IsAssetDataSwap?.Invoke(archive, host) == true;
+                if (isDataSwap && adapters.IsHostSelected?.Invoke(host) == true)
+                    pendingSwappedSelectedAssetIds.Add(host.AssetID);
+                else
+                    pendingSwappedSelectedAssetIds.Remove(host.AssetID);
+
                 referencedTransformIndex?.UntrackHost(host);
                 UntrackHostPropertySubscription(subscriptions, host);
                 notify(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
@@ -154,7 +167,7 @@ public static class ArchiveSubscriptionCoordinator
                 adapters.RemoveAssetFromHistory?.Invoke(host.AssetID);
                 if (host.LegacyAsset is AssetRWTX rwtx)
                     adapters.RemoveTexture?.Invoke(rwtx.Name, archive, rwtx.assetID);
-                if (adapters.IsAssetDataSwap?.Invoke(archive, host) != true)
+                if (!isDataSwap)
                     adapters.CloseAssetEditor?.Invoke(host);
             }));
 
