@@ -21,9 +21,18 @@ public class ArchiveSnapshotReferenceIndexTests
     {
         private readonly List<Archive> openArchives = [];
 
+        public int OpenArchivesEnumerationCount { get; private set; }
+
         public void Register(Archive archive) => openArchives.Add(archive);
 
-        public IEnumerable<Archive> OpenArchives => openArchives;
+        public IEnumerable<Archive> OpenArchives => EnumerateOpenArchives();
+
+        private IEnumerable<Archive> EnumerateOpenArchives()
+        {
+            OpenArchivesEnumerationCount++;
+            foreach (var archive in openArchives)
+                yield return archive;
+        }
 
         public Archive FindArchiveContainingAsset(uint assetID) =>
             openArchives.FirstOrDefault(a => a.ContainsAsset(assetID));
@@ -655,6 +664,228 @@ public class ArchiveSnapshotReferenceIndexTests
         {
             archive250.Dispose();
             archive500.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LiveVerifyArchive_MatchesSnapshotVerificationByteForByte_AcrossMediaFallbackTypesAndEvilHop()
+    {
+        var workspace = new MultiArchiveWorkspaceHost();
+        var archiveHost = new HeadlessArchiveHost(workspace: workspace);
+        var targetArchive = CreateHeadlessArchive(archiveHost);
+        var otherArchive = CreateHeadlessArchive(archiveHost);
+        workspace.Register(targetArchive);
+        workspace.Register(otherArchive);
+
+        try
+        {
+            // Media hosts in targetArchive
+            var localPlatModel = new AssetMODL("LOCAL_PLAT_MODEL", CreateWorldPayloadWithTextureReference("local_model_tex")) { assetID = 0x01000001u };
+            var crossPlatModel = new AssetMODL("CROSS_PLAT_MODEL", CreateWorldPayloadWithTextureReference("missing_model_tex")) { assetID = 0x01000002u };
+            var csnRefModel = new AssetMODL("CSN_REF_MODEL", []) { assetID = 0x01000003u };
+            var csnEmbeddedOnlyModel = new AssetMODL("CSN_EMBEDDED_ONLY_MODEL", []) { assetID = 0x01000004u };
+            var dscoRefModel = new AssetMODL("DISCO_TILE_WHITE", []);
+            var textRefModel = new AssetMODL("TEXT_INSERT_TARGET", []);
+            var unusedModel = new AssetMODL("UNUSED_MODEL", []) { assetID = 0x01000099u };
+
+            var localModelTex = CreateSyntheticTextureAsset("local_model_tex.RW3");
+            var crdtTexRef = CreateSyntheticTextureAsset("CRDT_TEX_REF");
+            crdtTexRef.assetID = 0x02000001u;
+            var crdtTextboxOnlyTex = CreateSyntheticTextureAsset("CRDT_TEXTBOX_ONLY_TEX");
+            crdtTextboxOnlyTex.assetID = 0x02000002u;
+            var rwModelTexRef = CreateSyntheticTextureAsset("rw_model_tex.RW3");
+            var unusedTex = CreateSyntheticTextureAsset("UNUSED_TEX");
+            unusedTex.assetID = 0x02000099u;
+
+            var usedBsp = new AssetJSP("USED_BSP", AssetType.BSP, []) { assetID = 0x03000001u };
+            var unusedBsp = new AssetJSP("UNUSED_BSP", AssetType.BSP, []) { assetID = 0x03000099u };
+
+            var usedJsp = new AssetJSP("USED_JSP", AssetType.JSP, []) { assetID = 0x04000001u };
+            var unusedJsp = new AssetJSP("UNUSED_JSP", AssetType.JSP, []) { assetID = 0x04000099u };
+
+            IpAsset[] mediaAssets =
+            [
+                localPlatModel, crossPlatModel, csnRefModel, csnEmbeddedOnlyModel,
+                dscoRefModel, textRefModel, unusedModel,
+                localModelTex, crdtTexRef, crdtTextboxOnlyTex, rwModelTexRef, unusedTex,
+                usedBsp, unusedBsp, usedJsp, unusedJsp
+            ];
+
+            foreach (var asset in mediaAssets)
+                targetArchive.AddNewAsset(asset, 0);
+
+            // Local EvilHop assets (valid reference + broken reference)
+            var localPlat = new PlatformAsset
+            {
+                Id = new AssetId(0x50000001u),
+                Name = "LOCAL_PLAT"
+            };
+            ((IHasModel)localPlat).ModelId = new AssetId(localPlatModel.assetID);
+            localPlat.Links.Add(new EvilHop.Assets.Link
+            {
+                SourceEvent = 1,
+                DestinationEvent = 2,
+                DestinationAssetId = new AssetId(0xDEADBEEFu)
+            });
+            targetArchive.AddNewAssetHost(AssetHost.FromEvilHop(localPlat, GameVersion.BFBB, Platform.GameCube), 0);
+
+            // Cross-archive EvilHop reference (model + BSP link)
+            var crossPlat = new PlatformAsset
+            {
+                Id = new AssetId(0x50000002u),
+                Name = "CROSS_PLAT"
+            };
+            ((IHasModel)crossPlat).ModelId = new AssetId(crossPlatModel.assetID);
+            crossPlat.Links.Add(new EvilHop.Assets.Link
+            {
+                SourceEvent = 1,
+                DestinationEvent = 2,
+                DestinationAssetId = new AssetId(usedBsp.assetID)
+            });
+            otherArchive.AddNewAssetHost(AssetHost.FromEvilHop(crossPlat, GameVersion.BFBB, Platform.GameCube), 0);
+
+            // Fallback reference types in otherArchive
+            var crdt = new AssetCRDT("TEST_CRDT", GameVersion.BFBB)
+            {
+                Sections =
+                [
+                    new CreditsEntry
+                    {
+                        Presets =
+                        [
+                            new CreditsPreset
+                            {
+                                PresetType = PresetType.Texture,
+                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTexRef.assetID }
+                            },
+                            new CreditsPreset
+                            {
+                                PresetType = PresetType.Textbox,
+                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTextboxOnlyTex.assetID }
+                            }
+                        ]
+                    }
+                ]
+            };
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(crdt, Platform.GameCube), 0);
+
+            var csn = CreateSyntheticCutscene(csnRefModel.assetID, csnEmbeddedOnlyModel.assetID);
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(csn, Platform.GameCube), 0);
+
+            var jspInfo = new AssetJSP_INFO("TEST_JSP_INFO", GameVersion.BFBB, Platform.GameCube)
+            {
+                JSP_AssetIDs = [usedJsp.assetID]
+            };
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(jspInfo, Platform.GameCube), 0);
+
+            var dsco = new AssetDSCO("TEST_DSCO")
+            {
+                TileName_FirstWhite = "DISCO_TILE_WHITE"
+            };
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(dsco, Platform.GameCube), 0);
+
+            var rwModelReferencer = new AssetMODL("RW_MODEL_REFERENCER", CreateWorldPayloadWithTextureReference("rw_model_tex"));
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(rwModelReferencer, Platform.GameCube), 0);
+
+            var textReferencer = new AssetTEXT("TEST_TEXT")
+            {
+                Text = "Hello {insert:TEXT_INSERT_TARGET} world"
+            };
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(textReferencer, Platform.GameCube), 0);
+
+            var animV1 = CreateSyntheticAnimV1();
+            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(animV1, Platform.GameCube), 0);
+
+            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(targetArchive);
+            string snapshotReport = ArchiveTransformer.VerifyArchive(
+                snapshot,
+                progress: null,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            int enumCountBefore = workspace.OpenArchivesEnumerationCount;
+            string liveReport = targetArchive.Transformer.VerifyArchive(
+                progress: null,
+                cancellationToken: TestContext.Current.CancellationToken);
+            int enumCountDelta = workspace.OpenArchivesEnumerationCount - enumCountBefore;
+
+            Assert.Equal(snapshotReport, liveReport);
+            Assert.Equal(1, enumCountDelta);
+
+            Assert.Contains("UNUSED_MODEL: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("CSN_EMBEDDED_ONLY_MODEL: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("UNUSED_TEX: Texture appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("CRDT_TEXTBOX_ONLY_TEX: Texture appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("UNUSED_BSP: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("UNUSED_JSP: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("Texture missing_model_tex referenced by model was not found.", liveReport, StringComparison.Ordinal);
+            Assert.Contains("0xDEADBEEF", liveReport, StringComparison.Ordinal);
+
+            Assert.DoesNotContain("LOCAL_PLAT_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("CROSS_PLAT_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("CSN_REF_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("DISCO_TILE_WHITE: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("TEXT_INSERT_TARGET: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("CRDT_TEX_REF: Texture appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("rw_model_tex.RW3: Texture appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("local_model_tex.RW3: Texture appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("[BSP] USED_BSP: Model appears unused", liveReport, StringComparison.Ordinal);
+            Assert.DoesNotContain("[JSP] USED_JSP: Model appears unused", liveReport, StringComparison.Ordinal);
+        }
+        finally
+        {
+            targetArchive.Dispose();
+            otherArchive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LiveVerifyArchive_BuildsReferenceIndexOncePerRun_AndScalesAllocationsLinearly()
+    {
+        var (archive200, workspace200) = BuildSyntheticArchive(200);
+        var (archive1000, workspace1000) = BuildSyntheticArchive(1000);
+
+        try
+        {
+            // Verify OpenArchiveReferenceIndex is built exactly once per live VerifyArchive call
+            int before200 = workspace200.OpenArchivesEnumerationCount;
+            string report200First = archive200.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+            int after200First = workspace200.OpenArchivesEnumerationCount;
+            string report200Second = archive200.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+            int after200Second = workspace200.OpenArchivesEnumerationCount;
+
+            Assert.Equal(1, after200First - before200);
+            Assert.Equal(1, after200Second - after200First);
+            Assert.Equal(report200First, report200Second);
+
+            int before1000 = workspace1000.OpenArchivesEnumerationCount;
+            string report1000 = archive1000.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+            Assert.Equal(1, workspace1000.OpenArchivesEnumerationCount - before1000);
+            Assert.NotEmpty(report1000);
+
+            // Verify linear GC allocation scaling from N=200 to N=1000 (5x size)
+            long alloc200 = MeasureMedianAllocatedBytes(() =>
+            {
+                string output = archive200.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+                Assert.NotEmpty(output);
+            });
+            long alloc1000 = MeasureMedianAllocatedBytes(() =>
+            {
+                string output = archive1000.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+                Assert.NotEmpty(output);
+            });
+
+            double perAsset200 = (double)alloc200 / 200.0;
+            double perAsset1000 = (double)alloc1000 / 1000.0;
+            double perAssetGrowth = perAsset1000 / perAsset200;
+
+            Assert.True(
+                perAssetGrowth <= 1.5,
+                $"Expected per-asset GC allocation growth <= 1.5x from N=200 to N=1000, got {perAssetGrowth:F2}x (N=200: {alloc200:N0} B [{perAsset200:F1} B/asset], N=1000: {alloc1000:N0} B [{perAsset1000:F1} B/asset]).");
+        }
+        finally
+        {
+            archive200.Dispose();
+            archive1000.Dispose();
         }
     }
 }

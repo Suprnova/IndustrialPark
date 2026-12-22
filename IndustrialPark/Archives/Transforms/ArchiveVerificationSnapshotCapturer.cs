@@ -10,7 +10,7 @@ public static class ArchiveVerificationSnapshotCapturer
 {
     private static readonly ConcurrentDictionary<AssetType, string> AssetTypeSortNameCache = new();
 
-    private static string GetAssetTypeSortName(AssetType assetType) =>
+    internal static string GetAssetTypeSortName(AssetType assetType) =>
         AssetTypeSortNameCache.GetOrAdd(assetType, static type => type.ToString());
 
     public static ArchiveVerificationSnapshot Capture(
