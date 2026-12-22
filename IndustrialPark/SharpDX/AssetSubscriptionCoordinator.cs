@@ -208,6 +208,24 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
             return _activeSubscriptionCountsByAssetId.TryGetValue(assetId, out int count) ? count : 0;
     }
 
+    public int RegisteredArchiveCount
+    {
+        get
+        {
+            lock (_subscriptionLock)
+                return _archiveSubscriptions.Count;
+        }
+    }
+
+    public bool IsArchiveRegistered(Archive archive)
+    {
+        if (archive == null)
+            return false;
+
+        lock (_subscriptionLock)
+            return _archiveSubscriptions.ContainsKey(archive);
+    }
+
     public bool HasActiveSubscriptionForAssetId(uint assetId)
     {
         lock (_subscriptionLock)

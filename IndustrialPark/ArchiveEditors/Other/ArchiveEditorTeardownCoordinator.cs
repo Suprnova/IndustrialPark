@@ -15,6 +15,7 @@ public sealed class ArchiveEditorTeardownCoordinator
     private readonly Action disposeCoordinators;
     private readonly Func<Action, bool> tryPostToUiThread;
     private readonly Action onDeferredArchiveDisposalSkipped;
+    private readonly Action unregisterArchiveSubscriptions;
 
     private bool isClosing;
     private bool uiResourcesDisposed;
@@ -32,7 +33,8 @@ public sealed class ArchiveEditorTeardownCoordinator
         Action<bool> disposeArchiveAndSubscriptions,
         Action disposeCoordinators,
         Func<Action, bool> tryPostToUiThread = null,
-        Action onDeferredArchiveDisposalSkipped = null)
+        Action onDeferredArchiveDisposalSkipped = null,
+        Action unregisterArchiveSubscriptions = null)
     {
         this.hasActiveOperation = hasActiveOperation ?? (() => false);
         this.cancelOperations = cancelOperations;
@@ -42,6 +44,7 @@ public sealed class ArchiveEditorTeardownCoordinator
         this.disposeCoordinators = disposeCoordinators;
         this.tryPostToUiThread = tryPostToUiThread;
         this.onDeferredArchiveDisposalSkipped = onDeferredArchiveDisposalSkipped;
+        this.unregisterArchiveSubscriptions = unregisterArchiveSubscriptions;
     }
 
     public bool IsClosing
@@ -254,7 +257,14 @@ public sealed class ArchiveEditorTeardownCoordinator
             archiveDisposed = true;
         }
 
-        disposeArchiveAndSubscriptions?.Invoke(showProgressBar);
+        try
+        {
+            disposeArchiveAndSubscriptions?.Invoke(showProgressBar);
+        }
+        finally
+        {
+            unregisterArchiveSubscriptions?.Invoke();
+        }
     }
 
     private void DisposeCoordinatorsOnce()

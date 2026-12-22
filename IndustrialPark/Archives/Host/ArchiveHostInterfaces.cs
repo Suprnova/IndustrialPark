@@ -60,6 +60,8 @@ public interface IArchiveWorkspaceHost
     void CloseAssetEditor(AssetHost host) => CloseAssetEditor(host?.LegacyAsset);
 
     void RegisterArchiveSubscriptions(Archive archive);
+
+    void UnregisterArchiveSubscriptions(Archive archive) { }
 }
 
 public interface IArchiveDisplaySink
@@ -78,6 +80,8 @@ public interface IArchiveDisplaySink
     void AddToJspNodeInfos(uint jspAssetID, xJSPNodeInfo[] nodeInfo);
 
     void RegisterArchiveSubscriptions(Archive archive);
+
+    void UnregisterArchiveSubscriptions(Archive archive) { }
 }
 
 public interface IRaycastProvider

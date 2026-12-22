@@ -19,8 +19,15 @@ public class NameRepository
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializer Serializer = JsonSerializer.CreateDefault();
 
+    private sealed record ArchiveSubscriptionHandlers(
+        Action<AssetHost> HostAdded,
+        AssetRepository.HostRemovedHandler HostRemoved);
+
     private readonly Dictionary<uint, string> nameDictionary;
     private readonly object saveLock = new();
+    private readonly object subscriptionLock = new();
+    private readonly Dictionary<Archive, ArchiveSubscriptionHandlers> archiveSubscriptions =
+        new(ReferenceEqualityComparer.Instance);
 
     public bool Persistent { get; set; } = true;
 
@@ -65,19 +72,71 @@ public class NameRepository
 
     public void RegisterSubscriptions(Archive archive)
     {
-        archive.Subscriber.SubscribeToHostAdded((host) => {
-            Add(host.AssetID, host.AssetName);
-            if (host.Game >= GameVersion.Incredibles && AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
-                Add(new AssetID(alias), alias);
-        });
+        if (archive == null)
+            return;
 
-        archive.Subscriber.SubscribeToHostRemoved((host, isDisposing) => {
-            if (Persistent && isDisposing)
+        Action<AssetHost> hostAddedHandler;
+        AssetRepository.HostRemovedHandler hostRemovedHandler;
+        lock (subscriptionLock)
+        {
+            if (archiveSubscriptions.ContainsKey(archive))
                 return;
-            Remove(host.AssetID);
-            if (AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
-                Remove(new AssetID(alias));
-        });
+
+            hostAddedHandler = host =>
+            {
+                Add(host.AssetID, host.AssetName);
+                if (host.Game >= GameVersion.Incredibles && AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
+                    Add(new AssetID(alias), alias);
+            };
+
+            hostRemovedHandler = (host, isDisposing) =>
+            {
+                if (Persistent && isDisposing)
+                    return;
+                Remove(host.AssetID);
+                if (AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
+                    Remove(new AssetID(alias));
+            };
+
+            archiveSubscriptions[archive] = new ArchiveSubscriptionHandlers(hostAddedHandler, hostRemovedHandler);
+        }
+
+        archive.Subscriber.SubscribeToHostAdded(hostAddedHandler);
+        archive.Subscriber.SubscribeToHostRemoved(hostRemovedHandler);
+    }
+
+    public void UnregisterSubscriptions(Archive archive)
+    {
+        if (archive == null)
+            return;
+
+        ArchiveSubscriptionHandlers handlers;
+        lock (subscriptionLock)
+        {
+            if (!archiveSubscriptions.Remove(archive, out handlers))
+                return;
+        }
+
+        archive.Subscriber.UnsubscribeFromHostAdded(handlers.HostAdded);
+        archive.Subscriber.UnsubscribeFromHostRemoved(handlers.HostRemoved);
+    }
+
+    internal int RegisteredArchiveCount
+    {
+        get
+        {
+            lock (subscriptionLock)
+                return archiveSubscriptions.Count;
+        }
+    }
+
+    internal bool IsArchiveRegistered(Archive archive)
+    {
+        if (archive == null)
+            return false;
+
+        lock (subscriptionLock)
+            return archiveSubscriptions.ContainsKey(archive);
     }
 
     public static string PathToNameRepository => Path.Combine(MainForm.PathToUserFolder, "name_repository.json");

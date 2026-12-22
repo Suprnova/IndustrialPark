@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using System;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -19,6 +20,7 @@ public sealed class ArchiveDisposalContext
     public Action BeforeDispose { get; init; }
     public Action BeginTextureUpdates { get; init; }
     public Action DisposeArchive { get; init; }
+    public Action UnregisterSubscriptions { get; init; }
     public Action EndTextureUpdates { get; init; }
     public Action AfterDisposeCleanup { get; init; }
 }
@@ -31,6 +33,25 @@ public interface IArchiveDisposalCoordinator
 public sealed class ArchiveDisposalCoordinator : IArchiveDisposalCoordinator
 {
     public static ArchiveDisposalCoordinator Instance { get; } = new();
+
+    public static void UnregisterArchiveSubscriptions(Archive archive)
+    {
+        if (archive == null)
+            return;
+
+        IArchiveHost host = archive.Host;
+        if (host == null)
+            return;
+
+        try
+        {
+            host.Display?.UnregisterArchiveSubscriptions(archive);
+        }
+        finally
+        {
+            host.Workspace?.UnregisterArchiveSubscriptions(archive);
+        }
+    }
 
     public void Dispose(ArchiveDisposalContext context)
     {
@@ -66,26 +87,33 @@ public sealed class ArchiveDisposalCoordinator : IArchiveDisposalCoordinator
         {
             try
             {
-                if (textureUpdatesBegun)
-                    context.EndTextureUpdates?.Invoke();
+                context.UnregisterSubscriptions?.Invoke();
             }
             finally
             {
                 try
                 {
-                    context.AfterDisposeCleanup?.Invoke();
+                    if (textureUpdatesBegun)
+                        context.EndTextureUpdates?.Invoke();
                 }
                 finally
                 {
-                    if (progress != null)
+                    try
                     {
-                        try
+                        context.AfterDisposeCleanup?.Invoke();
+                    }
+                    finally
+                    {
+                        if (progress != null)
                         {
-                            progress.Close();
-                        }
-                        finally
-                        {
-                            progress.Dispose();
+                            try
+                            {
+                                progress.Close();
+                            }
+                            finally
+                            {
+                                progress.Dispose();
+                            }
                         }
                     }
                 }

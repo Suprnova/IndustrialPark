@@ -66,6 +66,8 @@ public sealed class HeadlessArchiveWorkspaceHost : IArchiveWorkspaceHost
     public void CloseAssetEditor(AssetHost host) { }
 
     public void RegisterArchiveSubscriptions(Archive archive) { }
+
+    public void UnregisterArchiveSubscriptions(Archive archive) { }
 }
 
 public sealed class HeadlessArchiveDisplaySink : IArchiveDisplaySink
@@ -87,6 +89,8 @@ public sealed class HeadlessArchiveDisplaySink : IArchiveDisplaySink
     public void AddToJspNodeInfos(uint jspAssetID, xJSPNodeInfo[] nodeInfo) { }
 
     public void RegisterArchiveSubscriptions(Archive archive) { }
+
+    public void UnregisterArchiveSubscriptions(Archive archive) { }
 }
 
 public sealed class HeadlessRaycastProvider : IRaycastProvider

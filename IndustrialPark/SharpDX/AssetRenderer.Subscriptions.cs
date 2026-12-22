@@ -122,6 +122,12 @@ public partial class AssetRenderer
     internal int GetActiveSubscriptionCount(uint assetId) =>
         subscriptionCoordinator.GetActiveSubscriptionCount(assetId);
 
+    internal int RegisteredArchiveSubscriptionCount =>
+        subscriptionCoordinator.RegisteredArchiveCount;
+
+    internal bool IsArchiveRegistered(Archive archive) =>
+        subscriptionCoordinator.IsArchiveRegistered(archive);
+
     internal void CreateHostSubscriptionComponents(
         AssetHost host,
         out IAssetRenderAdapter renderAdapter,

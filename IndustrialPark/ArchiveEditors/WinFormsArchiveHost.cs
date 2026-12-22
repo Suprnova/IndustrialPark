@@ -161,6 +161,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
 
         public void RegisterArchiveSubscriptions(Archive archive) =>
             Program.NameRepository?.RegisterSubscriptions(archive);
+
+        public void UnregisterArchiveSubscriptions(Archive archive) =>
+            Program.NameRepository?.UnregisterSubscriptions(archive);
     }
 
     private sealed class WinFormsArchiveDisplaySink : IArchiveDisplaySink
@@ -184,6 +187,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
 
         public void RegisterArchiveSubscriptions(Archive archive) =>
             Program.Renderer?.Assets.RegisterSubscriptions(archive);
+
+        public void UnregisterArchiveSubscriptions(Archive archive) =>
+            Program.Renderer?.Assets.UnregisterSubscriptions(archive);
     }
 
     private sealed class WinFormsRaycastProvider : IRaycastProvider

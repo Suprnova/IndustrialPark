@@ -206,7 +206,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
             disposeCoordinators: DisposeAsyncCoordinators,
             tryPostToUiThread: TryPostDeferredTeardownToUiThread,
-            onDeferredArchiveDisposalSkipped: OnDeferredArchiveDisposalSkipped);
+            onDeferredArchiveDisposalSkipped: OnDeferredArchiveDisposalSkipped,
+            unregisterArchiveSubscriptions: () => ArchiveDisposalCoordinator.UnregisterArchiveSubscriptions(archive));
         asyncOperationHost = new AsyncProgressOperationHost(
             setUiEnabled: SyncEditorUiEnabled,
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
