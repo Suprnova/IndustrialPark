@@ -177,6 +177,61 @@ public class AsyncProgressCoordinatorTests
     }
 
     [Fact]
+    public async Task RunAsync_CancelRequested_KeepsDialogOpenUntilFinallyClosesIt()
+    {
+        var host = new FakeHost();
+        var factory = new FakeDialogFactory();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var coordinator = new AsyncProgressCoordinator(host, factory);
+
+        Task<AsyncProgressResult<bool>> runTask = coordinator.RunAsync(
+            "Building ISO",
+            async (_, ct) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    cancelObserved.TrySetResult();
+                    await releaseCleanup.Task.WaitAsync(TestContext.Current.CancellationToken);
+                    throw;
+                }
+            },
+            cancellable: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(factory.LastDialog);
+
+        factory.LastDialog.TriggerCancelEvent();
+        await cancelObserved.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Dialog must remain open while the operation finishes unwinding after CancelRequested.
+        Assert.False(factory.LastDialog.Closed);
+        Assert.False(factory.LastDialog.Disposed);
+        Assert.False(factory.LastDialog.IsDisposed);
+        Assert.True(coordinator.IsRunning);
+        Assert.Equal([false], host.EnabledTransitions);
+
+        releaseCleanup.TrySetResult();
+        AsyncProgressResult<bool> outcome = await runTask;
+
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.False(coordinator.IsRunning);
+        Assert.Equal([false, true], host.EnabledTransitions);
+        Assert.True(factory.LastDialog.Closed);
+        Assert.True(factory.LastDialog.Disposed);
+    }
+
+    [Fact]
     public async Task RunAsync_InvokesErrorCallbackAndCleansUpOnFailure()
     {
         var host = new FakeHost();

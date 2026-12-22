@@ -357,7 +357,7 @@ public partial class MainForm
                     if (current != null)
                     {
                         if (!current.IsDisposed)
-                            current.Close();
+                            current.CompleteAndClose();
                         current.Dispose();
                     }
                 });

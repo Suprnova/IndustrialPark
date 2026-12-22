@@ -134,6 +134,67 @@ public class ArchiveIoCoordinatorTests
     }
 
     [Fact]
+    public async Task RunAsync_CancelRequested_KeepsProgressSessionOpenUntilFinallyClosesIt()
+    {
+        var uiStates = new List<bool>();
+        FakeProgressSession session = null;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var coordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled => uiStates.Add(enabled),
+            createProgressSession: (title, cancellable) =>
+            {
+                session = new FakeProgressSession(title, cancellable);
+                return session;
+            });
+
+        Task<ArchiveIoOutcome<bool>> task = coordinator.RunAsync(
+            "Opening Archive",
+            async (_, ct) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    cancelObserved.TrySetResult();
+                    await releaseCleanup.Task.WaitAsync(TestContext.Current.CancellationToken);
+                    throw;
+                }
+            },
+            cancellable: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(session);
+
+        session.TriggerCancel();
+        await cancelObserved.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Session must remain open while the operation finishes unwinding after cancellation.
+        Assert.False(session.Closed);
+        Assert.False(session.Disposed);
+        Assert.True(coordinator.IsRunning);
+        Assert.Equal([false], uiStates);
+
+        releaseCleanup.TrySetResult();
+        ArchiveIoOutcome<bool> outcome = await task;
+
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.False(outcome.Succeeded);
+        Assert.Null(outcome.Error);
+        Assert.False(coordinator.IsRunning);
+        Assert.Equal([false, true], uiStates);
+        Assert.True(session.Closed);
+        Assert.True(session.Disposed);
+    }
+
+    [Fact]
     public async Task RunAsync_EnforcesSingleFlightExecution()
     {
         var uiStates = new List<bool>();

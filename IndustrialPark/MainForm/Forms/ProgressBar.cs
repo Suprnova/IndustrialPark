@@ -9,6 +9,9 @@ namespace IndustrialPark
     {
         private CancellationTokenSource cancellationTokenSource;
         private bool ownsCancellationTokenSource;
+        private bool isCancellable;
+        private bool allowProgrammaticClose;
+        private bool cancelRequested;
 
         public event EventHandler CancelRequested;
 
@@ -52,7 +55,17 @@ namespace IndustrialPark
             }
 
             cancellationTokenSource = cts;
+            cancelRequested = false;
             ConfigureCancelButton(cts != null);
+        }
+
+        public void CompleteAndClose()
+        {
+            if (IsDisposed)
+                return;
+
+            allowProgrammaticClose = true;
+            Close();
         }
 
         public IProgress<OperationProgress> CreateProgress() =>
@@ -117,9 +130,31 @@ namespace IndustrialPark
 
         private void ConfigureCancelButton(bool visible)
         {
+            isCancellable = visible;
             buttonCancel.Visible = visible;
             buttonCancel.Enabled = visible;
             labelLoading.Width = visible ? 277 : 360;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            switch (ProgressBarClosePolicy.EvaluateCloseAction(allowProgrammaticClose, isCancellable, e.CloseReason))
+            {
+                case ProgressBarCloseAction.BlockClose:
+                    e.Cancel = true;
+                    break;
+                case ProgressBarCloseAction.CancelOperationAndDeferClose:
+                    e.Cancel = true;
+                    RequestCancel();
+                    break;
+                case ProgressBarCloseAction.CancelOperationAndAllowClose:
+                    RequestCancel();
+                    break;
+                case ProgressBarCloseAction.AllowClose:
+                    break;
+            }
+
+            base.OnFormClosing(e);
         }
 
         private void buttonCancel_Click(object sender, EventArgs e)
@@ -129,11 +164,15 @@ namespace IndustrialPark
 
         private void RequestCancel()
         {
-            if (!buttonCancel.Visible)
+            if (!isCancellable || cancelRequested)
                 return;
 
-            buttonCancel.Enabled = false;
-            labelLoading.Text = "Cancelling...";
+            cancelRequested = true;
+            if (!IsDisposed && !Disposing)
+            {
+                buttonCancel.Enabled = false;
+                labelLoading.Text = "Cancelling...";
+            }
 
             try
             {

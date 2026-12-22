@@ -100,7 +100,7 @@ internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
         closed = true;
         showTimer.Dispose();
         if (!progressBar.IsDisposed)
-            progressBar.Close();
+            progressBar.CompleteAndClose();
     }
 
     public void Dispose()

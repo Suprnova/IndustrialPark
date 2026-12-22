@@ -269,7 +269,7 @@ namespace IndustrialPark.Randomizer
                 try
                 {
                     if (progressBar.IsHandleCreated)
-                        progressBar.Close();
+                        progressBar.CompleteAndClose();
                 }
                 catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }
