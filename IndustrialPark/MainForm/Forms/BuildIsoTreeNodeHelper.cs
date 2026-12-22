@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -150,61 +149,143 @@ namespace IndustrialPark
 
         public static void CheckAllChildNodes(TreeNode node)
         {
-            if (node == null)
+            if (node == null || node.GetNodeCount(false) == 0)
                 return;
 
-            foreach (TreeNode child in node.Nodes)
+            TreeNodeCollection children = node.Nodes;
+            int count = children.Count;
+            bool isChecked = node.Checked;
+            for (int i = 0; i < count; i++)
             {
-                child.Checked = node.Checked;
+                TreeNode child = children[i];
+                child.Checked = isChecked;
                 CheckAllChildNodes(child);
             }
         }
 
         public static void CheckAllParentNodes(TreeNode node)
         {
-            if (node?.Parent == null)
-                return;
+            TreeNode parent = node?.Parent;
+            while (parent != null)
+            {
+                bool anyChecked = false;
+                TreeNodeCollection siblings = parent.Nodes;
+                int count = siblings.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (siblings[i].Checked)
+                    {
+                        anyChecked = true;
+                        break;
+                    }
+                }
 
-            node.Parent.Checked = node.Parent.Nodes.Cast<TreeNode>().Any(i => i.Checked);
-            CheckAllParentNodes(node.Parent);
+                parent.Checked = anyChecked;
+                parent = parent.Parent;
+            }
         }
 
         public static List<TreeNode> GetCheckedNodes(TreeNodeCollection nodes, bool allNodes = false)
         {
             var checkedNodes = new List<TreeNode>();
-            if (nodes == null)
-                return checkedNodes;
-
-            foreach (TreeNode node in nodes)
-            {
-                if (node.Checked || allNodes)
-                    checkedNodes.Add(node);
-
-                if (node.Nodes.Count > 0)
-                    checkedNodes.AddRange(GetCheckedNodes(node.Nodes, allNodes));
-            }
-
+            CollectCheckedNodes(nodes, checkedNodes, allNodes);
             return checkedNodes;
         }
 
-        public static HashSet<string> CaptureCheckedRelativeKeys(TreeNodeCollection nodes) =>
-            new(
-                GetCheckedNodes(nodes)
-                    .Select(node => node.Tag as string)
-                    .Where(key => key != null),
-                StringComparer.OrdinalIgnoreCase);
+        public static void CollectCheckedNodes(TreeNodeCollection nodes, List<TreeNode> results, bool allNodes = false)
+        {
+            if (results == null)
+                throw new ArgumentNullException(nameof(results));
 
-        public static List<string> GetAllFileRelativeKeys(TreeNodeCollection nodes) =>
-            GetCheckedNodes(nodes, allNodes: true)
-                .Where(node => node.ImageIndex != 0 && node.Tag is string)
-                .Select(node => (string)node.Tag)
-                .ToList();
+            if (nodes == null || nodes.Count == 0)
+                return;
+
+            CollectCheckedNodesCore(nodes, results, allNodes);
+        }
+
+        private static void CollectCheckedNodesCore(TreeNodeCollection nodes, List<TreeNode> results, bool allNodes)
+        {
+            int count = nodes.Count;
+            for (int i = 0; i < count; i++)
+            {
+                TreeNode node = nodes[i];
+                if (node.Checked || allNodes)
+                    results.Add(node);
+
+                if (node.GetNodeCount(false) > 0)
+                    CollectCheckedNodesCore(node.Nodes, results, allNodes);
+            }
+        }
+
+        public static HashSet<string> CaptureCheckedRelativeKeys(TreeNodeCollection nodes)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CollectCheckedRelativeKeys(nodes, keys);
+            return keys;
+        }
+
+        public static void CollectCheckedRelativeKeys(TreeNodeCollection nodes, HashSet<string> results)
+        {
+            if (results == null)
+                throw new ArgumentNullException(nameof(results));
+
+            if (nodes == null || nodes.Count == 0)
+                return;
+
+            CollectCheckedRelativeKeysCore(nodes, results);
+        }
+
+        private static void CollectCheckedRelativeKeysCore(TreeNodeCollection nodes, HashSet<string> results)
+        {
+            int count = nodes.Count;
+            for (int i = 0; i < count; i++)
+            {
+                TreeNode node = nodes[i];
+                if (node.Checked && node.Tag is string key)
+                    results.Add(key);
+
+                if (node.GetNodeCount(false) > 0)
+                    CollectCheckedRelativeKeysCore(node.Nodes, results);
+            }
+        }
+
+        public static List<string> GetAllFileRelativeKeys(TreeNodeCollection nodes)
+        {
+            var keys = new List<string>();
+            CollectAllFileRelativeKeys(nodes, keys);
+            return keys;
+        }
+
+        public static void CollectAllFileRelativeKeys(TreeNodeCollection nodes, List<string> results)
+        {
+            if (results == null)
+                throw new ArgumentNullException(nameof(results));
+
+            if (nodes == null || nodes.Count == 0)
+                return;
+
+            CollectAllFileRelativeKeysCore(nodes, results);
+        }
+
+        private static void CollectAllFileRelativeKeysCore(TreeNodeCollection nodes, List<string> results)
+        {
+            int count = nodes.Count;
+            for (int i = 0; i < count; i++)
+            {
+                TreeNode node = nodes[i];
+                if (node.ImageIndex != 0 && node.Tag is string key)
+                    results.Add(key);
+
+                if (node.GetNodeCount(false) > 0)
+                    CollectAllFileRelativeKeysCore(node.Nodes, results);
+            }
+        }
 
         public static (long CheckedBytes, long TotalBytes) CalculateCachedIsoSizes(
             TreeNodeCollection nodes,
             IReadOnlyDictionary<string, long> cachedFileLengths)
         {
-            if (nodes == null || cachedFileLengths == null || cachedFileLengths.Count == 0)
+            if (nodes == null || nodes.Count == 0 || cachedFileLengths == null || cachedFileLengths.Count == 0)
                 return (0, 0);
 
             long checkedBytes = 0;
@@ -219,8 +300,10 @@ namespace IndustrialPark
             ref long checkedBytes,
             ref long totalBytes)
         {
-            foreach (TreeNode node in nodes)
+            int count = nodes.Count;
+            for (int i = 0; i < count; i++)
             {
+                TreeNode node = nodes[i];
                 if (node.ImageIndex != 0 &&
                     node.Tag is string relativeKey &&
                     cachedFileLengths.TryGetValue(relativeKey, out long fileSize))
@@ -230,7 +313,7 @@ namespace IndustrialPark
                         checkedBytes += fileSize;
                 }
 
-                if (node.Nodes.Count > 0)
+                if (node.GetNodeCount(false) > 0)
                     AccumulateCachedIsoSizes(node.Nodes, cachedFileLengths, ref checkedBytes, ref totalBytes);
             }
         }
@@ -247,7 +330,8 @@ namespace IndustrialPark
                 return false;
 
             match.Text = Path.GetFileName(normalizedNew);
-            UpdateNodeRelativePathPrefix(match, normalizedOld, normalizedNew);
+            string oldPrefixWithSeparator = normalizedOld + Path.DirectorySeparatorChar;
+            UpdateNodeRelativePathPrefix(match, normalizedOld, oldPrefixWithSeparator, normalizedNew);
             return true;
         }
 
@@ -270,15 +354,17 @@ namespace IndustrialPark
             if (nodes == null)
                 return null;
 
-            foreach (TreeNode node in nodes)
+            int count = nodes.Count;
+            for (int i = 0; i < count; i++)
             {
+                TreeNode node = nodes[i];
                 if (node.Tag is string tagPath &&
                     string.Equals(tagPath, normalizedRelativePath, StringComparison.OrdinalIgnoreCase))
                 {
                     return node;
                 }
 
-                if (node.Nodes.Count > 0)
+                if (node.GetNodeCount(false) > 0)
                 {
                     TreeNode childMatch = FindNodeByRelativePath(node.Nodes, normalizedRelativePath);
                     if (childMatch != null)
@@ -289,7 +375,11 @@ namespace IndustrialPark
             return null;
         }
 
-        private static void UpdateNodeRelativePathPrefix(TreeNode node, string oldPrefix, string newPrefix)
+        private static void UpdateNodeRelativePathPrefix(
+            TreeNode node,
+            string oldPrefix,
+            string oldPrefixWithSeparator,
+            string newPrefix)
         {
             if (node.Tag is string currentTag)
             {
@@ -297,14 +387,19 @@ namespace IndustrialPark
                 {
                     node.Tag = newPrefix;
                 }
-                else if (currentTag.StartsWith(oldPrefix + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                else if (currentTag.StartsWith(oldPrefixWithSeparator, StringComparison.OrdinalIgnoreCase))
                 {
                     node.Tag = newPrefix + currentTag.Substring(oldPrefix.Length);
                 }
             }
 
-            foreach (TreeNode child in node.Nodes)
-                UpdateNodeRelativePathPrefix(child, oldPrefix, newPrefix);
+            if (node.GetNodeCount(false) == 0)
+                return;
+
+            TreeNodeCollection children = node.Nodes;
+            int count = children.Count;
+            for (int i = 0; i < count; i++)
+                UpdateNodeRelativePathPrefix(children[i], oldPrefix, oldPrefixWithSeparator, newPrefix);
         }
     }
 }
