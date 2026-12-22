@@ -432,7 +432,7 @@ public sealed class EvilHopUiAndHudDynamicsTests
         Assert.Equal(0x12345678u, reloadedCompass.TextureId.Value);
         Assert.Equal(42.5f, reloadedCompass.Physical.Radius);
         Assert.Equal(0.75f, reloadedCompass.Physical.MinBeadSize);
-        Assert.Equal(2.25f, evilCompass.Physical.MaxBeadSize);
+        Assert.Equal(2.25f, reloadedCompass.Physical.MaxBeadSize);
         Assert.Equal(HexUIntTypeConverter.StringFromAssetID(0x12345678u), AssetHostDisplayMetadata.FormatInfo(host, id => HexUIntTypeConverter.StringFromAssetID(id)));
     }
 

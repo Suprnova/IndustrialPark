@@ -1070,6 +1070,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         {
             // Legacy asset added via Archive.AddNewAsset
             var legacyGroup = new AssetGRUP("PROTO_GROUP");
+            legacyGroup.SetGame(GameVersion.N100F);
             archive.AddNewAsset(legacyGroup, 0);
 
             Assert.True(archive.TryGetHost(legacyGroup.assetID, out var groupHost));
@@ -1274,6 +1275,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
             var legacyGroup = new AssetGRUP("PASTED_LEGACY_GROUP");
+            legacyGroup.SetGame(GameVersion.N100F);
             archive.AddMultipleAssets([legacyGroup], 0, overwrite: true);
             Assert.True(archive.TryGetHost(legacyGroup.assetID, out var pastedGroupHost));
             Assert.Equal(protoProfile, pastedGroupHost.FormatProfile);
@@ -1394,6 +1396,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
         var legacyGroup = new AssetGRUP("BUILD_LEGACY_GROUP");
+        legacyGroup.SetGame(GameVersion.N100F);
         var legacyContainer = ArchiveService.BuildContainer(session, [legacyGroup], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
         Assert.All(legacyContainer.AssetHosts, h => Assert.Equal(protoProfile, h.FormatProfile));
