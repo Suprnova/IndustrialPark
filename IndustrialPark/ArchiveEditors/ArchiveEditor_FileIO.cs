@@ -147,35 +147,38 @@ public partial class ArchiveEditor
         bool showErrorDialog = true,
         CancellationToken cancellationToken = default) =>
         fileLifecycleCoordinator.OpenFileAsync(
-            fileName: fileName,
-            notifyEditorUpdate: notifyEditorUpdate,
-            showErrorDialog: showErrorDialog,
-            disposeArchive: DisposeArchive,
-            beginPauseMatrixRecalculation: () => Program.Renderer?.Assets.BeginPauseMatrixRecalculation(),
-            openArchive: (path, progress, ct) =>
+            new ArchiveOpenFileRequest
             {
-                string displayName = Path.GetFileName(path);
-                var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
-                return Archive.Open(path, new ArchiveOpenOptions
+                FileName = fileName,
+                NotifyEditorUpdate = notifyEditorUpdate,
+                ShowErrorDialog = showErrorDialog,
+                DisposeArchive = DisposeArchive,
+                BeginPauseMatrixRecalculation = () => Program.Renderer?.Assets.BeginPauseMatrixRecalculation(),
+                OpenArchive = (path, progress, ct) =>
                 {
-                    Subscriptions = false,
-                    PreDecodeTextures = true,
-                    KnownPlatform = knownPlatform,
-                    ResolveUnknownGame = candidates => InvokeOnUiThread(() =>
-                        ArchiveWorkspaceCoordinator.FindSharedGame(
-                            Program.ArchiveManager.ArchiveEditors.Where(ae => ae.HasArchive).Select(ae => ae.Game), candidates)
-                        ?? ChooseGame.GetGame(candidates, this)),
-                    ResolveUnknownPlatform = () => InvokeOnUiThread(() => ChoosePlatformDialog.GetPlatform(this)),
-                    ProgressBar = progressAdapter,
-                    Host = WinFormsArchiveHost.Instance
-                });
+                    string displayName = Path.GetFileName(path);
+                    var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
+                    return Archive.Open(path, new ArchiveOpenOptions
+                    {
+                        Subscriptions = false,
+                        PreDecodeTextures = true,
+                        KnownPlatform = knownPlatform,
+                        ResolveUnknownGame = candidates => InvokeOnUiThread(() =>
+                            ArchiveWorkspaceCoordinator.FindSharedGame(
+                                Program.ArchiveManager.ArchiveEditors.Where(ae => ae.HasArchive).Select(ae => ae.Game), candidates)
+                            ?? ChooseGame.GetGame(candidates, this)),
+                        ResolveUnknownPlatform = () => InvokeOnUiThread(() => ChoosePlatformDialog.GetPlatform(this)),
+                        ProgressBar = progressAdapter,
+                        Host = WinFormsArchiveHost.Instance
+                    });
+                },
+                ApplyOpenResult = ApplyOpenResult,
+                ShowOpenError = message => MessageBox.Show(message),
+                OnEditorUpdate = OnEditorUpdate,
+                ShowVersionMismatchWarning = ShowVersionMismatchWarning,
+                ShowTextureDisplayWarning = ShowTextureDisplayWarning
             },
-            applyOpenResult: ApplyOpenResult,
-            showOpenError: message => MessageBox.Show(message),
-            onEditorUpdate: OnEditorUpdate,
-            showVersionMismatchWarning: ShowVersionMismatchWarning,
-            showTextureDisplayWarning: ShowTextureDisplayWarning,
-            cancellationToken: cancellationToken);
+            cancellationToken);
 
     private void ApplyOpenResult(string fileName, ArchiveOpenResult openResult)
     {
@@ -271,18 +274,21 @@ public partial class ArchiveEditor
 
     private Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default) =>
         fileLifecycleCoordinator.SaveArchiveAsync(
-            path: path,
-            createBackupSetting: CreateBackupWhenSaving,
-            fileExists: File.Exists,
-            promptBackupChoice: localFileName => MapYesNoCancel(MessageBox.Show(
-                this,
-                $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
-                "Create Backup",
-                MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button3)),
-            showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-            cancellationToken: cancellationToken);
+            new ArchiveSaveRequest
+            {
+                Path = path,
+                CreateBackupSetting = CreateBackupWhenSaving,
+                FileExists = File.Exists,
+                PromptBackupChoice = localFileName => MapYesNoCancel(MessageBox.Show(
+                    this,
+                    $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
+                    "Create Backup",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button3)),
+                ShowError = message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
+            },
+            cancellationToken);
 
     public void DisposeArchive(bool showProgressBar = false)
     {
