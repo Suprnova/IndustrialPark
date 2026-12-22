@@ -183,15 +183,8 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             HashSet<uint> excludedCameraIds = null;
-            foreach (var host in context.RawHosts)
-            {
-                if (host.AssetKind.DynamicKind is DynamicKind.BusStop or DynamicKind.Taxi)
-                {
-                    excludedCameraIds ??= new HashSet<uint>();
-                    foreach (uint referencedId in host.GetHierarchy())
-                        excludedCameraIds.Add(referencedId);
-                }
-            }
+            CollectExcludedCameraIds(context.GetHostsByKind(DynamicKind.BusStop), ref excludedCameraIds);
+            CollectExcludedCameraIds(context.GetHostsByKind(DynamicKind.Taxi), ref excludedCameraIds);
 
             if (excludedCameraIds != null)
                 cameras.RemoveAll(c => excludedCameraIds.Contains(c.Host.AssetID));
@@ -293,6 +286,16 @@ namespace IndustrialPark.Randomizer
 
             counter.InitialValue = value;
             context.CommitAssetHost(host);
+        }
+
+        private static void CollectExcludedCameraIds(List<AssetHost> hosts, ref HashSet<uint> excludedCameraIds)
+        {
+            foreach (var host in hosts)
+            {
+                excludedCameraIds ??= new HashSet<uint>();
+                foreach (uint referencedId in host.GetHierarchy())
+                    excludedCameraIds.Add(referencedId);
+            }
         }
     }
 }

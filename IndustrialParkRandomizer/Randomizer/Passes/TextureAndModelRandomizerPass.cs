@@ -18,6 +18,8 @@ namespace IndustrialPark.Randomizer
     /// </summary>
     public sealed class TextureAndModelRandomizerPass
     {
+        private static readonly AssetKind JspKind = new(AssetType.JSP);
+
         private readonly IRandomizerArchiveContext context;
 
         public TextureAndModelRandomizerPass(IRandomizerArchiveContext context)
@@ -27,9 +29,11 @@ namespace IndustrialPark.Randomizer
 
         public bool RandomizeTextures(bool hud)
         {
-            var hosts = context.GetHostsWhere(
-                host => host.AssetType == AssetType.Texture &&
-                        (!hud || host.AssetName.ToLowerInvariant().Contains("rw3")));
+            var hosts = hud
+                ? context.GetHostsByTypeWhere(
+                    AssetType.Texture,
+                    host => host.AssetName.Contains("rw3", StringComparison.OrdinalIgnoreCase))
+                : context.GetHostsByType(AssetType.Texture);
 
             var validHosts = new List<AssetHost>(hosts.Count);
             var datas = new List<byte[]>(hosts.Count);
@@ -57,7 +61,7 @@ namespace IndustrialPark.Randomizer
 
         public bool MakeLevelInvisible()
         {
-            var hosts = context.GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            var hosts = context.GetHostsByKind(JspKind);
             var modifiedHosts = new List<AssetHost>();
 
             foreach (var host in hosts)
@@ -93,7 +97,7 @@ namespace IndustrialPark.Randomizer
 
         public bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors)
         {
-            var hosts = context.GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            var hosts = context.GetHostsByKind(JspKind);
             bool colored = false;
             var modifiedHosts = new List<AssetHost>();
             Func<Vector3> nextColorVector = () => GetRandomColorVector(context.Random, brightColors, strongColors);
@@ -134,7 +138,7 @@ namespace IndustrialPark.Randomizer
 
         public bool ShuffleLevelModelVertexColors(bool brightColors, bool strongColors)
         {
-            var hosts = context.GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            var hosts = context.GetHostsByKind(JspKind);
             bool colored = false;
             var modifiedHosts = new List<AssetHost>();
 

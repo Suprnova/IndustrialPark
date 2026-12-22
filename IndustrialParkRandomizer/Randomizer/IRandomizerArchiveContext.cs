@@ -38,6 +38,20 @@ namespace IndustrialPark.Randomizer
         List<AssetHost> GetHostsByKind(AssetKind kind);
         List<AssetHost> GetHostsByTypes(params AssetType[] assetTypes);
         List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate);
+        List<AssetHost> GetHostsByTypeWhere(AssetType assetType, Func<AssetHost, bool> predicate)
+        {
+            ArgumentNullException.ThrowIfNull(predicate);
+            return GetHostsWhere(host => host.AssetType == assetType && predicate(host));
+        }
+
+        List<AssetHost> GetHostsByTypesWhere(AssetType[] assetTypes, Func<AssetHost, bool> predicate)
+        {
+            ArgumentNullException.ThrowIfNull(predicate);
+            if (assetTypes == null || assetTypes.Length == 0)
+                return new List<AssetHost>();
+
+            return GetHostsWhere(host => Array.IndexOf(assetTypes, host.AssetType) >= 0 && predicate(host));
+        }
         List<(AssetHost Host, T Asset)> GetEvilHopHostsByType<T>(AssetType assetType) where T : EvilAsset;
         List<(AssetHost Host, T Asset)> GetEvilHopHostsByKind<T>(AssetKind kind) where T : EvilAsset;
 
@@ -234,6 +248,10 @@ namespace IndustrialPark.Randomizer
         public List<AssetHost> GetHostsByKind(AssetKind kind) => archive.GetHostsByKindInternal(kind);
         public List<AssetHost> GetHostsByTypes(params AssetType[] assetTypes) => archive.GetHostsByTypesInternal(assetTypes);
         public List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate) => archive.GetHostsWhere(predicate);
+        public List<AssetHost> GetHostsByTypeWhere(AssetType assetType, Func<AssetHost, bool> predicate) =>
+            archive.GetHostsByTypeWhereInternal(assetType, predicate);
+        public List<AssetHost> GetHostsByTypesWhere(AssetType[] assetTypes, Func<AssetHost, bool> predicate) =>
+            archive.GetHostsByTypesWhereInternal(assetTypes, predicate);
         public List<(AssetHost Host, T Asset)> GetEvilHopHostsByType<T>(AssetType assetType) where T : EvilAsset =>
             archive.GetEvilHopHostsByTypeInternal<T>(assetType);
         public List<(AssetHost Host, T Asset)> GetEvilHopHostsByKind<T>(AssetKind kind) where T : EvilAsset =>

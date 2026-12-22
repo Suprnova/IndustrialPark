@@ -93,6 +93,16 @@ namespace IndustrialPark.Randomizer
             return MaterializeHosts(bucket);
         }
 
+        internal List<AssetHost> GetHostsByTypeWhereInternal(AssetType assetType, Func<AssetHost, bool> predicate)
+        {
+            ArgumentNullException.ThrowIfNull(predicate);
+
+            if (!GetOrBuildHostIndex().ByType.TryGetValue(assetType, out var bucket))
+                return new List<AssetHost>();
+
+            return MaterializeHostsWhere(bucket, predicate);
+        }
+
         internal List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate)
         {
             var result = new List<AssetHost>();
@@ -215,6 +225,75 @@ namespace IndustrialPark.Randomizer
             return MergeBuckets(matchedBuckets, totalCount);
         }
 
+        internal List<AssetHost> GetHostsByTypesWhereInternal(AssetType[] assetTypes, Func<AssetHost, bool> predicate)
+        {
+            ArgumentNullException.ThrowIfNull(predicate);
+
+            if (assetTypes == null || assetTypes.Length == 0)
+                return new List<AssetHost>();
+
+            var byType = GetOrBuildHostIndex().ByType;
+
+            if (assetTypes.Length == 1)
+            {
+                if (!byType.TryGetValue(assetTypes[0], out var singleBucket))
+                    return new List<AssetHost>();
+
+                return MaterializeHostsWhere(singleBucket, predicate);
+            }
+
+            List<(int Ordinal, AssetHost Host)> firstBucket = null;
+            List<(int Ordinal, AssetHost Host)> secondBucket = null;
+            List<List<(int Ordinal, AssetHost Host)>> matchedBuckets = null;
+            int totalCount = 0;
+
+            for (int i = 0; i < assetTypes.Length; i++)
+            {
+                var assetType = assetTypes[i];
+                if (i > 0 && Array.IndexOf(assetTypes, assetType, 0, i) >= 0)
+                    continue;
+
+                if (!byType.TryGetValue(assetType, out var bucket))
+                    continue;
+
+                totalCount += bucket.Count;
+                if (matchedBuckets != null)
+                {
+                    matchedBuckets.Add(bucket);
+                }
+                else if (firstBucket == null)
+                {
+                    firstBucket = bucket;
+                }
+                else if (secondBucket == null)
+                {
+                    secondBucket = bucket;
+                }
+                else
+                {
+                    matchedBuckets = new List<List<(int Ordinal, AssetHost Host)>>(assetTypes.Length)
+                    {
+                        firstBucket,
+                        secondBucket,
+                        bucket
+                    };
+                }
+            }
+
+            if (totalCount == 0)
+                return new List<AssetHost>();
+
+            if (matchedBuckets == null)
+            {
+                if (secondBucket == null)
+                    return MaterializeHostsWhere(firstBucket, predicate);
+
+                return MergeTwoBucketsWhere(firstBucket, secondBucket, predicate);
+            }
+
+            return MergeBucketsWhere(matchedBuckets, totalCount, predicate);
+        }
+
         internal List<(AssetHost Host, T Asset)> GetEvilHopHostsByTypeInternal<T>(AssetType assetType) where T : EvilAsset
         {
             if (!GetOrBuildHostIndex().ByType.TryGetValue(assetType, out var bucket))
@@ -320,6 +399,20 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
+        private List<AssetHost> MaterializeHostsWhere(
+            List<(int Ordinal, AssetHost Host)> bucket,
+            Func<AssetHost, bool> predicate)
+        {
+            var result = new List<AssetHost>();
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                var host = bucket[i].Host;
+                if (predicate(host))
+                    result.Add(EnsurePreferredHost(host));
+            }
+            return result;
+        }
+
         private List<(AssetHost Host, T Asset)> MaterializeEvilHopHosts<T>(List<(int Ordinal, AssetHost Host)> bucket) where T : EvilAsset
         {
             var result = new List<(AssetHost, T)>(bucket.Count);
@@ -408,6 +501,95 @@ namespace IndustrialPark.Randomizer
 
                 cursors[bestBucket]++;
                 result.Add(EnsurePreferredHost(bestHost));
+            }
+
+            return result;
+        }
+
+        private List<AssetHost> MergeTwoBucketsWhere(
+            List<(int Ordinal, AssetHost Host)> first,
+            List<(int Ordinal, AssetHost Host)> second,
+            Func<AssetHost, bool> predicate)
+        {
+            var result = new List<AssetHost>();
+            int i = 0;
+            int j = 0;
+            int countA = first.Count;
+            int countB = second.Count;
+
+            while (i < countA && j < countB)
+            {
+                var entryA = first[i];
+                var entryB = second[j];
+                if (entryA.Ordinal < entryB.Ordinal)
+                {
+                    if (predicate(entryA.Host))
+                        result.Add(EnsurePreferredHost(entryA.Host));
+                    i++;
+                }
+                else
+                {
+                    if (predicate(entryB.Host))
+                        result.Add(EnsurePreferredHost(entryB.Host));
+                    j++;
+                }
+            }
+
+            while (i < countA)
+            {
+                var host = first[i].Host;
+                if (predicate(host))
+                    result.Add(EnsurePreferredHost(host));
+                i++;
+            }
+
+            while (j < countB)
+            {
+                var host = second[j].Host;
+                if (predicate(host))
+                    result.Add(EnsurePreferredHost(host));
+                j++;
+            }
+
+            return result;
+        }
+
+        private List<AssetHost> MergeBucketsWhere(
+            List<List<(int Ordinal, AssetHost Host)>> buckets,
+            int totalCount,
+            Func<AssetHost, bool> predicate)
+        {
+            var result = new List<AssetHost>();
+            int bucketCount = buckets.Count;
+            Span<int> cursors = bucketCount <= 16
+                ? stackalloc int[bucketCount]
+                : new int[bucketCount];
+
+            for (int produced = 0; produced < totalCount; produced++)
+            {
+                int bestBucket = -1;
+                int bestOrdinal = int.MaxValue;
+                AssetHost bestHost = null;
+
+                for (int b = 0; b < bucketCount; b++)
+                {
+                    var bucket = buckets[b];
+                    int cursor = cursors[b];
+                    if (cursor < bucket.Count)
+                    {
+                        var entry = bucket[cursor];
+                        if (entry.Ordinal < bestOrdinal)
+                        {
+                            bestOrdinal = entry.Ordinal;
+                            bestBucket = b;
+                            bestHost = entry.Host;
+                        }
+                    }
+                }
+
+                cursors[bestBucket]++;
+                if (predicate(bestHost))
+                    result.Add(EnsurePreferredHost(bestHost));
             }
 
             return result;

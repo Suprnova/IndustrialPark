@@ -291,9 +291,9 @@ namespace IndustrialPark.Randomizer
             if (assetIds == null || assetIds.Count == 0)
                 return;
 
-            var volumeGroups = context.GetHostsWhere(h =>
-                h.AssetType == AssetType.Group &&
-                h.AssetName.Contains("volume", StringComparison.OrdinalIgnoreCase));
+            var volumeGroups = context.GetHostsByTypeWhere(
+                AssetType.Group,
+                h => h.AssetName.Contains("volume", StringComparison.OrdinalIgnoreCase));
 
             if (volumeGroups.Count == 0)
                 return;
