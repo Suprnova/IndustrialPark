@@ -1,16 +1,31 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace IndustrialPark.Randomizer
 {
     public static class WarpSkipRules
     {
-        public static bool IsWarpToSameLevel(string levelName, string warpName) =>
-            levelName.ToLower().Equals(warpName.ToLower()) || new string(warpName.Reverse().ToArray()).ToLower().Equals(levelName.ToLower());
+        public static bool IsWarpToSameLevel(string levelName, string warpName)
+        {
+            if (levelName.Length != warpName.Length)
+                return false;
+
+            if (string.Equals(levelName, warpName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            int len = levelName.Length;
+            for (int i = 0; i < len; i++)
+            {
+                if (char.ToLowerInvariant(levelName[i]) != char.ToLowerInvariant(warpName[len - 1 - i]))
+                    return false;
+            }
+
+            return true;
+        }
 
         public static bool PortInToSkip(GameVersion game, string LevelName, string portAssetName, string destinationLevel, List<string> toSkip)
         {
-            string dest = (destinationLevel ?? "").ToLower();
+            ReadOnlySpan<char> dest = destinationLevel.AsSpan();
 
             if (game == GameVersion.BFBB)
                 switch (LevelName)
@@ -18,19 +33,19 @@ namespace IndustrialPark.Randomizer
                     case "bb01":
                         if (portAssetName == "TOHB01")
                             return true;
-                        else if (dest == "bb03")
+                        else if (dest.Equals("bb03", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "bc01":
-                        if (dest == "hb01")
+                        if (dest.Equals("hb01", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "bc02":
-                        if (dest == "bc04")
+                        if (dest.Equals("bc04", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "hb01":
-                        if (dest == "tl01")
+                        if (dest.Equals("tl01", StringComparison.OrdinalIgnoreCase))
                             return true;
                         else if (portAssetName == "TOJF01")
                             return true;
@@ -46,13 +61,13 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "jf02":
-                        if (dest == "jf04")
+                        if (dest.Equals("jf04", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "jf04":
-                        if (dest == "jf02")
+                        if (dest.Equals("jf02", StringComparison.OrdinalIgnoreCase))
                             return true;
-                        else if (dest == "jf80")
+                        else if (dest.Equals("jf80", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "rb01":
@@ -68,40 +83,48 @@ namespace IndustrialPark.Randomizer
                 switch (LevelName)
                 {
                     case "g001":
-                        if (dest == "h001")
+                        if (dest.Equals("h001", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "h001":
-                        if (dest == "b001" || dest == "c001" || dest == "g001" || dest == "l011" || dest == "mnu5" ||
-                            dest == "o001" || dest == "p001" || dest == "r001" || dest == "s001" || dest == "w020")
+                        if (dest.Equals("b001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("c001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("g001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("l011", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("mnu5", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("o001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("p001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("r001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("s001", StringComparison.OrdinalIgnoreCase) ||
+                            dest.Equals("w020", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "h002":
-                        if (dest != "h001")
+                        if (!dest.Equals("h001", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "i001":
-                        if (new string[] { "TOS005", "TOE001", "T0F001" }.Contains(portAssetName))
+                        if (portAssetName is "TOS005" or "TOE001" or "T0F001")
                             return true;
                         break;
                     case "i020":
-                        if (dest == "i003")
+                        if (dest.Equals("i003", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "i005":
-                        if (dest == "r001")
+                        if (dest.Equals("r001", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "i006":
-                        if (dest == "i004" || portAssetName == "TOR001A")
+                        if (dest.Equals("i004", StringComparison.OrdinalIgnoreCase) || portAssetName == "TOR001A")
                             return true;
                         break;
                     case "o006":
-                        if (dest == "h001")
+                        if (dest.Equals("h001", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "p001":
-                        if (dest == "unti")
+                        if (dest.Equals("unti", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "p004":
@@ -117,16 +140,16 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "r020":
-                        if (dest == "r003")
+                        if (dest.Equals("r003", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "r021":
-                        if (dest == "r001")
+                        if (dest.Equals("r001", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "w027":
                     case "w028":
-                        if (dest == "w024")
+                        if (dest.Equals("w024", StringComparison.OrdinalIgnoreCase))
                             return true;
                         break;
                     case "s005":
@@ -170,16 +193,24 @@ namespace IndustrialPark.Randomizer
                         break;
                 }
 
-            if (toSkip != null)
+            if (toSkip != null && toSkip.Count > 0)
             {
-                string reversedDest = new string(dest.Reverse().ToArray());
+                Span<char> reversedBuffer = dest.Length <= 64
+                    ? stackalloc char[dest.Length]
+                    : new char[dest.Length];
+
+                for (int i = 0; i < dest.Length; i++)
+                    reversedBuffer[i] = dest[dest.Length - 1 - i];
+
+                ReadOnlySpan<char> reversedDest = reversedBuffer;
                 foreach (string s in toSkip)
                 {
                     if (string.IsNullOrEmpty(s))
                         continue;
 
-                    string skipEntry = s.ToLower();
-                    if (dest.Contains(skipEntry) || reversedDest.Contains(skipEntry))
+                    ReadOnlySpan<char> skipEntry = s.AsSpan();
+                    if (dest.Contains(skipEntry, StringComparison.OrdinalIgnoreCase) ||
+                        reversedDest.Contains(skipEntry, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
             }
