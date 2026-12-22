@@ -5,7 +5,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
-using System.Linq;
 using System.Threading;
 
 [TypeConverter(typeof(ExpandableObjectConverter))]
@@ -23,15 +22,35 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             throw new ArgumentNullException(nameof(item));
 
         IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
-        DynamicTypeDescriptor dt = new DynamicTypeDescriptor(item.GetType())
+        Type itemType = item.GetType();
+        DynamicTypeDescriptor dt = new DynamicTypeDescriptor(itemType)
         {
             FormatProfile = profile
         };
         if (item is GenericAssetDataContainer gadc)
             gadc.SetDynamicProperties(dt);
-        if (IndustrialPark.FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), profile))
-            dt.Properties = new PropertyDescriptorCollection([.. dt.Properties.Cast<PropertyDescriptor>()
-                .Where(property => !IndustrialPark.FormatProfileFieldPolicy.IsHidden(item.GetType(), property.Name, profile))]);
+
+        uint hiddenRuleMask = IndustrialPark.FormatProfileFieldPolicy.GetHiddenRuleMask(itemType, profile);
+        if (hiddenRuleMask != 0)
+        {
+            PropertyDescriptorCollection properties = dt.Properties;
+            int count = properties.Count;
+            var filtered = new PropertyDescriptor[count];
+            int keptCount = 0;
+            for (int i = 0; i < count; i++)
+            {
+                PropertyDescriptor property = properties[i];
+                if (!IndustrialPark.FormatProfileFieldPolicy.IsHiddenByMask(itemType, property.Name, hiddenRuleMask))
+                    filtered[keptCount++] = property;
+            }
+
+            if (keptCount != count)
+            {
+                Array.Resize(ref filtered, keptCount);
+                dt.Properties = new PropertyDescriptorCollection(filtered);
+            }
+        }
+
         return dt.FromComponent(item);
     }
 
