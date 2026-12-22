@@ -1,4 +1,6 @@
 #nullable enable
+using System.Linq;
+using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -9,76 +11,162 @@ namespace IndustrialParkTest;
 
 public class CutsceneTimeChunkTests
 {
-    private const int HeaderSize = 0x58;
-    private const int ChunkOffset = 0x800;
-    private const int CutsceneSize = 0x1000;
+    private const int SectorSize = 0x800;
+    private const int ChunkHeaderSize = 16;
+    private const int EntryHeaderSize = 16;
     private const int FlyFrameSize = 64;
 
     [Fact]
     public void AssetCSN_BFBBTimeChunkCamera_ReadsFlyFramesAndRoundTripsExactly()
     {
         // Arrange
-        byte[] expected = CreateCutscene();
+        byte[] expected = CreateCutscene(new Chunk(1, new Entry(CutsceneDataType.Camera, CreateFlyFrames(2))));
+
+        // Act
+        AssetCSN csn = ReadCutscene(expected);
+
+        // Assert
+        var camera = Assert.IsType<CutsceneDataCamera>(csn.TimeChunks.Single().CutsceneData.Single().Data);
+        Assert.Equal(2, camera.Frames.Length);
+        Assert.Equal(expected, csn.Serialize(Endianness.Big));
+    }
+
+    [Fact]
+    public void AssetCSN_BFBBTimeChunkCameraInScoobyLayout_ReadsAnimationAndRoundTripsExactly()
+    {
+        // Arrange
+        byte[] expected = CreateCutscene(new Chunk(1, new Entry(CutsceneDataType.Camera, CreateScoobyCamera())));
+
+        // Act
+        AssetCSN csn = ReadCutscene(expected);
+
+        // Assert
+        var camera = Assert.IsType<CutsceneDataCameraScooby>(csn.TimeChunks.Single().CutsceneData.Single().Data);
+        Assert.Equal(2, camera.Frames.Length);
+        Assert.Single(camera.Animation.KeyFrames);
+        Assert.Equal(expected, csn.Serialize(Endianness.Big));
+    }
+
+    private static AssetCSN ReadCutscene(byte[] data)
+    {
         var record = new AssetRecord
         {
             AssetID = 0x12345678u,
             AssetKind = new AssetKind(AssetType.Cutscene),
             Flags = AssetFlags.SourceFile,
-            AssetName = "BFBB_GC_CAM_CSN",
-            Data = expected,
+            AssetName = "BFBB_GC_CSN",
+            Data = data,
             Game = GameVersion.BFBB,
             Platform = Platform.GameCube,
-            FileSize = expected.Length
+            FileSize = data.Length
         };
 
-        // Act
         Asset asset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
 
-        // Assert
         Assert.Equal(ErrorReason.NoError, error.reason);
-        var csn = Assert.IsType<AssetCSN>(asset);
-        var chunk = Assert.Single(csn.TimeChunks);
-        var camera = Assert.IsType<CutsceneDataCamera>(Assert.Single(chunk.CutsceneData).Data);
-        Assert.Equal(2, camera.Frames.Length);
-        Assert.Equal(expected, csn.Serialize(Endianness.Big));
+        return Assert.IsType<AssetCSN>(asset);
     }
 
-    private static byte[] CreateCutscene()
+    private static byte[] CreateFlyFrames(int count)
     {
         using var writer = EndianIO.CreateWriter(Endianness.Big);
-
-        writer.WriteMagic("CTSN");
-        writer.Write(0x12345678u);
-        writer.Write(0);
-        writer.Write(1);
-        writer.Write(0);
-        writer.Write(CutsceneSize - ChunkOffset);
-        writer.Write(0);
-        writer.Write(HeaderSize);
-        writer.Write(new byte[0x50 - (int)writer.BaseStream.Position]);
-        writer.Write(ChunkOffset);
-        writer.Write(CutsceneSize);
-        writer.Write(new byte[ChunkOffset - HeaderSize]);
-
-        writer.Write(0f);
-        writer.Write(1f);
-        writer.Write(1);
-        writer.Write(0);
-
-        writer.Write((uint)CutsceneDataType.Camera);
-        writer.Write(0u);
-        writer.Write(4 + 2 * FlyFrameSize);
-        writer.Write(0);
-
-        writer.Write(2);
-        for (int frame = 0; frame < 2; frame++)
+        writer.Write(count);
+        for (int frame = 0; frame < count; frame++)
         {
             writer.Write(frame);
             for (int value = 1; value < FlyFrameSize / 4; value++)
                 writer.Write(frame + value / 4f);
         }
-
-        writer.Write(new byte[CutsceneSize - (int)writer.BaseStream.Position]);
         return writer.ToArray();
     }
+
+    private static byte[] CreateScoobyCamera()
+    {
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.Write(0);
+        writer.Write(1.5f);
+        writer.Write(2.5f);
+        writer.Write(3.5f);
+
+        writer.Write(2);
+        for (int frame = 0; frame < 2; frame++)
+        {
+            writer.Write(33f);
+            writer.Write(frame / 30f);
+        }
+
+        writer.WriteMagic("SKB1");
+        writer.Write(0);
+        writer.Write((ushort)1);
+        writer.Write((ushort)1);
+        writer.Write(1);
+        writer.Write(0.25f);
+        writer.Write(0.5f);
+        writer.Write(0.75f);
+        writer.Write(Enumerable.Range(1, 16).Select(value => (byte)value).ToArray());
+        writer.Write(0f);
+        return writer.ToArray();
+    }
+
+    private static byte[] CreateCutscene(params Chunk[] chunks)
+    {
+        byte[][] sectors = [.. chunks.Select((chunk, index) => CreateChunk(chunk, index))];
+        int headerSize = 0x50 + 4 * chunks.Length + 4;
+
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.WriteMagic("CTSN");
+        writer.Write(0x12345678u);
+        writer.Write(0);
+        writer.Write(chunks.Length);
+        writer.Write(0);
+        writer.Write(sectors.Where((_, index) => index % 2 == 0).Max(sector => sector.Length));
+        writer.Write(sectors.Where((_, index) => index % 2 != 0).Select(sector => sector.Length).DefaultIfEmpty().Max());
+        writer.Write(headerSize);
+        writer.Write(new byte[0x50 - (int)writer.BaseStream.Position]);
+
+        int offset = SectorSize;
+        foreach (byte[] sector in sectors)
+        {
+            writer.Write(offset);
+            offset += sector.Length;
+        }
+        writer.Write(offset);
+        writer.Write(new byte[SectorSize - headerSize]);
+
+        foreach (byte[] sector in sectors)
+            writer.Write(sector);
+        return writer.ToArray();
+    }
+
+    private static byte[] CreateChunk(Chunk chunk, int index)
+    {
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.Write((float)index);
+        writer.Write(index + 1f);
+        writer.Write(chunk.EntryCount);
+        writer.Write(index);
+
+        foreach (Entry entry in chunk.Entries)
+        {
+            writer.Write((uint)entry.Type);
+            writer.Write(0u);
+            writer.Write(entry.Data.Length);
+            writer.Write(0);
+            writer.Write(entry.Data);
+            PadTo(writer, 16);
+        }
+
+        PadTo(writer, SectorSize);
+        return writer.ToArray();
+    }
+
+    private static void PadTo(EndianWriter writer, int alignment)
+    {
+        while (writer.BaseStream.Position % alignment != 0)
+            writer.Write((byte)0);
+    }
+
+    private sealed record Entry(CutsceneDataType Type, byte[] Data);
+
+    private sealed record Chunk(int EntryCount, params Entry[] Entries);
 }

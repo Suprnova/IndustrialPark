@@ -119,7 +119,7 @@ namespace IndustrialPark.Assets
                 case CutsceneDataType.Animation:
                     return new CutsceneDataAnimation(reader, chunkSize);
                 case CutsceneDataType.Camera:
-                    if (game == GameVersion.N100F)
+                    if (game == GameVersion.N100F || !CutsceneDataCamera.Fills(reader, chunkSize))
                         return new CutsceneDataCameraScooby(reader, chunkSize);
                     return new CutsceneDataCamera(reader);
             }
@@ -271,7 +271,7 @@ namespace IndustrialPark.Assets
             PositionY = reader.ReadSingle();
             PositionZ = reader.ReadSingle();
             uint numFrames = reader.ReadUInt32();
-            Frames = new (float, float)[numFrames];
+            Frames = new (float, float)[reader.RequireEntries(numFrames, 8)];
             for (int i = 0; i < Frames.Length; i++)
                 Frames[i] = (reader.ReadSingle(), reader.ReadSingle());
             Animation = new AssetANIM_V1(reader);
@@ -317,16 +317,30 @@ namespace IndustrialPark.Assets
 
     public class CutsceneDataCamera : CutsceneDataData
     {
+        private const int FrameSize = 64;
+
         private Endianness endianness;
 
         public FlyFrame[] Frames { get; set; }
+
+        /// <summary>
+        /// Whether <paramref name="chunkSize"/> is exactly the size of the frames counted at the reader's position. Early
+        /// builds of later games store cameras as <see cref="CutsceneDataCameraScooby"/>, whose size doesn't match.
+        /// </summary>
+        internal static bool Fills(EndianReader reader, int chunkSize)
+        {
+            long start = reader.BaseStream.Position;
+            uint numFrames = reader.ReadUInt32();
+            reader.BaseStream.Position = start;
+            return chunkSize == sizeof(uint) + numFrames * (long)FrameSize;
+        }
 
         public CutsceneDataCamera(EndianReader reader)
         {
             endianness = reader.Endianness.ToIndustrialParkEndianness();
 
             uint numFrames = reader.ReadUInt32();
-            Frames = new FlyFrame[reader.RequireEntries(numFrames, 64)];
+            Frames = new FlyFrame[reader.RequireEntries(numFrames, FrameSize)];
             for (int i = 0; i < Frames.Length; i++)
                 Frames[i] = new FlyFrame(reader);
         }
