@@ -1,3 +1,4 @@
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -278,11 +279,30 @@ namespace IndustrialPark
             RefreshPositionsIfNeeded();
         }
 
+        internal bool TryPlaceTemplatesFromGlobals(
+            bool isMainFormLive,
+            Func<AssetTemplate> getCurrentTemplate,
+            ArchiveEditorManager archiveManager,
+            bool deleteMarkersAfterPlacing,
+            Action onPlaced)
+        {
+            if (!isMainFormLive || archiveManager == null)
+                return false;
+
+            return PlaceTemplatesCore(
+                positions => archiveManager.PlaceTemplatesAt(getCurrentTemplate(), positions),
+                hosts => archiveManager.DeleteHosts(hosts),
+                deleteMarkersAfterPlacing,
+                onPlaced);
+        }
+
         private void buttonCreate_Click(object sender, EventArgs e)
         {
-            PlaceTemplatesCore(
-                positions => Program.ArchiveManager.PlaceTemplatesAt(Program.MainForm.CurrentAssetTemplate, positions),
-                hosts => Program.ArchiveManager.DeleteHosts(hosts),
+            bool isMainFormLive = LiveFormGuard.TryGetLiveMainForm(out var liveMainForm);
+            TryPlaceTemplatesFromGlobals(
+                isMainFormLive,
+                () => liveMainForm.CurrentAssetTemplate,
+                Program.ArchiveManager,
                 checkDeleteMarkers.Checked,
                 Hide);
         }

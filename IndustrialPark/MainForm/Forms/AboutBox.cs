@@ -29,18 +29,65 @@ namespace IndustrialPark
 
         }
 
+        private bool _isUpdatingCheckState;
+
         public bool ShowOnStartup => checkShowOnStartup.Checked;
+
+        internal static void RunProgrammaticCheckUpdate(ref bool isUpdatingFlag, Action updateAction)
+        {
+            isUpdatingFlag = true;
+            try
+            {
+                updateAction();
+            }
+            finally
+            {
+                isUpdatingFlag = false;
+            }
+        }
+
+        internal static bool TryForwardCheckForUpdatesChanged(
+            bool isUpdatingCheckState,
+            bool isMainFormLive,
+            bool isChecked,
+            Action<bool> setCheckForUpdates)
+        {
+            if (isUpdatingCheckState || !isMainFormLive)
+                return false;
+
+            setCheckForUpdates?.Invoke(isChecked);
+            return true;
+        }
+
+        internal static bool TryForwardViewControlsClick(
+            bool isMainFormLive,
+            Action<KeyboardAction> handleAction)
+        {
+            if (!isMainFormLive)
+                return false;
+
+            handleAction?.Invoke(KeyboardAction.ViewControls);
+            return true;
+        }
 
         internal void SetCheckForUpdatesOnStartup(bool value)
         {
-            if (checkForUpdatesOnStartup.Checked != value)
-                checkForUpdatesOnStartup.Checked = value;
+            if (IsDisposed || Disposing || checkForUpdatesOnStartup.Checked == value)
+                return;
+
+            RunProgrammaticCheckUpdate(ref _isUpdatingCheckState, () => checkForUpdatesOnStartup.Checked = value);
         }
 
         public void ApplySettings(IPSettings settings)
         {
-            checkShowOnStartup.Checked = settings.ShowAboutOnStartup;
-            checkForUpdatesOnStartup.Checked = settings.CheckForUpdatesOnStartup;
+            if (settings == null || IsDisposed || Disposing)
+                return;
+
+            RunProgrammaticCheckUpdate(ref _isUpdatingCheckState, () =>
+            {
+                checkShowOnStartup.Checked = settings.ShowAboutOnStartup;
+                checkForUpdatesOnStartup.Checked = settings.CheckForUpdatesOnStartup;
+            });
         }
 
         protected override bool HideOnUserClose => true;
@@ -80,12 +127,18 @@ namespace IndustrialPark
 
         private void checkForUpdatesOnStartup_CheckedChanged(object sender, EventArgs e)
         {
-            Program.MainForm.SetCheckForUpdatesOnStartup(checkForUpdatesOnStartup.Checked);
+            bool isLive = LiveFormGuard.TryGetLiveMainForm(out var mainForm);
+            TryForwardCheckForUpdatesChanged(
+                _isUpdatingCheckState,
+                isLive,
+                checkForUpdatesOnStartup.Checked,
+                value => mainForm.SetCheckForUpdatesOnStartup(value));
         }
 
         private void buttonViewControls_Click(object sender, EventArgs e)
         {
-            Program.MainForm.HandleAction(KeyboardAction.ViewControls);
+            bool isLive = LiveFormGuard.TryGetLiveMainForm(out var mainForm);
+            TryForwardViewControlsClick(isLive, action => mainForm.HandleAction(action));
         }
     }
 }

@@ -17,12 +17,24 @@ internal static class ToolWindowPresenter
     {
         ArgumentNullException.ThrowIfNull(factory);
 
-        TForm instance = current == null || current.IsDisposed || current.Disposing
-            ? factory()
-            : current;
+        TForm instance = LiveFormGuard.IsLive(current)
+            ? current
+            : factory();
 
         ShowOrActivateExisting(instance, owner, restoreIfMinimized);
         return instance;
+    }
+
+    internal static IWin32Window ResolveShowOwner(
+        IWin32Window targetWindow,
+        IWin32Window owner,
+        Func<IWin32Window, IWin32Window> ownerResolver = null)
+    {
+        IWin32Window resolved = ownerResolver != null
+            ? ownerResolver(owner)
+            : ModalOwnerResolver.Resolve(owner);
+
+        return ReferenceEquals(resolved, targetWindow) ? null : resolved;
     }
 
     internal static bool ShowOrActivateExisting(
@@ -30,14 +42,20 @@ internal static class ToolWindowPresenter
         IWin32Window owner,
         bool restoreIfMinimized = true)
     {
-        if (instance == null || instance.IsDisposed || instance.Disposing)
+        if (!LiveFormGuard.IsLive(instance))
             return false;
 
         if (restoreIfMinimized && instance.WindowState == FormWindowState.Minimized)
             instance.WindowState = FormWindowState.Normal;
 
         if (!instance.Visible)
-            instance.Show(owner);
+        {
+            IWin32Window resolvedOwner = ResolveShowOwner(instance, owner);
+            if (resolvedOwner != null)
+                instance.Show(resolvedOwner);
+            else
+                instance.Show();
+        }
 
         instance.Activate();
         return true;

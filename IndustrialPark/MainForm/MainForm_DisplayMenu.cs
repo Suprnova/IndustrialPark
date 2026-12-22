@@ -70,11 +70,17 @@ public partial class MainForm
 
     private void uIModeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        uIModeToolStripMenuItem.Checked = !uIModeToolStripMenuItem.Checked;
-        renderer.isDrawingUI = uIModeToolStripMenuItem.Checked;
-        SetUiAssetsVisibility(renderer.isDrawingUI);
-        renderer.Camera.Reset();
-        _viewportInput.ExitFlyMode();
+        TryApplyManualToggle(
+            IsRendererLive && renderer.Camera != null,
+            () => uIModeToolStripMenuItem.Checked,
+            value => uIModeToolStripMenuItem.Checked = value,
+            isDrawingUi =>
+            {
+                renderer.isDrawingUI = isDrawingUi;
+                SetUiAssetsVisibility(isDrawingUi);
+                renderer.Camera.Reset();
+                _viewportInput?.ExitFlyMode();
+            });
     }
 
     private void toolStripMenuItem116_Click(object sender, EventArgs e)
@@ -108,56 +114,143 @@ public partial class MainForm
 
     private void resetColorsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        _viewportInput.ReconcileModifiers(ModifierKeys);
+        if (!IsRendererLive)
+            return;
+
+        _viewportInput?.ReconcileModifiers(ModifierKeys);
         renderer.ResetColors();
-        if (PressedKeys.Contains(Keys.ShiftKey))
+        if (_viewportInput?.IsShiftPressed == true)
             renderer.colors = RendererColors.Classic;
+    }
+
+    internal static bool EvaluateRendererLive(bool formDisposed, bool formDisposing, SharpRenderer renderer) =>
+        LiveFormGuard.IsLiveState(true, formDisposed, formDisposing) && renderer != null && !renderer.IsDisposed;
+
+    internal static bool EvaluateRendererDeviceReady(bool formDisposed, bool formDisposing, SharpRenderer renderer) =>
+        EvaluateRendererLive(formDisposed, formDisposing, renderer) && !renderer.IsDeviceLost && renderer.device != null;
+
+    internal static bool TryApplyCheckOnClickToggle(
+        bool isAvailable,
+        Func<bool> getChecked,
+        Action<bool> setChecked,
+        Action<bool> apply)
+    {
+        if (!isAvailable)
+        {
+            setChecked(!getChecked());
+            return false;
+        }
+
+        apply(getChecked());
+        return true;
+    }
+
+    internal static bool TryApplyManualToggle(
+        bool isAvailable,
+        Func<bool> getChecked,
+        Action<bool> setChecked,
+        Action<bool> apply)
+    {
+        if (!isAvailable)
+            return false;
+
+        bool nextChecked = !getChecked();
+        setChecked(nextChecked);
+        apply(nextChecked);
+        return true;
+    }
+
+    internal static bool TryPickAndApplyRendererColorCore(
+        Func<bool> isRendererLive,
+        Func<SharpRenderer> getRenderer,
+        IWin32Window owner,
+        Func<SharpRenderer, SharpDX.Vector4> getInitialColor,
+        Func<SharpDX.Vector4, IWin32Window, (DialogResult Result, System.Drawing.Color Color)> pickColor,
+        Action<SharpRenderer, System.Drawing.Color> applyColor)
+    {
+        if (!isRendererLive())
+            return false;
+
+        SharpDX.Vector4 initialColor = getInitialColor(getRenderer());
+        var colorDialog = pickColor(initialColor, owner);
+        if (colorDialog.Result != DialogResult.OK || !isRendererLive())
+            return false;
+
+        applyColor(getRenderer(), colorDialog.Color);
+        return true;
+    }
+
+    internal bool TryPickAndApplyRendererColor(
+        Func<SharpRenderer, SharpDX.Vector4> getInitialColor,
+        Func<SharpDX.Vector4, IWin32Window, (DialogResult Result, System.Drawing.Color Color)> pickColor,
+        Action<SharpRenderer, System.Drawing.Color> applyColor)
+    {
+        return TryPickAndApplyRendererColorCore(
+            () => IsRendererLive,
+            () => renderer,
+            this,
+            getInitialColor,
+            pickColor,
+            applyColor);
+    }
+
+    private void PickAndApplyRendererColor(
+        Func<SharpRenderer, SharpDX.Vector4> getInitialColor,
+        Action<SharpRenderer, System.Drawing.Color> applyColor)
+    {
+        TryPickAndApplyRendererColor(
+            getInitialColor,
+            AssetColorEditor.GetColorFromDialog,
+            applyColor);
     }
 
     private void backgroundColorToolStripMenuItem1_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.backgroundColor.ToVector4());
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.backgroundColor = new SharpDX.Color(colorDialog.Color.R, colorDialog.Color.G, colorDialog.Color.B, colorDialog.Color.A);
+        PickAndApplyRendererColor(
+            r => r.backgroundColor.ToVector4(),
+            (r, color) => r.backgroundColor = new SharpDX.Color(color.R, color.G, color.B, color.A));
     }
 
     private void selectionColorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.selectedColor);
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.SetSelectionColor(colorDialog.Color);
+        PickAndApplyRendererColor(
+            r => r.selectedColor,
+            (r, color) => r.SetSelectionColor(color));
     }
 
     private void widgetColorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.normalColor);
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.SetWidgetColor(colorDialog.Color);
+        PickAndApplyRendererColor(
+            r => r.normalColor,
+            (r, color) => r.SetWidgetColor(color));
     }
 
     private void mVPTColorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.mvptColor);
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.SetMvptColor(colorDialog.Color);
+        PickAndApplyRendererColor(
+            r => r.mvptColor,
+            (r, color) => r.SetMvptColor(color));
     }
 
     private void tRIGColorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.trigColor);
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.SetTrigColor(colorDialog.Color);
+        PickAndApplyRendererColor(
+            r => r.trigColor,
+            (r, color) => r.SetTrigColor(color));
     }
 
     private void sFXColorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var colorDialog = AssetColorEditor.GetColorFromDialog(renderer.sfxColor);
-        if (colorDialog.Result == DialogResult.OK)
-            renderer.SetSfxColor(colorDialog.Color);
+        PickAndApplyRendererColor(
+            r => r.sfxColor,
+            (r, color) => r.SetSfxColor(color));
     }
 
+    internal bool IsRendererLive =>
+        EvaluateRendererLive(IsDisposed, Disposing, renderer);
+
     internal bool IsRendererDeviceReady =>
-        renderer != null && !renderer.IsDisposed && !renderer.IsDeviceLost && renderer.device != null;
+        EvaluateRendererDeviceReady(IsDisposed, Disposing, renderer);
 
     private void backfaceCullingToolStripMenuItem_Click(object sender, EventArgs e)
     {
@@ -214,24 +307,43 @@ public partial class MainForm
 
     private void vertexColorsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        renderer.RenderVertexColors = vertexColorsToolStripMenuItem.Checked;
+        TryApplyCheckOnClickToggle(
+            IsRendererLive,
+            () => vertexColorsToolStripMenuItem.Checked,
+            value => vertexColorsToolStripMenuItem.Checked = value,
+            isChecked => renderer.RenderVertexColors = isChecked);
     }
 
     private void lightKitToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        renderer.Visibility.LightKitHidden = !lightKitToolStripMenuItem.Checked;
+        TryApplyCheckOnClickToggle(
+            IsRendererLive && renderer.Visibility != null,
+            () => lightKitToolStripMenuItem.Checked,
+            value => lightKitToolStripMenuItem.Checked = value,
+            isChecked => renderer.Visibility.LightKitHidden = !isChecked);
     }
 
     private void fogToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        renderer.Visibility.FogHidden = !fogToolStripMenuItem.Checked;
+        TryApplyCheckOnClickToggle(
+            IsRendererLive && renderer.Visibility != null,
+            () => fogToolStripMenuItem.Checked,
+            value => fogToolStripMenuItem.Checked = value,
+            isChecked => renderer.Visibility.FogHidden = !isChecked);
     }
 
     private void movementPreviewToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        movementPreviewToolStripMenuItem.Checked = !movementPreviewToolStripMenuItem.Checked;
-        EntityAsset.movementPreview = movementPreviewToolStripMenuItem.Checked;
-        Program.ArchiveManager.ResetMovementPreview();
+        var archiveManager = Program.ArchiveManager;
+        TryApplyManualToggle(
+            IsRendererLive && archiveManager != null,
+            () => movementPreviewToolStripMenuItem.Checked,
+            value => movementPreviewToolStripMenuItem.Checked = value,
+            isChecked =>
+            {
+                EntityAsset.movementPreview = isChecked;
+                archiveManager.ResetMovementPreview();
+            });
     }
 
     private void hideInvisibleGeometryToolStripMenuItem_Click(object sender, EventArgs e)
@@ -242,14 +354,20 @@ public partial class MainForm
 
     private void useLODTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        useLODTForRenderingToolStripMenuItem.Checked = !useLODTForRenderingToolStripMenuItem.Checked;
-        renderer.SceneState.RenderBasedOnLodt = useLODTForRenderingToolStripMenuItem.Checked;
+        TryApplyManualToggle(
+            IsRendererLive && renderer.SceneState != null,
+            () => useLODTForRenderingToolStripMenuItem.Checked,
+            value => useLODTForRenderingToolStripMenuItem.Checked = value,
+            isChecked => renderer.SceneState.RenderBasedOnLodt = isChecked);
     }
 
     private void UsePIPTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        usePIPTForRenderingToolStripMenuItem.Checked = !usePIPTForRenderingToolStripMenuItem.Checked;
-        renderer.SceneState.RenderBasedOnPipt = usePIPTForRenderingToolStripMenuItem.Checked;
+        TryApplyManualToggle(
+            IsRendererLive && renderer.SceneState != null,
+            () => usePIPTForRenderingToolStripMenuItem.Checked,
+            value => usePIPTForRenderingToolStripMenuItem.Checked = value,
+            isChecked => renderer.SceneState.RenderBasedOnPipt = isChecked);
     }
 
     private void drawOnlyFirstMINFReferenceToolStripMenuItem_Click(object sender, EventArgs e)
@@ -260,14 +378,24 @@ public partial class MainForm
 
     private void allMovePointsArePointsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        allMovePointsArePointsToolStripMenuItem.Checked = !allMovePointsArePointsToolStripMenuItem.Checked;
-        AssetMVPT.DrawAllAsPoints = allMovePointsArePointsToolStripMenuItem.Checked;
-        Program.Renderer.Assets.RecalculateAllMatrices(renderer);
+        TryApplyManualToggle(
+            IsRendererLive && renderer.Assets != null,
+            () => allMovePointsArePointsToolStripMenuItem.Checked,
+            value => allMovePointsArePointsToolStripMenuItem.Checked = value,
+            isChecked =>
+            {
+                AssetMVPT.DrawAllAsPoints = isChecked;
+                renderer.Assets.RecalculateAllMatrices(renderer);
+            });
     }
 
     private void wireframeWidgetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        renderer.WireframeWidgets = wireframeWidgetsToolStripMenuItem.Checked;
+        TryApplyCheckOnClickToggle(
+            IsRendererLive,
+            () => wireframeWidgetsToolStripMenuItem.Checked,
+            value => wireframeWidgetsToolStripMenuItem.Checked = value,
+            isChecked => renderer.WireframeWidgets = isChecked);
     }
 
     private void gizmoConeToolStripMenuItem_Click(object sender, EventArgs e)

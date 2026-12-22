@@ -245,28 +245,18 @@ namespace IndustrialPark
 
         private void buttonViewControls_Click(object sender, EventArgs e)
         {
-            if (Program.ViewControls == null || Program.ViewControls.IsDisposed || Program.ViewControls.Disposing)
-                Program.ViewControls = new ViewControls();
-
-            if (Program.ViewControls.WindowState == FormWindowState.Minimized)
-                Program.ViewControls.WindowState = FormWindowState.Normal;
-
-            if (!Program.ViewControls.Visible)
-                Program.ViewControls.Show(Program.MainForm);
-            Program.ViewControls.Activate();
+            Program.ViewControls = ToolWindowPresenter.ShowOrActivateSingleton(
+                Program.ViewControls,
+                () => new ViewControls(),
+                Program.MainForm);
         }
 
         private void buttonAbout_Click(object sender, EventArgs e)
         {
-            if (Program.AboutBox == null || Program.AboutBox.IsDisposed || Program.AboutBox.Disposing)
-                Program.AboutBox = new AboutBox();
-
-            if (Program.AboutBox.WindowState == FormWindowState.Minimized)
-                Program.AboutBox.WindowState = FormWindowState.Normal;
-
-            if (!Program.AboutBox.Visible)
-                Program.AboutBox.Show(Program.MainForm);
-            Program.AboutBox.Activate();
+            Program.AboutBox = ToolWindowPresenter.ShowOrActivateSingleton(
+                Program.AboutBox,
+                () => new AboutBox(),
+                Program.MainForm);
         }
 
         private void buttonResetView_Click(object sender, EventArgs e)
