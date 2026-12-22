@@ -39,6 +39,16 @@ public class ArchiveWorkspaceCoordinatorTests
         public int PasteCount { get; set; }
     }
 
+    [Theory]
+    [InlineData(new[] { GameVersion.TSSM, GameVersion.TSSM }, new[] { GameVersion.Incredibles, GameVersion.TSSM }, GameVersion.TSSM)]
+    [InlineData(new[] { GameVersion.BFBB }, new GameVersion[0], GameVersion.BFBB)]
+    [InlineData(new[] { GameVersion.BFBB }, new[] { GameVersion.Incredibles, GameVersion.TSSM }, null)]
+    [InlineData(new[] { GameVersion.Incredibles, GameVersion.TSSM }, new[] { GameVersion.Incredibles, GameVersion.TSSM }, null)]
+    [InlineData(new GameVersion[0], new[] { GameVersion.Incredibles, GameVersion.TSSM }, null)]
+    public void FindSharedGame_ReturnsTheOnlyOpenGameIfTheArchiveCanBelongToIt(
+        GameVersion[] openGames, GameVersion[] candidates, GameVersion? expected) =>
+        Assert.Equal(expected, ArchiveWorkspaceCoordinator.FindSharedGame(openGames, candidates));
+
     [Fact]
     public void GetTargetArchiveEditor_PrefersTargetedWithArchiveThenFallsBackToFirstWithArchive()
     {

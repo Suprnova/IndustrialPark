@@ -28,6 +28,15 @@ public static class ArchiveWorkspaceCoordinator
             (isBusyOrClosing == null || !isBusyOrClosing(ae)));
     }
 
+    /// <summary>
+    /// Finds the game that an archive which could belong to several games shares with the archives already open.
+    /// </summary>
+    /// <param name="openGames">The game of each open archive.</param>
+    /// <param name="candidates">The games the archive could belong to, or an empty list when any game is possible.</param>
+    /// <returns>The open archives' game, or <see langword="null"/> if they don't agree on one of the candidates.</returns>
+    public static GameVersion? FindSharedGame(IEnumerable<GameVersion> openGames, IReadOnlyList<GameVersion> candidates) =>
+        openGames.Distinct().ToList() is [var game] && (candidates.Count == 0 || candidates.Contains(game)) ? game : null;
+
     public static TEditor FindEditorContainingAsset<TEditor>(
         IEnumerable<TEditor> editors,
         Func<TEditor, bool> containsAsset)

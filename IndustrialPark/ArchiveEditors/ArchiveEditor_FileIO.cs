@@ -161,7 +161,10 @@ public partial class ArchiveEditor
                     Subscriptions = false,
                     PreDecodeTextures = true,
                     KnownPlatform = knownPlatform,
-                    ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates, this)),
+                    ResolveUnknownGame = candidates => InvokeOnUiThread(() =>
+                        ArchiveWorkspaceCoordinator.FindSharedGame(
+                            Program.ArchiveManager.ArchiveEditors.Where(ae => ae.HasArchive).Select(ae => ae.Game), candidates)
+                        ?? ChooseGame.GetGame(candidates, this)),
                     ResolveUnknownPlatform = () => InvokeOnUiThread(() => ChoosePlatformDialog.GetPlatform(this)),
                     ProgressBar = progressAdapter,
                     Host = WinFormsArchiveHost.Instance
