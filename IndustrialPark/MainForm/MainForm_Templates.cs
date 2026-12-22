@@ -11,6 +11,7 @@ namespace IndustrialPark;
 public partial class MainForm
 {
     private TemplateRefreshCoordinator userTemplateRefreshCoordinator;
+    private bool isUpdatingUserTemplateComboBox;
     private void UnselectTemplateButtons()
     {
         foreach (var i in templateButtons)
@@ -143,6 +144,7 @@ public partial class MainForm
         if (IsUserTemplateComboBoxDisposed())
             return;
 
+        isUpdatingUserTemplateComboBox = true;
         toolStripComboBoxUserTemplate.BeginUpdate();
         try
         {
@@ -152,10 +154,22 @@ public partial class MainForm
                 addItem: fileName => toolStripComboBoxUserTemplate.Items.Add(fileName),
                 getWidth: () => toolStripComboBoxUserTemplate.Size.Width,
                 setWidth: width => toolStripComboBoxUserTemplate.Size = new Size(width, toolStripComboBoxUserTemplate.Size.Height));
+
+            var reconciled = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+                names,
+                CurrentAssetTemplate,
+                CurrentUserTemplate,
+                toolStripStatusLabelTemplate.Text);
+
+            toolStripComboBoxUserTemplate.SelectedIndex = reconciled.SelectedIndex;
+            CurrentAssetTemplate = reconciled.CurrentAssetTemplate;
+            CurrentUserTemplate = reconciled.CurrentUserTemplate;
+            toolStripStatusLabelTemplate.Text = reconciled.StatusLabelText;
         }
         finally
         {
             toolStripComboBoxUserTemplate.EndUpdate();
+            isUpdatingUserTemplateComboBox = false;
         }
     }
 
@@ -206,12 +220,15 @@ public partial class MainForm
 
     private void toolStripComboBoxUserTemplate_SelectedIndexChanged(object sender, EventArgs e)
     {
+        if (isUpdatingUserTemplateComboBox)
+            return;
+
         if (toolStripComboBoxUserTemplate.SelectedIndex != -1)
         {
             UnselectTemplateButtons();
             CurrentAssetTemplate = AssetTemplate.User_Template;
             CurrentUserTemplate = toolStripComboBoxUserTemplate.SelectedItem.ToString();
-            toolStripStatusLabelTemplate.Text = $"Template: {toolStripComboBoxUserTemplate.SelectedItem} (User)";
+            toolStripStatusLabelTemplate.Text = MainFormWorkspaceCoordinator.FormatUserTemplateStatusText(CurrentUserTemplate);
         }
     }
 }
