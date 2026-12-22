@@ -280,6 +280,48 @@ public class RenderWareModelFileRenderingTests
         Assert.Null(slot1Resources[1].Resource);
     }
 
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 0.3f)]
+    public void RenderJsp_OfAnInvisiblePart_DrawsItSeeThroughWithoutWritingDepth(bool isInvisible, float expectedAlpha)
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreateJspTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+        var uploads = new List<JspSubsetRenderData>();
+        renderer._shaderPipeline.JspSubsetUploadOverride = uploads.Add;
+        DepthStencilState depth = null;
+        ctx.Device.TestDrawCallback = (_, _) => depth = ctx.Device.CurrentDepthState;
+        ctx.Device.DisableDepthBufferWrite();
+        var readOnlyDepth = ctx.Device.CurrentDepthState;
+
+        model.RenderJsp(renderer, Matrix.Identity, isSelected: false, atomicFlags: [isInvisible], nodeinfos: null, atomicIndex: 0);
+
+        Assert.Equal(expectedAlpha, Assert.Single(uploads).MaterialColor.W);
+        Assert.Equal(isInvisible, ReferenceEquals(readOnlyDepth, depth));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(null, 2)]
+    public void DrawJspSortPass_DrawsTheNodesOfThePass(bool? secondPass, int expectedDraws)
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreateJspTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+        model.AddToMeshList(CreateSingleSubsetModel().meshList[0]);
+        var nodeInfos = new[] { new xJSPNodeInfo { sortOrder = 0 }, new xJSPNodeInfo { sortOrder = 2 } };
+        var jsp = CreateStub<AssetJSP>();
+        var adapter = new JspRenderAdapter(jsp, renderer.GpuResources);
+        int draws = 0;
+        ctx.Device.TestDrawCallback = (_, _) => draws++;
+
+        renderer.DrawJspSortPass([new(jsp, 0, nodeInfos, 0, adapter, model), new(jsp, 1, nodeInfos, 1, adapter, model)], secondPass);
+
+        Assert.Equal(expectedDraws, draws);
+    }
+
     [Fact]
     public void DrawJspSortPass_UnbindsPixelShaderSlot1_OnExceptionExit()
     {

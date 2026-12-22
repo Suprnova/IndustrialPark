@@ -205,6 +205,7 @@ public partial class SharpRenderer
                 DrawSkyDomes(_skyDomes);
 
                 _jspNodes.Clear();
+                _invisibleJspNodes.Clear();
                 var jspAdaptersSnapshot = Assets.GetJspRenderAdaptersSnapshot();
                 foreach (var jspAdapter in jspAdaptersSnapshot)
                 {
@@ -226,7 +227,8 @@ public partial class SharpRenderer
                                 continue;
                             if (!ShouldDrawAtomic(ref frustum, model.atomicBounds, i, a.isSelected))
                                 continue;
-                            _jspNodes.Add(new JspRenderNode(a, i, nodeInfos, _jspNodes.Count, jspAdapter, model));
+                            var nodes = RenderWareModelFile.IsInvisibleAtomic(a.DontDrawMeshNumber, i) ? _invisibleJspNodes : _jspNodes;
+                            nodes.Add(new JspRenderNode(a, i, nodeInfos, nodes.Count, jspAdapter, model));
                         }
                     }
                     else
@@ -256,6 +258,8 @@ public partial class SharpRenderer
                 for (int i = 0; i < _transparentAssets.Count; i++)
                     DrawInPass(_transparentAssets[i].Adapter, _transparentAssets[i].Pass);
 
+                DrawJspSortPass(_invisibleJspNodes, secondPass: null);
+
                 RenderPassSorting.SortTransparentAdapterEntries(_widgetAssets);
                 DrawWidgetAssets(_widgetAssets);
 
@@ -276,6 +280,7 @@ public partial class SharpRenderer
         finally
         {
             _jspNodes.Clear();
+            _invisibleJspNodes.Clear();
             _visibleAssets.Clear();
             _skyDomes.Clear();
             _transparentAssets.Clear();
@@ -346,7 +351,8 @@ public partial class SharpRenderer
         }
     }
 
-    internal void DrawJspSortPass(IReadOnlyList<JspRenderNode> nodes, bool secondPass)
+    /// <param name="secondPass">Which of the two sort passes to draw, or <see langword="null"/> to draw all nodes.</param>
+    internal void DrawJspSortPass(IReadOnlyList<JspRenderNode> nodes, bool? secondPass)
     {
         if (nodes == null || nodes.Count == 0)
             return;
@@ -359,9 +365,8 @@ public partial class SharpRenderer
             for (int i = 0; i < nodes.Count; i++)
             {
                 var node = nodes[i];
-                bool matchesPass = secondPass
-                    ? node.NodeInfos[node.AtomicIndex].sortOrder >= 2
-                    : node.NodeInfos[node.AtomicIndex].sortOrder < 2;
+                bool matchesPass = secondPass is not bool second ||
+                    node.NodeInfos[node.AtomicIndex].sortOrder >= 2 == second;
                 if (!matchesPass || node.Adapter == null || node.Model == null)
                     continue;
 

@@ -36,7 +36,13 @@ public partial class RenderWareModelFile
     }
 
     internal static bool ShouldSkipInvisibleAtomic(bool[] atomicFlags, int index) =>
-        dontDrawInvisible && atomicFlags != null && index >= 0 && index < atomicFlags.Length && atomicFlags[index];
+        dontDrawInvisible && IsInvisibleAtomic(atomicFlags, index);
+
+    /// <summary>Whether the games never draw this atomic, such as an invisible wall.</summary>
+    internal static bool IsInvisibleAtomic(bool[] atomicFlags, int index) =>
+        atomicFlags != null && index >= 0 && index < atomicFlags.Length && atomicFlags[index];
+
+    private const float InvisibleAtomicAlpha = 0.3f;
 
     public void Render(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, bool[] atomicFlags)
     {
@@ -174,6 +180,7 @@ public partial class RenderWareModelFile
             if (atomicIndex == null && !SharpRenderer.ShouldDrawAtomic(ref renderer.frustum, atomicBounds, i, isSelected))
                 continue;
 
+            bool isInvisible = IsInvisibleAtomic(atomicFlags, i);
             bool disableDepthWrite = false;
             bool disableBackFaceCulling = false;
             float alphaDiscard = 0f;
@@ -183,6 +190,12 @@ public partial class RenderWareModelFile
                 disableDepthWrite = nodeinfos[i].DisableZBufferWrite;
                 disableBackFaceCulling = nodeinfos[i].DisableBackFaceCulling;
                 alphaDiscard = nodeinfos[i].AlphaDiscard / 255f;
+            }
+
+            if (isInvisible)
+            {
+                disableDepthWrite = true;
+                alphaDiscard = 0f;
             }
 
             if (!passState.DepthStateApplied || passState.DisableDepthWrite != disableDepthWrite)
@@ -212,9 +225,12 @@ public partial class RenderWareModelFile
             {
                 var subset = meshList[i].SubSets[j];
                 bool lightmapEnable = renderer.RenderVertexColors && renderer.device.RenderTextures && subset.LightmapName != null;
+                Vector4 materialColor = subset.DiffuseColor;
+                if (isInvisible)
+                    materialColor.W *= InvisibleAtomicAlpha;
                 var subsetData = new JspSubsetRenderData
                 {
-                    MaterialColor = subset.DiffuseColor,
+                    MaterialColor = materialColor,
                     SelectedObjectColor = (isSelected || highlightAtomic == i || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
                     AlphaDiscard = alphaDiscard,
                     VertexColorEnable = renderer.RenderVertexColors && subset.EnablePrelight && (subset.LightmapName == null || renderer.device.RenderTextures),
@@ -234,7 +250,7 @@ public partial class RenderWareModelFile
                 }
 
                 meshList[i].Draw(renderer.device, j);
-                if (!lightmapEnable && subsetData.SelectedObjectColor == Vector4.Zero)
+                if (!isInvisible && !lightmapEnable && subsetData.SelectedObjectColor == Vector4.Zero)
                     DrawDualTexturePass(renderer, meshList[i], j, renderer.jspDualShader, renderer.jspShader, isJsp: true);
             }
 #if DEBUG
