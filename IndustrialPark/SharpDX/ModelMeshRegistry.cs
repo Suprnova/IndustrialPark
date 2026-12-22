@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace IndustrialPark;
 
@@ -13,6 +14,9 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
     private readonly object _syncRoot = new();
     private readonly HashSet<SharpMesh> _meshes = new();
     private SharpMesh[] _cachedSnapshot = Array.Empty<SharpMesh>();
+    private long _version;
+
+    public long Version => Volatile.Read(ref _version);
 
     public int Count
     {
@@ -36,6 +40,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
                 return false;
 
             _cachedSnapshot = null;
+            Volatile.Write(ref _version, _version + 1);
             return true;
         }
     }
@@ -51,6 +56,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
                 return false;
 
             _cachedSnapshot = null;
+            Volatile.Write(ref _version, _version + 1);
             return true;
         }
     }
@@ -71,6 +77,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             }
             _meshes.Clear();
             _cachedSnapshot = Array.Empty<SharpMesh>();
+            Volatile.Write(ref _version, _version + 1);
         }
 
         foreach (SharpMesh mesh in snapshot)
@@ -92,6 +99,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
 
             _meshes.Clear();
             _cachedSnapshot = Array.Empty<SharpMesh>();
+            Volatile.Write(ref _version, _version + 1);
         }
     }
 
@@ -112,6 +120,29 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
 
     public bool Remove(SharpMesh item) => Untrack(item);
 
+    public SharpMesh[] GetSnapshot() => CreateSnapshot();
+
+    internal SharpMesh[] GetSnapshot(out long version)
+    {
+        lock (_syncRoot)
+        {
+            version = _version;
+            if (_cachedSnapshot != null)
+                return _cachedSnapshot;
+
+            if (_meshes.Count == 0)
+            {
+                _cachedSnapshot = Array.Empty<SharpMesh>();
+                return _cachedSnapshot;
+            }
+
+            var snapshot = new SharpMesh[_meshes.Count];
+            _meshes.CopyTo(snapshot);
+            _cachedSnapshot = snapshot;
+            return snapshot;
+        }
+    }
+
     public IEnumerator<SharpMesh> GetEnumerator() =>
         ((IEnumerable<SharpMesh>)CreateSnapshot()).GetEnumerator();
 
@@ -130,7 +161,10 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             finally
             {
                 if (_meshes.Count != countBefore)
+                {
                     _cachedSnapshot = null;
+                    Volatile.Write(ref _version, _version + 1);
+                }
             }
         }
     }
@@ -148,7 +182,10 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             finally
             {
                 if (_meshes.Count != countBefore)
+                {
                     _cachedSnapshot = null;
+                    Volatile.Write(ref _version, _version + 1);
+                }
             }
         }
     }
@@ -207,6 +244,7 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             finally
             {
                 _cachedSnapshot = null;
+                Volatile.Write(ref _version, _version + 1);
             }
         }
     }
@@ -224,7 +262,10 @@ public sealed class ModelMeshRegistry : ISet<SharpMesh>, IDisposable
             finally
             {
                 if (_meshes.Count != countBefore)
+                {
                     _cachedSnapshot = null;
+                    Volatile.Write(ref _version, _version + 1);
+                }
             }
         }
     }
