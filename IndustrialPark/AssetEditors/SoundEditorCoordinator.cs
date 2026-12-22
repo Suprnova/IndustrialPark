@@ -120,8 +120,7 @@ namespace IndustrialPark.ArchiveEditors
             if (archive?.TableManager is not TableAssetManager tableManager || asset == null || jawData == null)
                 return false;
 
-            ApplyJawData(tableManager, asset, jawData);
-            return true;
+            return ApplyJawData(tableManager, asset, jawData);
         }
 
         public static SoundEditorCapabilities GetCapabilities(GameVersion game, Platform platform, AssetType assetType)
@@ -416,13 +415,16 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        public static void ApplyJawData(TableAssetManager tableManager, AssetSound asset, byte[] jawData)
+        public static bool ApplyJawData(TableAssetManager tableManager, AssetSound asset, byte[] jawData)
         {
             ArgumentNullException.ThrowIfNull(tableManager);
             ArgumentNullException.ThrowIfNull(asset);
             ArgumentNullException.ThrowIfNull(jawData);
 
             AssetHost jawHost = tableManager.GetJAWHost(true);
+            if (jawHost == null)
+                return false;
+
             if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
             {
                 var existing = evilJaw.Entries.Where(e => e.SoundId.Value == asset.assetID).ToList();
@@ -441,7 +443,7 @@ namespace IndustrialPark.ArchiveEditors
 
                 asset.InvokePropertyChanged(false);
                 jawHost.NotifyAssetChanged(false);
-                return;
+                return true;
             }
 
             if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
@@ -449,7 +451,10 @@ namespace IndustrialPark.ArchiveEditors
                 legacyJaw.AddEntry(jawData, asset.assetID);
                 asset.InvokePropertyChanged(false);
                 jawHost.NotifyAssetChanged(false);
+                return true;
             }
+
+            return false;
         }
     }
 }

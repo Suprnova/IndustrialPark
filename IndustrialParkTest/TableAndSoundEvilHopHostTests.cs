@@ -2386,5 +2386,360 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         }
     }
 
+    private static byte[] BuildNonSequentialJawBytesBigEndian()
+    {
+        // JAW layout (big-endian GameCube):
+        // [0..3]   entryCount = 2
+        // [4..15]  entry 0: soundId=0x11111111, offset=8, length=8 (out-of-order offset)
+        // [16..27] entry 1: soundId=0x22222222, offset=0, length=8
+        // [28..43] payload: two 8-byte blocks (4-byte frameCount + 4 jaw bytes each)
+        byte[] bytes = new byte[4 + (2 * 12) + 16];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(0, 4), 2u);
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4, 4), 0x11111111u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), 8u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(12, 4), 8u);
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16, 4), 0x22222222u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(20, 4), 0u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(24, 4), 8u);
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(28, 4), 4u);
+        bytes[32] = 0xA1;
+        bytes[33] = 0xA2;
+        bytes[34] = 0xA3;
+        bytes[35] = 0xA4;
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(36, 4), 4u);
+        bytes[40] = 0xB1;
+        bytes[41] = 0xB2;
+        bytes[42] = 0xB3;
+        bytes[43] = 0xB4;
+
+        return bytes;
+    }
+
+    private static AssetHost CreateDegradedNonSequentialJawHost(
+        string assetName,
+        byte[] rawBytes,
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube)
+    {
+        var record = new AssetRecord(
+            assetName,
+            new AssetKind(AssetType.JawDataTable),
+            AssetFlags.None,
+            rawBytes,
+            game,
+            platform);
+
+        return AssetHost.FromRecord(record, preferEvilHop: true);
+    }
+
+    private static AssetHost CreateTypedEvilHopJawHost(
+        string assetName,
+        uint soundId,
+        byte[] jawBytes,
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube)
+    {
+        var jaw = new JawDataTableAsset
+        {
+            Id = new AssetId(AssetRecord.BKDRHash(assetName)),
+            Name = assetName
+        };
+        var entry = new JawDataTableAsset.Entry
+        {
+            SoundId = new AssetId(soundId),
+            FrameCount = jawBytes.Length
+        };
+        foreach (byte b in jawBytes)
+            entry.JawData.Add(b);
+        jaw.Entries.Add(entry);
+
+        return AssetHost.FromEvilHop(jaw, game, platform);
+    }
+
+    [Fact]
+    public void JawDataTable_NonSequentialOffsets_DegradesToGenericAsset_PreservingRawBytes()
+    {
+        byte[] rawBytes = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedHost = CreateDegradedNonSequentialJawHost("jaw_nonseq_degraded", rawBytes);
+
+        Assert.NotNull(degradedHost.EvilHopAsset);
+        Assert.IsNotType<JawDataTableAsset>(degradedHost.EvilHopAsset);
+        Assert.Equal("GenericAsset", degradedHost.EvilHopAsset!.GetType().Name);
+        Assert.Equal(SupportState.Untyped, degradedHost.EvilHopAsset.Support);
+        Assert.NotNull(degradedHost.LoadDiagnostic);
+        Assert.Equal(rawBytes, degradedHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+    }
+
+    [Fact]
+    public void MergeTableAssets_DegradedAndSingleTypedJawHost_LeavesBothHostsIntactWithUnchangedBytes()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedHost = CreateDegradedNonSequentialJawHost("jaw_degraded_only", rawDegraded);
+        AssetHost typedHost = CreateTypedEvilHopJawHost("jaw_typed_only", 0x33333333u, [1, 2, 3, 4]);
+        byte[] typedBytesBefore = typedHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data;
+
+        archive.AddNewAssetHost(degradedHost, layer);
+        archive.AddNewAssetHost(typedHost, layer);
+
+        int degradedNotifications = 0;
+        int typedNotifications = 0;
+        degradedHost.AssetPropertyChanged += _ => degradedNotifications++;
+        typedHost.AssetPropertyChanged += _ => typedNotifications++;
+
+        archive.TableManager.MergeTableAssets();
+
+        Assert.True(archive.ContainsAsset(degradedHost.AssetID));
+        Assert.True(archive.ContainsAsset(typedHost.AssetID));
+        Assert.Contains(degradedHost.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Contains(typedHost.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Equal(rawDegraded, degradedHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Equal(typedBytesBefore, typedHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Equal(0, degradedNotifications);
+        Assert.Equal(0, typedNotifications);
+    }
+
+    [Fact]
+    public void MergeTableAssets_DegradedFirstHostAndTwoTypedDuplicates_MergesTypedHostsAndPreservesDegradedHost()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedFirst = CreateDegradedNonSequentialJawHost("jaw_degraded_first", rawDegraded);
+        AssetHost typedTarget = CreateTypedEvilHopJawHost("jaw_typed_target", 0x10000001u, [10, 20]);
+        AssetHost typedDuplicate = CreateTypedEvilHopJawHost("jaw_typed_dup", 0x10000002u, [30, 40, 50]);
+
+        archive.AddNewAssetHost(degradedFirst, layer);
+        archive.AddNewAssetHost(typedTarget, layer);
+        archive.AddNewAssetHost(typedDuplicate, layer);
+
+        int degradedNotifications = 0;
+        degradedFirst.AssetPropertyChanged += _ => degradedNotifications++;
+
+        archive.TableManager.MergeTableAssets();
+
+        Assert.True(archive.ContainsAsset(degradedFirst.AssetID));
+        Assert.Contains(degradedFirst.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Equal(rawDegraded, degradedFirst.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Equal(0, degradedNotifications);
+
+        Assert.True(archive.ContainsAsset(typedTarget.AssetID));
+        Assert.Contains(typedTarget.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.False(archive.ContainsAsset(typedDuplicate.AssetID));
+        Assert.DoesNotContain(typedDuplicate.AssetID, archive.GetLayerAssetIDs(layer));
+
+        var mergedJaw = Assert.IsType<JawDataTableAsset>(typedTarget.EvilHopAsset);
+        Assert.Equal(2, mergedJaw.Entries.Count);
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x10000001u && e.JawData.SequenceEqual(new byte[] { 10, 20 }));
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x10000002u && e.JawData.SequenceEqual(new byte[] { 30, 40, 50 }));
+    }
+
+    [Fact]
+    public void PreparedTableMerge_DegradedFirstHostAndTwoTypedDuplicates_MergesTypedHostsAndPreservesDegradedHost()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedFirst = CreateDegradedNonSequentialJawHost("jaw_prep_degraded_first", rawDegraded);
+        AssetHost typedTarget = CreateTypedEvilHopJawHost("jaw_prep_typed_target", 0x20000001u, [5, 6]);
+        AssetHost typedDuplicate = CreateTypedEvilHopJawHost("jaw_prep_typed_dup", 0x20000002u, [7, 8, 9]);
+
+        archive.AddNewAssetHost(degradedFirst, layer);
+        archive.AddNewAssetHost(typedTarget, layer);
+        archive.AddNewAssetHost(typedDuplicate, layer);
+
+        TableAssetManager.TableMergeSnapshot snapshot = archive.TableManager.CaptureMergeTableAssetsSnapshot();
+        TableAssetManager.TableMergeGroupSnapshot groupSnapshot = Assert.Single(snapshot.Groups);
+        Assert.Equal(typedTarget.AssetID, groupSnapshot.TargetAssetId);
+        Assert.Equal([typedDuplicate.AssetID], groupSnapshot.Duplicates.Select(d => d.AssetId).ToArray());
+
+        TableAssetManager.PreparedTableMerge prepared = TableAssetManager.PrepareMergeTableAssets(snapshot);
+        TableAssetManager.PreparedTableMergeGroup preparedGroup = Assert.Single(prepared.Groups);
+        Assert.True(preparedGroup.MergedAny);
+        Assert.Equal([typedDuplicate.AssetID], preparedGroup.MergedDuplicateAssetIds);
+
+        archive.TableManager.ApplyPreparedMergeTableAssets(prepared);
+
+        Assert.True(archive.ContainsAsset(degradedFirst.AssetID));
+        Assert.Contains(degradedFirst.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Equal(rawDegraded, degradedFirst.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+
+        Assert.True(archive.ContainsAsset(typedTarget.AssetID));
+        Assert.False(archive.ContainsAsset(typedDuplicate.AssetID));
+        Assert.DoesNotContain(typedDuplicate.AssetID, archive.GetLayerAssetIDs(layer));
+
+        var mergedJaw = Assert.IsType<JawDataTableAsset>(typedTarget.EvilHopAsset);
+        Assert.Equal(2, mergedJaw.Entries.Count);
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x20000001u && e.JawData.SequenceEqual(new byte[] { 5, 6 }));
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x20000002u && e.JawData.SequenceEqual(new byte[] { 7, 8, 9 }));
+    }
+
+    [Fact]
+    public void PreparedTableMerge_TypedAndDegradedDuplicates_RemovesOnlyMergedTypedDuplicate()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost typedTarget = CreateTypedEvilHopJawHost("jaw_mixed_target", 0x30000001u, [11, 12]);
+        AssetHost typedDuplicate = CreateTypedEvilHopJawHost("jaw_mixed_typed_dup", 0x30000002u, [13, 14]);
+        AssetHost degradedDuplicate = CreateDegradedNonSequentialJawHost("jaw_mixed_degraded_dup", rawDegraded);
+
+        archive.AddNewAssetHost(typedTarget, layer);
+        archive.AddNewAssetHost(typedDuplicate, layer);
+        archive.AddNewAssetHost(degradedDuplicate, layer);
+
+        // Exercise PrepareMergeTableAssets and ApplyPreparedMergeTableAssets when a snapshot contains both a typed
+        // duplicate and a degraded duplicate to verify per-duplicate MergedDuplicateAssetIds tracking.
+        var manualSnapshot = new TableAssetManager.TableMergeSnapshot(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            archive.FormatProfile,
+            [
+                new TableAssetManager.TableMergeGroupSnapshot(
+                    AssetType.JawDataTable,
+                    typedTarget.AssetID,
+                    TargetIsEvilHop: true,
+                    typedTarget.ToAssetRecord(GameVersion.BFBB, Platform.GameCube),
+                    typedTarget.FormatProfile ?? archive.FormatProfile,
+                    [
+                        new TableAssetManager.TableMergeDuplicateRecord(
+                            typedDuplicate.AssetID,
+                            typedDuplicate.ToAssetRecord(GameVersion.BFBB, Platform.GameCube),
+                            typedDuplicate.FormatProfile ?? archive.FormatProfile),
+                        new TableAssetManager.TableMergeDuplicateRecord(
+                            degradedDuplicate.AssetID,
+                            degradedDuplicate.ToAssetRecord(GameVersion.BFBB, Platform.GameCube),
+                            degradedDuplicate.FormatProfile ?? archive.FormatProfile)
+                    ])
+            ]);
+
+        TableAssetManager.PreparedTableMerge prepared = TableAssetManager.PrepareMergeTableAssets(manualSnapshot);
+        TableAssetManager.PreparedTableMergeGroup preparedGroup = Assert.Single(prepared.Groups);
+        Assert.True(preparedGroup.MergedAny);
+        Assert.Equal([typedDuplicate.AssetID, degradedDuplicate.AssetID], preparedGroup.DuplicateAssetIds);
+        Assert.Equal([typedDuplicate.AssetID], preparedGroup.MergedDuplicateAssetIds);
+
+        archive.TableManager.ApplyPreparedMergeTableAssets(prepared);
+
+        Assert.True(archive.ContainsAsset(typedTarget.AssetID));
+        Assert.False(archive.ContainsAsset(typedDuplicate.AssetID));
+        Assert.DoesNotContain(typedDuplicate.AssetID, archive.GetLayerAssetIDs(layer));
+
+        Assert.True(archive.ContainsAsset(degradedDuplicate.AssetID));
+        Assert.Contains(degradedDuplicate.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Equal(rawDegraded, degradedDuplicate.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+
+        var mergedJaw = Assert.IsType<JawDataTableAsset>(typedTarget.EvilHopAsset);
+        Assert.Equal(2, mergedJaw.Entries.Count);
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x30000001u && e.JawData.SequenceEqual(new byte[] { 11, 12 }));
+        Assert.Contains(mergedJaw.Entries, e => e.SoundId.Value == 0x30000002u && e.JawData.SequenceEqual(new byte[] { 13, 14 }));
+    }
+
+    [Fact]
+    public void ApplyPreparedMergeTableAssets_WhenTargetHostIsDegraded_DoesNotDeleteDuplicatesOrNotify()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedTarget = CreateDegradedNonSequentialJawHost("jaw_apply_degraded_target", rawDegraded);
+        AssetHost typedDuplicate = CreateTypedEvilHopJawHost("jaw_apply_typed_dup", 0x40000001u, [21, 22]);
+
+        archive.AddNewAssetHost(degradedTarget, layer);
+        archive.AddNewAssetHost(typedDuplicate, layer);
+
+        int targetNotifications = 0;
+        degradedTarget.AssetPropertyChanged += _ => targetNotifications++;
+
+        var prepared = new TableAssetManager.PreparedTableMerge(
+        [
+            new TableAssetManager.PreparedTableMergeGroup(
+                AssetType.JawDataTable,
+                degradedTarget.AssetID,
+                [typedDuplicate.AssetID],
+                [typedDuplicate.AssetID],
+                MergedEvilHopAsset: new JawDataTableAsset(),
+                MergedLegacyAsset: null,
+                MergedAny: true)
+        ]);
+
+        archive.TableManager.ApplyPreparedMergeTableAssets(prepared);
+
+        Assert.True(archive.ContainsAsset(degradedTarget.AssetID));
+        Assert.True(archive.ContainsAsset(typedDuplicate.AssetID));
+        Assert.Contains(typedDuplicate.AssetID, archive.GetLayerAssetIDs(layer));
+        Assert.Equal(rawDegraded, degradedTarget.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Equal(0, targetNotifications);
+    }
+
+    [Fact]
+    public void SoundEditorCoordinator_TryApplyJawData_AndWorkflowApplyJawData_OnDegradedJawHost_ReturnFalseWithoutMutatingOrNotifying()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int defaultLayer = archive.AddLayer(LayerType.Default);
+        int sramLayer = archive.AddLayer(LayerType.SRAM);
+
+        byte[] rawDegraded = BuildNonSequentialJawBytesBigEndian();
+        AssetHost degradedJawHost = CreateDegradedNonSequentialJawHost("jaw_degraded_sound_write", rawDegraded);
+        archive.AddNewAssetHost(degradedJawHost, defaultLayer);
+
+        var sound = new AssetSound("jaw_degraded_snd", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, [0x11, 0x22, 0x33, 0x44]);
+        archive.AddNewAsset(sound, sramLayer);
+        AssetHost soundHost = archive.GetHost(sound.assetID);
+
+        int jawNotifications = 0;
+        int soundNotifications = 0;
+        degradedJawHost.AssetPropertyChanged += _ => jawNotifications++;
+        soundHost.AssetPropertyChanged += _ => soundNotifications++;
+
+        Assert.False(SoundEditorCoordinator.ApplyJawData(archive.TableManager, sound, [1, 2, 3, 4]));
+        Assert.False(SoundEditorCoordinator.TryApplyJawData(archive, sound, [1, 2, 3, 4]));
+
+        Exception? capturedError = null;
+        bool workflowResult = SoundTransferWorkflowCoordinator.ApplyJawData(
+            archive,
+            sound,
+            [1, 2, 3, 4],
+            onError: ex => capturedError = ex);
+
+        Assert.False(workflowResult);
+        Assert.Null(capturedError);
+        Assert.Equal(rawDegraded, degradedJawHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Equal(0, jawNotifications);
+        Assert.Equal(0, soundNotifications);
+
+        // Also verify legacy AssetGeneric degraded JAW host returns false without mutating or notifying.
+        var legacyArchive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int legacyDefaultLayer = legacyArchive.AddLayer(LayerType.Default);
+        int legacySramLayer = legacyArchive.AddLayer(LayerType.SRAM);
+
+        var legacyGenericJaw = new AssetGeneric("jaw_legacy_generic", AssetType.JawDataTable, rawDegraded);
+        AssetHost legacyDegradedHost = AssetHost.FromLegacy(legacyGenericJaw, Platform.GameCube);
+        legacyArchive.AddNewAssetHost(legacyDegradedHost, legacyDefaultLayer);
+
+        var legacySound = new AssetSound("jaw_legacy_snd", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, [0x55, 0x66]);
+        legacyArchive.AddNewAsset(legacySound, legacySramLayer);
+        AssetHost legacySoundHost = legacyArchive.GetHost(legacySound.assetID);
+
+        int legacyJawNotifications = 0;
+        int legacySoundNotifications = 0;
+        legacyDegradedHost.AssetPropertyChanged += _ => legacyJawNotifications++;
+        legacySoundHost.AssetPropertyChanged += _ => legacySoundNotifications++;
+
+        Assert.False(SoundEditorCoordinator.TryApplyJawData(legacyArchive, legacySound, [9, 8, 7]));
+        Assert.Equal(rawDegraded, legacyGenericJaw.Data);
+        Assert.Equal(0, legacyJawNotifications);
+        Assert.Equal(0, legacySoundNotifications);
+    }
+
     #endregion
 }

@@ -162,6 +162,7 @@ public class TableAssetManager
         AssetType AssetType,
         uint TargetAssetId,
         IReadOnlyList<uint> DuplicateAssetIds,
+        IReadOnlyList<uint> MergedDuplicateAssetIds,
         EvilAsset MergedEvilHopAsset,
         Asset MergedLegacyAsset,
         bool MergedAny);
@@ -174,15 +175,17 @@ public class TableAssetManager
         var groups = new List<TableMergeGroupSnapshot>();
         foreach (AssetType assetType in mergeableTableTypes)
         {
-            var hosts = assetRepository.Hosts.Where(host => host.AssetType == assetType).ToList();
-            if (hosts.Count < 2)
+            var typedHosts = assetRepository.Hosts
+                .Where(host => host.AssetType == assetType && IsTypedTableHost(host))
+                .ToList();
+            if (typedHosts.Count < 2)
                 continue;
 
-            var targetHost = hosts[0];
-            var duplicates = new List<TableMergeDuplicateRecord>(hosts.Count - 1);
-            for (int i = 1; i < hosts.Count; i++)
+            var targetHost = typedHosts[0];
+            var duplicates = new List<TableMergeDuplicateRecord>(typedHosts.Count - 1);
+            for (int i = 1; i < typedHosts.Count; i++)
             {
-                var dup = hosts[i];
+                var dup = typedHosts[i];
                 duplicates.Add(new TableMergeDuplicateRecord(
                     dup.AssetID,
                     dup.ToAssetRecord(session.Game, session.Platform),
@@ -192,7 +195,7 @@ public class TableAssetManager
             groups.Add(new TableMergeGroupSnapshot(
                 assetType,
                 targetHost.AssetID,
-                targetHost.EvilHopAsset != null,
+                IsTypedEvilHopTable(targetHost.EvilHopAsset),
                 targetHost.ToAssetRecord(session.Game, session.Platform),
                 targetHost.FormatProfile ?? session.FormatProfile,
                 duplicates));
@@ -209,6 +212,7 @@ public class TableAssetManager
         foreach (var group in snapshot.Groups)
         {
             var duplicateIds = group.Duplicates.Select(d => d.AssetId).ToArray();
+            var mergedDuplicateIds = new List<uint>(group.Duplicates.Count);
             if (group.TargetIsEvilHop)
             {
                 EvilAsset detachedTarget = AssetHost.FromRecord(
@@ -216,8 +220,7 @@ public class TableAssetManager
                     preferEvilHop: true,
                     formatProfile: group.TargetFormatProfile ?? snapshot.FormatProfile).EvilHopAsset;
 
-                bool mergedAny = false;
-                if (detachedTarget != null)
+                if (IsTypedEvilHopTable(detachedTarget))
                 {
                     foreach (var dup in group.Duplicates)
                     {
@@ -226,8 +229,11 @@ public class TableAssetManager
                             preferEvilHop: true,
                             formatProfile: dup.FormatProfile ?? snapshot.FormatProfile).EvilHopAsset;
 
-                        if (detachedIncoming != null && MergeEvilHopTable(detachedTarget, detachedIncoming, snapshot.Game, snapshot.Platform))
-                            mergedAny = true;
+                        if (IsTypedEvilHopTable(detachedIncoming)
+                            && MergeEvilHopTable(detachedTarget, detachedIncoming, snapshot.Game, snapshot.Platform))
+                        {
+                            mergedDuplicateIds.Add(dup.AssetId);
+                        }
                     }
                 }
 
@@ -235,21 +241,24 @@ public class TableAssetManager
                     group.AssetType,
                     group.TargetAssetId,
                     duplicateIds,
+                    mergedDuplicateIds,
                     detachedTarget,
                     MergedLegacyAsset: null,
-                    mergedAny));
+                    mergedDuplicateIds.Count > 0));
             }
             else
             {
                 Asset detachedTarget = AssetService.ConvertRecordToAsset(group.TargetRecord, false, out _);
-                bool mergedAny = false;
-                if (detachedTarget != null)
+                if (IsTypedLegacyTable(detachedTarget))
                 {
                     foreach (var dup in group.Duplicates)
                     {
                         Asset detachedIncoming = AssetService.ConvertRecordToAsset(dup.Record, false, out _);
-                        if (detachedIncoming != null && MergeLegacyTable(detachedTarget, detachedIncoming))
-                            mergedAny = true;
+                        if (IsTypedLegacyTable(detachedIncoming)
+                            && MergeLegacyTable(detachedTarget, detachedIncoming))
+                        {
+                            mergedDuplicateIds.Add(dup.AssetId);
+                        }
                     }
                 }
 
@@ -257,9 +266,10 @@ public class TableAssetManager
                     group.AssetType,
                     group.TargetAssetId,
                     duplicateIds,
+                    mergedDuplicateIds,
                     MergedEvilHopAsset: null,
                     detachedTarget,
-                    mergedAny));
+                    mergedDuplicateIds.Count > 0));
             }
         }
 
@@ -272,27 +282,31 @@ public class TableAssetManager
 
         foreach (var group in prepared.Groups)
         {
+            if (!group.MergedAny || group.MergedDuplicateAssetIds == null || group.MergedDuplicateAssetIds.Count == 0)
+                continue;
+
             if (!assetRepository.TryGetHost(group.TargetAssetId, out AssetHost targetHost))
                 continue;
 
-            foreach (uint duplicateId in group.DuplicateAssetIds)
-            {
-                assetRepository.Remove(duplicateId);
-                layerRepository.RemoveAsset(duplicateId);
-            }
-
-            if (!group.MergedAny)
-                continue;
-
+            bool applied = false;
             if (targetHost.EvilHopAsset != null && group.MergedEvilHopAsset != null)
             {
-                if (CopyEvilHopTableContents(targetHost.EvilHopAsset, group.MergedEvilHopAsset))
-                    targetHost.NotifyAssetChanged(false);
+                applied = CopyEvilHopTableContents(targetHost.EvilHopAsset, group.MergedEvilHopAsset);
             }
             else if (targetHost.LegacyAsset != null && group.MergedLegacyAsset != null)
             {
-                if (MergeLegacyTable(targetHost.LegacyAsset, group.MergedLegacyAsset))
-                    targetHost.NotifyAssetChanged(false);
+                applied = MergeLegacyTable(targetHost.LegacyAsset, group.MergedLegacyAsset);
+            }
+
+            if (!applied)
+                continue;
+
+            targetHost.NotifyAssetChanged(false);
+
+            foreach (uint duplicateId in group.MergedDuplicateAssetIds)
+            {
+                assetRepository.Remove(duplicateId);
+                layerRepository.RemoveAsset(duplicateId);
             }
         }
     }
@@ -345,21 +359,45 @@ public class TableAssetManager
     {
         foreach (AssetType assetType in mergeableTableTypes)
         {
-            var hosts = assetRepository.Hosts.Where(host => host.AssetType == assetType).ToList();
-            if (hosts.Count < 2)
+            var typedHosts = assetRepository.Hosts
+                .Where(host => host.AssetType == assetType && IsTypedTableHost(host))
+                .ToList();
+            if (typedHosts.Count < 2)
                 continue;
 
-            var targetHost = hosts[0];
-            for (int i = 1; i < hosts.Count; i++)
+            var targetHost = typedHosts[0];
+            for (int i = 1; i < typedHosts.Count; i++)
             {
-                assetRepository.Remove(hosts[i].AssetID);
-                layerRepository.RemoveAsset(hosts[i].AssetID);
+                if (MergeHostIntoTarget(targetHost, typedHosts[i]))
+                {
+                    assetRepository.Remove(typedHosts[i].AssetID);
+                    layerRepository.RemoveAsset(typedHosts[i].AssetID);
+                }
             }
-
-            for (int i = 1; i < hosts.Count; i++)
-                MergeHostIntoTarget(targetHost, hosts[i]);
         }
     }
+
+    private static bool IsTypedTableHost(AssetHost host) =>
+        host != null && (IsTypedEvilHopTable(host.EvilHopAsset) || IsTypedLegacyTable(host.LegacyAsset));
+
+    private static bool IsTypedEvilHopTable(EvilAsset asset) =>
+        asset is CollisionTableAsset
+            or JawDataTableAsset
+            or LODTableAsset
+            or PipeInfoTableAsset
+            or SimpleShadowTableAsset
+            or SoundInfoAsset;
+
+    private static bool IsTypedLegacyTable(Asset asset) =>
+        asset is AssetCOLL
+            or AssetJAW
+            or AssetLODT
+            or AssetPIPT
+            or AssetSHDW
+            or AssetSNDI_GCN_V1
+            or AssetSNDI_GCN_V2
+            or AssetSNDI_XBOX
+            or AssetSNDI_PS2;
 
     private static bool IsMergeableTableType(AssetType assetType) =>
         assetType is AssetType.CollisionTable
