@@ -246,7 +246,7 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
         previousUnsubscribe?.Invoke();
 
         Action<bool> propertyChangedHandler = null;
-        if (renderAdapter != null || setupAction != null)
+        if (renderAdapter != null || setupAction != null || modelAdapter != null)
         {
             propertyChangedHandler = _ => _owner.OnHostPropertyChanged(host, setupAction, renderAdapter, pickAdapter, modelAdapter);
 

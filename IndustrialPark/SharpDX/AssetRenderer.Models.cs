@@ -39,25 +39,46 @@ public partial class AssetRenderer
         }
 
         // Recalculate matrices of assets which use this model
-        if (!PauseMatrixRecalculation)
-        {
-            if (hasCustomFindWhoTargets)
-            {
-                foreach (var user in findWhoTargets(modelAdapter.AssetID))
-                {
-                    if (user == null)
-                        continue;
+        RecalculateModelDependents(modelAdapter.AssetID, distinctAliasId);
+    }
 
-                    if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
-                        renderContext?.CalculateTransformation(userAdapter);
-                    else if (user.LegacyAsset is IRenderableAsset ra)
-                        renderContext?.CalculateTransformation(ra);
-                }
-            }
-            else if (renderContext != null)
+    internal void RecalculateModelDependents(IModelResourceAdapter modelAdapter, bool includeNameAlias = false)
+    {
+        if (modelAdapter == null)
+            return;
+
+        uint distinctAliasId = 0u;
+        if (includeNameAlias && modelAdapter.FileNameWithoutExtension != null)
+        {
+            uint aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
+            if (aliasId != modelAdapter.AssetID)
+                distinctAliasId = aliasId;
+        }
+
+        RecalculateModelDependents(modelAdapter.AssetID, distinctAliasId);
+    }
+
+    private void RecalculateModelDependents(uint modelId, uint distinctAliasId)
+    {
+        if (PauseMatrixRecalculation)
+            return;
+
+        if (hasCustomFindWhoTargets)
+        {
+            foreach (var user in findWhoTargets(modelId))
             {
-                RecalculateModelDependentAdapters(modelAdapter.AssetID, distinctAliasId);
+                if (user == null)
+                    continue;
+
+                if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
+                    renderContext?.CalculateTransformation(userAdapter);
+                else if (user.LegacyAsset is IRenderableAsset ra)
+                    renderContext?.CalculateTransformation(ra);
             }
+        }
+        else if (renderContext != null)
+        {
+            RecalculateModelDependentAdapters(modelId, distinctAliasId);
         }
     }
 
