@@ -3,14 +3,19 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
 
 namespace IndustrialParkTest;
 
-public class AssetClipboardAndTemplateCoordinatorTests
+[Collection("Template naming")]
+public class AssetClipboardAndTemplateCoordinatorTests : IDisposable
 {
+    private readonly TemplateNameCase originalTemplateCase = AssetFactory.TemplateCase;
+
+    public void Dispose() => AssetFactory.TemplateCase = originalTemplateCase;
     private static string BuildValidClipboardJson(string assetName = "TEST_TRIG")
     {
         var trig = AssetHost.FromLegacy(new AssetTRIG(assetName, Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
@@ -382,5 +387,252 @@ public class AssetClipboardAndTemplateCoordinatorTests
         Assert.Null(result.Hosts);
         Assert.Equal(1, readFileCalls);
         Assert.Contains("Error placing user template", result.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(TemplateNameCase.ScreamingSnake)]
+    [InlineData(TemplateNameCase.Snake)]
+    [InlineData(TemplateNameCase.Camel)]
+    [InlineData(TemplateNameCase.Pascal)]
+    [InlineData(TemplateNameCase.TitleSnake)]
+    public void PrepareTemplatePlacementHostsBatch_ShinyRed_MatchesSequentialBaselineAcrossAllCases(TemplateNameCase templateCase)
+    {
+        AssetFactory.TemplateCase = templateCase;
+        const int count = 15;
+        var positions = Enumerable.Range(0, count).Select(i => new Vector3(i * 2f, 0f, 0f)).ToList();
+
+        // Baseline: sequential GenerateTemplateHosts without batch suffix cursor
+        var baselineReserved = new HashSet<uint>();
+        var baselineHosts = new List<AssetHost>(count);
+        for (int i = 0; i < count; i++)
+        {
+            List<AssetHost> generated = AssetFactory.GenerateTemplateHosts(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                baselineReserved.Contains,
+                AssetTemplate.Shiny_Red,
+                position: positions[i]);
+            foreach (AssetHost host in generated)
+            {
+                baselineReserved.Add(host.AssetID);
+                baselineHosts.Add(host);
+            }
+        }
+
+        // Batch coordinator with threaded suffix cursor
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult batch = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Shiny_Red,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            _ => false);
+
+        Assert.True(batch.Succeeded);
+        Assert.Equal(baselineHosts.Count, batch.Hosts.Count);
+        for (int i = 0; i < baselineHosts.Count; i++)
+        {
+            Assert.Equal(baselineHosts[i].AssetName, batch.Hosts[i].AssetName);
+            Assert.Equal(baselineHosts[i].AssetID, batch.Hosts[i].AssetID);
+        }
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, TemplateNameCase.ScreamingSnake)]
+    [InlineData(GameVersion.BFBB, TemplateNameCase.Snake)]
+    [InlineData(GameVersion.BFBB, TemplateNameCase.Camel)]
+    [InlineData(GameVersion.BFBB, TemplateNameCase.Pascal)]
+    [InlineData(GameVersion.BFBB, TemplateNameCase.TitleSnake)]
+    [InlineData(GameVersion.TSSM, TemplateNameCase.ScreamingSnake)]
+    [InlineData(GameVersion.TSSM, TemplateNameCase.Pascal)]
+    public void PrepareTemplatePlacementHostsBatch_CheckpointSet_MatchesSequentialBaselineForPrimaryAndChildHosts(
+        GameVersion game,
+        TemplateNameCase templateCase)
+    {
+        AssetFactory.TemplateCase = templateCase;
+        const int count = 8;
+        var positions = Enumerable.Range(0, count).Select(i => new Vector3(i * 5f, 0f, 0f)).ToList();
+
+        var baselineReserved = new HashSet<uint>();
+        var baselineHosts = new List<AssetHost>();
+        for (int i = 0; i < count; i++)
+        {
+            List<AssetHost> generated = AssetFactory.GenerateTemplateHosts(
+                game,
+                Platform.GameCube,
+                baselineReserved.Contains,
+                AssetTemplate.Checkpoint_Set,
+                position: positions[i]);
+            foreach (AssetHost host in generated)
+            {
+                baselineReserved.Add(host.AssetID);
+                baselineHosts.Add(host);
+            }
+        }
+
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult batch = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Checkpoint_Set,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            game,
+            Platform.GameCube,
+            _ => false);
+
+        Assert.True(batch.Succeeded);
+        Assert.Equal(baselineHosts.Count, batch.Hosts.Count);
+        for (int i = 0; i < baselineHosts.Count; i++)
+        {
+            Assert.Equal(baselineHosts[i].AssetName, batch.Hosts[i].AssetName);
+            Assert.Equal(baselineHosts[i].AssetID, batch.Hosts[i].AssetID);
+        }
+    }
+
+    [Theory]
+    [InlineData(TemplateNameCase.ScreamingSnake, "SHINY_RED_")]
+    [InlineData(TemplateNameCase.Snake, "shiny_red_")]
+    [InlineData(TemplateNameCase.Camel, "shinyRed")]
+    [InlineData(TemplateNameCase.Pascal, "ShinyRed")]
+    [InlineData(TemplateNameCase.TitleSnake, "Shiny_Red_")]
+    public void PrepareTemplatePlacementHostsBatch_FillsPreExistingNumericGapsInExactBaselineOrder(
+        TemplateNameCase templateCase,
+        string prefix)
+    {
+        AssetFactory.TemplateCase = templateCase;
+
+        // Pre-populate _01 and _03 so _02 is a gap, and _05 so _04 is also a gap.
+        var preExisting = new HashSet<uint>
+        {
+            new AssetID(prefix + "01"),
+            new AssetID(prefix + "03"),
+            new AssetID(prefix + "05"),
+        };
+
+        var positions = Enumerable.Range(0, 5).Select(i => new Vector3(i * 2f, 0f, 0f)).ToList();
+
+        var baselineReserved = new HashSet<uint>(preExisting);
+        var baselineHosts = new List<AssetHost>(positions.Count);
+        for (int i = 0; i < positions.Count; i++)
+        {
+            AssetHost host = Assert.Single(AssetFactory.GenerateTemplateHosts(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                baselineReserved.Contains,
+                AssetTemplate.Shiny_Red,
+                position: positions[i]));
+            baselineReserved.Add(host.AssetID);
+            baselineHosts.Add(host);
+        }
+
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult batch = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Shiny_Red,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            preExisting.Contains);
+
+        Assert.True(batch.Succeeded);
+        Assert.Equal(
+            [prefix + "02", prefix + "04", prefix + "06", prefix + "07", prefix + "08"],
+            batch.Hosts.Select(h => h.AssetName).ToArray());
+
+        for (int i = 0; i < baselineHosts.Count; i++)
+        {
+            Assert.Equal(baselineHosts[i].AssetName, batch.Hosts[i].AssetName);
+            Assert.Equal(baselineHosts[i].AssetID, batch.Hosts[i].AssetID);
+        }
+    }
+
+    [Fact]
+    public void PrepareTemplatePlacementHostsBatch_CheckpointSet_FillsPreExistingChildHostNumericGapsIdentically()
+    {
+        AssetFactory.TemplateCase = TemplateNameCase.ScreamingSnake;
+
+        // Pre-populate primary trigger gap and TSSM child host (CHECKPOINT_SFX / CHECKPOINT_SIMP) gaps.
+        var preExisting = new HashSet<uint>
+        {
+            new AssetID("CHECKPOINT_TRIG_01"),
+            new AssetID("CHECKPOINT_TRIG_03"),
+            new AssetID("CHECKPOINT_SFX"),
+            new AssetID("CHECKPOINT_SFX_01"),
+            new AssetID("CHECKPOINT_SFX_03"),
+            new AssetID("CHECKPOINT_SIMP"),
+            new AssetID("CHECKPOINT_SIMP_01"),
+            new AssetID("CHECKPOINT_SIMP_03"),
+        };
+
+        var positions = Enumerable.Range(0, 4).Select(i => new Vector3(i * 4f, 0f, 0f)).ToList();
+
+        var baselineReserved = new HashSet<uint>(preExisting);
+        var baselineHosts = new List<AssetHost>();
+        for (int i = 0; i < positions.Count; i++)
+        {
+            List<AssetHost> generated = AssetFactory.GenerateTemplateHosts(
+                GameVersion.TSSM,
+                Platform.GameCube,
+                baselineReserved.Contains,
+                AssetTemplate.Checkpoint_Set,
+                position: positions[i]);
+            foreach (AssetHost host in generated)
+            {
+                baselineReserved.Add(host.AssetID);
+                baselineHosts.Add(host);
+            }
+        }
+
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult batch = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Checkpoint_Set,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.TSSM,
+            Platform.GameCube,
+            preExisting.Contains);
+
+        Assert.True(batch.Succeeded);
+        Assert.Equal(baselineHosts.Count, batch.Hosts.Count);
+        for (int i = 0; i < baselineHosts.Count; i++)
+        {
+            Assert.Equal(baselineHosts[i].AssetName, batch.Hosts[i].AssetName);
+            Assert.Equal(baselineHosts[i].AssetID, batch.Hosts[i].AssetID);
+        }
+    }
+
+    [Theory]
+    [InlineData(TemplateNameCase.ScreamingSnake)]
+    [InlineData(TemplateNameCase.Pascal)]
+    public void PrepareTemplatePlacementHostsBatch_ShinyRed_1000Positions_UsesLinearExistsProbeCount(TemplateNameCase templateCase)
+    {
+        AssetFactory.TemplateCase = templateCase;
+        const int count = 1000;
+        var positions = Enumerable.Range(0, count).Select(i => new Vector3(i * 2f, 0f, 0f)).ToList();
+
+        int existsCalls = 0;
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult batch = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Shiny_Red,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            _ =>
+            {
+                existsCalls++;
+                return false;
+            });
+
+        Assert.True(batch.Succeeded);
+        Assert.Equal(count, batch.Hosts.Count);
+        Assert.Equal(count, batch.Hosts.Select(h => h.AssetID).Distinct().Count());
+        // Linear O(K) probing: <= 3 * K instead of quadratic O(K^2) (~500,500 probes).
+        Assert.True(existsCalls <= 3 * count, $"Expected <= {3 * count} exists probes for K={count}, got {existsCalls}.");
     }
 }

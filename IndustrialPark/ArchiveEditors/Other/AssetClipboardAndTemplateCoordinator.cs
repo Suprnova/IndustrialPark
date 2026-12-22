@@ -321,12 +321,22 @@ public sealed class AssetClipboardAndTemplateCoordinator
             return new TemplateHostPlacementResult(Succeeded: true, Hosts: allHosts, ErrorMessage: null);
         }
 
+        var suffixCursor = new TemplateBatchSuffixCursor();
         var allBuiltInHosts = new List<AssetHost>(positions.Count);
         for (int i = 0; i < positions.Count; i++)
         {
             List<AssetHost> builtInHosts = generateBuiltInTemplate != null
                 ? generateBuiltInTemplate(game, platform, ContainsOrReserved, template, positions[i])
-                : AssetFactory.GenerateTemplateHosts(game, platform, ContainsOrReserved, template, position: positions[i], formatProfile: formatProfile);
+                : AssetFactory.GenerateTemplateHosts(
+                    game,
+                    platform,
+                    ContainsOrReserved,
+                    template,
+                    assetName: null,
+                    position: positions[i],
+                    ignoreNumber: false,
+                    formatProfile: formatProfile,
+                    suffixCursor: suffixCursor);
 
             if (builtInHosts == null || builtInHosts.Count == 0)
                 continue;
