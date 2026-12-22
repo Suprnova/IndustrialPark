@@ -211,7 +211,7 @@ public class LegacyCodecEvilHopParityTests
     [MemberData(nameof(ParsGamesAndPlatforms))]
     public void AssetPARS_ParFlagsLayoutAndVisibility_MatchesGameVersion(GameVersion game, Platform platform)
     {
-        bool expectParFlags = game == GameVersion.Incredibles;
+        bool expectParFlags = game >= GameVersion.TSSM;
         int expectedBodyBeforeLinks = expectParFlags ? 36 : 32;
         Endianness endianness = platform.Endianness();
 
@@ -226,7 +226,7 @@ public class LegacyCodecEvilHopParityTests
             writer.Write(2);           // Type
             writer.Write(0x11112222u); // ParticleSystem
             writer.Write(0x33334444u); // Texture
-            writer.Write((byte)0x05);  // Flags
+            writer.Write(expectParFlags ? (byte)0x00 : (byte)0x05);  // Flags (1-byte pre-TSSM; 0 pad for TSSM+)
             writer.Write((byte)0x02);  // Priority
             writer.Write((short)128);  // MaxParticles
             writer.Write((byte)1);     // RenderFunction
@@ -235,7 +235,7 @@ public class LegacyCodecEvilHopParityTests
             writer.Write((byte)0);     // cmdCount
             writer.Write(0);           // cmdSize
             if (expectParFlags)
-                writer.Write(0x000000A5u); // ParFlags
+                writer.Write(0x000000A5u); // ParFlags (4-byte Flags on TSSM+)
             CreateIpLink(game, 1, 2, 0x11223344u, 9u, 3.25f).Serialize(LinkType.Normal, writer);
             initialBytes = writer.ToArray();
         }
@@ -257,6 +257,7 @@ public class LegacyCodecEvilHopParityTests
             var pars = Assert.IsType<ParticleSystemAsset>(host.EvilHopAsset);
             Assert.Equal(0x11112222u, pars.ParentId.Value);
             Assert.Equal(0x33334444u, pars.TextureId.Value);
+            Assert.Equal((ParticleSystemAsset.Behavior)(expectParFlags ? 0x000000A5u : 0x05u), pars.Flags);
             Assert.Single(pars.Links);
 
             byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
@@ -273,7 +274,7 @@ public class LegacyCodecEvilHopParityTests
     [MemberData(nameof(ParsGamesAndPlatforms))]
     public void ParticleSystem_WithPopulatedCommand_PreservesGameLayoutIncludingTssm(GameVersion game, Platform platform)
     {
-        bool expectParFlags = game == GameVersion.Incredibles;
+        bool expectParFlags = game >= GameVersion.TSSM;
         int expectedBodyBeforeLinks = (expectParFlags ? 36 : 32) + 12; // 12-byte ParticleCommand_Age
         Endianness endianness = platform.Endianness();
 
@@ -288,7 +289,7 @@ public class LegacyCodecEvilHopParityTests
             writer.Write(1);           // Type
             writer.Write(0x21000001u); // ParticleSystem
             writer.Write(0x21000002u); // Texture
-            writer.Write((byte)0x81);  // Flags
+            writer.Write(expectParFlags ? (byte)0x00 : (byte)0x81);  // Flags (1-byte pre-TSSM; 0 pad for TSSM+)
             writer.Write((byte)0x03);  // Priority
             writer.Write((short)64);   // MaxParticles
             writer.Write((byte)0);     // RenderFunction
@@ -297,7 +298,7 @@ public class LegacyCodecEvilHopParityTests
             writer.Write((byte)1);     // cmdCount
             writer.Write(12);          // cmdSize
             if (expectParFlags)
-                writer.Write(0x000000A5u); // ParFlags
+                writer.Write(0x00000181u); // ParFlags (4-byte Flags on TSSM+, exercising bit > 7)
             new ParticleCommand_Age { Enabled = true, Mode = 0, AgeRate = 1.5f }.Serialize(writer);
             CreateIpLink(game, 1, 2, 0x11223344u, 9u, 3.25f).Serialize(LinkType.Normal, writer);
             initialBytes = writer.ToArray();
@@ -318,6 +319,7 @@ public class LegacyCodecEvilHopParityTests
         {
             Assert.True(host.IsEvilHopBacked);
             var pars = Assert.IsType<ParticleSystemAsset>(host.EvilHopAsset);
+            Assert.Equal((ParticleSystemAsset.Behavior)(expectParFlags ? 0x00000181u : 0x81u), pars.Flags);
             ParticleCommand[] decoded = EvilHopParticleCommandAdapter.DecodeCommands(
                 pars.Physical.CommandData, pars.Physical.CommandCount, game, endianness);
             var ageCmd = Assert.IsType<ParticleCommand_Age>(Assert.Single(decoded));

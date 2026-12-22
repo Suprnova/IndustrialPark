@@ -458,8 +458,8 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             var state = atbl.States[i];
             Assert.Equal(expectedStates[i].StateId, state.StateId);
             Assert.Equal(expectedStates[i].FileIndex, state.FileIndex);
-            Assert.Equal(0u, state.EffectCount);
-            Assert.Equal(0u, state.EffectOffset);
+            Assert.Equal(0u, state.Physical.EffectCount);
+            Assert.Equal(0u, state.Physical.EffectOffset);
             Assert.Equal(0f, state.Speed);
             Assert.Equal(0u, state.SubStateId);
             Assert.Equal(0u, state.SubStateCount);
