@@ -64,6 +64,24 @@ public class CutsceneTimeChunkTests
         Assert.Equal(expected, actual);
     }
 
+    [Fact]
+    public void AssetCSN_CountedEmptyEntryFallsOnNextSector_ReadsItAsEmptyAndRoundTripsExactly()
+    {
+        // Arrange
+        byte[] sound = new byte[SectorSize - ChunkHeaderSize - EntryHeaderSize];
+        var chunk = new Chunk(2, new Entry(CutsceneDataType.Sound, sound));
+        byte[] expected = CreateCutscene(chunk, chunk);
+
+        // Act
+        AssetCSN csn = ReadCutscene(expected);
+
+        // Assert
+        Assert.All(csn.TimeChunks, timeChunk => Assert.Equal(
+            [CutsceneDataType.Sound, CutsceneDataType.Null],
+            timeChunk.CutsceneData.Select(entry => entry.DataType)));
+        Assert.Equal(expected, csn.Serialize(Endianness.Big));
+    }
+
     private static AssetCSN ReadCutscene(byte[] data)
     {
         var record = new AssetRecord

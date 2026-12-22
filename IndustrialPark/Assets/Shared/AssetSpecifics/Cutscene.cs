@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 
 namespace IndustrialPark.Assets
 {
@@ -112,6 +113,18 @@ namespace IndustrialPark.Assets
             reader.BaseStream.Position = pos;
         }
 
+        /// <summary>
+        /// Creates an empty entry of a time chunk.
+        /// </summary>
+        internal CutsceneData(GameVersion game)
+        {
+            _game = game;
+            inTimeChunk = true;
+            Data = new CutsceneDataGeneric([]);
+        }
+
+        internal bool IsEmpty => DataType is CutsceneDataType.Null && AssetID == 0 && Data is CutsceneDataGeneric { Data.Length: 0 };
+
         private CutsceneDataData ReadCutsceneData(EndianReader reader, int chunkSize)
         {
             switch (_dataType)
@@ -179,6 +192,11 @@ namespace IndustrialPark.Assets
     public class CutsceneDataGeneric : CutsceneDataData
     {
         public byte[] Data { get; set; }
+
+        public CutsceneDataGeneric(byte[] data)
+        {
+            Data = data;
+        }
 
         public CutsceneDataGeneric(EndianReader reader, int length)
         {
@@ -400,7 +418,19 @@ namespace IndustrialPark.Assets
 
         public CutsceneData[] CutsceneData { get; set; }
 
-        public TimeChunk(EndianReader reader, GameVersion game)
+        private const int SectorSize = 0x800;
+
+        public TimeChunk(EndianReader reader, GameVersion game) : this(reader, game, reader.BaseStream.Length)
+        {
+        }
+
+        /// <summary>
+        /// Reads a chunk that ends at <paramref name="end"/>.
+        /// </summary>
+        /// <param name="reader">A reader at the start of the chunk.</param>
+        /// <param name="game">The game the cutscene belongs to.</param>
+        /// <param name="end">Where the chunk ends. Entries counted past it were never written, and are empty.</param>
+        public TimeChunk(EndianReader reader, GameVersion game, long end)
         {
             _game = game;
             StartTime = reader.ReadSingle();
@@ -411,7 +441,7 @@ namespace IndustrialPark.Assets
             CutsceneData = new CutsceneData[reader.RequireEntries(numData, 16)];
             for (int i = 0; i < CutsceneData.Length; i++)
             {
-                CutsceneData[i] = new CutsceneData(reader, game, true);
+                CutsceneData[i] = reader.BaseStream.Position < end ? new CutsceneData(reader, game, true) : new CutsceneData(game);
                 while (reader.BaseStream.Position % 16 != 0)
                     reader.BaseStream.Position++;
             }
@@ -426,6 +456,10 @@ namespace IndustrialPark.Assets
 
             for (int i = 0; i < CutsceneData.Length; i++)
             {
+                // The game's tools count empty entries that would start a new sector, but don't write them.
+                if (writer.BaseStream.Position % SectorSize == 0 && CutsceneData.Skip(i).All(data => data.IsEmpty))
+                    break;
+
                 CutsceneData[i].inTimeChunk = true;
                 CutsceneData[i].Serialize(writer);
                 while (writer.BaseStream.Position % 16 != 0)

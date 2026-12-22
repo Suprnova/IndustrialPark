@@ -70,7 +70,7 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < CutsceneTime.Length; i++)
                 CutsceneTime[i] = reader.ReadUInt32();
 
-            reader.ReadUInt32();
+            uint timeChunksEnd = reader.ReadUInt32();
 
             int visBytesCount = visCount != 0 ? (int)(visSize * 4 / visCount) : 0;
             Visibility = new byte[reader.RequireEntries(visCount, 1)][];
@@ -85,7 +85,7 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < TimeChunks.Length; i++)
             {
                 reader.BaseStream.Position = CutsceneTime[i];
-                TimeChunks[i] = new TimeChunk(reader, game);
+                TimeChunks[i] = new TimeChunk(reader, game, i + 1 < CutsceneTime.Length ? CutsceneTime[i + 1] : timeChunksEnd);
             }
         }
 
