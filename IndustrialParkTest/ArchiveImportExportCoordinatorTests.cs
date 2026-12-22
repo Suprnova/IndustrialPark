@@ -647,6 +647,185 @@ public class ArchiveImportExportCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task ImportModelsAsync_LayerMismatch_DisposesTransactionBeforeShowingLayerWarning()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int defaultLayerIndex = archive.AddLayer(LayerType.Default);
+            using var host = new AsyncProgressOperationHost();
+            var events = new List<string>();
+            var coordinator = CreateCoordinator(
+                host,
+                () => archive,
+                beginTransaction: () =>
+                {
+                    events.Add("transaction:begin");
+                    return new CallbackScope(() => events.Add("transaction:end"));
+                });
+
+            string warningMessage = null;
+            List<AssetHost> selectedHosts = null;
+
+            bool imported = await coordinator.ImportModelsAsync(
+                getImportDataAsync: (_, _) => Task.FromResult(CreateModelImportResult(archive)),
+                getSelectedLayerIndex: () => defaultLayerIndex,
+                removeAssets: _ => { },
+                showLayerWarning: message =>
+                {
+                    warningMessage = message;
+                    events.Add("layerWarning");
+                },
+                setSelectedHosts: hosts => selectedHosts = hosts,
+                setSkipNextSelectionRefresh: _ => { },
+                onEditorUpdate: _ => events.Add("editorUpdate"));
+
+            Assert.True(imported);
+            Assert.Equal(["transaction:begin", "transaction:end", "editorUpdate", "layerWarning"], events);
+            Assert.Equal("You do not have a Model layer selected! Moving imported assets to a Model layer.", warningMessage);
+            Assert.NotNull(selectedHosts);
+            Assert.Single(selectedHosts);
+            Assert.Contains(Enumerable.Range(0, archive.LayerCount), i => archive.GetLayerTypeGeneric(i) == LayerType.Model);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportModelsAsync_AutoLayersEnabled_DoesNotShowLayerWarning()
+    {
+        var archive = CreateArchive(autoLayers: true);
+        try
+        {
+            int defaultLayerIndex = archive.AddLayer(LayerType.Default);
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            string warningMessage = null;
+
+            bool imported = await coordinator.ImportModelsAsync(
+                getImportDataAsync: (_, _) => Task.FromResult(CreateModelImportResult(archive)),
+                getSelectedLayerIndex: () => defaultLayerIndex,
+                removeAssets: _ => { },
+                showLayerWarning: message => warningMessage = message,
+                setSelectedHosts: _ => { },
+                setSkipNextSelectionRefresh: _ => { },
+                onEditorUpdate: _ => { });
+
+            Assert.True(imported);
+            Assert.Null(warningMessage);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportModelsAsync_MatchingLayerSelected_DoesNotShowLayerWarning()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int modelLayerIndex = archive.AddLayer(LayerType.Model);
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            string warningMessage = null;
+
+            bool imported = await coordinator.ImportModelsAsync(
+                getImportDataAsync: (_, _) => Task.FromResult(CreateModelImportResult(archive)),
+                getSelectedLayerIndex: () => modelLayerIndex,
+                removeAssets: _ => { },
+                showLayerWarning: message => warningMessage = message,
+                setSelectedHosts: _ => { },
+                setSkipNextSelectionRefresh: _ => { },
+                onEditorUpdate: _ => { });
+
+            Assert.True(imported);
+            Assert.Null(warningMessage);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportModelsAsync_LayerMismatch_SkipsWarningWhenEditorDisposedBeforePostTransactionCheck()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int defaultLayerIndex = archive.AddLayer(LayerType.Default);
+            using var host = new AsyncProgressOperationHost();
+            bool isDisposed = false;
+            var coordinator = CreateCoordinator(host, () => archive, isDisposed: () => isDisposed);
+
+            bool warningShown = false;
+
+            bool imported = await coordinator.ImportModelsAsync(
+                getImportDataAsync: (_, _) => Task.FromResult(CreateModelImportResult(archive)),
+                getSelectedLayerIndex: () => defaultLayerIndex,
+                removeAssets: _ => { },
+                showLayerWarning: _ => warningShown = true,
+                setSelectedHosts: _ => { },
+                setSkipNextSelectionRefresh: _ => { },
+                onEditorUpdate: _ => isDisposed = true);
+
+            Assert.True(imported);
+            Assert.False(warningShown);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImportModelsAsync_LayerMismatch_SkipsWarningWhenCanceledBeforePostTransactionCheck()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int defaultLayerIndex = archive.AddLayer(LayerType.Default);
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            bool warningShown = false;
+
+            bool imported = await coordinator.ImportModelsAsync(
+                getImportDataAsync: (_, _) => Task.FromResult(CreateModelImportResult(archive)),
+                getSelectedLayerIndex: () => defaultLayerIndex,
+                removeAssets: _ => { },
+                showLayerWarning: _ => warningShown = true,
+                setSelectedHosts: _ => { },
+                setSkipNextSelectionRefresh: _ => { },
+                onEditorUpdate: _ => host.Cancel());
+
+            Assert.True(imported);
+            Assert.False(warningShown);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    private static ImportModelResult CreateModelImportResult(Archive archive) => new()
+    {
+        AssetCollections = [[new AssetRecord("model", new AssetKind(AssetType.Model), AssetFlags.None, [1, 2, 3, 4], archive.Game, archive.Platform)]],
+        AssetType = AssetType.Model
+    };
+
+    private sealed class CallbackScope(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
+
     private sealed class NoopScope : IDisposable
     {
         public void Dispose() { }
