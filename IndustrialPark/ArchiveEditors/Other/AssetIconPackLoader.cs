@@ -15,6 +15,7 @@ public sealed class AssetIconPackLoader : IDisposable
 
     private ImageList imageList;
     private HashSet<string> availableImageKeys;
+    private AssetIconKeyIndex imageKeyIndex = AssetIconKeyIndex.Empty;
     private Func<string, bool> hasImageKeyOverride;
     private Dictionary<AssetKind, string> customImageKeys = new();
     private Dictionary<(AssetKind, string), string> subtypeImageKeys = new();
@@ -23,6 +24,8 @@ public sealed class AssetIconPackLoader : IDisposable
     public event Action<ImageList> ImageListChanged;
 
     public ImageList ImageList => imageList;
+    internal AssetIconKeyIndex ImageKeyIndex => imageKeyIndex;
+    public int GetImageIndex(string imageKey) => imageKeyIndex.IndexOfKey(imageKey);
     public IReadOnlyDictionary<AssetKind, string> CustomImageKeys => customImageKeys;
     public IReadOnlyDictionary<(AssetKind, string), string> SubtypeImageKeys => subtypeImageKeys;
     public string IconPackTitle { get; private set; }
@@ -32,7 +35,10 @@ public sealed class AssetIconPackLoader : IDisposable
         if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
             return false;
 
+        string[] pngFiles = Directory.GetFiles(directoryPath, "*.png");
         var newAvailableImageKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newImageKeyMap = AssetIconKeyIndex.CreateBuilderMap(pngFiles.Length);
+        int loadedImageCount = 0;
         var newImageList = new ImageList
         {
             ImageSize = new Size(20, 20),
@@ -45,7 +51,7 @@ public sealed class AssetIconPackLoader : IDisposable
 
         try
         {
-            foreach (string file in Directory.GetFiles(directoryPath, "*.png"))
+            foreach (string file in pngFiles)
             {
                 string key = Path.GetFileNameWithoutExtension(file);
                 using var image = Image.FromFile(file);
@@ -59,6 +65,9 @@ public sealed class AssetIconPackLoader : IDisposable
                     newImageList.Images.Add(key, image);
                 }
                 newAvailableImageKeys.Add(key);
+                if (!string.IsNullOrEmpty(key))
+                    newImageKeyMap.TryAdd(key, loadedImageCount);
+                loadedImageCount++;
             }
 
             string keysConfig = Path.Combine(directoryPath, "Config.ini");
@@ -82,6 +91,7 @@ public sealed class AssetIconPackLoader : IDisposable
         ImageList previousImageList = imageList;
         imageList = newImageList;
         availableImageKeys = newAvailableImageKeys;
+        imageKeyIndex = AssetIconKeyIndex.CreateFromMap(newImageKeyMap, loadedImageCount);
         hasImageKeyOverride = null;
         customImageKeys = newCustomImageKeys;
         subtypeImageKeys = newSubtypeImageKeys;
@@ -152,6 +162,7 @@ public sealed class AssetIconPackLoader : IDisposable
     internal void ConfigureHeadlessForTests(Func<string, bool> hasImageKey, IEnumerable<string> configLines = null)
     {
         availableImageKeys = null;
+        imageKeyIndex = AssetIconKeyIndex.Empty;
         hasImageKeyOverride = hasImageKey;
         customImageKeys = new Dictionary<AssetKind, string>();
         subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
@@ -173,6 +184,7 @@ public sealed class AssetIconPackLoader : IDisposable
         availableImageKeys = imageKeys != null
             ? new HashSet<string>(imageKeys, StringComparer.OrdinalIgnoreCase)
             : null;
+        imageKeyIndex = AssetIconKeyIndex.FromKeys(imageKeys);
         customImageKeys = new Dictionary<AssetKind, string>();
         subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
         resolvedKeyCache.Clear();
@@ -337,6 +349,7 @@ public sealed class AssetIconPackLoader : IDisposable
         ImageList previousImageList = imageList;
         imageList = null;
         availableImageKeys = null;
+        imageKeyIndex = AssetIconKeyIndex.Empty;
         hasImageKeyOverride = null;
         customImageKeys.Clear();
         subtypeImageKeys.Clear();
