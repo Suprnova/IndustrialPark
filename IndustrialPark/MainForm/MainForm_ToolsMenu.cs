@@ -108,7 +108,7 @@ public partial class MainForm
                     return false;
 
                 using FolderBrowserDialog a = new FolderBrowserDialog();
-                if (a.ShowDialog(this) != DialogResult.OK)
+                if (a.ShowDialog(ModalOwnerResolver.Resolve(this)) != DialogResult.OK)
                     return false;
 
                 outputFolder = a.SelectedPath;

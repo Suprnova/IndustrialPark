@@ -278,7 +278,7 @@ public partial class MainForm : Form, IViewportHost
             selectProjectFilePath: () =>
             {
                 using OpenFileDialog openFile = new OpenFileDialog() { Filter = "JSON files|*.json" };
-                return openFile.ShowDialog(this) == DialogResult.OK ? openFile.FileName : null;
+                return openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK ? openFile.FileName : null;
             },
             applyProjectFromPathAsync: (path, ct) =>
                 ApplyProjectAsync(path, projectShowEditorsWhenLoadingToolStripMenuItem.Checked, ct),

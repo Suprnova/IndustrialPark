@@ -308,7 +308,7 @@ namespace IndustrialPark
 
             Keys modifiers = ModifierKeys & (Keys.Control | Keys.Shift | Keys.Alt);
             var binding = new MainForm.KeyBinding(e.KeyCode, modifiers);
-            mainForm.SetKeyBind(editorAction, binding, true);
+            mainForm.SetKeyBind(editorAction, binding, true, this);
             RefreshKeybindCache();
             ApplySearchFilter();
             dataGridView1.Refresh();

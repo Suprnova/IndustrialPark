@@ -49,15 +49,7 @@ public partial class MainForm
 
     private void viewConfigToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.ViewConfig == null || Program.ViewConfig.IsDisposed || Program.ViewConfig.Disposing)
-            Program.ViewConfig = new ViewConfig();
-
-        if (Program.ViewConfig.WindowState == FormWindowState.Minimized)
-            Program.ViewConfig.WindowState = FormWindowState.Normal;
-
-        if (!Program.ViewConfig.Visible)
-            Program.ViewConfig.Show(this);
-        Program.ViewConfig.Activate();
+        Program.ViewConfig = ToolWindowPresenter.ShowOrActivateSingleton(Program.ViewConfig, () => new ViewConfig(), this);
     }
 
     private async void refreshTexturesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -65,7 +57,7 @@ public partial class MainForm
         await lifecycleCoordinator.RunWorkspaceActionAsync(
             ct => RefreshTexturesAndModelsAsync(ct),
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void uIModeToolStripMenuItem_Click(object sender, EventArgs e)

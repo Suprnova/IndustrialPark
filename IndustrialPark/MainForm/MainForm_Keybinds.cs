@@ -55,7 +55,7 @@ public partial class MainForm
             else if (!ArchiveEditors.Any(ae => ae.Targeted && ae.HasArchive && ae.IsBusyOrClosing))
             {
                 _viewportInput.ClearTransientModifiers();
-                MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
         else if (e.Button == MouseButtons.Right)
@@ -332,10 +332,31 @@ public partial class MainForm
     public bool IsKeyBindPreset(KeyboardAction editorAction) =>
         _keybindRegistry.IsKeyBindPreset(editorAction);
 
-    public void SetKeyBind(KeyboardAction editorAction, KeyBinding binding, bool displayError)
+    public void SetKeyBind(KeyboardAction editorAction, KeyBinding binding, bool displayError, IWin32Window errorOwner = null)
     {
-        if (!_keybindRegistry.SetKeyBind(editorAction, binding) && displayError)
-            MessageBox.Show($"The binding {binding} is already assigned and cannot be changed.", "Key Binding Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        if (!_keybindRegistry.SetKeyBind(editorAction, binding))
+            NotifyKeyBindConflict(binding, displayError, errorOwner, this);
+    }
+
+    internal static void NotifyKeyBindConflict(
+        KeyBinding binding,
+        bool displayError,
+        IWin32Window errorOwner,
+        IWin32Window fallbackOwner)
+    {
+        if (!displayError)
+            return;
+
+        IWin32Window preferredOwner = ModalOwnerResolver.IsLiveOwner(errorOwner)
+            ? errorOwner
+            : fallbackOwner;
+
+        MessageBox.Show(
+            ModalOwnerResolver.Resolve(preferredOwner),
+            $"The binding {binding} is already assigned and cannot be changed.",
+            "Key Binding Conflict",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
     }
 
     public void ResetKeyBind(KeyboardAction editorAction) =>
