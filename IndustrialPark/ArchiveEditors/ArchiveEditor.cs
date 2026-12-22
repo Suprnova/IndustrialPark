@@ -38,7 +38,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private readonly ArchiveFilesizeStatusUpdater filesizeStatusUpdater = new(FileSystemArchiveFileMetadataReader.Instance);
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
-    private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;
@@ -228,6 +227,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
         fileLifecycleCoordinator = new ArchiveFileLifecycleCoordinator(
             asyncOperationHost, disposalCoordinator, isDisposed, isDisposing, isClosing, getCurrentArchive, value => archive = value);
+        listViewAssets.IsRowChecked = IsAssetShown;
         listViewBatchAdapter = new ArchiveListViewBatchAdapter(
             action => { using var _ = BeginUiMutation(); action(); },
             listViewAssets.BeginUpdate,
@@ -317,7 +317,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             {
                 if (archive != null)
                 {
-                    var hosts = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetHost).ToList();
+                    var hosts = listViewAssets.Rows.Select(row => archive.GetHost(row.AssetID)).ToList();
                     SetSelectedHosts(hosts, dontChangeType: true);
                 }
             },

@@ -35,13 +35,13 @@ public partial class ArchiveEditor
         if (IsDisposed || Disposing || listViewAssets.IsDisposed || archive == null)
             return;
 
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        UpdateSelectionCountLabel();
 
         if (clearOtherEditors)
             foreach (var ae in Program.ArchiveEditors.Where(ae => ae != this))
                 ae.ClearSelectedAssets();
 
-        selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
+        selectionManager.SetSelected(listViewAssets.SelectedRows.Select(row => archive.GetHost(row.AssetID)));
         SetMenuItemsEnabled();
     }
 
@@ -61,15 +61,15 @@ public partial class ArchiveEditor
         else if (explicitSelection != null)
             selectionManager.SetSelected(explicitSelection);
         else if (archive != null)
-            selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
+            selectionManager.SetSelected(listViewAssets.SelectedRows.Select(row => archive.GetHost(row.AssetID)));
 
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        UpdateSelectionCountLabel();
         SetMenuItemsEnabled();
     }
 
     public void ClearSelectedAssets() =>
         SyncSelectionMutation(
-            () => listViewAssets.SelectedIndices.Clear(),
+            () => listViewAssets.SelectRows([]),
             clearSelection: true);
 
     public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
@@ -140,7 +140,7 @@ public partial class ArchiveEditor
             host => archive.TryGetHost(host.AssetID, out var existingHost) && ReferenceEquals(existingHost, host),
             archive.GetLayerFromAssetID,
             isSearchActive: assetListController.IsSearchActive,
-            currentlyListedIds: new ListedAssetIdSet<ListViewItem>(listViewItemsByAssetId));
+            currentlyListedIds: new ListedAssetIdSet<AssetListRow>(listViewAssets.RowsByAssetID));
 
         if (target.Action == AssetSelectionAction.ClearSelection)
         {
@@ -185,8 +185,8 @@ public partial class ArchiveEditor
 
         ListedSelectionPlan plan = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedIds,
-            listViewItemsByAssetId,
-            static item => item.Index,
+            listViewAssets.RowsByAssetID,
+            static row => row.Index,
             addMissingAssets);
 
         if (!plan.AllFound)
@@ -199,31 +199,12 @@ public partial class ArchiveEditor
             AddHostRows(missingHosts, new HashSet<uint>());
         }
 
-        var targetItems = new List<ListViewItem>(hosts.Count);
-        var seenIds = new HashSet<uint>();
-        int firstRowIndex = int.MaxValue;
-        foreach (AssetHost host in hosts)
-        {
-            if (seenIds.Add(host.AssetID) && listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
-            {
-                targetItems.Add(item);
-                int idx = item.Index;
-                if (idx >= 0 && idx < firstRowIndex)
-                    firstRowIndex = idx;
-            }
-        }
-
         SyncSelectionMutation(
-            () =>
-            {
-                listViewAssets.SelectedIndices.Clear();
-                foreach (ListViewItem item in targetItems)
-                    item.Selected = true;
-            },
+            () => listViewAssets.SelectRows(wantedIds),
             explicitSelection: hosts);
 
-        if (firstRowIndex != int.MaxValue)
-            listViewAssets.EnsureVisible(firstRowIndex);
+        if (listViewAssets.SelectedRows.FirstOrDefault() is { } firstSelected)
+            listViewAssets.EnsureVisible(firstSelected.Index);
 
         Program.EditorManager?.OpenAutoDockedEditors(hosts, this);
         return true;
@@ -253,25 +234,17 @@ public partial class ArchiveEditor
 
     public void HideAssets(HashSet<AssetHost> hosts)
     {
-        if (!CanMutateSynchronously() || hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
+        if (!CanMutateSynchronously() || hosts == null || hosts.Count == 0)
             return;
 
-        var toHide = new List<ListViewItem>();
-        foreach (ListViewItem item in listViewAssets.SelectedItems)
-            if (item.Checked && archive.TryGetHost((uint)item.Tag, out AssetHost host) && hosts.Contains(host))
-                toHide.Add(item);
-
-        if (toHide.Count == 0)
-            return;
-
-        SyncSelectionMutation(() =>
-        {
-            foreach (var item in toHide)
-            {
-                item.Checked = false;
-                item.Selected = false;
-            }
-        });
+        List<AssetListRow> selected = listViewAssets.SelectedRows.ToList();
+        List<uint> remaining = selected
+            .Select(row => row.AssetID)
+            .Where(id => !archive.TryGetHost(id, out AssetHost host) || !hosts.Contains(host))
+            .ToList();
+        if (remaining.Count != selected.Count)
+            SyncSelectionMutation(() => listViewAssets.SelectRows(remaining));
+        listViewAssets.Invalidate();
     }
 
     public void HideAssets(HashSet<Asset> assets) =>
@@ -282,30 +255,18 @@ public partial class ArchiveEditor
         if (hosts == null || hosts.Count == 0 || !CanMutateSynchronously())
             return;
 
-        var toUnhide = new List<ListViewItem>();
-        foreach (AssetHost host in hosts)
-        {
-            if (host != null
-                && listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item)
-                && !item.Checked
+        List<uint> toSelect = hosts
+            .Where(host => host != null
+                && listViewAssets.RowsByAssetID.ContainsKey(host.AssetID)
                 && archive.TryGetHost(host.AssetID, out AssetHost archiveHost)
                 && hosts.Contains(archiveHost))
-            {
-                toUnhide.Add(item);
-            }
-        }
-
-        if (toUnhide.Count == 0)
+            .Select(host => host.AssetID)
+            .ToList();
+        if (toSelect.Count == 0)
             return;
 
-        SyncSelectionMutation(() =>
-        {
-            foreach (var item in toUnhide)
-            {
-                item.Checked = true;
-                item.Selected = true;
-            }
-        });
+        SyncSelectionMutation(() => listViewAssets.SelectRows([.. listViewAssets.SelectedRows.Select(row => row.AssetID), .. toSelect]));
+        listViewAssets.Invalidate();
     }
 
     public void Unhide(HashSet<Asset> assets) =>
@@ -316,25 +277,8 @@ public partial class ArchiveEditor
         if (!CanMutateSynchronously())
             return;
 
-        HashSet<uint> hiddenIDs = ArchiveSelectionCoordinator.HideArchiveHostsById(archive, assetIDs);
-        if (hiddenIDs == null || hiddenIDs.Count == 0)
-            return;
-
-        var itemsToUncheck = new List<ListViewItem>();
-        foreach (uint id in hiddenIDs)
-        {
-            if (listViewItemsByAssetId.TryGetValue(id, out ListViewItem item) && item.Checked)
-                itemsToUncheck.Add(item);
-        }
-
-        if (itemsToUncheck.Count == 0)
-            return;
-
-        listViewBatchAdapter.RunBatchedUiMutation(() =>
-        {
-            foreach (ListViewItem item in itemsToUncheck)
-                item.Checked = false;
-        });
+        ArchiveSelectionCoordinator.HideArchiveHostsById(archive, assetIDs);
+        listViewAssets.Invalidate();
     }
 
     public bool UnhideAllAssets()
@@ -343,12 +287,7 @@ public partial class ArchiveEditor
             return false;
 
         bool unhid = ArchiveSelectionCoordinator.UnhideAllArchiveHosts(archive);
-        listViewBatchAdapter.RunBatchedUiMutation(() =>
-        {
-            foreach (ListViewItem item in listViewAssets.Items)
-                if (!item.Checked)
-                    item.Checked = true;
-        });
+        listViewAssets.Invalidate();
         return unhid;
     }
 

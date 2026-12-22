@@ -178,7 +178,7 @@ public partial class ArchiveEditor
                 comboBoxAssetTypes.SelectedIndex = 0;
         }
 
-        if (AssetListSelectionAndFilterPlanner.MatchesListedAssetIds(searchResult.Hosts, listViewItemsByAssetId))
+        if (AssetListSelectionAndFilterPlanner.MatchesListedAssetIds(searchResult.Hosts, listViewAssets.RowsByAssetID))
         {
             curSelectedType = null;
             return;

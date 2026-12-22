@@ -185,7 +185,7 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Export Raw Assets", async () =>
         {
-            if (listViewAssets.SelectedItems.Count == 0)
+            if (listViewAssets.SelectedRowCount == 0)
                 return;
 
             var selected = selectionManager.SelectedHosts.ToList();

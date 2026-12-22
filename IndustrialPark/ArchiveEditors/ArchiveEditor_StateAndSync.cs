@@ -311,7 +311,7 @@ public partial class ArchiveEditor
                 AutoLayers: archive.AutoLayers,
                 SelectedLayerIndex: SelectedLayerIndex,
                 LayerCount: archive.LayerCount,
-                SelectedItemCount: listViewAssets.SelectedItems.Count,
+                SelectedItemCount: listViewAssets.SelectedRowCount,
                 HasPositionableSelection: selectionManager.SelectedHosts.Any(IsViewablePositionableHost),
                 HasTextures: archive.ContainsAssetWithType(AssetType.Texture),
                 HasSounds: archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound),

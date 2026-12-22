@@ -843,7 +843,7 @@ public class ArchiveEditorBusyGatingTests
         var comboLayers = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
         var comboLayerTypes = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
         var comboAssetTypes = (ComboBox)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ComboBox));
-        var listView = (ListView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ListView));
+        var listView = (AssetListView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(AssetListView));
 
         editor.archive = archive;
         SetInstanceField(editor, "assetListController", assetListController);

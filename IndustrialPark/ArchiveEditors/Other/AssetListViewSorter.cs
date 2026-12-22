@@ -1,24 +1,13 @@
-using System.Windows.Forms;
+using System.Collections.Generic;
 
 namespace IndustrialPark.ArchiveEditors;
 
-internal sealed class AssetListViewSorter : System.Collections.IComparer
+internal sealed class AssetListViewSorter(int column, bool reverseSorting) : IComparer<AssetListRow>
 {
-    public int Column { get; set; }
-    public bool reverseSorting { get; set; }
-
-    public AssetListViewSorter(int column, bool reverseSorting)
-    {
-        Column = column;
-        this.reverseSorting = reverseSorting;
-    }
-
-    public int Compare(ListViewItem x, ListViewItem y)
-    {
-        var left = new AssetRowSortKey((uint)x.Tag, x.SubItems[Column].Text);
-        var right = new AssetRowSortKey((uint)y.Tag, y.SubItems[Column].Text);
-        return AssetListSortHelper.CompareRows(left, right, Column, reverseSorting);
-    }
-
-    public int Compare(object x, object y) => Compare((ListViewItem)x, (ListViewItem)y);
+    public int Compare(AssetListRow x, AssetListRow y) =>
+        AssetListSortHelper.CompareRows(
+            new AssetRowSortKey(x.AssetID, x.Texts[column]),
+            new AssetRowSortKey(y.AssetID, y.Texts[column]),
+            column,
+            reverseSorting);
 }

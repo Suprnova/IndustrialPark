@@ -326,11 +326,8 @@ public partial class ArchiveEditor
             if (editResult is not { } result)
                 return null;
 
-            if (listViewItemsByAssetId.Remove(result.OldAssetID, out ListViewItem oldItem))
-            {
-                using (BeginUiMutation())
-                    listViewAssets.Items.Remove(oldItem);
-            }
+            using (BeginUiMutation())
+                listViewAssets.RemoveRows(new HashSet<uint> { result.OldAssetID });
 
             SetSelectedHost(result.UpdatedHost);
             return result.UpdatedHost;
@@ -369,7 +366,7 @@ public partial class ArchiveEditor
 
         ButtonRemoveAsset_Click(null, null);
         SyncSelectionMutation(
-            () => listViewAssets.SelectedIndices.Clear(),
+            () => listViewAssets.SelectRows([]),
             clearSelection: true);
     }
 

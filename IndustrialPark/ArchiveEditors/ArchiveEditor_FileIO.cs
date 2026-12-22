@@ -347,15 +347,7 @@ public partial class ArchiveEditor
                 using (BeginUiMutation())
                     action();
             },
-            ClearAssetList = () =>
-            {
-                listViewBatchAdapter.RunBatchedUpdate(() =>
-                {
-                    listViewAssets.ListViewItemSorter = null;
-                    listViewAssets.Items.Clear();
-                });
-                listViewItemsByAssetId.Clear();
-            },
+            ClearAssetList = () => listViewAssets.SetRows([]),
             ClearLayerControls = () =>
             {
                 comboBoxLayers.Items.Clear();

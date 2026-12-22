@@ -21,11 +21,11 @@ public class EditorUiStateSyncTests
     private static Archive CreateTestArchive(string name) =>
         new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, name, false, false, false);
 
-    private static ListView GetListViewAssets(ArchiveEditor editor)
+    private static AssetListView GetListViewAssets(ArchiveEditor editor)
     {
         var field = typeof(ArchiveEditor).GetField("listViewAssets", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
-        var listView = (ListView)field.GetValue(editor);
+        var listView = (AssetListView)field.GetValue(editor);
         Assert.NotNull(listView);
         return listView;
     }
@@ -70,8 +70,8 @@ public class EditorUiStateSyncTests
             loadedEditor.PopulateAssetListAndComboBox();
 
             var listView = GetListViewAssets(loadedEditor);
-            Assert.Equal(2, listView.Items.Count);
-            Assert.All(listView.Items.Cast<ListViewItem>(), item => Assert.True(item.Checked));
+            Assert.Equal(2, listView.Rows.Count);
+            Assert.All(listView.Rows, row => Assert.True(listView.Items[row.Index].Checked));
 
             // Should skip emptyEditor (null archive) without throwing and hide matching assets on loadedEditor.
             MainForm.ApplyProjectHiddenAssets([emptyEditor, loadedEditor], [hiddenHost.AssetID]);
@@ -80,10 +80,8 @@ public class EditorUiStateSyncTests
             Assert.False(visibleHost.IsInvisible);
             Assert.False(GetProgramIsChangingStuff(loadedEditor));
 
-            var hiddenItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == hiddenHost.AssetID);
-            var visibleItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == visibleHost.AssetID);
-            Assert.False(hiddenItem.Checked);
-            Assert.True(visibleItem.Checked);
+            Assert.False(listView.Items[listView.RowsByAssetID[hiddenHost.AssetID].Index].Checked);
+            Assert.True(listView.Items[listView.RowsByAssetID[visibleHost.AssetID].Index].Checked);
         });
     }
 
@@ -266,11 +264,10 @@ public class EditorUiStateSyncTests
             editor.PopulateAssetListAndComboBox();
 
             var listView = GetListViewAssets(editor);
-            Assert.Equal(3, listView.Items.Count);
+            Assert.Equal(3, listView.Rows.Count);
 
             // Select an unrelated row before calling RemoveAssets with a different asset ID.
-            var selectedRow = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == keepSelected.assetID);
-            selectedRow.Selected = true;
+            listView.SelectRows([keepSelected.assetID]);
 
             editor.RemoveAssets([(uint)removeUnselected.assetID]);
 
@@ -279,12 +276,12 @@ public class EditorUiStateSyncTests
             Assert.True(editor.archive.ContainsAsset(keepSelected.assetID));
             Assert.True(editor.archive.ContainsAsset(keepUnselected.assetID));
 
-            var remainingIDs = listView.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).ToHashSet();
+            var remainingIDs = listView.Rows.Select(row => row.AssetID).ToHashSet();
             Assert.Equal(2, remainingIDs.Count);
             Assert.Contains((uint)keepSelected.assetID, remainingIDs);
             Assert.Contains((uint)keepUnselected.assetID, remainingIDs);
             Assert.DoesNotContain((uint)removeUnselected.assetID, remainingIDs);
-            Assert.True(listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == keepSelected.assetID).Selected);
+            Assert.Equal((uint)keepSelected.assetID, Assert.Single(listView.SelectedRows).AssetID);
         });
     }
 

@@ -49,126 +49,72 @@ public partial class ArchiveEditor
 
         listViewBatchAdapter.RunBatchedUiMutation(() =>
         {
-            listViewAssets.ListViewItemSorter = null;
-            listViewAssets.Items.Clear();
-            listViewItemsByAssetId.Clear();
+            IEnumerable<AssetHost> hostList = hosts
+                ?? (archive.AutoLayers || comboBoxLayers.SelectedItem != null
+                    ? archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetHost).Where(host => type is null || host.AssetKind == type.Value)
+                    : []);
 
-            var hostList = hosts != null
-                ? (hosts as IReadOnlyCollection<AssetHost> ?? hosts.ToList())
-                : (archive.AutoLayers || comboBoxLayers.SelectedItem != null)
-                    ? archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetHost).Where(host => type is null || host.AssetKind == type.Value).ToList()
-                    : [];
+            HashSet<AssetHost> selectionSet = select ? selectionHosts?.ToHashSet() ?? [] : [];
 
-            HashSet<AssetHost> selectionSet = select && selectionHosts != null
-                ? (selectionHosts as HashSet<AssetHost> ?? selectionHosts.ToHashSet())
-                : null;
-
-            var items = new ListViewItem[hostList.Count];
-            int k = 0;
-            foreach (var host in hostList)
-            {
-                ListViewItem item = ListViewItemFromHost(host, selectionSet != null && selectionSet.Contains(host));
-                items[k++] = item;
-                listViewItemsByAssetId[host.AssetID] = item;
-            }
-
-            listViewAssets.Items.AddRange(items);
-            ApplyActiveSortAndSyncColumnHeaders();
+            listViewAssets.SetRows(
+                hostList.Select(CreateRow),
+                selectionSet.Select(host => host.AssetID).ToHashSet(),
+                CreateActiveSorter());
+            SyncAssetListColumnHeaders();
 
             if (select)
             {
-                ListView.SelectedIndexCollection selectedIndices = listViewAssets.SelectedIndices;
-                int ensureVisible = ArchiveListViewBatchAdapter.GetLastSelectedIndex(
-                    selectedIndices,
-                    selectedIndices.Count,
-                    static (indices, index) => indices[index]);
-                if (ensureVisible != -1)
-                    listViewAssets.EnsureVisible(ensureVisible);
+                if (listViewAssets.SelectedRows.LastOrDefault() is { } lastSelected)
+                    listViewAssets.EnsureVisible(lastSelected.Index);
 
-                IEnumerable<AssetHost> selectedToApply = selectionSet ?? Enumerable.Empty<AssetHost>();
-                selectionManager.SetSelected(selectedToApply);
-                Program.EditorManager?.OpenAutoDockedEditors(selectedToApply, this);
+                selectionManager.SetSelected(selectionSet);
+                Program.EditorManager?.OpenAutoDockedEditors(selectionSet, this);
             }
         });
 
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        UpdateSelectionCountLabel();
         SetMenuItemsEnabled();
     }
 
-    private ListViewItem ListViewItemFromHost(AssetHost host, bool selected)
+    private void UpdateSelectionCountLabel() =>
+        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedRowCount, listViewAssets.Rows.Count);
+
+    private static AssetListRow CreateRow(AssetHost host)
     {
-        ListViewItem item = new ListViewItem(host.AssetName)
-        {
-            Checked = !host.IsInvisible,
-            Selected = selected,
-            Tag = host.AssetID,
-            ImageKey = ImageKey(host),
-        };
-
-        string typeString = host.LegacyAsset?.TypeString ?? AssetTypeContainer.AssetTypeToString(host.AssetKind);
-        var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
-
-        item.SubItems.AddRange(
-        [
-            new ListViewItem.ListViewSubItem(item, host.AssetID.ToString("X8")),
-            new ListViewItem.ListViewSubItem(item, typeString),
-            new ListViewItem.ListViewSubItem(item, assetInfo),
-            new ListViewItem.ListViewSubItem(item, assetInfoLinks),
-        ]);
-
-        return item;
+        var (info, links) = FormatHostListInfo(host);
+        return new AssetListRow(
+            host.AssetID,
+            ImageKey(host),
+            host.AssetName,
+            host.LegacyAsset?.TypeString ?? AssetTypeContainer.AssetTypeToString(host.AssetKind),
+            info,
+            links);
     }
+
+    private bool IsAssetShown(uint assetID) =>
+        archive?.TryGetHost(assetID, out AssetHost host) != true || !host.IsInvisible;
 
     internal static (string AssetInfo, string AssetInfoLinks) FormatHostListInfo(AssetHost host) =>
         ArchiveListViewBatchAdapter.FormatHostListInfo(host);
 
     public void ClearListItems(IEnumerable<uint> assetIDs)
     {
-        bool cleared = listViewBatchAdapter.ClearItems(
-            assetIDs,
-            listViewItemsByAssetId,
-            removeSingleItem: item => listViewAssets.Items.Remove(item),
-            rebuildWithoutIds: ids =>
-            {
-                var remaining = new List<ListViewItem>(Math.Max(0, listViewAssets.Items.Count - ids.Count));
-                for (int i = 0; i < listViewAssets.Items.Count; i++)
-                {
-                    ListViewItem item = listViewAssets.Items[i];
-                    uint id = (uint)item.Tag;
-                    if (ids.Contains(id))
-                        listViewItemsByAssetId.Remove(id);
-                    else
-                        remaining.Add(item);
-                }
+        if (assetIDs == null)
+            return;
 
-                listViewAssets.ListViewItemSorter = null;
-                listViewAssets.Items.Clear();
-                if (remaining.Count > 0)
-                    listViewAssets.Items.AddRange(remaining.ToArray());
-                ApplyActiveSortAndSyncColumnHeaders();
-            });
-
+        bool cleared = false;
+        listViewBatchAdapter.RunBatchedUiMutation(() => cleared = listViewAssets.RemoveRows(assetIDs.ToHashSet()));
         if (!cleared)
             return;
 
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        UpdateSelectionCountLabel();
         SetMenuItemsEnabled();
     }
 
     public void UpdateListView(AssetHost host)
     {
-        if (host == null)
-            return;
-
-        UiThreadMarshaler.Post(this, () =>
-        {
-            if (listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
-            {
-                var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
-                item.SubItems[3].Text = assetInfo;
-                item.SubItems[4].Text = assetInfoLinks;
-            }
-        });
+        if (host != null)
+            UpdateListView([host]);
     }
 
     public void UpdateListView(Asset asset) =>
@@ -184,16 +130,18 @@ public partial class ArchiveEditor
             return;
 
         UiThreadMarshaler.Post(this, () =>
-            listViewBatchAdapter.UpdateBatch(
-                materializedHosts,
-                static host => host.AssetID,
-                listViewItemsByAssetId,
-                static (item, host) =>
+        {
+            foreach (AssetHost host in materializedHosts)
+            {
+                if (host != null && listViewAssets.RowsByAssetID.TryGetValue(host.AssetID, out AssetListRow row))
                 {
-                    var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
-                    item.SubItems[3].Text = assetInfo;
-                    item.SubItems[4].Text = assetInfoLinks;
-                }));
+                    var (info, links) = FormatHostListInfo(host);
+                    row.SetInfo(info, links);
+                }
+            }
+
+            listViewAssets.Invalidate();
+        });
     }
 
     public void UpdateListView(IEnumerable<Asset> assets) =>
@@ -207,7 +155,7 @@ public partial class ArchiveEditor
         if (RefreshAssetTypeComboBoxIfNeeded())
             return true;
 
-        var currentlyListedIds = new ListedAssetIdSet<ListViewItem>(listViewItemsByAssetId);
+        var currentlyListedIds = new ListedAssetIdSet<AssetListRow>(listViewAssets.RowsByAssetID);
         bool searchActive = IsActiveSearchFilter();
 
         AssetHostMutationDiff diff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
@@ -232,7 +180,7 @@ public partial class ArchiveEditor
 
         if (diff.RemovedIds.Count != 0 || diff.HostsToAdd.Count != 0)
         {
-            toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+            UpdateSelectionCountLabel();
             SetMenuItemsEnabled();
         }
 
@@ -310,35 +258,25 @@ public partial class ArchiveEditor
 
     private void AddHostRows(IEnumerable<AssetHost> hosts, HashSet<uint> selectedIDs)
     {
-        int added = listViewBatchAdapter.AddMissingHostItems(
-            hosts,
-            selectedIDs,
-            listViewItemsByAssetId,
-            ListViewItemFromHost,
-            itemsToAdd =>
-            {
-                AddHostRowsCallCount++;
-                listViewAssets.ListViewItemSorter = null;
-                listViewAssets.Items.AddRange(itemsToAdd);
-                ApplyActiveSortAndSyncColumnHeaders();
-            });
-        _ = added;
+        List<AssetListRow> rowsToAdd = hosts
+            .Where(host => host != null && !listViewAssets.RowsByAssetID.ContainsKey(host.AssetID))
+            .DistinctBy(host => host.AssetID)
+            .Select(CreateRow)
+            .ToList();
+        if (rowsToAdd.Count == 0)
+            return;
+
+        AddHostRowsCallCount++;
+        listViewBatchAdapter.RunBatchedUiMutation(() => listViewAssets.AddRows(rowsToAdd, selectedIDs, CreateActiveSorter()));
     }
 
-    private void ApplyActiveSortAndSyncColumnHeaders()
+    private AssetListViewSorter CreateActiveSorter()
     {
-        if (assetListController.HasActiveSort)
-        {
-            listViewAssets.ListViewItemSorter = new AssetListViewSorter(assetListController.SortColumn, assetListController.ReverseSorting);
-            AssetListSortCallCount++;
-            listViewAssets.Sort();
-        }
-        else
-        {
-            listViewAssets.ListViewItemSorter = null;
-        }
+        if (!assetListController.HasActiveSort)
+            return null;
 
-        SyncAssetListColumnHeaders();
+        AssetListSortCallCount++;
+        return new AssetListViewSorter(assetListController.SortColumn, assetListController.ReverseSorting);
     }
 
     private void SyncAssetListColumnHeaders()
@@ -350,25 +288,21 @@ public partial class ArchiveEditor
                 assetListController.ReverseSorting);
     }
 
-    private void listViewAssets_ItemCheck(object sender, ItemCheckEventArgs e)
+    private void listViewAssets_CheckRequested(IReadOnlyList<AssetListRow> rows, bool isChecked)
     {
-        if (programIsChangingStuff)
-            return;
-
         if (!CanMutateSynchronously())
-        {
-            e.NewValue = e.CurrentValue;
             return;
-        }
 
-        if (archive.TryGetHost((uint)listViewAssets.Items[e.Index].Tag, out AssetHost host))
-            host.IsInvisible = e.NewValue != CheckState.Checked;
+        foreach (AssetListRow row in rows)
+            if (archive.TryGetHost(row.AssetID, out AssetHost host))
+                host.IsInvisible = !isChecked;
     }
 
     private void listViewAssets_ColumnClick(object sender, ColumnClickEventArgs e)
     {
         assetListController.ToggleSortColumn(e.Column);
-        ApplyActiveSortAndSyncColumnHeaders();
+        listViewBatchAdapter.RunBatchedUiMutation(() => listViewAssets.SortRows(CreateActiveSorter()));
+        SyncAssetListColumnHeaders();
     }
 
     private void listViewAssets_MouseDown(object sender, MouseEventArgs e)

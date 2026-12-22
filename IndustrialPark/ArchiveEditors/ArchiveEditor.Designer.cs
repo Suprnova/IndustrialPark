@@ -107,7 +107,7 @@ namespace IndustrialPark.ArchiveEditors
             textBoxFindAsset = new System.Windows.Forms.TextBox();
             buttonMultiEditAsset = new System.Windows.Forms.Button();
             checkBoxTemplateFocus = new System.Windows.Forms.CheckBox();
-            listViewAssets = new System.Windows.Forms.ListView();
+            listViewAssets = new AssetListView();
             AssetNameCol = new System.Windows.Forms.ColumnHeader();
             AssetIDCol = new System.Windows.Forms.ColumnHeader();
             AssetTypeCol = new System.Windows.Forms.ColumnHeader();
@@ -649,15 +649,14 @@ namespace IndustrialPark.ArchiveEditors
             listViewAssets.AllowColumnReorder = true;
             resources.ApplyResources(listViewAssets, "listViewAssets");
             listViewAssets.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            listViewAssets.CheckBoxes = true;
             listViewAssets.Columns.AddRange(new System.Windows.Forms.ColumnHeader[] { AssetNameCol, AssetIDCol, AssetTypeCol, AssetInfoCol, AssetLinksCol });
             listViewAssets.Name = "listViewAssets";
-            listViewAssets.Sorting = System.Windows.Forms.SortOrder.Ascending;
             listViewAssets.UseCompatibleStateImageBehavior = false;
             listViewAssets.View = System.Windows.Forms.View.Details;
             listViewAssets.ColumnClick += listViewAssets_ColumnClick;
-            listViewAssets.ItemCheck += listViewAssets_ItemCheck;
+            listViewAssets.CheckRequested += listViewAssets_CheckRequested;
             listViewAssets.SelectedIndexChanged += listViewAssets_SelectedIndexChanged;
+            listViewAssets.VirtualItemsSelectionRangeChanged += listViewAssets_SelectedIndexChanged;
             listViewAssets.MouseDown += listViewAssets_MouseDown;
             // 
             // AssetNameCol
@@ -959,7 +958,7 @@ namespace IndustrialPark.ArchiveEditors
         private System.Windows.Forms.ToolStripStatusLabel toolStripStatusLabel1;
         private System.Windows.Forms.ToolStripStatusLabel toolStripStatusLabelSelectionCount;
         private System.Windows.Forms.ToolStripMenuItem addTemplateToolStripMenuItem;
-        private System.Windows.Forms.ListView listViewAssets;
+        private AssetListView listViewAssets;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator3;
         private System.Windows.Forms.ToolStripMenuItem texturesToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem exportTxdToolStripMenuItem;
