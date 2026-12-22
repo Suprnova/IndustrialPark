@@ -250,7 +250,7 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
     private readonly AssetHost host;
     private readonly DuplicatorAsset dupc;
     private readonly VillainAsset templateProxy;
-    private readonly EvilHopEntityRenderAdapter inner;
+    private readonly EvilHopVillainEntityRenderAdapter inner;
 
     public EvilHopDupcRenderAdapter(
         AssetHost host,
@@ -262,8 +262,10 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
         this.dupc = dupc ?? throw new ArgumentNullException(nameof(dupc));
         templateProxy = new VillainAsset();
         SyncTemplateProxy(syncLinks: true);
-        inner = new EvilHopEntityRenderAdapter(host, templateProxy, assetRenderer, archiveContext);
+        inner = new EvilHopVillainEntityRenderAdapter(host, templateProxy, assetRenderer, archiveContext);
     }
+
+    internal EvilHopVillainEntityRenderAdapter InnerAdapter => inner;
 
     private void SyncTemplateProxy(bool syncLinks)
     {

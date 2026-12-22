@@ -23,11 +23,6 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     private protected ScaleRotationMatrixCache scaleRotationCache;
     private protected LocalWorldTransformCache localWorldCache;
     private protected GenerationMatrixCache platLocalRotationCache;
-    private uint cachedMovePointId;
-    private bool cachedMvptInitialized;
-    private bool hasCachedMvpt;
-    private Vector3 cachedMvptPosition;
-    private float cachedMvptZoneRadius;
 
     public EvilHopEntityRenderAdapter(
         AssetHost host,
@@ -54,6 +49,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             PendulumAsset pendulum => new EvilHopMotionEntityRenderAdapter(host, pendulum, assetRenderer, archiveContext),
             PickupAsset pickup => new EvilHopPickupEntityRenderAdapter(host, pickup, assetRenderer, archiveContext),
             NPCAsset npc => new EvilHopNpcEntityRenderAdapter(host, npc, assetRenderer, archiveContext),
+            VillainAsset villain => new EvilHopVillainEntityRenderAdapter(host, villain, assetRenderer, archiveContext),
             PlayerAsset player => new EvilHopPlayerEntityRenderAdapter(host, player, assetRenderer, archiveContext),
             BoulderAsset boulder => new EvilHopBoulderEntityRenderAdapter(host, boulder, assetRenderer, archiveContext),
             TriggerAsset trigger => new EvilHopTriggerEntityRenderAdapter(host, trigger, assetRenderer, archiveContext),
@@ -236,53 +232,16 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     internal bool IsTransformCacheValid(SharpRenderer renderer) =>
         IsTransformCacheValid(renderer, null);
 
-    private bool HasActiveVillainMovePoint =>
-        entity is VillainAsset villain && villain.MovePointId.Value != 0 && hasCachedMvpt;
+    protected virtual bool UsesPreviewLocalWorld => driverTracker.HasDriver;
 
-    protected virtual bool UsesPreviewLocalWorld => HasActiveVillainMovePoint || driverTracker.HasDriver;
-
-    protected virtual bool UsesDriverForPreview => !HasActiveVillainMovePoint && driverTracker.HasDriver;
+    protected virtual bool UsesDriverForPreview => driverTracker.HasDriver;
 
     protected virtual bool CanUseLocalWorldCache(SharpRenderer renderer) => true;
 
-    protected virtual void PreparePreviewState()
-    {
-        if (entity is VillainAsset villain)
-        {
-            uint movePointId = villain.MovePointId.Value;
-            if (movePointId != 0)
-            {
-                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
-                {
-                    CacheMovePointParameters(villain);
-                    previewGeneration++;
-                }
-            }
-            else if (cachedMovePointId != 0)
-            {
-                cachedMovePointId = 0;
-                hasCachedMvpt = false;
-                previewGeneration++;
-            }
-        }
-    }
+    protected virtual void PreparePreviewState() { }
 
     internal virtual bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (entity is VillainAsset villain)
-        {
-            uint movePointId = villain.MovePointId.Value;
-            if (movePointId != 0)
-            {
-                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
-                    return false;
-            }
-            else if (cachedMovePointId != 0)
-            {
-                return false;
-            }
-        }
-
         if (!CanUseLocalWorldCache(renderer))
             return false;
 
@@ -333,31 +292,6 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         FindSurf();
         var (resolvedDriver, useRotation) = FindDriverAsset();
         driverTracker.SetDriver(resolvedDriver, useRotation);
-        if (entity is VillainAsset villain)
-            CacheMovePointParameters(villain);
-    }
-
-    private void CacheMovePointParameters(VillainAsset villain)
-    {
-        uint movePointId = villain.MovePointId.Value;
-        cachedMovePointId = movePointId;
-        cachedMvptInitialized = true;
-        if (movePointId != 0 &&
-            EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
-                ResolveArchiveContext(),
-                movePointId,
-                out var mvptPosition,
-                out var mvptZoneRadius))
-        {
-            hasCachedMvpt = true;
-            cachedMvptPosition = mvptPosition;
-            cachedMvptZoneRadius = mvptZoneRadius;
-            return;
-        }
-
-        hasCachedMvpt = false;
-        cachedMvptPosition = Vector3.Zero;
-        cachedMvptZoneRadius = 0f;
     }
 
     public virtual Matrix PlatLocalRotation() => Matrix.Identity;
@@ -463,18 +397,6 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         out Matrix previewEntityWorld,
         out bool canCache)
     {
-        if (HasActiveVillainMovePoint)
-        {
-            previewEntityWorld = Matrix.Scaling(ScaleVector)
-                * Matrix.Translation(cachedMvptPosition)
-                * Matrix.Translation(
-                    (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
-                    0f,
-                    (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
-            canCache = true;
-            return true;
-        }
-
         if (driverTracker.HasDriver)
         {
             Matrix localTransform = scaleRotationCache.GetOrCompute(
