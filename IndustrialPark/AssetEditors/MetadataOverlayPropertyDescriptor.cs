@@ -32,8 +32,13 @@ internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
         this.propTypeOverride = propTypeOverride;
         this.provider = provider;
         this.targetType = targetType ?? inner.ComponentType;
-        hasDeclaredTypeConverter = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(TypeConverterAttribute));
-        hasDeclaredEditor = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(EditorAttribute));
+        bool needConverterCheck = propOverride?.TypeConverterType == null && propTypeOverride?.TypeConverterType != null;
+        bool needEditorCheck = propOverride?.EditorType == null && propTypeOverride?.EditorType != null;
+        (hasDeclaredTypeConverter, hasDeclaredEditor) = ResolveDeclaredPropertyAttributes(
+            inner.ComponentType,
+            inner.Name,
+            needConverterCheck,
+            needEditorCheck);
         mergedAttributes = BuildMergedAttributes(
             inner.Attributes,
             propOverride,
@@ -43,9 +48,17 @@ internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
     }
 
     internal Type TargetType => targetType;
+    internal AssetTypeDescriptionProvider Provider => provider;
 
-    private static bool HasDeclaredPropertyAttribute(Type componentType, string propertyName, Type attributeType)
+    private static (bool HasDeclaredTypeConverter, bool HasDeclaredEditor) ResolveDeclaredPropertyAttributes(
+        Type componentType,
+        string propertyName,
+        bool checkTypeConverter,
+        bool checkEditor)
     {
+        if (!checkTypeConverter && !checkEditor)
+            return (false, false);
+
         const BindingFlags Flags =
             BindingFlags.DeclaredOnly |
             BindingFlags.Instance |
@@ -56,10 +69,14 @@ internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
         {
             PropertyInfo propInfo = current.GetProperty(propertyName, Flags);
             if (propInfo != null)
-                return propInfo.IsDefined(attributeType, inherit: true);
+            {
+                return (
+                    checkTypeConverter && propInfo.IsDefined(typeof(TypeConverterAttribute), inherit: true),
+                    checkEditor && propInfo.IsDefined(typeof(EditorAttribute), inherit: true));
+            }
         }
 
-        return false;
+        return (false, false);
     }
 
     private static AttributeCollection BuildMergedAttributes(
