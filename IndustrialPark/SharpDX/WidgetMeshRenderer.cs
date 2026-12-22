@@ -120,29 +120,18 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void CreatePlaneMesh(SharpDevice device)
     {
-        PlaneVertices = [];
-        PlaneTriangles = [];
+        VertexColoredTextured[] vertexList =
+        [
+            new(new Vector3(0f, 0f, 0), new Vector2(0, -1), new Color(255, 255, 255, 255)),
+            new(new Vector3(0f, -1, 0), new Vector2(0, 0), new Color(255, 255, 255, 255)),
+            new(new Vector3(1f, 0f, 0), new Vector2(1, -1), new Color(255, 255, 255, 255)),
+            new(new Vector3(1f, -1f, 0), new Vector2(1, 0), new Color(255, 255, 255, 255))
+        ];
 
-        List<VertexColoredTextured> vertexList = new List<VertexColoredTextured>
-        {
-            new VertexColoredTextured(new Vector3(0f, 0f, 0), new Vector2(0, -1), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(0f, -1, 0), new Vector2(0, 0), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(1f, 0f, 0), new Vector2(1, -1), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(1f, -1f, 0), new Vector2(1, 0), new Color(255, 255, 255, 255))
-        };
+        PlaneVertices = [.. vertexList.Select(v => (Vector3)v.Position)];
+        PlaneTriangles = [new(0, 0, 1, 2), new(0, 3, 2, 1)];
 
-        foreach (VertexColoredTextured v in vertexList)
-            PlaneVertices.Add((Vector3)v.Position);
-
-        List<int> indexList = new List<int>
-        {
-            0, 1, 2, 3, 2, 1
-        };
-
-        PlaneTriangles.Add(new RenderWareFile.Triangle(0, 0, 1, 2));
-        PlaneTriangles.Add(new RenderWareFile.Triangle(0, 3, 2, 1));
-
-        var plane = SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray());
+        var plane = SharpMesh.Create(device, vertexList, new[] { 0, 1, 2, 3, 2, 1 });
         Plane?.Dispose();
         Plane = plane;
     }
@@ -150,30 +139,55 @@ public sealed class WidgetMeshRenderer : IDisposable
 #if DEBUG
     private void CreateBoundingBoxMesh(SharpDevice device)
     {
-        BoundingBoxVertices = new()
-        {
-            new Vector3(-0.5f, 0.5f, -0.5f),
-            new Vector3(-0.5f, 0.5f, 0.5f),
-            new Vector3(0.5f, 0.5f, 0.5f),
-            new Vector3(0.5f, 0.5f, -0.5f),
-            new Vector3(-0.5f, -0.5f, -0.5f),
-            new Vector3(-0.5f, -0.5f, 0.5f),
-            new Vector3(0.5f, -0.5f, 0.5f),
-            new Vector3(0.5f, -0.5f, -0.5f),
-        };
+        BoundingBoxVertices =
+        [
+            new(-0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, -0.5f),
+            new(-0.5f, -0.5f, -0.5f), new(-0.5f, -0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(0.5f, -0.5f, -0.5f),
+        ];
 
-        List<int> bboxLines = new()
-        {
-            0, 1, 1, 2, 2, 3, 3, 0, 0, 4, 4, 5, 5, 6, 6, 7, 7, 4, 1, 5, 2, 6, 3, 7
-        };
-
+        int[] bboxLines = [0, 1, 1, 2, 2, 3, 3, 0, 0, 4, 4, 5, 5, 6, 6, 7, 7, 4, 1, 5, 2, 6, 3, 7];
         BoundingBox = SharpMesh.Create(
             device,
             BoundingBoxVertices.Select(v => new Vertex(v)).ToArray(),
-            bboxLines.ToArray(),
+            bboxLines,
             SharpDX.Direct3D.PrimitiveTopology.LineList);
     }
 #endif
+
+    internal interface IWidgetPassCallbacks
+    {
+        bool WireframeWidgets { get; }
+        void SetWidgetAlpha(float alpha);
+        void SetFillModeSolid();
+        void SetFillModeWireframe();
+        void SetFillModeDefault();
+        void SetDefaultDepthState();
+        void BeginWidgetPass();
+        void EndWidgetPass();
+        void DrawWidget(IAssetRenderAdapter adapter);
+    }
+
+    private readonly struct RendererWidgetPassCallbacks : IWidgetPassCallbacks
+    {
+        private readonly SharpRenderer _renderer;
+        private readonly WidgetMeshRenderer _widgetRenderer;
+
+        public RendererWidgetPassCallbacks(SharpRenderer renderer, WidgetMeshRenderer widgetRenderer)
+        {
+            _renderer = renderer;
+            _widgetRenderer = widgetRenderer;
+        }
+
+        public bool WireframeWidgets => _renderer.WireframeWidgets;
+        public void SetWidgetAlpha(float alpha) => _renderer.WidgetAlpha = alpha;
+        public void SetFillModeSolid() => _renderer.device.SetFillModeSolid();
+        public void SetFillModeWireframe() => _renderer.device.SetFillModeWireframe();
+        public void SetFillModeDefault() => _renderer.device.SetFillModeDefault();
+        public void SetDefaultDepthState() => _renderer.device.SetDefaultDepthState();
+        public void BeginWidgetPass() => _widgetRenderer.BeginWidgetPass(_renderer);
+        public void EndWidgetPass() => _widgetRenderer.EndWidgetPass();
+        public void DrawWidget(IAssetRenderAdapter adapter) => adapter.Draw(_renderer);
+    }
 
     public void BeginWidgetPass(SharpRenderer renderer, bool writeDepth = false)
     {
@@ -186,6 +200,80 @@ public sealed class WidgetMeshRenderer : IDisposable
         _inWidgetPass = false;
         _widgetPassStateApplied = false;
         _widgetPassWriteDepth = false;
+    }
+
+    internal void DrawWidgetAssets(SharpRenderer renderer, List<SharpRenderer.TransparentAdapterEntry> widgetAssets)
+    {
+        var callbacks = new RendererWidgetPassCallbacks(renderer, this);
+        DrawWidgetAssets(in callbacks, widgetAssets);
+    }
+
+    internal void DrawWidgetAssets<TCallbacks>(
+        in TCallbacks callbacks,
+        List<SharpRenderer.TransparentAdapterEntry> widgetAssets)
+        where TCallbacks : struct, IWidgetPassCallbacks
+    {
+        if (widgetAssets == null || widgetAssets.Count == 0)
+            return;
+
+        if (callbacks.WireframeWidgets)
+        {
+            bool hasSelected = false;
+            for (int i = 0; i < widgetAssets.Count; i++)
+            {
+                if (widgetAssets[i].Adapter.IsSelected)
+                {
+                    hasSelected = true;
+                    break;
+                }
+            }
+
+            if (hasSelected)
+                DrawWidgetSubPass(in callbacks, widgetAssets, alpha: 0.4f, fillModeOverride: 1, selectedOnly: true, wireframe: false);
+
+            DrawWidgetSubPass(in callbacks, widgetAssets, alpha: 0.9f, fillModeOverride: 2, selectedOnly: false, wireframe: true);
+        }
+        else
+        {
+            DrawWidgetSubPass(in callbacks, widgetAssets, alpha: 0.3f, fillModeOverride: 0, selectedOnly: false, wireframe: false);
+        }
+    }
+
+    private void DrawWidgetSubPass<TCallbacks>(
+        in TCallbacks callbacks,
+        List<SharpRenderer.TransparentAdapterEntry> widgetAssets,
+        float alpha,
+        int fillModeOverride,
+        bool selectedOnly,
+        bool wireframe)
+        where TCallbacks : struct, IWidgetPassCallbacks
+    {
+        callbacks.SetWidgetAlpha(alpha);
+        if (fillModeOverride == 1)
+            callbacks.SetFillModeSolid();
+        else if (fillModeOverride == 2)
+            callbacks.SetFillModeWireframe();
+        if (wireframe)
+            DrawingWidgetWireframe = true;
+
+        callbacks.BeginWidgetPass();
+        try
+        {
+            for (int i = 0; i < widgetAssets.Count; i++)
+            {
+                IAssetRenderAdapter adapter = widgetAssets[i].Adapter;
+                if (!selectedOnly || adapter.IsSelected)
+                    callbacks.DrawWidget(adapter);
+            }
+        }
+        finally
+        {
+            callbacks.EndWidgetPass();
+            if (wireframe)
+                DrawingWidgetWireframe = false;
+            callbacks.SetFillModeDefault();
+            callbacks.SetDefaultDepthState();
+        }
     }
 
     internal void InvalidateWidgetPassState()
@@ -266,39 +354,17 @@ public sealed class WidgetMeshRenderer : IDisposable
         return widgetColor;
     }
 
-    public void DrawCube(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
-    {
-        var widgetColor = ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color);
+    public void DrawCube(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null) =>
+        DrawWidgetMesh(renderer, DrawingWidgetWireframe ? _cubeWireframe : Cube, Matrix.Scaling(multiplier) * world * renderer.viewProjection,
+            ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color));
 
-        DrawWidgetMesh(
-            renderer,
-            DrawingWidgetWireframe ? _cubeWireframe : Cube,
-            Matrix.Scaling(multiplier) * world * renderer.viewProjection,
-            widgetColor);
-    }
+    public void DrawPyramid(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null) =>
+        DrawWidgetMesh(renderer, Pyramid, Matrix.Scaling(multiplier) * world * renderer.viewProjection,
+            ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color));
 
-    public void DrawPyramid(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
-    {
-        var widgetColor = ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color);
-
-        DrawWidgetMesh(
-            renderer,
-            Pyramid,
-            Matrix.Scaling(multiplier) * world * renderer.viewProjection,
-            widgetColor);
-    }
-
-    public void DrawSphere(SharpRenderer renderer, Matrix world, bool isSelected, Vector4 normalColor)
-    {
-        var widgetColor = isSelected ? renderer.selectedColor : normalColor;
-        widgetColor.W = renderer.WidgetAlpha - (isSelected ? 0.1f : 0);
-
-        DrawWidgetMesh(
-            renderer,
-            DrawingWidgetWireframe ? _sphereWireframe : Sphere,
-            world * renderer.viewProjection,
-            widgetColor);
-    }
+    public void DrawSphere(SharpRenderer renderer, Matrix world, bool isSelected, Vector4 normalColor) =>
+        DrawWidgetMesh(renderer, DrawingWidgetWireframe ? _sphereWireframe : Sphere, world * renderer.viewProjection,
+            ResolveWidgetColor(renderer.selectedColor, normalColor, renderer.WidgetAlpha, isSelected));
 
     public void DrawDetectionSector(SharpRenderer renderer, Matrix world, float fov)
     {
@@ -316,36 +382,23 @@ public sealed class WidgetMeshRenderer : IDisposable
 
         var widgetColor = renderer.mvptColor;
         widgetColor.W = renderer.WidgetAlpha;
-
         DrawWidgetMesh(renderer, mesh, world * renderer.viewProjection, widgetColor);
     }
 
-    public void DrawSphere(SharpRenderer renderer, BoundingSphere sphere, bool isSelected, Vector4 normalColor)
-    {
-        var world = Matrix.Scaling(sphere.Radius * 2f) * Matrix.Translation(sphere.Center);
-        var widgetColor = isSelected ? renderer.selectedColor : normalColor;
-        widgetColor.W = renderer.WidgetAlpha - (isSelected ? 0.1f : 0);
+    public void DrawSphere(SharpRenderer renderer, BoundingSphere sphere, bool isSelected, Vector4 normalColor) =>
+        DrawSphere(renderer, Matrix.Scaling(sphere.Radius * 2f) * Matrix.Translation(sphere.Center), isSelected, normalColor);
 
-        DrawWidgetMesh(
-            renderer,
-            DrawingWidgetWireframe ? _sphereWireframe : Sphere,
-            world * renderer.viewProjection,
-            widgetColor);
-    }
+    public void DrawCylinder(SharpRenderer renderer, Matrix world, bool isSelected, Vector4 normalColor) =>
+        DrawWidgetMesh(renderer, DrawingWidgetWireframe ? _cylinderWireframe : Cylinder, world * renderer.viewProjection,
+            ResolveWidgetColor(renderer.selectedColor, normalColor, renderer.WidgetAlpha, isSelected));
 
-    public void DrawCylinder(SharpRenderer renderer, Matrix world, bool isSelected, Vector4 normalColor)
-    {
-        var widgetColor = isSelected ? renderer.selectedColor : normalColor;
-        widgetColor.W = renderer.WidgetAlpha - (isSelected ? 0.1f : 0);
+    public void DrawPlane(SharpRenderer renderer, Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset) =>
+        DrawTexturedPlane(renderer, world, isSelected, uvAnimOffset, renderer.TextureProvider?.GetTextureFromDictionary(textureAssetID) ?? renderer.whiteDefault);
 
-        DrawWidgetMesh(
-            renderer,
-            DrawingWidgetWireframe ? _cylinderWireframe : Cylinder,
-            world * renderer.viewProjection,
-            widgetColor);
-    }
+    public void DrawPlaneText(SharpRenderer renderer, Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null) =>
+        DrawTexturedPlane(renderer, world, isSelected, uvAnimOffset, texture ?? renderer.whiteDefault);
 
-    public void DrawPlane(SharpRenderer renderer, Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset)
+    private void DrawTexturedPlane(SharpRenderer renderer, Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture)
     {
         InvalidateWidgetPassState();
         renderer.PrepareUiFrameState();
@@ -358,28 +411,6 @@ public sealed class WidgetMeshRenderer : IDisposable
         renderer.UpdateTintedBuffer(in renderData);
         renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
         renderer.tintedShader.Apply();
-
-        renderer.device.SetPixelShaderResource(0, renderer.TextureProvider?.GetTextureFromDictionary(textureAssetID) ?? renderer.whiteDefault);
-
-        Plane.Draw(renderer.device);
-    }
-
-    public void DrawPlaneText(SharpRenderer renderer, Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null)
-    {
-        InvalidateWidgetPassState();
-        renderer.PrepareUiFrameState();
-
-        UvAnimRenderData renderData;
-        renderData.worldViewProjection = world * renderer.viewProjection;
-        renderData.Color = isSelected ? renderer.selectedColor : Vector4.One;
-        renderData.UvAnimOffset = (Vector4)uvAnimOffset;
-
-        renderer.UpdateTintedBuffer(in renderData);
-        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-        renderer.tintedShader.Apply();
-
-        texture ??= renderer.whiteDefault;
-
         renderer.device.SetPixelShaderResource(0, texture);
 
         Plane.Draw(renderer.device);
@@ -415,37 +446,25 @@ public sealed class WidgetMeshRenderer : IDisposable
         EndWidgetPass();
         GizmoVertexBuffer?.Dispose();
         GizmoVertexBuffer = null;
-        if (gpuResources != null)
-            gpuResources.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
+        gpuResources?.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
         CamVertexBuffer?.Dispose();
         CamVertexBuffer = null;
 
-        Cube?.Dispose();
-        Cube = null;
-        Cylinder?.Dispose();
-        Cylinder = null;
-        Pyramid?.Dispose();
-        Pyramid = null;
-        Sphere?.Dispose();
-        Sphere = null;
-        Plane?.Dispose();
-        Plane = null;
-        Torus?.Dispose();
-        Torus = null;
-        Cone?.Dispose();
-        Cone = null;
+        Cube?.Dispose(); Cube = null;
+        Cylinder?.Dispose(); Cylinder = null;
+        Pyramid?.Dispose(); Pyramid = null;
+        Sphere?.Dispose(); Sphere = null;
+        Plane?.Dispose(); Plane = null;
+        Torus?.Dispose(); Torus = null;
+        Cone?.Dispose(); Cone = null;
         Utilities.Dispose(ref _cubeWireframe);
         Utilities.Dispose(ref _cylinderWireframe);
         Utilities.Dispose(ref _sphereWireframe);
-        if (_detectionSectors != null)
-        {
-            foreach (var mesh in _detectionSectors.Values)
-                mesh.Dispose();
-            _detectionSectors.Clear();
-        }
+        foreach (var mesh in _detectionSectors.Values)
+            mesh.Dispose();
+        _detectionSectors.Clear();
 #if DEBUG
-        BoundingBox?.Dispose();
-        BoundingBox = null;
+        BoundingBox?.Dispose(); BoundingBox = null;
 #endif
     }
 
