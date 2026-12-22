@@ -13,15 +13,6 @@ namespace IndustrialPark;
 
 public partial class SharpRenderer : IRenderContext, IDisposable
 {
-    private readonly List<JspRenderNode> _jspNodes = new();
-    private readonly List<JspRenderNode> _invisibleJspNodes = new();
-    private readonly List<IAssetRenderAdapter> _visibleAssets = new();
-    private readonly List<IAssetRenderAdapter> _skyDomes = new();
-    private readonly List<TransparentAdapterEntry> _transparentAssets = new();
-    private readonly List<TransparentAdapterEntry> _widgetAssets = new();
-    private readonly List<UiRenderEntry> _uiAssets = new();
-    private readonly List<IAssetRenderAdapter> _selectedOutlineAssets = new();
-
     private bool disposed;
     private long _lastOcclusionProbeTimestamp;
     private long _lastRecoveryAttemptTimestamp;
@@ -44,6 +35,7 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     internal readonly ShaderPipelineManager _shaderPipeline = new();
     internal readonly SelectionOutlinePass _selectionOutlinePass = new();
     internal readonly WidgetMeshRenderer _widgetRenderer = new();
+    internal readonly SceneFramePassExecutor _scenePassExecutor = new();
 
     public SharpDevice device;
     public SharpCamera Camera = new SharpCamera();
