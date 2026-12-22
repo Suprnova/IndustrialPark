@@ -169,21 +169,20 @@ public class ArchiveComparerCoordinatorTests
         var source = new object();
         var destination = new object();
 
-        using var operationStarted = new ManualResetEventSlim(false);
-        using var releaseOperation = new ManualResetEventSlim(false);
+        var operationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOperation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runningTask = coordinator.RunAsync(
             "Comparing Archives",
-            (_, token) =>
+            async (_, token) =>
             {
-                operationStarted.Set();
-                releaseOperation.Wait(token);
-                return Task.CompletedTask;
+                operationStarted.TrySetResult();
+                await releaseOperation.Task.WaitAsync(token).ConfigureAwait(false);
             },
             cancellationToken: ct);
 
-        Assert.True(operationStarted.Wait(TimeSpan.FromSeconds(5), ct));
         try
         {
+            await operationStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
             var result = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
                 coordinator.IsRunning,
                 source,
@@ -195,7 +194,7 @@ public class ArchiveComparerCoordinatorTests
         }
         finally
         {
-            releaseOperation.Set();
+            releaseOperation.TrySetResult();
             await runningTask;
         }
     }
@@ -406,24 +405,24 @@ public class ArchiveComparerCoordinatorTests
     public async Task EditorLifecycleHelper_CancelActiveOperations_PreservesTrackedResourcesUntilCompleteCloseOrDispose()
     {
         var ct = TestContext.Current.CancellationToken;
-        var lifecycle = new EditorLifecycleHelper();
+        using var lifecycle = new EditorLifecycleHelper();
         var runner = lifecycle.Track(new AsyncOperationRunner());
         var coordinator = lifecycle.Track(new AsyncProgressCoordinator(sharedRunner: runner));
         var trackedResource = lifecycle.Track(new TrackingDisposable());
         int confirmedCloseCount = 0;
         lifecycle.OnConfirmedClose(() => confirmedCloseCount++);
 
-        using var operationStarted = new ManualResetEventSlim(false);
+        var operationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var operationTask = coordinator.RunAsync(
             "Saving Delta Archive",
             async (_, token) =>
             {
-                operationStarted.Set();
+                operationStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
             },
             cancellationToken: ct);
 
-        Assert.True(operationStarted.Wait(TimeSpan.FromSeconds(5), ct));
+        await operationStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
         Assert.True(coordinator.IsRunning);
 
         // Deferring user close cancels active operations without tearing down tracked resources.
