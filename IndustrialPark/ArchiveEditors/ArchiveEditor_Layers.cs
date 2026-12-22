@@ -364,9 +364,14 @@ public partial class ArchiveEditor
                 autoLayersForGroupBox = false;
             }
 
-            PopulateLayerTypeComboBox();
-            PopulateLayerComboBox();
-            SelectFirstLayer();
+            using (BeginUiMutation())
+            {
+                PopulateLayerTypeComboBox();
+                PopulateLayerComboBox();
+                SelectFirstLayer();
+                if (SelectedLayerIndex != -1)
+                    ShowSelectedLayerType();
+            }
         }
 
         PopulateAssetListAndComboBox();
