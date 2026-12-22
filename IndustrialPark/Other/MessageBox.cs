@@ -14,6 +14,10 @@ namespace IndustrialPark
             Func<IWin32Window> getActiveForm,
             Func<IWin32Window> getMainForm)
         {
+            // A window that isn't shown can't take the focus back when the dialog closes, but its owner can.
+            if (preferredOwner is Form { Visible: false, Owner: { Visible: true } visibleOwner })
+                preferredOwner = visibleOwner;
+
             if (IsLiveOwner(preferredOwner))
                 return preferredOwner;
 

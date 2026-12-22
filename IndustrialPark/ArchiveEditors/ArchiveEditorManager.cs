@@ -57,7 +57,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
             ae.WindowState = FormWindowState.Normal;
 
         if (!ae.Visible)
-            ae.Show(mainForm);
+            ae.ShowDrawn(mainForm);
         ae.Activate();
         ae.ActiveControl = null;
     }

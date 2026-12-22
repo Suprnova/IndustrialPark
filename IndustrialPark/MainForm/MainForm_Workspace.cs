@@ -67,10 +67,11 @@ public partial class MainForm
         CancellationToken cancellationToken = default)
     {
         bool hasFilePath = !string.IsNullOrWhiteSpace(filePath);
+        ArchiveEditor editor = null;
         return WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
             filePath: filePath,
-            createEditor: () => new ArchiveEditor(),
-            registerEditor: ae => RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false),
+            createEditor: () => editor = new ArchiveEditor(),
+            registerEditor: ae => RegisterArchiveEditor(ae, hasFilePath: false, show: show && !hasFilePath, recalculateMatrices: false),
             openFileAsync: (ae, path, ct) => ae.OpenFileAsync(path, scoobyPlatform, notifyEditorUpdate: false, cancellationToken: ct),
             rollbackEditorAsync: async ae =>
             {
@@ -84,6 +85,9 @@ public partial class MainForm
                     UpdateTitleBar();
                     SetupAssetVisibilityButtons();
                     UpdateToolbarArchives();
+
+                    if (show)
+                        Program.ArchiveManager.ShowArchiveEditor(editor, this);
                 }
 
                 if (recalculateMatrices && Program.Renderer != null && !Program.Renderer.IsDisposed)
@@ -118,11 +122,11 @@ public partial class MainForm
         closeAllEditorsToolStripMenuItem.Enabled = true;
         UpdateToolbarArchives();
 
-        ae.Show(this);
-
-        // Cannot select assets if the editor isn't shown first?
-        if (!show)
-            ae.Hide();
+        // Work that finishes on another thread returns to the editor through its handle, shown or not.
+        ae.Owner = this;
+        _ = ae.Handle;
+        if (show)
+            ae.ShowDrawn(this);
 
         if (recalculateMatrices)
             Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);

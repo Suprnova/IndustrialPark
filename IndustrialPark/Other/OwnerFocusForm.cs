@@ -9,6 +9,17 @@ public class OwnerFocusForm : Form
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint flags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, in int value, int size);
+
+    private const uint RDW_INVALIDATE = 0x1;
+    private const uint RDW_ALLCHILDREN = 0x80;
+    private const uint RDW_UPDATENOW = 0x100;
+    private const int DWMWA_CLOAK = 13;
+
     protected virtual bool HideOnUserClose => false;
 
     internal static bool ShouldHideOnClose(CloseReason closeReason, bool hideOnUserClose) =>
@@ -17,6 +28,28 @@ public class OwnerFocusForm : Form
     protected virtual void OnHidingOnClose()
     {
     }
+
+    /// <summary>
+    /// Shows the form only once everything in it is drawn, so that it doesn't appear blank while the
+    /// application is busy.
+    /// </summary>
+    /// <param name="owner">The window that owns the form.</param>
+    public void ShowDrawn(IWin32Window owner)
+    {
+        SetCloaked(true);
+        try
+        {
+            Show(owner);
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        }
+        finally
+        {
+            SetCloaked(false);
+        }
+    }
+
+    private void SetCloaked(bool cloaked) =>
+        DwmSetWindowAttribute(Handle, DWMWA_CLOAK, cloaked ? 1 : 0, sizeof(int));
 
     protected override void SetVisibleCore(bool value)
     {
