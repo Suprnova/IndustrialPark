@@ -230,6 +230,8 @@ public sealed class ArchiveFileLifecycleCoordinator
         Action<string, ArchiveOpenResult> applyOpenResult,
         Action<string> showOpenError,
         Action<EditorUpdateKind> onEditorUpdate,
+        Action<ArchiveVersionMismatch> showVersionMismatchWarning = null,
+        Action<string> showTextureDisplayWarning = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(disposeArchive);
@@ -241,6 +243,7 @@ public sealed class ArchiveFileLifecycleCoordinator
 
         disposeArchive(true);
         IDisposable pauseScope = beginPauseMatrixRecalculation?.Invoke();
+        ArchiveOpenResult committedResult = null;
 
         try
         {
@@ -273,7 +276,7 @@ public sealed class ArchiveFileLifecycleCoordinator
             }
 
             applyOpenResult(fileName, outcome.Result);
-            return true;
+            committedResult = outcome.Result;
         }
         finally
         {
@@ -281,6 +284,27 @@ public sealed class ArchiveFileLifecycleCoordinator
             if (notifyEditorUpdate && CanContinue(requireArchive: false))
                 onEditorUpdate?.Invoke(EditorUpdateKind.All);
         }
+
+        if (committedResult != null)
+        {
+            Archive committedArchive = committedResult.Archive;
+            if (committedResult.VersionMismatchWarning is { } mismatch &&
+                showVersionMismatchWarning != null &&
+                CanContinue(committedArchive))
+            {
+                showVersionMismatchWarning(mismatch);
+            }
+
+            string textureErrorMessage = FormatTextureDisplayErrors(committedResult.PreDecodedTextures?.Errors);
+            if (textureErrorMessage != null &&
+                showTextureDisplayWarning != null &&
+                CanContinue(committedArchive))
+            {
+                showTextureDisplayWarning(textureErrorMessage);
+            }
+        }
+
+        return true;
     }
 
     public static IReadOnlyList<AssetError> FilterSignificantOpenErrors(IEnumerable<AssetError> errors) =>

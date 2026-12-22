@@ -170,19 +170,14 @@ public partial class ArchiveEditor
             applyOpenResult: ApplyOpenResult,
             showOpenError: message => MessageBox.Show(message),
             onEditorUpdate: OnEditorUpdate,
+            showVersionMismatchWarning: ShowVersionMismatchWarning,
+            showTextureDisplayWarning: ShowTextureDisplayWarning,
             cancellationToken: cancellationToken);
 
     private void ApplyOpenResult(string fileName, ArchiveOpenResult openResult)
     {
-        if (openResult.VersionMismatchWarning is { } mismatch)
-            MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
         archive = openResult.Archive;
         archive.AttachSubscriptionsAndDisplay(openResult.PreDecodedTextures);
-
-        string textureErrorMessage = ArchiveFileLifecycleCoordinator.FormatTextureDisplayErrors(openResult.PreDecodedTextures?.Errors);
-        if (textureErrorMessage != null)
-            archive.Host.Prompts.ShowMessage(textureErrorMessage, "Texture Display Error", ArchivePromptIcon.Warning);
 
         var errors = ArchiveFileLifecycleCoordinator.FilterSignificantOpenErrors(openResult.Errors);
         if (errors.Count != 0)
@@ -207,6 +202,28 @@ public partial class ArchiveEditor
 
         Program.MainForm.SetToolStripItemName(this, Text);
         Program.MainForm.SetRecentOpenedArchives(fileName);
+    }
+
+    private void ShowVersionMismatchWarning(ArchiveVersionMismatch mismatch)
+    {
+        if (!IsDisposed && !Disposing)
+            MessageBox.Show(
+                this,
+                $"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped",
+                "Newer HIPB version detected",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+    }
+
+    private void ShowTextureDisplayWarning(string textureErrorMessage)
+    {
+        if (!IsDisposed && !Disposing)
+            MessageBox.Show(
+                this,
+                textureErrorMessage,
+                "Texture Display Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
     }
 
     public Task<bool> SaveAsync(CancellationToken cancellationToken = default) =>
