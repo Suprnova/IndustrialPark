@@ -28,9 +28,9 @@ public class RenderWareModelTransformHardeningTests
             _overrideSections = overrideSections;
         }
 
-        protected override RWSection[] ReadModelSections()
+        protected override RWSection[] ReadModelSections(bool treatStuffAsByteArray)
         {
-            return _overrideSections ?? base.ReadModelSections();
+            return _overrideSections ?? base.ReadModelSections(treatStuffAsByteArray);
         }
     }
 

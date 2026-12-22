@@ -14,7 +14,13 @@ public static class RenderWareSectionMetadataService
     public static (RWSection[] Sections, RWVersion RenderWareVersion) ReadValidatedRenderWareSections(
         byte[] data,
         CancellationToken cancellationToken = default) =>
-        RenderWareModelSectionUtility.ReadValidatedSections(data, treatStuffAsByteArray: false, cancellationToken);
+        ReadValidatedRenderWareSections(data, treatStuffAsByteArray: false, cancellationToken);
+
+    public static (RWSection[] Sections, RWVersion RenderWareVersion) ReadValidatedRenderWareSections(
+        byte[] data,
+        bool treatStuffAsByteArray,
+        CancellationToken cancellationToken = default) =>
+        RenderWareModelSectionUtility.ReadValidatedSections(data, treatStuffAsByteArray, cancellationToken);
 
     public static bool ExtractHasCollisionPLG(RWSection[] sections)
     {
@@ -151,12 +157,12 @@ public static class RenderWareSectionMetadataService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(flags);
-        var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
+        var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, treatStuffAsByteArray: true, cancellationToken);
 
         ApplyAtomicFlagsToSections(sections, flags, cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion, sections);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: true), renderWareVersion, sections);
     }
 
     public static void ApplyAtomicFlagsToSections(

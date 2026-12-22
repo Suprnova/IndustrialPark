@@ -249,7 +249,7 @@ public static class RenderWareModelSectionUtility
 
         try
         {
-            RWSection[] sections = ReadSections(data, out RWVersion _, treatStuffAsByteArray: false);
+            RWSection[] sections = ReadSections(data, out RWVersion _, treatStuffAsByteArray: true);
             cancellationToken.ThrowIfCancellationRequested();
             return ExtractTextureNames(sections);
         }

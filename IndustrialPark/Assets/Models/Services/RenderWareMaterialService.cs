@@ -36,7 +36,7 @@ public static class RenderWareMaterialService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(materials);
-        var (sections, renderWareVersion) = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, cancellationToken);
+        var (sections, renderWareVersion) = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, treatStuffAsByteArray: true, cancellationToken);
 
         int k = 0;
         foreach (RWSection rws in sections)
@@ -61,7 +61,7 @@ public static class RenderWareMaterialService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: true), renderWareVersion);
     }
 
     public static void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)
