@@ -2,6 +2,7 @@ using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System;
 using System.ComponentModel;
+using System.Globalization;
 
 namespace IndustrialPark.Assets.Colors
 {
@@ -31,10 +32,29 @@ namespace IndustrialPark.Assets.Colors
 
         public AssetColor(string value)
         {
-            R = Convert.ToByte(value.Substring(0, 2), 16);
-            G = Convert.ToByte(value.Substring(2, 2), 16);
-            B = Convert.ToByte(value.Substring(4, 2), 16);
-            A = Convert.ToByte(value.Substring(6, 2), 16);
+            if (string.IsNullOrWhiteSpace(value))
+                throw new FormatException("Cannot convert empty text to AssetColor. Expected hex RRGGBBAA.");
+
+            string hex = value.Trim();
+            if (hex.StartsWith('#'))
+                hex = hex[1..];
+            else if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                hex = hex[2..];
+
+            if (hex.Length == 8 &&
+                byte.TryParse(hex.AsSpan(0, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte r) &&
+                byte.TryParse(hex.AsSpan(2, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte g) &&
+                byte.TryParse(hex.AsSpan(4, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte b) &&
+                byte.TryParse(hex.AsSpan(6, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte a))
+            {
+                R = r;
+                G = g;
+                B = b;
+                A = a;
+                return;
+            }
+
+            throw new FormatException($"Cannot convert '{value}' to AssetColor. Expected hex RRGGBBAA.");
         }
 
         public AssetColor(int ARGB)

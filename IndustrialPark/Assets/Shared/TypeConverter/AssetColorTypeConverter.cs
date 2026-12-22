@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Globalization;
 
@@ -25,8 +25,14 @@ public class AssetColorTypeConverter : TypeConverter
 
     public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destType)
     {
-        if ((destType == typeof(string)) && (value is AssetColor color))
-            return color.ToString();
+        if (destType == typeof(string))
+        {
+            if (value == null)
+                return string.Empty;
+
+            if (value is AssetColor color)
+                return color.ToString();
+        }
 
         return base.ConvertTo(context, culture, value, destType);
     }
