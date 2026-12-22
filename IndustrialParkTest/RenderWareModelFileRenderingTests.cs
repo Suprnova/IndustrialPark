@@ -65,6 +65,7 @@ public class RenderWareModelFileRenderingTests
         BlendState DefaultMaskBlend,
         BlendState AlphaBlend,
         DepthStencilState DefaultDepth,
+        DepthStencilState NoDepth,
         DepthStencilState ReadOnlyDepth,
         DepthStencilState DualPassDepth,
         RasterizerState RasterBack,
@@ -164,6 +165,7 @@ public class RenderWareModelFileRenderingTests
             defaultMaskBlend,
             alphaBlend,
             defaultDepth,
+            noDepth,
             readOnlyDepth,
             dualPassDepth,
             rasterBack,
@@ -331,6 +333,38 @@ public class RenderWareModelFileRenderingTests
         Assert.Same(ctx.DefaultDepth, draws[0].Depth);
         Assert.DoesNotContain(ctx.RasterFront, ctx.Binder.RasterizerStates);
         Assert.DoesNotContain(ctx.ReadOnlyDepth, ctx.Binder.DepthStencilStates);
+    }
+
+    [Theory]
+    [InlineData(ZWriteMode.Enabled)]
+    [InlineData(ZWriteMode.Disabled)]
+    [InlineData(ZWriteMode.ZFirst)]
+    public void DrawSkyDomes_WhateverTheModelsZWriteMode_IgnoresDepthOnlyForTheDome(ZWriteMode zWriteMode)
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = new PipeInfoMovie(GameVersion.TSSM) { ZWriteMode = zWriteMode } };
+        var dome = new SkyDomeAdapter(() =>
+            model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries));
+
+        ctx.Device.TestDrawCallback = (_, _) => { };
+
+        renderer.DrawSkyDomes([dome]);
+
+        Assert.Equal([ctx.NoDepth, ctx.DefaultDepth], ctx.Binder.DepthStencilStates);
+    }
+
+    private sealed class SkyDomeAdapter(Action draw) : AssetRenderAdapterBase
+    {
+        public override uint AssetID => 0x1234;
+        public override object TargetAsset => null;
+        public override bool IsSelected => false;
+        public override int? SkyDomeOrder => 0;
+        public override void CalculateTransformation(SharpRenderer renderer) { }
+        public override bool ShouldDraw(SharpRenderer renderer) => true;
+        public override void Draw(SharpRenderer renderer) => draw();
+        public override float GetDistanceFrom(Vector3 position) => 0f;
     }
 
     [Fact]

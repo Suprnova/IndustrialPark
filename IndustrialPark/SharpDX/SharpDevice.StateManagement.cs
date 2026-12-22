@@ -96,6 +96,11 @@ public partial class SharpDevice
     /// </summary>
     public bool SelectionMaskMode { get; set; }
 
+    /// <summary>
+    /// While <see langword="true"/>, nothing drawn tests or writes depth, whichever depth state is set.
+    /// </summary>
+    public bool IgnoreDepth { get; set; }
+
     private BlendState CreateBlendState(BlendStateDescription description, bool selectionMaskMode) =>
         _d3d11StateCache.CreateBlendState(Device, description, selectionMaskMode);
 
@@ -365,6 +370,9 @@ public partial class SharpDevice
 
     private void SetDepthStencilState(DepthStencilState state)
     {
+        if (IgnoreDepth)
+            state = _noDepthState;
+
         if (!_stateCache.TrySetDepthStencilState(state))
             return;
 

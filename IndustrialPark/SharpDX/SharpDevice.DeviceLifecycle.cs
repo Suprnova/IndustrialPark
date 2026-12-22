@@ -105,6 +105,7 @@ public partial class SharpDevice
         _depthState = null;
         _samplerState = null;
         SelectionMaskMode = false;
+        IgnoreDepth = false;
         WhiteDefault = null;
         _viewportWidth = 0;
         _viewportHeight = 0;

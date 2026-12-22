@@ -139,7 +139,7 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
 public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
 {
     private readonly AssetPLAT plat;
-    private bool isSkyBox;
+    private int? skyDomeOrder;
     private bool skyBoxUseY;
 
     public PlatEntityRenderAdapter(AssetPLAT entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
@@ -148,15 +148,17 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
         plat = entity;
     }
 
+    public override int? SkyDomeOrder => skyDomeOrder;
+
     private bool IsMovePointPlatform => plat.PlatformType == PlatType.MovePoint;
 
     protected override bool UsesDriverForPreview => !IsMovePointPlatform && base.UsesDriverForPreview;
 
-    protected override bool CanUseLocalWorldCache(SharpRenderer renderer) => !(isSkyBox && renderer?.Camera != null);
+    protected override bool CanUseLocalWorldCache(SharpRenderer renderer) => !(skyDomeOrder != null && renderer?.Camera != null);
 
     public override void ResetMovementPreview()
     {
-        isSkyBox = false;
+        skyDomeOrder = null;
         skyBoxUseY = false;
         if (plat.RawLinks != null)
         {
@@ -164,7 +166,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
             {
                 if (link.EventSendBFBB == BFBBEvent.SetSkyDome && link.TargetAsset.Equals(plat.assetID))
                 {
-                    isSkyBox = true;
+                    skyDomeOrder = (int)link.FloatParameter1;
                     if (link.FloatParameter2 == 1f)
                         skyBoxUseY = true;
                 }
@@ -180,7 +182,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
         out Matrix previewEntityWorld,
         out bool canCache)
     {
-        if (isSkyBox && renderer?.Camera != null)
+        if (skyDomeOrder != null && renderer?.Camera != null)
         {
             if (!base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out Matrix basePreview, out _))
             {

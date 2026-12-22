@@ -161,7 +161,7 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
 public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAdapter
 {
     private readonly PlatformAsset plat;
-    private bool isSkyBox;
+    private int? skyDomeOrder;
     private bool skyBoxUseY;
 
     public EvilHopPlatEntityRenderAdapter(
@@ -174,16 +174,18 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
         this.plat = plat;
     }
 
+    public override int? SkyDomeOrder => skyDomeOrder;
+
     private bool IsMovePointPlatform =>
         plat.Physical.PlatformType == PlatformType.MovePoint || plat.Motion is EntityMotion.MovePoint;
 
     protected override bool UsesDriverForPreview => !IsMovePointPlatform && base.UsesDriverForPreview;
 
-    protected override bool CanUseLocalWorldCache(SharpRenderer renderer) => !(isSkyBox && renderer?.Camera != null);
+    protected override bool CanUseLocalWorldCache(SharpRenderer renderer) => !(skyDomeOrder != null && renderer?.Camera != null);
 
     public override void ResetMovementPreview()
     {
-        isSkyBox = false;
+        skyDomeOrder = null;
         skyBoxUseY = false;
         if (plat.Links != null)
         {
@@ -195,8 +197,8 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
                 var eventSend = (BFBBEvent)link.DestinationEvent;
                 if (eventSend == BFBBEvent.SetSkyDome && link.DestinationAssetId.Value == host.AssetID)
                 {
-                    isSkyBox = true;
-                    if (IsEvilHopLinkFloatParamOne(link.Params, 1))
+                    skyDomeOrder = (int)GetFloatParameter(link.Params, 0);
+                    if (GetFloatParameter(link.Params, 1) == 1f)
                         skyBoxUseY = true;
                 }
             }
@@ -211,7 +213,7 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
         out Matrix previewEntityWorld,
         out bool canCache)
     {
-        if (isSkyBox && renderer?.Camera != null)
+        if (skyDomeOrder != null && renderer?.Camera != null)
         {
             if (!base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out Matrix basePreview, out _))
             {
@@ -244,18 +246,18 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
         return base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out previewEntityWorld, out canCache);
     }
 
-    private static bool IsEvilHopLinkFloatParamOne(ImmutableArray<Parameter> parameters, int index)
+    private static float GetFloatParameter(ImmutableArray<Parameter> parameters, int index)
     {
         if (parameters.IsDefault || index < 0 || index >= parameters.Length)
-            return false;
+            return 0f;
 
         return parameters[index] switch
         {
-            FloatParameter fp => fp.Value == 1f,
-            IntParameter ip => BitConverter.Int32BitsToSingle(ip.Value) == 1f,
+            FloatParameter fp => fp.Value,
+            IntParameter ip => BitConverter.Int32BitsToSingle(ip.Value),
             RawParameter rp when !rp.Bytes.IsDefault && rp.Bytes.Length == 4 =>
-                BitConverter.ToSingle(rp.Bytes.AsSpan()) == 1f,
-            _ => false
+                BitConverter.ToSingle(rp.Bytes.AsSpan()),
+            _ => 0f
         };
     }
 }

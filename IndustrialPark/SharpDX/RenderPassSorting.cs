@@ -55,6 +55,15 @@ internal static class RenderPassSorting
     public static void SortTransparentAdapterEntries(List<SharpRenderer.TransparentAdapterEntry> entries) =>
         entries.Sort(TransparentAdapterDepthComparer);
 
+    /// <summary>Inserts a sky dome after those with the same or a lower order, as the games do.</summary>
+    public static void InsertSkyDome(List<IAssetRenderAdapter> skyDomes, IAssetRenderAdapter skyDome)
+    {
+        int index = skyDomes.Count;
+        while (index > 0 && skyDomes[index - 1].SkyDomeOrder > skyDome.SkyDomeOrder)
+            index--;
+        skyDomes.Insert(index, skyDome);
+    }
+
     public static void SortUiEntries(List<UiRenderEntry> entries) =>
         entries.Sort(UiAssetComparer);
 

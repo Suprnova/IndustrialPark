@@ -16,6 +16,13 @@ public interface IAssetRenderAdapter
     bool IsJsp { get; }
     bool IsWidget { get; }
     bool IsUI { get; }
+
+    /// <summary>
+    /// Where this sky dome is drawn among the scene's sky domes, lowest first, or <see langword="null"/> if it isn't one.
+    /// Sky domes are drawn behind everything else.
+    /// </summary>
+    int? SkyDomeOrder => null;
+
     float UiSortZ { get; }
     Matrix World { get; }
 

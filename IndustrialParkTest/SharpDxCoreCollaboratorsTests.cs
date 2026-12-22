@@ -4,6 +4,7 @@ using SharpDX;
 using SharpDX.DXGI;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,6 +49,7 @@ public class SharpDxCoreCollaboratorsTests
         public object TargetAsset => null;
         public bool IsSelected => false;
         public bool IsUI => false;
+        public int? SkyDomeOrder { get; init; }
         public bool IsWidget => false;
         public bool IsJsp => false;
         public float UiSortZ => 0f;
@@ -60,6 +62,17 @@ public class SharpDxCoreCollaboratorsTests
         public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
         public void UpdateMovementPreview(double deltaFrames) { }
         public void ResetMovementPreview() { }
+    }
+
+    [Fact]
+    public void InsertSkyDome_KeepsLowerOrdersFirstAndEqualOrdersAsAdded()
+    {
+        var domes = new List<IAssetRenderAdapter>();
+
+        foreach (var (id, order) in new (uint, int)[] { (1, 2), (2, 0), (3, 1), (4, 0) })
+            RenderPassSorting.InsertSkyDome(domes, new StubRenderAdapter { AssetID = id, SkyDomeOrder = order });
+
+        Assert.Equal([2u, 4u, 3u, 1u], domes.Select(dome => dome.AssetID));
     }
 
     private sealed class StubRenderableAsset : IRenderableAsset

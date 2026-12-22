@@ -32,6 +32,7 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter, IModelDepend
     public virtual bool IsJsp => false;
     public virtual bool IsWidget => false;
     public virtual bool IsUI => false;
+    public virtual int? SkyDomeOrder => null;
     public virtual float UiSortZ => 0f;
     public virtual bool IsUIAsset => false;
     public virtual Matrix World => world;

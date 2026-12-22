@@ -15,6 +15,7 @@ public partial class SharpRenderer : IRenderContext, IDisposable
 {
     private readonly List<JspRenderNode> _jspNodes = new();
     private readonly List<IAssetRenderAdapter> _visibleAssets = new();
+    private readonly List<IAssetRenderAdapter> _skyDomes = new();
     private readonly List<TransparentAdapterEntry> _transparentAssets = new();
     private readonly List<TransparentAdapterEntry> _widgetAssets = new();
     private readonly List<UiRenderEntry> _uiAssets = new();

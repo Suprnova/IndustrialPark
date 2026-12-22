@@ -167,6 +167,22 @@ public partial class SharpRenderer
                 device.SetFillModeDefault();
                 WidgetAlpha = 0.5f;
 
+                _visibleAssets.Clear();
+                _skyDomes.Clear();
+                foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
+                {
+                    if (a.ShouldDraw(this))
+                    {
+                        _visibleAssets.Add(a);
+                        if (a.SkyDomeOrder != null)
+                            RenderPassSorting.InsertSkyDome(_skyDomes, a);
+                    }
+                    if (EntityRenderAdapter.MovementPreview)
+                        a.UpdateMovementPreview(movementPreviewFrames);
+                }
+
+                DrawSkyDomes(_skyDomes);
+
                 _jspNodes.Clear();
                 var jspAdaptersSnapshot = Assets.GetJspRenderAdaptersSnapshot();
                 foreach (var jspAdapter in jspAdaptersSnapshot)
@@ -199,21 +215,14 @@ public partial class SharpRenderer
                 SortJspNodes(_jspNodes);
                 DrawJspSortPass(_jspNodes, secondPass: false);
 
-                _visibleAssets.Clear();
-                foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
-                {
-                    if (a.ShouldDraw(this))
-                        _visibleAssets.Add(a);
-                    if (EntityRenderAdapter.MovementPreview)
-                        a.UpdateMovementPreview(movementPreviewFrames);
-                }
-
                 _transparentAssets.Clear();
                 _widgetAssets.Clear();
 
                 for (int i = 0; i < _visibleAssets.Count; i++)
                 {
                     IAssetRenderAdapter a = _visibleAssets[i];
+                    if (a.SkyDomeOrder != null)
+                        continue;
                     if (a.IsWidget)
                         _widgetAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
                     else if (a.SpecialBlendMode(this))
@@ -249,6 +258,7 @@ public partial class SharpRenderer
         {
             _jspNodes.Clear();
             _visibleAssets.Clear();
+            _skyDomes.Clear();
             _transparentAssets.Clear();
             _widgetAssets.Clear();
             _uiAssets.Clear();
@@ -273,6 +283,24 @@ public partial class SharpRenderer
         RenderViewportOverlays();
 
         return device.Present();
+    }
+
+    internal void DrawSkyDomes(List<IAssetRenderAdapter> skyDomes)
+    {
+        if (skyDomes.Count == 0)
+            return;
+
+        device.IgnoreDepth = true;
+        try
+        {
+            foreach (IAssetRenderAdapter skyDome in skyDomes)
+                skyDome.Draw(this);
+        }
+        finally
+        {
+            device.IgnoreDepth = false;
+            device.ApplyDepthState();
+        }
     }
 
     internal void DrawJspSortPass(IReadOnlyList<JspRenderNode> nodes, bool secondPass)

@@ -150,21 +150,22 @@ public class EntityRenderAdapterTransformCacheTests
                 new FloatParameter(0f))
         };
 
-    private static LegacyLink CreateLegacySetSkyDomeLink(uint targetAssetId, bool useY) =>
+    private static LegacyLink CreateLegacySetSkyDomeLink(uint targetAssetId, bool useY, float order = 0f) =>
         new(GameVersion.BFBB)
         {
             EventSendBFBB = BFBBEvent.SetSkyDome,
             TargetAsset = targetAssetId,
+            FloatParameter1 = order,
             FloatParameter2 = useY ? 1f : 0f
         };
 
-    private static EvilHop.Assets.Link CreateEvilHopSetSkyDomeLink(uint targetAssetId, bool useY) =>
+    private static EvilHop.Assets.Link CreateEvilHopSetSkyDomeLink(uint targetAssetId, bool useY, float order = 0f) =>
         new()
         {
             DestinationEvent = (short)BFBBEvent.SetSkyDome,
             DestinationAssetId = new AssetId(targetAssetId),
             Params = ImmutableArray.Create<Parameter>(
-                new FloatParameter(0f),
+                new FloatParameter(order),
                 new FloatParameter(useY ? 1f : 0f),
                 new FloatParameter(0f),
                 new FloatParameter(0f))
@@ -392,6 +393,32 @@ public class EntityRenderAdapterTransformCacheTests
             EntityRenderAdapter.MovementPreview = previousPreview;
         }
     }
+
+    [Theory]
+    [InlineData(PlatId, 0f, 0)]
+    [InlineData(PlatId, 2f, 2)]
+    [InlineData(PlatId + 1, 2f, null)]
+    public void SkyDomeOrder_IsTheFirstParameterOfASetSkyDomeLinkToItself(uint targetId, float order, int? expected)
+    {
+        var renderer = CreateHeadlessRenderer();
+        var legacy = new AssetPLAT("LEGACY_DOME", Vector3.Zero, AssetTemplate.Platform)
+        {
+            assetID = PlatId,
+            Links = [CreateLegacySetSkyDomeLink(targetId, useY: false, order)]
+        };
+        var evil = new PlatformAsset { Id = new AssetId(PlatId), Name = "EVIL_DOME" };
+        evil.Links.Add(CreateEvilHopSetSkyDomeLink(targetId, useY: false, order));
+        var legacyAdapter = new PlatEntityRenderAdapter(legacy);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(AssetHost.FromEvilHop(evil, GameVersion.BFBB, Platform.GameCube), evil);
+
+        legacyAdapter.CalculateTransformation(renderer);
+        evilAdapter.CalculateTransformation(renderer);
+
+        Assert.Equal(expected, legacyAdapter.SkyDomeOrder);
+        Assert.Equal(expected, evilAdapter.SkyDomeOrder);
+    }
+
+    private const uint PlatId = 0x94000071u;
 
     [Theory]
     [InlineData(false)]
