@@ -152,9 +152,9 @@ public class AssetRepository
     {
         if (AssetRemoved != null)
             foreach (var asset in Assets)
-                AssetRemoved.Invoke(asset, true);
+                AssetRemoved?.Invoke(asset, true);
         if (HostRemoved != null)
             foreach (var host in Hosts)
-                HostRemoved.Invoke(host, true);
+                HostRemoved?.Invoke(host, true);
     }
 }
