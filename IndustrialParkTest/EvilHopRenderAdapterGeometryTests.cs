@@ -979,6 +979,151 @@ public class EvilHopRenderAdapterGeometryTests
     }
 
     [Fact]
+    public void EvilHopDtrkRenderAdapter_Equivalence_DirtyCheckInvalidation_AndEmptyRelease()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000056u;
+        var dtrk = new DashTrackAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "DTRK_DIRTY_TEST"
+        };
+        dtrk.Vertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(4f, 0f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(0f, 4f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(4f, 4f, 0f));
+        dtrk.Triangles.Add(new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 1,
+            VertexC = 2,
+            U = new System.Numerics.Vector3(0f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0f, 1f)
+        });
+        dtrk.Triangles.Add(new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 1,
+            VertexC = 99, // out-of-range
+            U = new System.Numerics.Vector3(0f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0f, 1f)
+        });
+
+        var host = AssetHost.FromEvilHop(dtrk, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopDtrkRenderAdapter(host, dtrk, registry);
+
+        // Initial build with null renderer
+        adapter.CalculateTransformation(null);
+        Assert.Equal(1, adapter.BuildCount);
+        Assert.Equal(4, adapter.BuiltVertices.Count);
+        Assert.Single(adapter.BuiltTriangles);
+        Assert.Equal(new BoundingBox(new Vector3(0f, 0f, 0f), new Vector3(4f, 4f, 0f)), adapter.GetBoundingBox());
+
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(1f, 1f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.Equal(5f, hit.Value, precision: 4);
+
+        // Repeated unchanged calls skip rebuild and allocate 0 bytes in steady state
+        adapter.CalculateTransformation(null);
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
+
+        // Mutating a vertex position invalidates signature and updates bounds
+        dtrk.Vertices[1] = new System.Numerics.Vector3(8f, 0f, 0f);
+        adapter.CalculateTransformation(null);
+        Assert.Equal(2, adapter.BuildCount);
+        Assert.Equal(8f, adapter.GetBoundingBox().Maximum.X, precision: 4);
+
+        // Mutating a triangle index invalidates signature
+        dtrk.Triangles[0] = new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 3,
+            VertexC = 2,
+            U = new System.Numerics.Vector3(0f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0f, 1f)
+        };
+        adapter.CalculateTransformation(null);
+        Assert.Equal(3, adapter.BuildCount);
+        Assert.Equal((ushort)3, adapter.BuiltTriangles[0].vertex2);
+
+        // Mutating a U coordinate invalidates signature
+        dtrk.Triangles[0] = new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 3,
+            VertexC = 2,
+            U = new System.Numerics.Vector3(0.25f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0f, 1f)
+        };
+        adapter.CalculateTransformation(null);
+        Assert.Equal(4, adapter.BuildCount);
+
+        // Mutating a V coordinate invalidates signature
+        dtrk.Triangles[0] = new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 3,
+            VertexC = 2,
+            U = new System.Numerics.Vector3(0.25f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0.5f, 1f)
+        };
+        adapter.CalculateTransformation(null);
+        Assert.Equal(5, adapter.BuildCount);
+
+        // ReleaseGpuResources clears cached signature and releases tracked mesh
+        var (fakeMesh, fakeVb) = CreateTrackedFakeMesh(707);
+        registry.SetMesh(assetId, fakeMesh);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        adapter.ReleaseGpuResources();
+        Assert.Equal(1, fakeVb.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(6, adapter.BuildCount);
+
+        // RebuildGpuResources forces a fresh build even when geometry is unchanged
+        adapter.RebuildGpuResources(renderer);
+        Assert.Equal(7, adapter.BuildCount);
+
+        // Transitioning from headless (device == null) to non-null device does not skip rebuild
+        var rendererWithStubDevice = CreateHeadlessRenderer();
+        rendererWithStubDevice.device = CreateStub<SharpDevice>();
+        Assert.Throws<NullReferenceException>(() => adapter.CalculateTransformation(rendererWithStubDevice));
+        Assert.Equal(8, adapter.BuildCount);
+
+        // Emptying triangles releases owned GPU mesh and stays cached on repeated empty calls
+        var (fakeMesh2, fakeVb2) = CreateTrackedFakeMesh(708);
+        registry.SetMesh(assetId, fakeMesh2);
+        adapter.TrackCurrentMeshIfUnset(registry);
+        dtrk.Triangles.Clear();
+        adapter.CalculateTransformation(null);
+        Assert.Equal(9, adapter.BuildCount);
+        Assert.Empty(adapter.BuiltTriangles);
+        Assert.Equal(1, fakeVb2.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        Assert.Equal(9, adapter.BuildCount);
+
+        // Emptying vertices resets bounding box and stays cached on repeated empty calls
+        dtrk.Vertices.Clear();
+        adapter.CalculateTransformation(null);
+        Assert.Equal(10, adapter.BuildCount);
+        Assert.Empty(adapter.BuiltVertices);
+        Assert.Empty(adapter.BuiltTriangles);
+        Assert.Equal(new BoundingBox(), adapter.GetBoundingBox());
+
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        Assert.Equal(10, adapter.BuildCount);
+    }
+
+    [Fact]
     public void EvilHopWireRenderAdapter_BuildLineVertices_HandlesValidOutOfRangeAndEmptyCases()
     {
         // Null wire
