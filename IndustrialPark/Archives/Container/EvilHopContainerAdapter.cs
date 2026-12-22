@@ -238,12 +238,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             }
             else
             {
-                if (evilArchive.Serializer.Profile != saveProfile)
-                    evilArchive = new EvilHop.Archive(serializer, evilArchive.Roots);
-
-                if (container.Hipb != null && !evilArchive.Roots.OfType<HIPB>().Any())
-                    (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb, syncLayerNames: false);
-
+                evilArchive = CreateSaveTimeArchive(evilArchive, serializer, container.Hipb);
                 assetSession = OpenAssets(evilArchive, platform);
             }
         }
@@ -255,8 +250,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
             assetSession = OpenAssets(evilArchive, platform);
         }
-
-        container.EvilHopArchive = evilArchive;
 
         var packageBlock = evilArchive.Roots.OfType<Package>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a PACK block.");
@@ -322,12 +315,12 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         else if (container.Hipb != null && hipbBlock == null)
         {
             (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb);
-            container.EvilHopArchive = evilArchive;
             archiveToSave = evilArchive;
         }
 
         using var nonClosing = new NonClosingStream(stream);
         archiveToSave.Save(nonClosing);
+        container.EvilHopArchive = evilArchive;
     }
 
     public ArchiveContainer LoadFromIni(string iniPath, Action<ArchiveDiagnostic> onDiagnostic = null)
@@ -944,6 +937,82 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return platform.HasValue
             ? Serializer.Create(gameVersion, platform.Value).Profile
             : CreateSerializer(gameVersion).Profile;
+    }
+
+    private static EvilHop.Archive CreateSaveTimeArchive(
+        EvilHop.Archive retainedArchive,
+        Serializer serializer,
+        ArchiveHipbMetadata hipb)
+    {
+        var template = EvilHop.Archive.Create(serializer);
+        var freshPackage = template.Roots.OfType<Package>().First();
+        var emptyDict = template.Roots.OfType<Dictionary>().First();
+        var emptyStream = template.Roots.OfType<AssetStream>().First();
+
+        var roots = new List<Block>(retainedArchive.Roots.Count + 1);
+        bool hasPackage = false;
+        bool hasDictionary = false;
+        bool hasStream = false;
+        bool hasHipb = false;
+
+        foreach (var root in retainedArchive.Roots)
+        {
+            switch (root)
+            {
+                case Package:
+                    if (!hasPackage)
+                    {
+                        roots.Add(freshPackage);
+                        hasPackage = true;
+                    }
+                    break;
+                case Dictionary:
+                    if (!hasDictionary)
+                    {
+                        roots.Add(emptyDict);
+                        hasDictionary = true;
+                    }
+                    break;
+                case AssetStream:
+                    if (!hasStream)
+                    {
+                        roots.Add(emptyStream);
+                        hasStream = true;
+                    }
+                    break;
+                case HIPB existingHipb:
+                    if (!hasHipb)
+                    {
+                        roots.Add(CloneHipbBlock(serializer, existingHipb));
+                        hasHipb = true;
+                    }
+                    break;
+                default:
+                    roots.Add(root);
+                    break;
+            }
+        }
+
+        if (!hasDictionary)
+            roots.Add(emptyDict);
+        if (!hasStream)
+            roots.Add(emptyStream);
+        if (!hasHipb && hipb != null)
+            roots.Add(BuildHipbBlock(serializer, hipb, syncLayerNames: false));
+
+        return new EvilHop.Archive(serializer, roots);
+    }
+
+    private static HIPB CloneHipbBlock(Serializer serializer, HIPB source)
+    {
+        var clone = serializer.CreateBlock<HIPB>();
+        clone.Version = source.Version;
+        clone.HasNoLayers = source.HasNoLayers;
+        clone.Platform = source.Platform;
+        clone.Game = source.Game;
+        foreach (var (index, name) in source.LayerNames)
+            clone.LayerNames[index] = name;
+        return clone;
     }
 
     internal static AssetSession OpenAssets(EvilHop.Archive evilArchive, Platform? platform)

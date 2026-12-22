@@ -56,16 +56,14 @@ public class Archive : IDisposable
         assetRepository = new AssetRepository(platform);
         layerRepository = new LayerRepository(autoLayers);
 
-        InitializeLiveEvilHopArchive(
+        InitializeEvilHopArchive(
             retainedArchive: null,
             hipbMetadata: new ArchiveHipbMetadata
             {
                 HasNoLayers = Convert.ToInt32(autoLayers),
                 ScoobyPlatform = platform,
                 IncrediblesGame = game
-            },
-            openSession: !autoLayers,
-            populateLayersFromRepository: false);
+            });
 
         RegisterSessionLifecycleHandlers();
 
@@ -218,12 +216,9 @@ public class Archive : IDisposable
                 .DistinctBy(record => record.AssetID)
                 .ToDictionary(record => record.AssetID, record => unchecked((uint)record.FileOffset));
 
-        bool startsInAutoLayers = (container.Hipb?.HasNoLayers ?? 0) != 0;
-        InitializeLiveEvilHopArchive(
+        InitializeEvilHopArchive(
             retainedArchive: container.EvilHopArchive,
-            hipbMetadata: container.Hipb,
-            openSession: !startsInAutoLayers,
-            populateLayersFromRepository: container.EvilHopArchive == null);
+            hipbMetadata: container.Hipb);
 
         RegisterSessionLifecycleHandlers();
 
@@ -365,11 +360,6 @@ public class Archive : IDisposable
                 session.FormatProfile))
         {
             evilArchive = snapshot.Container.EvilHopArchive;
-            if (!layerRepository.AutoLayers)
-            {
-                layerRepository.DisposeSession();
-                ReopenLiveAssetSession(syncLayersFromRepository: true);
-            }
         }
 
         session.CurrentFilePath = snapshot.TargetPath;
@@ -449,14 +439,14 @@ public class Archive : IDisposable
 
     public void Save(string path = null, bool createBackup = false)
     {
-        var liveSession = layerRepository.AutoLayers ? null : layerRepository.AssetSession;
         var container = ArchiveService.BuildContainer(
             session,
             assetRepository.Hosts,
             layerRepository,
             evilArchive,
-            liveSession,
+            assetSession: null,
             deferEvilHopSerialization: ArchiveContainerAdapter.Default is EvilHopContainerAdapter);
+        container.EmptyAssetOffsets = emptyAssetOffsets;
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
@@ -477,17 +467,10 @@ public class Archive : IDisposable
         {
             if (File.Exists(temp))
                 File.Delete(temp);
-
-            if (container.EvilHopArchive != null)
-                evilArchive = container.EvilHopArchive;
-
-            if (liveSession != null && container.AssetSession == null)
-            {
-                layerRepository.DisposeSession();
-                if (!layerRepository.AutoLayers)
-                    ReopenLiveAssetSession();
-            }
         }
+
+        if (container.EvilHopArchive != null)
+            evilArchive = container.EvilHopArchive;
 
         session.CurrentFilePath = target;
     }
@@ -497,7 +480,7 @@ public class Archive : IDisposable
         session.ArchiveHeaderSet += (platform, game, _, _) =>
         {
             layerRepository.DisposeSession();
-            InitializeLiveEvilHopArchive(
+            InitializeEvilHopArchive(
                 retainedArchive: null,
                 hipbMetadata: new ArchiveHipbMetadata
                 {
@@ -505,23 +488,13 @@ public class Archive : IDisposable
                     ScoobyPlatform = platform,
                     IncrediblesGame = game,
                     LayerNames = layerRepository.GetLayerNames()
-                },
-                openSession: !layerRepository.AutoLayers,
-                populateLayersFromRepository: !layerRepository.AutoLayers);
-        };
-
-        layerRepository.AutoLayersChanged += isAutoLayers =>
-        {
-            if (!isAutoLayers && layerRepository.AssetSession == null)
-                ReopenLiveAssetSession(syncLayersFromRepository: true);
+                });
         };
     }
 
-    private void InitializeLiveEvilHopArchive(
+    private void InitializeEvilHopArchive(
         EvilHop.Archive retainedArchive,
-        ArchiveHipbMetadata hipbMetadata,
-        bool openSession,
-        bool populateLayersFromRepository)
+        ArchiveHipbMetadata hipbMetadata)
     {
         var activeProfile = session.FormatProfile;
         var serializer = Serializer.Create(activeProfile);
@@ -541,69 +514,7 @@ public class Archive : IDisposable
                 EvilHopContainerAdapter.ApplyPackageMetadata(evilArchive.Serializer, packBlock, session.Package, session.Game);
         }
 
-        HIPB hipbBlock;
-        (evilArchive, hipbBlock) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, hipbMetadata);
-
-        if (!openSession)
-            return;
-
-        var liveSession = EvilHopContainerAdapter.OpenAssets(evilArchive, session.Platform);
-        if (populateLayersFromRepository || !reusedRetained)
-            SyncRepositoryLayersToSession(liveSession, hipbBlock);
-
-        layerRepository.AttachSession(liveSession, hipbBlock);
-    }
-
-    private void ReopenLiveAssetSession(bool syncLayersFromRepository = false)
-    {
-        if (evilArchive == null || !EvilHopContainerAdapter.IsArchiveCompatible(evilArchive, session.Game, session.Platform, session.FormatProfile))
-        {
-            InitializeLiveEvilHopArchive(
-                retainedArchive: null,
-                hipbMetadata: new ArchiveHipbMetadata
-                {
-                    HasNoLayers = 0,
-                    ScoobyPlatform = session.Platform,
-                    IncrediblesGame = session.Game,
-                    LayerNames = layerRepository.GetLayerNames()
-                },
-                openSession: true,
-                populateLayersFromRepository: true);
-            return;
-        }
-
-        HIPB hipbBlock;
-        (evilArchive, hipbBlock) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata
-        {
-            HasNoLayers = 0,
-            ScoobyPlatform = session.Platform,
-            IncrediblesGame = session.Game,
-            LayerNames = layerRepository.GetLayerNames()
-        });
-
-        var liveSession = EvilHopContainerAdapter.OpenAssets(evilArchive, session.Platform);
-        if (syncLayersFromRepository || liveSession.Layers.Count != layerRepository.LayerCount)
-            SyncRepositoryLayersToSession(liveSession, hipbBlock);
-
-        layerRepository.AttachSession(liveSession, hipbBlock);
-    }
-
-    private void SyncRepositoryLayersToSession(EvilHop.Assets.AssetSession liveSession, HIPB hipbBlock)
-    {
-        while (liveSession.Layers.Count > 0)
-            liveSession.RemoveLayer(liveSession.Layers[liveSession.Layers.Count - 1]);
-
-        hipbBlock?.LayerNames.Clear();
-
-        var entries = layerRepository.ToLayerEntries().ToList();
-        var names = layerRepository.GetLayerNames();
-        for (int i = 0; i < entries.Count; i++)
-        {
-            var evilLayer = liveSession.InsertLayer(i, entries[i].Type);
-            evilLayer.DebugValue = unchecked((uint)entries[i].DebugValue);
-            if (hipbBlock != null && names.TryGetValue(i, out string name) && !string.IsNullOrWhiteSpace(name))
-                hipbBlock.LayerNames[i] = name;
-        }
+        (evilArchive, _) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, hipbMetadata);
     }
 
     public void ExportToIni(string path)
