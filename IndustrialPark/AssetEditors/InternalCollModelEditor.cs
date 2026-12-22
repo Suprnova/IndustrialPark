@@ -30,6 +30,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private new AssetRenderWareModel asset => (AssetRenderWareModel)base.asset;
 
+        protected internal override bool IsModalActionBusy => progressCoordinator?.IsRunning ?? false;
+
         protected override void OnAssetReplaced()
         {
             UpdateStats();
@@ -37,12 +39,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void exportButton_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!InternalEditorActionHelper.CanStartModalAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    IsModalActionBusy,
+                    assetHost))
                 return;
+
+            EditorModalContext context = CaptureModalContext();
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget(this);
 
-            if (!ok || Lifecycle.IsClosed || IsDisposed)
+            if (!ok || !CanContinueModalAction(context))
                 return;
 
             using SaveFileDialog a = new SaveFileDialog()
@@ -54,7 +62,7 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (!CanContinueModalAction(context))
                 return;
 
             string fileName = a.FileName;
@@ -73,25 +81,34 @@ namespace IndustrialPark.ArchiveEditors
                     allowBspToObj: false,
                     progress: p,
                     cancellationToken: ct),
-                ex => MessageBox.Show(this, $"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<bool>> RunExportCollisionModelAsync(
             string assetName,
             Func<IProgress<OperationProgress>, CancellationToken, Task> exportAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Exporting Collision Model",
                 exportAsync,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private async void importButton_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!InternalEditorActionHelper.CanStartModalAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed || Disposing,
+                    IsModalActionBusy,
+                    assetHost))
                 return;
+
+            EditorModalContext context = CaptureModalContext();
 
             using OpenFileDialog openFile = new OpenFileDialog()
             {
@@ -101,7 +118,7 @@ namespace IndustrialPark.ArchiveEditors
             if (openFile.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (!CanContinueModalAction(context))
                 return;
 
             string fileName = openFile.FileName;
@@ -110,13 +127,15 @@ namespace IndustrialPark.ArchiveEditors
             await RunImportCollisionModelAsync(
                 Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
             string displayName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> convertAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Importing Collision Model",
@@ -129,7 +148,8 @@ namespace IndustrialPark.ArchiveEditors
                     UpdateStats();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {

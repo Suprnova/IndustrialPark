@@ -8,8 +8,50 @@ using System.Diagnostics;
 
 namespace IndustrialPark.ArchiveEditors;
 
+public readonly record struct EditorModalContext(
+    long Generation,
+    AssetHost ExpectedHost,
+    Archive ExpectedArchive);
+
 public static class InternalEditorActionHelper
 {
+    public static bool CanStartModalAction(
+        bool isClosed,
+        bool isDisposed,
+        bool isBusy,
+        AssetHost currentHost,
+        Archive currentArchive = null,
+        bool requireArchive = false) =>
+        !isClosed &&
+        !isDisposed &&
+        !isBusy &&
+        currentHost != null &&
+        (!requireArchive || currentArchive != null);
+
+    public static bool CanContinueModalAction(bool isAssetCurrent, bool isBusy) =>
+        isAssetCurrent && !isBusy;
+
+    public static bool CanContinueModalAction(
+        EditorModalContext context,
+        bool isClosed,
+        bool isDisposed,
+        bool isBusy,
+        long currentGeneration,
+        AssetHost currentHost,
+        Archive currentArchive = null,
+        bool requireArchive = false)
+    {
+        bool isAssetCurrent =
+            !isClosed &&
+            !isDisposed &&
+            context.ExpectedHost != null &&
+            currentGeneration == context.Generation &&
+            ReferenceEquals(currentHost, context.ExpectedHost) &&
+            (!requireArchive || (context.ExpectedArchive != null && ReferenceEquals(currentArchive, context.ExpectedArchive)));
+
+        return CanContinueModalAction(isAssetCurrent, isBusy);
+    }
+
     public static bool CanDockAssetEditor(Asset asset) =>
         asset is not (AssetSound or AssetRenderWareModel);
 

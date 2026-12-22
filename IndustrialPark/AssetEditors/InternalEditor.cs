@@ -58,6 +58,25 @@ public abstract class InternalEditor : OwnerFocusForm
     public uint GetAssetID() => assetHost.AssetID;
     public bool IsForArchive(Archive archive) => ReferenceEquals(archiveEditor?.archive, archive);
 
+    protected internal virtual bool IsModalActionBusy => false;
+
+    protected internal EditorModalContext CaptureModalContext() =>
+        new(AssetGeneration, assetHost, archiveEditor?.archive);
+
+    protected internal bool CanContinueModalAction(
+        EditorModalContext context,
+        bool requireArchive = false,
+        bool? isBusyOverride = null) =>
+        InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            Lifecycle.IsClosed,
+            IsDisposed || Disposing,
+            isBusyOverride ?? IsModalActionBusy,
+            AssetGeneration,
+            assetHost,
+            archiveEditor?.archive,
+            requireArchive);
+
     protected internal bool IsAssetCurrent(long capturedGeneration, AssetHost expectedHost) =>
         !Lifecycle.IsClosed &&
         !IsDisposed &&
@@ -76,7 +95,8 @@ public abstract class InternalEditor : OwnerFocusForm
         Action onSuccess = null,
         Action<Exception> onError = null,
         Action onFinally = null,
-        Archive expectedArchive = null)
+        Archive expectedArchive = null,
+        EditorModalContext? modalContext = null)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(work);
@@ -96,7 +116,8 @@ public abstract class InternalEditor : OwnerFocusForm
             onSuccess: onSuccess != null ? _ => onSuccess() : null,
             onError: onError,
             onFinally: onFinally,
-            expectedArchive: expectedArchive);
+            expectedArchive: expectedArchive,
+            modalContext: modalContext);
     }
 
     protected internal Task<AsyncProgressResult<T>> RunAssetGuardedAsync<T>(
@@ -110,16 +131,21 @@ public abstract class InternalEditor : OwnerFocusForm
         Action<T> onSuccess = null,
         Action<Exception> onError = null,
         Action onFinally = null,
-        Archive expectedArchive = null)
+        Archive expectedArchive = null,
+        EditorModalContext? modalContext = null)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(work);
 
-        long capturedGeneration = AssetGeneration;
-        AssetHost expectedHost = assetHost;
+        long capturedGeneration = modalContext?.Generation ?? AssetGeneration;
+        AssetHost expectedHost = modalContext.HasValue ? modalContext.Value.ExpectedHost : assetHost;
+        Archive resolvedExpectedArchive = expectedArchive ?? modalContext?.ExpectedArchive;
         bool IsStillCurrent() =>
             IsAssetCurrent(capturedGeneration, expectedHost) &&
-            (expectedArchive == null || IsForArchive(expectedArchive));
+            (resolvedExpectedArchive == null || IsForArchive(resolvedExpectedArchive));
+
+        if (modalContext.HasValue && !IsStillCurrent())
+            return Task.FromResult(new AsyncProgressResult<T>(Executed: false, Canceled: false, Value: default, Error: null));
 
         return coordinator.RunAsync(
             title,
@@ -374,20 +400,38 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void removeToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        EditorModalContext context = default;
         TryRunConfirmedAction(
-            canStart: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null && archiveEditor != null,
+            canStart: () =>
+            {
+                if (!InternalEditorActionHelper.CanStartModalAction(
+                        Lifecycle.IsClosed,
+                        IsDisposed || Disposing,
+                        IsModalActionBusy,
+                        assetHost) ||
+                    archiveEditor == null)
+                {
+                    return false;
+                }
+
+                context = CaptureModalContext();
+                return true;
+            },
             confirm: () => MessageBox.Show(
                 this,
-                $"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?",
+                $"Are you sure you want to delete asset [{context.ExpectedHost.AssetID:X8}] {context.ExpectedHost.AssetName} ({AssetTypeContainer.AssetTypeToString(context.ExpectedHost.AssetType)})?",
                 "Confirm asset removal",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning) == DialogResult.Yes,
-            canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null && archiveEditor != null,
+            canApplyAfterConfirm: () =>
+                CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null) &&
+                !IsModalActionBusy &&
+                archiveEditor != null,
             apply: () =>
             {
                 using (archiveEditor.BeginTransactionScope())
                 {
-                    archiveEditor.RemoveAssets([assetHost.AssetID]);
+                    archiveEditor.RemoveAssets([context.ExpectedHost.AssetID]);
                 }
             },
             onError: ex =>

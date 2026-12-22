@@ -12,6 +12,8 @@ public partial class InternalAssetEditor : InternalEditor
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly AsyncProgressCoordinator progressCoordinator;
 
+    protected internal override bool IsModalActionBusy => progressCoordinator?.IsRunning ?? false;
+
     public InternalAssetEditor(Asset asset, ArchiveEditor archive)
         : this(ResolveAssetHost(asset, archive), archive, progressDialogFactory: null)
     {
