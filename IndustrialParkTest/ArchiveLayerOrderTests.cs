@@ -138,6 +138,59 @@ public sealed class ArchiveLayerOrderTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void Save_WhenAnEmptyAssetHasNonZeroOffset_KeepsItThere(bool useSnapshot)
+    {
+        const uint customOffset = 0x1234u;
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.SRAM,
+            MakeRecord(0x100, AssetType.Sound, GameVersion.BFBB, Platform.GameCube),
+            MakeRecord(0x200, AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []));
+        var shipped = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).EvilHopArchive;
+        shipped.Roots.OfType<Dictionary>().Single().AssetTable.Headers.Single(header => header.Size == 0).Offset = customOffset;
+        using (var stream = File.Create(path))
+            shipped.Save(stream);
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+
+        SaveAndReadLayer(archive, path, useSnapshot);
+
+        var saved = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).Assets;
+        Assert.Equal((int)customOffset, saved.Single(record => record.AssetID == 0x200).FileOffset);
+        Assert.NotEqual(0, saved.Single(record => record.AssetID == 0x100).FileOffset);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_WithAutoLayers_PreservesZeroAndNonZeroEmptyAssetOffsets(bool useSnapshot)
+    {
+        const uint nonZeroOffset = 0x2468u;
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.SRAM,
+            MakeRecord(0x100, AssetType.Sound, GameVersion.BFBB, Platform.GameCube),
+            MakeRecord(0x200, AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []),
+            MakeRecord(0x300, AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []));
+        var shipped = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).EvilHopArchive;
+        var headers = shipped.Roots.OfType<Dictionary>().Single().AssetTable.Headers;
+        headers.Single(header => header.Id == 0x200).Offset = 0;
+        headers.Single(header => header.Id == 0x300).Offset = nonZeroOffset;
+        using (var stream = File.Create(path))
+            shipped.Save(stream);
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+        archive.Transformer.SetAutoLayers(true);
+        Assert.True(archive.AutoLayers);
+
+        if (useSnapshot)
+            Archive.WriteSaveSnapshot(archive.CaptureSaveSnapshot(path));
+        else
+            archive.Save(path);
+
+        var saved = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).Assets;
+        Assert.Equal(0, saved.Single(record => record.AssetID == 0x200).FileOffset);
+        Assert.Equal((int)nonZeroOffset, saved.Single(record => record.AssetID == 0x300).FileOffset);
+        Assert.NotEqual(0, saved.Single(record => record.AssetID == 0x100).FileOffset);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void Save_OfAPs2SoundLayer_KeepsItsOrder(bool useSnapshot)
     {
         string path = WriteFile(GameVersion.BFBB, Platform.PlayStation2, LayerType.SRAM,

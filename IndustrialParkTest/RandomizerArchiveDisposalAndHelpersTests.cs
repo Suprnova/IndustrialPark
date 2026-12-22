@@ -49,7 +49,8 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
 
         Assert.IsAssignableFrom<IDisposable>(archive);
         Assert.False(archive.IsDisposed);
-        Assert.NotNull(archive.LiveAssetSession);
+        Assert.Null(archive.LiveAssetSession);
+        Assert.NotNull(archive.EvilHopArchive);
 
         int layerIndex = archive.AddLayer(LayerType.Default);
         archive.AddNewAsset(new AssetTIMR("DISPOSE_TEST_TIMR") { Time = 1.0f }, layerIndex);
@@ -57,7 +58,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         using (archive)
         {
             Assert.False(archive.IsDisposed);
-            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Null(archive.LiveAssetSession);
         }
 
         Assert.True(archive.IsDisposed);
