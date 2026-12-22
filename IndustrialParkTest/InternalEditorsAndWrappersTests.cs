@@ -422,21 +422,134 @@ public class InternalEditorsAndWrappersTests
             Assert.Equal(2, editCalls);
             Assert.Equal(0, openCalls);
 
+            // Old editor becoming busy during EditHeader must prevent opening the new editor.
+            Assert.False(editor.TryEditHeaderWithModalGuard(
+                _ =>
+                {
+                    editCalls++;
+                    editor.SimulatedBusy = true;
+                    return editedHost;
+                },
+                _ => openCalls++));
+            editor.SimulatedBusy = false;
+            Assert.Equal(3, editCalls);
+            Assert.Equal(0, openCalls);
+
             // Valid, unchanged context opens the new editor.
             AssetHost openedHost = null;
             Assert.True(editor.TryEditHeaderWithModalGuard(
                 _ => { editCalls++; return editedHost; },
                 h => { openCalls++; openedHost = h; }));
-            Assert.Equal(3, editCalls);
+            Assert.Equal(4, editCalls);
             Assert.Equal(1, openCalls);
             Assert.Same(editedHost, openedHost);
+
+            // Closing the old editor during EditHeader (matching HostRemoved -> CloseAssetEditor) still opens the new editor.
+            using (var closingEditor = new BusyGuardTestEditor(initialAsset, archiveEditor))
+            {
+                AssetHost reopenedAfterClose = null;
+                int closeOpenCalls = 0;
+                closingEditor.Show();
+                Assert.True(closingEditor.TryEditHeaderWithModalGuard(
+                    _ =>
+                    {
+                        editCalls++;
+                        closingEditor.Close();
+                        return editedHost;
+                    },
+                    h => { closeOpenCalls++; reopenedAfterClose = h; }));
+                Assert.Equal(5, editCalls);
+                Assert.Equal(1, closeOpenCalls);
+                Assert.Same(editedHost, reopenedAfterClose);
+            }
+
+            // Disposing the old editor during EditHeader still opens the new editor.
+            using (var disposingEditor = new BusyGuardTestEditor(initialAsset, archiveEditor))
+            {
+                AssetHost reopenedAfterDispose = null;
+                int disposeOpenCalls = 0;
+                Assert.True(disposingEditor.TryEditHeaderWithModalGuard(
+                    _ =>
+                    {
+                        editCalls++;
+                        disposingEditor.Dispose();
+                        return editedHost;
+                    },
+                    h => { disposeOpenCalls++; reopenedAfterDispose = h; }));
+                Assert.Equal(6, editCalls);
+                Assert.Equal(1, disposeOpenCalls);
+                Assert.Same(editedHost, reopenedAfterDispose);
+            }
+
+            // Archive editor becoming busy during EditHeader must prevent opening the new editor.
+            var runner = GetPrivateField<AsyncOperationRunner>(archiveEditor, "operationRunner");
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task activeOp = null;
+            try
+            {
+                Assert.False(editor.TryEditHeaderWithModalGuard(
+                    _ =>
+                    {
+                        editCalls++;
+                        activeOp = runner.RunAsync(async (_, ct) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(ct).ConfigureAwait(false);
+                        });
+                        Assert.True(started.Task.Wait(TimeSpan.FromSeconds(5)));
+                        return editedHost;
+                    },
+                    _ => openCalls++));
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (activeOp != null)
+                    WaitWithDoEvents(activeOp, TimeSpan.FromSeconds(5));
+            }
+            Assert.Equal(7, editCalls);
+            Assert.Equal(1, openCalls);
+
+            // Archive editor closing during EditHeader must prevent opening the new editor.
+            using (var closingArchiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB))
+            using (var closingArchiveAssetEditor = new BusyGuardTestEditor(initialAsset, closingArchiveEditor))
+            {
+                var teardown = GetPrivateField<ArchiveEditorTeardownCoordinator>(closingArchiveEditor, "teardownCoordinator");
+                Assert.False(closingArchiveAssetEditor.TryEditHeaderWithModalGuard(
+                    _ =>
+                    {
+                        editCalls++;
+                        teardown.BeginClosing();
+                        return editedHost;
+                    },
+                    _ => openCalls++));
+                Assert.Equal(8, editCalls);
+                Assert.Equal(1, openCalls);
+            }
+
+            // Archive editor disposal during EditHeader must prevent opening the new editor.
+            using (var disposedArchiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB))
+            using (var disposedArchiveAssetEditor = new BusyGuardTestEditor(initialAsset, disposedArchiveEditor))
+            {
+                Assert.False(disposedArchiveAssetEditor.TryEditHeaderWithModalGuard(
+                    _ =>
+                    {
+                        editCalls++;
+                        disposedArchiveEditor.Dispose();
+                        return editedHost;
+                    },
+                    _ => openCalls++));
+                Assert.Equal(9, editCalls);
+                Assert.Equal(1, openCalls);
+            }
 
             // Disposed editor must not invoke editHeader.
             editor.Dispose();
             Assert.False(editor.TryEditHeaderWithModalGuard(
                 _ => { editCalls++; return editedHost; },
                 _ => openCalls++));
-            Assert.Equal(3, editCalls);
+            Assert.Equal(9, editCalls);
             Assert.Equal(1, openCalls);
         });
     }

@@ -371,7 +371,15 @@ public abstract class InternalEditor : OwnerFocusForm
             context.ExpectedHost,
             editHeader,
             openEditor,
-            canOpenEditor: () => CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null));
+            canOpenEditor: () => InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+                context,
+                IsModalActionBusy,
+                archiveEditor.IsDisposed || archiveEditor.Disposing,
+                archiveEditor.IsBusyOrClosing,
+                AssetGeneration,
+                assetHost,
+                archiveEditor.archive,
+                requireArchive: context.ExpectedArchive != null));
     }
 
     protected internal bool TryCopyToClipboardWithGuard(

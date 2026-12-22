@@ -52,6 +52,23 @@ public static class InternalEditorActionHelper
         return CanContinueModalAction(isAssetCurrent, isBusy);
     }
 
+    public static bool CanOpenEditorAfterHeaderEdit(
+        EditorModalContext context,
+        bool isEditorBusy,
+        bool isArchiveEditorDisposed,
+        bool isArchiveEditorBusyOrClosing,
+        long currentGeneration,
+        AssetHost currentHost,
+        Archive currentArchive = null,
+        bool requireArchive = false) =>
+        !isEditorBusy &&
+        !isArchiveEditorDisposed &&
+        !isArchiveEditorBusyOrClosing &&
+        context.ExpectedHost != null &&
+        currentGeneration == context.Generation &&
+        ReferenceEquals(currentHost, context.ExpectedHost) &&
+        (!requireArchive || (context.ExpectedArchive != null && ReferenceEquals(currentArchive, context.ExpectedArchive)));
+
     public static bool CanDockAssetEditor(Asset asset) =>
         asset is not (AssetSound or AssetRenderWareModel);
 
