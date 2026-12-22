@@ -415,8 +415,15 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             KnownPlatform = Platform.GameCube
         });
         // All BFBB-supported templates (including AssetTemplate.Flythrough's opted-in FlyAsset companion)
-        // round-trip with zero errors; AssetTemplate.Gust is Untyped in BFBB and falls back to AssetGeneric after AssetGUST retirement.
-        Assert.All(reopened.Errors, error => Assert.Contains("(Gust) (Unsupported)", error.ToString()));
+        // round-trip with zero errors; AssetTemplate.Gust and AssetTemplate.Destructible are Untyped in BFBB
+        // and fall back to AssetGeneric after AssetGUST and AssetDEST retirement.
+        Assert.All(reopened.Errors, error =>
+        {
+            string message = error.ToString();
+            Assert.True(
+                message.Contains("(Gust) (Unsupported)") || message.Contains("(Destructible) (Unsupported)"),
+                $"Unexpected reopen error: {message}");
+        });
         Assert.Equal(archive.AssetCount, reopened.Archive.AssetCount);
     }
 

@@ -161,8 +161,12 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat0.assetID)]
         };
 
-        // Duplicate Drivenby links to the SAME platform (Legacy-backed EntityAsset in TSSM): delta must apply only ONCE.
-        uint dupDrivenLegacyId = BKDRHash.Calculate("DUP_DRIVEN_LEGACY");
+        // Duplicate Drivenby links to the SAME platform (Legacy-backed TRCK AssetSIMP in TSSM): delta must apply only ONCE.
+        var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
+        {
+            assetType = EvilHopExtensions.AssetTypeTrack,
+            Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
+        };
 
         // Entity driven by TWO DIFFERENT platforms (EvilHop-backed): must accumulate delta0 + delta1.
         var multiDriverEntity = new AssetSIMP("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), AssetTemplate.Simple_Object)
@@ -176,7 +180,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             sourcePath,
             GameVersion.TSSM,
             Platform.GameCube,
-            [plat0, plat1, plat2, plat3, dizzyPlat, fbPlat, singleDriven, dupDrivenEvil, multiDriverEntity, unrelatedLegacy]);
+            [plat0, plat1, plat2, plat3, dizzyPlat, fbPlat, singleDriven, dupDrivenEvil, dupDrivenLegacy, multiDriverEntity, unrelatedLegacy]);
 
         var settings = new RandomizerSettings();
         settings.SetAllFalse();
@@ -186,15 +190,8 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         {
             var archive = OpenRandomizable(sourcePath, GameVersion.TSSM, Platform.GameCube, seed);
 
-            var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
-            {
-                Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
-            };
-            dupDrivenLegacy.SetGame(GameVersion.TSSM);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(dupDrivenLegacy, Platform.GameCube), 0);
-
             Assert.True(archive.GetHost(dupDrivenEvil.assetID).IsEvilHopBacked);
-            Assert.False(archive.GetHost(dupDrivenLegacyId).IsEvilHopBacked);
+            Assert.False(archive.GetHost(dupDrivenLegacy.assetID).IsEvilHopBacked);
 
             Assert.True(archive.Randomize(settings));
 
@@ -232,7 +229,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         AssertVectorEqual(new Vector3(14f, 7f, 2f) + delta0, posDupEvil);
 
         // Duplicate-link Legacy entity moved by delta1 ONCE (not 2 * delta1).
-        Assert.True(archive.GetHost(dupDrivenLegacyId).TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyDup));
+        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyDup));
         AssertVectorEqual(new Vector3(54f, 17f, 3f) + delta1, new Vector3(legacyDup.PositionX, legacyDup.PositionY, legacyDup.PositionZ));
 
         // Multi-driver entity accumulated delta0 + delta1.
