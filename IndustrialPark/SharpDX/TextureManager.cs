@@ -13,25 +13,14 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
     private IRenderContext renderContext;
     private readonly Func<IEnumerable<IArchiveSession>> archiveSessionsProvider;
     private readonly Action<IEnumerable<AssetRWTX>, IArchiveDisplaySink, IArchivePromptService> textureDisplaySetup;
-    private Dictionary<string, ShaderResourceView> Textures = new Dictionary<string, ShaderResourceView>();
-    private readonly Dictionary<uint, List<string>> textureNamesByHash = new();
-    private readonly HashSet<ShaderResourceView> retiredTextures = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<ShaderResourceView, int> activeTextureRefCounts = new(ReferenceEqualityComparer.Instance);
-    private readonly List<ShaderResourceView> retiredScratch = new();
-    private readonly Dictionary<string, List<SharpSubSet>> subsetsByDiffuseName = new();
-    private readonly Dictionary<string, List<SharpSubSet>> subsetsByTextureName = new();
-    private readonly List<SharpSubSet> nullDiffuseSubsets = new();
-    private ModelMeshRegistry indexedRegistry;
-    private long indexedRegistryVersion = -1;
-    private bool subsetIndexDirty;
-    private bool hasAnimatedSubsets;
-    private readonly TextureReplacementBatch<ShaderResourceView> pendingBatch = new();
-    private bool hasPendingRemovals;
-    private int updateDepth;
+    private readonly TextureCatalog catalog = new();
+    private readonly TextureRetirementTracker retirementTracker = new();
+    private readonly TextureSubsetIndex subsetIndex = new();
+    private readonly TextureUpdateBatcher batcher = new();
 
     internal int ReapplyTexturesCallCount { get; private set; }
-    internal int SubsetIndexRebuildCount { get; private set; }
-    internal int IndexedSubsetsTouchedCount { get; private set; }
+    internal int SubsetIndexRebuildCount => subsetIndex.RebuildCount;
+    internal int IndexedSubsetsTouchedCount => subsetIndex.SubsetsTouchedCount;
     internal Func<string, TextureNativeStruct_0001, int, int, byte[][], ShaderResourceView> TextureFactory { get; set; }
 
     public TextureManager(
@@ -45,96 +34,52 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
     }
 
     private IEnumerable<SharpMesh> TrackedMeshes => renderContext?.TrackedMeshes;
-
-    public void AttachRenderContext(IRenderContext renderContext)
-    {
-        this.renderContext = renderContext;
-    }
-
     private ShaderResourceView DefaultWhiteTexture => renderContext?.WhiteDefault;
 
-    public ShaderResourceView GetTextureFromDictionary(Material_0007 material)
-    {
-        return GetTextureFromDictionary(material?.texture?.DiffuseTextureName);
-    }
+    public void AttachRenderContext(IRenderContext renderContext) => this.renderContext = renderContext;
 
-    public ShaderResourceView GetTextureFromDictionary(string name)
-    {
-        if (TryGetTexture(name, out ShaderResourceView texture))
-            return texture;
-        return DefaultWhiteTexture;
-    }
+    public ShaderResourceView GetTextureFromDictionary(Material_0007 material) =>
+        GetTextureFromDictionary(material?.texture?.DiffuseTextureName);
 
-    public bool TryGetTexture(string name, out ShaderResourceView texture)
-    {
-        if (name != null && Textures.TryGetValue(name, out texture) && texture != null && !texture.IsDisposed)
-            return true;
-        texture = null;
-        return false;
-    }
+    public ShaderResourceView GetTextureFromDictionary(string name) =>
+        TryGetTexture(name, out ShaderResourceView texture) ? texture : DefaultWhiteTexture;
 
-    public ShaderResourceView GetTextureFromDictionary(uint assetID)
-    {
-        if (TryGetTexture(assetID, out ShaderResourceView texture))
-            return texture;
-        return DefaultWhiteTexture;
-    }
+    public bool TryGetTexture(string name, out ShaderResourceView texture) =>
+        catalog.TryGetTexture(name, out texture);
 
-    public bool TryGetTexture(uint assetID, out ShaderResourceView texture)
-    {
-        if (textureNamesByHash.TryGetValue(assetID, out List<string> names))
-        {
-            for (int i = 0; i < names.Count; i++)
-            {
-                if (Textures.TryGetValue(names[i], out texture) && texture != null && !texture.IsDisposed)
-                    return true;
-            }
-        }
-        texture = null;
-        return false;
-    }
+    public ShaderResourceView GetTextureFromDictionary(uint assetID) =>
+        TryGetTexture(assetID, out ShaderResourceView texture) ? texture : DefaultWhiteTexture;
+
+    public bool TryGetTexture(uint assetID, out ShaderResourceView texture) =>
+        catalog.TryGetTexture(assetID, out texture);
 
     public void RemoveTexture(string textureName, Archive sender, uint assetID)
     {
         var sessions = archiveSessionsProvider?.Invoke();
         if (sessions != null)
-        {
             foreach (var session in sessions)
                 if (session != null && session.HasArchive && !session.IsSameArchive(sender) && session.ContainsAsset(assetID))
                     return;
-        }
 
         DisposeTexture(textureName);
     }
 
     public void AddTextureMipmaps(string name, TextureNativeStruct_0001 texture, int width, int height, byte[][] mipmaps)
     {
-        ShaderResourceView view;
-        if (TextureFactory != null)
-        {
-            view = TextureFactory(name, texture, width, height, mipmaps);
-        }
-        else
-        {
-            var device = renderContext?.Device
-                ?? throw new InvalidOperationException("Cannot create texture without an attached render device.");
-            view = device.CreateTextureFromBgraMipmaps(width, height, mipmaps, texture.addressModeU, texture.addressModeV);
-        }
+        ShaderResourceView view = TextureFactory != null
+            ? TextureFactory(name, texture, width, height, mipmaps)
+            : (renderContext?.Device ?? throw new InvalidOperationException("Cannot create texture without an attached render device."))
+                .CreateTextureFromBgraMipmaps(width, height, mipmaps, texture.addressModeU, texture.addressModeV);
         ReplaceTexture(name, view);
     }
 
     public void ReleaseGpuResources()
     {
-        foreach (ShaderResourceView texture in Textures.Values)
-            RetireTexture(texture);
-
-        Textures.Clear();
-        activeTextureRefCounts.Clear();
-        textureNamesByHash.Clear();
-        pendingBatch.Clear();
-        hasPendingRemovals = false;
-        updateDepth = 0;
-        ResetSubsetIndex();
+        ShaderResourceView whiteDefault = DefaultWhiteTexture;
+        catalog.Clear(texture => retirementTracker.Retire(texture, whiteDefault));
+        retirementTracker.ClearActiveRefCounts();
+        batcher.Reset();
+        subsetIndex.Reset();
 
         var meshes = TrackedMeshes;
         if (meshes is ModelMeshRegistry registry)
@@ -144,12 +89,10 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                 ClearMeshSubSetTextures(snapshot[m]);
         }
         else if (meshes != null)
-        {
             foreach (SharpMesh mesh in meshes)
                 ClearMeshSubSetTextures(mesh);
-        }
 
-        DisposeRetiredTextures();
+        retirementTracker.DisposeRetired(renderContext?.Device);
     }
 
     private static void ClearMeshSubSetTextures(SharpMesh mesh)
@@ -179,621 +122,101 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         var rwtxAssets = new List<AssetRWTX>();
         var sessions = archiveSessionsProvider?.Invoke();
         if (sessions != null)
-        {
             foreach (var session in sessions)
-            {
-                if (session == null || !session.HasArchive || session.Assets == null)
-                    continue;
-
-                foreach (var asset in session.Assets)
-                {
-                    if (asset is AssetRWTX rwtx)
-                        rwtxAssets.Add(rwtx);
-                }
-            }
-        }
+                if (session != null && session.HasArchive && session.Assets != null)
+                    foreach (var asset in session.Assets)
+                        if (asset is AssetRWTX rwtx)
+                            rwtxAssets.Add(rwtx);
 
         if (rwtxAssets.Count > 0)
-        {
-            var sink = new TextureRebuildDisplaySink(this);
-            textureDisplaySetup(rwtxAssets, sink, SilentRecoveryPromptService.Instance);
-        }
+            textureDisplaySetup(rwtxAssets, new TextureRebuildDisplaySink(this), SilentRecoveryPromptService.Instance);
 
         ReapplyTextures();
     }
 
-    public void BeginTextureUpdates() => updateDepth++;
+    public void BeginTextureUpdates() => batcher.Begin();
 
     public void EndTextureUpdates()
     {
-        if (updateDepth == 0)
-            throw new InvalidOperationException("No texture update batch is active.");
-        if (--updateDepth == 0)
-            ApplyPendingTextures();
+        if (!batcher.End())
+            return;
+
+        if (batcher.ConsumePendingRemovals())
+        {
+            ReapplyTextures();
+            return;
+        }
+
+        if (!batcher.HasPendingNames)
+            return;
+
+        batcher.ApplyPendingMeshes(TrackedMeshes, catalog, DefaultWhiteTexture);
+        retirementTracker.DisposeRetired(renderContext?.Device);
+        batcher.ClearPending();
     }
 
     public void ReapplyTextures()
     {
         ReapplyTexturesCallCount++;
-        ShaderResourceView whiteDefault = DefaultWhiteTexture;
-        bool clearedAnyAnimated = false;
-        var meshes = TrackedMeshes;
-        if (meshes is ModelMeshRegistry registry)
-        {
-            SharpMesh[] snapshot = registry.GetSnapshot();
-            for (int m = 0; m < snapshot.Length; m++)
-                clearedAnyAnimated |= ReapplyMeshTextures(snapshot[m], whiteDefault);
-        }
-        else if (meshes != null)
-        {
-            foreach (SharpMesh mesh in meshes)
-                clearedAnyAnimated |= ReapplyMeshTextures(mesh, whiteDefault);
-        }
-
-        if (clearedAnyAnimated || hasAnimatedSubsets)
-        {
-            hasAnimatedSubsets = false;
-            if (indexedRegistry != null)
-                subsetIndexDirty = true;
-        }
-
-        DisposeRetiredTextures();
-        pendingBatch.Clear();
-        hasPendingRemovals = false;
-    }
-
-    private bool ReapplyMeshTextures(SharpMesh mesh, ShaderResourceView whiteDefault)
-    {
-        List<SharpSubSet> subsets = mesh?.SubSets;
-        if (subsets == null)
-            return false;
-
-        bool clearedAnyAnimated = false;
-        for (int s = 0; s < subsets.Count; s++)
-        {
-            SharpSubSet sub = subsets[s];
-            if (sub == null)
-                continue;
-
-            if (sub.AnimatedTextureName != null)
-            {
-                sub.AnimatedTextureName = null;
-                clearedAnyAnimated = true;
-            }
-
-            if (TryGetTexture(sub.DiffuseMapName, out ShaderResourceView texture))
-            {
-                if (sub.DiffuseMap != texture)
-                    sub.DiffuseMap = texture;
-            }
-            else
-                sub.DiffuseMap = whiteDefault;
-
-            if (sub.LightmapName != null)
-                sub.Lightmap = TryGetTexture(sub.LightmapName, out ShaderResourceView lightmap) ? lightmap : whiteDefault;
-            else
-                sub.Lightmap = null;
-
-            string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
-            sub.DualTextureMap = dualName != null && TryGetTexture(dualName, out ShaderResourceView dualTex) ? dualTex : null;
-
-            string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
-            sub.JspDualTextureMap = jspDualName != null && TryGetTexture(jspDualName, out ShaderResourceView jspDualTex) ? jspDualTex : null;
-        }
-
-        return clearedAnyAnimated;
+        subsetIndex.ReapplyAll(TrackedMeshes, catalog, DefaultWhiteTexture);
+        retirementTracker.DisposeRetired(renderContext?.Device);
+        batcher.ClearPending();
     }
 
     internal void ReplaceTexture(string textureName, ShaderResourceView texture)
     {
-        bool hadOld = Textures.TryGetValue(textureName, out ShaderResourceView oldTexture);
-        if (!hadOld || !ReferenceEquals(oldTexture, texture))
+        bool hadOld = catalog.Set(textureName, texture, out ShaderResourceView oldTexture);
+        retirementTracker.TrackAssignment(hadOld, oldTexture, texture, DefaultWhiteTexture);
+        if (batcher.IsBatching)
         {
-            if (hadOld)
-            {
-                DecrementActiveRefCount(oldTexture);
-                RetireTexture(oldTexture);
-            }
-
-            IncrementActiveRefCount(texture);
-        }
-
-        Textures[textureName] = texture;
-        AddTextureNameToHashIndex(textureName);
-        if (updateDepth != 0)
-        {
-            pendingBatch.Record(textureName, texture);
+            batcher.RecordReplacement(textureName, texture);
             return;
         }
 
-        ShaderResourceView whiteDefault = DefaultWhiteTexture;
-        if (TryEnsureSubsetIndex())
-        {
-            if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
-            {
-                for (int i = 0; i < subsets.Count; i++)
-                {
-                    IndexedSubsetsTouchedCount++;
-                    UpdateSubsetForReplace(subsets[i], textureName, texture, whiteDefault);
-                }
-            }
-
-            DisposeRetiredTextures();
-            return;
-        }
-
-        var meshes = TrackedMeshes;
-        if (meshes != null)
-            foreach (SharpMesh mesh in meshes)
-                if (mesh?.SubSets != null)
-                    foreach (SharpSubSet sub in mesh.SubSets)
-                        if (sub != null)
-                            UpdateSubsetForReplace(sub, textureName, texture, whiteDefault);
-        DisposeRetiredTextures();
+        subsetIndex.ApplyReplace(TrackedMeshes, textureName, texture, DefaultWhiteTexture);
+        retirementTracker.DisposeRetired(renderContext?.Device);
     }
-
-    private static void UpdateSubsetForReplace(
-        SharpSubSet sub,
-        string textureName,
-        ShaderResourceView texture,
-        ShaderResourceView whiteDefault)
-    {
-        if (textureName == null)
-            return;
-
-        ShaderResourceView resolvedTexture = texture != null && !texture.IsDisposed ? texture : null;
-        ShaderResourceView resolvedDefaulted = resolvedTexture ?? whiteDefault;
-
-        if ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName)
-            sub.DiffuseMap = resolvedDefaulted;
-
-        if (sub.LightmapName == textureName)
-            sub.Lightmap = resolvedDefaulted;
-
-        if (sub.DualTextureEffect?.Texture?.DiffuseTextureName == textureName)
-            sub.DualTextureMap = resolvedTexture;
-
-        if (sub.JspDualTextureEffect?.Texture?.DiffuseTextureName == textureName)
-            sub.JspDualTextureMap = resolvedTexture;
-    }
-
-    private ShaderResourceView ResolvePendingTexture(
-        ShaderResourceView current,
-        string textureName,
-        ShaderResourceView defaultTexture)
-    {
-        if (textureName == null || !pendingBatch.ContainsPendingName(textureName))
-            return current;
-
-        return TryGetTexture(textureName, out ShaderResourceView active)
-            ? active
-            : defaultTexture;
-    }
-
-    private void ApplyPendingTextures()
-    {
-        if (hasPendingRemovals)
-        {
-            hasPendingRemovals = false;
-            ReapplyTextures();
-            return;
-        }
-
-        if (!pendingBatch.HasPendingNames)
-            return;
-
-        ShaderResourceView whiteDefault = DefaultWhiteTexture;
-        var meshes = TrackedMeshes;
-        if (meshes is ModelMeshRegistry registry)
-        {
-            SharpMesh[] snapshot = registry.GetSnapshot();
-            for (int m = 0; m < snapshot.Length; m++)
-                ApplyPendingMeshTextures(snapshot[m], whiteDefault);
-        }
-        else if (meshes != null)
-        {
-            foreach (SharpMesh mesh in meshes)
-                ApplyPendingMeshTextures(mesh, whiteDefault);
-        }
-
-        DisposeRetiredTextures();
-        pendingBatch.Clear();
-    }
-
-    private void ApplyPendingMeshTextures(SharpMesh mesh, ShaderResourceView whiteDefault)
-    {
-        List<SharpSubSet> subsets = mesh?.SubSets;
-        if (subsets == null)
-            return;
-
-        for (int s = 0; s < subsets.Count; s++)
-        {
-            SharpSubSet sub = subsets[s];
-            if (sub == null)
-                continue;
-
-            string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-            sub.DiffuseMap = ResolvePendingTexture(sub.DiffuseMap, name, whiteDefault);
-
-            if (sub.LightmapName != null)
-                sub.Lightmap = ResolvePendingTexture(sub.Lightmap, sub.LightmapName, whiteDefault);
-
-            string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
-            if (dualName != null)
-                sub.DualTextureMap = ResolvePendingTexture(sub.DualTextureMap, dualName, defaultTexture: null);
-
-            string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
-            if (jspDualName != null)
-                sub.JspDualTextureMap = ResolvePendingTexture(sub.JspDualTextureMap, jspDualName, defaultTexture: null);
-        }
-    }
-
-    private void IncrementActiveRefCount(ShaderResourceView texture)
-    {
-        if (texture == null)
-            return;
-
-        activeTextureRefCounts.TryGetValue(texture, out int count);
-        activeTextureRefCounts[texture] = count + 1;
-    }
-
-    private void DecrementActiveRefCount(ShaderResourceView texture)
-    {
-        if (texture == null)
-            return;
-
-        if (activeTextureRefCounts.TryGetValue(texture, out int count))
-        {
-            if (count <= 1)
-                activeTextureRefCounts.Remove(texture);
-            else
-                activeTextureRefCounts[texture] = count - 1;
-        }
-    }
-
-    private void RetireTexture(ShaderResourceView texture)
-    {
-        if (texture != null && texture != DefaultWhiteTexture && !texture.IsDisposed)
-            retiredTextures.Add(texture);
-    }
-
-    private void DisposeRetiredTextures()
-    {
-        if (retiredTextures.Count == 0)
-            return;
-
-        retiredScratch.Clear();
-        try
-        {
-            foreach (ShaderResourceView texture in retiredTextures)
-            {
-                if (texture == null || !activeTextureRefCounts.TryGetValue(texture, out int count) || count <= 0)
-                    retiredScratch.Add(texture);
-            }
-
-            if (retiredScratch.Count == 0)
-                return;
-
-            var device = renderContext?.Device;
-            for (int i = 0; i < retiredScratch.Count; i++)
-            {
-                ShaderResourceView texture = retiredScratch[i];
-                retiredTextures.Remove(texture);
-                if (texture != null)
-                {
-                    device?.EvictPixelShaderResource(texture);
-                    if (!texture.IsDisposed)
-                        texture.Dispose();
-                }
-            }
-        }
-        finally
-        {
-            retiredScratch.Clear();
-        }
-    }
-
-    private bool TryEnsureSubsetIndex()
-    {
-        if (TrackedMeshes is not ModelMeshRegistry registry)
-            return false;
-
-        long version = registry.Version;
-        if (!ReferenceEquals(indexedRegistry, registry) || indexedRegistryVersion != version || subsetIndexDirty)
-            RebuildSubsetIndex(registry);
-
-        return true;
-    }
-
-    private void ResetSubsetIndex()
-    {
-        subsetsByDiffuseName.Clear();
-        subsetsByTextureName.Clear();
-        nullDiffuseSubsets.Clear();
-        indexedRegistry = null;
-        indexedRegistryVersion = -1;
-        subsetIndexDirty = false;
-        hasAnimatedSubsets = false;
-    }
-
-    private void RebuildSubsetIndex(ModelMeshRegistry registry)
-    {
-        SharpMesh[] snapshot = registry.GetSnapshot(out long version);
-
-        subsetsByDiffuseName.Clear();
-        subsetsByTextureName.Clear();
-        nullDiffuseSubsets.Clear();
-        hasAnimatedSubsets = false;
-
-        for (int m = 0; m < snapshot.Length; m++)
-        {
-            SharpMesh mesh = snapshot[m];
-            List<SharpSubSet> subsets = mesh?.SubSets;
-            if (subsets == null)
-                continue;
-
-            for (int s = 0; s < subsets.Count; s++)
-            {
-                SharpSubSet sub = subsets[s];
-                if (sub == null)
-                    continue;
-
-                string diffuseName = sub.DiffuseMapName;
-                if (diffuseName != null)
-                {
-                    AddSubsetToIndex(subsetsByDiffuseName, diffuseName, sub);
-                    AddSubsetToIndex(subsetsByTextureName, diffuseName, sub);
-                }
-                else
-                {
-                    nullDiffuseSubsets.Add(sub);
-                }
-
-                string animName = sub.AnimatedTextureName;
-                if (animName != null)
-                {
-                    hasAnimatedSubsets = true;
-                    if (animName != diffuseName)
-                        AddSubsetToIndex(subsetsByTextureName, animName, sub);
-                }
-
-                string lightmapName = sub.LightmapName;
-                if (lightmapName != null && lightmapName != diffuseName && lightmapName != animName)
-                    AddSubsetToIndex(subsetsByTextureName, lightmapName, sub);
-
-                string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
-                if (dualName != null && dualName != diffuseName && dualName != animName && dualName != lightmapName)
-                    AddSubsetToIndex(subsetsByTextureName, dualName, sub);
-
-                string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
-                if (jspDualName != null && jspDualName != diffuseName && jspDualName != animName && jspDualName != lightmapName && jspDualName != dualName)
-                    AddSubsetToIndex(subsetsByTextureName, jspDualName, sub);
-            }
-        }
-
-        indexedRegistry = registry;
-        indexedRegistryVersion = version;
-        subsetIndexDirty = false;
-        SubsetIndexRebuildCount++;
-    }
-
-    private static void AddSubsetToIndex(Dictionary<string, List<SharpSubSet>> index, string name, SharpSubSet subset)
-    {
-        if (!index.TryGetValue(name, out List<SharpSubSet> list))
-        {
-            list = new List<SharpSubSet>(1);
-            index[name] = list;
-        }
-        list.Add(subset);
-    }
-
-    private static bool SubsetReferencesTextureName(SharpSubSet sub, string textureName) =>
-        sub.DiffuseMapName == textureName
-        || sub.AnimatedTextureName == textureName
-        || sub.LightmapName == textureName
-        || sub.DualTextureEffect?.Texture?.DiffuseTextureName == textureName
-        || sub.JspDualTextureEffect?.Texture?.DiffuseTextureName == textureName;
 
     public void SetTextureForAnimation(string diffuseMapName, string newMapName)
     {
-        ShaderResourceView texture = TryGetTexture(newMapName, out ShaderResourceView foundTexture)
+        ShaderResourceView texture = catalog.TryGetTexture(newMapName, out ShaderResourceView foundTexture)
             ? foundTexture
             : DefaultWhiteTexture;
-
-        if (TryEnsureSubsetIndex())
-        {
-            List<SharpSubSet> subsets;
-            if (diffuseMapName == null)
-                subsets = nullDiffuseSubsets;
-            else if (!subsetsByDiffuseName.TryGetValue(diffuseMapName, out subsets))
-                return;
-
-            for (int i = 0; i < subsets.Count; i++)
-            {
-                IndexedSubsetsTouchedCount++;
-                UpdateSubsetAnimatedTexture(subsets[i], newMapName, texture);
-            }
-            return;
-        }
-
-        var meshes = TrackedMeshes;
-        if (meshes != null)
-            foreach (SharpMesh mesh in meshes)
-                if (mesh?.SubSets != null)
-                    foreach (SharpSubSet sub in mesh.SubSets)
-                    {
-                        if (sub != null && sub.DiffuseMapName == diffuseMapName)
-                        {
-                            sub.AnimatedTextureName = newMapName;
-                            sub.DiffuseMap = texture;
-                        }
-                    }
-    }
-
-    private void UpdateSubsetAnimatedTexture(SharpSubSet sub, string newMapName, ShaderResourceView texture)
-    {
-        string oldAnimName = sub.AnimatedTextureName;
-        sub.AnimatedTextureName = newMapName;
-        sub.DiffuseMap = texture;
-
-        if (newMapName != null)
-            hasAnimatedSubsets = true;
-
-        if (oldAnimName == newMapName)
-            return;
-
-        if (oldAnimName != null && !SubsetReferencesTextureName(sub, oldAnimName))
-        {
-            if (subsetsByTextureName.TryGetValue(oldAnimName, out List<SharpSubSet> oldBucket))
-                oldBucket.Remove(sub);
-        }
-
-        if (newMapName != null)
-        {
-            if (!subsetsByTextureName.TryGetValue(newMapName, out List<SharpSubSet> newBucket))
-            {
-                newBucket = new List<SharpSubSet>(1);
-                subsetsByTextureName[newMapName] = newBucket;
-            }
-
-            if (!newBucket.Contains(sub))
-                newBucket.Add(sub);
-        }
+        subsetIndex.SetTextureForAnimation(TrackedMeshes, diffuseMapName, newMapName, texture);
     }
 
     public void DisposeTexture(string textureName)
     {
-        if (textureName == null || !Textures.Remove(textureName, out ShaderResourceView texture))
+        if (!catalog.Remove(textureName, out ShaderResourceView texture))
             return;
 
-        DecrementActiveRefCount(texture);
-        RemoveTextureNameFromHashIndex(textureName);
-        RetireTexture(texture);
-
-        if (updateDepth != 0)
+        retirementTracker.DecrementActiveRefCount(texture);
+        retirementTracker.Retire(texture, DefaultWhiteTexture);
+        if (batcher.IsBatching)
         {
-            hasPendingRemovals = true;
+            batcher.MarkPendingRemoval();
             return;
         }
 
-        if (TryEnsureSubsetIndex())
+        bool oldTextureHasZeroRefs = texture != null && !retirementTracker.HasActiveReferences(texture);
+        if (subsetIndex.TryApplyDispose(TrackedMeshes, textureName, texture, oldTextureHasZeroRefs, catalog, DefaultWhiteTexture))
         {
-            ShaderResourceView whiteDefault = DefaultWhiteTexture;
-            bool oldTextureHasZeroRefs = texture != null &&
-                (!activeTextureRefCounts.TryGetValue(texture, out int remainingRefs) || remainingRefs <= 0);
-            if (subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
-            {
-                for (int i = subsets.Count - 1; i >= 0; i--)
-                {
-                    SharpSubSet sub = subsets[i];
-                    IndexedSubsetsTouchedCount++;
-                    bool clearedAnimated = UpdateSubsetForDispose(sub, textureName, texture, oldTextureHasZeroRefs, whiteDefault);
-                    if (clearedAnimated && !SubsetReferencesTextureName(sub, textureName))
-                        subsets.RemoveAt(i);
-                }
-            }
-
-            DisposeRetiredTextures();
+            retirementTracker.DisposeRetired(renderContext?.Device);
             return;
         }
 
         ReapplyTextures();
-    }
-
-    private bool UpdateSubsetForDispose(
-        SharpSubSet sub,
-        string textureName,
-        ShaderResourceView oldTexture,
-        bool oldTextureHasZeroRefs,
-        ShaderResourceView whiteDefault)
-    {
-        bool clearedAnimated = false;
-
-        if (sub.AnimatedTextureName == textureName)
-        {
-            sub.AnimatedTextureName = null;
-            clearedAnimated = true;
-            sub.DiffuseMap = TryGetTexture(sub.DiffuseMapName, out ShaderResourceView diffuseTex)
-                ? diffuseTex
-                : whiteDefault;
-        }
-        else if ((sub.AnimatedTextureName == null && sub.DiffuseMapName == textureName) ||
-                 (oldTextureHasZeroRefs && ReferenceEquals(sub.DiffuseMap, oldTexture)))
-        {
-            string activeDiffuseName = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-            sub.DiffuseMap = TryGetTexture(activeDiffuseName, out ShaderResourceView diffuseTex)
-                ? diffuseTex
-                : whiteDefault;
-        }
-
-        if (sub.LightmapName == textureName ||
-            (oldTextureHasZeroRefs && ReferenceEquals(sub.Lightmap, oldTexture)))
-        {
-            sub.Lightmap = sub.LightmapName != null
-                ? (TryGetTexture(sub.LightmapName, out ShaderResourceView lightmap) ? lightmap : whiteDefault)
-                : null;
-        }
-
-        string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
-        if (dualName == textureName ||
-            (oldTextureHasZeroRefs && ReferenceEquals(sub.DualTextureMap, oldTexture)))
-        {
-            sub.DualTextureMap = dualName != null && TryGetTexture(dualName, out ShaderResourceView dualTex)
-                ? dualTex
-                : null;
-        }
-
-        string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
-        if (jspDualName == textureName ||
-            (oldTextureHasZeroRefs && ReferenceEquals(sub.JspDualTextureMap, oldTexture)))
-        {
-            sub.JspDualTextureMap = jspDualName != null && TryGetTexture(jspDualName, out ShaderResourceView jspDualTex)
-                ? jspDualTex
-                : null;
-        }
-
-        return clearedAnimated;
     }
 
     public void DisposeTextures()
     {
-        foreach (ShaderResourceView texture in Textures.Values)
-            RetireTexture(texture);
-
-        Textures.Clear();
-        activeTextureRefCounts.Clear();
-        textureNamesByHash.Clear();
+        ShaderResourceView whiteDefault = DefaultWhiteTexture;
+        catalog.Clear(texture => retirementTracker.Retire(texture, whiteDefault));
+        retirementTracker.ClearActiveRefCounts();
         ReapplyTextures();
     }
 
-    private void AddTextureNameToHashIndex(string textureName)
-    {
-        uint hash = BKDRHash.Calculate(textureName ?? "");
-        if (!textureNamesByHash.TryGetValue(hash, out List<string> names))
-        {
-            names = new List<string>(1);
-            textureNamesByHash[hash] = names;
-        }
-
-        if (!names.Contains(textureName))
-            names.Add(textureName);
-    }
-
-    private void RemoveTextureNameFromHashIndex(string textureName)
-    {
-        uint hash = BKDRHash.Calculate(textureName ?? "");
-        if (textureNamesByHash.TryGetValue(hash, out List<string> names))
-        {
-            names.Remove(textureName);
-            if (names.Count == 0)
-                textureNamesByHash.Remove(hash);
-        }
-    }
-
-    public void ClearTextures()
-    {
-        DisposeTextures();
-    }
+    public void ClearTextures() => DisposeTextures();
 
     public HashSet<string> SelectedTextures = new HashSet<string>();
 
