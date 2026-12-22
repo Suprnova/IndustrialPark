@@ -62,6 +62,73 @@ public sealed class InternalModelEditorModalGuardTests
                 requireArchive));
     }
 
+    [Theory]
+    [InlineData(false, false, false, true, true, true)]
+    [InlineData(true, false, false, true, true, false)]
+    [InlineData(false, true, false, true, true, false)]
+    [InlineData(false, false, true, true, true, false)]
+    [InlineData(false, false, false, false, true, false)]
+    [InlineData(false, false, false, true, false, false)]
+    [InlineData(true, true, true, false, false, false)]
+    public void ShouldReloadTableGridAfterRejectedEdit_ReloadsOnlyWhenOpenUndisposedWithHostAndArchive(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        bool hasHost,
+        bool hasArchive,
+        bool expected)
+    {
+        AssetHost host = hasHost
+            ? AssetHost.FromLegacy(new AssetMODL("table_reload_modl", CreateClumpBytes(AtomicFlags.Render)), Platform.GameCube)
+            : null;
+        Archive archive = hasArchive
+            ? new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "table_reload_archive", false, false, false)
+            : null;
+
+        Assert.Equal(
+            expected,
+            ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(
+                isClosed,
+                isDisposed,
+                isDisposing,
+                host,
+                archive));
+    }
+
+    [Fact]
+    public void TableAndAtomicsActionGuards_EnforceArchiveRequirementBusyStateAndStandaloneBehavior()
+    {
+        AssetHost host = AssetHost.FromLegacy(new AssetMODL("table_atomics_guard_modl", CreateClumpBytes(AtomicFlags.Render)), Platform.GameCube);
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "table_atomics_guard_archive", false, false, false);
+
+        // Archive-backed idle editor allows both table actions (requireArchive: true) and buttonEditAtomics (requireArchive: false).
+        Assert.True(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, false, host, archive, requireArchive: true));
+        Assert.True(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, false, host, archive, requireArchive: false));
+
+        // Standalone editor (no ArchiveEditor) blocks table actions but still allows buttonEditAtomics when idle.
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, false, host, currentArchive: null, requireArchive: true));
+        Assert.True(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, false, host, currentArchive: null, requireArchive: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(false, false, false, host, currentArchive: null));
+
+        // Busy archive-backed editor blocks both table actions and buttonEditAtomics, and requests table grid reload on rejected PropertyValueChanged.
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, isBusy: true, host, archive, requireArchive: true));
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, false, isBusy: true, host, archive, requireArchive: false));
+        Assert.True(ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(false, false, false, host, archive));
+
+        // Closed, disposed, or disposing editor blocks both and skips table grid reload.
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(isClosed: true, false, false, false, host, archive, requireArchive: true));
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(isClosed: true, false, false, false, host, archive, requireArchive: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(isClosed: true, false, false, host, archive));
+
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, isDisposed: true, false, false, host, archive, requireArchive: true));
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, isDisposed: true, false, false, host, archive, requireArchive: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(false, isDisposed: true, false, host, archive));
+
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, isDisposing: true, false, host, archive, requireArchive: true));
+        Assert.False(ModelEditorWorkflowCoordinator.CanStartEditorAction(false, false, isDisposing: true, false, host, archive, requireArchive: false));
+        Assert.False(ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(false, false, isDisposing: true, host, archive));
+    }
+
     [Fact]
     public void EditorModalContext_CanContinueModalAction_RejectsReplacedHostArchiveGenerationAndLifecycle()
     {

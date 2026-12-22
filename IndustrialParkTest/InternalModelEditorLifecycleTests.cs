@@ -138,6 +138,188 @@ public class InternalModelEditorLifecycleTests
     }
 
     [Theory]
+    [InlineData(false, false, false, true, false, true)]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(false, true, false, true, false, false)]
+    [InlineData(false, false, true, true, false, false)]
+    [InlineData(false, false, false, false, false, false)]
+    [InlineData(false, false, false, true, true, false)]
+    [InlineData(true, true, true, false, true, false)]
+    public void CanHandleHighlightChange_EnforcesLifecycleDisposingHostAndSuppressionGuards(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        bool hasHost,
+        bool isProgrammaticUpdate,
+        bool expected)
+    {
+        AssetHost host = hasHost
+            ? AssetHost.FromLegacy(new AssetMODL("highlight_guard_modl", CreateClumpBytes()), Platform.GameCube)
+            : null;
+
+        Assert.Equal(
+            expected,
+            ModelEditorWorkflowCoordinator.CanHandleHighlightChange(
+                isClosed,
+                isDisposed,
+                isDisposing,
+                host,
+                isProgrammaticUpdate));
+    }
+
+    [Fact]
+    public void TryApplyAtomicHighlight_UpdatesModelOnlyWhenAllowed()
+    {
+        var model = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        model.highlightAtomic = -1;
+        var host = AssetHost.FromLegacy(new AssetMODL("highlight_apply_modl", CreateClumpBytes()), Platform.GameCube);
+
+        var models = new Dictionary<uint, RenderWareModelFile>
+        {
+            [0x1234u] = model,
+        };
+        RenderWareModelFile Resolve(uint id) => models.TryGetValue(id, out var found) ? found : null;
+
+        // Allowed update writes highlightAtomic and returns updated asset ID.
+        Assert.True(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(
+            isClosed: false,
+            isDisposed: false,
+            isDisposing: false,
+            host,
+            isProgrammaticUpdate: false,
+            assetId: 0x1234u,
+            highlightAtomic: 5,
+            Resolve,
+            out uint updatedId));
+        Assert.Equal(0x1234u, updatedId);
+        Assert.Equal(5, model.highlightAtomic);
+
+        // Suppressed update is ignored and does not mutate highlightAtomic.
+        Assert.False(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(
+            isClosed: false,
+            isDisposed: false,
+            isDisposing: false,
+            host,
+            isProgrammaticUpdate: true,
+            assetId: 0x1234u,
+            highlightAtomic: -1,
+            Resolve,
+            out uint suppressedId));
+        Assert.Equal(0u, suppressedId);
+        Assert.Equal(5, model.highlightAtomic);
+
+        // Closed, disposed, disposing, or null host are rejected without mutating highlightAtomic.
+        Assert.False(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(true, false, false, host, false, 0x1234u, 2, Resolve, out _));
+        Assert.False(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(false, true, false, host, false, 0x1234u, 2, Resolve, out _));
+        Assert.False(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(false, false, true, host, false, 0x1234u, 2, Resolve, out _));
+        Assert.False(ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(false, false, false, null, false, 0x1234u, 2, Resolve, out _));
+        Assert.Equal(5, model.highlightAtomic);
+    }
+
+    [Fact]
+    public void SyncAtomicHighlightOnAssetReplaced_ClearsPreviousModelResetsControlAndSuppressesReentrancy()
+    {
+        var modelA = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        var modelB = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        modelA.highlightAtomic = 3;
+        modelB.highlightAtomic = 7;
+
+        var models = new Dictionary<uint, RenderWareModelFile>
+        {
+            [0x1000u] = modelA,
+            [0x2000u] = modelB,
+        };
+        RenderWareModelFile Resolve(uint id) => models.TryGetValue(id, out var m) ? m : null;
+
+        var hostB = AssetHost.FromLegacy(new AssetMODL("highlight_swap_modl", CreateClumpBytes()), Platform.GameCube);
+        bool suppressHighlightValueChanged = false;
+        int numericControlValue = 3;
+        int reentrantHandlerCalls = 0;
+        int reentrantApplies = 0;
+
+        uint highlightedAssetId = 0x1000u;
+        highlightedAssetId = ModelEditorWorkflowCoordinator.SyncAtomicHighlightOnAssetReplaced(
+            previousAssetId: highlightedAssetId,
+            replacementAssetId: 0x2000u,
+            Resolve,
+            suppressed => suppressHighlightValueChanged = suppressed,
+            resetHighlightControl: () =>
+            {
+                Assert.True(suppressHighlightValueChanged);
+                numericControlValue = -1;
+                // Simulate WinForms numericHighlightAtomic.ValueChanged firing synchronously during reset.
+                reentrantHandlerCalls++;
+                if (ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(
+                        isClosed: false,
+                        isDisposed: false,
+                        isDisposing: false,
+                        hostB,
+                        suppressHighlightValueChanged,
+                        assetId: 0x2000u,
+                        highlightAtomic: numericControlValue,
+                        Resolve,
+                        out _))
+                {
+                    reentrantApplies++;
+                }
+            });
+
+        Assert.Equal(0x2000u, highlightedAssetId);
+        Assert.Equal(-1, modelA.highlightAtomic);
+        Assert.Equal(7, modelB.highlightAtomic); // Replacement model was NOT overwritten by re-entrant ValueChanged.
+        Assert.Equal(-1, numericControlValue);
+        Assert.Equal(1, reentrantHandlerCalls);
+        Assert.Equal(0, reentrantApplies);
+        Assert.False(suppressHighlightValueChanged);
+    }
+
+    [Fact]
+    public void ResetAtomicHighlight_ClearsModelSuppressesReentrancyAndRestoresFlagOnException()
+    {
+        var model = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        model.highlightAtomic = 4;
+        var host = AssetHost.FromLegacy(new AssetMODL("highlight_reset_modl", CreateClumpBytes()), Platform.GameCube);
+
+        bool suppressHighlightValueChanged = false;
+        int numericControlValue = 4;
+        bool reentrantApplied = false;
+
+        Assert.True(ModelEditorWorkflowCoordinator.ResetAtomicHighlight(
+            0x3000u,
+            id => id == 0x3000u ? model : null,
+            suppressed => suppressHighlightValueChanged = suppressed,
+            resetHighlightControl: () =>
+            {
+                Assert.True(suppressHighlightValueChanged);
+                numericControlValue = -1;
+                reentrantApplied = ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(
+                    isClosed: false,
+                    isDisposed: false,
+                    isDisposing: false,
+                    host,
+                    suppressHighlightValueChanged,
+                    assetId: 0x3000u,
+                    highlightAtomic: numericControlValue,
+                    id => id == 0x3000u ? model : null,
+                    out _);
+            }));
+
+        Assert.Equal(-1, model.highlightAtomic);
+        Assert.Equal(-1, numericControlValue);
+        Assert.False(reentrantApplied);
+        Assert.False(suppressHighlightValueChanged);
+
+        // Even if the UI control reset throws, programmatic suppression must be restored to false.
+        Assert.Throws<InvalidOperationException>(() =>
+            ModelEditorWorkflowCoordinator.ResetAtomicHighlight(
+                0x3000u,
+                id => id == 0x3000u ? model : null,
+                suppressed => suppressHighlightValueChanged = suppressed,
+                resetHighlightControl: () => throw new InvalidOperationException("control error")));
+        Assert.False(suppressHighlightValueChanged);
+    }
+
+    [Theory]
     [InlineData(false, false, true, true)]
     [InlineData(true, false, true, false)]
     [InlineData(false, true, true, false)]
