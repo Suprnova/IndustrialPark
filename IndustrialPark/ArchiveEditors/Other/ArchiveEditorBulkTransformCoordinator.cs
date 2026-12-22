@@ -86,7 +86,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
         }
 
-        if (request == null || !CanContinue(targetArchive))
+        if (request == null || !CanContinueWhenIdle(targetArchive))
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
         TSnapshot snapshot;
@@ -104,7 +104,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
         }
 
-        if (!CanContinue(targetArchive))
+        if (!CanContinueWhenIdle(targetArchive))
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
         List<AssetHost> mutatedHosts = [];
@@ -129,7 +129,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
                 return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: prepareOutcome.Error);
             }
 
-            if (!CanContinue(targetArchive))
+            if (!CanContinueWhenIdle(targetArchive))
                 return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
             TPrepared prepared = prepareOutcome.Result;
@@ -189,7 +189,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
         }
 
-        if (!headerEdit.HasValue || !CanContinue(targetArchive))
+        if (!headerEdit.HasValue || !CanContinueWhenIdle(targetArchive))
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
         TSnapshot snapshot;
@@ -207,7 +207,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
         }
 
-        if (!CanContinue(targetArchive))
+        if (!CanContinueWhenIdle(targetArchive))
             return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
         IReadOnlyList<string> unconvertableList;
@@ -232,7 +232,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
                 return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: prepareOutcome.Error);
             }
 
-            if (!CanContinue(targetArchive))
+            if (!CanContinueWhenIdle(targetArchive))
                 return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
             using (beginTransactionScope())
@@ -360,6 +360,16 @@ public sealed class ArchiveEditorBulkTransformCoordinator
 
     private bool CanContinue(Archive expectedArchive) =>
         ArchiveEditorAsyncGuard.CanContinue(
+            isDisposed(),
+            isDisposing(),
+            isClosing(),
+            requireArchive: true,
+            archive: getCurrentArchive(),
+            expectedArchive: expectedArchive);
+
+    private bool CanContinueWhenIdle(Archive expectedArchive) =>
+        ArchiveEditorAsyncGuard.CanContinueWhenIdle(
+            isIoRunning() || asyncOperationHost.IsRunning,
             isDisposed(),
             isDisposing(),
             isClosing(),

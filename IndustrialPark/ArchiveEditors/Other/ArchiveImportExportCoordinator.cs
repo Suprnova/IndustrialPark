@@ -61,7 +61,7 @@ public sealed partial class ArchiveImportExportCoordinator
             return false;
 
         string[] fileNames = selectFiles();
-        if (fileNames == null || fileNames.Length == 0 || !CanContinue(targetArchive))
+        if (fileNames == null || fileNames.Length == 0 || !CanContinueWhenIdle(targetArchive))
             return false;
 
         foreach (string fileName in fileNames)
@@ -109,7 +109,7 @@ public sealed partial class ArchiveImportExportCoordinator
             return false;
         }
 
-        if (!confirmAssetTypes(inspectOutcome.Result) || !CanContinue(targetArchive))
+        if (!confirmAssetTypes(inspectOutcome.Result) || !CanContinueWhenIdle(targetArchive))
             return false;
 
         bool overwrite = getOverwrite();
@@ -127,6 +127,9 @@ public sealed partial class ArchiveImportExportCoordinator
             showError?.Invoke($"Error importing archive: {loadOutcome.Error.Message}");
             return false;
         }
+
+        if (!CanContinueWhenIdle(targetArchive))
+            return false;
 
         bool imported = false;
         try
@@ -323,7 +326,7 @@ public sealed partial class ArchiveImportExportCoordinator
             return false;
 
         var (records, overwrite) = promptRecords(targetArchive);
-        if (records == null || records.Count == 0 || !CanContinue(targetArchive))
+        if (records == null || records.Count == 0 || !CanContinueWhenIdle(targetArchive))
             return false;
 
         AsyncOperationOutcome<ArchiveEditorLayerAndImportHelper.PreparedAssetRecordImport> prepareOutcome =
@@ -345,7 +348,7 @@ public sealed partial class ArchiveImportExportCoordinator
 
         if (prepareOutcome.Result.Records.Count == 0 ||
             !confirmAssetTypes(prepareOutcome.Result.AssetKinds) ||
-            !CanContinue(targetArchive))
+            !CanContinueWhenIdle(targetArchive))
             return false;
 
         List<AssetHost> hosts;
@@ -402,6 +405,16 @@ public sealed partial class ArchiveImportExportCoordinator
 
     private bool CanContinue(Archive expectedArchive) =>
         ArchiveEditorAsyncGuard.CanContinue(
+            isDisposed(),
+            isDisposing(),
+            isClosing(),
+            requireArchive: true,
+            archive: getCurrentArchive(),
+            expectedArchive: expectedArchive);
+
+    private bool CanContinueWhenIdle(Archive expectedArchive) =>
+        ArchiveEditorAsyncGuard.CanContinueWhenIdle(
+            asyncOperationHost.IsRunning,
             isDisposed(),
             isDisposing(),
             isClosing(),

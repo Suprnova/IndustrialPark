@@ -299,6 +299,339 @@ public class ArchiveFileLifecycleCoordinatorTests
     }
 
     [Fact]
+    public async Task OpenArchiveFlowAsync_AbortsAtEntry_WhenAsyncOperationHostIsRunning()
+    {
+        Archive current = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = host.RunGuardedAsync(() => gate.Task);
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool promptedUnsaved = false;
+            bool selectedFile = false;
+            bool confirmedDuplicate = false;
+            bool openedFile = false;
+            bool updatedFilesize = false;
+
+            bool ok = await coordinator.OpenArchiveFlowAsync(
+                hasUnsavedChanges: () => { promptedUnsaved = true; return true; },
+                promptUnsavedChanges: () => { promptedUnsaved = true; return UnsavedChangesChoice.Discard; },
+                saveAsync: () => Task.FromResult(true),
+                selectFileToOpen: () => { selectedFile = true; return "level.hip"; },
+                getOpenArchiveFilePaths: () => ["other.hip"],
+                confirmDuplicateFile: _ => { confirmedDuplicate = true; return true; },
+                openFileAsync: _ => { openedFile = true; return Task.FromResult(true); },
+                updateFilesizeStatus: () => updatedFilesize = true);
+
+            Assert.False(ok);
+            Assert.False(promptedUnsaved);
+            Assert.False(selectedFile);
+            Assert.False(confirmedDuplicate);
+            Assert.False(openedFile);
+            Assert.False(updatedFilesize);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await busyTask;
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenArchiveFlowAsync_AbortsAfterEachModalPrompt_WhenBusyStartsDuringPrompt()
+    {
+        Archive current = CreateArchive();
+        try
+        {
+            // 1) Busy starts during ConfirmUnsavedChangesAsync prompt
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AsyncOperationOutcome<bool>> busyTask = null;
+                try
+                {
+                    var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                    bool selectedFile = false;
+                    bool openedFile = false;
+                    bool updatedFilesize = false;
+
+                    bool ok = await coordinator.OpenArchiveFlowAsync(
+                        hasUnsavedChanges: () => true,
+                        promptUnsavedChanges: () =>
+                        {
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+                            return UnsavedChangesChoice.Discard;
+                        },
+                        saveAsync: () => Task.FromResult(true),
+                        selectFileToOpen: () => { selectedFile = true; return "level.hip"; },
+                        getOpenArchiveFilePaths: () => [],
+                        confirmDuplicateFile: _ => true,
+                        openFileAsync: _ => { openedFile = true; return Task.FromResult(true); },
+                        updateFilesizeStatus: () => updatedFilesize = true);
+
+                    Assert.False(ok);
+                    Assert.False(selectedFile);
+                    Assert.False(openedFile);
+                    Assert.False(updatedFilesize);
+                }
+                finally
+                {
+                    gate.TrySetResult();
+                    if (busyTask != null)
+                        await busyTask;
+                }
+            }
+
+            // 2) Busy starts during selectFileToOpen
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AsyncOperationOutcome<bool>> busyTask = null;
+                try
+                {
+                    var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                    bool checkedDuplicates = false;
+                    bool openedFile = false;
+                    bool updatedFilesize = false;
+
+                    bool ok = await coordinator.OpenArchiveFlowAsync(
+                        hasUnsavedChanges: () => false,
+                        promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                        saveAsync: () => Task.FromResult(true),
+                        selectFileToOpen: () =>
+                        {
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+                            return "/dir/level.hip";
+                        },
+                        getOpenArchiveFilePaths: () => { checkedDuplicates = true; return ["/other/level.hip"]; },
+                        confirmDuplicateFile: _ => true,
+                        openFileAsync: _ => { openedFile = true; return Task.FromResult(true); },
+                        updateFilesizeStatus: () => updatedFilesize = true);
+
+                    Assert.False(ok);
+                    Assert.False(checkedDuplicates);
+                    Assert.False(openedFile);
+                    Assert.False(updatedFilesize);
+                }
+                finally
+                {
+                    gate.TrySetResult();
+                    if (busyTask != null)
+                        await busyTask;
+                }
+            }
+
+            // 3) Busy starts during confirmDuplicateFile
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AsyncOperationOutcome<bool>> busyTask = null;
+                try
+                {
+                    var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                    bool openedFile = false;
+                    bool updatedFilesize = false;
+
+                    bool ok = await coordinator.OpenArchiveFlowAsync(
+                        hasUnsavedChanges: () => false,
+                        promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+                        saveAsync: () => Task.FromResult(true),
+                        selectFileToOpen: () => "/dir/level.hip",
+                        getOpenArchiveFilePaths: () => ["/other/level.hip"],
+                        confirmDuplicateFile: _ =>
+                        {
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+                            return true;
+                        },
+                        openFileAsync: _ => { openedFile = true; return Task.FromResult(true); },
+                        updateFilesizeStatus: () => updatedFilesize = true);
+
+                    Assert.False(ok);
+                    Assert.False(openedFile);
+                    Assert.False(updatedFilesize);
+                }
+                finally
+                {
+                    gate.TrySetResult();
+                    if (busyTask != null)
+                        await busyTask;
+                }
+            }
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenArchiveFlowAsync_SucceedsAfterSaveThroughAsyncOperationHostCompletes()
+    {
+        Archive current = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            bool saved = false;
+            string openedPath = null;
+            bool updatedFilesize = false;
+
+            bool ok = await coordinator.OpenArchiveFlowAsync(
+                hasUnsavedChanges: () => true,
+                promptUnsavedChanges: () => UnsavedChangesChoice.Save,
+                saveAsync: async () =>
+                {
+                    var outcome = await host.RunWithProgressAsync(
+                        "Saving",
+                        (_, _) =>
+                        {
+                            saved = true;
+                            return Task.CompletedTask;
+                        },
+                        cancellable: false,
+                        cancellationToken: TestContext.Current.CancellationToken);
+                    return outcome.Succeeded;
+                },
+                selectFileToOpen: () => "/dir/next.hip",
+                getOpenArchiveFilePaths: () => [],
+                confirmDuplicateFile: _ => true,
+                openFileAsync: path =>
+                {
+                    openedPath = path;
+                    return Task.FromResult(true);
+                },
+                updateFilesizeStatus: () => updatedFilesize = true);
+
+            Assert.True(ok);
+            Assert.True(saved);
+            Assert.Equal("/dir/next.hip", openedPath);
+            Assert.True(updatedFilesize);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task CloseArchiveFlowAsync_AbortsAtEntryAndAfterPrompt_WhenBusy_AndSucceedsAfterNormalSave()
+    {
+        Archive current = CreateArchive();
+        try
+        {
+            // 1) Aborts at entry when busy
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AsyncOperationOutcome<bool>> busyTask = host.RunGuardedAsync(() => gate.Task);
+                try
+                {
+                    var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                    bool prompted = false;
+                    bool closed = false;
+                    bool activated = false;
+
+                    bool ok = await coordinator.CloseArchiveFlowAsync(
+                        hasUnsavedChanges: () => { prompted = true; return true; },
+                        promptUnsavedChanges: () => { prompted = true; return UnsavedChangesChoice.Discard; },
+                        saveAsync: () => Task.FromResult(true),
+                        closeArchiveEditorAsync: () => { closed = true; return Task.CompletedTask; },
+                        activateMainForm: () => activated = true);
+
+                    Assert.False(ok);
+                    Assert.False(prompted);
+                    Assert.False(closed);
+                    Assert.False(activated);
+                }
+                finally
+                {
+                    gate.TrySetResult();
+                    await busyTask;
+                }
+            }
+
+            // 2) Aborts when busy starts during ConfirmUnsavedChangesAsync prompt
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AsyncOperationOutcome<bool>> busyTask = null;
+                try
+                {
+                    var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                    bool closed = false;
+                    bool activated = false;
+
+                    bool ok = await coordinator.CloseArchiveFlowAsync(
+                        hasUnsavedChanges: () => true,
+                        promptUnsavedChanges: () =>
+                        {
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+                            return UnsavedChangesChoice.Discard;
+                        },
+                        saveAsync: () => Task.FromResult(true),
+                        closeArchiveEditorAsync: () => { closed = true; return Task.CompletedTask; },
+                        activateMainForm: () => activated = true);
+
+                    Assert.False(ok);
+                    Assert.False(closed);
+                    Assert.False(activated);
+                }
+                finally
+                {
+                    gate.TrySetResult();
+                    if (busyTask != null)
+                        await busyTask;
+                }
+            }
+
+            // 3) Succeeds after normal saveAsync completes through AsyncProgressOperationHost
+            using (var host = new AsyncProgressOperationHost())
+            {
+                var coordinator = CreateCoordinator(host, () => current, a => current = a);
+                bool saved = false;
+                bool closed = false;
+                bool activated = false;
+
+                bool ok = await coordinator.CloseArchiveFlowAsync(
+                    hasUnsavedChanges: () => true,
+                    promptUnsavedChanges: () => UnsavedChangesChoice.Save,
+                    saveAsync: async () =>
+                    {
+                        var outcome = await host.RunWithProgressAsync(
+                            "Saving",
+                            (_, _) =>
+                            {
+                                saved = true;
+                                return Task.CompletedTask;
+                            },
+                            cancellable: false,
+                            cancellationToken: TestContext.Current.CancellationToken);
+                        return outcome.Succeeded;
+                    },
+                    closeArchiveEditorAsync: () =>
+                    {
+                        closed = true;
+                        return Task.CompletedTask;
+                    },
+                    activateMainForm: () => activated = true);
+
+                Assert.True(ok);
+                Assert.True(saved);
+                Assert.True(closed);
+                Assert.True(activated);
+            }
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task OpenFileAsync_HappyPathErrorAndDisposedCleanup()
     {
         Archive current = null;

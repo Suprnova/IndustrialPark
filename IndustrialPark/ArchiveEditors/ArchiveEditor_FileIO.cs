@@ -14,6 +14,7 @@ public partial class ArchiveEditor
 {
     private UnsavedChangesChoice PromptUnsavedChangesDialog() =>
         MapYesNoCancel(MessageBox.Show(
+            this,
             "You have unsaved changes. Do you wish to save them before closing?",
             "Warning",
             MessageBoxButtons.YesNoCancel,
@@ -104,6 +105,7 @@ public partial class ArchiveEditor
                 },
                 getOpenArchiveFilePaths: () => Program.ArchiveEditors.Select(ae => ae.GetCurrentFilePath()),
                 confirmDuplicateFile: fileName => MessageBox.Show(
+                    this,
                     $"A file named {fileName} is already open. Would you still like to open it?",
                     "Duplicate file detected",
                     MessageBoxButtons.YesNo,

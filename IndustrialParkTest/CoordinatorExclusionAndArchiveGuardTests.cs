@@ -464,6 +464,40 @@ public class CoordinatorExclusionAndArchiveGuardTests
             requireArchive: true,
             archive: originalArchive,
             expectedArchive: originalArchive));
+
+        // Busy state rejects via both CanContinue(..., isBusy: true) and CanContinueWhenIdle.
+        Assert.False(ArchiveEditorAsyncGuard.CanContinue(
+            isDisposed: false,
+            disposing: false,
+            isClosing: false,
+            requireArchive: true,
+            archive: originalArchive,
+            expectedArchive: originalArchive,
+            isBusy: true));
+        Assert.False(ArchiveEditorAsyncGuard.CanContinueWhenIdle(
+            isBusy: true,
+            isDisposed: false,
+            disposing: false,
+            isClosing: false,
+            requireArchive: true,
+            archive: originalArchive,
+            expectedArchive: originalArchive));
+        Assert.True(ArchiveEditorAsyncGuard.CanContinueWhenIdle(
+            isBusy: false,
+            isDisposed: false,
+            disposing: false,
+            isClosing: false,
+            requireArchive: true,
+            archive: originalArchive,
+            expectedArchive: originalArchive));
+        Assert.False(ArchiveEditorAsyncGuard.CanContinueWhenIdle(
+            isBusy: false,
+            isDisposed: false,
+            disposing: false,
+            isClosing: false,
+            requireArchive: true,
+            archive: replacementArchive,
+            expectedArchive: originalArchive));
     }
 
     [Fact]

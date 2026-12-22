@@ -840,6 +840,139 @@ public class BulkTransformAndApplyScaleTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BulkTransformCoordinator_ApplyScaleAsync_AbortsWithoutCapturingSnapshot_WhenBusyStartsDuringPromptScale(
+        bool useIoBusy)
+    {
+        var archive = CreateHeadlessArchive();
+        var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task busyTask = null;
+        try
+        {
+            using (runner)
+            using (ioCoordinator)
+            using (host)
+            {
+                bool isIoBusy = false;
+                int captureCalls = 0;
+                int prepareCalls = 0;
+                int applyCalls = 0;
+                int commitCalls = 0;
+                int recalculateCalls = 0;
+
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => isIoBusy || ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () => new ActionDisposable(() => { }));
+
+                AsyncOperationOutcome<bool> outcome = await coordinator.ApplyScaleAsync(
+                    promptScale: _ =>
+                    {
+                        if (useIoBusy)
+                            isIoBusy = true;
+                        else
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+
+                        return new ApplyScaleRequest(new Vector3(2f), [AssetType.MovePoint], true, false);
+                    },
+                    captureSnapshot: (_, _) => { captureCalls++; return 0; },
+                    prepareScale: s => { prepareCalls++; return s; },
+                    applyPreparedScale: (_, _) => { applyCalls++; return []; },
+                    commitAssetPropertyChanges: _ => commitCalls++,
+                    recalculateAllMatrices: () => recalculateCalls++);
+
+                Assert.True(outcome.Succeeded);
+                Assert.False(outcome.Result);
+                Assert.Equal(0, captureCalls);
+                Assert.Equal(0, prepareCalls);
+                Assert.Equal(0, applyCalls);
+                Assert.Equal(0, commitCalls);
+                Assert.Equal(0, recalculateCalls);
+
+                gate.TrySetResult();
+                if (busyTask != null)
+                    await busyTask;
+            }
+        }
+        finally
+        {
+            gate.TrySetResult();
+            archive.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BulkTransformCoordinator_ConvertArchiveAsync_AbortsWithoutCapturingSnapshot_WhenBusyStartsDuringPromptArchiveHeader(
+        bool useIoBusy)
+    {
+        var archive = CreateHeadlessArchive();
+        var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task busyTask = null;
+        try
+        {
+            using (runner)
+            using (ioCoordinator)
+            using (host)
+            {
+                bool isIoBusy = false;
+                int captureCalls = 0;
+                int prepareCalls = 0;
+                int applyCalls = 0;
+                int onConvertedCalls = 0;
+
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => isIoBusy || ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () => new ActionDisposable(() => { }));
+
+                AsyncOperationOutcome<bool> outcome = await coordinator.ConvertArchiveAsync(
+                    promptArchiveHeader: _ =>
+                    {
+                        if (useIoBusy)
+                            isIoBusy = true;
+                        else
+                            busyTask = host.RunGuardedAsync(() => gate.Task);
+
+                        return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.BFBB, DateTime.UnixEpoch, "TEST");
+                    },
+                    captureSnapshot: (_, _) => { captureCalls++; return 0; },
+                    prepareConversion: s => { prepareCalls++; return s; },
+                    applyPreparedConversion: (_, _) => { applyCalls++; return Array.Empty<string>(); },
+                    onConverted: (_, _) => onConvertedCalls++);
+
+                Assert.True(outcome.Succeeded);
+                Assert.False(outcome.Result);
+                Assert.Equal(0, captureCalls);
+                Assert.Equal(0, prepareCalls);
+                Assert.Equal(0, applyCalls);
+                Assert.Equal(0, onConvertedCalls);
+
+                gate.TrySetResult();
+                if (busyTask != null)
+                    await busyTask;
+            }
+        }
+        finally
+        {
+            gate.TrySetResult();
+            archive.Dispose();
+        }
+    }
+
     [Fact]
     public void ArchiveEditor_BatchedApplyScale_NotifiesArchiveStateOncePerBatch()
     {

@@ -124,7 +124,7 @@ public sealed class ArchiveFileLifecycleCoordinator
         ArgumentNullException.ThrowIfNull(createArchive);
         ArgumentNullException.ThrowIfNull(initializeNewArchive);
 
-        if (asyncOperationHost.IsRunning || !CanContinue(requireArchive: false))
+        if (!CanContinueWhenIdle(requireArchive: false))
             return false;
 
         try
@@ -133,14 +133,11 @@ public sealed class ArchiveFileLifecycleCoordinator
                     hasUnsavedChanges,
                     promptUnsavedChanges,
                     saveAsync,
-                    () => CanContinue(requireArchive: false)))
-                return false;
-
-            if (asyncOperationHost.IsRunning)
+                    () => CanContinueWhenIdle(requireArchive: false)))
                 return false;
 
             NewArchiveSpec spec = promptNewArchive();
-            if (spec == null || asyncOperationHost.IsRunning || !CanContinue(requireArchive: false))
+            if (spec == null || !CanContinueWhenIdle(requireArchive: false))
                 return false;
 
             disposeArchive(true);
@@ -169,24 +166,27 @@ public sealed class ArchiveFileLifecycleCoordinator
         ArgumentNullException.ThrowIfNull(selectFileToOpen);
         ArgumentNullException.ThrowIfNull(openFileAsync);
 
+        if (!CanContinueWhenIdle(requireArchive: false))
+            return false;
+
         if (!await ConfirmUnsavedChangesAsync(
                 hasUnsavedChanges,
                 promptUnsavedChanges,
                 saveAsync,
-                () => CanContinue(requireArchive: false)))
+                () => CanContinueWhenIdle(requireArchive: false)))
             return false;
 
         string fileName = selectFileToOpen();
-        if (string.IsNullOrEmpty(fileName) || !CanContinue(requireArchive: false))
+        if (string.IsNullOrEmpty(fileName) || !CanContinueWhenIdle(requireArchive: false))
             return false;
 
         bool shouldOpen = ConfirmDuplicateOpenFile(
             fileName,
             getOpenArchiveFilePaths?.Invoke(),
             confirmDuplicateFile,
-            () => CanContinue(requireArchive: false));
+            () => CanContinueWhenIdle(requireArchive: false));
 
-        if (!CanContinue(requireArchive: false))
+        if (!CanContinueWhenIdle(requireArchive: false))
             return false;
 
         bool opened = shouldOpen && await openFileAsync(fileName);
@@ -205,11 +205,14 @@ public sealed class ArchiveFileLifecycleCoordinator
     {
         ArgumentNullException.ThrowIfNull(closeArchiveEditorAsync);
 
+        if (!CanContinueWhenIdle(requireArchive: false))
+            return false;
+
         if (!await ConfirmUnsavedChangesAsync(
                 hasUnsavedChanges,
                 promptUnsavedChanges,
                 saveAsync,
-                () => CanContinue(requireArchive: false)))
+                () => CanContinueWhenIdle(requireArchive: false)))
             return false;
 
         await closeArchiveEditorAsync();
@@ -489,6 +492,9 @@ public sealed class ArchiveFileLifecycleCoordinator
 
     private bool CanContinue(bool requireArchive) =>
         ArchiveEditorAsyncGuard.CanContinue(isDisposed(), isDisposing(), isClosing(), requireArchive, getCurrentArchive());
+
+    private bool CanContinueWhenIdle(bool requireArchive) =>
+        ArchiveEditorAsyncGuard.CanContinueWhenIdle(asyncOperationHost.IsRunning, isDisposed(), isDisposing(), isClosing(), requireArchive, getCurrentArchive());
 
     private bool CanContinue(Archive expectedArchive) =>
         ArchiveEditorAsyncGuard.CanContinue(isDisposed(), isDisposing(), isClosing(), requireArchive: true, archive: getCurrentArchive(), expectedArchive: expectedArchive);
