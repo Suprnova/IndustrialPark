@@ -122,13 +122,18 @@ public class AssetEditorManager
 
     private void OpenAssetEditorsCore(IList<AssetHost> hostList, bool openAnyway, System.Drawing.Point? location, bool forceDock, bool activateExisting)
     {
-        bool willOpen = true;
-        if (hostList.Count > MainForm.MaxDockedEditors && !openAnyway)
-            willOpen = MessageBox.Show(ModalOwnerResolver.Resolve(), $"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
-
-        if (willOpen)
-            foreach (var host in hostList)
-                OpenAssetEditorCore(host, hostList.Count == 1 ? location : null, forceDock, activateExisting);
+        bool requiresConfirmation = hostList.Count > MainForm.MaxDockedEditors && !openAnyway;
+        AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            hostList,
+            requiresConfirmation,
+            confirmOpen: () => MessageBox.Show(
+                ModalOwnerResolver.Resolve(),
+                $"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?",
+                "Warning",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) == DialogResult.Yes,
+            isMainFormLive: () => AssetEditorLifecycleHelper.IsMainFormLive(Program.MainForm),
+            openHost: host => OpenAssetEditorCore(host, hostList.Count == 1 ? location : null, forceDock, activateExisting));
     }
 
     public void OpenAssetEditor(Asset asset, System.Drawing.Point? location = null, bool forceDock = false)
@@ -149,7 +154,7 @@ public class AssetEditorManager
         if (AssetEditorLifecycleHelper.FindLive(internalEditors, IsEditorAlive, e => AssetEditorFactory.MatchesHost(e, host)) is InternalEditor existing)
         {
             var existingMainForm = Program.MainForm;
-            bool hasLiveMainForm = existingMainForm != null && !existingMainForm.IsDisposed && !existingMainForm.Disposing;
+            bool hasLiveMainForm = AssetEditorLifecycleHelper.IsMainFormLive(existingMainForm);
             switch (AssetEditorLifecycleHelper.EvaluateExistingEditorAction(
                 existing.IsDocked,
                 existing.CanBeDocked,
@@ -175,11 +180,17 @@ public class AssetEditorManager
             return;
         }
 
-        CloseEditor(host);
+        var mainForm = Program.MainForm;
+        if (mainForm != null && !AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
+            return;
 
         var archiveEditor = Program.ArchiveManager?.ArchiveEditorContainingAsset(host);
+        if (!AssetEditorLifecycleHelper.CanOpenEditorForArchive(archiveEditor))
+            return;
+
+        CloseEditor(host);
+
         var editor = AssetEditorFactory.CreateAssetEditor(host, archiveEditor);
-        var mainForm = Program.MainForm;
         editor.Text = host.AssetName;
         editor.Activated += (sender, e) => HandleEditorActivate(editor);
         editor.Deactivate += (sender, e) => HandleEditorDeactivate(editor, Program.MainForm);
@@ -202,14 +213,14 @@ public class AssetEditorManager
             editor.StartPosition = FormStartPosition.Manual;
             editor.Location = new System.Drawing.Point(Math.Max(0, location.Value.X - editor.Size.Width / 2), Math.Max(0, location.Value.Y - editor.Size.Height / 2));
         }
-        if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+        if (AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
             editor.Owner = mainForm;
 
         AssetEditorLifecycleHelper.OpenWithRollback(
             editor,
             dockAndShow: ed =>
             {
-                if (ed.CanBeDocked && mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+                if (ed.CanBeDocked && AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
                 {
                     ed.FormDropped += mainForm.editor_FormDropped;
                     if (forceDock || (AutoDockAssetEditors && mainForm.dockedEditorsCount < MainForm.MaxDockedEditors))
@@ -396,7 +407,7 @@ public class AssetEditorManager
     public void OpenAutoDockedEditors(IEnumerable<AssetHost> hosts, ArchiveEditor archive)
     {
         var mainForm = Program.MainForm;
-        if (!AutoDockSelectedAssetEditors || hosts == null || mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
+        if (!AutoDockSelectedAssetEditors || hosts == null || !AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
             return;
 
         var plannedHosts = AutoDockPlanner.PlanAutoDockedHosts(hosts, MainForm.MaxDockedEditors);

@@ -18,12 +18,17 @@ namespace IndustrialPark.ArchiveEditors
         private readonly AsyncProgressCoordinator importCoordinator;
         private readonly TexturePreviewController previewController;
 
-        private sealed class AssetRwtxEditorSource(AssetRWTX asset, ArchiveEditor archiveEditor) : ITextureEditorAssetSource
+        internal sealed class AssetRwtxEditorSource(AssetRWTX asset, ArchiveEditor archiveEditor) : ITextureEditorAssetSource
         {
+            private readonly AssetRWTX asset = asset ?? throw new ArgumentNullException(nameof(asset));
+
+            private Archive RequireArchive() =>
+                archiveEditor?.archive ?? throw new InvalidOperationException("Texture archive is no longer available.");
+
             public string AssetName => asset.assetName;
-            public GameVersion Game => archiveEditor.archive.Game;
-            public Platform Platform => archiveEditor.archive.Platform;
-            public Endianness Endianness => archiveEditor.archive.Platform.Endianness();
+            public GameVersion Game => RequireArchive().Game;
+            public Platform Platform => RequireArchive().Platform;
+            public Endianness Endianness => RequireArchive().Platform.Endianness();
             public TextureNative_0015 Native => asset.Native;
             public byte[] Serialize(Endianness endianness) => asset.Serialize(endianness);
             public void ReplaceDictionary(byte[] data) => asset.ReplaceDictionary(data);

@@ -28,6 +28,83 @@ public enum DockedEvictionStepAction
 
 internal static class AssetEditorLifecycleHelper
 {
+    public static bool IsMainFormLive(
+        bool hasMainForm,
+        bool isDisposed,
+        bool isDisposing,
+        bool isClosingOrShuttingDown) =>
+        hasMainForm && !isDisposed && !isDisposing && !isClosingOrShuttingDown;
+
+    public static bool IsMainFormLive(MainForm mainForm) =>
+        mainForm != null && IsMainFormLive(
+            hasMainForm: true,
+            isDisposed: mainForm.IsDisposed,
+            isDisposing: mainForm.Disposing,
+            isClosingOrShuttingDown: mainForm.IsClosingOrShuttingDown);
+
+    public static bool CanContinueBatchOpenAfterModal(
+        bool confirmed,
+        bool hasMainForm,
+        bool isMainFormDisposed,
+        bool isMainFormDisposing,
+        bool isMainFormClosingOrShuttingDown) =>
+        confirmed && IsMainFormLive(
+            hasMainForm,
+            isMainFormDisposed,
+            isMainFormDisposing,
+            isMainFormClosingOrShuttingDown);
+
+    public static bool CanOpenEditorForArchive(
+        bool hasArchiveEditor,
+        bool isArchiveEditorDisposed,
+        bool isArchiveEditorDisposing,
+        bool isArchiveEditorBusyOrClosing,
+        bool hasArchive) =>
+        hasArchiveEditor &&
+        !isArchiveEditorDisposed &&
+        !isArchiveEditorDisposing &&
+        !isArchiveEditorBusyOrClosing &&
+        hasArchive;
+
+    public static bool CanOpenEditorForArchive(ArchiveEditor archiveEditor) =>
+        archiveEditor != null && CanOpenEditorForArchive(
+            hasArchiveEditor: true,
+            isArchiveEditorDisposed: archiveEditor.IsDisposed,
+            isArchiveEditorDisposing: archiveEditor.Disposing,
+            isArchiveEditorBusyOrClosing: archiveEditor.IsBusyOrClosing,
+            hasArchive: archiveEditor.archive != null);
+
+    public static int ExecuteBatchOpen<THost>(
+        IList<THost> hosts,
+        bool requiresConfirmation,
+        Func<bool> confirmOpen,
+        Func<bool> isMainFormLive,
+        Action<THost> openHost)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+        ArgumentNullException.ThrowIfNull(isMainFormLive);
+        ArgumentNullException.ThrowIfNull(openHost);
+
+        if (hosts.Count == 0)
+            return 0;
+
+        bool confirmed = !requiresConfirmation || (confirmOpen?.Invoke() ?? false);
+        if (!confirmed || !isMainFormLive())
+            return 0;
+
+        int opened = 0;
+        for (int i = 0; i < hosts.Count; i++)
+        {
+            if (!isMainFormLive())
+                break;
+
+            openHost(hosts[i]);
+            opened++;
+        }
+
+        return opened;
+    }
+
     public static ExistingEditorAction EvaluateExistingEditorAction(
         bool isDocked,
         bool canBeDocked,
