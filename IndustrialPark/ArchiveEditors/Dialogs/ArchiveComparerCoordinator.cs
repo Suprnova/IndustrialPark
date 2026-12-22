@@ -26,6 +26,11 @@ public readonly record struct ArchiveComparerValidationResult(
     bool IsValid,
     string WarningMessage);
 
+public readonly record struct ArchiveComparerEditorState(
+    object Archive,
+    bool IsBusyOrClosing = false,
+    bool IsDisposed = false);
+
 public readonly record struct DeltaSaveDialogDefaults(
     string DefaultExtension,
     string FileName);
@@ -54,6 +59,9 @@ public static class ArchiveComparerCoordinator
         return new ArchiveComparerSelectionDefaults(0, 1, true);
     }
 
+    public static bool IsEditorSelectable(ArchiveComparerEditorState state) =>
+        state.Archive != null && !state.IsBusyOrClosing && !state.IsDisposed;
+
     public static ArchiveComparerValidationResult ValidateSelection(object source, object destination)
     {
         if (source == null || destination == null)
@@ -61,6 +69,67 @@ public static class ArchiveComparerCoordinator
 
         if (ReferenceEquals(source, destination))
             return new ArchiveComparerValidationResult(false, "The source and destination archives must be different.");
+
+        return new ArchiveComparerValidationResult(true, null);
+    }
+
+    public static ArchiveComparerValidationResult ValidateSelection(
+        ArchiveComparerEditorState source,
+        ArchiveComparerEditorState destination)
+    {
+        if (source.IsDisposed || destination.IsDisposed)
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archive editors have been closed. Reopen the Archive Comparer to refresh the archive list.");
+
+        if (source.IsBusyOrClosing || destination.IsBusyOrClosing)
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archive editors are busy or closing. Wait for the current operation to finish and try again.");
+
+        return ValidateSelection(source.Archive, destination.Archive);
+    }
+
+    public static ArchiveComparerValidationResult RevalidateSelectionAfterDialog(
+        bool isOperationRunning,
+        object expectedSourceArchive,
+        ArchiveComparerEditorState currentSource,
+        object expectedDestinationArchive,
+        ArchiveComparerEditorState currentDestination)
+    {
+        if (isOperationRunning)
+            return new ArchiveComparerValidationResult(
+                false,
+                "An archive comparison or delta export is already in progress.");
+
+        if (currentSource.IsDisposed || currentDestination.IsDisposed)
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archive editors were closed while the dialog was open.");
+
+        if (currentSource.IsBusyOrClosing || currentDestination.IsBusyOrClosing)
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archive editors became busy or started closing while the dialog was open.");
+
+        if (expectedSourceArchive == null ||
+            expectedDestinationArchive == null ||
+            currentSource.Archive == null ||
+            currentDestination.Archive == null)
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archives are no longer open.");
+
+        if (!ReferenceEquals(currentSource.Archive, expectedSourceArchive) ||
+            !ReferenceEquals(currentDestination.Archive, expectedDestinationArchive))
+            return new ArchiveComparerValidationResult(
+                false,
+                "One or more selected archives changed while the dialog was open. Try again with the updated selection.");
+
+        if (ReferenceEquals(currentSource.Archive, currentDestination.Archive))
+            return new ArchiveComparerValidationResult(
+                false,
+                "The source and destination archives must be different.");
 
         return new ArchiveComparerValidationResult(true, null);
     }
