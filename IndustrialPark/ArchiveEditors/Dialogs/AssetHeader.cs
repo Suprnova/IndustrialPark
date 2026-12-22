@@ -323,7 +323,7 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog();
-            if (openFileDialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(openFileDialog.FileName))
+            if (openFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) != DialogResult.OK || string.IsNullOrEmpty(openFileDialog.FileName))
                 return;
 
             if (!CanStartRawDataImport(isLoadingRawData, IsDisposed, Disposing, loadCtsDisposed))

@@ -101,7 +101,7 @@ public partial class ArchiveEditor
                         Filter = "HIP/HOP Files|*.hip;*.hop",
                         Title = "Please choose a HIP or HOP file"
                     };
-                    return openFile.ShowDialog(this) == DialogResult.OK ? openFile.FileName : null;
+                    return openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK ? openFile.FileName : null;
                 },
                 getOpenArchiveFilePaths: () => Program.ArchiveEditors.Select(ae => ae.GetCurrentFilePath()),
                 confirmDuplicateFile: fileName => MessageBox.Show(
@@ -254,7 +254,7 @@ public partial class ArchiveEditor
                     Filter = "HIP/HOP Files|*.hip;*.hop",
                     Title = "Please choose a HIP or HOP file to save as"
                 };
-                return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                return saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK
                     ? (true, saveFileDialog.FileName)
                     : (false, (string)null);
             },
