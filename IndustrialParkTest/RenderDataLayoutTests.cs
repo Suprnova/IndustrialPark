@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using IndustrialPark;
 using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
@@ -496,6 +497,57 @@ namespace IndustrialParkTest
             string path = Path.Combine(AppContext.BaseDirectory, "Resources", "SharpDX", "Shader_FogLight.hlsl");
             using var shader = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(path, entryPoint, profile);
             Assert.NotNull(shader.Bytecode);
+        }
+
+        [Fact]
+        public void FogLightShader_EnforcesGuardedAlphaDiscardInBaseAndDualPixelShaders()
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "Resources", "SharpDX", "Shader_FogLight.hlsl");
+            string source = File.ReadAllText(path);
+
+            // Strip comments so commented-out discard checks cannot satisfy the contract.
+            string stripped = Regex.Replace(source, @"//[^\r\n]*|/\*[\s\S]*?\*/", string.Empty);
+
+            string shouldDiscardBody = ExtractFunctionBody(stripped, "ShouldDiscard");
+            Assert.Contains("dot(color, color) == 0", shouldDiscardBody);
+            Assert.Contains("AlphaDiscard > 0.0", shouldDiscardBody);
+            Assert.Contains("!(color.a > AlphaDiscard)", shouldDiscardBody);
+
+            string finishPsBody = ExtractFunctionBody(stripped, "FinishPS");
+            int finishDiscardIndex = finishPsBody.IndexOf("ShouldDiscard(finalColor)", StringComparison.Ordinal);
+            int finishFogIndex = finishPsBody.IndexOf("FogEnable && !IgnoreFog", StringComparison.Ordinal);
+            Assert.True(finishDiscardIndex >= 0, "FinishPS must check ShouldDiscard(finalColor).");
+            Assert.Contains("discard;", finishPsBody);
+            Assert.True(finishFogIndex > finishDiscardIndex, "FinishPS must discard before fog blending.");
+
+            string psDualBody = ExtractFunctionBody(stripped, "PS_Dual");
+            int dualDiscardIndex = psDualBody.IndexOf("ShouldDiscard(baseColor)", StringComparison.Ordinal);
+            int dualSampleIndex = psDualBody.IndexOf("dualTexture.Sample", StringComparison.Ordinal);
+            Assert.True(dualDiscardIndex >= 0, "PS_Dual must check ShouldDiscard(baseColor).");
+            Assert.Contains("discard;", psDualBody);
+            Assert.True(dualSampleIndex > dualDiscardIndex, "PS_Dual must discard before sampling dualTexture.");
+        }
+
+        private static string ExtractFunctionBody(string source, string functionName)
+        {
+            var match = Regex.Match(source, $@"\b{Regex.Escape(functionName)}\s*\([^)]*\)[^{{]*\{{");
+            Assert.True(match.Success, $"Could not find function '{functionName}' in Shader_FogLight.hlsl.");
+
+            int bodyStart = match.Index + match.Length;
+            int depth = 1;
+            for (int i = bodyStart; i < source.Length; i++)
+            {
+                if (source[i] == '{')
+                    depth++;
+                else if (source[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                        return source.Substring(bodyStart, i - bodyStart);
+                }
+            }
+
+            throw new Xunit.Sdk.XunitException($"Unterminated function body for '{functionName}'.");
         }
     }
 }

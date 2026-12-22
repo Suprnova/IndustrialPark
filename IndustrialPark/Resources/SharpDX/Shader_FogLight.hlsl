@@ -139,17 +139,17 @@ PS_DUAL_IN VS_Dual(VS_DUAL_IN input)
     return output;
 }
 
+bool ShouldDiscard(float4 color)
+{
+    return dot(color, color) == 0 || (AlphaDiscard > 0.0 && !(color.a > AlphaDiscard));
+}
+
 float4 FinishPS(float4 color, float fogfactor, float4 texel)
 {
     float4 finalColor = color * texel;
-	
-    // TODO
-	// Only testing the alpha channel causes certain tikis in movie to disappear
-	// We discard fully transparent pixels with no RGB values
-    if (dot(finalColor, finalColor) == 0)
+
+    if (ShouldDiscard(finalColor))
         discard;
-    //if (!(finalColor.a > AlphaDiscard))
-    //    discard;
 
     if (FogEnable && !IgnoreFog)
         finalColor.rgb = fogfactor * finalColor.rgb + (1.0 - fogfactor) * FogColor.rgb;
@@ -165,7 +165,7 @@ float4 PS(PS_IN input) : SV_Target
 float4 PS_Dual(PS_DUAL_IN input) : SV_Target
 {
     float4 baseColor = input.color * textureMap.Sample(textureSampler, input.texcoord);
-    if (dot(baseColor, baseColor) == 0)
+    if (ShouldDiscard(baseColor))
         discard;
     float4 color = dualTexture.Sample(dualSampler, input.dualCoord);
     if (FogEnable && !IgnoreFog)
