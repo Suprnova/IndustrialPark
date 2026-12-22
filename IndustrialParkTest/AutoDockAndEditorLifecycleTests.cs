@@ -1101,7 +1101,7 @@ public class AutoDockAndEditorLifecycleTests
                 var host1 = CreateDockableTextHost(0x89000001u, "MULTI_TEXT_1");
                 var host2 = CreateDockableTextHost(0x89000002u, "MULTI_TEXT_2");
 
-                // 1. Null MainForm opens cleanly and direct Dispose() unregisters.
+                // 1. Null MainForm opens cleanly as unowned and direct Dispose() unregisters.
                 Program.MainForm = null;
                 manager.OpenMultiAssetEditor([host1, host2], null);
                 Assert.Single(multiEditors);
@@ -1112,26 +1112,316 @@ public class AutoDockAndEditorLifecycleTests
                 Assert.Empty(multiEditors);
                 Assert.True(editor1.IsDisposed);
 
-                // 2. Disposed MainForm falls back to Show() without throwing, and direct Dispose() unregisters.
+                // 2. Disposed MainForm blocks opening.
                 var disposedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
                 MarkControlDisposed(disposedMainForm);
                 Assert.True(disposedMainForm.IsDisposed);
 
                 Program.MainForm = disposedMainForm;
                 manager.OpenMultiAssetEditor([host1, host2], null);
-                Assert.Single(multiEditors);
-                var editor2 = multiEditors[0];
-                Assert.Null(editor2.Owner);
-
-                editor2.Dispose();
                 Assert.Empty(multiEditors);
-                Assert.True(editor2.IsDisposed);
+
+                // 3. Closing MainForm blocks opening.
+                var closingMainForm = CreateClosingMainForm();
+                Assert.True(closingMainForm.IsClosingOrShuttingDown);
+
+                Program.MainForm = closingMainForm;
+                manager.OpenMultiAssetEditor([host1, host2], null);
+                Assert.Empty(multiEditors);
             }
             finally
             {
                 Program.MainForm = previousMainForm;
             }
         });
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task OpenInternalEditor_FindOpenableHostsByAssetId_SkipsBusyAndClosingArchives()
+    {
+        const uint sharedAssetId = 0x89000021u;
+
+        var idleArchive = CreateHeadlessArchiveWithTextHost(sharedAssetId, "IDLE_HOST", out var idleHost);
+        var closingArchive = CreateHeadlessArchiveWithTextHost(sharedAssetId, "CLOSING_HOST", out _);
+        var busyArchive = CreateHeadlessArchiveWithTextHost(sharedAssetId, "BUSY_HOST", out _);
+
+        var idleEditor = CreateHeadlessArchiveEditor(idleArchive);
+        var closingEditor = CreateHeadlessArchiveEditor(closingArchive, markClosing: true);
+        var busyEditor = CreateHeadlessArchiveEditor(busyArchive);
+        var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        typeof(ArchiveEditor).GetField("operationRunner", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(busyEditor, runner);
+
+        var started = new System.Threading.Tasks.TaskCompletionSource(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new System.Threading.Tasks.TaskCompletionSource(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeOp = runner.RunAsync(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        }, cancellationToken: TestContext.Current.CancellationToken);
+        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        try
+        {
+            Assert.False(idleEditor.IsBusyOrClosing);
+            Assert.True(closingEditor.IsBusyOrClosing);
+            Assert.True(busyEditor.IsBusyOrClosing);
+
+            var found = AssetEditorManager.FindOpenableHostsByAssetId(
+                [null, closingEditor, busyEditor, idleEditor],
+                sharedAssetId).ToList();
+
+            var single = Assert.Single(found);
+            Assert.Same(idleHost, single);
+            Assert.Empty(AssetEditorManager.FindOpenableHostsByAssetId(null, sharedAssetId));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await activeOp;
+            runner.Dispose();
+            idleArchive.Dispose();
+            closingArchive.Dispose();
+            busyArchive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void OpenMultiAssetEditor_GuardsEmptyHostsNonLiveMainFormAndBusyArchives()
+    {
+        var previousMainForm = Program.MainForm;
+        var previousArchiveManager = Program.ArchiveManager;
+        try
+        {
+            var manager = new AssetEditorManager();
+            var multiEditorsField = typeof(AssetEditorManager).GetField("multiInternalEditors", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(multiEditorsField);
+            var multiEditors = (List<InternalMultiAssetEditor>)multiEditorsField.GetValue(manager);
+            Assert.NotNull(multiEditors);
+
+            var detachedHost = CreateDockableTextHost(0x89000030u, "DETACHED_MULTI");
+
+            // Null/empty host lists return early without opening.
+            Program.MainForm = null;
+            Program.ArchiveManager = null;
+            manager.OpenMultiAssetEditor((IEnumerable<AssetHost>)null, null);
+            manager.OpenMultiAssetEditor(Array.Empty<AssetHost>(), null);
+            manager.OpenMultiAssetEditor((IEnumerable<IndustrialPark.Assets.Asset>)null, null);
+            Assert.Empty(multiEditors);
+
+            // Disposed and closing MainForm block before creating InternalMultiAssetEditor.
+            var disposedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            MarkControlDisposed(disposedMainForm);
+            Program.MainForm = disposedMainForm;
+            manager.OpenMultiAssetEditor([detachedHost], null);
+            Assert.Empty(multiEditors);
+
+            var closingMainForm = CreateClosingMainForm();
+            Program.MainForm = closingMainForm;
+            manager.OpenMultiAssetEditor([detachedHost], null);
+            Assert.Empty(multiEditors);
+
+            // ArchiveEditor guard: detached hosts pass when ArchiveManager is null or does not own them,
+            // while busy/closing/disposed resolved ArchiveEditors block opening.
+            Assert.True(AssetEditorManager.CanOpenMultiAssetEditorForArchives([detachedHost], explicitArchive: null, archiveManager: null));
+
+            using var idleArchive = CreateHeadlessArchiveWithTextHost(0x89000031u, "LIVE_ARCH_HOST", out var idleHost);
+            using var busyArchive = CreateHeadlessArchiveWithTextHost(0x89000032u, "BUSY_ARCH_HOST", out var busyHost);
+            var idleEditor = CreateHeadlessArchiveEditor(idleArchive);
+            var busyEditor = CreateHeadlessArchiveEditor(busyArchive, markClosing: true);
+
+            var archiveManager = (ArchiveEditorManager)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditorManager));
+            typeof(ArchiveEditorManager).GetField(nameof(ArchiveEditorManager.ArchiveEditors), BindingFlags.Instance | BindingFlags.Public)!
+                .SetValue(archiveManager, new List<ArchiveEditor> { idleEditor, busyEditor });
+
+            Assert.True(AssetEditorManager.CanOpenMultiAssetEditorForArchives([detachedHost], explicitArchive: null, archiveManager));
+            Assert.True(AssetEditorManager.CanOpenMultiAssetEditorForArchives([idleHost], explicitArchive: null, archiveManager));
+            Assert.False(AssetEditorManager.CanOpenMultiAssetEditorForArchives([idleHost, busyHost], explicitArchive: null, archiveManager));
+            Assert.False(AssetEditorManager.CanOpenMultiAssetEditorForArchives([detachedHost], explicitArchive: busyArchive, archiveManager));
+
+            Program.MainForm = null;
+            Program.ArchiveManager = archiveManager;
+            manager.OpenMultiAssetEditor([idleHost, busyHost], null);
+            Assert.Empty(multiEditors);
+        }
+        finally
+        {
+            Program.MainForm = previousMainForm;
+            Program.ArchiveManager = previousArchiveManager;
+        }
+    }
+
+    private sealed class FakeReportDialog
+    {
+        public bool IsDisposed { get; set; }
+        public int ShowCount { get; private set; }
+        public int CloseCount { get; private set; }
+        public int DisposeCount { get; private set; }
+        public IWin32Window LastOwner { get; private set; }
+        public bool ThrowOnShow { get; set; }
+
+        public void Show(IWin32Window owner)
+        {
+            ShowCount++;
+            LastOwner = owner;
+            if (ThrowOnShow)
+                throw new InvalidOperationException("report show failed");
+        }
+
+        public void Close()
+        {
+            CloseCount++;
+        }
+
+        public void Dispose()
+        {
+            DisposeCount++;
+            IsDisposed = true;
+        }
+    }
+
+    private sealed class StubReportOwner(IntPtr handle) : IWin32Window
+    {
+        public IntPtr Handle => handle;
+    }
+
+    [Fact]
+    public void ArchiveEditor_ReportDialogHelper_GuardsBusyOrShutdownReplacesPreviousAndRollsBackOnShowFailure()
+    {
+        FakeReportDialog slot = null;
+        var created = new List<FakeReportDialog>();
+        var liveOwner = new StubReportOwner(new IntPtr(0x4321));
+
+        bool InvokeShow(bool isBusyOrClosing, MainForm mainForm, IWin32Window resolvedOwner, bool throwOnShow = false) =>
+            ArchiveEditor.TryShowReportDialog(
+                ref slot,
+                isBusyOrClosing: isBusyOrClosing,
+                mainForm: mainForm,
+                resolveOwner: () => resolvedOwner,
+                createDialog: () =>
+                {
+                    var dialog = new FakeReportDialog { ThrowOnShow = throwOnShow };
+                    created.Add(dialog);
+                    return dialog;
+                },
+                showDialog: (d, owner) => d.Show(owner),
+                isDisposed: d => d.IsDisposed,
+                closeDialog: d => d.Close(),
+                disposeDialog: d => d.Dispose());
+
+        // 1. Busy/closing ArchiveEditor blocks display.
+        Assert.False(InvokeShow(isBusyOrClosing: true, mainForm: null, resolvedOwner: liveOwner));
+        Assert.Empty(created);
+        Assert.Null(slot);
+
+        // 2. Disposed or closing MainForm blocks display.
+        var disposedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        MarkControlDisposed(disposedMainForm);
+        Assert.False(InvokeShow(isBusyOrClosing: false, mainForm: disposedMainForm, resolvedOwner: liveOwner));
+
+        var closingMainForm = CreateClosingMainForm();
+        Assert.False(InvokeShow(isBusyOrClosing: false, mainForm: closingMainForm, resolvedOwner: liveOwner));
+        Assert.Empty(created);
+        Assert.Null(slot);
+
+        // 3. Null MainForm (unowned/standalone) displays and tracks the dialog.
+        Assert.True(InvokeShow(isBusyOrClosing: false, mainForm: null, resolvedOwner: liveOwner));
+        Assert.Single(created);
+        Assert.Same(created[0], slot);
+        Assert.Equal(1, created[0].ShowCount);
+        Assert.Same(liveOwner, created[0].LastOwner);
+
+        // 4. Showing a replacement closes and disposes the previous dialog.
+        Assert.True(InvokeShow(isBusyOrClosing: false, mainForm: null, resolvedOwner: null));
+        Assert.Equal(2, created.Count);
+        Assert.Equal(1, created[0].CloseCount);
+        Assert.Equal(1, created[0].DisposeCount);
+        Assert.True(created[0].IsDisposed);
+        Assert.Same(created[1], slot);
+        Assert.Null(created[1].LastOwner);
+
+        // 5. Show failure disposes the new dialog and leaves the slot null.
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeShow(isBusyOrClosing: false, mainForm: null, resolvedOwner: liveOwner, throwOnShow: true));
+        Assert.Equal(3, created.Count);
+        Assert.Equal(1, created[1].CloseCount);
+        Assert.Equal(1, created[1].DisposeCount);
+        Assert.Equal(1, created[2].DisposeCount);
+        Assert.True(created[2].IsDisposed);
+        Assert.Null(slot);
+    }
+
+    [Fact]
+    public void ArchiveEditor_DisposeEditorUiResources_ClearsVerifyAndConvertReportDialogs()
+    {
+        var editor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        var verifyDialog = (ScrollableMessageBox)RuntimeHelpers.GetUninitializedObject(typeof(ScrollableMessageBox));
+        var convertDialog = (ScrollableMessageBox)RuntimeHelpers.GetUninitializedObject(typeof(ScrollableMessageBox));
+        MarkControlDisposed(verifyDialog);
+        MarkControlDisposed(convertDialog);
+
+        var verifyField = typeof(ArchiveEditor).GetField("verifyResult", BindingFlags.Instance | BindingFlags.NonPublic);
+        var convertField = typeof(ArchiveEditor).GetField("convertResult", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(verifyField);
+        Assert.NotNull(convertField);
+
+        verifyField.SetValue(editor, verifyDialog);
+        convertField.SetValue(editor, convertDialog);
+
+        editor.DisposeEditorUiResources();
+
+        Assert.Null(verifyField.GetValue(editor));
+        Assert.Null(convertField.GetValue(editor));
+    }
+
+    private static MainForm CreateClosingMainForm()
+    {
+        var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        var coordinator = new MainFormAsyncLifecycleCoordinator();
+        coordinator.CancelShutdown();
+        typeof(MainForm).GetField("lifecycleCoordinator", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(mainForm, coordinator);
+        return mainForm;
+    }
+
+    private static IndustrialPark.Archives.Archive CreateHeadlessArchiveWithTextHost(uint assetId, string name, out AssetHost host)
+    {
+        var archive = new IndustrialPark.Archives.Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            fileDate: DateTime.UnixEpoch,
+            dateString: "0",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+        host = CreateDockableTextHost(assetId, name);
+        archive.AddNewAssetHost(host, archive.GetOrCreateLayerOfType(LayerType.Default));
+        return archive;
+    }
+
+    private static ArchiveEditor CreateHeadlessArchiveEditor(
+        IndustrialPark.Archives.Archive archive,
+        bool markClosing = false)
+    {
+        var editor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        editor.archive = archive;
+
+        if (markClosing)
+        {
+            var coordinator = new ArchiveEditorTeardownCoordinator(
+                hasActiveOperation: () => false,
+                cancelOperations: () => { },
+                cancelAndDrainAsync: _ => System.Threading.Tasks.Task.CompletedTask,
+                disposeUiResources: () => { },
+                disposeArchiveAndSubscriptions: _ => { },
+                disposeCoordinators: () => { },
+                tryPostToUiThread: _ => false);
+            coordinator.BeginClosing();
+            typeof(ArchiveEditor).GetField("teardownCoordinator", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(editor, coordinator);
+        }
+
+        return editor;
     }
 
     [Fact]
