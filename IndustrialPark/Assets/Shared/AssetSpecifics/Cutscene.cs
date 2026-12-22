@@ -386,8 +386,9 @@ namespace IndustrialPark.Assets
 
         public CutsceneData[] CutsceneData { get; set; }
 
-        public TimeChunk(EndianReader reader)
+        public TimeChunk(EndianReader reader, GameVersion game)
         {
+            _game = game;
             StartTime = reader.ReadSingle();
             EndTime = reader.ReadSingle();
             uint numData = reader.ReadUInt32();

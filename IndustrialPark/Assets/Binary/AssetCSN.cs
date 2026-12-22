@@ -85,7 +85,7 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < TimeChunks.Length; i++)
             {
                 reader.BaseStream.Position = CutsceneTime[i];
-                TimeChunks[i] = new TimeChunk(reader);
+                TimeChunks[i] = new TimeChunk(reader, game);
             }
         }
 
