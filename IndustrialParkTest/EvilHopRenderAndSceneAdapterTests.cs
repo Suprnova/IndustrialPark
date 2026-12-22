@@ -1261,6 +1261,30 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Equal(firstEntry.AlphaDiscard, incInfo.AlphaDiscard);
     }
 
+    [Theory]
+    [InlineData(GameVersion.BFBB, 0x00000004u, ZWriteMode.Disabled, false)]
+    [InlineData(GameVersion.BFBB, 0x00010008u, ZWriteMode.ZFirst, true)]
+    [InlineData(GameVersion.TSSM, 0x00000004u, ZWriteMode.Enabled, false)]
+    [InlineData(GameVersion.TSSM, 0x00010008u, ZWriteMode.Disabled, true)]
+    [InlineData(GameVersion.TSSM, 0x00020000u, ZWriteMode.ZFirst, false)]
+    public void BuildEntryDictionary_ReadsFlagsFromTheGamesOwnLayout(
+        GameVersion game, uint flags, ZWriteMode expectedZWriteMode, bool expectedIgnoreFog)
+    {
+        var modelId = new AssetId(0x1234);
+        var pipt = new PipeInfoTableAsset();
+        pipt.Entries.Add(new PipeInfoTableAsset.Entry
+        {
+            ModelId = modelId,
+            SubObjectBits = uint.MaxValue,
+            Flags = new PipeInfoTableAsset.RenderBehavior(flags)
+        });
+
+        PipeInfo info = Assert.Single(EvilHopPiptSceneDescriptor.BuildEntryDictionary(pipt, game)[modelId.Value]);
+
+        Assert.Equal(expectedZWriteMode, info.ZWriteMode);
+        Assert.Equal(expectedIgnoreFog, info.IgnoreFog);
+    }
+
     private sealed class StubBinaryEvilAsset(AssetType type) : EvilAsset(type);
 
     [Theory]

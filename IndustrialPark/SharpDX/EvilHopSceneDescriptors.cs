@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -54,17 +55,7 @@ internal sealed class EvilHopPiptSceneDescriptor : ISceneDescriptor
 
         foreach (PipeInfoTableAsset.Entry entry in pipt.Entries)
         {
-            PipeInfo pipeInfo = PipeInfo.Create(game);
-            pipeInfo.Model = entry.ModelId.Value;
-            pipeInfo.SubObjectBits.FlagValueInt = entry.SubObjectBits;
-            pipeInfo.SourceBlend = (BlendFactorType)(int)entry.Flags.SourceBlend;
-            pipeInfo.DestinationBlend = (BlendFactorType)(int)entry.Flags.DestinationBlend;
-            pipeInfo.LightingMode = (LightingMode)(int)entry.Flags.LightingMode;
-            pipeInfo.CullMode = (PiptCullMode)(int)entry.Flags.CullMode;
-            pipeInfo.ZWriteMode = (ZWriteMode)(int)entry.Flags.ZWriteMode;
-            pipeInfo.IgnoreFog = entry.Flags.IgnoreFog;
-            pipeInfo.AlphaDiscard = game >= GameVersion.Incredibles ? entry.AlphaDiscard : entry.Flags.AlphaCompare;
-
+            PipeInfo pipeInfo = TableManagerPiptAccess.ToLegacyPipeInfo(entry, game);
             if (!dict.TryGetValue(pipeInfo.Model, out List<PipeInfo> list))
             {
                 list = new List<PipeInfo>();

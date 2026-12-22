@@ -172,7 +172,7 @@ internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTabl
         }
     }
 
-    private static PipeInfo ToLegacyPipeInfo(PipeInfoTableAsset.Entry entry, GameVersion game)
+    internal static PipeInfo ToLegacyPipeInfo(PipeInfoTableAsset.Entry entry, GameVersion game)
     {
         PipeInfo pipeInfo = PipeInfo.Create(game);
         pipeInfo.Model = entry.ModelId.Value;
