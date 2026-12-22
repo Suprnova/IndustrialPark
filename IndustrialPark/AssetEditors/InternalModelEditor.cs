@@ -106,7 +106,9 @@ namespace IndustrialPark.ArchiveEditors
                 if (ModelEditorWorkflowCoordinator.CanStartEditorAction(
                         Lifecycle.IsClosed,
                         IsDisposed,
-                        progressCoordinator?.IsRunning ?? false))
+                        Disposing,
+                        progressCoordinator?.IsRunning ?? false,
+                        assetHost))
                 {
                     RefreshAtomicsBoxIfOpen();
                 }
@@ -133,9 +135,6 @@ namespace IndustrialPark.ArchiveEditors
 
         protected internal override bool IsModalActionBusy => progressCoordinator?.IsRunning ?? false;
 
-        internal bool CanContinueModalAction(long generation, AssetHost expectedHost) =>
-            base.CanContinueModalAction(new EditorModalContext(generation, expectedHost, archiveEditor?.archive));
-
         protected override void OnAssetReplaced()
         {
             CancelActiveModelImport();
@@ -160,7 +159,8 @@ namespace IndustrialPark.ArchiveEditors
             string statusMessage,
             Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> transformAsync,
             Action<(byte[] Data, RWVersion RenderWareVersion)> onAfterApply = null,
-            Action<Exception> onError = null) =>
+            Action<Exception> onError = null,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 title,
@@ -174,67 +174,92 @@ namespace IndustrialPark.ArchiveEditors
                     RefreshRwAnalyzeIfOpen();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunModelTransformWorkAsync(
             ModelTransformWorkItem workItem,
-            Action<(byte[] Data, RWVersion RenderWareVersion)> onAfterApply = null) =>
+            Action<(byte[] Data, RWVersion RenderWareVersion)> onAfterApply = null,
+            EditorModalContext? modalContext = null) =>
             RunModelTransformAsync(
                 workItem.Title,
                 workItem.StatusMessage,
                 workItem.WorkAsync,
                 onAfterApply: onAfterApply,
-                onError: ex => MessageBox.Show(this, $"{workItem.ErrorPrefix}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: ex => MessageBox.Show(this, $"{workItem.ErrorPrefix}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: modalContext);
 
         private async void buttonApplyVertexColors_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
             var (color, operation) = ApplyVertexColors.GetColor(this);
-            if (!color.HasValue || !CanContinueModalAction(generation, expectedHost))
+            if (!color.HasValue || !CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
-            await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateVertexColorTransformWork(asset, color.Value, operation));
+            await RunModelTransformWorkAsync(
+                ModelEditorWorkflowCoordinator.CreateVertexColorTransformWork(asset, color.Value, operation),
+                modalContext: context);
         }
 
         private async void buttonApplyRotation_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
             var factor = ApplyScale.GetVector(true, this);
-            if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
+            if (!factor.HasValue || !CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
-            await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateRotationTransformWork(asset, factor.Value));
+            await RunModelTransformWorkAsync(
+                ModelEditorWorkflowCoordinator.CreateRotationTransformWork(asset, factor.Value),
+                modalContext: context);
         }
 
         private async void buttonApplyScale_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
             var factor = ApplyScale.GetVector(false, this);
-            if (!factor.HasValue || !CanContinueModalAction(generation, expectedHost))
+            if (!factor.HasValue || !CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
-            await RunModelTransformWorkAsync(ModelEditorWorkflowCoordinator.CreateScaleTransformWork(asset, factor.Value));
+            await RunModelTransformWorkAsync(
+                ModelEditorWorkflowCoordinator.CreateScaleTransformWork(asset, factor.Value),
+                modalContext: context);
         }
 
         private async void buttonMaterialEditor_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
             if (!ModelEditorWorkflowCoordinator.TryReadValidatedMaterials(asset, out var currentMaterials, out var readError))
             {
                 MessageBox.Show(this, $"Unable to read model materials: {readError.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -242,12 +267,13 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             var materials = MaterialEffectEditor.GetMaterials(currentMaterials, this);
-            if (materials == null || !CanContinueModalAction(generation, expectedHost))
+            if (materials == null || !CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
             await RunModelTransformWorkAsync(
                 ModelEditorWorkflowCoordinator.CreateMaterialsTransformWork(asset, materials),
-                onAfterApply: _ => SetupTexturesBox());
+                onAfterApply: _ => SetupTexturesBox(),
+                modalContext: context);
         }
 
         private void checkBoxUseTemplates_CheckedChanged(object sender, EventArgs e)
@@ -286,7 +312,12 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonRWanalyze_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
             try

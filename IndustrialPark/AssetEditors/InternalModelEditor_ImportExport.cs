@@ -41,11 +41,20 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost,
+                    archiveEditor?.archive,
+                    requireArchive: true))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
+            if (context.ExpectedArchive is not Archive importArchive)
+                return;
+
             GameVersion game = importArchive.Game;
             Platform platform = importArchive.Platform;
             AssetType assetType = asset.assetType;
@@ -55,7 +64,7 @@ namespace IndustrialPark.ArchiveEditors
                 setBusy: busy =>
                 {
                     modelImportInProgress = busy;
-                    if (!Lifecycle.IsClosed && !IsDisposed)
+                    if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
                         Enabled = !busy;
                 },
                 acquireModelAsync: async () =>
@@ -70,7 +79,7 @@ namespace IndustrialPark.ArchiveEditors
                             assetType,
                             this,
                             importCts.Token,
-                            canShowUi: () => IsAssetCurrent(generation, expectedHost));
+                            canShowUi: () => IsAssetCurrent(context.Generation, context.ExpectedHost) && IsForArchive(context.ExpectedArchive));
                     }
                     finally
                     {
@@ -90,21 +99,25 @@ namespace IndustrialPark.ArchiveEditors
                     RefreshRwAnalyzeIfOpen();
                 },
                 onError: ex => MessageBox.Show(this, $"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                isDisposed: () => Lifecycle.IsClosed || IsDisposed,
-                canApply: () => IsAssetCurrent(generation, expectedHost));
+                isDisposed: () => Lifecycle.IsClosed || IsDisposed || Disposing,
+                canApply: () => IsAssetCurrent(context.Generation, context.ExpectedHost) && IsForArchive(context.ExpectedArchive));
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget(this);
 
-            if (!ok || !CanContinueModalAction(generation, expectedHost))
+            if (!ok || !CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
             using SaveFileDialog a = new SaveFileDialog()
@@ -116,7 +129,7 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (!CanContinueModalAction(generation, expectedHost))
+            if (!CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
                 return;
 
             string fileName = a.FileName;
@@ -125,7 +138,7 @@ namespace IndustrialPark.ArchiveEditors
             AssetType assetType = asset.assetType;
             bool exportTextures = checkBoxExportTextures.Checked;
             TextureArchiveReferenceSnapshot archiveTextures =
-                ModelEditorWorkflowCoordinator.CaptureExportTextureSnapshot(exportTextures, archiveEditor?.archive);
+                ModelEditorWorkflowCoordinator.CaptureExportTextureSnapshot(exportTextures, context.ExpectedArchive);
 
             await RunExportModelAsync(
                 assetName,
@@ -140,14 +153,16 @@ namespace IndustrialPark.ArchiveEditors
                     progress: p,
                     cancellationToken: ct),
                 warnings => MessageBox.Show(this, string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
-                ex => MessageBox.Show(this, $"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<IReadOnlyList<string>>> RunExportModelAsync(
             string assetName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<IReadOnlyList<string>>> exportAsync,
             Action<IReadOnlyList<string>> onWarnings,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Exporting Model",
@@ -159,7 +174,8 @@ namespace IndustrialPark.ArchiveEditors
                     if (warnings != null && warnings.Count > 0)
                         onWarnings?.Invoke(warnings);
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private void SetupCollButton()
         {
@@ -170,9 +186,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
+            EditorModalContext context = CaptureModalContext();
             byte[] originalData = asset.Data?.ToArray();
             string assetName = asset.assetName;
             GameVersion game = asset.game;
@@ -181,13 +203,15 @@ namespace IndustrialPark.ArchiveEditors
             await RunBuildCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
-                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
             string assetName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> buildAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Building Collision Tree",
@@ -201,16 +225,24 @@ namespace IndustrialPark.ArchiveEditors
                     RefreshRwAnalyzeIfOpen();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private async void removeCollPlgButton_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost))
                 return;
 
+            EditorModalContext context = CaptureModalContext();
             await RunModelTransformWorkAsync(
                 ModelEditorWorkflowCoordinator.CreateRemoveCollisionTreeWork(asset),
-                onAfterApply: _ => SetupCollButton());
+                onAfterApply: _ => SetupCollButton(),
+                modalContext: context);
         }
 
         internal bool ApplyImportedCollisionBytes(byte[] collBytes) =>
@@ -231,11 +263,17 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportColl_Click(object sender, EventArgs e)
         {
-            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning) || archiveEditor?.archive == null)
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    progressCoordinator.IsRunning,
+                    assetHost,
+                    archiveEditor?.archive,
+                    requireArchive: true))
                 return;
 
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
+            EditorModalContext context = CaptureModalContext();
 
             using OpenFileDialog openFile = new OpenFileDialog()
             {
@@ -245,7 +283,7 @@ namespace IndustrialPark.ArchiveEditors
             if (openFile.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (!CanContinueModalAction(generation, expectedHost) || archiveEditor?.archive is not Archive importArchive)
+            if (!CanContinueModalAction(context, requireArchive: true) || context.ExpectedArchive is not Archive importArchive)
                 return;
 
             string fileName = openFile.FileName;
@@ -255,14 +293,16 @@ namespace IndustrialPark.ArchiveEditors
                 importArchive,
                 Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
             Archive importArchive,
             string displayName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> convertAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Importing Collision Model",
@@ -271,6 +311,7 @@ namespace IndustrialPark.ArchiveEditors
                 initialProgress: OperationProgress.Indeterminate($"Converting {displayName}..."),
                 onSuccess: collBytes => ApplyImportedCollisionBytes(collBytes),
                 onError: onError,
-                expectedArchive: importArchive);
+                expectedArchive: importArchive,
+                modalContext: modalContext);
     }
 }

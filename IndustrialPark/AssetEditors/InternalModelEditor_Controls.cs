@@ -122,7 +122,12 @@ namespace IndustrialPark.ArchiveEditors
                 if (programChanging)
                     return;
 
-                if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(Lifecycle.IsClosed, IsDisposed, progressCoordinator.IsRunning))
+                if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                        Lifecycle.IsClosed,
+                        IsDisposed,
+                        Disposing,
+                        progressCoordinator.IsRunning,
+                        assetHost))
                 {
                     if (ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(Lifecycle.IsClosed, IsDisposed, executed: false, canceled: false, applied: false))
                         RestoreOrRefreshAtomicSelector(cb, index);
@@ -143,6 +148,7 @@ namespace IndustrialPark.ArchiveEditors
                     return;
                 }
 
+                EditorModalContext context = CaptureModalContext();
                 byte[] originalData = asset.Data?.ToArray();
                 string assetName = asset.assetName;
                 bool applied = false;
@@ -158,7 +164,8 @@ namespace IndustrialPark.ArchiveEditors
                         refreshedOnError = true;
                         RefreshAtomicsBoxIfOpen();
                         MessageBox.Show(this, $"Unable to update atomic flags: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    });
+                    },
+                    modalContext: context);
 
                 if (!refreshedOnError && ModelEditorWorkflowCoordinator.ShouldRefreshAtomicFlagsUi(
                         Lifecycle.IsClosed,
