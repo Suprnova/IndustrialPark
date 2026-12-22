@@ -183,7 +183,7 @@ public class EvilHopRenderAndSceneAdapterTests
     [InlineData(AssetType.Trigger, typeof(EvilHopTriggerEntityRenderAdapter))]
     [InlineData(AssetType.UI, typeof(EvilHopUiEntityRenderAdapter))]
     [InlineData(AssetType.UIFont, typeof(EvilHopUiEntityRenderAdapter))]
-    [InlineData(AssetType.Villain, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.Villain, typeof(EvilHopVillainEntityRenderAdapter))]
     public void DefaultAssetAdapterFactory_All15EntityAssetTypes_CreateNativeEvilHopAdapters(AssetType assetType, Type expectedAdapterType)
     {
         GameVersion game = assetType is AssetType.Hangable or AssetType.Pendulum or AssetType.Villain
@@ -1503,10 +1503,16 @@ public class EvilHopRenderAndSceneAdapterTests
                 hosts[host.AssetID] = host;
         }
 
+        public int TryGetHostCalls { get; private set; }
+
         public bool AssetExists(uint assetID) => hosts.ContainsKey(assetID);
         public bool ContainsAssetInOpenArchives(uint assetID) => hosts.ContainsKey(assetID);
         public string GetAssetName(uint assetID) => hosts.TryGetValue(assetID, out var host) ? host.AssetName : $"0x{assetID:X8}";
-        public bool TryGetHost(uint assetID, out AssetHost host) => hosts.TryGetValue(assetID, out host);
+        public bool TryGetHost(uint assetID, out AssetHost host)
+        {
+            TryGetHostCalls++;
+            return hosts.TryGetValue(assetID, out host);
+        }
         public bool TryGetAsset(uint assetID, out Asset asset) { asset = null; return false; }
         public bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset { asset = null; return false; }
     }
@@ -1831,6 +1837,284 @@ public class EvilHopRenderAndSceneAdapterTests
         finally
         {
             EntityRenderAdapter.MovementPreview = previousMovementPreview;
+        }
+    }
+
+    [Fact]
+    public void EvilHopVillainEntityRenderAdapter_CachesMovePointParametersAcrossFramesWithoutContextChurn()
+    {
+        const uint childMvptId = 0x96000001u;
+        const uint rootMvptId = 0x96000002u;
+
+        var childMvpt = new MovePointAsset
+        {
+            Id = new AssetId(childMvptId),
+            Name = "EVIL_CHILD_MVPT",
+            Position = new System.Numerics.Vector3(10f, 2f, 3f),
+            ZoneRadius = 5f
+        };
+        var rootMvpt = new MovePointAsset
+        {
+            Id = new AssetId(rootMvptId),
+            Name = "EVIL_ROOT_MVPT",
+            Position = System.Numerics.Vector3.Zero,
+            ZoneRadius = -1f
+        };
+        rootMvpt.SiblingIds.Add(childMvpt.Id);
+
+        var context = new StubArchiveContext(
+            AssetHost.FromEvilHop(rootMvpt, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(childMvpt, GameVersion.BFBB, Platform.GameCube));
+
+        var villain = new VillainAsset
+        {
+            Id = new AssetId(0x96000003u),
+            Name = "EVIL_CACHED_VIL",
+            Position = new System.Numerics.Vector3(1f, 2f, 3f),
+            Scale = System.Numerics.Vector3.One,
+            MovePointId = new AssetId(rootMvptId)
+        };
+        var villainHost = AssetHost.FromEvilHop(villain, GameVersion.N100F, Platform.GameCube);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
+            EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
+
+        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+            adapter.CalculateTransformation(sharpRenderer);
+
+            Assert.Equal(rootMvptId, adapter.CachedMovePointId);
+            Assert.True(adapter.HasCachedMovePoint);
+            int callsAfterReset = context.TryGetHostCalls;
+            Assert.True(callsAfterReset > 0);
+
+            for (int frame = 0; frame < 10; frame++)
+            {
+                adapter.UpdateMovementPreview(1.0);
+                Matrix previewWorld = adapter.LocalWorld(sharpRenderer);
+                Assert.Equal(2f, previewWorld.M42, precision: 3);
+                Assert.True(adapter.IsTransformCacheValid(sharpRenderer));
+            }
+
+            Assert.Equal(callsAfterReset, context.TryGetHostCalls);
+
+            childMvpt.ZoneRadius = 10f;
+            adapter.ResetMovementPreview();
+            Assert.True(context.TryGetHostCalls > callsAfterReset);
+
+            adapter.UpdateMovementPreview(1.0); // localFrameCounter == 0 => cos(0)=1, sin(0)=0
+            Matrix updatedWorld = adapter.LocalWorld(sharpRenderer);
+            Assert.Equal(20f, updatedWorld.TranslationVector.X, precision: 3);
+            Assert.Equal(2f, updatedWorld.TranslationVector.Y, precision: 3);
+            Assert.Equal(3f, updatedWorld.TranslationVector.Z, precision: 3);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousPreview;
+        }
+    }
+
+    [Fact]
+    public void EvilHopVillainEntityRenderAdapter_InvalidatesOnMovePointIdMutationAndFallsBackToStaticWorldWhenCleared()
+    {
+        const uint mvpt1Id = 0x96000011u;
+        const uint mvpt2Id = 0x96000012u;
+
+        var mvpt1 = new MovePointAsset
+        {
+            Id = new AssetId(mvpt1Id),
+            Name = "EVIL_VIL_MVPT_1",
+            Position = new System.Numerics.Vector3(10f, 1f, 2f),
+            ZoneRadius = 3f
+        };
+        var mvpt2 = new MovePointAsset
+        {
+            Id = new AssetId(mvpt2Id),
+            Name = "EVIL_VIL_MVPT_2",
+            Position = new System.Numerics.Vector3(40f, 5f, -6f),
+            ZoneRadius = 7f
+        };
+
+        var context = new StubArchiveContext(
+            AssetHost.FromEvilHop(mvpt1, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(mvpt2, GameVersion.BFBB, Platform.GameCube));
+
+        var villain = new VillainAsset
+        {
+            Id = new AssetId(0x96000013u),
+            Name = "EVIL_MUTATING_VIL",
+            Position = new System.Numerics.Vector3(-4f, 8f, 12f),
+            Scale = System.Numerics.Vector3.One,
+            MovePointId = new AssetId(mvpt1Id)
+        };
+        var villainHost = AssetHost.FromEvilHop(villain, GameVersion.N100F, Platform.GameCube);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
+            EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
+
+        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+            adapter.CalculateTransformation(sharpRenderer);
+            adapter.UpdateMovementPreview(1.0); // localFrameCounter == 0
+
+            Matrix firstWorld = adapter.LocalWorld(sharpRenderer);
+            Assert.Equal(13f, firstWorld.TranslationVector.X, precision: 3);
+            Assert.Equal(1f, firstWorld.TranslationVector.Y, precision: 3);
+            Assert.Equal(2f, firstWorld.TranslationVector.Z, precision: 3);
+            Assert.True(adapter.IsTransformCacheValid(sharpRenderer));
+
+            // Mutating MovePointId invalidates transform cache and recomputes from mvpt2.
+            villain.MovePointId = new AssetId(mvpt2Id);
+            Assert.False(adapter.IsTransformCacheValid(sharpRenderer));
+
+            Matrix secondWorld = adapter.LocalWorld(sharpRenderer);
+            Assert.Equal(mvpt2Id, adapter.CachedMovePointId);
+            Assert.True(adapter.HasCachedMovePoint);
+            Assert.Equal(47f, secondWorld.TranslationVector.X, precision: 3);
+            Assert.Equal(5f, secondWorld.TranslationVector.Y, precision: 3);
+            Assert.Equal(-6f, secondWorld.TranslationVector.Z, precision: 3);
+            Assert.True(adapter.IsTransformCacheValid(sharpRenderer));
+
+            // Clearing MovePointId invalidates cache and falls back to static World.
+            villain.MovePointId = new AssetId(0);
+            Assert.False(adapter.IsTransformCacheValid(sharpRenderer));
+
+            Matrix clearedWorld = adapter.LocalWorld(sharpRenderer);
+            Assert.Equal(adapter.World, clearedWorld);
+            Assert.Equal(0u, adapter.CachedMovePointId);
+            Assert.False(adapter.HasCachedMovePoint);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousPreview;
+        }
+    }
+
+    [Fact]
+    public void EvilHopVillainEntityRenderAdapter_LocalWorld_WhenMovementPreviewIsFalse_PreservesCachedMovePointState()
+    {
+        const uint mvptId = 0x96000021u;
+
+        var mvpt = new MovePointAsset
+        {
+            Id = new AssetId(mvptId),
+            Name = "EVIL_VIL_PRESERVE_MVPT",
+            Position = new System.Numerics.Vector3(12f, 3f, 4f),
+            ZoneRadius = 5f
+        };
+        var context = new StubArchiveContext(
+            AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube));
+
+        var villain = new VillainAsset
+        {
+            Id = new AssetId(0x96000022u),
+            Name = "EVIL_PRESERVE_VIL",
+            Position = new System.Numerics.Vector3(1f, 2f, 3f),
+            Scale = System.Numerics.Vector3.One,
+            MovePointId = new AssetId(mvptId)
+        };
+        var villainHost = AssetHost.FromEvilHop(villain, GameVersion.N100F, Platform.GameCube);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
+            EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
+
+        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            adapter.CalculateTransformation(sharpRenderer);
+
+            Assert.Equal(mvptId, adapter.CachedMovePointId);
+            Assert.True(adapter.HasCachedMovePoint);
+            int generationBefore = adapter.TransformGeneration;
+
+            EntityRenderAdapter.MovementPreview = false;
+            for (int i = 0; i < 3; i++)
+            {
+                Matrix nonPreviewWorld = adapter.LocalWorld(sharpRenderer);
+                Assert.Equal(adapter.World, nonPreviewWorld);
+                Assert.Equal(mvptId, adapter.CachedMovePointId);
+                Assert.True(adapter.HasCachedMovePoint);
+                Assert.Equal(generationBefore, adapter.TransformGeneration);
+            }
+
+            EntityRenderAdapter.MovementPreview = true;
+            villain.MovePointId = new AssetId(0);
+            Matrix previewClearedWorld = adapter.LocalWorld(sharpRenderer);
+            Assert.Equal(adapter.World, previewClearedWorld);
+            Assert.Equal(0u, adapter.CachedMovePointId);
+            Assert.False(adapter.HasCachedMovePoint);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousPreview;
+        }
+    }
+
+    [Fact]
+    public void EvilHopDupcRenderAdapter_DelegatesToEvilHopVillainEntityRenderAdapterForMovePointPreview()
+    {
+        const uint mvptId = 0x96000031u;
+
+        var mvpt = new MovePointAsset
+        {
+            Id = new AssetId(mvptId),
+            Name = "DUPC_DELEGATION_MVPT",
+            Position = new System.Numerics.Vector3(25f, 4f, -8f),
+            ZoneRadius = 6f
+        };
+        var context = new StubArchiveContext(
+            AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube));
+
+        var dupc = new DuplicatorAsset
+        {
+            Id = new AssetId(0x96000032u),
+            Name = "DUPC_DELEGATION"
+        };
+        dupc.Template.Position = new System.Numerics.Vector3(2f, 3f, 4f);
+        dupc.Template.Scale = System.Numerics.Vector3.One;
+        dupc.Template.MovePointId = new AssetId(mvptId);
+
+        var dupcHost = AssetHost.FromEvilHop(dupc, GameVersion.BFBB, Platform.GameCube);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var adapter = new EvilHopDupcRenderAdapter(dupcHost, dupc, assetRenderer, context);
+        var inner = Assert.IsType<EvilHopVillainEntityRenderAdapter>(adapter.InnerAdapter);
+
+        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            adapter.CalculateTransformation(sharpRenderer);
+            Assert.Equal(mvptId, inner.CachedMovePointId);
+            Assert.True(inner.HasCachedMovePoint);
+
+            EntityRenderAdapter.MovementPreview = true;
+            adapter.UpdateMovementPreview(1.0); // localFrameCounter == 0 => cos(0)=1, sin(0)=0
+            Vector3 previewPos = adapter.LocalWorld(sharpRenderer).TranslationVector;
+            Assert.Equal(31f, previewPos.X, precision: 3);
+            Assert.Equal(4f, previewPos.Y, precision: 3);
+            Assert.Equal(-8f, previewPos.Z, precision: 3);
+
+            // Clearing template MovePointId and resetting falls back to static World.
+            dupc.Template.MovePointId = new AssetId(0);
+            adapter.ResetMovementPreview();
+            Assert.Equal(0u, inner.CachedMovePointId);
+            Assert.False(inner.HasCachedMovePoint);
+            Assert.Equal(adapter.World, adapter.LocalWorld(sharpRenderer));
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousPreview;
         }
     }
 }
