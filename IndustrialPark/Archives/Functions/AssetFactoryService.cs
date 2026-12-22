@@ -527,4 +527,19 @@ public static class AssetFactoryService
             entity.Model == 0)
             entity.Model = TemplateModelAssetID;
     }
+
+    public static void AssignDefaultModelToTemplate(AssetTemplate template, AssetHost host)
+    {
+        if (TemplateModelAssetID == 0 || host == null || !noModelTemplates.Contains(template))
+            return;
+
+        if (host.EvilHopAsset is EvilHop.Assets.EntityAsset evilEntity && evilEntity.Physical.ModelId.Value == 0)
+        {
+            evilEntity.Physical.ModelId = new EvilHop.Common.AssetId(TemplateModelAssetID);
+            return;
+        }
+
+        if (host.LegacyAsset is EntityAsset legacyEntity && legacyEntity.Model == 0)
+            legacyEntity.Model = TemplateModelAssetID;
+    }
 }

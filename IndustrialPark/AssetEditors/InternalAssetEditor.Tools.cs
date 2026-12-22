@@ -135,18 +135,15 @@ public partial class InternalAssetEditor
         if (host == null || archive == null || beginTransactionScope == null)
             return false;
 
-        var newAssets = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(host, archive.Platform, archive.ContainsAsset);
-        if (newAssets.Count == 0)
+        var newHosts = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(host, archive.Platform, archive.ContainsAsset, archive.FormatProfile);
+        if (newHosts.Count == 0)
             return false;
 
         List<AssetHost> addedHosts;
         using (beginTransactionScope())
         {
             var layer = archive.GetOrCreateLayerOfType(LayerType.Default);
-            addedHosts = archive.AddMultipleAssetHosts(
-                newAssets.Select(asset => AssetHost.FromLegacy(asset, archive.Platform, asset.alignment, archive.FormatProfile)),
-                layer,
-                false);
+            addedHosts = archive.AddMultipleAssetHosts(newHosts, layer, false);
         }
 
         if (addedHosts.Count == 0)

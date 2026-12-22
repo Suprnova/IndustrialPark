@@ -78,9 +78,9 @@ public class Archive : IDisposable
 
         if (addDefaultAssets)
         {
-            (var layers, var assets) = AssetFactory.GenerateDefaultAssets(session.Game, session.Platform);
+            (var layers, var hosts) = AssetFactory.GenerateDefaultAssetHosts(session.Game, session.Platform, session.FormatProfile);
             layerRepository.Add(layers);
-            assetRepository.AddHost(assets.Select(asset => CreateAssetHostForStorage(asset, session.Game, session.Platform, session.FormatProfile)));
+            assetRepository.AddHost(hosts);
         }
     }
 

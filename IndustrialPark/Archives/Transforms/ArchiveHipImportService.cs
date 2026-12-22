@@ -238,12 +238,12 @@ public sealed class ArchiveHipImportService
         return jspInfos;
     }
 
-    private List<(AssetHost Host, AssetSIMP Template)> MakeSimpHostsCore(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps)
+    private List<AssetHost> MakeSimpHostsCore(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
         ArgumentNullException.ThrowIfNull(models);
 
         int layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.Default);
-        var result = new List<(AssetHost Host, AssetSIMP Template)>();
+        var result = new List<AssetHost>();
 
         foreach (var model in models)
         {
@@ -252,29 +252,36 @@ public sealed class ArchiveHipImportService
             if (assetRepository.Contains(new AssetID(simpName)))
                 continue;
 
-            var simp = (AssetSIMP)AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, AssetTemplate.Simple_Object, simpName, Vector3.Zero, true)[0];
-            simp.Model = model.AssetID;
+            var createdHost = AssetFactory.GenerateTemplateHosts(
+                session.Game,
+                session.Platform,
+                assetRepository.Contains,
+                AssetTemplate.Simple_Object,
+                simpName,
+                Vector3.Zero,
+                ignoreNumber: true,
+                formatProfile: session.FormatProfile)[0];
+
+            var evilSimp = (EvilHop.Assets.SimpleObjectAsset)createdHost.EvilHopAsset;
+            evilSimp.Physical.ModelId = new EvilHop.Common.AssetId(model.AssetID);
 
             if (!visible)
-                simp.VisibilityFlags.FlagValueByte = 0;
+                evilSimp.EntityFlags = EvilHop.Assets.EntityFlags.None;
             if (!solid)
-                simp.CollType.FlagValueByte = 0;
+                evilSimp.Physical.Collision = EvilHop.Assets.SimpleObjectAsset.CollisionKind.None;
             if (ledgeGrabSimps)
-                simp.SolidityFlags.FlagValueByte = 0x82;
+                evilSimp.Physical.CollisionFlags = (EvilHop.Assets.CollisionFlags)0x82;
 
-            var createdHost = Archive.CreateAssetHostForStorage(simp, session.Game, session.Platform, session.FormatProfile);
             assetRepository.AddHost(createdHost);
             layerRepository.AddAsset(layerIndex, createdHost.AssetID);
-            result.Add((createdHost, simp));
+            result.Add(createdHost);
         }
 
         return result;
     }
 
     public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps) =>
-        MakeSimpHostsCore(models, visible, solid, ledgeGrabSimps)
-            .Select(entry => entry.Host)
-            .ToList();
+        MakeSimpHostsCore(models, visible, solid, ledgeGrabSimps);
 
     public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
@@ -284,7 +291,7 @@ public sealed class ArchiveHipImportService
             ? existing
             : AssetHost.FromLegacy(m, session.Platform, m.alignment));
         return MakeSimpHostsCore(modelHosts, visible, solid, ledgeGrabSimps)
-            .Select(entry => entry.Host.LegacyAsset ?? entry.Template)
+            .Select(host => host.LegacyAsset ?? AssetService.ConvertRecordToAsset(host.ToAssetRecord(session.Game, session.Platform), testBuild: false, out _, session.Game))
             .ToList();
     }
 

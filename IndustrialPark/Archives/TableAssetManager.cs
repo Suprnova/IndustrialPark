@@ -82,61 +82,15 @@ public class TableAssetManager
         var layerType = assetTemplate == AssetTemplate.Sound_Info ? LayerType.SoundTable : LayerType.Default;
         int layerIndex = layerRepository.GetOrCreateLayerOfType(layerType);
 
-        var templateAsset = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, assetTemplate)[0];
-        templateAsset.SetGame(session.Game);
-
-        AssetHost createdHost = CreateTableHost(assetType, templateAsset);
+        AssetHost createdHost = AssetFactory.GenerateTemplateHosts(
+            session.Game,
+            session.Platform,
+            assetRepository.Contains,
+            assetTemplate,
+            formatProfile: session.FormatProfile)[0];
         assetRepository.AddHost(createdHost);
         layerRepository.AddAsset(layerIndex, createdHost.AssetID);
         return createdHost;
-    }
-
-    private AssetHost CreateTableHost(AssetType assetType, Asset templateAsset)
-    {
-        var resolvedFlags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), session.Game, session.Platform);
-        templateAsset.flags = resolvedFlags;
-
-        if (EvilHopStoragePolicy.IsOptInAssetType(assetType)
-            && AssetSupport.Of(assetType, session.Game) == SupportState.Typed
-            && TryCreateEvilHopTableAsset(assetType, templateAsset, out EvilAsset evilAsset))
-        {
-            return AssetHost.FromEvilHop(
-                evilAsset,
-                session.Game,
-                session.Platform,
-                flags: resolvedFlags,
-                checksum: templateAsset.checksum,
-                alignment: templateAsset.alignment,
-                formatProfile: session.FormatProfile);
-        }
-
-        return AssetHost.FromLegacy(templateAsset, session.Platform, templateAsset.alignment, session.FormatProfile);
-    }
-
-    private static bool TryCreateEvilHopTableAsset(AssetType assetType, Asset templateAsset, out EvilAsset evilAsset)
-    {
-        evilAsset = assetType switch
-        {
-            AssetType.PipeInfoTable => new PipeInfoTableAsset(),
-            AssetType.CollisionTable => new CollisionTableAsset(),
-            AssetType.LODTable => new LODTableAsset(),
-            AssetType.SimpleShadowTable => new SimpleShadowTableAsset(),
-            AssetType.JawDataTable => new JawDataTableAsset(),
-            AssetType.SoundInfo => new SoundInfoAsset(),
-            _ => null
-        };
-
-        if (evilAsset == null)
-            return false;
-
-        evilAsset.Id = new AssetId(templateAsset.assetID);
-        evilAsset.Name = templateAsset.assetName ?? "";
-        evilAsset.FileName = templateAsset.assetFileName ?? "";
-        evilAsset.Physical.Flags = templateAsset.flags;
-        evilAsset.Physical.Checksum = unchecked((uint)templateAsset.checksum);
-        evilAsset.Physical.Alignment = templateAsset.alignment;
-        EvilHopSelfIdSync.Sync(evilAsset, evilAsset.Id, preserveExistingSpecialIds: false);
-        return true;
     }
 
     public void MergeTableAsset<T, U>(T asset) where T : ITableAsset<T, U>

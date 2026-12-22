@@ -453,9 +453,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
         {
             List<AssetHost> builtInHosts = generateBuiltInTemplate != null
                 ? generateBuiltInTemplate(game, platform, ContainsOrReserved, template, positions[i])
-                : AssetFactory.GenerateTemplate(game, platform, ContainsOrReserved, template, position: positions[i])
-                    .Select(a => Archive.CreateDefaultAssetHost(a, game, platform, formatProfile))
-                    .ToList();
+                : AssetFactory.GenerateTemplateHosts(game, platform, ContainsOrReserved, template, position: positions[i], formatProfile: formatProfile);
 
             if (builtInHosts == null || builtInHosts.Count == 0)
                 continue;

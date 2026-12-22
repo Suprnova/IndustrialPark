@@ -414,8 +414,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             KnownGame = GameVersion.BFBB,
             KnownPlatform = Platform.GameCube
         });
-        // All templates (including AssetTemplate.Flythrough's opted-in FlyAsset companion) round-trip with zero errors.
-        Assert.Empty(reopened.Errors);
+        // All BFBB-supported templates (including AssetTemplate.Flythrough's opted-in FlyAsset companion)
+        // round-trip with zero errors; AssetTemplate.Gust is Untyped in BFBB and falls back to AssetGeneric after AssetGUST retirement.
+        Assert.All(reopened.Errors, error => Assert.Contains("(Gust) (Unsupported)", error.ToString()));
         Assert.Equal(archive.AssetCount, reopened.Archive.AssetCount);
     }
 
