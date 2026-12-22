@@ -20,6 +20,15 @@ namespace IndustrialPark.Randomizer
     /// </summary>
     public sealed class EntityTransformPass
     {
+        private static readonly AssetType[] ScaleTypes =
+        [
+            AssetType.Boulder,
+            AssetType.Button,
+            AssetType.DestructibleObject,
+            AssetType.Platform,
+            AssetType.SimpleObject
+        ];
+
         private readonly IRandomizerArchiveContext context;
 
         public EntityTransformPass(IRandomizerArchiveContext context)
@@ -143,18 +152,9 @@ namespace IndustrialPark.Randomizer
 
         public bool ShuffleScales(RandomizerSettings settings)
         {
-            var types = new[]
-            {
-                AssetType.Boulder,
-                AssetType.Button,
-                AssetType.DestructibleObject,
-                AssetType.Platform,
-                AssetType.SimpleObject
-            };
-
-            var hosts = context.GetHostsWhere(h =>
-                Array.IndexOf(types, h.AssetType) >= 0 &&
-                !h.AssetName.Contains("track", StringComparison.OrdinalIgnoreCase));
+            var hosts = context.GetHostsByTypesWhere(
+                ScaleTypes,
+                h => !h.AssetName.Contains("track", StringComparison.OrdinalIgnoreCase));
 
             var committed = new List<AssetHost>();
             foreach (var host in hosts)

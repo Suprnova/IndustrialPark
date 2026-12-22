@@ -44,7 +44,7 @@ namespace IndustrialPark.Randomizer
 
         public bool ShufflePlaceableDynaColors(bool brightColors, bool strongColors)
         {
-            var hosts = context.GetHostsWhere(h => h.AssetKind.IsDynamic);
+            var hosts = context.GetHostsByType(AssetType.Dynamic);
             return context.MutateHosts<DynamicAsset, DynaEnemy>(
                 hosts,
                 (_, evilDynamic) =>
