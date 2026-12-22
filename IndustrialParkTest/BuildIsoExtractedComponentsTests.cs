@@ -793,6 +793,265 @@ public class BuildIsoExtractedComponentsTests
         Assert.Single(dirA.Nodes);
     }
 
+    [Fact]
+    public void BuildIsoTreeNodeHelper_GetCheckedNodes_And_CollectCheckedNodes_PreserveExactPreOrderAndFiltering()
+    {
+        var container = new TreeNode();
+        var root = new TreeNode("Game") { Tag = string.Empty, ImageIndex = 0, Checked = true };
+        var dirA = new TreeNode("dirA") { Tag = "dirA", ImageIndex = 0, Checked = true };
+        var subA1 = new TreeNode("subA1") { Tag = Path.Combine("dirA", "subA1"), ImageIndex = 0, Checked = false };
+        var deepChecked = new TreeNode("deep.hip") { Tag = Path.Combine("dirA", "subA1", "deep.hip"), ImageIndex = -1, Checked = true };
+        var deepUnchecked = new TreeNode("skip.hip") { Tag = Path.Combine("dirA", "subA1", "skip.hip"), ImageIndex = -1, Checked = false };
+        var emptyDir = new TreeNode("empty") { Tag = Path.Combine("dirA", "empty"), ImageIndex = 0, Checked = true };
+        var fileA = new TreeNode("a.hip") { Tag = Path.Combine("dirA", "a.hip"), ImageIndex = -1, Checked = true };
+        var dirB = new TreeNode("dirB") { Tag = "dirB", ImageIndex = 0, Checked = false };
+        var fileB = new TreeNode("b.hip") { Tag = Path.Combine("dirB", "b.hip"), ImageIndex = -1, Checked = false };
+        var rootFile = new TreeNode("root.elf") { Tag = "root.elf", ImageIndex = -1, Checked = true };
+
+        subA1.Nodes.Add(deepChecked);
+        subA1.Nodes.Add(deepUnchecked);
+        dirA.Nodes.Add(subA1);
+        dirA.Nodes.Add(emptyDir);
+        dirA.Nodes.Add(fileA);
+        dirB.Nodes.Add(fileB);
+        root.Nodes.Add(dirA);
+        root.Nodes.Add(dirB);
+        root.Nodes.Add(rootFile);
+        container.Nodes.Add(root);
+
+        TreeNode[] expectedChecked = [root, dirA, deepChecked, emptyDir, fileA, rootFile];
+        TreeNode[] expectedAll = [root, dirA, subA1, deepChecked, deepUnchecked, emptyDir, fileA, dirB, fileB, rootFile];
+
+        Assert.Equal(expectedChecked, BuildIsoTreeNodeHelper.GetCheckedNodes(container.Nodes));
+        Assert.Equal(expectedAll, BuildIsoTreeNodeHelper.GetCheckedNodes(container.Nodes, allNodes: true));
+
+        var sentinel = new TreeNode("sentinel");
+        var buffer = new List<TreeNode> { sentinel };
+        BuildIsoTreeNodeHelper.CollectCheckedNodes(container.Nodes, buffer);
+        Assert.Equal([sentinel, .. expectedChecked], buffer);
+
+        buffer.Clear();
+        BuildIsoTreeNodeHelper.CollectCheckedNodes(container.Nodes, buffer, allNodes: true);
+        Assert.Equal(expectedAll, buffer);
+    }
+
+    [Fact]
+    public void BuildIsoTreeNodeHelper_CaptureCheckedRelativeKeys_And_GetAllFileRelativeKeys_PreserveFilteringAndOrder()
+    {
+        var container = new TreeNode();
+        var root = new TreeNode("Game") { Tag = string.Empty, ImageIndex = 0, Checked = true };
+        var dirA = new TreeNode("DirA") { Tag = "DirA", ImageIndex = 0, Checked = true };
+        var file1 = new TreeNode("file1.hip") { Tag = Path.Combine("DirA", "file1.hip"), ImageIndex = -1, Checked = true };
+        var file2 = new TreeNode("file2.hip") { Tag = Path.Combine("DirA", "file2.hip"), ImageIndex = 1, Checked = false };
+        var nullTagFile = new TreeNode("null.hip") { Tag = null, ImageIndex = 2, Checked = true };
+        var nonStringTagFile = new TreeNode("obj.hip") { Tag = 12345, ImageIndex = 2, Checked = true };
+        var dirB = new TreeNode("DirB") { Tag = "DirB", ImageIndex = 0, Checked = false };
+        var file3 = new TreeNode("file3.hip") { Tag = Path.Combine("DirB", "file3.hip"), ImageIndex = 1, Checked = true };
+
+        dirA.Nodes.Add(file1);
+        dirA.Nodes.Add(file2);
+        dirA.Nodes.Add(nullTagFile);
+        dirA.Nodes.Add(nonStringTagFile);
+        dirB.Nodes.Add(file3);
+        root.Nodes.Add(dirA);
+        root.Nodes.Add(dirB);
+        container.Nodes.Add(root);
+
+        HashSet<string> checkedKeys = BuildIsoTreeNodeHelper.CaptureCheckedRelativeKeys(container.Nodes);
+        Assert.Equal(StringComparer.OrdinalIgnoreCase, checkedKeys.Comparer);
+        Assert.Equal(4, checkedKeys.Count);
+        Assert.Contains(string.Empty, checkedKeys);
+        Assert.Contains("dira", checkedKeys);
+        Assert.Contains(Path.Combine("DIRA", "FILE1.HIP"), checkedKeys);
+        Assert.Contains(Path.Combine("dirb", "file3.hip"), checkedKeys);
+        Assert.DoesNotContain(Path.Combine("DirA", "file2.hip"), checkedKeys);
+        Assert.DoesNotContain("DirB", checkedKeys);
+
+        var reusedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        BuildIsoTreeNodeHelper.CollectCheckedRelativeKeys(container.Nodes, reusedSet);
+        Assert.True(reusedSet.SetEquals(checkedKeys));
+
+        string[] expectedFileKeys =
+        [
+            Path.Combine("DirA", "file1.hip"),
+            Path.Combine("DirA", "file2.hip"),
+            Path.Combine("DirB", "file3.hip"),
+        ];
+        Assert.Equal(expectedFileKeys, BuildIsoTreeNodeHelper.GetAllFileRelativeKeys(container.Nodes));
+
+        var reusedFileList = new List<string>();
+        BuildIsoTreeNodeHelper.CollectAllFileRelativeKeys(container.Nodes, reusedFileList);
+        Assert.Equal(expectedFileKeys, reusedFileList);
+    }
+
+    [Fact]
+    public void BuildIsoTreeNodeHelper_TraversalHelpers_HandleNullAndEmptyInputs()
+    {
+        Assert.Empty(BuildIsoTreeNodeHelper.GetCheckedNodes(null));
+        Assert.Empty(BuildIsoTreeNodeHelper.GetCheckedNodes(null, allNodes: true));
+        Assert.Empty(BuildIsoTreeNodeHelper.CaptureCheckedRelativeKeys(null));
+        Assert.Empty(BuildIsoTreeNodeHelper.GetAllFileRelativeKeys(null));
+
+        var nodeBuffer = new List<TreeNode>();
+        var keySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fileKeys = new List<string>();
+
+        BuildIsoTreeNodeHelper.CollectCheckedNodes(null, nodeBuffer);
+        BuildIsoTreeNodeHelper.CollectCheckedRelativeKeys(null, keySet);
+        BuildIsoTreeNodeHelper.CollectAllFileRelativeKeys(null, fileKeys);
+        Assert.Empty(nodeBuffer);
+        Assert.Empty(keySet);
+        Assert.Empty(fileKeys);
+
+        var emptyContainer = new TreeNode();
+        Assert.Empty(BuildIsoTreeNodeHelper.GetCheckedNodes(emptyContainer.Nodes));
+        Assert.Empty(BuildIsoTreeNodeHelper.GetCheckedNodes(emptyContainer.Nodes, allNodes: true));
+        Assert.Empty(BuildIsoTreeNodeHelper.CaptureCheckedRelativeKeys(emptyContainer.Nodes));
+        Assert.Empty(BuildIsoTreeNodeHelper.GetAllFileRelativeKeys(emptyContainer.Nodes));
+
+        Assert.Throws<ArgumentNullException>(() => BuildIsoTreeNodeHelper.CollectCheckedNodes(emptyContainer.Nodes, null));
+        Assert.Throws<ArgumentNullException>(() => BuildIsoTreeNodeHelper.CollectCheckedRelativeKeys(emptyContainer.Nodes, null));
+        Assert.Throws<ArgumentNullException>(() => BuildIsoTreeNodeHelper.CollectAllFileRelativeKeys(emptyContainer.Nodes, null));
+    }
+
+    [Fact]
+    public void BuildIsoTreeNodeHelper_TraversalHelpers_AvoidPerFolderThrowawayListAllocations()
+    {
+        const int topDirCount = 10;
+        const int subDirPerTopCount = 10;
+        const int filesPerSubDir = 50;
+        const int totalFiles = topDirCount * subDirPerTopCount * filesPerSubDir; // 5,000 files
+        const int totalNestedNodes = 1 + topDirCount + (topDirCount * subDirPerTopCount) + totalFiles; // 5,111 nodes
+
+        var nestedContainer = new TreeNode();
+        var nestedRoot = new TreeNode("Game") { Tag = string.Empty, ImageIndex = 0, Checked = true };
+        var flatContainer = new TreeNode();
+        var flatRoot = new TreeNode("Game") { Tag = string.Empty, ImageIndex = 0, Checked = true };
+        var cachedSizes = new Dictionary<string, long>(totalFiles, StringComparer.OrdinalIgnoreCase);
+        TreeNode sampleLeaf = null;
+
+        for (int t = 0; t < topDirCount; t++)
+        {
+            string topName = $"dir_{t:D2}";
+            var topNode = new TreeNode(topName) { Tag = topName, ImageIndex = 0, Checked = true };
+
+            for (int s = 0; s < subDirPerTopCount; s++)
+            {
+                string subName = $"sub_{s:D2}";
+                string subKey = Path.Combine(topName, subName);
+                var subNode = new TreeNode(subName) { Tag = subKey, ImageIndex = 0, Checked = true };
+
+                for (int f = 0; f < filesPerSubDir; f++)
+                {
+                    string fileName = $"asset_{f:D2}.hip";
+                    string fileKey = Path.Combine(subKey, fileName);
+                    bool isChecked = (f & 1) == 0;
+                    var fileNode = new TreeNode(fileName) { Tag = fileKey, ImageIndex = -1, Checked = isChecked };
+                    subNode.Nodes.Add(fileNode);
+                    sampleLeaf ??= fileNode;
+
+                    flatRoot.Nodes.Add(new TreeNode(fileName) { Tag = fileKey, ImageIndex = -1, Checked = isChecked });
+                    cachedSizes[fileKey] = 1024L + f;
+                }
+
+                topNode.Nodes.Add(subNode);
+            }
+
+            nestedRoot.Nodes.Add(topNode);
+        }
+
+        nestedContainer.Nodes.Add(nestedRoot);
+        flatContainer.Nodes.Add(flatRoot);
+
+        // 1. Reusable accumulator paths and tree walkers allocate 0 bytes in steady state.
+        var reusableNodes = new List<TreeNode>(totalNestedNodes);
+        AllocationAssert.ZeroBytes(
+            () => BuildIsoTreeNodeHelper.CollectCheckedNodes(nestedContainer.Nodes, reusableNodes),
+            beforeEach: () => reusableNodes.Clear(),
+            warmupIterations: 4,
+            measuredTrials: 8);
+        Assert.Equal(1 + topDirCount + (topDirCount * subDirPerTopCount) + (totalFiles / 2), reusableNodes.Count);
+
+        AllocationAssert.ZeroBytes(
+            () => BuildIsoTreeNodeHelper.CollectCheckedNodes(nestedContainer.Nodes, reusableNodes, allNodes: true),
+            beforeEach: () => reusableNodes.Clear(),
+            warmupIterations: 4,
+            measuredTrials: 8);
+        Assert.Equal(totalNestedNodes, reusableNodes.Count);
+
+        var reusableKeys = new HashSet<string>(totalNestedNodes, StringComparer.OrdinalIgnoreCase);
+        AllocationAssert.ZeroBytes(
+            () => BuildIsoTreeNodeHelper.CollectCheckedRelativeKeys(nestedContainer.Nodes, reusableKeys),
+            beforeEach: () => reusableKeys.Clear(),
+            warmupIterations: 4,
+            measuredTrials: 8);
+        Assert.Equal(1 + topDirCount + (topDirCount * subDirPerTopCount) + (totalFiles / 2), reusableKeys.Count);
+
+        var reusableFileKeys = new List<string>(totalFiles);
+        AllocationAssert.ZeroBytes(
+            () => BuildIsoTreeNodeHelper.CollectAllFileRelativeKeys(nestedContainer.Nodes, reusableFileKeys),
+            beforeEach: () => reusableFileKeys.Clear(),
+            warmupIterations: 4,
+            measuredTrials: 8);
+        Assert.Equal(totalFiles, reusableFileKeys.Count);
+
+        AllocationAssert.ZeroBytes(
+            () => _ = BuildIsoTreeNodeHelper.CalculateCachedIsoSizes(nestedContainer.Nodes, cachedSizes),
+            warmupIterations: 4,
+            measuredTrials: 8);
+
+        AllocationAssert.ZeroBytes(
+            () => BuildIsoTreeNodeHelper.CheckAllParentNodes(sampleLeaf),
+            warmupIterations: 8,
+            measuredTrials: 8);
+
+        // 2. Single-allocation public helpers allocate only for the returned List<T>,
+        //    independent of folder nesting depth (no per-folder throwaway lists or LINQ passes).
+        static long MeasureMinAllocatedBytes(Action action)
+        {
+            for (int i = 0; i < 4; i++)
+                action();
+
+            long minBytes = long.MaxValue;
+            for (int trial = 0; trial < 8; trial++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                action();
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (allocated < minBytes)
+                    minBytes = allocated;
+            }
+
+            return minBytes;
+        }
+
+        int nestedFileCount = 0;
+        long nestedFileKeysBytes = MeasureMinAllocatedBytes(() =>
+            nestedFileCount = BuildIsoTreeNodeHelper.GetAllFileRelativeKeys(nestedContainer.Nodes).Count);
+
+        int flatFileCount = 0;
+        long flatFileKeysBytes = MeasureMinAllocatedBytes(() =>
+            flatFileCount = BuildIsoTreeNodeHelper.GetAllFileRelativeKeys(flatContainer.Nodes).Count);
+
+        Assert.Equal(totalFiles, nestedFileCount);
+        Assert.Equal(totalFiles, flatFileCount);
+        Assert.True(
+            Math.Abs(nestedFileKeysBytes - flatFileKeysBytes) <= 1024,
+            $"Expected nested (111 folders) and flat (1 folder) GetAllFileRelativeKeys allocations to match without per-folder throwaway lists, but got nested={nestedFileKeysBytes}B vs flat={flatFileKeysBytes}B.");
+        Assert.True(
+            nestedFileKeysBytes <= 200_000,
+            $"Expected GetAllFileRelativeKeys on 5,000 files to allocate only a single growing List<string> (<= 200,000B), but allocated {nestedFileKeysBytes}B.");
+
+        int nestedNodeCount = 0;
+        long nestedCheckedNodesBytes = MeasureMinAllocatedBytes(() =>
+            nestedNodeCount = BuildIsoTreeNodeHelper.GetCheckedNodes(nestedContainer.Nodes, allNodes: true).Count);
+
+        Assert.Equal(totalNestedNodes, nestedNodeCount);
+        Assert.True(
+            nestedCheckedNodesBytes <= 200_000,
+            $"Expected GetCheckedNodes(allNodes: true) on 5,111 nodes to allocate only a single growing List<TreeNode> (<= 200,000B), but allocated {nestedCheckedNodesBytes}B.");
+    }
+
     #endregion
 
     private static string CreateTempDirectory()

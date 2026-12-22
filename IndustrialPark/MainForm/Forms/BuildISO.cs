@@ -21,7 +21,7 @@ namespace IndustrialPark
         private readonly FileExtensionIconCache extensionIconCache = new();
         private readonly BuildIsoCoordinator buildCoordinator;
         private readonly BuildIsoRefreshCoordinator refreshCoordinator;
-        private HashSet<string> lastCheckedNodes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> lastCheckedNodes = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, long> cachedFileLengths = new(StringComparer.OrdinalIgnoreCase);
         private DirectoryInfo currentDirectory;
         private bool closeAfterBuildCompletes;
@@ -163,11 +163,14 @@ namespace IndustrialPark
             if (sameDirectory)
             {
                 if (treeView1.Nodes.Count > 0)
-                    lastCheckedNodes = BuildIsoTreeNodeHelper.CaptureCheckedRelativeKeys(treeView1.Nodes);
+                {
+                    lastCheckedNodes.Clear();
+                    BuildIsoTreeNodeHelper.CollectCheckedRelativeKeys(treeView1.Nodes, lastCheckedNodes);
+                }
             }
             else
             {
-                lastCheckedNodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                lastCheckedNodes.Clear();
             }
             currentDirectory = new DirectoryInfo(normalizedPath);
 
