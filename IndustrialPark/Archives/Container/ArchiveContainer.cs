@@ -15,7 +15,16 @@ public class ArchiveContainer
     public ArchiveHipbMetadata Hipb { get; set; }
     public IReadOnlyList<ArchiveDiagnostic> Diagnostics { get; set; } = [];
     public EvilHop.Archive EvilHopArchive { get; set; }
-    public FormatProfile FormatProfile { get; set; }
+    public FormatProfile FormatProfile
+    {
+        get;
+        set
+        {
+            if (field != value)
+                ClearPreDecodedEvilHopAssets();
+            field = value;
+        }
+    }
 
     /// <summary>
     /// The offset the opened archive lists for each asset without data, or <see langword="null"/> to place them like any
@@ -27,12 +36,51 @@ public class ArchiveContainer
     internal IReadOnlyDictionary<uint, uint> EmptyAssetOffsets { get; set; }
     internal EvilHop.Assets.AssetSession AssetSession { get; set; }
     internal IReadOnlyList<AssetHost> AssetHosts { get; set; }
+    internal Dictionary<uint, EvilHop.Assets.Asset> PreDecodedEvilHopAssets { get; private set; }
+    internal FormatProfile PreDecodedEvilHopProfile { get; private set; }
+
+    internal void SetPreDecodedEvilHopAssets(Dictionary<uint, EvilHop.Assets.Asset> assets, FormatProfile profile)
+    {
+        if (assets is { Count: > 0 } && profile != null && profile == FormatProfile)
+        {
+            PreDecodedEvilHopAssets = assets;
+            PreDecodedEvilHopProfile = profile;
+        }
+        else
+        {
+            ClearPreDecodedEvilHopAssets();
+        }
+    }
+
+    internal bool TryTakePreDecodedEvilHopAsset(uint assetId, FormatProfile expectedProfile, out EvilHop.Assets.Asset asset)
+    {
+        if (PreDecodedEvilHopAssets != null
+            && expectedProfile != null
+            && PreDecodedEvilHopProfile == expectedProfile
+            && PreDecodedEvilHopAssets.Remove(assetId, out asset))
+        {
+            if (PreDecodedEvilHopAssets.Count == 0)
+                ClearPreDecodedEvilHopAssets();
+            return true;
+        }
+
+        asset = null;
+        return false;
+    }
+
+    internal void ClearPreDecodedEvilHopAssets()
+    {
+        PreDecodedEvilHopAssets = null;
+        PreDecodedEvilHopProfile = null;
+    }
 
     public GameVersion? Game
     {
         get;
         set
         {
+            if (field != value)
+                ClearPreDecodedEvilHopAssets();
             field = value;
             if (FormatProfile != null && value.HasValue && FormatProfile.Game != value.Value)
                 FormatProfile = null;
@@ -51,6 +99,8 @@ public class ArchiveContainer
         set
         {
             var previous = field;
+            if (previous != value)
+                ClearPreDecodedEvilHopAssets();
             field = value;
             if (FormatProfile != null)
                 FormatProfile = FormatProfile with { Platform = value };

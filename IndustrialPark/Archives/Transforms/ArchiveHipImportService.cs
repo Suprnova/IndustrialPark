@@ -70,66 +70,75 @@ public sealed class ArchiveHipImportService
         var assetIDs = new List<uint>();
         var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
         var importProfile = hip.FormatProfile ?? session.FormatProfile;
+        var resolvedImportProfile = ArchiveSession.ResolveFormatProfile(importProfile, hipGame, hipPlatform);
         HashSet<uint> excludedAssetIds = null;
         Dictionary<uint, int> firstLayerIndexByAssetId = null;
         Dictionary<uint, AssetRecord> assetsById = null;
 
-        foreach (AssetRecord record in hip.Assets)
+        try
         {
-            var effectiveRecord = record.Game == hipGame && record.Platform == hipPlatform
-                ? record
-                : record with { Game = hipGame, Platform = hipPlatform };
-            AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError _, importProfile);
-
-            if (tableManager.TryMergeHost(assetHost))
+            foreach (AssetRecord record in hip.Assets)
             {
-                (excludedAssetIds ??= new HashSet<uint>()).Add(assetHost.AssetID);
-                continue;
-            }
+                var effectiveRecord = record.Game == hipGame && record.Platform == hipPlatform
+                    ? record
+                    : record with { Game = hipGame, Platform = hipPlatform };
+                hip.TryTakePreDecodedEvilHopAsset(effectiveRecord.AssetID, resolvedImportProfile, out var preDecoded);
+                AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError _, importProfile, preDecoded);
 
-            if (assetRepository.Contains(assetHost.AssetID))
-            {
-                bool shouldOverwrite = forceOverwrite ||
-                    host.Prompts.Confirm($"Asset [{assetHost.AssetID:X8}] {assetHost.AssetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", ArchivePromptIcon.Warning);
-
-                if (!shouldOverwrite)
+                if (tableManager.TryMergeHost(assetHost))
                 {
-                    (excludedAssetIds ??= new HashSet<uint>()).Add(record.AssetID);
+                    (excludedAssetIds ??= new HashSet<uint>()).Add(assetHost.AssetID);
                     continue;
                 }
 
-                assetRepository.Remove(assetHost.AssetID);
-                layerRepository.RemoveAsset(assetHost.AssetID);
-            }
-
-            assetHost.SetArchiveTarget(session.Game, session.Platform, session.FormatProfile);
-            assetRepository.AddHost(assetHost);
-            assetIDs.Add(assetHost.AssetID);
-
-            if (assetHost.LegacyAsset is AssetJSP_INFO jspInfo)
-            {
-                if (firstLayerIndexByAssetId == null)
+                if (assetRepository.Contains(assetHost.AssetID))
                 {
-                    firstLayerIndexByAssetId = new Dictionary<uint, int>(hip.Assets.Count);
-                    for (int i = 0; i < hip.Layers.Count; i++)
+                    bool shouldOverwrite = forceOverwrite ||
+                        host.Prompts.Confirm($"Asset [{assetHost.AssetID:X8}] {assetHost.AssetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", ArchivePromptIcon.Warning);
+
+                    if (!shouldOverwrite)
                     {
-                        foreach (uint id in hip.Layers[i].AssetIds)
-                            firstLayerIndexByAssetId.TryAdd(id, i);
+                        (excludedAssetIds ??= new HashSet<uint>()).Add(record.AssetID);
+                        continue;
                     }
+
+                    assetRepository.Remove(assetHost.AssetID);
+                    layerRepository.RemoveAsset(assetHost.AssetID);
                 }
 
-                if (assetsById == null)
+                assetHost.SetArchiveTarget(session.Game, session.Platform, session.FormatProfile);
+                assetRepository.AddHost(assetHost);
+                assetIDs.Add(assetHost.AssetID);
+
+                if (assetHost.LegacyAsset is AssetJSP_INFO jspInfo)
                 {
-                    assetsById = new Dictionary<uint, AssetRecord>(hip.Assets.Count);
-                    foreach (AssetRecord hipRecord in hip.Assets)
-                        assetsById[hipRecord.AssetID] = hipRecord;
-                }
+                    if (firstLayerIndexByAssetId == null)
+                    {
+                        firstLayerIndexByAssetId = new Dictionary<uint, int>(hip.Assets.Count);
+                        for (int i = 0; i < hip.Layers.Count; i++)
+                        {
+                            foreach (uint id in hip.Layers[i].AssetIds)
+                                firstLayerIndexByAssetId.TryAdd(id, i);
+                        }
+                    }
 
-                int jspInfoLayerIndex = firstLayerIndexByAssetId.TryGetValue(assetHost.AssetID, out int layerIndex)
-                    ? layerIndex
-                    : -1;
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, jspInfoLayerIndex, assetsById, excludedAssetIds);
+                    if (assetsById == null)
+                    {
+                        assetsById = new Dictionary<uint, AssetRecord>(hip.Assets.Count);
+                        foreach (AssetRecord hipRecord in hip.Assets)
+                            assetsById[hipRecord.AssetID] = hipRecord;
+                    }
+
+                    int jspInfoLayerIndex = firstLayerIndexByAssetId.TryGetValue(assetHost.AssetID, out int layerIndex)
+                        ? layerIndex
+                        : -1;
+                    jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, jspInfoLayerIndex, assetsById, excludedAssetIds);
+                }
             }
+        }
+        finally
+        {
+            hip.ClearPreDecodedEvilHopAssets();
         }
 
         if (excludedAssetIds != null && excludedAssetIds.Count > 0)

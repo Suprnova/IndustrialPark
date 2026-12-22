@@ -493,6 +493,45 @@ public sealed class AssetHost : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// Adopts a diagnostic-free, non-<see cref="SupportState.Untyped"/> <see cref="EvilAsset"/>
+    /// that was already decoded from <paramref name="record"/> with <paramref name="formatProfile"/>,
+    /// preserving all <see cref="AssetRecord"/> metadata without re-decoding.
+    /// </summary>
+    internal static AssetHost FromPreDecodedRecord(
+        AssetRecord record,
+        EvilAsset preDecodedAsset,
+        FormatProfile formatProfile = null)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(preDecodedAsset);
+        if (preDecodedAsset.Support == SupportState.Untyped)
+            throw new ArgumentException("Pre-decoded EvilHop asset must not be Untyped.", nameof(preDecodedAsset));
+
+        var game = record.Game
+            ?? throw new InvalidOperationException($"Asset '{record.AssetName}' [{record.AssetID:X8}] does not specify a GameVersion.");
+        var platform = record.Platform
+            ?? throw new InvalidOperationException($"Asset '{record.AssetName}' [{record.AssetID:X8}] does not specify a Platform.");
+        var resolvedProfile = ResolveProfile(formatProfile, game, platform);
+
+        EvilHopSelfIdSync.Sync(preDecodedAsset, new AssetId(record.AssetID), preserveExistingSpecialIds: true);
+        return new AssetHost(
+            record.AssetID,
+            record.AssetName ?? "",
+            record.AssetFileName ?? "",
+            record.AssetKind,
+            record.Flags,
+            record.Checksum,
+            game,
+            platform,
+            record.Alignment,
+            record.CustomAssetTypeCode,
+            preDecodedAsset,
+            legacyAsset: null,
+            loadDiagnostic: null,
+            formatProfile: resolvedProfile);
+    }
+
+    /// <summary>
     /// Creates an <see cref="AssetHost"/> from a serialized <see cref="AssetRecord"/>.
     /// When <paramref name="preferEvilHop"/> is true and EvilHop 0.9.0 declares non-<see cref="SupportState.Untyped"/>
     /// support for the asset type / dynamic kind, decodes via <see cref="AssetCodec.Read"/>; otherwise

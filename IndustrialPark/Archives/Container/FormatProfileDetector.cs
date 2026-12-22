@@ -69,8 +69,12 @@ internal static class FormatProfileDetector
     /// Does nothing unless the game and platform are known, the current profile is the game's default, that default fails
     /// to read an asset, and exactly one known build reads every asset and writes it back unchanged.
     /// </remarks>
-    public static void Apply(ArchiveContainer container)
+    public static void Apply(ArchiveContainer container) => Apply(container, onDecode: null);
+
+    internal static void Apply(ArchiveContainer container, Action<AssetRecord, FormatProfile> onDecode)
     {
+        container?.ClearPreDecodedEvilHopAssets();
+
         if (container is not { Game: { } game, Platform: { } platform, FormatProfile: { } profile })
             return;
 
@@ -87,26 +91,65 @@ internal static class FormatProfileDetector
         if (profile != release.Profile)
             return;
 
-        var records = container.Assets
-            .Where(record => record.Data is { Length: > 0 } && DependsOnBuild(record.AssetKind))
-            .ToList();
-        if (records.All(record => Read(record, release) != null))
+        var records = new List<AssetRecord>();
+        foreach (var record in container.Assets)
+        {
+            if (record.Data is { Length: > 0 } && DependsOnBuild(record.AssetKind))
+                records.Add(record);
+        }
+        if (records.Count == 0)
             return;
+
+        var releaseAssets = new EvilHop.Assets.Asset[records.Count];
+        bool allReleaseOk = true;
+        for (int i = 0; i < records.Count; i++)
+        {
+            var asset = Read(records[i], release, onDecode);
+            releaseAssets[i] = asset;
+            if (asset == null)
+                allReleaseOk = false;
+        }
+
+        if (allReleaseOk)
+        {
+            container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, releaseAssets), release.Profile);
+            return;
+        }
 
         // Reading a short layout as a long one fails, but the reverse only leaves bytes over.
-        var tails = records.ConvertAll(record => TailLength(Read(record, release)));
-        var matches = builds
-            .Select(build => Serializer.Create(build(profile)))
-            .Where(serializer => records.Zip(tails).All(pair => Fits(pair.First, serializer, pair.Second)))
-            .Take(2)
-            .ToList();
+        var tails = new int[records.Count];
+        for (int i = 0; i < records.Count; i++)
+            tails[i] = TailLength(releaseAssets[i]);
 
-        if (matches is not [var match])
+        Serializer winningSerializer = null;
+        EvilHop.Assets.Asset[] winningAssets = null;
+        int matchCount = 0;
+
+        foreach (var build in builds)
+        {
+            var serializer = Serializer.Create(build(profile));
+            if (TryMatchBuild(records, tails, serializer, onDecode, out var candidateAssets))
+            {
+                matchCount++;
+                if (matchCount == 1)
+                {
+                    winningSerializer = serializer;
+                    winningAssets = candidateAssets;
+                }
+                else
+                {
+                    return;
+                }
+            }
+        }
+
+        if (matchCount != 1)
             return;
 
-        container.FormatProfile = match.Profile;
+        container.FormatProfile = winningSerializer.Profile;
         if (container.EvilHopArchive is { } archive)
-            container.EvilHopArchive = new EvilHop.Archive(match, archive.Roots);
+            container.EvilHopArchive = new EvilHop.Archive(winningSerializer, archive.Roots);
+        container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, winningAssets), winningSerializer.Profile);
     }
 
     private static bool DependsOnBuild(AssetKind kind) => kind.AssetType switch
@@ -119,15 +162,64 @@ internal static class FormatProfileDetector
         _ => false
     };
 
-    private static bool Fits(AssetRecord record, Serializer serializer, int tailLength) =>
-        Read(record, serializer) is { } asset &&
-        TailLength(asset) == tailLength &&
-        AssetCodec.Write(asset, serializer.Profile).AsSpan().SequenceEqual(record.Data);
+    private static bool TryMatchBuild(
+        List<AssetRecord> records,
+        int[] tails,
+        Serializer serializer,
+        Action<AssetRecord, FormatProfile> onDecode,
+        out EvilHop.Assets.Asset[] decodedAssets)
+    {
+        var assets = new EvilHop.Assets.Asset[records.Count];
+        for (int i = 0; i < records.Count; i++)
+        {
+            if (!Fits(records[i], serializer, tails[i], onDecode, out var asset))
+            {
+                decodedAssets = null;
+                return false;
+            }
+
+            assets[i] = asset;
+        }
+
+        decodedAssets = assets;
+        return true;
+    }
+
+    private static bool Fits(
+        AssetRecord record,
+        Serializer serializer,
+        int tailLength,
+        Action<AssetRecord, FormatProfile> onDecode,
+        out EvilHop.Assets.Asset asset)
+    {
+        asset = Read(record, serializer, onDecode);
+        return asset != null &&
+            TailLength(asset) == tailLength &&
+            AssetCodec.Write(asset, serializer.Profile).AsSpan().SequenceEqual(record.Data);
+    }
+
+    private static Dictionary<uint, EvilHop.Assets.Asset> BuildPreDecodedMap(
+        List<AssetRecord> records,
+        EvilHop.Assets.Asset[] assets)
+    {
+        var map = new Dictionary<uint, EvilHop.Assets.Asset>(records.Count);
+        for (int i = 0; i < records.Count; i++)
+        {
+            var asset = assets[i];
+            if (asset is { Support: not SupportState.Untyped })
+                map[records[i].AssetID] = asset;
+            else
+                map.Remove(records[i].AssetID);
+        }
+
+        return map;
+    }
 
     private static int TailLength(EvilHop.Assets.Asset asset) => asset?.GetUnparsedTail().Length ?? 0;
 
-    private static EvilHop.Assets.Asset Read(AssetRecord record, Serializer serializer)
+    private static EvilHop.Assets.Asset Read(AssetRecord record, Serializer serializer, Action<AssetRecord, FormatProfile> onDecode)
     {
+        onDecode?.Invoke(record, serializer.Profile);
         var header = AssetHost.BuildEvilHopHeader(serializer, record);
         var asset = AssetCodec.Read(record.Data, header, serializer.Profile, out var diagnostic);
         return diagnostic is null ? asset : null;
