@@ -26,6 +26,7 @@ namespace IndustrialPark.ArchiveEditors
             progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
             Lifecycle.Track(operationRunner);
             UpdateStats();
+            SetupCollButton();
         }
 
         private new AssetRenderWareModel asset => (AssetRenderWareModel)base.asset;
@@ -35,6 +36,19 @@ namespace IndustrialPark.ArchiveEditors
         protected override void OnAssetReplaced()
         {
             UpdateStats();
+            SetupCollButton();
+        }
+
+        public override void RefreshPropertyGrid()
+        {
+            MarshalToUiThread(() =>
+            {
+                if (Lifecycle.IsClosed || IsDisposed || Disposing)
+                    return;
+
+                UpdateStats();
+                SetupCollButton();
+            });
         }
 
         private async void exportButton_Click(object sender, EventArgs e)
@@ -145,17 +159,31 @@ namespace IndustrialPark.ArchiveEditors
                 onSuccess: newData =>
                 {
                     asset.Data = newData;
-                    UpdateStats();
                     asset.InvokePropertyChanged(true);
+                    UpdateStats();
+                    SetupCollButton();
                 },
                 onError: onError,
                 modalContext: modalContext);
 
+        private void SetupCollButton()
+        {
+            var states = ModelExportAndCollisionCoordinator.GetCollisionButtonStates(asset.IsNativeData, asset.HasCollisionPLG);
+            buildCollTreeButton.Enabled = states.BuildEnabled;
+            removeCollTreeButton.Enabled = states.RemoveEnabled;
+        }
+
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    IsModalActionBusy,
+                    assetHost))
                 return;
 
+            EditorModalContext context = CaptureModalContext();
             byte[] originalData = asset.Data?.ToArray();
             string assetName = asset.assetName;
             GameVersion game = asset.game;
@@ -164,13 +192,15 @@ namespace IndustrialPark.ArchiveEditors
             await RunBuildCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
-                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                ex => MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
             string assetName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> buildAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Building Collision Tree",
@@ -181,27 +211,37 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     asset.Data = result.Data;
                     asset.InvokePropertyChanged(true);
+                    SetupCollButton();
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private async void removeCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (!ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    IsModalActionBusy,
+                    assetHost))
                 return;
 
+            EditorModalContext context = CaptureModalContext();
             byte[] originalData = asset.Data?.ToArray();
             string assetName = asset.assetName;
 
             await RunRemoveCollisionTreeAsync(
                 assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.RemoveCollisionTreeAsync(originalData, ct),
-                ex => MessageBox.Show(this, $"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(this, $"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                modalContext: context);
         }
 
         internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunRemoveCollisionTreeAsync(
             string assetName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> removeAsync,
-            Action<Exception> onError) =>
+            Action<Exception> onError,
+            EditorModalContext? modalContext = null) =>
             RunAssetGuardedAsync(
                 progressCoordinator,
                 "Removing Collision Tree",
@@ -212,8 +252,10 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     asset.Data = result.Data;
                     asset.InvokePropertyChanged(true);
+                    SetupCollButton();
                 },
-                onError: onError);
+                onError: onError,
+                modalContext: modalContext);
 
         private void UpdateStats()
         {

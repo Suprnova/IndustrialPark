@@ -26,10 +26,13 @@ public sealed class InternalModelEditorModalGuardTests
     [InlineData(false, false, false, false, true, false, true, false)]
     [InlineData(false, false, false, false, false, true, true, false)]
     [InlineData(false, false, false, false, false, true, false, false)]
+    [InlineData(false, false, false, false, false, false, false, false)]
     [InlineData(true, false, false, false, true, true, true, false)]
     [InlineData(false, true, false, false, true, true, true, false)]
     [InlineData(false, false, true, false, true, true, true, false)]
+    [InlineData(false, false, true, false, true, false, false, false)]
     [InlineData(false, false, false, true, true, true, true, false)]
+    [InlineData(false, false, false, true, true, false, false, false)]
     public void CanStartEditorAction_HardenedOverload_EnforcesLifecycleDisposingHostAndArchiveGuards(
         bool isClosed,
         bool isDisposed,
@@ -57,6 +60,125 @@ public sealed class InternalModelEditorModalGuardTests
                 host,
                 archive,
                 requireArchive));
+    }
+
+    [Fact]
+    public void EditorModalContext_CanContinueModalAction_RejectsReplacedHostArchiveGenerationAndLifecycle()
+    {
+        AssetHost originalHost = AssetHost.FromLegacy(
+            new AssetMODL("modal_ctx_host_1", CreateClumpBytes(AtomicFlags.Render)),
+            Platform.GameCube);
+        AssetHost replacementHost = AssetHost.FromLegacy(
+            new AssetMODL("modal_ctx_host_2", CreateClumpBytes(AtomicFlags.Render)),
+            Platform.GameCube);
+        var originalArchive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UtcNow,
+            "modal_ctx_archive_1",
+            false,
+            false,
+            false);
+        var replacementArchive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UtcNow,
+            "modal_ctx_archive_2",
+            false,
+            false,
+            false);
+
+        var context = new EditorModalContext(Generation: 3, ExpectedHost: originalHost, ExpectedArchive: originalArchive);
+
+        Assert.True(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
+
+        // Replaced host is rejected even if generation and archive still match.
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: replacementHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
+
+        // Null current host is rejected.
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: null,
+            currentArchive: originalArchive,
+            requireArchive: false));
+
+        // Replaced or cleared archive is rejected when archive continuity is required.
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: replacementArchive,
+            requireArchive: true));
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: null,
+            requireArchive: true));
+
+        // Stale generation, closed, disposed/disposing, or busy states are rejected.
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 4,
+            currentHost: originalHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: true,
+            isDisposed: false,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: true,
+            isBusy: false,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
+        Assert.False(InternalEditorActionHelper.CanContinueModalAction(
+            context,
+            isClosed: false,
+            isDisposed: false,
+            isBusy: true,
+            currentGeneration: 3,
+            currentHost: originalHost,
+            currentArchive: originalArchive,
+            requireArchive: true));
     }
 
     [Fact]

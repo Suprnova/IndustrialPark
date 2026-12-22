@@ -37,24 +37,55 @@ public class ModelExportAndCollisionCoordinatorTests
         Assert.Equal(expected, ModelExportAndCollisionCoordinator.CanExportModel(isNative, platform));
     }
 
-    [Fact]
-    public void GetCollisionButtonStates_ComputesBuildAndRemoveAvailability()
+    [Theory]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, true)]
+    public void GetCollisionButtonStates_ComputesBuildAndRemoveAvailability(
+        bool isNativeData,
+        bool hasCollisionPlg,
+        bool expectedBuildEnabled,
+        bool expectedRemoveEnabled)
     {
-        Assert.Equal(new CollisionButtonStates(BuildEnabled: true, RemoveEnabled: true),
-            ModelExportAndCollisionCoordinator.GetCollisionButtonStates(isNativeData: false, hasCollisionPlg: true));
-
-        Assert.Equal(new CollisionButtonStates(BuildEnabled: false, RemoveEnabled: false),
-            ModelExportAndCollisionCoordinator.GetCollisionButtonStates(isNativeData: true, hasCollisionPlg: false));
+        Assert.Equal(
+            new CollisionButtonStates(BuildEnabled: expectedBuildEnabled, RemoveEnabled: expectedRemoveEnabled),
+            ModelExportAndCollisionCoordinator.GetCollisionButtonStates(isNativeData, hasCollisionPlg));
     }
 
     [Fact]
-    public void FormatCollisionStats_FormatsCountsAndDefaultsNullToZero()
+    public void GetCollisionButtonStates_MatchesSyntheticCollisionPlgModels()
     {
-        Assert.Equal(new CollisionStatsDisplay("128", "64"),
-            ModelExportAndCollisionCoordinator.FormatCollisionStats(128, 64));
+        var withoutPlg = new AssetMODL("coll_without_plg", CreateSyntheticClumpBytes(includeCollisionPlg: false));
+        Assert.False(withoutPlg.IsNativeData);
+        Assert.False(withoutPlg.HasCollisionPLG);
+        Assert.Equal(
+            new CollisionButtonStates(BuildEnabled: true, RemoveEnabled: false),
+            ModelExportAndCollisionCoordinator.GetCollisionButtonStates(withoutPlg.IsNativeData, withoutPlg.HasCollisionPLG));
 
-        Assert.Equal(new CollisionStatsDisplay("0", "0"),
-            ModelExportAndCollisionCoordinator.FormatCollisionStats(null, null));
+        var withPlg = new AssetMODL("coll_with_plg", CreateSyntheticClumpBytes(includeCollisionPlg: true));
+        Assert.False(withPlg.IsNativeData);
+        Assert.True(withPlg.HasCollisionPLG);
+        Assert.Equal(
+            new CollisionButtonStates(BuildEnabled: true, RemoveEnabled: true),
+            ModelExportAndCollisionCoordinator.GetCollisionButtonStates(withPlg.IsNativeData, withPlg.HasCollisionPLG));
+    }
+
+    [Theory]
+    [InlineData(128L, 64L, "128", "64")]
+    [InlineData(0L, 0L, "0", "0")]
+    [InlineData(42L, null, "42", "0")]
+    [InlineData(null, 17L, "0", "17")]
+    [InlineData(null, null, "0", "0")]
+    public void FormatCollisionStats_FormatsCountsAndDefaultsNullToZero(
+        long? vertexAmount,
+        long? triangleAmount,
+        string expectedVertexText,
+        string expectedTriangleText)
+    {
+        Assert.Equal(
+            new CollisionStatsDisplay(expectedVertexText, expectedTriangleText),
+            ModelExportAndCollisionCoordinator.FormatCollisionStats(vertexAmount, triangleAmount));
     }
 
     [Fact]
