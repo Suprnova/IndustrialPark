@@ -20,6 +20,7 @@ internal sealed class TextureRebuildDisplaySink(TextureManager owner) : IArchive
         owner.AddTextureMipmaps(textureName, textureNativeStruct, width, height, mipmaps);
     public void AddToJspNodeInfos(uint jspAssetID, xJSPNodeInfo[] nodeInfo) { }
     public void RegisterArchiveSubscriptions(Archive archive) { }
+    public void UnregisterArchiveSubscriptions(Archive archive) { }
 }
 
 internal sealed class SilentRecoveryPromptService : IArchivePromptService

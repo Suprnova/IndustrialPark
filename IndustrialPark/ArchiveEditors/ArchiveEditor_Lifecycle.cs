@@ -208,11 +208,19 @@ public partial class ArchiveEditor
 
     private void DisposeArchiveAndResidualSubscriptions(bool showProgressBar)
     {
-        DisposeArchive(showProgressBar && !IsDisposed && !Disposing);
-        historyManager?.Dispose();
-        historyManager = null;
-        ClearHostPropertySubscriptions(hostPropertySubscriptions);
-        referencedTransformIndex.Clear();
+        var archiveToUnregister = archive;
+        try
+        {
+            DisposeArchive(showProgressBar && !IsDisposed && !Disposing);
+        }
+        finally
+        {
+            ArchiveDisposalCoordinator.UnregisterArchiveSubscriptions(archiveToUnregister);
+            historyManager?.Dispose();
+            historyManager = null;
+            ClearHostPropertySubscriptions(hostPropertySubscriptions);
+            referencedTransformIndex.Clear();
+        }
     }
 
     private void DisposeAsyncCoordinators()

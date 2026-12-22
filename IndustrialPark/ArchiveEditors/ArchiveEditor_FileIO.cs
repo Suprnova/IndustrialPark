@@ -293,37 +293,46 @@ public partial class ArchiveEditor
     public void DisposeArchive(bool showProgressBar = false)
     {
         var textureManager = Program.TextureManager;
-        fileLifecycleCoordinator.DisposeArchive(
-            showProgressBar: showProgressBar,
-            stopPendingUiWork: () =>
-            {
-                if (!IsDisposed && !Disposing)
-                    findAssetDebounceTimer?.Stop();
-                CancelPendingSelectionUpdate();
-                filesizeStatusUpdater.Invalidate();
-            },
-            createProgress: () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
-            beforeDispose: () =>
-            {
-                refreshCoordinator.ClearPending();
-                autocompleteTracker.Clear();
-                ResetSearchFilterState();
-                if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
-                    textBoxFindAsset.AutoCompleteCustomSource.Clear();
-                ClearHostPropertySubscriptions(hostPropertySubscriptions);
-                referencedTransformIndex.Clear();
-                Program.UndoBuffer?.RemoveActionsOfArchive(this);
-            },
-            beginTextureUpdates: textureManager != null ? textureManager.BeginTextureUpdates : null,
-            endTextureUpdates: textureManager != null ? textureManager.EndTextureUpdates : null,
-            afterDisposeCleanup: () =>
-            {
-                historyManager?.Dispose();
-                historyManager = null;
-                if (!IsDisposed && !Disposing)
-                    ResetUiToEmptyState();
-                Program.ArchiveManager?.NotifyAssetReferencesChanged();
-            });
+        Archive archiveToDispose = archive;
+        try
+        {
+            fileLifecycleCoordinator.DisposeArchive(
+                showProgressBar: showProgressBar,
+                stopPendingUiWork: () =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        findAssetDebounceTimer?.Stop();
+                    CancelPendingSelectionUpdate();
+                    filesizeStatusUpdater.Invalidate();
+                },
+                createProgress: () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
+                beforeDispose: () =>
+                {
+                    refreshCoordinator.ClearPending();
+                    autocompleteTracker.Clear();
+                    ResetSearchFilterState();
+                    if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
+                        textBoxFindAsset.AutoCompleteCustomSource.Clear();
+                    ClearHostPropertySubscriptions(hostPropertySubscriptions);
+                    referencedTransformIndex.Clear();
+                    Program.UndoBuffer?.RemoveActionsOfArchive(this);
+                },
+                beginTextureUpdates: textureManager != null ? textureManager.BeginTextureUpdates : null,
+                endTextureUpdates: textureManager != null ? textureManager.EndTextureUpdates : null,
+                afterDisposeCleanup: () =>
+                {
+                    ArchiveDisposalCoordinator.UnregisterArchiveSubscriptions(archiveToDispose);
+                    historyManager?.Dispose();
+                    historyManager = null;
+                    if (!IsDisposed && !Disposing)
+                        ResetUiToEmptyState();
+                    Program.ArchiveManager?.NotifyAssetReferencesChanged();
+                });
+        }
+        finally
+        {
+            ArchiveDisposalCoordinator.UnregisterArchiveSubscriptions(archiveToDispose);
+        }
     }
 
     private ArchiveEditorMetadataResetContext CreateMetadataResetContext() =>
