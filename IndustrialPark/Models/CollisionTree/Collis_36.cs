@@ -2,12 +2,8 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using System;
-using System.Data;
-using System.Linq;
 
 namespace IndustrialPark.Models;
-
-using Triangle = RenderWareFile.Triangle;
 
 public sealed class Collis_36 : Collis_Shared
 {
@@ -15,238 +11,136 @@ public sealed class Collis_36 : Collis_Shared
     private const int rpCOLLSECTOR_CONTENTS_SPLIT = 0xff;
     private const int rpCOLLSECTOR_TYPE_NEG = 0x1;
 
-    private class RpCollTree
-    {
-        public bool useMap;
-        public BoundingBox bbox;
-        public ushort numEntries;
-        public ushort numSplits;
-        public RpCollSplit[] splits;
-        public ushort[] map;
-
-        public RpCollTree(ushort numEntries, ushort numSplits, BoundingBox bbox, bool useMap)
-        {
-            this.useMap = useMap;
-            this.numEntries = numEntries;
-            this.numSplits = numSplits;
-            this.bbox = bbox;
-            splits = Enumerable.Range(0, numSplits).Select(_ => new RpCollSplit()).ToArray();
-
-            if (useMap)
-                map = new ushort[numEntries];
-        }
-    }
-
-    private class RpCollSplit
-    {
-        public RpCollSector leftSector;
-        public RpCollSector rightSector;
-
-        public RpCollSplit()
-        {
-            leftSector = new RpCollSector();
-            rightSector = new RpCollSector();
-        }
-    }
-
-    private class RpCollSector
-    {
-        public byte type;
-        public byte contents;
-        public ushort index;
-        public float value;
-    }
-
     public Collis_36() : base() { }
 
     public CollisionPLG_011D RpCollisionGeometryBuildData(Geometry_000F geometry, bool sortTriangles = false)
     {
         CollisionMeshValidator.ValidateGeometry(geometry, out var sourceVertices, out var sourceTriangles);
-        ToUInt16Checked(sourceVertices.Length, "vertexCount");
-        ToUInt16Checked(sourceTriangles.Length, "triangleCount");
-
-        Vector3[] vertices = sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
-        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])sourceTriangles.Clone();
-
-        BuildData buildData = new BuildData(vertices, tris);
-        ushort[] map = sortTriangles ? new ushort[tris.Length] : null;
-        RpCollTree collTree = CreateCollTreeFromBuildTree(buildData, BuildTreeGenerate(buildData), map);
-
-        if (sortTriangles)
-            for (int i = 0; i < tris.Length; i++)
-                geometry.geometryStruct.triangles[i] = tris[map[i]];
-
-        CollisionPLG_011D collPLG = new CollisionPLG_011D()
-        {
-            version = 0x37002,
-            colTree = new ColTree_002C()
-            {
-                colTreeStruct = new ColTreeStruct_0001()
-                {
-                    useMap = Convert.ToInt32(collTree.useMap),
-                    boxMaximum = new Vertex3(collTree.bbox.Maximum.X, collTree.bbox.Maximum.Y, collTree.bbox.Maximum.Z),
-                    boxMinimum = new Vertex3(collTree.bbox.Minimum.X, collTree.bbox.Minimum.Y, collTree.bbox.Minimum.Z),
-                    numTriangles = collTree.numEntries,
-                    numSplits = collTree.numSplits,
-                    splitArray = collTree.splits.Select(s => new Split()
-                    {
-                        negativeSector = new Sector()
-                        {
-                            type = (SectorAxis)s.leftSector.type,
-                            triangleAmount = s.leftSector.contents,
-                            referenceIndex = s.leftSector.index,
-                            splitPosition = s.leftSector.value
-                        },
-                        positiveSector = new Sector()
-                        {
-                            type = (SectorAxis)s.rightSector.type,
-                            triangleAmount = s.rightSector.contents,
-                            referenceIndex = s.rightSector.index,
-                            splitPosition = s.rightSector.value
-                        },
-                    }).ToArray(),
-                    triangleArray = collTree.map
-                }
-            }
-        };
-
-        return collPLG;
+        return BuildCollisionPLG(sourceVertices, sourceTriangles, sortTriangles);
     }
 
     public CollisionPLG_011D RpCollisionAtomicBuildData(AtomicSector_0009 atomic, bool sortTriangles = false)
     {
         CollisionMeshValidator.ValidateAtomicSector(atomic, out var sourceVertices, out var sourceTriangles);
+        return BuildCollisionPLG(sourceVertices, sourceTriangles, sortTriangles);
+    }
+
+    private CollisionPLG_011D BuildCollisionPLG(Vertex3[] sourceVertices, RenderWareFile.Triangle[] sourceTriangles, bool sortTriangles)
+    {
         ToUInt16Checked(sourceVertices.Length, "vertexCount");
         ToUInt16Checked(sourceTriangles.Length, "triangleCount");
 
-        Vector3[] vertices = sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
-        RenderWareFile.Triangle[] tris = (RenderWareFile.Triangle[])sourceTriangles.Clone();
-
-        BuildData buildData = new BuildData(vertices, tris);
-        ushort[] map = sortTriangles ? new ushort[tris.Length] : null;
-        RpCollTree collTree = CreateCollTreeFromBuildTree(buildData, BuildTreeGenerate(buildData), map);
+        BuildData buildData = new BuildData(sourceVertices, sourceTriangles);
+        BuildSector rootSector = BuildTreeGenerate(buildData);
+        ColTreeStruct_0001 colTreeStruct = CreateColTreeStructFromBuildTree(buildData, rootSector, sortTriangles);
 
         if (sortTriangles)
-            for (int i = 0; i < tris.Length; i++)
-                atomic.atomicSectorStruct.triangleArray[i] = tris[map[i]];
+        {
+            for (int i = 0; i < buildData.numPolygons; i++)
+                sourceTriangles[i] = buildData.polygons[i].poly;
+        }
 
-        CollisionPLG_011D collPLG = new CollisionPLG_011D()
+        return new CollisionPLG_011D()
         {
             version = 0x37002,
             colTree = new ColTree_002C()
             {
-                colTreeStruct = new ColTreeStruct_0001()
-                {
-                    useMap = Convert.ToInt32(collTree.useMap),
-                    boxMaximum = new Vertex3(collTree.bbox.Maximum.X, collTree.bbox.Maximum.Y, collTree.bbox.Maximum.Z),
-                    boxMinimum = new Vertex3(collTree.bbox.Minimum.X, collTree.bbox.Minimum.Y, collTree.bbox.Minimum.Z),
-                    numTriangles = collTree.numEntries,
-                    numSplits = collTree.numSplits,
-                    splitArray = collTree.splits.Select(s => new Split()
-                    {
-                        negativeSector = new Sector()
-                        {
-                            type = (SectorAxis)s.leftSector.type,
-                            triangleAmount = s.leftSector.contents,
-                            referenceIndex = s.leftSector.index,
-                            splitPosition = s.leftSector.value
-                        },
-                        positiveSector = new Sector()
-                        {
-                            type = (SectorAxis)s.rightSector.type,
-                            triangleAmount = s.rightSector.contents,
-                            referenceIndex = s.rightSector.index,
-                            splitPosition = s.rightSector.value
-                        },
-                    }).ToArray(),
-                    triangleArray = collTree.map
-                }
+                colTreeStruct = colTreeStruct
             }
         };
-
-        return collPLG;
     }
 
-    private RpCollTree CreateCollTreeFromBuildTree(BuildData buildData, BuildSector rootSector, ushort[] map)
+    private ColTreeStruct_0001 CreateColTreeStructFromBuildTree(BuildData buildData, BuildSector rootSector, bool sortTriangles)
     {
         int numSplits = BuildTreeCountLeafNodes(rootSector) - 1;
-        bool useMap = (map != null) ? false : true;
+        bool useMap = !sortTriangles;
 
         ushort numEntries = ToUInt16Checked(buildData.numPolygons, nameof(buildData.numPolygons));
         ushort splitCount = ToUInt16Checked(numSplits, nameof(numSplits));
         Assert(buildData.numPolygons > 0, "Collision tree build requires at least one polygon.");
-        RpCollTree collTree = new RpCollTree(numEntries, splitCount, buildData.bbox, useMap);
 
-        if (map == null)
-            map = collTree.map;
+        Split[] splitArray = splitCount == 0 ? Array.Empty<Split>() : new Split[splitCount];
+        for (int i = 0; i < splitCount; i++)
+            splitArray[i] = new Split();
 
-        for (int iTri = 0; iTri < buildData.numPolygons; iTri++)
+        ushort[] triangleArray = null;
+        if (useMap)
         {
-            map[iTri] = ToUInt16Checked(buildData.polygons[iTri].origIndex, "triangleMapIndex");
+            triangleArray = new ushort[buildData.numPolygons];
+            for (int iTri = 0; iTri < buildData.numPolygons; iTri++)
+                triangleArray[iTri] = ToUInt16Checked(buildData.polygons[iTri].origIndex, "triangleMapIndex");
         }
 
-        if (rootSector.type < 0)
-            return collTree;
-
-        int iSplit = 0;
-        int totalNumpolys = 0;
-
-        void ProcessSector(BuildSector sector, RpCollSector reff = null)
+        if (rootSector.type >= 0)
         {
-            RpCollSplit split = collTree.splits[iSplit];
-            BuildPlaneSector planeSector = (BuildPlaneSector)sector;
-            BuildPolySector polySector;
+            int iSplit = 0;
+            int totalNumpolys = 0;
+            ProcessSector(rootSector, splitArray, null, ref iSplit, ref totalNumpolys);
 
-            Assert(sector.type >= 0, $"Expected a branch sector (type >= 0), got {sector.type}.");
-
-            if (reff != null)
-                reff.index = ToUInt16Checked(iSplit, nameof(iSplit));
-            iSplit++;
-
-            split.rightSector.type = (byte)planeSector.type;
-            split.leftSector.type = (byte)(planeSector.type | rpCOLLSECTOR_TYPE_NEG);
-            split.leftSector.value = planeSector.leftValue;
-            split.rightSector.value = planeSector.rightValue;
-
-
-            if (planeSector.rightSubTree.type < 0)
-            {
-                polySector = (BuildPolySector)planeSector.rightSubTree;
-                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
-                    $"Right leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
-                split.rightSector.contents = (byte)polySector.numPolygons;
-                split.rightSector.index = polySector.iFirstPolygon;
-                totalNumpolys += split.rightSector.contents;
-            }
-            else
-            {
-                split.rightSector.contents = rpCOLLSECTOR_CONTENTS_SPLIT;
-                ProcessSector(planeSector.rightSubTree, split.rightSector);
-            }
-
-            if (planeSector.leftSubTree.type < 0)
-            {
-                polySector = (BuildPolySector)planeSector.leftSubTree;
-                Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
-                    $"Left leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
-                split.leftSector.contents = (byte)polySector.numPolygons;
-                split.leftSector.index = polySector.iFirstPolygon;
-                totalNumpolys += split.leftSector.contents;
-            }
-            else
-            {
-                split.leftSector.contents = rpCOLLSECTOR_CONTENTS_SPLIT;
-                ProcessSector(planeSector.leftSubTree, split.leftSector);
-            }
-
+            Assert(iSplit == splitCount, $"Split count mismatch: expected {splitCount}, got {iSplit}.");
+            Assert(totalNumpolys == buildData.numPolygons, $"Total polygon count mismatch: expected {buildData.numPolygons}, got {totalNumpolys}.");
         }
-        ProcessSector(rootSector);
 
-        Assert(iSplit == collTree.numSplits, $"Split count mismatch: expected {collTree.numSplits}, got {iSplit}.");
-        Assert(totalNumpolys == buildData.numPolygons, $"Total polygon count mismatch: expected {buildData.numPolygons}, got {totalNumpolys}.");
+        return new ColTreeStruct_0001()
+        {
+            useMap = useMap ? 1 : 0,
+            boxMaximum = new Vertex3(buildData.bbox.Maximum.X, buildData.bbox.Maximum.Y, buildData.bbox.Maximum.Z),
+            boxMinimum = new Vertex3(buildData.bbox.Minimum.X, buildData.bbox.Minimum.Y, buildData.bbox.Minimum.Z),
+            numTriangles = numEntries,
+            numSplits = splitCount,
+            splitArray = splitArray,
+            triangleArray = triangleArray
+        };
+    }
 
-        return collTree;
+    private void ProcessSector(BuildSector sector, Split[] splitArray, Sector reff, ref int iSplit, ref int totalNumpolys)
+    {
+        Split split = splitArray[iSplit];
+        BuildPlaneSector planeSector = (BuildPlaneSector)sector;
 
+        Assert(sector.type >= 0, $"Expected a branch sector (type >= 0), got {sector.type}.");
+
+        if (reff != null)
+            reff.referenceIndex = ToUInt16Checked(iSplit, nameof(iSplit));
+        iSplit++;
+
+        Sector positiveSector = split.positiveSector;
+        Sector negativeSector = split.negativeSector;
+
+        positiveSector.type = (SectorAxis)(byte)planeSector.type;
+        negativeSector.type = (SectorAxis)(byte)(planeSector.type | rpCOLLSECTOR_TYPE_NEG);
+        negativeSector.splitPosition = planeSector.leftValue;
+        positiveSector.splitPosition = planeSector.rightValue;
+
+        if (planeSector.rightSubTree.type < 0)
+        {
+            BuildPolySector polySector = (BuildPolySector)planeSector.rightSubTree;
+            Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
+                $"Right leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
+            positiveSector.triangleAmount = (byte)polySector.numPolygons;
+            positiveSector.referenceIndex = polySector.iFirstPolygon;
+            totalNumpolys += positiveSector.triangleAmount;
+        }
+        else
+        {
+            positiveSector.triangleAmount = rpCOLLSECTOR_CONTENTS_SPLIT;
+            ProcessSector(planeSector.rightSubTree, splitArray, positiveSector, ref iSplit, ref totalNumpolys);
+        }
+
+        if (planeSector.leftSubTree.type < 0)
+        {
+            BuildPolySector polySector = (BuildPolySector)planeSector.leftSubTree;
+            Assert(polySector.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT,
+                $"Left leaf polygon count ({polySector.numPolygons}) exceeds maximum ({rpCOLLSECTOR_CONTENTS_MAXCOUNT}).");
+            negativeSector.triangleAmount = (byte)polySector.numPolygons;
+            negativeSector.referenceIndex = polySector.iFirstPolygon;
+            totalNumpolys += negativeSector.triangleAmount;
+        }
+        else
+        {
+            negativeSector.triangleAmount = rpCOLLSECTOR_CONTENTS_SPLIT;
+            ProcessSector(planeSector.leftSubTree, splitArray, negativeSector, ref iSplit, ref totalNumpolys);
+        }
     }
 
     protected override BuildSector BuildTreeGenerate(BuildData data)
@@ -306,22 +200,33 @@ public sealed class Collis_36 : Collis_Shared
             }
         }
 
-        BuildData subdata;
-
-        data.bspDepth++;
+        int savedDepth = data.bspDepth;
+        BoundingBox savedBbox = data.bbox;
+        int savedNumPolygons = data.numPolygons;
+        int savedPolygonOffset = data.polygonOffset;
 
         BuildPlaneSector planeSector = new BuildPlaneSector(plane, stats.leftValue, stats.rightValue);
 
-        subdata = data.Clone();
-        subdata.numPolygons = stats.nLeft;
-        SETCOORD(ref subdata.bbox.Maximum, plane, stats.leftValue);
-        planeSector.leftSubTree = BuildTreeGenerate(subdata);
+        data.bspDepth = savedDepth + 1;
+        try
+        {
+            data.numPolygons = stats.nLeft;
+            SETCOORD(ref data.bbox.Maximum, plane, stats.leftValue);
+            planeSector.leftSubTree = BuildTreeGenerate(data);
 
-        subdata = data.Clone();
-        subdata.numPolygons = stats.nRight;
-        subdata.polygonOffset = data.polygonOffset + stats.nLeft;
-        SETCOORD(ref subdata.bbox.Minimum, plane, stats.rightValue);
-        planeSector.rightSubTree = BuildTreeGenerate(subdata);
+            data.bbox = savedBbox;
+            data.numPolygons = stats.nRight;
+            data.polygonOffset = savedPolygonOffset + stats.nLeft;
+            SETCOORD(ref data.bbox.Minimum, plane, stats.rightValue);
+            planeSector.rightSubTree = BuildTreeGenerate(data);
+        }
+        finally
+        {
+            data.bspDepth = savedDepth;
+            data.bbox = savedBbox;
+            data.numPolygons = savedNumPolygons;
+            data.polygonOffset = savedPolygonOffset;
+        }
 
         return planeSector;
     }

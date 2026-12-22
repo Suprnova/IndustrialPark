@@ -61,9 +61,10 @@ public abstract partial class Collis_Shared
         }
         else
         {
-            BuildData subdata;
-
-            data.bspDepth++;
+            int savedDepth = data.bspDepth;
+            BoundingBox savedBbox = data.bbox;
+            int savedNumPolygons = data.numPolygons;
+            int savedPolygonOffset = data.polygonOffset;
 
             SetClipCodes(data, plane, value);
             GetClipStats(data, plane, value, out ClipStats stats);
@@ -71,16 +72,26 @@ public abstract partial class Collis_Shared
 
             BuildPlaneSector planeSector = new BuildPlaneSector(plane, stats.leftValue, stats.rightValue);
 
-            subdata = data.Clone();
-            subdata.numPolygons = stats.nLeft;
-            SETCOORD(ref subdata.bbox.Maximum, plane, stats.leftValue);
-            planeSector.leftSubTree = BuildTreeGenerate(subdata);
+            data.bspDepth = savedDepth + 1;
+            try
+            {
+                data.numPolygons = stats.nLeft;
+                SETCOORD(ref data.bbox.Maximum, plane, stats.leftValue);
+                planeSector.leftSubTree = BuildTreeGenerate(data);
 
-            subdata = data.Clone();
-            subdata.numPolygons = stats.nRight;
-            subdata.polygonOffset = data.polygonOffset + stats.nLeft;
-            SETCOORD(ref subdata.bbox.Minimum, plane, stats.rightValue);
-            planeSector.rightSubTree = BuildTreeGenerate(subdata);
+                data.bbox = savedBbox;
+                data.numPolygons = stats.nRight;
+                data.polygonOffset = savedPolygonOffset + stats.nLeft;
+                SETCOORD(ref data.bbox.Minimum, plane, stats.rightValue);
+                planeSector.rightSubTree = BuildTreeGenerate(data);
+            }
+            finally
+            {
+                data.bspDepth = savedDepth;
+                data.bbox = savedBbox;
+                data.numPolygons = savedNumPolygons;
+                data.polygonOffset = savedPolygonOffset;
+            }
 
             return planeSector;
         }

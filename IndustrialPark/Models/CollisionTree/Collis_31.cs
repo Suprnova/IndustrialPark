@@ -1,58 +1,33 @@
+using RenderWareFile;
 using RenderWareFile.Sections;
-using SharpDX;
-using System;
-using System.Linq;
 
 namespace IndustrialPark.Models;
-
-using Triangle = RenderWareFile.Triangle;
 
 public sealed class Collis_31 : Collis_Shared
 {
     private RpCollBSPBranchNode[] branchNodes { get; set; }
     private RpCollBSPLeafNode[] leafNodes { get; set; }
-    private ushort[] triangleMap { get; set; }
 
     public Collis_31() : base() { }
 
     public CollisionPLG_011D_Pre36001 RpCollisionGeometryBuildData(Geometry_000F geometry)
     {
         CollisionMeshValidator.ValidateGeometry(geometry, out var sourceVertices, out var sourceTriangles);
-        ToUInt16Checked(sourceVertices.Length, "vertexCount");
-        ToUInt16Checked(sourceTriangles.Length, "triangleCount");
-
-        BuildData data = new BuildData(sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray(),
-            sourceTriangles);
-        BuildSector tree = BuildTreeGenerate(data);
-
-        leafNodes = new RpCollBSPLeafNode[BuildTreeCountLeafNodes(tree)];
-        branchNodes = new RpCollBSPBranchNode[leafNodes.Length - 1];
-
-        int iBranch = 0;
-        int iLeaf = 0;
-        int numTotalPolygons = 0;
-
-        ConvertNode(tree, ref iBranch, ref iLeaf, ref numTotalPolygons);
-
-        Assert(iLeaf == leafNodes.Length, $"Leaf node count mismatch: expected {leafNodes.Length}, got {iLeaf}.");
-        Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
-        Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
-
-        triangleMap = new ushort[sourceTriangles.Length];
-        for (int iTri = 0; iTri < sourceTriangles.Length; iTri++)
-            triangleMap[iTri] = ToUInt16Checked(data.polygons[iTri].origIndex, "triangleMapIndex");
-
-        return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, [.. triangleMap.Select(t => (int)t)]);
+        return BuildCollisionPLG(sourceVertices, sourceTriangles);
     }
 
     public CollisionPLG_011D_Pre36001 RpCollisionAtomicBuildData(AtomicSector_0009 atomic)
     {
         CollisionMeshValidator.ValidateAtomicSector(atomic, out var sourceVertices, out var sourceTriangles);
+        return BuildCollisionPLG(sourceVertices, sourceTriangles);
+    }
+
+    private CollisionPLG_011D_Pre36001 BuildCollisionPLG(Vertex3[] sourceVertices, RenderWareFile.Triangle[] sourceTriangles)
+    {
         ToUInt16Checked(sourceVertices.Length, "vertexCount");
         ToUInt16Checked(sourceTriangles.Length, "triangleCount");
 
-        BuildData data = new BuildData(sourceVertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray(),
-            sourceTriangles);
+        BuildData data = new BuildData(sourceVertices, sourceTriangles);
         BuildSector tree = BuildTreeGenerate(data);
 
         leafNodes = new RpCollBSPLeafNode[BuildTreeCountLeafNodes(tree)];
@@ -68,11 +43,11 @@ public sealed class Collis_31 : Collis_Shared
         Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
         Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
 
-        triangleMap = new ushort[sourceTriangles.Length];
+        int[] triangleMap = new int[sourceTriangles.Length];
         for (int iTri = 0; iTri < sourceTriangles.Length; iTri++)
             triangleMap[iTri] = ToUInt16Checked(data.polygons[iTri].origIndex, "triangleMapIndex");
 
-        return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, [.. triangleMap.Select(t => (int)t)]);
+        return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, triangleMap);
     }
 
     private ushort ConvertNode(BuildSector sector, ref int iBranch, ref int iLeaf, ref int numTotalPolygons)

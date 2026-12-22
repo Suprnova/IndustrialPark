@@ -1485,6 +1485,9 @@ public class CollisionTreeTests
         public static BuildData CreateBuildData(Vector3[] vertices, Triangle[] triangles) =>
             new(vertices, triangles);
 
+        public static BuildData CreateBuildDataFromVertex3(Vertex3[] vertices, Triangle[] triangles) =>
+            new(vertices, triangles);
+
         public void InvokeAssert(bool condition, string message) =>
             Assert(condition, message);
     }
@@ -2257,5 +2260,235 @@ public class CollisionTreeTests
                 [4] = (c2Min0, c2Max0),
             },
             forbiddenXBounds: [(c1Min1, c1Max1)]);
+    }
+
+    [Fact]
+    public void CollisShared_BuildData_Vertex3Constructor_MatchesVector3ConstructorAndValidatesInputs()
+    {
+        var vertex3s = new Vertex3[]
+        {
+            new(-12.5f, 3.25f, 0.5f),
+            new(4.0f, -8.75f, 19.25f),
+            new(1.5f, 6.0f, -2.0f),
+        };
+        var vector3s = vertex3s.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray();
+        var triangles = new[] { new Triangle(0, 0, 1, 2) };
+
+        var fromVertex3 = ExposedCollisShared.CreateBuildDataFromVertex3(vertex3s, triangles);
+        var fromVector3 = ExposedCollisShared.CreateBuildData(vector3s, triangles);
+
+        Assert.Equal(fromVector3.numVertices, fromVertex3.numVertices);
+        Assert.Equal(fromVector3.numPolygons, fromVertex3.numPolygons);
+        Assert.Equal(fromVector3.bbox.Minimum, fromVertex3.bbox.Minimum);
+        Assert.Equal(fromVector3.bbox.Maximum, fromVertex3.bbox.Maximum);
+        for (int i = 0; i < vertex3s.Length; i++)
+            Assert.Equal(fromVector3.vertices[i].pos, fromVertex3.vertices[i].pos);
+
+        Assert.Throws<ArgumentNullException>(() => ExposedCollisShared.CreateBuildDataFromVertex3(null, []));
+        Assert.Throws<ArgumentNullException>(() => ExposedCollisShared.CreateBuildDataFromVertex3(vertex3s, null));
+        Assert.Throws<InvalidDataException>(() => ExposedCollisShared.CreateBuildDataFromVertex3(Array.Empty<Vertex3>(), []));
+        Assert.Throws<InvalidDataException>(() => ExposedCollisShared.CreateBuildDataFromVertex3(vertex3s, [new Triangle(0, 0, 1, 5)]));
+
+        var emptyTriData = ExposedCollisShared.CreateBuildDataFromVertex3(vertex3s, []);
+        Assert.Equal(3, emptyTriData.numVertices);
+        Assert.Equal(0, emptyTriData.numPolygons);
+    }
+
+    [Fact]
+    public void Collis36_DenseAndSmallMeshes_SortTrianglesTrueAndFalse_PreserveExactTreeAndBounds()
+    {
+        foreach (var (vertices, originalTriangles) in new[] { CreateRegularGridMesh(32), CreateGridMesh(3) })
+        {
+            var expected = new ReferenceFullScanCollis36().Build(vertices, originalTriangles);
+
+            var geomTrianglesUnsorted = (Triangle[])originalTriangles.Clone();
+            var geomUnsorted = CreateGeometry(vertices, geomTrianglesUnsorted);
+            var actualGeomUnsorted = GetColTreeStruct(new Collis_36().RpCollisionGeometryBuildData(geomUnsorted, sortTriangles: false));
+            AssertCollis36ExactParity(expected, actualGeomUnsorted);
+            Assert.Equal(originalTriangles, geomTrianglesUnsorted);
+
+            var atomicTrianglesUnsorted = (Triangle[])originalTriangles.Clone();
+            var atomicUnsorted = CreateAtomicSector(vertices, atomicTrianglesUnsorted);
+            var actualAtomicUnsorted = GetColTreeStruct(new Collis_36().RpCollisionAtomicBuildData(atomicUnsorted, sortTriangles: false));
+            AssertCollis36ExactParity(expected, actualAtomicUnsorted);
+            Assert.Equal(originalTriangles, atomicTrianglesUnsorted);
+
+            var geomTrianglesSorted = (Triangle[])originalTriangles.Clone();
+            var geomSorted = CreateGeometry(vertices, geomTrianglesSorted);
+            var actualGeomSorted = GetColTreeStruct(new Collis_36().RpCollisionGeometryBuildData(geomSorted, sortTriangles: true));
+            Assert.Equal(0, actualGeomSorted.useMap);
+            Assert.Null(actualGeomSorted.triangleArray);
+            Assert.Equal(expected.numTriangles, actualGeomSorted.numTriangles);
+            Assert.Equal(expected.numSplits, actualGeomSorted.numSplits);
+            Assert.Equal(expected.boxMinimum.X, actualGeomSorted.boxMinimum.X);
+            Assert.Equal(expected.boxMinimum.Y, actualGeomSorted.boxMinimum.Y);
+            Assert.Equal(expected.boxMinimum.Z, actualGeomSorted.boxMinimum.Z);
+            Assert.Equal(expected.boxMaximum.X, actualGeomSorted.boxMaximum.X);
+            Assert.Equal(expected.boxMaximum.Y, actualGeomSorted.boxMaximum.Y);
+            Assert.Equal(expected.boxMaximum.Z, actualGeomSorted.boxMaximum.Z);
+            Assert.Equal(expected.splitArray.Length, actualGeomSorted.splitArray.Length);
+            for (int i = 0; i < expected.splitArray.Length; i++)
+            {
+                Assert.Equal(expected.splitArray[i].negativeSector.type, actualGeomSorted.splitArray[i].negativeSector.type);
+                Assert.Equal(expected.splitArray[i].negativeSector.triangleAmount, actualGeomSorted.splitArray[i].negativeSector.triangleAmount);
+                Assert.Equal(expected.splitArray[i].negativeSector.referenceIndex, actualGeomSorted.splitArray[i].negativeSector.referenceIndex);
+                Assert.Equal(expected.splitArray[i].negativeSector.splitPosition, actualGeomSorted.splitArray[i].negativeSector.splitPosition);
+                Assert.Equal(expected.splitArray[i].positiveSector.type, actualGeomSorted.splitArray[i].positiveSector.type);
+                Assert.Equal(expected.splitArray[i].positiveSector.triangleAmount, actualGeomSorted.splitArray[i].positiveSector.triangleAmount);
+                Assert.Equal(expected.splitArray[i].positiveSector.referenceIndex, actualGeomSorted.splitArray[i].positiveSector.referenceIndex);
+                Assert.Equal(expected.splitArray[i].positiveSector.splitPosition, actualGeomSorted.splitArray[i].positiveSector.splitPosition);
+            }
+            for (int i = 0; i < originalTriangles.Length; i++)
+                Assert.Equal(originalTriangles[expected.triangleArray[i]], geomTrianglesSorted[i]);
+
+            var atomicTrianglesSorted = (Triangle[])originalTriangles.Clone();
+            var atomicSorted = CreateAtomicSector(vertices, atomicTrianglesSorted);
+            var actualAtomicSorted = GetColTreeStruct(new Collis_36().RpCollisionAtomicBuildData(atomicSorted, sortTriangles: true));
+            Assert.Equal(0, actualAtomicSorted.useMap);
+            Assert.Null(actualAtomicSorted.triangleArray);
+            Assert.Equal(geomTrianglesSorted, atomicTrianglesSorted);
+        }
+    }
+
+    [Fact]
+    public void CollisJspInfo_TriangleStripWithDegenerates_PreservesReverseFlagsAndExactCount()
+    {
+        var vertices = new Vertex3[]
+        {
+            new(0f, 0f, 0f),
+            new(2f, 0f, 0f),
+            new(0f, 2f, 0f),
+            new(2f, 2f, 0f),
+            new(4f, 0f, 0f),
+            new(4f, 2f, 0f),
+            new(6f, 0f, 0f),
+            new(6f, 2f, 0f),
+            new(8f, 0f, 0f),
+            new(8f, 2f, 0f),
+        };
+
+        // Strip with two degenerate connectors (3,3,4 and 3,4,4) between two quad strips.
+        int[] stripIndices = [0, 1, 2, 3, 3, 4, 4, 5, 6, 7, 8, 9];
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleStrip,
+            numMeshes = 1,
+            totalIndexCount = stripIndices.Length,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 2,
+                    indexCount = stripIndices.Length,
+                    vertexIndices = stripIndices,
+                }
+            ]
+        };
+
+        var geometry = CreateGeometry(vertices, Array.Empty<Triangle>(), binMesh);
+        var clump = CreateClump([geometry], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+
+        HI_Tags_BEEF01 result = new Collis_JSPINFO().HIJSPCollisionBuild(clump);
+
+        // Non-degenerate windows in stripIndices:
+        // idx 0: (0,1,2) even -> not reverse
+        // idx 1: (1,2,3) odd  -> reverse
+        // idx 2: (2,3,3) degen
+        // idx 3: (3,3,4) degen
+        // idx 4: (3,4,4) degen
+        // idx 5: (4,4,5) degen
+        // idx 6: (4,5,6) even -> not reverse
+        // idx 7: (5,6,7) odd  -> reverse
+        // idx 8: (6,7,8) even -> not reverse
+        // idx 9: (7,8,9) odd  -> reverse
+        int[] expectedVertIndices = [0, 1, 6, 7, 8, 9];
+        Assert.Equal(expectedVertIndices.Length, result.triangles.Length);
+        Assert.Equal(expectedVertIndices, result.triangles.Select(t => t.rawIdx).OrderBy(x => x).ToArray());
+
+        foreach (var tri in result.triangles)
+        {
+            Assert.Equal((short)2, tri.matIndex);
+            bool expectedReverse = (tri.rawIdx & 1) != 0;
+            bool actualReverse = (tri.flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISREVERSE) != 0;
+            Assert.Equal(expectedReverse, actualReverse);
+            Assert.True((tri.flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISVISIBLE) != 0);
+            Assert.True((tri.flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISSOLID) != 0);
+        }
+
+        int leafChainEnds = result.triangles.Count(t => (t.flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) == 0);
+        Assert.Equal(result.branchNodes.Length + 1, leafChainEnds);
+    }
+
+    [Fact]
+    public void CollisAllBuilders_Dense64x64Grid_AllocationBoundsConfirmReducedHeapChurn()
+    {
+        var (vertices, triangles) = CreateRegularGridMesh(64);
+        var geometry = CreateGeometry(vertices, triangles);
+        var clump = CreateJspClump(vertices, triangles);
+
+        static (double medianMs, long minAllocBytes) Measure(Action action, Action beforeEach = null)
+        {
+            const int warmups = 3;
+            const int trials = 5;
+
+            for (int i = 0; i < warmups; i++)
+            {
+                beforeEach?.Invoke();
+                action();
+            }
+
+            double[] elapsedMs = new double[trials];
+            long minAllocated = long.MaxValue;
+
+            for (int i = 0; i < trials; i++)
+            {
+                beforeEach?.Invoke();
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                action();
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+
+                elapsedMs[i] = elapsed * 1000.0 / Stopwatch.Frequency;
+                long allocated = allocAfter - allocBefore;
+                if (allocated < minAllocated)
+                    minAllocated = allocated;
+            }
+
+            Array.Sort(elapsedMs);
+            return (elapsedMs[trials / 2], minAllocated);
+        }
+
+        var (c31Ms, c31Alloc) = Measure(() => new Collis_31().RpCollisionGeometryBuildData(geometry));
+        var (c36UnsortedMs, c36UnsortedAlloc) = Measure(() => new Collis_36().RpCollisionGeometryBuildData(geometry, sortTriangles: false));
+
+        var sortableTriangles = new Triangle[triangles.Length];
+        var sortableGeometry = CreateGeometry(vertices, sortableTriangles);
+        var (c36SortedMs, c36SortedAlloc) = Measure(
+            () => new Collis_36().RpCollisionGeometryBuildData(sortableGeometry, sortTriangles: true),
+            beforeEach: () => Array.Copy(triangles, sortableTriangles, triangles.Length));
+
+        var (jspMs, jspAlloc) = Measure(() => new Collis_JSPINFO().HIJSPCollisionBuild(clump));
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"64x64 Grid allocation bounds (V={vertices.Length}, P={triangles.Length}):");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_31:                  median={c31Ms:F2} ms, minAlloc={c31Alloc:N0} B");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_36 (unsorted):       median={c36UnsortedMs:F2} ms, minAlloc={c36UnsortedAlloc:N0} B");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_36 (sortTriangles):  median={c36SortedMs:F2} ms, minAlloc={c36SortedAlloc:N0} B");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_JSPINFO:             median={jspMs:F2} ms, minAlloc={jspAlloc:N0} B");
+
+        Assert.True(c31Ms >= 0 && c36UnsortedMs >= 0 && c36SortedMs >= 0 && jspMs >= 0);
+
+        // Baselines before allocation optimization on 64x64 grid:
+        //   Collis_31 ~1.59 MB, Collis_36 ~4.75 MB, Collis_JSPINFO ~1.79 MB.
+        // Assert generous upper bounds well below legacy baselines and robust against JIT/CI variance.
+        Assert.InRange(c31Alloc, 1, 1_000_000);
+        Assert.InRange(c36UnsortedAlloc, 1, 3_500_000);
+        Assert.InRange(c36SortedAlloc, 1, 3_500_000);
+        Assert.InRange(jspAlloc, 1, 1_100_000);
     }
 }
