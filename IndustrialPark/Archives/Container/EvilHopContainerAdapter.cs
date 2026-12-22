@@ -365,10 +365,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var formatProfileOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
         string iniFileName = Path.GetFileName(iniPath);
 
-        string[] lines = File.ReadAllLines(iniPath);
         const char sep = ';';
 
-        foreach (string line in lines)
+        foreach (string line in File.ReadLines(iniPath))
         {
             if (line.StartsWith("Game="))
             {
@@ -507,13 +506,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             iniFileName,
             ReportDiagnostic);
 
-        var assetDataDictionary = new Dictionary<uint, byte[]>();
+        var assetDataDictionary = new Dictionary<uint, byte[]>(assets.Count);
         string baseDirectory = Path.GetDirectoryName(iniPath);
         if (!string.IsNullOrEmpty(baseDirectory))
         {
-            foreach (string subDir in Directory.GetDirectories(baseDirectory))
+            foreach (string subDir in Directory.EnumerateDirectories(baseDirectory))
             {
-                foreach (string file in Directory.GetFiles(subDir))
+                foreach (string file in Directory.EnumerateFiles(subDir))
                 {
                     string fileName = Path.GetFileName(file);
                     try
@@ -534,6 +533,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         var resolvedAssets = new List<AssetRecord>(assets.Count);
+        HashSet<uint> missingAssetIds = null;
         foreach (var record in assets)
         {
             if (!assetDataDictionary.TryGetValue(record.AssetID, out byte[] value))
@@ -542,8 +542,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     "INI_MISSING_ASSET_DATA",
                     $"Error: asset with ID [{record.AssetID:X8}] was not found. The asset will be removed from the archive.",
                     AssetId: record.AssetID));
-                foreach (var layer in layers)
-                    layer.AssetIds.Remove(record.AssetID);
+                missingAssetIds ??= new HashSet<uint>();
+                missingAssetIds.Add(record.AssetID);
             }
             else
             {
@@ -563,6 +563,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     Platform = platform
                 });
             }
+        }
+
+        if (missingAssetIds != null)
+        {
+            Predicate<uint> isMissing = missingAssetIds.Contains;
+            foreach (var layer in layers)
+                layer.AssetIds.RemoveAll(isMissing);
         }
 
         return new ArchiveContainer(
@@ -624,6 +631,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         foreach (var record in container.Assets)
             assetDictionary.Add(record.AssetID, record);
 
+        List<(AssetRecord Record, int Index)> sortedLayerAssets = alphabetical
+            ? new List<(AssetRecord Record, int Index)>()
+            : null;
+
         foreach (var layer in container.Layers)
         {
             int specificLayerType = LayerService.LayerTypeGenericToSpecific(layer.Type, game);
@@ -633,25 +644,45 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 iniWriter.WriteLine("AssetAmount=0");
             iniWriter.WriteLine("LHDR.LDBG=" + layer.DebugValue);
 
-            var layerAssets = new List<AssetRecord>(layer.AssetIds.Count);
-            foreach (uint id in layer.AssetIds)
-                layerAssets.Add(assetDictionary[id]);
-
             if (alphabetical)
-                layerAssets = layerAssets.OrderBy(a => a.AssetName).ToList();
-
-            foreach (var record in layerAssets)
             {
-                string legacyTypeName = GetIniAssetTypeName(record);
-                string assetLine = $"{record.AssetID:X8};{legacyTypeName};{unchecked((int)record.Flags)};{record.Alignment};{(record.AssetName ?? "").Replace(';', '_')};{record.AssetFileName ?? ""};{record.Checksum:X8}";
-                if (legacyTypeName == "Custom")
-                    assetLine += ";" + Convert.ToHexString(record.GetAssetTypeCode().Select(c => (byte)c).ToArray());
-                iniWriter.WriteLine("Asset=" + assetLine);
+                sortedLayerAssets.Clear();
+                if (sortedLayerAssets.Capacity < layer.AssetIds.Count)
+                    sortedLayerAssets.Capacity = layer.AssetIds.Count;
+
+                for (int i = 0; i < layer.AssetIds.Count; i++)
+                    sortedLayerAssets.Add((assetDictionary[layer.AssetIds[i]], i));
+
+                if (sortedLayerAssets.Count > 1)
+                    sortedLayerAssets.Sort(CompareLayerAssetsByNameStable);
+
+                for (int i = 0; i < sortedLayerAssets.Count; i++)
+                    WriteIniAssetLine(iniWriter, sortedLayerAssets[i].Record);
+            }
+            else
+            {
+                foreach (uint id in layer.AssetIds)
+                    WriteIniAssetLine(iniWriter, assetDictionary[id]);
             }
 
             iniWriter.WriteLine("EndLayer");
             iniWriter.WriteLine();
         }
+    }
+
+    private static readonly Comparison<(AssetRecord Record, int Index)> CompareLayerAssetsByNameStable = static (a, b) =>
+    {
+        int cmp = Comparer<string>.Default.Compare(a.Record.AssetName, b.Record.AssetName);
+        return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+    };
+
+    private static void WriteIniAssetLine(StreamWriter iniWriter, AssetRecord record)
+    {
+        string legacyTypeName = GetIniAssetTypeName(record);
+        string assetLine = $"{record.AssetID:X8};{legacyTypeName};{unchecked((int)record.Flags)};{record.Alignment};{(record.AssetName ?? "").Replace(';', '_')};{record.AssetFileName ?? ""};{record.Checksum:X8}";
+        if (legacyTypeName == "Custom")
+            assetLine += ";" + Convert.ToHexString(record.GetAssetTypeCode().Select(c => (byte)c).ToArray());
+        iniWriter.WriteLine("Asset=" + assetLine);
     }
 
     internal static Serializer CreateSerializer(GameVersion gameVersion) => Serializer.Create(gameVersion);
@@ -1541,25 +1572,50 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
     private static void ExtractAssetsToFolders(List<AssetRecord> assets, string unpackFolder, bool multiFolder)
     {
-        string directoryToUnpack = Path.Combine(unpackFolder, "files");
+        if (assets.Count == 0)
+            return;
+
+        if (!multiFolder)
+        {
+            var filesDir = ExportPathSanitizer.ConfinedBaseDirectory.Create(Path.Combine(unpackFolder, "files"));
+            Directory.CreateDirectory(filesDir.FullPath);
+            var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var record in assets)
+            {
+                string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
+                string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(in filesDir, assetFileName, usedFileNames);
+                File.WriteAllBytes(destinationPath, record.Data ?? []);
+            }
+
+            return;
+        }
+
+        var unpackBaseDir = ExportPathSanitizer.ConfinedBaseDirectory.Create(unpackFolder);
+        var folderCache = new Dictionary<string, (ExportPathSanitizer.ConfinedBaseDirectory Dir, HashSet<string> UsedFileNames)>(StringComparer.Ordinal);
         var usedFileNamesByDir = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var record in assets)
         {
-            if (multiFolder)
-                directoryToUnpack = ExportPathSanitizer.CombineSafePath(unpackFolder, GetIniAssetTypeName(record));
-
-            if (!Directory.Exists(directoryToUnpack))
-                Directory.CreateDirectory(directoryToUnpack);
-
-            if (!usedFileNamesByDir.TryGetValue(directoryToUnpack, out var usedFileNames))
+            string typeName = GetIniAssetTypeName(record);
+            if (!folderCache.TryGetValue(typeName, out var folderEntry))
             {
-                usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                usedFileNamesByDir[directoryToUnpack] = usedFileNames;
+                string directoryToUnpack = ExportPathSanitizer.CombineSafePath(in unpackBaseDir, typeName);
+                var confinedDir = ExportPathSanitizer.ConfinedBaseDirectory.FromCanonicalFullPath(directoryToUnpack);
+
+                if (!usedFileNamesByDir.TryGetValue(confinedDir.FullPath, out var usedFileNames))
+                {
+                    Directory.CreateDirectory(confinedDir.FullPath);
+                    usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    usedFileNamesByDir[confinedDir.FullPath] = usedFileNames;
+                }
+
+                folderEntry = (confinedDir, usedFileNames);
+                folderCache[typeName] = folderEntry;
             }
 
             string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
-            string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(directoryToUnpack, assetFileName, usedFileNames);
+            string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(in folderEntry.Dir, assetFileName, folderEntry.UsedFileNames);
             File.WriteAllBytes(destinationPath, record.Data ?? []);
         }
     }
