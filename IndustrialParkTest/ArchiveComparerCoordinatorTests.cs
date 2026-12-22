@@ -51,6 +51,155 @@ public class ArchiveComparerCoordinatorTests
         Assert.Null(valid.WarningMessage);
     }
 
+    [Fact]
+    public void IsEditorSelectable_RequiresOpenNonBusyNonDisposedEditorWithArchive()
+    {
+        var archive = new object();
+
+        Assert.True(ArchiveComparerCoordinator.IsEditorSelectable(
+            new ArchiveComparerEditorState(archive, IsBusyOrClosing: false, IsDisposed: false)));
+        Assert.False(ArchiveComparerCoordinator.IsEditorSelectable(
+            new ArchiveComparerEditorState(null, IsBusyOrClosing: false, IsDisposed: false)));
+        Assert.False(ArchiveComparerCoordinator.IsEditorSelectable(
+            new ArchiveComparerEditorState(archive, IsBusyOrClosing: true, IsDisposed: false)));
+        Assert.False(ArchiveComparerCoordinator.IsEditorSelectable(
+            new ArchiveComparerEditorState(archive, IsBusyOrClosing: false, IsDisposed: true)));
+        Assert.False(ArchiveComparerCoordinator.IsEditorSelectable(
+            new ArchiveComparerEditorState(archive, IsBusyOrClosing: true, IsDisposed: true)));
+    }
+
+    [Fact]
+    public void ValidateSelection_EditorStateOverload_RejectsDisposedBusyNullAndDuplicateArchives()
+    {
+        var first = new object();
+        var second = new object();
+        var validFirst = new ArchiveComparerEditorState(first);
+        var validSecond = new ArchiveComparerEditorState(second);
+
+        var valid = ArchiveComparerCoordinator.ValidateSelection(validFirst, validSecond);
+        Assert.True(valid.IsValid);
+        Assert.Null(valid.WarningMessage);
+
+        var disposedSource = ArchiveComparerCoordinator.ValidateSelection(
+            new ArchiveComparerEditorState(first, IsDisposed: true), validSecond);
+        Assert.False(disposedSource.IsValid);
+        Assert.Contains("closed", disposedSource.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var disposedDest = ArchiveComparerCoordinator.ValidateSelection(
+            validFirst, new ArchiveComparerEditorState(second, IsDisposed: true));
+        Assert.False(disposedDest.IsValid);
+        Assert.Contains("closed", disposedDest.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var busySource = ArchiveComparerCoordinator.ValidateSelection(
+            new ArchiveComparerEditorState(first, IsBusyOrClosing: true), validSecond);
+        Assert.False(busySource.IsValid);
+        Assert.Contains("busy or closing", busySource.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var busyDest = ArchiveComparerCoordinator.ValidateSelection(
+            validFirst, new ArchiveComparerEditorState(second, IsBusyOrClosing: true));
+        Assert.False(busyDest.IsValid);
+        Assert.Contains("busy or closing", busyDest.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var nullArchive = ArchiveComparerCoordinator.ValidateSelection(
+            new ArchiveComparerEditorState(null), validSecond);
+        Assert.False(nullArchive.IsValid);
+        Assert.Contains("Select both", nullArchive.WarningMessage);
+
+        var duplicate = ArchiveComparerCoordinator.ValidateSelection(validFirst, validFirst);
+        Assert.False(duplicate.IsValid);
+        Assert.Contains("must be different", duplicate.WarningMessage);
+    }
+
+    [Fact]
+    public void RevalidateSelectionAfterDialog_AcceptsUnchangedOpenIdleArchivesAndRejectsStateChanges()
+    {
+        var source = new object();
+        var destination = new object();
+        var replacement = new object();
+        var openSource = new ArchiveComparerEditorState(source);
+        var openDestination = new ArchiveComparerEditorState(destination);
+
+        var valid = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            isOperationRunning: false, source, openSource, destination, openDestination);
+        Assert.True(valid.IsValid);
+        Assert.Null(valid.WarningMessage);
+
+        var running = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            isOperationRunning: true, source, openSource, destination, openDestination);
+        Assert.False(running.IsValid);
+        Assert.Contains("already in progress", running.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var disposedSource = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, new ArchiveComparerEditorState(source, IsDisposed: true), destination, openDestination);
+        Assert.False(disposedSource.IsValid);
+        Assert.Contains("closed", disposedSource.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var busyDestination = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, openSource, destination, new ArchiveComparerEditorState(destination, IsBusyOrClosing: true));
+        Assert.False(busyDestination.IsValid);
+        Assert.Contains("busy", busyDestination.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var closedSourceArchive = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, new ArchiveComparerEditorState(null), destination, openDestination);
+        Assert.False(closedSourceArchive.IsValid);
+        Assert.Contains("no longer open", closedSourceArchive.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var replacedSource = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, new ArchiveComparerEditorState(replacement), destination, openDestination);
+        Assert.False(replacedSource.IsValid);
+        Assert.Contains("changed", replacedSource.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var replacedDestination = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, openSource, destination, new ArchiveComparerEditorState(replacement));
+        Assert.False(replacedDestination.IsValid);
+        Assert.Contains("changed", replacedDestination.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var duplicate = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            false, source, openSource, source, openSource);
+        Assert.False(duplicate.IsValid);
+        Assert.Contains("must be different", duplicate.WarningMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RevalidateSelectionAfterDialog_RejectsWhenProgressCoordinatorIsRunning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        var source = new object();
+        var destination = new object();
+
+        using var operationStarted = new ManualResetEventSlim(false);
+        using var releaseOperation = new ManualResetEventSlim(false);
+        var runningTask = coordinator.RunAsync(
+            "Comparing Archives",
+            (_, token) =>
+            {
+                operationStarted.Set();
+                releaseOperation.Wait(token);
+                return Task.CompletedTask;
+            },
+            cancellationToken: ct);
+
+        Assert.True(operationStarted.Wait(TimeSpan.FromSeconds(5), ct));
+        try
+        {
+            var result = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+                coordinator.IsRunning,
+                source,
+                new ArchiveComparerEditorState(source),
+                destination,
+                new ArchiveComparerEditorState(destination));
+            Assert.False(result.IsValid);
+            Assert.Contains("already in progress", result.WarningMessage, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            releaseOperation.Set();
+            await runningTask;
+        }
+    }
+
     [Theory]
     [InlineData("C:\\levels\\hb01.hip", "hb01", "hip", "hb01_delta")]
     [InlineData("C:\\levels\\hb01.hop", "hb01", "hop", "hb01_delta")]

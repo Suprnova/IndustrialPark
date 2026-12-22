@@ -72,10 +72,24 @@ public partial class ArchiveComparerForm : Form
         }
     }
 
+    private bool CanShowModalDialog() =>
+        !lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes;
+
+    private static ArchiveComparerEditorState GetEditorState(ArchiveEditor editor)
+    {
+        if (editor == null)
+            return new ArchiveComparerEditorState(null);
+
+        bool isDisposed = editor.IsDisposed || editor.Disposing;
+        bool isBusyOrClosing = isDisposed || editor.IsBusyOrClosing;
+        Archive archive = isDisposed ? null : editor.archive;
+        return new ArchiveComparerEditorState(archive, isBusyOrClosing, isDisposed);
+    }
+
     private void PopulateArchiveSelectors()
     {
         var editors = archiveEditorManager.ArchiveEditors
-            .Where(archiveEditor => archiveEditor.archive != null)
+            .Where(archiveEditor => ArchiveComparerCoordinator.IsEditorSelectable(GetEditorState(archiveEditor)))
             .Select(archiveEditor => new ArchiveEditorItem(archiveEditor))
             .ToArray();
 
@@ -94,13 +108,13 @@ public partial class ArchiveComparerForm : Form
 
     private async void buttonGenerate_Click(object sender, EventArgs e)
     {
-        if (lifecycle.IsClosed || IsDisposed || Disposing || closeAfterOperationCompletes || progressCoordinator.IsRunning)
+        if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
-        if (!TryGetSelectedArchives(out var source, out var destination))
+        if (!TryGetSelectedArchives(out _, out var source, out _, out var destination))
             return;
 
-        if (lifecycle.IsClosed || IsDisposed || Disposing || closeAfterOperationCompletes)
+        if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
         ArchiveComparisonSnapshot sourceSnapshot;
@@ -112,8 +126,8 @@ public partial class ArchiveComparerForm : Form
         }
         catch (Exception ex)
         {
-            if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (CanShowModalDialog())
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -132,7 +146,7 @@ public partial class ArchiveComparerForm : Form
                 initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
                 onSuccess: report =>
                 {
-                    if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
+                    if (CanShowModalDialog())
                     {
                         textBoxReport.Text = report;
                         buttonSaveDelta.Enabled = true;
@@ -140,8 +154,8 @@ public partial class ArchiveComparerForm : Form
                 },
                 onError: ex =>
                 {
-                    if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (CanShowModalDialog())
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
         }
         finally
@@ -152,13 +166,13 @@ public partial class ArchiveComparerForm : Form
 
     private async void buttonSaveDelta_Click(object sender, EventArgs e)
     {
-        if (lifecycle.IsClosed || IsDisposed || Disposing || closeAfterOperationCompletes || progressCoordinator.IsRunning)
+        if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
-        if (!TryGetSelectedArchives(out var source, out var destination))
+        if (!TryGetSelectedArchives(out var sourceEditor, out var source, out var destinationEditor, out var destination))
             return;
 
-        if (lifecycle.IsClosed || IsDisposed || Disposing || closeAfterOperationCompletes)
+        if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
         var saveDefaults = ArchiveComparerCoordinator.BuildDeltaSaveDefaults(destination.CurrentFilePath, destination.LevelName);
@@ -170,11 +184,24 @@ public partial class ArchiveComparerForm : Form
             FileName = saveDefaults.FileName
         };
 
-        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+        if (saveFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) != DialogResult.OK)
             return;
 
-        if (lifecycle.IsClosed || IsDisposed || Disposing || closeAfterOperationCompletes)
+        if (!CanShowModalDialog())
             return;
+
+        var revalidation = ArchiveComparerCoordinator.RevalidateSelectionAfterDialog(
+            progressCoordinator.IsRunning,
+            source,
+            GetEditorState(sourceEditor),
+            destination,
+            GetEditorState(destinationEditor));
+        if (!revalidation.IsValid)
+        {
+            if (CanShowModalDialog())
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), revalidation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         ArchiveComparisonSnapshot sourceSnapshot;
         ArchiveComparisonSnapshot destinationSnapshot;
@@ -185,8 +212,8 @@ public partial class ArchiveComparerForm : Form
         }
         catch (Exception ex)
         {
-            if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (CanShowModalDialog())
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -214,13 +241,13 @@ public partial class ArchiveComparerForm : Form
                 initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
                 onSuccess: () =>
                 {
-                    if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (CanShowModalDialog())
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 },
                 onError: ex =>
                 {
-                    if (!lifecycle.IsClosed && !IsDisposed && !Disposing && !closeAfterOperationCompletes)
-                        MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (CanShowModalDialog())
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
         }
         finally
@@ -229,18 +256,30 @@ public partial class ArchiveComparerForm : Form
         }
     }
 
-    private bool TryGetSelectedArchives(out Archive source, out Archive destination)
+    private bool TryGetSelectedArchives(
+        out ArchiveEditor sourceEditor,
+        out Archive source,
+        out ArchiveEditor destinationEditor,
+        out Archive destination)
     {
-        source = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor?.archive;
-        destination = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor?.archive;
+        sourceEditor = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor;
+        destinationEditor = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor;
 
-        var validation = ArchiveComparerCoordinator.ValidateSelection(source, destination);
+        var sourceState = GetEditorState(sourceEditor);
+        var destinationState = GetEditorState(destinationEditor);
+
+        var validation = ArchiveComparerCoordinator.ValidateSelection(sourceState, destinationState);
         if (!validation.IsValid)
         {
-            MessageBox.Show(this, validation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            source = null;
+            destination = null;
+            if (CanShowModalDialog())
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), validation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
 
+        source = (Archive)sourceState.Archive;
+        destination = (Archive)destinationState.Archive;
         return true;
     }
 
@@ -250,6 +289,11 @@ public partial class ArchiveComparerForm : Form
 
         public ArchiveEditorItem(ArchiveEditor editor) => Editor = editor;
 
-        public override string ToString() => ArchiveComparerCoordinator.FormatArchiveLabel(Editor?.archive);
+        public override string ToString()
+        {
+            if (Editor == null || Editor.IsDisposed || Editor.Disposing)
+                return ArchiveComparerCoordinator.ClosedArchiveLabel;
+            return ArchiveComparerCoordinator.FormatArchiveLabel(Editor.archive);
+        }
     }
 }
