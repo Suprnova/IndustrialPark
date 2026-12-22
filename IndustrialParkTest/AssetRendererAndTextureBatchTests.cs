@@ -804,41 +804,36 @@ public class AssetRendererAndTextureBatchTests
     }
 
     [Fact]
-    public void TextureReplacementBatch_Resolve_HandlesChainsAndBreaksCyclesDeterministically()
+    public void TextureReplacementBatch_Resolve_ResolvesByTextureNameAndIsolatesSharedHandles()
     {
         var batch = new TextureReplacementBatch<object>();
+        var sharedTex = new object();
         var texA = new object();
         var texB = new object();
         var texC = new object();
-        var texD = new object();
+        var untouched = new object();
 
-        // Acyclic chain: A -> B -> C
-        batch.Record("t1", texA, texB);
-        batch.Record("t2", texB, texC);
-        Assert.Same(texC, batch.Resolve(texA, out bool acyclicCycle));
-        Assert.False(acyclicCycle);
-        Assert.Same(texD, batch.Resolve(texD, out bool unmappedCycle));
-        Assert.False(unmappedCycle);
+        // Last-write-wins for the same name; unrelated names sharing the same handle stay untouched.
+        batch.Record("shared_a", texA);
+        batch.Record("shared_a", texB);
+        Assert.True(batch.ContainsPendingName("shared_a"));
+        Assert.False(batch.ContainsPendingName("shared_b"));
+        Assert.Same(texB, batch.Resolve("shared_a", sharedTex));
+        Assert.Same(sharedTex, batch.Resolve("shared_b", sharedTex));
+        Assert.Same(untouched, batch.Resolve(null, untouched));
 
-        // 2-cycle: A -> B, B -> A
+        // Swapping handles between two names resolves directly by name with no cycle ambiguity.
         batch.Clear();
-        batch.Record("tex_a", texA, texB);
-        batch.Record("tex_b", texB, texA);
-        object resolvedA = batch.Resolve(texA, out bool cycleA);
-        Assert.True(cycleA);
-        Assert.NotNull(resolvedA);
-        object resolvedB = batch.Resolve(texB, out bool cycleB);
-        Assert.True(cycleB);
-        Assert.NotNull(resolvedB);
+        batch.Record("tex_a", texB);
+        batch.Record("tex_b", texA);
+        Assert.Same(texB, batch.Resolve("tex_a", texA));
+        Assert.Same(texA, batch.Resolve("tex_b", texB));
 
-        // Lasso cycle: A -> B -> C -> B
-        batch.Clear();
-        batch.Record("l1", texA, texB);
-        batch.Record("l2", texB, texC);
-        batch.Record("l3", texC, texB);
-        object resolvedLasso = batch.Resolve(texA, out bool lassoCycle);
-        Assert.True(lassoCycle);
-        Assert.NotNull(resolvedLasso);
+        // Null replacement is recorded and resolves to null for that name only.
+        batch.Record("tex_c", null);
+        Assert.True(batch.TryResolve("tex_c", out object resolvedNull));
+        Assert.Null(resolvedNull);
+        Assert.Null(batch.Resolve("tex_c", texC));
     }
 
     [Fact]
@@ -881,6 +876,196 @@ public class AssetRendererAndTextureBatchTests
             renderContext.TrackedMeshes.Remove(meshA);
             renderContext.TrackedMeshes.Remove(meshB);
         }
+    }
+
+    [Fact]
+    public void TextureManager_NonIndexedFallback_SharedSrvReplaceAndDispose_IsolatesSiblingAcrossAllFourSlots()
+    {
+        using var whiteDefault = new FakeShaderResourceView(953);
+        using var sharedSrv = new FakeShaderResourceView(954);
+        using var replacementDiff = new FakeShaderResourceView(955);
+        using var replacementLm = new FakeShaderResourceView(956);
+        using var replacementDual = new FakeShaderResourceView(957);
+        using var replacementJspDual = new FakeShaderResourceView(958);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var dualA = new MaterialEffectDualTextures();
+        dualA.Texture.DiffuseTextureName = "fb_dual_a";
+        var dualB = new MaterialEffectDualTextures();
+        dualB.Texture.DiffuseTextureName = "fb_dual_b";
+        var jspDualA = new MaterialEffectDualTextures();
+        jspDualA.Texture.DiffuseTextureName = "fb_jsp_dual_a";
+        var jspDualB = new MaterialEffectDualTextures();
+        jspDualB.Texture.DiffuseTextureName = "fb_jsp_dual_b";
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "fb_diff_a")
+        {
+            LightmapName = "fb_lm_a",
+            DualTextureEffect = dualA,
+            JspDualTextureEffect = jspDualA
+        };
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "fb_diff_b")
+        {
+            LightmapName = "fb_lm_b",
+            DualTextureEffect = dualB,
+            JspDualTextureEffect = jspDualB
+        };
+
+        var mesh = CreateMeshWithSubSets([subA, subB]);
+        renderContext.TrackedMeshes.Add(mesh);
+        try
+        {
+            manager.ReplaceTexture("fb_diff_a", sharedSrv);
+            manager.ReplaceTexture("fb_diff_b", sharedSrv);
+            manager.ReplaceTexture("fb_lm_a", sharedSrv);
+            manager.ReplaceTexture("fb_lm_b", sharedSrv);
+            manager.ReplaceTexture("fb_dual_a", sharedSrv);
+            manager.ReplaceTexture("fb_dual_b", sharedSrv);
+            manager.ReplaceTexture("fb_jsp_dual_a", sharedSrv);
+            manager.ReplaceTexture("fb_jsp_dual_b", sharedSrv);
+
+            manager.ReplaceTexture("fb_diff_a", replacementDiff);
+            manager.ReplaceTexture("fb_lm_a", replacementLm);
+            manager.ReplaceTexture("fb_dual_a", replacementDual);
+            manager.ReplaceTexture("fb_jsp_dual_a", replacementJspDual);
+
+            Assert.Same(replacementDiff, subA.DiffuseMap);
+            Assert.Same(replacementLm, subA.Lightmap);
+            Assert.Same(replacementDual, subA.DualTextureMap);
+            Assert.Same(replacementJspDual, subA.JspDualTextureMap);
+
+            Assert.Same(sharedSrv, subB.DiffuseMap);
+            Assert.Same(sharedSrv, subB.Lightmap);
+            Assert.Same(sharedSrv, subB.DualTextureMap);
+            Assert.Same(sharedSrv, subB.JspDualTextureMap);
+            Assert.False(sharedSrv.IsDisposed);
+
+            manager.DisposeTexture("fb_diff_a");
+            manager.DisposeTexture("fb_lm_a");
+            manager.DisposeTexture("fb_dual_a");
+            manager.DisposeTexture("fb_jsp_dual_a");
+
+            Assert.Same(whiteDefault, subA.DiffuseMap);
+            Assert.Same(whiteDefault, subA.Lightmap);
+            Assert.Null(subA.DualTextureMap);
+            Assert.Null(subA.JspDualTextureMap);
+            Assert.True(replacementDiff.IsDisposed);
+            Assert.True(replacementLm.IsDisposed);
+            Assert.True(replacementDual.IsDisposed);
+            Assert.True(replacementJspDual.IsDisposed);
+
+            Assert.Same(sharedSrv, subB.DiffuseMap);
+            Assert.Same(sharedSrv, subB.Lightmap);
+            Assert.Same(sharedSrv, subB.DualTextureMap);
+            Assert.Same(sharedSrv, subB.JspDualTextureMap);
+            Assert.False(sharedSrv.IsDisposed);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(mesh);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_BatchedSharedSrvReplaceAndDispose_IsolatesSiblingAcrossAllFourSlots()
+    {
+        using var whiteDefault = new FakeShaderResourceView(962);
+        using var sharedSrv = new FakeShaderResourceView(963);
+        using var replacementDiff = new FakeShaderResourceView(964);
+        using var replacementLm = new FakeShaderResourceView(965);
+        using var replacementDual = new FakeShaderResourceView(966);
+        using var replacementJspDual = new FakeShaderResourceView(967);
+
+        var renderContext = new RegistryBackedRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var dualA = new MaterialEffectDualTextures();
+        dualA.Texture.DiffuseTextureName = "b_dual_a";
+        var dualB = new MaterialEffectDualTextures();
+        dualB.Texture.DiffuseTextureName = "b_dual_b";
+        var jspDualA = new MaterialEffectDualTextures();
+        jspDualA.Texture.DiffuseTextureName = "b_jsp_dual_a";
+        var jspDualB = new MaterialEffectDualTextures();
+        jspDualB.Texture.DiffuseTextureName = "b_jsp_dual_b";
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "b_diff_a")
+        {
+            LightmapName = "b_lm_a",
+            DualTextureEffect = dualA,
+            JspDualTextureEffect = jspDualA
+        };
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "b_diff_b")
+        {
+            LightmapName = "b_lm_b",
+            DualTextureEffect = dualB,
+            JspDualTextureEffect = jspDualB
+        };
+
+        renderContext.Registry.Track(CreateMeshWithSubSets([subA, subB]));
+
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("b_diff_a", sharedSrv);
+        manager.ReplaceTexture("b_diff_b", sharedSrv);
+        manager.ReplaceTexture("b_lm_a", sharedSrv);
+        manager.ReplaceTexture("b_lm_b", sharedSrv);
+        manager.ReplaceTexture("b_dual_a", sharedSrv);
+        manager.ReplaceTexture("b_dual_b", sharedSrv);
+        manager.ReplaceTexture("b_jsp_dual_a", sharedSrv);
+        manager.ReplaceTexture("b_jsp_dual_b", sharedSrv);
+        manager.EndTextureUpdates();
+
+        Assert.Same(sharedSrv, subA.DiffuseMap);
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subA.Lightmap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subA.DualTextureMap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subA.JspDualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+
+        // Batched replacement of *_a only must leave all *_b slots bound to sharedSrv.
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("b_diff_a", replacementDiff);
+        manager.ReplaceTexture("b_lm_a", replacementLm);
+        manager.ReplaceTexture("b_dual_a", replacementDual);
+        manager.ReplaceTexture("b_jsp_dual_a", replacementJspDual);
+        manager.EndTextureUpdates();
+
+        Assert.Same(replacementDiff, subA.DiffuseMap);
+        Assert.Same(replacementLm, subA.Lightmap);
+        Assert.Same(replacementDual, subA.DualTextureMap);
+        Assert.Same(replacementJspDual, subA.JspDualTextureMap);
+
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+        Assert.False(sharedSrv.IsDisposed);
+
+        // Batched disposal of *_a disposes replacements while keeping *_b slots bound to live sharedSrv.
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("b_diff_a");
+        manager.DisposeTexture("b_lm_a");
+        manager.DisposeTexture("b_dual_a");
+        manager.DisposeTexture("b_jsp_dual_a");
+        manager.EndTextureUpdates();
+
+        Assert.Same(whiteDefault, subA.DiffuseMap);
+        Assert.Same(whiteDefault, subA.Lightmap);
+        Assert.Null(subA.DualTextureMap);
+        Assert.Null(subA.JspDualTextureMap);
+        Assert.True(replacementDiff.IsDisposed);
+        Assert.True(replacementLm.IsDisposed);
+        Assert.True(replacementDual.IsDisposed);
+        Assert.True(replacementJspDual.IsDisposed);
+
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+        Assert.False(sharedSrv.IsDisposed);
     }
 
     [Fact]

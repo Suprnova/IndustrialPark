@@ -302,7 +302,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         AddTextureNameToHashIndex(textureName);
         if (updateDepth != 0)
         {
-            pendingBatch.Record(textureName, oldTexture, texture);
+            pendingBatch.Record(textureName, texture);
             return;
         }
 
@@ -314,24 +314,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                 for (int i = 0; i < subsets.Count; i++)
                 {
                     IndexedSubsetsTouchedCount++;
-                    UpdateSubsetForReplace(subsets[i], textureName, oldTexture, texture, whiteDefault);
-                }
-            }
-
-            if (oldTexture != null && !ReferenceEquals(oldTexture, texture) && activeTextureRefCounts.ContainsKey(oldTexture))
-            {
-                foreach (KeyValuePair<string, ShaderResourceView> entry in Textures)
-                {
-                    if (entry.Key != textureName &&
-                        ReferenceEquals(entry.Value, oldTexture) &&
-                        subsetsByTextureName.TryGetValue(entry.Key, out List<SharpSubSet> sharedSubsets))
-                    {
-                        for (int i = 0; i < sharedSubsets.Count; i++)
-                        {
-                            IndexedSubsetsTouchedCount++;
-                            UpdateSubsetForReplace(sharedSubsets[i], textureName, oldTexture, texture, whiteDefault);
-                        }
-                    }
+                    UpdateSubsetForReplace(subsets[i], textureName, texture, whiteDefault);
                 }
             }
 
@@ -345,57 +328,46 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                 if (mesh?.SubSets != null)
                     foreach (SharpSubSet sub in mesh.SubSets)
                         if (sub != null)
-                            UpdateSubsetForReplace(sub, textureName, oldTexture, texture, whiteDefault);
+                            UpdateSubsetForReplace(sub, textureName, texture, whiteDefault);
         DisposeRetiredTextures();
     }
 
     private static void UpdateSubsetForReplace(
         SharpSubSet sub,
         string textureName,
-        ShaderResourceView oldTexture,
         ShaderResourceView texture,
         ShaderResourceView whiteDefault)
     {
-        if ((oldTexture != null && sub.DiffuseMap == oldTexture) ||
-            ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName &&
-             sub.DiffuseMap == whiteDefault))
-            sub.DiffuseMap = texture;
+        if (textureName == null)
+            return;
 
-        if (sub.LightmapName != null &&
-            ((oldTexture != null && sub.Lightmap == oldTexture) ||
-             (sub.LightmapName == textureName && (sub.Lightmap == whiteDefault || sub.Lightmap == null))))
-            sub.Lightmap = texture;
+        ShaderResourceView resolvedTexture = texture != null && !texture.IsDisposed ? texture : null;
+        ShaderResourceView resolvedDefaulted = resolvedTexture ?? whiteDefault;
 
-        string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
-        if (dualName != null &&
-            ((oldTexture != null && sub.DualTextureMap == oldTexture) ||
-             (dualName == textureName && sub.DualTextureMap == null)))
-            sub.DualTextureMap = texture;
+        if ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName)
+            sub.DiffuseMap = resolvedDefaulted;
 
-        string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
-        if (jspDualName != null &&
-            ((oldTexture != null && sub.JspDualTextureMap == oldTexture) ||
-             (jspDualName == textureName && sub.JspDualTextureMap == null)))
-            sub.JspDualTextureMap = texture;
+        if (sub.LightmapName == textureName)
+            sub.Lightmap = resolvedDefaulted;
+
+        if (sub.DualTextureEffect?.Texture?.DiffuseTextureName == textureName)
+            sub.DualTextureMap = resolvedTexture;
+
+        if (sub.JspDualTextureEffect?.Texture?.DiffuseTextureName == textureName)
+            sub.JspDualTextureMap = resolvedTexture;
     }
 
     private ShaderResourceView ResolvePendingTexture(
         ShaderResourceView current,
         string textureName,
-        ShaderResourceView fallbackMatch,
-        bool matchNull)
+        ShaderResourceView defaultTexture)
     {
-        var resolved = pendingBatch.Resolve(current, out bool cycleDetected);
-        if (textureName != null && pendingBatch.ContainsPendingName(textureName))
-        {
-            bool shouldLookupByName = cycleDetected
-                || (fallbackMatch != null && ReferenceEquals(resolved, fallbackMatch))
-                || (matchNull && resolved == null);
-            if (shouldLookupByName && TryGetTexture(textureName, out var active))
-                return active;
-        }
+        if (textureName == null || !pendingBatch.ContainsPendingName(textureName))
+            return current;
 
-        return resolved;
+        return TryGetTexture(textureName, out ShaderResourceView active)
+            ? active
+            : defaultTexture;
     }
 
     private void ApplyPendingTextures()
@@ -441,18 +413,18 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                 continue;
 
             string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-            sub.DiffuseMap = ResolvePendingTexture(sub.DiffuseMap, name, whiteDefault, matchNull: false);
+            sub.DiffuseMap = ResolvePendingTexture(sub.DiffuseMap, name, whiteDefault);
 
             if (sub.LightmapName != null)
-                sub.Lightmap = ResolvePendingTexture(sub.Lightmap, sub.LightmapName, whiteDefault, matchNull: true);
+                sub.Lightmap = ResolvePendingTexture(sub.Lightmap, sub.LightmapName, whiteDefault);
 
             string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
             if (dualName != null)
-                sub.DualTextureMap = ResolvePendingTexture(sub.DualTextureMap, dualName, fallbackMatch: null, matchNull: true);
+                sub.DualTextureMap = ResolvePendingTexture(sub.DualTextureMap, dualName, defaultTexture: null);
 
             string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
             if (jspDualName != null)
-                sub.JspDualTextureMap = ResolvePendingTexture(sub.JspDualTextureMap, jspDualName, fallbackMatch: null, matchNull: true);
+                sub.JspDualTextureMap = ResolvePendingTexture(sub.JspDualTextureMap, jspDualName, defaultTexture: null);
         }
     }
 
@@ -707,13 +679,15 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         if (TryEnsureSubsetIndex())
         {
             ShaderResourceView whiteDefault = DefaultWhiteTexture;
+            bool oldTextureHasZeroRefs = texture != null &&
+                (!activeTextureRefCounts.TryGetValue(texture, out int remainingRefs) || remainingRefs <= 0);
             if (subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
             {
                 for (int i = subsets.Count - 1; i >= 0; i--)
                 {
                     SharpSubSet sub = subsets[i];
                     IndexedSubsetsTouchedCount++;
-                    bool clearedAnimated = UpdateSubsetForDispose(sub, textureName, texture, whiteDefault);
+                    bool clearedAnimated = UpdateSubsetForDispose(sub, textureName, texture, oldTextureHasZeroRefs, whiteDefault);
                     if (clearedAnimated && !SubsetReferencesTextureName(sub, textureName))
                         subsets.RemoveAt(i);
                 }
@@ -730,6 +704,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         SharpSubSet sub,
         string textureName,
         ShaderResourceView oldTexture,
+        bool oldTextureHasZeroRefs,
         ShaderResourceView whiteDefault)
     {
         bool clearedAnimated = false;
@@ -743,7 +718,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                 : whiteDefault;
         }
         else if ((sub.AnimatedTextureName == null && sub.DiffuseMapName == textureName) ||
-                 (oldTexture != null && ReferenceEquals(sub.DiffuseMap, oldTexture)))
+                 (oldTextureHasZeroRefs && ReferenceEquals(sub.DiffuseMap, oldTexture)))
         {
             string activeDiffuseName = sub.AnimatedTextureName ?? sub.DiffuseMapName;
             sub.DiffuseMap = TryGetTexture(activeDiffuseName, out ShaderResourceView diffuseTex)
@@ -752,7 +727,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         }
 
         if (sub.LightmapName == textureName ||
-            (oldTexture != null && ReferenceEquals(sub.Lightmap, oldTexture)))
+            (oldTextureHasZeroRefs && ReferenceEquals(sub.Lightmap, oldTexture)))
         {
             sub.Lightmap = sub.LightmapName != null
                 ? (TryGetTexture(sub.LightmapName, out ShaderResourceView lightmap) ? lightmap : whiteDefault)
@@ -761,7 +736,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
 
         string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
         if (dualName == textureName ||
-            (oldTexture != null && ReferenceEquals(sub.DualTextureMap, oldTexture)))
+            (oldTextureHasZeroRefs && ReferenceEquals(sub.DualTextureMap, oldTexture)))
         {
             sub.DualTextureMap = dualName != null && TryGetTexture(dualName, out ShaderResourceView dualTex)
                 ? dualTex
@@ -770,7 +745,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
 
         string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
         if (jspDualName == textureName ||
-            (oldTexture != null && ReferenceEquals(sub.JspDualTextureMap, oldTexture)))
+            (oldTextureHasZeroRefs && ReferenceEquals(sub.JspDualTextureMap, oldTexture)))
         {
             sub.JspDualTextureMap = jspDualName != null && TryGetTexture(jspDualName, out ShaderResourceView jspDualTex)
                 ? jspDualTex

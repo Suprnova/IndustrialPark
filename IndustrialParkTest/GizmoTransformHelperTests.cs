@@ -106,7 +106,7 @@ public class GizmoTransformHelperTests
     }
 
     [Fact]
-    public void TextureReplacementBatch_ResolvesChainsCyclesNullsAndClear()
+    public void TextureReplacementBatch_ResolvesByNameHandlesOverwritesNullsAndClear()
     {
         var batch = new TextureReplacementBatch<object>();
         var texA = new object();
@@ -115,10 +115,10 @@ public class GizmoTransformHelperTests
         var texUnmapped = new object();
 
         Assert.False(batch.HasPendingNames);
-        Assert.Same(texUnmapped, batch.Resolve(texUnmapped));
+        Assert.Same(texUnmapped, batch.Resolve("missing", texUnmapped));
 
-        batch.Record("tex1", texA, texB);
-        batch.Record("tex2", texB, texC);
+        batch.Record("tex1", texB);
+        batch.Record("tex2", texC);
 
         Assert.True(batch.HasPendingNames);
         Assert.True(batch.ContainsPendingName("tex1"));
@@ -126,26 +126,23 @@ public class GizmoTransformHelperTests
         Assert.False(batch.ContainsPendingName("tex3"));
         Assert.False(batch.ContainsPendingName(null));
 
-        Assert.Same(texC, batch.Resolve(texA, out bool cycle1));
-        Assert.False(cycle1);
-        Assert.Same(texC, batch.Resolve(texB, out bool cycle2));
-        Assert.False(cycle2);
+        Assert.Same(texB, batch.Resolve("tex1", texA));
+        Assert.Same(texC, batch.Resolve("tex2", texB));
+        Assert.Same(texA, batch.Resolve("unmapped", texA));
 
-        // Introduce a cycle: C -> A
-        batch.Record("tex3", texC, texA);
-        var resolved = batch.Resolve(texA, out bool cycleDetected);
-        Assert.True(cycleDetected);
-        Assert.NotNull(resolved);
+        // Overwrite existing name
+        batch.Record("tex1", texC);
+        Assert.Same(texC, batch.Resolve("tex1", texA));
 
         // Null replacement
         var texD = new object();
-        batch.Record("tex4", texD, null);
-        Assert.Null(batch.Resolve(texD));
+        batch.Record("tex4", null);
+        Assert.Null(batch.Resolve("tex4", texD));
 
         // Clear resets state
         batch.Clear();
         Assert.False(batch.HasPendingNames);
-        Assert.Same(texA, batch.Resolve(texA));
+        Assert.Same(texA, batch.Resolve("tex1", texA));
     }
 
     [Fact]
