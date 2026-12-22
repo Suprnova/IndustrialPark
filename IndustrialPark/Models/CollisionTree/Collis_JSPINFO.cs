@@ -2,13 +2,9 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace IndustrialPark.Models;
-
-using Triangle = RenderWareFile.Triangle;
 
 public sealed class Collis_JSPINFO : Collis_Shared
 {
@@ -44,26 +40,22 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
     private void BuildTree(Vertex3[] vertices, (xClumpCollBSPTriangle[], RenderWareFile.Triangle[]) triangles)
     {
-        BuildData data = new BuildData(vertices.Select(v => new SharpDX.Vector3(v.X, v.Y, v.Z)).ToArray(), triangles.Item2);
+        BuildData data = new BuildData(vertices, triangles.Item2);
         BuildSector tree = BuildTreeGenerate(data);
 
         branchNodes = new xClumpCollBSPBranchNode[BuildTreeCountLeafNodes(tree) - 1];
 
-        ushort[] triangleMap = new ushort[triangles.Item2.Length];
-        for (int iTri = 0; iTri < triangles.Item2.Length; iTri++)
-            triangleMap[iTri] = ToUInt16Checked(data.polygons[iTri].origIndex, "triangleMapIndex");
-
         int iBranch = 0;
         int numTotalPolygons = 0;
 
-        ConvertNode(tree, triangles.Item1, triangleMap, ref iBranch, ref numTotalPolygons);
+        ConvertNode(tree, triangles.Item1, data.polygons, ref iBranch, ref numTotalPolygons);
 
         Assert(numTotalPolygons == data.numPolygons, $"Total polygon count mismatch: expected {data.numPolygons}, got {numTotalPolygons}.");
         Assert(numTotalPolygons == this.triangles.Length, $"Output triangle count mismatch: expected {this.triangles.Length}, got {numTotalPolygons}.");
         Assert(iBranch == branchNodes.Length, $"Branch node count mismatch: expected {branchNodes.Length}, got {iBranch}.");
     }
 
-    private ushort ConvertNode(BuildSector sector, xClumpCollBSPTriangle[] tri, ushort[] triangleMap, ref int iBranch, ref int numTotalPolygons)
+    private ushort ConvertNode(BuildSector sector, xClumpCollBSPTriangle[] tri, BuildPoly[] polygons, ref int iBranch, ref int numTotalPolygons)
     {
         if (sector.type < 0)
         {
@@ -72,7 +64,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
             int last = polySector.iFirstPolygon + polySector.numPolygons;
             for (int i = polySector.iFirstPolygon; i < last; i++)
             {
-                triangles[i] = tri[triangleMap[i]];
+                triangles[i] = tri[ToUInt16Checked(polygons[i].origIndex, "triangleMapIndex")];
                 if (i == last - 1)
                     triangles[i].flags &= ~ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT;
             }
@@ -96,11 +88,26 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
             ushort currentIndex = ToUInt16Checked(iBranch++, nameof(iBranch));
 
-            branch.LeftIndex = ConvertNode(planeSector.leftSubTree, tri, triangleMap, ref iBranch, ref numTotalPolygons);
-            branch.RightIndex = ConvertNode(planeSector.rightSubTree, tri, triangleMap, ref iBranch, ref numTotalPolygons);
+            branch.LeftIndex = ConvertNode(planeSector.leftSubTree, tri, polygons, ref iBranch, ref numTotalPolygons);
+            branch.RightIndex = ConvertNode(planeSector.rightSubTree, tri, polygons, ref iBranch, ref numTotalPolygons);
 
             return currentIndex;
         }
+    }
+
+    private static BinMeshPLG_050E FindBinMeshPLG(Geometry_000F geometry)
+    {
+        RWSection[] sections = geometry?.geometryExtension?.extensionSectionList;
+        if (sections == null)
+            return null;
+
+        for (int i = 0; i < sections.Length; i++)
+        {
+            if (sections[i] is BinMeshPLG_050E binMesh)
+                return binMesh;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -115,14 +122,59 @@ public sealed class Collis_JSPINFO : Collis_Shared
     /// </returns>
     private (xClumpCollBSPTriangle[], RenderWareFile.Triangle[]) InitTriangles(Clump_0010[] clumps, int[][] geometryVertexOffsets)
     {
-        List<RenderWareFile.Triangle> binTris = new();
-        List<xClumpCollBSPTriangle> mTriangles = new();
+        int totalAtomics = 0;
+        int totalTriangles = 0;
+        for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
+        {
+            Clump_0010 clump = clumps[clumpIndex];
+            totalAtomics += clump.atomicList.Length;
+            for (int atomIndex = clump.atomicList.Length - 1; atomIndex >= 0; atomIndex--)
+            {
+                Atomic_0014 atomic = clump.atomicList[atomIndex];
+                Geometry_000F geometry = clump.geometryList.geometryList[atomic.atomicStruct.geometryIndex];
+                BinMeshPLG_050E binMeshPLG = FindBinMeshPLG(geometry);
+                if (binMeshPLG == null)
+                    throw new InvalidDataException("Geometry is missing a BinMeshPLG_050E extension section.");
+
+                if (binMeshPLG.numMeshes < 0)
+                    throw new InvalidDataException($"BinMeshPLG_050E has negative numMeshes ({binMeshPLG.numMeshes}).");
+
+                BinMesh[] binMeshList = binMeshPLG.binMeshList;
+                int meshCount = binMeshList != null ? Math.Min(binMeshPLG.numMeshes, binMeshList.Length) : 0;
+                bool isTristrip = (binMeshPLG.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0;
+                for (int meshIndex = 0; meshIndex < meshCount; meshIndex++)
+                {
+                    BinMesh mesh = binMeshList[meshIndex];
+                    if (mesh.indexCount < 0)
+                        throw new InvalidDataException($"BinMesh entry at index {meshIndex} has negative indexCount ({mesh.indexCount}).");
+
+                    int indexCount = mesh.vertexIndices != null ? Math.Min(mesh.indexCount, mesh.vertexIndices.Length) : 0;
+                    if (!isTristrip)
+                    {
+                        totalTriangles += indexCount / 3;
+                    }
+                    else
+                    {
+                        int[] indices = mesh.vertexIndices;
+                        for (int vertIndex = 0; vertIndex + 2 < indexCount; vertIndex++)
+                        {
+                            if (!RenderWareModelFile.IsDegenerate(indices[vertIndex], indices[vertIndex + 1], indices[vertIndex + 2]))
+                                totalTriangles++;
+                        }
+                    }
+                }
+            }
+        }
+
+        RenderWareFile.Triangle[] binTris = totalTriangles == 0 ? Array.Empty<RenderWareFile.Triangle>() : new RenderWareFile.Triangle[totalTriangles];
+        xClumpCollBSPTriangle[] mTriangles = totalTriangles == 0 ? Array.Empty<xClumpCollBSPTriangle>() : new xClumpCollBSPTriangle[totalTriangles];
 
         xClumpCollBSPTriangle tri = new();
         tri.flags = ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT;
 
-        int atomicOffset = clumps.Sum(c => c.atomicList.Length) - 1;
+        int atomicOffset = totalAtomics - 1;
         int clumpVertOffset = 0;
+        int writeIndex = 0;
         for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
         {
             Clump_0010 clump = clumps[clumpIndex];
@@ -132,9 +184,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
                 Atomic_0014 atomic = clump.atomicList[atomIndex];
                 int geometryIndex = atomic.atomicStruct.geometryIndex;
                 Geometry_000F geometry = clump.geometryList.geometryList[geometryIndex];
-                BinMeshPLG_050E binMeshPLG = geometry?.geometryExtension?.extensionSectionList?.OfType<BinMeshPLG_050E>().FirstOrDefault();
-                if (binMeshPLG == null)
-                    throw new InvalidDataException("Geometry is missing a BinMeshPLG_050E extension section.");
+                BinMeshPLG_050E binMeshPLG = FindBinMeshPLG(geometry);
 
                 int geometryVertexOffset = clumpVertexOffsets[geometryIndex];
                 tri.atomIndex = ToUInt16Checked(atomicOffset--, nameof(atomicOffset));
@@ -151,52 +201,72 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
                 int meshVertOffset = 0;
                 BinMesh[] binMeshList = binMeshPLG.binMeshList;
-                if (binMeshPLG.numMeshes < 0)
-                    throw new InvalidDataException($"BinMeshPLG_050E has negative numMeshes ({binMeshPLG.numMeshes}).");
                 int meshCount = binMeshList != null ? Math.Min(binMeshPLG.numMeshes, binMeshList.Length) : 0;
+                bool isTristrip = (binMeshPLG.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0;
+                int step = isTristrip ? 1 : 3;
                 for (int meshIndex = 0; meshIndex < meshCount; meshIndex++)
                 {
                     BinMesh mesh = binMeshList[meshIndex];
-                    if (mesh.indexCount < 0)
-                        throw new InvalidDataException($"BinMesh entry at index {meshIndex} has negative indexCount ({mesh.indexCount}).");
                     tri.matIndex = (short)(mesh.materialIndex);
 
-                    bool isTristrip = (binMeshPLG.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0;
-                    int step = isTristrip ? 1 : 3;
-                    int indexCount = mesh.vertexIndices != null ? Math.Min(mesh.indexCount, mesh.vertexIndices.Length) : 0;
+                    int[] indices = mesh.vertexIndices;
+                    int indexCount = indices != null ? Math.Min(mesh.indexCount, indices.Length) : 0;
                     for (int vertIndex = 0; vertIndex + 2 < indexCount; vertIndex += step)
                     {
-                        if (isTristrip && RenderWareModelFile.IsDegenerate(mesh.vertexIndices[vertIndex], mesh.vertexIndices[vertIndex + 1], mesh.vertexIndices[vertIndex + 2]))
+                        int v1 = indices[vertIndex];
+                        int v2 = indices[vertIndex + 1];
+                        int v3 = indices[vertIndex + 2];
+                        if (isTristrip && RenderWareModelFile.IsDegenerate(v1, v2, v3))
                             continue;
                         tri.meshVertIndex = ToUInt16Checked(meshVertOffset + vertIndex, nameof(tri.meshVertIndex));
                         tri.rawIdx = clumpVertOffset + vertIndex;
 
-                        binTris.Add(new RenderWareFile.Triangle()
+                        binTris[writeIndex] = new RenderWareFile.Triangle()
                         {
                             materialIndex = ToUInt16Checked(mesh.materialIndex, nameof(mesh.materialIndex)),
-                            vertex1 = ToUInt16Checked(mesh.vertexIndices[vertIndex] + geometryVertexOffset, "vertex1"),
-                            vertex2 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 1] + geometryVertexOffset, "vertex2"),
-                            vertex3 = ToUInt16Checked(mesh.vertexIndices[vertIndex + 2] + geometryVertexOffset, "vertex3"),
-                        });
+                            vertex1 = ToUInt16Checked(v1 + geometryVertexOffset, "vertex1"),
+                            vertex2 = ToUInt16Checked(v2 + geometryVertexOffset, "vertex2"),
+                            vertex3 = ToUInt16Checked(v3 + geometryVertexOffset, "vertex3"),
+                        };
 
                         if (isTristrip && (vertIndex & 1) != 0)
                             tri.flags |= ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISREVERSE;
                         else
                             tri.flags &= ~ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISREVERSE;
-                        mTriangles.Add(tri);
+                        mTriangles[writeIndex] = tri;
+                        writeIndex++;
                     }
                     meshVertOffset += mesh.indexCount;
                     clumpVertOffset += mesh.indexCount;
                 }
             }
         }
-        return (mTriangles.ToArray(), binTris.ToArray());
+        return (mTriangles, binTris);
     }
 
     private (Vertex3[] vertices, int[][] geometryVertexOffsets) InitVertices(params Clump_0010[] clumps)
     {
-        List<Vertex3> vertices = new();
+        if (clumps.Length == 1 && clumps[0].geometryList.geometryList.Length == 1)
+        {
+            Vertex3[] singleVertices = CollisionMeshValidator.ValidateGeometryVertices(
+                clumps[0].geometryList.geometryList[0],
+                "Clump geometry");
+            return (singleVertices, [[0]]);
+        }
+
+        int totalVertices = 0;
+        for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
+        {
+            Geometry_000F[] geometries = clumps[clumpIndex].geometryList.geometryList;
+            for (int geoIndex = geometries.Length - 1; geoIndex >= 0; geoIndex--)
+            {
+                totalVertices += CollisionMeshValidator.ValidateGeometryVertices(geometries[geoIndex], "Clump geometry").Length;
+            }
+        }
+
+        Vertex3[] vertices = new Vertex3[totalVertices];
         int[][] geometryVertexOffsets = new int[clumps.Length][];
+        int writeOffset = 0;
         for (int clumpIndex = clumps.Length - 1; clumpIndex >= 0; clumpIndex--)
         {
             Geometry_000F[] geometries = clumps[clumpIndex].geometryList.geometryList;
@@ -205,11 +275,13 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
             for (int geoIndex = geometries.Length - 1; geoIndex >= 0; geoIndex--)
             {
-                clumpOffsets[geoIndex] = vertices.Count;
-                vertices.AddRange(CollisionMeshValidator.ValidateGeometryVertices(geometries[geoIndex], "Clump geometry"));
+                Vertex3[] geoVerts = CollisionMeshValidator.ValidateGeometryVertices(geometries[geoIndex], "Clump geometry");
+                clumpOffsets[geoIndex] = writeOffset;
+                Array.Copy(geoVerts, 0, vertices, writeOffset, geoVerts.Length);
+                writeOffset += geoVerts.Length;
             }
         }
-        return (vertices.ToArray(), geometryVertexOffsets);
+        return (vertices, geometryVertexOffsets);
     }
 
     private ClumpAxis ConvertDirection(int axis)

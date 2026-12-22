@@ -1,3 +1,4 @@
+using RenderWareFile;
 using SharpDX;
 using System;
 using System.IO;
@@ -97,6 +98,41 @@ public abstract partial class Collis_Shared
             }
             bspDepth = 0;
             bbox = BoundingBox.FromPoints(vertices);
+            numPolygons = polygons.Length;
+            polygonOffset = 0;
+            sortVertIndices = new int[numVertices];
+            sortCoords = new float[numVertices];
+        }
+
+        public BuildData(Vertex3[] vertices, RenderWareFile.Triangle[] polygons)
+        {
+            ArgumentNullException.ThrowIfNull(vertices);
+            ArgumentNullException.ThrowIfNull(polygons);
+
+            if (vertices.Length == 0)
+                throw new InvalidDataException("Collision mesh must contain at least one vertex.");
+
+            CollisionMeshValidator.ValidateTriangleIndices(polygons, vertices.Length);
+
+            numVertices = vertices.Length;
+            this.vertices = new BuildVertex[numVertices];
+            Vector3 min = new Vector3(float.MaxValue);
+            Vector3 max = new Vector3(float.MinValue);
+            for (int i = 0; i < numVertices; i++)
+            {
+                Vertex3 v = vertices[i];
+                Vector3 pos = new Vector3(v.X, v.Y, v.Z);
+                this.vertices[i].pos = pos;
+                Vector3.Min(ref min, ref pos, out min);
+                Vector3.Max(ref max, ref pos, out max);
+            }
+            this.polygons = new BuildPoly[polygons.Length];
+            for (int i = 0; i < polygons.Length; i++)
+            {
+                this.polygons[i] = new BuildPoly() { poly = polygons[i], origIndex = i };
+            }
+            bspDepth = 0;
+            bbox = new BoundingBox(min, max);
             numPolygons = polygons.Length;
             polygonOffset = 0;
             sortVertIndices = new int[numVertices];
