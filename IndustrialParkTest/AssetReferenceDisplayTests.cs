@@ -571,6 +571,41 @@ public class AssetReferenceDisplayTests
         });
     }
 
+    [Fact]
+    public void PropertyGridPreservesMissingHighlightingAndToolTipAfterChildViewHandleRecreation()
+    {
+        RunOnSta(() =>
+        {
+            var properties = new ReferenceProperties { Reference = "missing_reference" };
+            using var form = new TestForm();
+            using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
+            form.Controls.Add(grid);
+            grid.SelectedObject = DynamicTypeDescriptor.Create(properties);
+            form.Show();
+            Application.DoEvents();
+
+            Assert.Equal(Color.Yellow.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+            AssertGridToolTip(grid, nameof(ReferenceProperties.Reference), "Asset not found in open archives.");
+
+            Control view = grid.Controls.Cast<Control>().Single(control => control.AccessibilityObject.Role == AccessibleRole.Table);
+            MethodInfo recreateHandle = typeof(Control).GetMethod("RecreateHandle", BindingFlags.Instance | BindingFlags.NonPublic);
+            recreateHandle.Invoke(view, null);
+            Application.DoEvents();
+
+            var window = (NativeWindow)typeof(AssetReferencePropertyGrid)
+                .GetField("gridWindow", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(grid);
+            Assert.NotNull(window);
+            Assert.NotEqual(IntPtr.Zero, view.Handle);
+            Assert.Equal(view.Handle, window.Handle);
+
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(Color.Yellow.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+            AssertGridToolTip(grid, nameof(ReferenceProperties.Reference), "Asset not found in open archives.");
+        });
+    }
+
     private static void AssertGridToolTip(AssetReferencePropertyGrid grid, string propertyName, string expected,
         bool movePointer = true)
     {
