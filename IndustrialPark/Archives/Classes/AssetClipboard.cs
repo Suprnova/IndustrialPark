@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Globalization;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -31,36 +32,61 @@ internal sealed class ClipboardAssetTypeJsonConverter : JsonConverter<AssetType>
     public override void WriteJson(JsonWriter writer, AssetType value, JsonSerializer serializer) =>
         writer.WriteValue(value.GetCode());
 
+    internal static AssetKind ParseAssetKindFromString(string s)
+    {
+        if (!string.IsNullOrEmpty(s))
+        {
+            if (LegacyAssetNameTable.TryParse(s, out var kind))
+                return kind;
+            if (s.Length <= 4)
+                return new AssetKind(EvilHopExtensions.AssetTypeFromCode(s));
+        }
+
+        return default;
+    }
+
+    internal static AssetKind ParseAssetKindFromInt64(long raw)
+    {
+        if (raw >= 0x20202020L && raw <= uint.MaxValue)
+            return new AssetKind((AssetType)(uint)raw);
+        if (LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
+            return legacyKind;
+
+        return default;
+    }
+
+    internal static AssetKind ReadAssetKind(JsonReader reader)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonToken.Null:
+                return default;
+            case JsonToken.String:
+                return ParseAssetKindFromString(reader.Value as string);
+            case JsonToken.Integer:
+                return ParseAssetKindFromInt64(reader.Value is long raw ? raw : Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture));
+            default:
+                reader.Skip();
+                return default;
+        }
+    }
+
     internal static AssetKind ParseAssetKind(JToken token)
     {
         if (token is null || token.Type == JTokenType.Null)
             return default;
 
         if (token.Type == JTokenType.String)
-        {
-            string s = token.Value<string>();
-            if (!string.IsNullOrEmpty(s))
-            {
-                if (LegacyAssetNameTable.TryParse(s, out var kind))
-                    return kind;
-                if (s.Length <= 4)
-                    return new AssetKind(EvilHopExtensions.AssetTypeFromCode(s));
-            }
-        }
-        else if (token.Type == JTokenType.Integer)
-        {
-            long raw = token.Value<long>();
-            if (raw >= 0x20202020L && raw <= uint.MaxValue)
-                return new AssetKind((AssetType)(uint)raw);
-            if (LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
-                return legacyKind;
-        }
+            return ParseAssetKindFromString(token.Value<string>());
+
+        if (token.Type == JTokenType.Integer)
+            return ParseAssetKindFromInt64(token.Value<long>());
 
         return default;
     }
 
     public override AssetType ReadJson(JsonReader reader, Type objectType, AssetType existingValue, bool hasExistingValue, JsonSerializer serializer) =>
-        ParseAssetKind(JToken.Load(reader)).AssetType;
+        ReadAssetKind(reader).AssetType;
 }
 
 /// <summary>
@@ -91,7 +117,7 @@ internal sealed class ClipboardGameVersionJsonConverter : JsonConverter<GameVers
         writer.WriteValue(text);
     }
 
-    public override GameVersion? ReadJson(JsonReader reader, Type objectType, GameVersion? existingValue, bool hasExistingValue, JsonSerializer serializer)
+    internal static GameVersion? ReadGameVersion(JsonReader reader)
     {
         if (reader.TokenType == JsonToken.Null)
             return null;
@@ -113,7 +139,7 @@ internal sealed class ClipboardGameVersionJsonConverter : JsonConverter<GameVers
 
         if (reader.TokenType == JsonToken.Integer)
         {
-            int raw = Convert.ToInt32(reader.Value);
+            long raw = reader.Value is long value ? value : Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture);
             return raw switch
             {
                 0 => null,
@@ -128,6 +154,9 @@ internal sealed class ClipboardGameVersionJsonConverter : JsonConverter<GameVers
 
         throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing GameVersion.");
     }
+
+    public override GameVersion? ReadJson(JsonReader reader, Type objectType, GameVersion? existingValue, bool hasExistingValue, JsonSerializer serializer) =>
+        ReadGameVersion(reader);
 }
 
 /// <summary>
@@ -155,7 +184,7 @@ internal sealed class ClipboardPlatformJsonConverter : JsonConverter<Platform?>
         writer.WriteValue(text);
     }
 
-    public override Platform? ReadJson(JsonReader reader, Type objectType, Platform? existingValue, bool hasExistingValue, JsonSerializer serializer)
+    internal static Platform? ReadPlatform(JsonReader reader)
     {
         if (reader.TokenType == JsonToken.Null)
             return null;
@@ -174,7 +203,8 @@ internal sealed class ClipboardPlatformJsonConverter : JsonConverter<Platform?>
 
         if (reader.TokenType == JsonToken.Integer)
         {
-            return Convert.ToInt32(reader.Value) switch
+            long raw = reader.Value is long value ? value : Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture);
+            return raw switch
             {
                 0 => null,
                 1 => Platform.PlayStation2,
@@ -186,6 +216,9 @@ internal sealed class ClipboardPlatformJsonConverter : JsonConverter<Platform?>
 
         throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing Platform.");
     }
+
+    public override Platform? ReadJson(JsonReader reader, Type objectType, Platform? existingValue, bool hasExistingValue, JsonSerializer serializer) =>
+        ReadPlatform(reader);
 }
 
 /// <summary>
@@ -200,6 +233,59 @@ internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_
     public override void WriteJson(JsonWriter writer, Section_AHDR_Clipboard value, JsonSerializer serializer) =>
         throw new NotSupportedException();
 
+    internal static AssetFlags ParseAssetFlags(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return AssetFlags.None;
+
+        ReadOnlySpan<char> remaining = raw.AsSpan().Trim();
+        if (long.TryParse(remaining, NumberStyles.Integer, CultureInfo.InvariantCulture, out long numeric))
+            return (AssetFlags)unchecked((uint)numeric);
+
+        AssetFlags result = AssetFlags.None;
+        while (!remaining.IsEmpty)
+        {
+            int commaIndex = remaining.IndexOf(',');
+            ReadOnlySpan<char> part;
+            if (commaIndex < 0)
+            {
+                part = remaining.Trim();
+                remaining = ReadOnlySpan<char>.Empty;
+            }
+            else
+            {
+                part = remaining[..commaIndex].Trim();
+                remaining = remaining[(commaIndex + 1)..];
+            }
+
+            if (part.IsEmpty)
+                continue;
+
+            result |= ParseSingleAssetFlag(part);
+        }
+
+        return result;
+    }
+
+    private static AssetFlags ParseSingleAssetFlag(ReadOnlySpan<char> part) => part switch
+    {
+        "SOURCE_FILE" or "SourceFile" => AssetFlags.SourceFile,
+        "SOURCE_VIRTUAL" or "SourceVirtual" => AssetFlags.SourceVirtual,
+        "READ_TRANSFORM" or "ReadTransform" => AssetFlags.ReadTransform,
+        "WRITE_TRANSFORM" or "WriteTransform" => AssetFlags.WriteTransform,
+        "None" or "0" => AssetFlags.None,
+        _ when Enum.TryParse<AssetFlags>(part, ignoreCase: true, out var parsed) => parsed,
+        _ => throw new JsonSerializationException($"Unknown AssetFlags value in clipboard/template: '{part.ToString()}'")
+    };
+
+    internal static AssetFlags ReadAssetFlags(JsonReader reader) => reader.TokenType switch
+    {
+        JsonToken.Null => AssetFlags.None,
+        JsonToken.Integer => (AssetFlags)unchecked((uint)(reader.Value is long raw ? raw : Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture))),
+        JsonToken.String => ParseAssetFlags(reader.Value as string),
+        _ => throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing AssetFlags."),
+    };
+
     internal static AssetFlags ParseAssetFlags(JToken token)
     {
         if (token is null || token.Type == JTokenType.Null)
@@ -209,32 +295,98 @@ internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_
             return (AssetFlags)unchecked((uint)token.Value<long>());
 
         if (token.Type == JTokenType.String)
-        {
-            string raw = token.Value<string>();
-            if (string.IsNullOrWhiteSpace(raw))
-                return AssetFlags.None;
-
-            if (long.TryParse(raw.Trim(), out long numeric))
-                return (AssetFlags)unchecked((uint)numeric);
-
-            AssetFlags result = AssetFlags.None;
-            foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                result |= part switch
-                {
-                    "SOURCE_FILE" or "SourceFile" => AssetFlags.SourceFile,
-                    "SOURCE_VIRTUAL" or "SourceVirtual" => AssetFlags.SourceVirtual,
-                    "READ_TRANSFORM" or "ReadTransform" => AssetFlags.ReadTransform,
-                    "WRITE_TRANSFORM" or "WriteTransform" => AssetFlags.WriteTransform,
-                    "None" or "0" => AssetFlags.None,
-                    _ when Enum.TryParse<AssetFlags>(part, ignoreCase: true, out var parsed) => parsed,
-                    _ => throw new JsonSerializationException($"Unknown AssetFlags value in clipboard/template: '{part}'")
-                };
-            }
-            return result;
-        }
+            return ParseAssetFlags(token.Value<string>());
 
         throw new JsonSerializationException($"Unexpected token {token.Type} when parsing AssetFlags.");
+    }
+
+    private static uint ReadUInt32(JsonReader reader, JsonSerializer serializer)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonToken.Null:
+                return 0;
+            case JsonToken.Integer:
+                if (reader.Value is long l && l >= 0 && l <= uint.MaxValue)
+                    return (uint)l;
+                try
+                {
+                    return Convert.ToUInt32(reader.Value, CultureInfo.InvariantCulture);
+                }
+                catch (OverflowException ex)
+                {
+                    throw new JsonSerializationException($"Value '{reader.Value}' is out of range for UInt32 field 'assetID'.", ex);
+                }
+            case JsonToken.String:
+                if (uint.TryParse(reader.Value as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint parsed))
+                    return parsed;
+                return serializer.Deserialize<uint>(reader);
+            default:
+                throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing UInt32 field 'assetID'.");
+        }
+    }
+
+    private static int ReadInt32(JsonReader reader, JsonSerializer serializer)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonToken.Null:
+                return 0;
+            case JsonToken.Integer:
+                if (reader.Value is long l && l >= int.MinValue && l <= int.MaxValue)
+                    return (int)l;
+                try
+                {
+                    return Convert.ToInt32(reader.Value, CultureInfo.InvariantCulture);
+                }
+                catch (OverflowException ex)
+                {
+                    throw new JsonSerializationException($"Value '{reader.Value}' is out of range for Int32 field 'checksum'.", ex);
+                }
+            case JsonToken.String:
+                if (int.TryParse(reader.Value as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                    return parsed;
+                return serializer.Deserialize<int>(reader);
+            default:
+                throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing Int32 field 'checksum'.");
+        }
+    }
+
+    private static string ReadNullableString(JsonReader reader) => reader.TokenType switch
+    {
+        JsonToken.Null => null,
+        JsonToken.String => reader.Value as string,
+        JsonToken.Integer or JsonToken.Float or JsonToken.Boolean => Convert.ToString(reader.Value, CultureInfo.InvariantCulture),
+        _ => throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing string field."),
+    };
+
+    private static bool ReadBooleanOrDefault(JsonReader reader) => reader.TokenType switch
+    {
+        JsonToken.Null => false,
+        JsonToken.Boolean => (bool)reader.Value,
+        JsonToken.Integer => (reader.Value is long raw ? raw : Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture)) != 0,
+        JsonToken.String when bool.TryParse(reader.Value as string, out bool parsed) => parsed,
+        _ => throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing boolean field 'isJspInfo'."),
+    };
+
+    private static byte[] ReadByteArrayProperty(JsonReader reader)
+    {
+        try
+        {
+            return reader.ReadAsBytes();
+        }
+        catch (FormatException ex)
+        {
+            throw new JsonSerializationException("Invalid base64 string when parsing Section_AHDR_Clipboard 'data'.", ex);
+        }
+        catch (OverflowException ex)
+        {
+            throw new JsonSerializationException("Byte value is out of range when parsing Section_AHDR_Clipboard 'data' array.", ex);
+        }
+        catch (JsonReaderException ex)
+        {
+            throw new JsonSerializationException($"Invalid value when parsing Section_AHDR_Clipboard 'data': {ex.Message}", ex);
+        }
     }
 
     public override Section_AHDR_Clipboard ReadJson(JsonReader reader, Type objectType, Section_AHDR_Clipboard existingValue, bool hasExistingValue, JsonSerializer serializer)
@@ -242,39 +394,78 @@ internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_
         if (reader.TokenType == JsonToken.Null)
             return null;
 
-        var obj = JObject.Load(reader);
-        var kind = ClipboardAssetTypeJsonConverter.ParseAssetKind(obj["assetType"]);
+        if (reader.TokenType != JsonToken.StartObject)
+            throw new JsonSerializationException($"Unexpected token {reader.TokenType} when parsing Section_AHDR_Clipboard.");
 
-        var result = new Section_AHDR_Clipboard
-        {
-            assetID = obj["assetID"]?.ToObject<uint>(serializer) ?? 0,
-            assetType = kind.AssetType,
-            customAssetTypeCode = obj["customAssetTypeCode"]?.Value<string>(),
-            isJspInfo = (obj["isJspInfo"]?.Value<bool>() ?? false) || kind.IsJspInfo,
-            flags = ParseAssetFlags(obj["flags"]),
-            assetName = obj["assetName"]?.Value<string>(),
-            assetFileName = obj["assetFileName"]?.Value<string>(),
-            checksum = obj["checksum"]?.ToObject<int>(serializer) ?? 0,
-            data = obj["data"]?.ToObject<byte[]>(serializer),
-        };
+        var result = new Section_AHDR_Clipboard();
+        AssetKind kind = default;
+        bool explicitIsJspInfo = false;
 
-        var gameToken = obj["game"];
-        if (gameToken != null)
+        while (reader.Read())
         {
-            using var gameReader = gameToken.CreateReader();
-            gameReader.Read();
-            result.game = new ClipboardGameVersionJsonConverter().ReadJson(gameReader, typeof(GameVersion?), null, false, serializer);
+            if (reader.TokenType == JsonToken.Comment)
+                continue;
+
+            if (reader.TokenType == JsonToken.EndObject)
+            {
+                result.assetType = kind.AssetType;
+                result.isJspInfo = explicitIsJspInfo || kind.IsJspInfo;
+                return result;
+            }
+
+            if (reader.TokenType != JsonToken.PropertyName)
+                throw new JsonSerializationException($"Unexpected token {reader.TokenType} when reading Section_AHDR_Clipboard property.");
+
+            string propertyName = (string)reader.Value;
+
+            if (propertyName == "data")
+            {
+                result.data = ReadByteArrayProperty(reader);
+                continue;
+            }
+
+            if (!reader.Read())
+                throw new JsonSerializationException("Unexpected end of JSON while reading Section_AHDR_Clipboard.");
+
+            switch (propertyName)
+            {
+                case "assetID":
+                    result.assetID = ReadUInt32(reader, serializer);
+                    break;
+                case "assetType":
+                    kind = ClipboardAssetTypeJsonConverter.ReadAssetKind(reader);
+                    break;
+                case "customAssetTypeCode":
+                    result.customAssetTypeCode = ReadNullableString(reader);
+                    break;
+                case "isJspInfo":
+                    explicitIsJspInfo = ReadBooleanOrDefault(reader);
+                    break;
+                case "flags":
+                    result.flags = ReadAssetFlags(reader);
+                    break;
+                case "assetName":
+                    result.assetName = ReadNullableString(reader);
+                    break;
+                case "assetFileName":
+                    result.assetFileName = ReadNullableString(reader);
+                    break;
+                case "checksum":
+                    result.checksum = ReadInt32(reader, serializer);
+                    break;
+                case "game":
+                    result.game = ClipboardGameVersionJsonConverter.ReadGameVersion(reader);
+                    break;
+                case "platform":
+                    result.platform = ClipboardPlatformJsonConverter.ReadPlatform(reader);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
         }
 
-        var platformToken = obj["platform"];
-        if (platformToken != null)
-        {
-            using var platformReader = platformToken.CreateReader();
-            platformReader.Read();
-            result.platform = new ClipboardPlatformJsonConverter().ReadJson(platformReader, typeof(Platform?), null, false, serializer);
-        }
-
-        return result;
+        throw new JsonSerializationException("Unexpected end of JSON while reading Section_AHDR_Clipboard.");
     }
 }
 
