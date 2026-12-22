@@ -2,6 +2,9 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
 using IndustrialPark;
 using Xunit;
 
@@ -197,5 +200,250 @@ public class CreateGameCubeBannerHelperTests
         Assert.False(GameCubeBannerDialogHelper.CanSaveMetadata("Title", "Creator", null, "Full Creator", "Description"));
         Assert.False(GameCubeBannerDialogHelper.CanSaveMetadata("Title", "Creator", "Full Title", "   ", "Description"));
         Assert.False(GameCubeBannerDialogHelper.CanSaveMetadata("Title", "Creator", "Full Title", "Full Creator", ""));
+    }
+
+    [Fact]
+    public void TryImportBanner_ValidFile_ReturnsTrueAndLoadsBanner()
+    {
+        string tempPath = CreateTempValidBannerFile();
+        try
+        {
+            bool imported = GameCubeBannerDialogHelper.TryImportBanner(tempPath, out GameCubeBanner banner, out string errorMessage);
+
+            Assert.True(imported);
+            Assert.Null(errorMessage);
+            Assert.NotNull(banner);
+            using (banner.Image)
+            {
+                Assert.NotNull(banner.Image);
+                Assert.Equal(GameCubeBanner.IMAGE_WIDTH, banner.Image.Width);
+                Assert.Equal(GameCubeBanner.IMAGE_HEIGHT, banner.Image.Height);
+                Assert.Equal("Title", banner.Title);
+                Assert.Equal("Creator", banner.Creator);
+                Assert.Equal("Full Title", banner.TitleFull);
+                Assert.Equal("Full Creator", banner.CreatorFull);
+                Assert.Equal("Description", banner.Description);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void TryImportBanner_MissingFile_ReturnsFalseWithFormattedError()
+    {
+        string missingPath = Path.Combine(Path.GetTempPath(), $"missing_banner_{Guid.NewGuid():N}.bnr");
+
+        bool imported = GameCubeBannerDialogHelper.TryImportBanner(missingPath, out GameCubeBanner banner, out string errorMessage);
+
+        Assert.False(imported);
+        Assert.Null(banner);
+        Assert.NotNull(errorMessage);
+        Assert.StartsWith("Failed to import banner: ", errorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TryImportBanner_CorruptFileReturningNull_ReturnsFalseWithError()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"corrupt_banner_{Guid.NewGuid():N}.bnr");
+        File.WriteAllBytes(tempPath, [0x4E, 0x4F, 0x50, 0x45]);
+        try
+        {
+            bool imported = GameCubeBannerDialogHelper.TryImportBanner(tempPath, out GameCubeBanner banner, out string errorMessage);
+
+            Assert.False(imported);
+            Assert.Null(banner);
+            Assert.Equal("Failed to import banner.", errorMessage);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void TryImportBanner_InvalidOrEmptyPath_ReturnsFalseWithFormattedError(string invalidPath)
+    {
+        bool imported = GameCubeBannerDialogHelper.TryImportBanner(invalidPath, out GameCubeBanner banner, out string errorMessage);
+
+        Assert.False(imported);
+        Assert.Null(banner);
+        Assert.NotNull(errorMessage);
+        Assert.StartsWith("Failed to import banner: ", errorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TryOpenStartupBanner_MissingFile_ShowsOwnedErrorAndDoesNotShowForm()
+    {
+        string missingPath = Path.Combine(Path.GetTempPath(), $"missing_startup_{Guid.NewGuid():N}.bnr");
+        var expectedOwner = new StubWindow(new IntPtr(707));
+        IWin32Window capturedOwner = null;
+        string capturedText = null;
+        string capturedCaption = null;
+        MessageBoxButtons? capturedButtons = null;
+        MessageBoxIcon? capturedIcon = null;
+        int showCalls = 0;
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                capturedOwner = resolvedOwner;
+                capturedText = text;
+                capturedCaption = caption;
+                capturedButtons = buttons;
+                capturedIcon = icon;
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => null, () => null)))
+        {
+            bool opened = MainForm.TryOpenStartupBanner(missingPath, expectedOwner, (_, _) => showCalls++);
+            Assert.False(opened);
+        }
+
+        Assert.Equal(0, showCalls);
+        Assert.Same(expectedOwner, capturedOwner);
+        Assert.NotNull(capturedText);
+        Assert.StartsWith("Failed to import banner: ", capturedText, StringComparison.Ordinal);
+        Assert.Equal("Error", capturedCaption);
+        Assert.Equal(MessageBoxButtons.OK, capturedButtons);
+        Assert.Equal(MessageBoxIcon.Error, capturedIcon);
+    }
+
+    [Fact]
+    public void TryOpenStartupBanner_CorruptFile_ShowsOwnedErrorAndDoesNotShowForm()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"corrupt_startup_{Guid.NewGuid():N}.bnr");
+        File.WriteAllBytes(tempPath, [0x42, 0x4E, 0x52, 0x31]); // Truncated BNR1
+        var expectedOwner = new StubWindow(new IntPtr(808));
+        IWin32Window capturedOwner = null;
+        string capturedText = null;
+        string capturedCaption = null;
+        MessageBoxButtons? capturedButtons = null;
+        MessageBoxIcon? capturedIcon = null;
+        int showCalls = 0;
+
+        try
+        {
+            using (IndustrialPark.MessageBox.OverrideForTesting(
+                (resolvedOwner, text, caption, buttons, icon, _) =>
+                {
+                    capturedOwner = resolvedOwner;
+                    capturedText = text;
+                    capturedCaption = caption;
+                    capturedButtons = buttons;
+                    capturedIcon = icon;
+                    return DialogResult.OK;
+                },
+                owner => ModalOwnerResolver.Resolve(owner, () => null, () => null)))
+            {
+                bool opened = MainForm.TryOpenStartupBanner(tempPath, expectedOwner, (_, _) => showCalls++);
+                Assert.False(opened);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+
+        Assert.Equal(0, showCalls);
+        Assert.Same(expectedOwner, capturedOwner);
+        Assert.Equal("Failed to import banner.", capturedText);
+        Assert.Equal("Error", capturedCaption);
+        Assert.Equal(MessageBoxButtons.OK, capturedButtons);
+        Assert.Equal(MessageBoxIcon.Error, capturedIcon);
+    }
+
+    [Fact]
+    public void TryOpenStartupBanner_ValidFile_InvokesShowBannerWithoutAlert()
+    {
+        string tempPath = CreateTempValidBannerFile();
+        var expectedOwner = new StubWindow(new IntPtr(909));
+        int alertCalls = 0;
+        int showCalls = 0;
+        string receivedPath = null;
+        GameCubeBanner receivedBanner = null;
+
+        try
+        {
+            using (IndustrialPark.MessageBox.OverrideForTesting(
+                (_, _, _, _, _, _) =>
+                {
+                    alertCalls++;
+                    return DialogResult.OK;
+                },
+                owner => ModalOwnerResolver.Resolve(owner, () => null, () => null)))
+            {
+                bool opened = MainForm.TryOpenStartupBanner(tempPath, expectedOwner, (banner, path) =>
+                {
+                    showCalls++;
+                    receivedBanner = banner;
+                    receivedPath = path;
+                });
+
+                Assert.True(opened);
+            }
+
+            Assert.Equal(0, alertCalls);
+            Assert.Equal(1, showCalls);
+            Assert.Equal(tempPath, receivedPath);
+            Assert.NotNull(receivedBanner);
+            using (receivedBanner.Image)
+            {
+                Assert.Equal("Title", receivedBanner.Title);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void CreateGameCubeBannerSource_AllMessageBoxCallsPassModalOwnerResolver()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string formPath = Path.Combine(repoRoot, "IndustrialPark", "MainForm", "Forms", "CreateGameCubeBanner.cs");
+        string source = File.ReadAllText(formPath);
+
+        MatchCollection matches = Regex.Matches(source, @"MessageBox\.Show\s*\(([^;]+)\)");
+        Assert.True(matches.Count >= 7, $"Expected at least 7 MessageBox.Show calls in CreateGameCubeBanner.cs, found {matches.Count}.");
+        Assert.All(matches.Cast<Match>(), match =>
+            Assert.Contains("ModalOwnerResolver.Resolve(this)", match.Groups[1].Value, StringComparison.Ordinal));
+    }
+
+    private static string CreateTempValidBannerFile()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"valid_banner_{Guid.NewGuid():N}.bnr");
+        using var bitmap = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT, PixelFormat.Format32bppArgb);
+        var banner = new GameCubeBanner(bitmap, "Title", "Creator", "Full Title", "Full Creator", "Description");
+        Assert.True(banner.SaveToFile(tempPath));
+        return tempPath;
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "IndustrialPark.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException($"Could not locate IndustrialPark.sln above '{AppContext.BaseDirectory}'.");
+    }
+
+    private sealed class StubWindow(IntPtr handle) : IWin32Window
+    {
+        public IntPtr Handle { get; } = handle;
     }
 }

@@ -18,6 +18,29 @@ public partial class MainForm
     internal static bool GetShowAboutOnStartup(AboutBox aboutBox) =>
         aboutBox != null && !aboutBox.IsDisposed && !aboutBox.Disposing && aboutBox.ShowOnStartup;
 
+    internal static bool TryOpenStartupBanner(
+        string bannerPath,
+        IWin32Window owner,
+        Action<GameCubeBanner, string> showBanner)
+    {
+        if (!GameCubeBannerDialogHelper.TryImportBanner(bannerPath, out GameCubeBanner banner, out string errorMessage))
+        {
+            MessageBox.Show(ModalOwnerResolver.Resolve(owner), errorMessage, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+
+        try
+        {
+            showBanner(banner, bannerPath);
+            return true;
+        }
+        catch
+        {
+            banner?.Image?.Dispose();
+            throw;
+        }
+    }
+
     private sealed class MainFormSettingsWorkspaceTarget(MainForm form) : ISettingsWorkspaceTarget
     {
         public bool ShowAboutOnStartup => GetShowAboutOnStartup(Program.AboutBox);
@@ -356,8 +379,25 @@ public partial class MainForm
 
         public void OpenStartupBanner(string bannerPath)
         {
-            CreateGameCubeBanner b = new CreateGameCubeBanner(bannerPath);
-            b.Show(form);
+            TryOpenStartupBanner(bannerPath, form, (banner, path) =>
+            {
+                if (form.IsDisposed || form.Disposing)
+                {
+                    banner.Image?.Dispose();
+                    return;
+                }
+
+                CreateGameCubeBanner b = new CreateGameCubeBanner(banner, path);
+                try
+                {
+                    b.Show(form);
+                }
+                catch
+                {
+                    b.Dispose();
+                    throw;
+                }
+            });
         }
 
         public void OnProjectNetworkPathBlocked(string projectPath) =>

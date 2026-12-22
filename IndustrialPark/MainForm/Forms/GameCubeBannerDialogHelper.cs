@@ -99,6 +99,30 @@ namespace IndustrialPark
             return false;
         }
 
+        public static bool TryImportBanner(string filepath, out GameCubeBanner banner, out string errorMessage)
+        {
+            banner = null;
+            errorMessage = null;
+
+            try
+            {
+                banner = GameCubeBanner.ImportFromFile(filepath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                errorMessage = $"Failed to import banner: {ex.Message}";
+                return false;
+            }
+
+            if (banner == null)
+            {
+                errorMessage = "Failed to import banner.";
+                return false;
+            }
+
+            return true;
+        }
+
         public static bool CanSaveMetadata(
             string title,
             string creator,
