@@ -120,6 +120,7 @@ public class Archive : IDisposable
         container.Platform = filePlatform;
 
         options.ValidateMetadata?.Invoke(fileGame, filePlatform);
+        FormatProfileDetector.Apply(container);
 
         if (options.AssetTypeFilter != null)
         {

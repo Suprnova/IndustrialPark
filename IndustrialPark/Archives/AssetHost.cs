@@ -1180,7 +1180,7 @@ public sealed class AssetHost : INotifyPropertyChanged
             ? AssetKind.FromDynamic(dyna.Kind)
             : new AssetKind(asset.Type);
 
-    private static AssetHeader BuildEvilHopHeader(Serializer serializer, AssetRecord record)
+    internal static AssetHeader BuildEvilHopHeader(Serializer serializer, AssetRecord record)
     {
         var header = serializer.CreateBlock<AssetHeader>();
         header.Id = record.AssetID;

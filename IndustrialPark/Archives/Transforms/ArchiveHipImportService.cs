@@ -62,6 +62,7 @@ public sealed class ArchiveHipImportService
             throw new InvalidDataException("Unable to determine archive game version for import. Specify knownGame or resolveAmbiguousGame.");
         if (hip.Platform == null)
             hip.Platform = session.Platform;
+        FormatProfileDetector.Apply(hip);
 
         var hipGame = hip.Game.Value;
         var hipPlatform = hip.Platform ?? session.Platform;
