@@ -128,15 +128,7 @@ public partial class MainForm
 
     private void manageUserTemplatesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (Program.UserTemplateManager == null || Program.UserTemplateManager.IsDisposed || Program.UserTemplateManager.Disposing)
-            Program.UserTemplateManager = new UserTemplateManager();
-
-        if (Program.UserTemplateManager.WindowState == FormWindowState.Minimized)
-            Program.UserTemplateManager.WindowState = FormWindowState.Normal;
-
-        if (!Program.UserTemplateManager.Visible)
-            Program.UserTemplateManager.Show(this);
-        Program.UserTemplateManager.Activate();
+        Program.UserTemplateManager = ToolWindowPresenter.ShowOrActivateSingleton(Program.UserTemplateManager, () => new UserTemplateManager(), this);
     }
 
     private void templateCaseToolStripMenuItem_Click(object sender, EventArgs e)
@@ -265,7 +257,7 @@ public partial class MainForm
             (path, ct) => AddArchiveEditorAsync(path, cancellationToken: ct),
             () => IsDisposed || Disposing || IsShutdownRequested,
             SetProjectToolStripStatusLabel,
-            ex => MessageBox.Show($"Unable to open archive \"{archivePath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Unable to open archive \"{archivePath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
             cancellationToken);
 
     internal Task<WorkspaceActionStatus> OpenStartupArchiveWorkflowAsync(string archivePath) =>
@@ -349,7 +341,7 @@ public partial class MainForm
             onError: (targetPath, ex) =>
             {
                 if (!IsDisposed && !Disposing && !IsShutdownRequested)
-                    MessageBox.Show($"Failed to save project \"{targetPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to save project \"{targetPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             });
 
     public ProjectJson FromCurrentInstance() =>
@@ -363,6 +355,7 @@ public partial class MainForm
             {
                 if (!IsDisposed && !Disposing && !IsShutdownRequested && !cancellationToken.IsCancellationRequested)
                     MessageBox.Show(
+                        ModalOwnerResolver.Resolve(this),
                         $"Blocked loading project from network/UNC path \"{projectPath}\". Network paths are not allowed when loading projects.",
                         "Blocked Network Path",
                         MessageBoxButtons.OK,
@@ -388,7 +381,7 @@ public partial class MainForm
         catch (Exception ex)
         {
             if (!IsDisposed && !Disposing && !IsShutdownRequested && !cancellationToken.IsCancellationRequested)
-                MessageBox.Show($"Failed to load project \"{projectPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to load project \"{projectPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

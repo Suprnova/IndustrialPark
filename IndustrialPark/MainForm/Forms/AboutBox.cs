@@ -108,16 +108,27 @@ namespace IndustrialPark
 
         private void LinkLabel_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            string url = (sender as LinkLabel)?.Tag as string;
-            if (string.IsNullOrWhiteSpace(url))
-                return;
+            TryOpenLink((sender as LinkLabel)?.Tag as string, this);
+        }
 
-            MainForm.TryRunOsAction(
-                () =>
-                {
-                    using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
-                },
-                ex => MessageBox.Show($"Failed to open link:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        internal static bool TryOpenLink(string url, IWin32Window owner, Action<string> openUrl = null)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return false;
+
+            Action<string> launch = openUrl ?? (targetUrl =>
+            {
+                using (Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true })) { }
+            });
+
+            return MainForm.TryRunOsAction(
+                () => launch(url),
+                ex => MessageBox.Show(
+                    ModalOwnerResolver.Resolve(owner),
+                    $"Failed to open link:\n{ex.Message}",
+                    "Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error));
         }
 
         private void buttonClose_Click(object sender, EventArgs e)

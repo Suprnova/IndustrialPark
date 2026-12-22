@@ -199,11 +199,11 @@ public partial class MainForm
                         {
                             item.Dispose();
                             if (!IsDisposed && !Disposing)
-                                MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                MessageBox.Show(ModalOwnerResolver.Resolve(this), "File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         }
                     },
                     isUiDisposed: () => IsDisposed || Disposing,
-                    onError: ex => MessageBox.Show($"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                    onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
             };
             recentArchivesToolStripMenuItem.DropDownItems.Add(item);
         }
@@ -409,9 +409,9 @@ public partial class MainForm
                 string message = errors.Count == 1
                     ? errors[0].Message
                     : $"{errors.Count} texture(s) could not be added to texture display:\n{string.Join("\n", errors.Select(e => e.Message))}";
-                MessageBox.Show(message, "Texture Display Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Texture Display Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             },
-            onError: ex => MessageBox.Show($"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
             cancellationToken: cancellationToken);
     }
 

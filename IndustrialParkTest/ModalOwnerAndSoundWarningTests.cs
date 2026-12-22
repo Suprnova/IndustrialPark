@@ -7,6 +7,7 @@ using IndustrialPark.Randomizer;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -322,6 +323,158 @@ public class ModalOwnerAndSoundWarningTests
     }
 
     [Fact]
+    public void MainForm_NotifyKeyBindConflict_RoutesExplicitFallbackAndDisposedOwners_AndRespectsDisplayError()
+    {
+        var explicitOwner = new StubWindow(new IntPtr(831));
+        var mainOwner = new StubWindow(new IntPtr(832));
+        var activeOwner = new StubWindow(new IntPtr(833));
+        var zeroHandle = new StubWindow(IntPtr.Zero);
+        var throwingOwner = new ThrowingWindow();
+        var binding = new MainForm.KeyBinding(Keys.F1);
+        IWin32Window currentActive = activeOwner;
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon));
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => currentActive, () => null)))
+        {
+            // displayError: false suppresses the conflict dialog completely.
+            MainForm.NotifyKeyBindConflict(binding, displayError: false, explicitOwner, mainOwner);
+            Assert.Empty(calls);
+
+            // Explicit live owner is preferred over fallback main owner.
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, explicitOwner, mainOwner);
+
+            // Null errorOwner falls back to mainOwner.
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, errorOwner: null, mainOwner);
+
+            // Dead/throwing errorOwner falls back to live mainOwner.
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, throwingOwner, mainOwner);
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, zeroHandle, mainOwner);
+
+            // Dead errorOwner and dead mainOwner fall back via ModalOwnerResolver without throwing.
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, throwingOwner, zeroHandle);
+            currentActive = null;
+            MainForm.NotifyKeyBindConflict(binding, displayError: true, throwingOwner, zeroHandle);
+        }
+
+        Assert.Equal(6, calls.Count);
+        Assert.Same(explicitOwner, calls[0].Owner);
+        Assert.Contains("is already assigned and cannot be changed.", calls[0].Text);
+        Assert.Equal("Key Binding Conflict", calls[0].Caption);
+        Assert.Equal(MessageBoxButtons.OK, calls[0].Buttons);
+        Assert.Equal(MessageBoxIcon.Warning, calls[0].Icon);
+
+        Assert.Same(mainOwner, calls[1].Owner);
+        Assert.Same(mainOwner, calls[2].Owner);
+        Assert.Same(mainOwner, calls[3].Owner);
+        Assert.Same(activeOwner, calls[4].Owner);
+        Assert.Null(calls[5].Owner);
+
+        // Verify a real disposed WinForms Form falls back cleanly on STA.
+        RunOnSta(() =>
+        {
+            var disposedOwner = new Form();
+            disposedOwner.Dispose();
+            IWin32Window capturedOwner = null;
+
+            using (IndustrialPark.MessageBox.OverrideForTesting(
+                (resolvedOwner, _, _, _, _, _) =>
+                {
+                    capturedOwner = resolvedOwner;
+                    return DialogResult.OK;
+                },
+                owner => ModalOwnerResolver.Resolve(owner, () => activeOwner, () => null)))
+            {
+                MainForm.NotifyKeyBindConflict(binding, displayError: true, disposedOwner, mainOwner);
+                Assert.Same(mainOwner, capturedOwner);
+
+                MainForm.NotifyKeyBindConflict(binding, displayError: true, disposedOwner, disposedOwner);
+                Assert.Same(activeOwner, capturedOwner);
+            }
+        });
+    }
+
+    [Fact]
+    public void AboutBox_TryOpenLink_ForwardsLiveOwner_FallsBackWhenDisposed_AndSkipsBlankUrls()
+    {
+        var liveOwner = new StubWindow(new IntPtr(841));
+        var activeOwner = new StubWindow(new IntPtr(842));
+        var throwingOwner = new ThrowingWindow();
+        var zeroHandle = new StubWindow(IntPtr.Zero);
+        IWin32Window currentActive = activeOwner;
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon));
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => currentActive, () => null)))
+        {
+            // Blank/whitespace URLs are skipped without launching or showing an error.
+            int launchCount = 0;
+            Assert.False(AboutBox.TryOpenLink(null, liveOwner, _ => launchCount++));
+            Assert.False(AboutBox.TryOpenLink("", liveOwner, _ => launchCount++));
+            Assert.False(AboutBox.TryOpenLink("   ", liveOwner, _ => launchCount++));
+            Assert.Equal(0, launchCount);
+            Assert.Empty(calls);
+
+            // Successful launch returns true without showing a dialog.
+            string launchedUrl = null;
+            Assert.True(AboutBox.TryOpenLink("https://example.com", liveOwner, url => launchedUrl = url));
+            Assert.Equal("https://example.com", launchedUrl);
+            Assert.Empty(calls);
+
+            // Launch error with live owner forwards the live owner.
+            Assert.False(AboutBox.TryOpenLink("https://example.com", liveOwner, _ => throw new Win32Exception("shell unavailable")));
+
+            // Launch error with disposed/dead owner falls back via ModalOwnerResolver without throwing.
+            Assert.False(AboutBox.TryOpenLink("https://example.com", throwingOwner, _ => throw new IOException("io failure")));
+            currentActive = null;
+            Assert.False(AboutBox.TryOpenLink("https://example.com", zeroHandle, _ => throw new UnauthorizedAccessException("denied")));
+        }
+
+        Assert.Equal(3, calls.Count);
+        Assert.Same(liveOwner, calls[0].Owner);
+        Assert.Equal("Failed to open link:\nshell unavailable", calls[0].Text);
+        Assert.Equal("Error", calls[0].Caption);
+        Assert.Equal(MessageBoxButtons.OK, calls[0].Buttons);
+        Assert.Equal(MessageBoxIcon.Error, calls[0].Icon);
+
+        Assert.Same(activeOwner, calls[1].Owner);
+        Assert.Equal("Failed to open link:\nio failure", calls[1].Text);
+
+        Assert.Null(calls[2].Owner);
+        Assert.Equal("Failed to open link:\ndenied", calls[2].Text);
+
+        // Verify a real disposed WinForms Form falls back cleanly on STA.
+        RunOnSta(() =>
+        {
+            var disposedOwner = new Form();
+            disposedOwner.Dispose();
+            IWin32Window capturedOwner = null;
+
+            using (IndustrialPark.MessageBox.OverrideForTesting(
+                (resolvedOwner, _, _, _, _, _) =>
+                {
+                    capturedOwner = resolvedOwner;
+                    return DialogResult.OK;
+                },
+                owner => ModalOwnerResolver.Resolve(owner, () => activeOwner, () => null)))
+            {
+                Assert.False(AboutBox.TryOpenLink("https://example.com", disposedOwner, _ => throw new Win32Exception("failed")));
+                Assert.Same(activeOwner, capturedOwner);
+            }
+        });
+    }
+
+    [Fact]
     public void ArchiveEditorsSource_HasNoOwnerlessMessageBoxShowCalls()
     {
         string repoRoot = FindRepositoryRoot();
@@ -351,6 +504,51 @@ public class ModalOwnerAndSoundWarningTests
     }
 
     [Fact]
+    public void MainFormSource_HasNoOwnerlessMessageBoxShowCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+        int totalCalls = 0;
+        int allowlistedCalls = 0;
+
+        bool IsAllowedMainFormOwnerlessCall(string relativePath, List<string> args)
+        {
+            if (string.Equals(relativePath, "IndustrialPark/MainForm/MainForm_Lifecycle.cs", StringComparison.OrdinalIgnoreCase) &&
+                args.Count >= 2 &&
+                args[0].Contains("Failed to start the update:", StringComparison.Ordinal) &&
+                args[1].Contains("Update Error", StringComparison.Ordinal))
+            {
+                allowlistedCalls++;
+                return true;
+            }
+
+            return false;
+        }
+
+        foreach (string file in Directory.EnumerateFiles(mainFormDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (IsBuildArtifactPath(relativePath))
+                continue;
+
+            scannedFiles++;
+            string source = StripCSharpComments(File.ReadAllText(file));
+            var (callCount, fileViolations) = FindOwnerlessMessageBoxShowViolations(source, relativePath, IsAllowedMainFormOwnerlessCall);
+            totalCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
+        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/MainForm.");
+        Assert.Equal(1, allowlistedCalls);
+        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/MainForm:\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
     public void ArchiveEditorsMessageBoxPolicyScanner_FlagsOwnerlessCallsAndAllowsOwnedCalls()
     {
         string sample = StripCSharpComments("""
@@ -377,7 +575,10 @@ public class ModalOwnerAndSoundWarningTests
 
     private static readonly Regex MessageBoxShowCallRegex = new(@"\bMessageBox\s*\.\s*Show\s*\(", RegexOptions.Compiled);
 
-    private static (int CallCount, List<string> Violations) FindOwnerlessMessageBoxShowViolations(string strippedSource, string relativePath)
+    private static (int CallCount, List<string> Violations) FindOwnerlessMessageBoxShowViolations(
+        string strippedSource,
+        string relativePath,
+        Func<string, List<string>, bool> isAllowedOwnerlessCall = null)
     {
         var violations = new List<string>();
         int callCount = 0;
@@ -399,7 +600,7 @@ public class ModalOwnerAndSoundWarningTests
                 || (args.Count is 4 or 5 && args[2].Contains("MessageBoxButtons", StringComparison.Ordinal))
                 || (args.Count > 0 && string.Equals(args[0].Trim(), "null", StringComparison.Ordinal));
 
-            if (isOwnerless)
+            if (isOwnerless && (isAllowedOwnerlessCall == null || !isAllowedOwnerlessCall(relativePath, args)))
                 violations.Add($"{relativePath}:{lineNumber}: ownerless MessageBox.Show call");
         }
 
@@ -588,6 +789,35 @@ public class ModalOwnerAndSoundWarningTests
         Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/ArchiveEditors.");
         Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/ArchiveEditors.");
         Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/ArchiveEditors (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void MainFormSource_HasNoRawShowDialogThisCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+        int totalCalls = 0;
+
+        foreach (string file in Directory.EnumerateFiles(mainFormDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (IsBuildArtifactPath(relativePath))
+                continue;
+
+            scannedFiles++;
+            string source = StripCSharpComments(File.ReadAllText(file));
+            var (callCount, fileViolations) = FindRawShowDialogThisViolations(source, relativePath);
+            totalCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
+        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainForm.");
+        Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/MainForm (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
     }
 
     [Fact]
