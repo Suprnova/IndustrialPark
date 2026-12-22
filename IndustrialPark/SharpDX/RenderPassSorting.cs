@@ -58,6 +58,18 @@ internal static class RenderPassSorting
     public static void SortTransparentAdapterEntries(List<SharpRenderer.TransparentAdapterEntry> entries) =>
         entries.Sort(TransparentAdapterDepthComparer);
 
+    /// <summary>
+    /// The distance to the center of a widget. Unlike its camera depth, this stays the same while the camera turns, so
+    /// overlapping widgets keep their order.
+    /// </summary>
+    public static float GetWidgetDistance(IAssetRenderAdapter widget, Vector3 cameraPosition)
+    {
+        BoundingBox box = (widget as IAssetPickAdapter)?.GetBoundingBox() ?? default;
+        return box.Minimum != box.Maximum
+            ? Vector3.Distance(cameraPosition, box.Center)
+            : widget.GetDistanceFrom(cameraPosition);
+    }
+
     /// <summary>Inserts a sky dome after those with the same or a lower order, as the games do.</summary>
     public static void InsertSkyDome(List<IAssetRenderAdapter> skyDomes, IAssetRenderAdapter skyDome)
     {

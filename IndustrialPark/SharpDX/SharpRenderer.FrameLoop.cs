@@ -245,7 +245,7 @@ public partial class SharpRenderer
                     if (a.SkyDomeOrder != null)
                         continue;
                     if (a.IsWidget)
-                        _widgetAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
+                        _widgetAssets.Add(new TransparentAdapterEntry(a, RenderPassSorting.GetWidgetDistance(a, Camera.Position)));
                     else
                         DrawOpaqueParts(a, _transparentAssets);
                 }

@@ -83,6 +83,34 @@ public sealed class DrawPassTests
         Assert.Equal([4f, 1f, 3f, 2f, 9f], entries.Select(entry => entry.Depth));
     }
 
+    private sealed class BoxWidget(BoundingBox box) : AssetRenderAdapterBase, IAssetPickAdapter
+    {
+        public override uint AssetID => 0x4321;
+        public override object TargetAsset => null;
+        public override bool IsSelected => false;
+        public override bool IsWidget => true;
+        public override void CalculateTransformation(SharpRenderer renderer) { }
+        public override bool ShouldDraw(SharpRenderer renderer) => true;
+        public override void Draw(SharpRenderer renderer) { }
+        public override float GetDistanceFrom(Vector3 position) => 7f;
+        public override BoundingBox GetBoundingBox() => box;
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+    }
+
+    [Fact]
+    public void GetWidgetDistance_OfABox_MeasuresToItsCenter()
+    {
+        var widget = new BoxWidget(new BoundingBox(new Vector3(2f, 3f, -1f), new Vector3(4f, 5f, 1f)));
+
+        Assert.Equal(5f, RenderPassSorting.GetWidgetDistance(widget, Vector3.Zero));
+    }
+
+    [Fact]
+    public void GetWidgetDistance_WithoutABox_UsesTheWidgetsOwnDistance()
+    {
+        Assert.Equal(7f, RenderPassSorting.GetWidgetDistance(new BoxWidget(default), Vector3.Zero));
+    }
+
     [Fact]
     public void DrawOpaqueParts_OfASplitAsset_DrawsTheOpaquePassAndQueuesTheOthers()
     {
