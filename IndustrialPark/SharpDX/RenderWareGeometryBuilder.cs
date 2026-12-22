@@ -41,21 +41,22 @@ public sealed class RenderWareGeometryBuilder
         if (rwSectionArray == null)
             return;
 
-        List<Material_0007> materialList = new();
-
         foreach (RWSection rwSection in rwSectionArray)
         {
             if (rwSection is World_000B w)
             {
                 if (w.worldStruct != null)
                 {
-                    _model.vertexAmount = w.worldStruct.numVertices;
-                    _model.triangleAmount = w.worldStruct.numTriangles;
+                    _model.vertexAmount += w.worldStruct.numVertices;
+                    _model.triangleAmount += w.worldStruct.numTriangles;
                 }
 
-                if (w.materialList?.materialList != null)
+                Material_0007[] worldMaterials = w.materialList?.materialList;
+                List<Material_0007> materialList = new(worldMaterials?.Length ?? 0);
+
+                if (worldMaterials != null)
                 {
-                    foreach (var material in w.materialList.materialList)
+                    foreach (var material in worldMaterials)
                         materialList.Add(material != null && (material.texture != null || GetDualTextureEffects(material).Model != null) ? material : null);
                 }
 
