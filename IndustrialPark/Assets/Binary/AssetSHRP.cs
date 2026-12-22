@@ -27,7 +27,7 @@ namespace IndustrialPark.Assets
             int count = reader.ReadInt32();
             ThisAssetID = reader.ReadUInt32();
             _internalpointer = reader.ReadInt32();
-            Entries = new Shrapnel[count];
+            Entries = new Shrapnel[reader.RequireEntries(count, 4)];
 
             for (int i = 0; i < Entries.Length; i++)
             {

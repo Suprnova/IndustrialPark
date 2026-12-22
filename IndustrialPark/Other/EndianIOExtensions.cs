@@ -87,6 +87,25 @@ public static class EndianIOExtensions
         return count;
     }
 
+    /// <summary>
+    /// Checks that the rest of the stream can hold <paramref name="count"/> entries, so a garbage count fails before
+    /// anything is allocated for it.
+    /// </summary>
+    /// <param name="reader">The reader, positioned at or before the first entry.</param>
+    /// <param name="count">The number of entries the data declares.</param>
+    /// <param name="minimumSize">The fewest bytes an entry can take.</param>
+    /// <returns><paramref name="count"/>.</returns>
+    /// <exception cref="InvalidDataException">
+    /// <paramref name="count"/> is negative, or that many entries don't fit in the rest of the stream.
+    /// </exception>
+    public static int RequireEntries(this BinaryReader reader, long count, int minimumSize)
+    {
+        long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+        if (count < 0 || count * minimumSize > remaining)
+            throw new InvalidDataException($"The data declares {count} entries, but only {remaining} bytes are left.");
+        return (int)count;
+    }
+
     public static void RequireBytes(this EndianReader reader, long end, long count)
     {
         if (count < 0)

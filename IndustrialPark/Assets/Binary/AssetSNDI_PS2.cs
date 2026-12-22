@@ -211,11 +211,11 @@ namespace IndustrialPark.Assets
             int entriesSndAmount = reader.ReadInt32();
             int entriesSndsAmount = reader.ReadInt32();
 
-            Entries_SND = new EntrySoundInfo_PS2[entriesSndAmount];
+            Entries_SND = new EntrySoundInfo_PS2[reader.RequireEntries(entriesSndAmount, 44)];
             for (int i = 0; i < Entries_SND.Length; i++)
                 Entries_SND[i] = new EntrySoundInfo_PS2(reader);
 
-            Entries_SNDS = new EntrySoundInfo_PS2[entriesSndsAmount];
+            Entries_SNDS = new EntrySoundInfo_PS2[reader.RequireEntries(entriesSndsAmount, 44)];
             for (int i = 0; i < Entries_SNDS.Length; i++)
                 Entries_SNDS[i] = new EntrySoundInfo_PS2(reader);
         }

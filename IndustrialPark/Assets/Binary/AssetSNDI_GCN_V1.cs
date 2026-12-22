@@ -132,17 +132,17 @@ namespace IndustrialPark.Assets
             int entriesSndsAmount = reader.ReadInt32();
             int entriesCinAmount = game == GameVersion.BFBB ? reader.ReadInt32() : 0;
 
-            Entries_SND = new EntrySoundInfo_GCN_V1[entriesSndAmount];
+            Entries_SND = new EntrySoundInfo_GCN_V1[reader.RequireEntries(entriesSndAmount, 44)];
             for (int i = 0; i < Entries_SND.Length; i++)
                 Entries_SND[i] = new EntrySoundInfo_GCN_V1(reader);
 
-            Entries_SNDS = new EntrySoundInfo_GCN_V1[entriesSndsAmount];
+            Entries_SNDS = new EntrySoundInfo_GCN_V1[reader.RequireEntries(entriesSndsAmount, 44)];
             for (int i = 0; i < Entries_SNDS.Length; i++)
                 Entries_SNDS[i] = new EntrySoundInfo_GCN_V1(reader);
 
             if (game == GameVersion.BFBB)
             {
-                Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[entriesCinAmount];
+                Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[reader.RequireEntries(entriesCinAmount, 44)];
                 for (int i = 0; i < Entries_Sound_CIN.Length; i++)
                     Entries_Sound_CIN[i] = new EntrySoundInfo_GCN_V1(reader);
             }

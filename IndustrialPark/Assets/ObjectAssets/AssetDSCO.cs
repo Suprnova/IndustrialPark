@@ -105,7 +105,7 @@ namespace IndustrialPark.Assets
             TileName_FirstRed = ReadString(reader);
 
             reader.BaseStream.Position = StatesOffset;
-            long[] PhaseOffsets = new long[AmountOfPhases];
+            long[] PhaseOffsets = new long[reader.RequireEntries(AmountOfPhases, 4)];
             for (int i = 0; i < PhaseOffsets.Length; i++)
                 PhaseOffsets[i] = reader.ReadInt32() + dscoDataStartPosition;
 
@@ -118,6 +118,7 @@ namespace IndustrialPark.Assets
                 while (counter % 4 != 0)
                     counter++;
 
+                reader.RequireEntries(AmountOfTiles / 4, 1);
                 Patterns[i] = new DiscoPattern(counter);
                 int k = 0;
                 while (k < AmountOfTiles)

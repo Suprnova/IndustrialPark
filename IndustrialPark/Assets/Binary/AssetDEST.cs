@@ -40,7 +40,7 @@ namespace IndustrialPark.Assets
             FxFlags.FlagValueInt = reader.ReadUInt32();
 
             int nanimations = reader.ReadInt32();
-            Animations = new AssetID[nanimations];
+            Animations = new AssetID[reader.RequireEntries(nanimations, 4)];
             for (int i = 0; i < nanimations; i++)
                 Animations[i] = reader.ReadUInt32();
         }
@@ -130,7 +130,7 @@ namespace IndustrialPark.Assets
             TargetPriority = reader.ReadByte();
             reader.ReadBytes(3);
 
-            States = new DestState[numStates];
+            States = new DestState[reader.RequireEntries(numStates, 52)];
             for (int i = 0; i < States.Length; i++)
                 States[i] = new DestState(reader);
         }

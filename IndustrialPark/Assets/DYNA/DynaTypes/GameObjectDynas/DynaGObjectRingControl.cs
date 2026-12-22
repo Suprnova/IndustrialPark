@@ -83,7 +83,7 @@ namespace IndustrialPark.Assets
             RingSoundGroup3 = reader.ReadUInt32();
             RingSoundGroup4 = reader.ReadUInt32();
             NumNextRingsToShow = reader.ReadInt32();
-            Rings = new AssetID[ringCount];
+            Rings = new AssetID[reader.RequireEntries(ringCount, 4)];
             for (int i = 0; i < Rings.Length; i++)
                 Rings[i] = reader.ReadUInt32();
         }

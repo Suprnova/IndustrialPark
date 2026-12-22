@@ -492,7 +492,7 @@ namespace IndustrialPark.Assets
 
         public AssetPIPT(AssetRecord record, EndianReader reader) : base(record)
         {
-            var len = reader.ReadInt32();
+            int len = reader.RequireEntries(reader.ReadInt32(), 12);
             _entries = new(len);
             for (int i = 0; i < len; i++)
                 _entries.Add(PipeInfo.Read(reader, game));

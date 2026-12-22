@@ -103,7 +103,7 @@ namespace IndustrialPark.Assets
 
         public AssetLODT(AssetRecord record, EndianReader reader) : base(record)
         {
-            var len = reader.ReadInt32();
+            int len = reader.RequireEntries(reader.ReadInt32(), 32);
             _entries = new(len);
             for (int i = 0; i < len; i++)
                 _entries.Add(new EntryLODT(reader, game));

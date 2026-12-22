@@ -165,7 +165,7 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
             reader.BaseStream.Position += 8;
         }
 
-        jspNodeList = new xJSPNodeInfo[jspNodeCount];
+        jspNodeList = new xJSPNodeInfo[reader.RequireEntries(jspNodeCount, 8)];
         for (int i = 0; i < jspNodeCount; i++)
             if (Version == 3)
             {
@@ -192,7 +192,7 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
             int numLeafNodes = reader.ReadInt32();
             reader.BaseStream.Position += 4;
 
-            branchNodes = new xJSPNodeTreeBranch[numBranchNodes];
+            branchNodes = new xJSPNodeTreeBranch[reader.RequireEntries(numBranchNodes, 16)];
             for (int i = 0; i < numBranchNodes; i++)
             {
                 branchNodes[i] = new xJSPNodeTreeBranch()
@@ -207,7 +207,7 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
                 };
             }
 
-            leafNodes = new xJSPNodeTreeLeaf[numLeafNodes];
+            leafNodes = new xJSPNodeTreeLeaf[reader.RequireEntries(numLeafNodes, 32)];
             for (int i = 0; i < numLeafNodes; i++)
             {
                 leafNodes[i] = new xJSPNodeTreeLeaf()
@@ -220,7 +220,7 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
             }
 
             int stripVecCount = reader.ReadInt32();
-            stripVecList = new Vertex3[stripVecCount];
+            stripVecList = new Vertex3[reader.RequireEntries(stripVecCount, 12)];
             for (int i = 0; i < stripVecCount; i++)
                 stripVecList[i] = new Vertex3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
 

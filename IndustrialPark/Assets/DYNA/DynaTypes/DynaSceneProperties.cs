@@ -76,9 +76,9 @@ namespace IndustrialPark.Assets
 
         public DynaSceneProperties(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Unknown1, reader)
         {
-            idle03Extras = new AssetID[reader.ReadInt32()];
+            idle03Extras = new AssetID[reader.RequireEntries(reader.ReadInt32(), 4)];
             var idle03ExtraOffset = reader.ReadInt32() + 0x10;
-            idle04Extras = new AssetID[reader.ReadInt32()];
+            idle04Extras = new AssetID[reader.RequireEntries(reader.ReadInt32(), 4)];
             var idle04ExtraOffset = reader.ReadInt32() + 0x10;
 
             bombCount = reader.ReadByte();

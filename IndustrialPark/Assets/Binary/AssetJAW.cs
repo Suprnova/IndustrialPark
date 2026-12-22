@@ -69,7 +69,7 @@ namespace IndustrialPark.Assets
 
         public AssetJAW(AssetRecord record, EndianReader reader) : base(record)
         {
-            var len = reader.ReadInt32();
+            int len = reader.RequireEntries(reader.ReadInt32(), 12);
             _entries = new(len);
 
             int startOfJawData = 4 + 12 * len;

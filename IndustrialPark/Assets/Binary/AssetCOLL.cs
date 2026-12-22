@@ -62,7 +62,7 @@ namespace IndustrialPark.Assets
 
         public AssetCOLL(AssetRecord record, EndianReader reader) : base(record)
         {
-            var len = reader.ReadInt32();
+            int len = reader.RequireEntries(reader.ReadInt32(), 12);
             _entries = new(len);
             for (int i = 0; i < len; i++)
                 _entries.Add(new EntryCOLL(reader));

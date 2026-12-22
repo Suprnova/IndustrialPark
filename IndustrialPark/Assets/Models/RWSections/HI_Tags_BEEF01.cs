@@ -171,7 +171,7 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
         int numBranchNodes = dataReader.ReadInt32();
         int numTriangles = dataReader.ReadInt32();
 
-        branchNodes = new xClumpCollBSPBranchNode[numBranchNodes];
+        branchNodes = new xClumpCollBSPBranchNode[dataReader.RequireEntries(numBranchNodes, 16)];
         for (int i = 0; i < numBranchNodes; i++)
         {
             branchNodes[i] = new xClumpCollBSPBranchNode()
@@ -183,7 +183,7 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
             };
         }
 
-        triangles = new xClumpCollBSPTriangle[numTriangles];
+        triangles = new xClumpCollBSPTriangle[dataReader.RequireEntries(numTriangles, 8)];
         for (int i = 0; i < numTriangles; i++)
         {
             triangles[i] = new xClumpCollBSPTriangle();

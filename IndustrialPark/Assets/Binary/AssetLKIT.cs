@@ -144,7 +144,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt32();
             if (game >= GameVersion.ROTU)
                 Blended = reader.ReadInt32();
-            Lights = new LightKitLight[lightCount];
+            Lights = new LightKitLight[reader.RequireEntries(lightCount, 4)];
 
             for (int i = 0; i < lightCount; i++)
                 Lights[i] = new LightKitLight(reader);

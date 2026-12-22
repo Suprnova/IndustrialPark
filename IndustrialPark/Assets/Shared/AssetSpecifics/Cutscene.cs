@@ -326,7 +326,7 @@ namespace IndustrialPark.Assets
             endianness = reader.Endianness.ToIndustrialParkEndianness();
 
             uint numFrames = reader.ReadUInt32();
-            Frames = new FlyFrame[numFrames];
+            Frames = new FlyFrame[reader.RequireEntries(numFrames, 64)];
             for (int i = 0; i < Frames.Length; i++)
                 Frames[i] = new FlyFrame(reader);
         }
@@ -394,7 +394,7 @@ namespace IndustrialPark.Assets
             uint numData = reader.ReadUInt32();
             reader.ReadUInt32();
 
-            CutsceneData = new CutsceneData[numData];
+            CutsceneData = new CutsceneData[reader.RequireEntries(numData, 16)];
             for (int i = 0; i < CutsceneData.Length; i++)
             {
                 CutsceneData[i] = new CutsceneData(reader, game, true);

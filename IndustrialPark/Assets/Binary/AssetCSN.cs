@@ -62,22 +62,22 @@ namespace IndustrialPark.Assets
                     _audioTracks[i] = new CutsceneAudioTrackV2(reader, soundStrLen);
             }
 
-            CutsceneData = new CutsceneData[numData];
+            CutsceneData = new CutsceneData[reader.RequireEntries(numData, 16)];
             for (int i = 0; i < CutsceneData.Length; i++)
                 CutsceneData[i] = new CutsceneData(reader, game);
 
-            uint[] CutsceneTime = new uint[numTime];
+            uint[] CutsceneTime = new uint[reader.RequireEntries(numTime, 4)];
             for (int i = 0; i < CutsceneTime.Length; i++)
                 CutsceneTime[i] = reader.ReadUInt32();
 
             reader.ReadUInt32();
 
             int visBytesCount = visCount != 0 ? (int)(visSize * 4 / visCount) : 0;
-            Visibility = new byte[visCount][];
+            Visibility = new byte[reader.RequireEntries(visCount, 1)][];
             for (int i = 0; i < Visibility.Length; i++)
                 Visibility[i] = reader.ReadBytes(visBytesCount);
 
-            CutsceneBreaks = new CutsceneBreak[breakCount];
+            CutsceneBreaks = new CutsceneBreak[reader.RequireEntries(breakCount, 8)];
             for (int i = 0; i < CutsceneBreaks.Length; i++)
                 CutsceneBreaks[i] = new CutsceneBreak(reader);
 

@@ -117,15 +117,15 @@ namespace IndustrialPark.Assets
             int entriesSndsAmount = reader.ReadInt32();
             int entriesCinAmount = reader.ReadInt32();
 
-            Entries_SND = new EntrySoundInfo_XBOX[entriesSndAmount];
+            Entries_SND = new EntrySoundInfo_XBOX[reader.RequireEntries(entriesSndAmount, 36)];
             for (int i = 0; i < Entries_SND.Length; i++)
                 Entries_SND[i] = new EntrySoundInfo_XBOX(reader);
 
-            Entries_SNDS = new EntrySoundInfo_XBOX[entriesSndsAmount];
+            Entries_SNDS = new EntrySoundInfo_XBOX[reader.RequireEntries(entriesSndsAmount, 36)];
             for (int i = 0; i < Entries_SNDS.Length; i++)
                 Entries_SNDS[i] = new EntrySoundInfo_XBOX(reader);
 
-            Entries_Sound_CIN = new EntrySoundInfo_XBOX[entriesCinAmount];
+            Entries_Sound_CIN = new EntrySoundInfo_XBOX[reader.RequireEntries(entriesCinAmount, 36)];
             for (int i = 0; i < Entries_Sound_CIN.Length; i++)
                 Entries_Sound_CIN[i] = new EntrySoundInfo_XBOX(reader);
         }

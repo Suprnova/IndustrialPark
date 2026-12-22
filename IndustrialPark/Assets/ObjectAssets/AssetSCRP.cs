@@ -37,7 +37,7 @@ namespace IndustrialPark.Assets
                 reader.ReadBytes(3);
             }
 
-            _timedLinks = new Link[timedLinkCount];
+            _timedLinks = new Link[reader.RequireEntries(timedLinkCount, 4)];
             for (int i = 0; i < _timedLinks.Length; i++)
                 _timedLinks[i] = new Link(reader, (game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed, game);
         }

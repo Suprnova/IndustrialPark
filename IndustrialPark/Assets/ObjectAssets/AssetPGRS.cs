@@ -24,7 +24,7 @@ namespace IndustrialPark.Assets
         {
             int progressLinkCount = reader.ReadInt32();
 
-            _progressLinks = new Link[progressLinkCount];
+            _progressLinks = new Link[reader.RequireEntries(progressLinkCount, 4)];
             for (int i = 0; i < _progressLinks.Length; i++)
                 _progressLinks[i] = new Link(reader, LinkType.Progress, game);
         }

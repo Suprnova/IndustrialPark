@@ -86,7 +86,7 @@ namespace IndustrialPark.Assets
             mCurveID2 = reader.ReadUInt32();
             int numBeads = reader.ReadInt32();
 
-            CurveBeads = new CameraCurveBead[numBeads];
+            CurveBeads = new CameraCurveBead[reader.RequireEntries(numBeads, 4)];
             for (int i = 0; i < numBeads; i++)
                 CurveBeads[i] = new CameraCurveBead(reader);
         }

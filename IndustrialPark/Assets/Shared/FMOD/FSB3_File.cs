@@ -29,7 +29,7 @@ namespace IndustrialPark.Assets
 
             Header = new FSB3_Header(reader);
 
-            SampleHeader = new FSB3_SampleHeader[Header.NumSamples];
+            SampleHeader = new FSB3_SampleHeader[reader.RequireEntries(Header.NumSamples, 8)];
             if ((Header.Mode.FlagValueInt & 2) == 0)
             {
                 for (int i = 0; i < Header.NumSamples; i++)

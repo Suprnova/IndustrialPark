@@ -26,7 +26,7 @@ public class HI_Tags_BEEF03 : GenericAssetDataContainer
         using var beReader = reader.WithEndianness(Endianness.Big);
 
         int vCount = beReader.ReadInt32();
-        vertexList = new Vertex3[vCount];
+        vertexList = new Vertex3[beReader.RequireEntries(vCount, 12)];
         for (int i = 0; i < vCount; i++)
             vertexList[i] = new Vertex3(beReader.ReadSingle(), beReader.ReadSingle(), beReader.ReadSingle());
     }

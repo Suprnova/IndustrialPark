@@ -96,7 +96,7 @@ namespace IndustrialPark.Assets
         public AssetONEL(AssetRecord record, EndianReader reader) : base(record)
         {
             int num = reader.ReadInt32();
-            OneLiners = new OneLiner[num];
+            OneLiners = new OneLiner[reader.RequireEntries(num, 68)];
             for (int i = 0; i < OneLiners.Length; i++)
                 OneLiners[i] = new OneLiner(reader);
             reader.ReadBytes(unkByteCount);

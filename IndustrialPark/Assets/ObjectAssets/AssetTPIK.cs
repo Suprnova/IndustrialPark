@@ -114,7 +114,7 @@ namespace IndustrialPark.Assets
         {
             Version = reader.ReadInt32();
             int count = reader.ReadInt32();
-            _entries = new EntryTPIK[count];
+            _entries = new EntryTPIK[reader.RequireEntries(count, 4)];
             for (int i = 0; i < _entries.Length; i++)
                 _entries[i] = new EntryTPIK(reader);
         }

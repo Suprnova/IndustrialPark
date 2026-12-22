@@ -218,7 +218,7 @@ public class AssetMINF : Asset
             BrainID = reader.ReadUInt32();
         }
 
-        References = new MinfReference[amountOfReferences];
+        References = new MinfReference[reader.RequireEntries(amountOfReferences, 4)];
         for (int i = 0; i < References.Length; i++)
             References[i] = new MinfReference(reader);
 
