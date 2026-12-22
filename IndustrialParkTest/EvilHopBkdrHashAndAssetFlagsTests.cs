@@ -100,15 +100,6 @@ public class EvilHopBkdrHashAndAssetFlagsTests
         Assert.Equal(0u, AssetRecord.BKDRHash(null));
         Assert.Equal(0u, (uint)new AssetID((string)null));
         Assert.Equal(0u, (uint)(AssetID)(string)null);
-
-        var dsco = new AssetDSCO("test_dsco")
-        {
-            TileName_FirstWhite = null,
-            TileName_FirstYellow = null,
-            TileName_FirstRed = null
-        };
-        Assert.True(dsco.HasReference(0u));
-        Assert.False(dsco.HasReference(0x12345678u));
     }
 
     [Fact]

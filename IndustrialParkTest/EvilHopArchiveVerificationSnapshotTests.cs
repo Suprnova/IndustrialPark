@@ -408,7 +408,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
         const uint sharedTargetId = 0x7E000000u;
 
         AssetMetadataRegistration.EnsureRegistered();
-        var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
+        var archive = CreateHeadlessArchive(GameVersion.TSSM, Platform.GameCube);
         try
         {
             // Seed a shared valid target so most references resolve cleanly (realistic archive)
@@ -418,7 +418,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
                 Name = "SHARED_TARGET",
                 SceneId = "HB01"
             };
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(sharedTarget, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(sharedTarget, GameVersion.TSSM, Platform.GameCube), 0);
 
             for (int i = 1; i < assetCount; i++)
             {
@@ -507,7 +507,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
                     }
                 }
 
-                archive.AddNewAssetHost(AssetHost.FromEvilHop(evilAsset, GameVersion.BFBB, Platform.GameCube), 0);
+                archive.AddNewAssetHost(AssetHost.FromEvilHop(evilAsset, GameVersion.TSSM, Platform.GameCube), 0);
             }
 
             // Warm up JIT and caches for both paths

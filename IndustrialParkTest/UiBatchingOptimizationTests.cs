@@ -247,7 +247,7 @@ public class UiBatchingOptimizationTests
     [Fact]
     public void ArchiveEditorManager_PlaceTemplatesAt_DelegatesFullBatchAndClearsNonTargetEditorsOnly()
     {
-        var placedHost = Archive.CreateDefaultAssetHost(
+        var placedHost = Archive.CreateAssetHostForStorage(
             new AssetTRIG("BATCH_PLACED_01", Vector3.Zero, AssetTemplate.Box_Trigger),
             GameVersion.BFBB,
             Platform.GameCube);
@@ -323,7 +323,7 @@ public class UiBatchingOptimizationTests
                 for (int i = 0; i < existingRowCount; i++)
                 {
                     var asset = new AssetTRIG($"existing_trig_{i:D4}", new Vector3(i, 0f, 0f), AssetTemplate.Box_Trigger);
-                    existingHosts.Add(Archive.CreateDefaultAssetHost(asset, GameVersion.BFBB, Platform.GameCube));
+                    existingHosts.Add(Archive.CreateAssetHostForStorage(asset, GameVersion.BFBB, Platform.GameCube));
                 }
                 targetEditor.archive.AddMultipleAssetHosts(existingHosts, targetLayer, overwrite: false);
                 targetEditor.PopulateLayerComboBox();

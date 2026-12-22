@@ -51,37 +51,6 @@ internal sealed class PiptSceneDescriptor : ISceneDescriptor
     }
 }
 
-internal sealed class EnvSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetENV env;
-    private Action<AssetID> handler;
-
-    public EnvSceneDescriptor(AssetENV env)
-    {
-        this.env = env ?? throw new ArgumentNullException(nameof(env));
-    }
-
-    public uint AssetID => env.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        handler = lkitId => renderer.SceneState.SetEnvironmentLightKit(this, lkitId);
-        env.UpdateLightKit += handler;
-        handler(env.Object_LightKit);
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        if (handler != null)
-        {
-            env.UpdateLightKit -= handler;
-            handler = null;
-        }
-
-        renderer.SceneState.RemoveEnvironmentLightKit(this);
-    }
-}
-
 internal sealed class FogSceneDescriptor : ISceneDescriptor
 {
     private readonly AssetFOG fog;
@@ -178,48 +147,16 @@ internal sealed class LodtSceneDescriptor : ISceneDescriptor
     }
 }
 
-internal sealed class RingControlSceneDescriptor : ISceneDescriptor
-{
-    private readonly DynaGObjectRingControl ringControl;
-    private Action<bool> propertyChangedHandler;
-
-    public RingControlSceneDescriptor(DynaGObjectRingControl ringControl)
-    {
-        this.ringControl = ringControl ?? throw new ArgumentNullException(nameof(ringControl));
-    }
-
-    public uint AssetID => ringControl.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        renderer.SceneState.RegisterRingModel(this, ringControl.RingModel);
-        propertyChangedHandler = _ => renderer.SceneState.RegisterRingModel(this, ringControl.RingModel);
-        ringControl.PropertyChanged += propertyChangedHandler;
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        if (propertyChangedHandler != null)
-        {
-            ringControl.PropertyChanged -= propertyChangedHandler;
-            propertyChangedHandler = null;
-        }
-        renderer.SceneState.UnregisterRingModel(this);
-    }
-}
-
 public static class SceneDescriptorFactory
 {
     public static ISceneDescriptor Create(Asset asset) =>
         asset switch
         {
             AssetPIPT pipt => new PiptSceneDescriptor(pipt),
-            AssetENV env => new EnvSceneDescriptor(env),
             AssetFOG fog => new FogSceneDescriptor(fog),
             AssetLKIT lkit => new LkitSceneDescriptor(lkit),
             AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
             AssetLODT lodt => new LodtSceneDescriptor(lodt),
-            DynaGObjectRingControl ringControl => new RingControlSceneDescriptor(ringControl),
             _ => null
         };
 

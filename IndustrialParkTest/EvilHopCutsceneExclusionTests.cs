@@ -264,12 +264,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         Assert.IsType<AssetCSN>(storageHostFromRecord.LegacyAsset);
         Assert.Equal(canonicalBytes, storageHostFromRecord.ToAssetRecord(GameVersion.N100F, Platform.PlayStation2).Data);
 
-        // 2. Archive.CreateDefaultAssetHost (legacy overload & record overload)
-        var defaultHostFromLegacy = Archive.CreateDefaultAssetHost(csn, GameVersion.N100F, Platform.PlayStation2, protoProfile);
-        Assert.False(defaultHostFromLegacy.IsEvilHopBacked);
-        Assert.IsType<AssetCSN>(defaultHostFromLegacy.LegacyAsset);
-        Assert.Equal(canonicalBytes, defaultHostFromLegacy.ToAssetRecord(GameVersion.N100F, Platform.PlayStation2).Data);
-
+        // 2. Archive.CreateDefaultAssetHost (record overload)
         var defaultHostFromRecord = Archive.CreateDefaultAssetHost(
             canonicalRecord, GameVersion.N100F, Platform.PlayStation2, out var defaultErr, protoProfile);
         Assert.Equal(ErrorReason.NoError, defaultErr.reason);

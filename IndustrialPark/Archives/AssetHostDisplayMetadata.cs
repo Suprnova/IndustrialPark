@@ -241,7 +241,6 @@ public static class AssetHostDisplayMetadata
     {
         AssetPLAT plat => plat.PlatformType.ToString(),
         AssetTRIG trig => trig.Shape.ToString(),
-        AssetBUTN butn => butn.ActMethod.ToString(),
         _ => null
     };
 
@@ -362,8 +361,8 @@ public static class AssetHostDisplayMetadata
 
     private static string FormatButtonSubtype(ButtonAsset.ButtonKind buttonKind) => buttonKind switch
     {
-        ButtonAsset.ButtonKind.Latching => nameof(ButnActMethod.Button),
-        ButtonAsset.ButtonKind.PressurePlate => nameof(ButnActMethod.PressurePlate),
+        ButtonAsset.ButtonKind.Latching => "Button",
+        ButtonAsset.ButtonKind.PressurePlate => "PressurePlate",
         _ => buttonKind.ToString()
     };
 

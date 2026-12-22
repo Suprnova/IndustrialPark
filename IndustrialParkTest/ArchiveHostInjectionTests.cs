@@ -88,7 +88,7 @@ public class ArchiveHostInjectionTests
         var validSound = new AssetSound("VALID_SFX", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, CreateTestPs2VagData(bigEndianHeader: true));
         var validRecord = AssetService.BuildAssetRecord(validSound, Platform.PlayStation2);
 
-        var imported = archive.ImportAssets([validRecord], layerIndex, overwrite: true);
+        var imported = archive.ImportAssetHosts([validRecord], layerIndex, overwrite: true);
         Assert.Single(imported);
         Assert.Empty(prompts.Messages);
 
@@ -99,7 +99,7 @@ public class ArchiveHostInjectionTests
             AssetID = AssetRecord.BKDRHash("BAD_IMPORT_SFX"),
             Data = [1, 2]
         };
-        var failed = archive.ImportAssets([badRecord], layerIndex, overwrite: true);
+        var failed = archive.ImportAssetHosts([badRecord], layerIndex, overwrite: true);
         Assert.Empty(failed);
         Assert.Single(prompts.Messages);
         Assert.Contains("Unable to import asset", prompts.Messages[0].Message);

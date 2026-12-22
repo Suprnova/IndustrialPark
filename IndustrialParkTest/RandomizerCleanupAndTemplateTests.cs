@@ -201,15 +201,13 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
                 PickReferenceID = 0x22222222,
                 PickupValue = 2
             };
-            var enemy = new DynaEnemyStandard("INC_ENEMY_01", AssetTemplate.Fodder, new SharpVector3(5f, 6f, 7f), 0);
-            var crate = new DynaEnemySupplyCrate("INC_CRATE_01", AssetTemplate.Wood_Crate, new SharpVector3(8f, 9f, 10f));
+            var enemy = new DynaEnemyIN2Rat("INC_ENEMY_01", new SharpVector3(5f, 6f, 7f));
 
-            WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [pkup1, pkup2, enemy, crate]);
+            WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [pkup1, pkup2, enemy]);
             var archive = OpenRandomizable(incPath, GameVersion.Incredibles, Platform.GameCube, 99);
 
             Assert.Equal(SupportState.Untyped, archive.GetAssetHost(pkup1.assetID).SupportState);
             Assert.Equal(SupportState.Untyped, archive.GetAssetHost(enemy.assetID).SupportState);
-            Assert.Equal(SupportState.Untyped, archive.GetAssetHost(crate.assetID).SupportState);
 
             var scale = new SharpVector3(2f, 2f, 2f);
             ArchiveModelTransformer.ApplyScale(archive, scale);
@@ -218,10 +216,8 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var reloaded = OpenRandomizable(incOut, GameVersion.Incredibles, Platform.GameCube, 99);
             Assert.True(reloaded.GetAssetHost(pkup1.assetID).TryGetLegacyAsset<AssetPKUP>(out var reloadedPkup));
             Assert.Equal(20f, reloadedPkup.PositionX, 3);
-            Assert.True(reloaded.GetAssetHost(enemy.assetID).TryGetLegacyAsset<DynaEnemyStandard>(out var reloadedEnemy));
+            Assert.True(reloaded.GetAssetHost(enemy.assetID).TryGetLegacyAsset<DynaEnemyIN2Rat>(out var reloadedEnemy));
             Assert.Equal(10f, reloadedEnemy.PositionX, 3);
-            Assert.True(reloaded.GetAssetHost(crate.assetID).TryGetLegacyAsset<DynaEnemySupplyCrate>(out var reloadedCrate));
-            Assert.Equal(16f, reloadedCrate.PositionX, 3);
         }
 
         // 3, 4, 5. N100F (Scooby): Fly, Boulder, LODTable

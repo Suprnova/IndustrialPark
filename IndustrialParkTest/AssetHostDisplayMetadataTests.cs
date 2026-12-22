@@ -329,7 +329,7 @@ public sealed class AssetHostDisplayMetadataTests
     [Fact]
     public void GetIconSubtype_ResolvesLegacyAndEvilHopSubtypes()
     {
-        // Legacy PLAT / TRIG / BUTN
+        // Legacy PLAT / TRIG
         var legacyPlat = new AssetPLAT("LEGACY_PLAT", Vector3.Zero, AssetTemplate.Hovering_Platform)
         {
             PlatformType = PlatType.FallingPlatform
@@ -338,9 +338,6 @@ public sealed class AssetHostDisplayMetadataTests
 
         var legacyTrig = new AssetTRIG("LEGACY_TRIG", Vector3.Zero, AssetTemplate.Sphere_Trigger);
         Assert.Equal("Sphere", AssetHostDisplayMetadata.GetIconSubtype(AssetHost.FromLegacy(legacyTrig, Platform.GameCube)));
-
-        var legacyButn = new AssetBUTN("LEGACY_BUTN", Vector3.Zero, AssetTemplate.Pressure_Plate);
-        Assert.Equal("PressurePlate", AssetHostDisplayMetadata.GetIconSubtype(AssetHost.FromLegacy(legacyButn, Platform.GameCube)));
 
         // EvilHop PlatformAsset (including enum name parity for Falling, ForwardReturn, Breakaway)
         var evilPlatFalling = new PlatformAsset { Id = new AssetId(201), Name = "EVIL_PLAT_FALL" };

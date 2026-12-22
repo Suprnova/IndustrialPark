@@ -400,9 +400,13 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         var outputPath = Path.Combine(tempRoot, $"rand_zero_rt_out_{platform}.hip");
 
         var timer = new AssetTIMR("ZERO_RT_TIMER") { Time = 10.0f };
-        var surf = new AssetSURF("ZERO_RT_SURF", GameVersion.TSSM);
-        surf.zSurfUVFX.TransSpeed_X = 2.0f;
-        surf.zSurfUVFX.TransSpeed_Y = 3.0f;
+        var surf = new SurfaceAsset
+        {
+            Id = new AssetId(new AssetID("ZERO_RT_SURF")),
+            Name = "ZERO_RT_SURF"
+        };
+        surf.Uvfxs[0].TranslationSpeed = new Vector3(2.0f, 3.0f, 0f);
+        var surfHost = AssetHost.FromEvilHop(surf, GameVersion.TSSM, platform);
         var pickup1 = new AssetPKUP("ZERO_RT_PKUP_1", GameVersion.TSSM, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
         var pickup2 = new AssetPKUP("ZERO_RT_PKUP_2", GameVersion.TSSM, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
         var ringAsset = new RingDynamicAsset
@@ -417,7 +421,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [
             AssetHost.FromLegacy(timer, platform),
-            AssetHost.FromLegacy(surf, platform),
+            surfHost,
             AssetHost.FromLegacy(pickup1, platform),
             AssetHost.FromLegacy(pickup2, platform),
             ringHost
@@ -452,7 +456,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         // All four EvilHop-backed passes must commit EvilHop hosts natively into AssetRepository
         // without converting back to legacy Asset models via AssetService.ConvertRecordToAsset.
-        foreach (var id in new[] { timer.assetID, surf.assetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
+        foreach (var id in new[] { timer.assetID, surfHost.AssetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
         {
             var repoHost = archive.GetHost(id);
             Assert.True(repoHost.IsEvilHopBacked, $"Expected {repoHost.AssetName} to be EvilHop-backed after commit.");
@@ -462,13 +466,13 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         // Capture references and run a second pass: the exact same repository-owned AssetHost instances are mutated in place.
         var timerHostBefore = archive.GetHost(timer.assetID);
-        var surfHostBefore = archive.GetHost(surf.assetID);
+        var surfHostBefore = archive.GetHost(surfHost.AssetID);
         var ringHostBefore = archive.GetHost(ringHost.AssetID);
 
         Assert.True(archive.Randomize(settings));
 
         Assert.Same(timerHostBefore, archive.GetHost(timer.assetID));
-        Assert.Same(surfHostBefore, archive.GetHost(surf.assetID));
+        Assert.Same(surfHostBefore, archive.GetHost(surfHost.AssetID));
         Assert.Same(ringHostBefore, archive.GetHost(ringHost.AssetID));
 
         archive.Save(outputPath);

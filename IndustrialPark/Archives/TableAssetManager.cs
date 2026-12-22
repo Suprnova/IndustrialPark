@@ -58,18 +58,6 @@ public class TableAssetManager
         _ => throw new ArgumentOutOfRangeException(nameof(assetType), assetType, "Unsupported table asset type.")
     };
 
-    public AssetPIPT GetPIPT(bool create = false) => GetPIPTHost(create)?.LegacyAsset as AssetPIPT;
-
-    public AssetCOLL GetCOLL(bool create = false) => GetCOLLHost(create)?.LegacyAsset as AssetCOLL;
-
-    public AssetLODT GetLODT(bool create = false) => GetLODTHost(create)?.LegacyAsset as AssetLODT;
-
-    public AssetSHDW GetSHDW(bool create = false) => GetSHDWHost(create)?.LegacyAsset as AssetSHDW;
-
-    public AssetJAW GetJAW(bool create = false) => GetJAWHost(create)?.LegacyAsset as AssetJAW;
-
-    public Asset GetSNDI(bool create = false) => GetSNDIHost(create)?.LegacyAsset;
-
     private AssetHost GetHostOfType(AssetType assetType, AssetTemplate assetTemplate, bool create)
     {
         var existingHost = assetRepository.Hosts.FirstOrDefault(host => host.AssetType == assetType);
@@ -91,38 +79,6 @@ public class TableAssetManager
         assetRepository.AddHost(createdHost);
         layerRepository.AddAsset(layerIndex, createdHost.AssetID);
         return createdHost;
-    }
-
-    public void MergeTableAsset<T, U>(T asset) where T : ITableAsset<T, U>
-    {
-        var legacyAsset = asset as Asset;
-        var targetHost = assetRepository.Hosts.First(host =>
-            host.LegacyAsset is ITableAsset<T, U>
-            || (legacyAsset != null && host.AssetType == legacyAsset.assetType));
-
-        if (targetHost.LegacyAsset is ITableAsset<T, U> current)
-        {
-            current.Merge(asset);
-            targetHost.NotifyAssetChanged(false);
-            return;
-        }
-
-        if (legacyAsset != null)
-            MergeHostIntoTarget(targetHost, AssetHost.FromLegacy(legacyAsset, session.Platform, legacyAsset.alignment));
-    }
-
-    public void MergeSoundInfo<T>(T asset) where T : ISoundInfoAsset<T>
-    {
-        var targetHost = assetRepository.Hosts.First(host => host.AssetType == AssetType.SoundInfo);
-        if (targetHost.LegacyAsset is ISoundInfoAsset<T> sndi)
-        {
-            sndi.Merge(asset);
-            targetHost.NotifyAssetChanged(false);
-            return;
-        }
-
-        if (asset is Asset legacyAsset)
-            MergeHostIntoTarget(targetHost, AssetHost.FromLegacy(legacyAsset, session.Platform, legacyAsset.alignment));
     }
 
     public bool TryMergeHost(AssetHost incomingHost)

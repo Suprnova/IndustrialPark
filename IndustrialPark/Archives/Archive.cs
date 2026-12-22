@@ -620,12 +620,6 @@ public class Archive : IDisposable
         return host.LegacyAsset;
     }
 
-    public List<Asset> ImportAssets(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
-    {
-        var hosts = ImportAssetHosts(records, layerIndex, overwrite);
-        return hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList();
-    }
-
     public List<AssetHost> ImportAssetHosts(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
     {
         var result = new List<AssetHost>();
@@ -905,26 +899,6 @@ public class Archive : IDisposable
 
     public AssetHost CreateDefaultAssetHost(AssetRecord record, out AssetError error) =>
         CreateDefaultAssetHost(record, session.Game, session.Platform, out error, session.FormatProfile);
-
-    internal static AssetHost CreateDefaultAssetHost(Asset legacyAsset, GameVersion game, Platform platform, FormatProfile formatProfile = null)
-    {
-        ArgumentNullException.ThrowIfNull(legacyAsset);
-
-        var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        if (!IsLegacyAssetEligibleForEvilHopPromotion(legacyAsset))
-            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
-
-        legacyAsset.SetGame(game);
-        var record = AssetService.BuildAssetRecord(legacyAsset, platform);
-        return PromoteLegacyRecordToEvilHop(
-            record,
-            legacyAsset,
-            game,
-            platform,
-            resolvedProfile,
-            legacyAsset.alignment,
-            allowDefaultOnEmptyData: true);
-    }
 
     public static AssetHost CreateDefaultAssetHost(
         AssetRecord record,

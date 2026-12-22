@@ -475,7 +475,7 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                     assets.Add(new AssetBOUL($"BOUL_{i:D4}", new SharpVector3(i, 5f, 0f)));
                     break;
                 case 7:
-                    assets.Add(new AssetBUTN($"BUTN_{i:D4}", new SharpVector3(i, 6f, 0f), AssetTemplate.Button));
+                    assets.Add(new AssetCNTR($"CNTR_{i:D4}"));
                     break;
                 default:
                     assets.Add(new AssetSIMP($"SIMP_{i:D4}", new SharpVector3(i, 7f, 0f), AssetTemplate.Simple_Object));

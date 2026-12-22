@@ -66,24 +66,6 @@ public static partial class EntityRenderAdapterHelpers
                 }
                 return true;
             }
-
-            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetSURF legacyFromHost)
-            {
-                uvTransSpeed = new Vector3(
-                    legacyFromHost.zSurfUVFX.TransSpeed_X,
-                    legacyFromHost.zSurfUVFX.TransSpeed_Y,
-                    legacyFromHost.zSurfUVFX.TransSpeed_Z);
-                return true;
-            }
-        }
-
-        if (context.TryGetAsset<AssetSURF>(surfaceId, out var legacySurf) && legacySurf != null)
-        {
-            uvTransSpeed = new Vector3(
-                legacySurf.zSurfUVFX.TransSpeed_X,
-                legacySurf.zSurfUVFX.TransSpeed_Y,
-                legacySurf.zSurfUVFX.TransSpeed_Z);
-            return true;
         }
 
         return false;

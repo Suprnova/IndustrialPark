@@ -160,22 +160,12 @@ public sealed class MovieEnemyDynaPassOptimizationTests
         ctx.SeedAllEnemyMinfs();
 
         var evilByIndex = new Dictionary<int, EnemySBStandardDynamicAsset>();
-        var legacyByIndex = new Dictionary<int, DynaEnemyStandard>();
 
         for (int i = 0; i < hostCount; i++)
         {
-            if (i % 2 == 0)
-            {
-                var evil = CreateEvilEnemy((uint)(i + 1), $"EVIL_ENEMY_{i:D4}", initialTypes[i]);
-                evilByIndex[i] = evil;
-                ctx.AddEvilEnemyHost(evil);
-            }
-            else
-            {
-                var legacy = CreateLegacyEnemy((uint)(i + 1), $"LEG_ENEMY_{i:D4}", initialTypes[i]);
-                legacyByIndex[i] = legacy;
-                ctx.AddLegacyHost(legacy);
-            }
+            var evil = CreateEvilEnemy((uint)(i + 1), $"EVIL_ENEMY_{i:D4}", initialTypes[i]);
+            evilByIndex[i] = evil;
+            ctx.AddEvilEnemyHost(evil);
         }
 
         var pass = new MovieEnemyDynaPass(ctx, new RandomizerHipImportService(ctx));
@@ -191,40 +181,17 @@ public sealed class MovieEnemyDynaPassOptimizationTests
         for (int i = 0; i < hostCount; i++)
         {
             bool eligible = chooseFromSet.Contains(initialTypes[i]);
-            if (evilByIndex.TryGetValue(i, out var evil))
+            var evil = evilByIndex[i];
+            Assert.Equal((uint)expectedTypes[i], evil.Physical.ModelId.Value);
+            if (eligible && veryRandom)
             {
-                Assert.Equal((uint)expectedTypes[i], evil.Physical.ModelId.Value);
-                if (eligible && veryRandom)
-                {
-                    Assert.Equal((byte)12, evil.Physical.EnemyFlags);
-                    Assert.Equal(0u, evil.Physical.Unknown1);
-                }
-                else
-                {
-                    Assert.Equal((byte)7, evil.Physical.EnemyFlags);
-                    Assert.Equal(11u, evil.Physical.Unknown1);
-                }
+                Assert.Equal((byte)12, evil.Physical.EnemyFlags);
+                Assert.Equal(0u, evil.Physical.Unknown1);
             }
             else
             {
-                var legacy = legacyByIndex[i];
-                Assert.Equal(expectedTypes[i], legacy.EnemyType);
-                if (eligible && veryRandom)
-                {
-                    Assert.Equal(12u, legacy.EnemyFlags.FlagValueInt);
-                    Assert.Equal(0u, (uint)legacy.Unknown5C);
-                    Assert.Equal(0u, (uint)legacy.Unknown60);
-                    Assert.Equal(0u, (uint)legacy.Unknown64);
-                    Assert.Equal(0u, (uint)legacy.Unknown68);
-                }
-                else
-                {
-                    Assert.Equal(7u, legacy.EnemyFlags.FlagValueInt);
-                    Assert.Equal(11u, (uint)legacy.Unknown5C);
-                    Assert.Equal(22u, (uint)legacy.Unknown60);
-                    Assert.Equal(33u, (uint)legacy.Unknown64);
-                    Assert.Equal(44u, (uint)legacy.Unknown68);
-                }
+                Assert.Equal((byte)7, evil.Physical.EnemyFlags);
+                Assert.Equal(11u, evil.Physical.Unknown1);
             }
         }
     }
@@ -534,21 +501,6 @@ public sealed class MovieEnemyDynaPassOptimizationTests
         enemy.Physical.Unknown2 = 22u;
         enemy.Physical.Unknown3 = 33u;
         enemy.Physical.Unknown4 = 44u;
-        return enemy;
-    }
-
-    private static DynaEnemyStandard CreateLegacyEnemy(uint id, string name, EnemyStandardType type)
-    {
-        var enemy = new DynaEnemyStandard(name, AssetTemplate.Fogger_Desert, new SharpDX.Vector3(1f, 2f, 3f), 0u)
-        {
-            assetID = id,
-            EnemyType = type,
-            Unknown5C = 11,
-            Unknown60 = 22,
-            Unknown64 = 33,
-            Unknown68 = 44
-        };
-        enemy.EnemyFlags.FlagValueInt = 7;
         return enemy;
     }
 

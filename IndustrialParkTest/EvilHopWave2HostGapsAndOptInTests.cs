@@ -302,7 +302,6 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
 
             archive.AddNewAssetHost(host, layer);
             Assert.Equal(ringModelId, SceneStateService.Default.RingModelAssetId);
-            Assert.Equal(ringModelId, DynaGObjectRingControl.RingModelAssetID);
 
             archive.RemoveAsset(host.AssetID);
             Assert.Equal(0u, SceneStateService.Default.RingModelAssetId);

@@ -565,7 +565,7 @@ public class RenderLoopOptimizationTests
         var evilEntityAdapter = new EvilHopEntityRenderAdapter(evilSimpHost, evilSimp, assetRenderer);
 
         // Legacy DynaEnemyRenderAdapter
-        var dynaEnemy = (DynaEnemyStandard)RuntimeHelpers.GetUninitializedObject(typeof(DynaEnemyStandard));
+        var dynaEnemy = (DynaEnemyIN2Rat)RuntimeHelpers.GetUninitializedObject(typeof(DynaEnemyIN2Rat));
         dynaEnemy.assetID = 0x6003u;
         dynaEnemy.assetName = "LEGACY_DYNA_ENEMY";
         dynaEnemy.Model = dynaEnemyModelId;

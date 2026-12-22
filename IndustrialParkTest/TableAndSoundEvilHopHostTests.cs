@@ -210,7 +210,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.NotNull(host);
         Assert.False(host.IsEvilHopBacked);
         Assert.Same(legacyPipt, host.LegacyAsset);
-        Assert.Same(legacyPipt, archive.TableManager.GetPIPT(create: false));
+        Assert.Same(host, archive.TableManager.GetPIPTHost(create: false));
         Assert.Equal(1, archive.AssetCount);
     }
 
