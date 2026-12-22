@@ -155,10 +155,17 @@ public partial class AssetRenderer
         {
             SetupHostAdapter(host, setupAction, renderAdapter, pickAdapter, modelAdapter);
         }
-        else if (renderAdapter != null)
+        else
         {
-            RefreshRenderAdapterModelIndex(renderAdapter);
-            renderContext?.CalculateTransformation(renderAdapter);
+            if (renderAdapter != null)
+            {
+                RefreshRenderAdapterModelIndex(renderAdapter);
+                renderContext?.CalculateTransformation(renderAdapter);
+            }
+            if (modelAdapter != null)
+            {
+                RecalculateModelDependents(modelAdapter, host != null && host.Game >= GameVersion.Incredibles);
+            }
         }
     }
 

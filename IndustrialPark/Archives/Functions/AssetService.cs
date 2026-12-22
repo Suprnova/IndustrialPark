@@ -73,12 +73,15 @@ public static class AssetService
                 newAsset = new AssetGeneric(record);
                 newAsset.SetGame(resolvedGame);
 #if DEBUG
-                string folder = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "build_test_out");
+                string baseDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                if (string.IsNullOrEmpty(baseDirectory))
+                    baseDirectory = AppContext.BaseDirectory;
+                string folder = Path.Combine(baseDirectory, "build_test_out");
                 if (!Directory.Exists(folder))
                     Directory.CreateDirectory(folder);
                 string assetName = $"[{record.AssetType}] {record.AssetName}";
-                File.WriteAllBytes(Path.Combine(folder, assetName + " correct"), record.Data);
-                File.WriteAllBytes(Path.Combine(folder, assetName + " incorct"), built);
+                File.WriteAllBytes(ExportPathSanitizer.CombineSafePath(folder, assetName, " correct"), record.Data);
+                File.WriteAllBytes(ExportPathSanitizer.CombineSafePath(folder, assetName, " incorct"), built);
 #endif
             }
         }

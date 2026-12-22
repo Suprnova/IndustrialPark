@@ -95,12 +95,14 @@ public sealed class ArchiveEditorTeardownCoordinator
             }
             else
             {
-                activeCloseTask = ExecuteCloseAsync(showProgressBar, cancellationToken);
+                activeCloseTask = ExecuteCloseAsync(showProgressBar);
                 existingTask = activeCloseTask;
             }
         }
 
-        return existingTask;
+        return cancellationToken.CanBeCanceled
+            ? existingTask.WaitAsync(cancellationToken)
+            : existingTask;
     }
 
     public void CompleteCloseSynchronously(bool showProgressBar)
@@ -151,16 +153,27 @@ public sealed class ArchiveEditorTeardownCoordinator
         }, this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private async Task ExecuteCloseAsync(bool showProgressBar, CancellationToken cancellationToken)
+    private async Task ExecuteCloseAsync(bool showProgressBar)
     {
         try
         {
-            await cancelAndDrainAsync(cancellationToken);
+            await cancelAndDrainAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"ArchiveEditorTeardownCoordinator drain failed during close: {ex}");
         }
         finally
         {
-            DisposeUiResourcesOnce();
-            DisposeArchiveAndCoordinatorsOnce(showProgressBar);
+            try
+            {
+                DisposeUiResourcesOnce();
+            }
+            finally
+            {
+                DisposeArchiveAndCoordinatorsOnce(showProgressBar);
+            }
         }
     }
 

@@ -78,22 +78,47 @@ public partial class ArchiveEditor
         _ = CloseArchiveEditorAsync();
     }
 
-    public Task CloseArchiveEditorAsync(CancellationToken cancellationToken = default)
-    {
-        if (activeCloseTask != null)
-            return activeCloseTask;
+    public Task CloseArchiveEditorAsync(CancellationToken cancellationToken = default) =>
+        CloseArchiveEditorCoreAsync(
+            teardownCoordinator,
+            () => SyncEditorUiEnabled(false),
+            FinalizeFormClose,
+            cancellationToken);
 
-        activeCloseTask = ExecuteCloseArchiveEditorAsync(cancellationToken);
-        return activeCloseTask;
+    internal Task CloseArchiveEditorCoreAsync(
+        ArchiveEditorTeardownCoordinator coordinator,
+        Action disableUi,
+        Action finalizeFormClose,
+        CancellationToken cancellationToken = default)
+    {
+        Task closeTask = activeCloseTask;
+        if (closeTask == null)
+        {
+            closeTask = ExecuteCloseArchiveEditorAsync(coordinator, disableUi, finalizeFormClose);
+            activeCloseTask = closeTask;
+        }
+
+        return cancellationToken.CanBeCanceled
+            ? closeTask.WaitAsync(cancellationToken)
+            : closeTask;
     }
 
-    private async Task ExecuteCloseArchiveEditorAsync(CancellationToken cancellationToken)
+    private static async Task ExecuteCloseArchiveEditorAsync(
+        ArchiveEditorTeardownCoordinator coordinator,
+        Action disableUi,
+        Action finalizeFormClose)
     {
-        teardownCoordinator.BeginClosing();
-        SyncEditorUiEnabled(false);
+        coordinator.BeginClosing();
+        disableUi();
 
-        await teardownCoordinator.CloseAsync(showProgressBar: true, cancellationToken);
-        FinalizeFormClose();
+        try
+        {
+            await coordinator.CloseAsync(showProgressBar: true, CancellationToken.None);
+        }
+        finally
+        {
+            finalizeFormClose();
+        }
     }
 
     private void FinalizeFormClose()
