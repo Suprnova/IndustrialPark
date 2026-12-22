@@ -429,7 +429,7 @@ namespace IndustrialPark.Assets
                 CutsceneData[i].inTimeChunk = true;
                 CutsceneData[i].Serialize(writer);
                 while (writer.BaseStream.Position % 16 != 0)
-                    writer.BaseStream.Position++;
+                    writer.Write((byte)0);
             }
         }
     }

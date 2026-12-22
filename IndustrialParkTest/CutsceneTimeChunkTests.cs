@@ -47,6 +47,23 @@ public class CutsceneTimeChunkTests
         Assert.Equal(expected, csn.Serialize(Endianness.Big));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(12)]
+    [InlineData(15)]
+    public void AssetCSN_LastEntryEndsJustBeforeSector_RoundTripsExactly(int bytesShort)
+    {
+        // Arrange
+        byte[] sound = new byte[SectorSize - ChunkHeaderSize - EntryHeaderSize - bytesShort];
+        byte[] expected = CreateCutscene(new Chunk(1, new Entry(CutsceneDataType.Sound, sound)));
+
+        // Act
+        byte[] actual = ReadCutscene(expected).Serialize(Endianness.Big);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
     private static AssetCSN ReadCutscene(byte[] data)
     {
         var record = new AssetRecord
