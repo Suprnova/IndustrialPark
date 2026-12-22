@@ -127,7 +127,8 @@ public sealed partial class ArchiveFileLifecycleCoordinator
         }
         catch (Exception ex)
         {
-            onError?.Invoke(ex);
+            if (CanContinue(requireArchive: false))
+                onError?.Invoke(ex);
             return false;
         }
     }
@@ -196,6 +197,9 @@ public sealed partial class ArchiveFileLifecycleCoordinator
 
     private bool CanContinueWhenIdle(bool requireArchive) =>
         ArchiveEditorAsyncGuard.CanContinueWhenIdle(asyncOperationHost.IsRunning, isDisposed(), isDisposing(), isClosing(), requireArchive, getCurrentArchive());
+
+    private bool CanContinueWhenIdle(Archive expectedArchive) =>
+        ArchiveEditorAsyncGuard.CanContinueWhenIdle(asyncOperationHost.IsRunning, isDisposed(), isDisposing(), isClosing(), requireArchive: true, archive: getCurrentArchive(), expectedArchive: expectedArchive);
 
     private bool CanContinue(Archive expectedArchive) =>
         ArchiveEditorAsyncGuard.CanContinue(isDisposed(), isDisposing(), isClosing(), requireArchive: true, archive: getCurrentArchive(), expectedArchive: expectedArchive);

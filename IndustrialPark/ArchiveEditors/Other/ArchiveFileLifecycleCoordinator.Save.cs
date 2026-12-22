@@ -77,7 +77,7 @@ public sealed partial class ArchiveFileLifecycleCoordinator
         target = null;
         createBackup = false;
 
-        if (!CanContinue(requireArchive: true))
+        if (!CanContinueWhenIdle(requireArchive: true))
             return false;
 
         Archive targetArchive = getCurrentArchive();
@@ -92,7 +92,7 @@ public sealed partial class ArchiveFileLifecycleCoordinator
             UnsavedChangesChoice choice = promptBackupChoice != null
                 ? promptBackupChoice(localFileName)
                 : UnsavedChangesChoice.Cancel;
-            if (!CanContinue(targetArchive))
+            if (!CanContinueWhenIdle(targetArchive))
                 return false;
             if (choice != UnsavedChangesChoice.Save && choice != UnsavedChangesChoice.Discard)
                 return false;
@@ -119,7 +119,7 @@ public sealed partial class ArchiveFileLifecycleCoordinator
             return false;
 
         Archive targetArchive = getCurrentArchive();
-        if (!CanContinue(targetArchive))
+        if (!CanContinueWhenIdle(targetArchive))
             return false;
 
         var captureSnapshot = request.CaptureSnapshot ?? ((arch, targetPath, backup) => arch.CaptureSaveSnapshot(targetPath, backup));

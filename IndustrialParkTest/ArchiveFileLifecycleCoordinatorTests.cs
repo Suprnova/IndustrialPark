@@ -1310,6 +1310,273 @@ public class ArchiveFileLifecycleCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task TryResolveSaveTargetAndBackup_ReturnsFalseWithoutPrompting_WhenBusy()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = host.RunGuardedAsync(() => gate.Task);
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+            bool prompted = false;
+
+            bool resolved = coordinator.TryResolveSaveTargetAndBackup(
+                path: "/tmp/level.hip",
+                createBackupSetting: null,
+                fileExists: _ => true,
+                promptBackupChoice: _ =>
+                {
+                    prompted = true;
+                    return UnsavedChangesChoice.Save;
+                },
+                out string target,
+                out bool createBackup);
+
+            Assert.False(resolved);
+            Assert.False(prompted);
+            Assert.Null(target);
+            Assert.False(createBackup);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task TryResolveSaveTargetAndBackup_ReturnsFalse_WhenBusyStartsDuringPromptBackupChoice()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+            bool prompted = false;
+
+            bool resolved = coordinator.TryResolveSaveTargetAndBackup(
+                path: "/tmp/level.hip",
+                createBackupSetting: null,
+                fileExists: _ => true,
+                promptBackupChoice: _ =>
+                {
+                    prompted = true;
+                    busyTask = host.RunGuardedAsync(() => gate.Task);
+                    return UnsavedChangesChoice.Save;
+                },
+                out _,
+                out bool createBackup);
+
+            Assert.True(prompted);
+            Assert.False(resolved);
+            Assert.False(createBackup);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_ReturnsFalseWithoutCapturingSnapshot_WhenBusyStartsDuringPromptBackupChoice()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+            bool prompted = false;
+            bool captured = false;
+            bool wrote = false;
+            bool applied = false;
+            string error = null;
+
+            bool ok = await coordinator.SaveArchiveAsync(
+                new ArchiveSaveRequest
+                {
+                    Path = "/tmp/level.hip",
+                    CreateBackupSetting = null,
+                    FileExists = _ => true,
+                    PromptBackupChoice = _ =>
+                    {
+                        prompted = true;
+                        busyTask = host.RunGuardedAsync(() => gate.Task);
+                        return UnsavedChangesChoice.Save;
+                    },
+                    ShowError = msg => error = msg,
+                    CaptureSnapshot = (a, p, b) =>
+                    {
+                        captured = true;
+                        return a.CaptureSaveSnapshot(p, b);
+                    },
+                    WriteSnapshot = _ => wrote = true,
+                    ApplySavedSnapshot = (_, _) => applied = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.True(prompted);
+            Assert.False(ok);
+            Assert.False(captured);
+            Assert.False(wrote);
+            Assert.False(applied);
+            Assert.Null(error);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_SkipsCaptureSnapshot_WhenBusy()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = host.RunGuardedAsync(() => gate.Task);
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+            bool captured = false;
+            bool wrote = false;
+            bool applied = false;
+            string error = null;
+
+            bool ok = await coordinator.SaveArchiveAsync(
+                new ArchiveSaveRequest
+                {
+                    Path = "/tmp/level.hip",
+                    CreateBackupSetting = false,
+                    FileExists = _ => false,
+                    PromptBackupChoice = _ => UnsavedChangesChoice.Discard,
+                    ShowError = msg => error = msg,
+                    CaptureSnapshot = (a, p, b) =>
+                    {
+                        captured = true;
+                        return a.CaptureSaveSnapshot(p, b);
+                    },
+                    WriteSnapshot = _ => wrote = true,
+                    ApplySavedSnapshot = (_, _) => applied = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(ok);
+            Assert.False(captured);
+            Assert.False(wrote);
+            Assert.False(applied);
+            Assert.Null(error);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_SkipsCaptureSnapshot_WhenBusyStartsBeforeCapture()
+    {
+        var archive = CreateArchive();
+        using var host = new AsyncProgressOperationHost();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> busyTask = null;
+        try
+        {
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+            bool captured = false;
+            bool wrote = false;
+            bool applied = false;
+            string error = null;
+
+            bool ok = await coordinator.SaveArchiveAsync(
+                new ArchiveSaveRequest
+                {
+                    Path = "/tmp/level.hip",
+                    CreateBackupSetting = null,
+                    FileExists = _ =>
+                    {
+                        busyTask = host.RunGuardedAsync(() => gate.Task);
+                        return false;
+                    },
+                    PromptBackupChoice = _ => UnsavedChangesChoice.Discard,
+                    ShowError = msg => error = msg,
+                    CaptureSnapshot = (a, p, b) =>
+                    {
+                        captured = true;
+                        return a.CaptureSaveSnapshot(p, b);
+                    },
+                    WriteSnapshot = _ => wrote = true,
+                    ApplySavedSnapshot = (_, _) => applied = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(ok);
+            Assert.False(captured);
+            Assert.False(wrote);
+            Assert.False(applied);
+            Assert.Null(error);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            if (busyTask != null)
+                await busyTask;
+            archive.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task NewArchiveAsync_SuppressesOnError_WhenClosingOrDisposed(bool closeDuringCreate, bool disposeDuringCreate)
+    {
+        Archive current = null;
+        bool isClosing = false;
+        bool isDisposed = false;
+        using var host = new AsyncProgressOperationHost();
+        var coordinator = CreateCoordinator(
+            host,
+            () => current,
+            a => current = a,
+            isDisposed: () => isDisposed,
+            isClosing: () => isClosing);
+
+        Exception reported = null;
+        bool ok = await coordinator.NewArchiveAsync(
+            hasUnsavedChanges: () => false,
+            promptUnsavedChanges: () => UnsavedChangesChoice.Discard,
+            saveAsync: () => Task.FromResult(true),
+            promptNewArchive: () => new NewArchiveSpec(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false),
+            disposeArchive: _ => { },
+            createArchive: _ =>
+            {
+                if (closeDuringCreate)
+                    isClosing = true;
+                if (disposeDuringCreate)
+                    isDisposed = true;
+                throw new InvalidOperationException("teardown boom");
+            },
+            initializeNewArchive: _ => { },
+            onError: ex => reported = ex);
+
+        Assert.False(ok);
+        Assert.Null(reported);
+    }
+
     private sealed class TrackingScope(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
