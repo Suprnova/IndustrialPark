@@ -359,31 +359,31 @@ public class EvilHopEditorVerificationWarningTests
         AssetMetadataRegistration.EnsureRegistered();
 
         // CreateDefaultItem for POCO class, optional-ctor POCO, and EvilHop AssetId struct
-        var defaultPoco = Assert.IsType<SampleEditablePoco>(CollectionEditor.CreateDefaultItem(typeof(SampleEditablePoco), default));
+        var defaultPoco = Assert.IsType<SampleEditablePoco>(CollectionEditorCoordinator.CreateDefaultItem(typeof(SampleEditablePoco), default));
         Assert.Equal("default", defaultPoco.Label);
         Assert.Equal(7, defaultPoco.Count);
 
-        var optionalCtor = Assert.IsType<OptionalCtorPoco>(CollectionEditor.CreateDefaultItem(typeof(OptionalCtorPoco), default));
+        var optionalCtor = Assert.IsType<OptionalCtorPoco>(CollectionEditorCoordinator.CreateDefaultItem(typeof(OptionalCtorPoco), default));
         Assert.Equal("optional-default", optionalCtor.Name);
 
-        var defaultAssetId = Assert.IsType<AssetId>(CollectionEditor.CreateDefaultItem(typeof(AssetId), default));
+        var defaultAssetId = Assert.IsType<AssetId>(CollectionEditorCoordinator.CreateDefaultItem(typeof(AssetId), default));
         Assert.Equal(AssetId.None, defaultAssetId);
 
         // Wrap/Unwrap and BuildResultArray for POCO without casting to GenericAssetDataContainer
         var poco1 = new SampleEditablePoco { Label = "alpha", Count = 1, Target = new AssetId(0xAABBCCDDu) };
         var poco2 = new SampleEditablePoco { Label = "beta", Count = 2, Target = new AssetId(0x55667788u) };
-        Assert.Same(poco1, CollectionEditor.WrapItemIfNeeded(poco1, isGenericAssetData: false));
-        Assert.Same(poco1, CollectionEditor.UnwrapItemIfNeeded(poco1));
-        Assert.Same(poco1, CollectionEditor.UnwrapItemIfNeeded(DynamicTypeDescriptor.Create(poco1)));
+        Assert.Same(poco1, CollectionEditorCoordinator.WrapItemIfNeeded(poco1, isGenericAssetData: false));
+        Assert.Same(poco1, CollectionEditorCoordinator.UnwrapItemIfNeeded(poco1));
+        Assert.Same(poco1, CollectionEditorCoordinator.UnwrapItemIfNeeded(DynamicTypeDescriptor.Create(poco1)));
 
-        var builtPocos = Assert.IsType<SampleEditablePoco[]>(CollectionEditor.BuildResultArray(typeof(SampleEditablePoco), [poco1, poco2]));
+        var builtPocos = Assert.IsType<SampleEditablePoco[]>(CollectionEditorCoordinator.BuildResultArray(typeof(SampleEditablePoco), [poco1, poco2]));
         Assert.Equal(2, builtPocos.Length);
         Assert.Same(poco1, builtPocos[0]);
         Assert.Same(poco2, builtPocos[1]);
 
         // JSON copy/paste round-trip for non-GenericAssetDataContainer POCOs
-        string pocoJson = CollectionEditor.SerializeItemsForClipboard(typeof(SampleEditablePoco), [poco1, poco2]);
-        List<object> pastedPocos = CollectionEditor.DeserializeItemsFromClipboard(typeof(SampleEditablePoco), default, pocoJson);
+        string pocoJson = CollectionEditorCoordinator.SerializeItemsForClipboard(typeof(SampleEditablePoco), [poco1, poco2]);
+        List<object> pastedPocos = CollectionEditorCoordinator.DeserializeItemsFromClipboard(typeof(SampleEditablePoco), default, pocoJson);
         Assert.Equal(2, pastedPocos.Count);
         var pasted1 = Assert.IsType<SampleEditablePoco>(pastedPocos[0]);
         var pasted2 = Assert.IsType<SampleEditablePoco>(pastedPocos[1]);
@@ -397,18 +397,18 @@ public class EvilHopEditorVerificationWarningTests
         // Legacy GenericAssetDataContainer binary copy/paste round-trip preserved
         var wrapper1 = new AssetIdWrapper(0x12345678u);
         var wrapper2 = new AssetIdWrapper(0x9ABCDEF0u);
-        object wrapped1 = CollectionEditor.WrapItemIfNeeded(wrapper1, isGenericAssetData: true);
-        object wrapped2 = CollectionEditor.WrapItemIfNeeded(wrapper2, isGenericAssetData: true);
-        string binaryJson = CollectionEditor.SerializeItemsForClipboard(typeof(AssetIdWrapper), [wrapped1, wrapped2]);
-        List<object> pastedWrappers = CollectionEditor.DeserializeItemsFromClipboard(typeof(AssetIdWrapper), GameVersion.BFBB, binaryJson);
+        object wrapped1 = CollectionEditorCoordinator.WrapItemIfNeeded(wrapper1, isGenericAssetData: true);
+        object wrapped2 = CollectionEditorCoordinator.WrapItemIfNeeded(wrapper2, isGenericAssetData: true);
+        string binaryJson = CollectionEditorCoordinator.SerializeItemsForClipboard(typeof(AssetIdWrapper), [wrapped1, wrapped2]);
+        List<object> pastedWrappers = CollectionEditorCoordinator.DeserializeItemsFromClipboard(typeof(AssetIdWrapper), GameVersion.BFBB, binaryJson);
         Assert.Equal(2, pastedWrappers.Count);
-        var builtWrappers = Assert.IsType<AssetIdWrapper[]>(CollectionEditor.BuildResultArray(typeof(AssetIdWrapper), pastedWrappers));
+        var builtWrappers = Assert.IsType<AssetIdWrapper[]>(CollectionEditorCoordinator.BuildResultArray(typeof(AssetIdWrapper), pastedWrappers));
         Assert.Equal((AssetID)0x12345678u, builtWrappers[0].Value);
         Assert.Equal((AssetID)0x9ABCDEF0u, builtWrappers[1].Value);
 
         // Invalid clipboard JSON throws InvalidOperationException
-        Assert.Throws<InvalidOperationException>(() => CollectionEditor.DeserializeItemsFromClipboard(typeof(SampleEditablePoco), default, "null"));
-        Assert.Throws<InvalidOperationException>(() => CollectionEditor.DeserializeItemsFromClipboard(typeof(AssetIdWrapper), GameVersion.BFBB, "null"));
+        Assert.Throws<InvalidOperationException>(() => CollectionEditorCoordinator.DeserializeItemsFromClipboard(typeof(SampleEditablePoco), default, "null"));
+        Assert.Throws<InvalidOperationException>(() => CollectionEditorCoordinator.DeserializeItemsFromClipboard(typeof(AssetIdWrapper), GameVersion.BFBB, "null"));
     }
 
     [Fact]

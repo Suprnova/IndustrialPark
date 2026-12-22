@@ -148,37 +148,7 @@ namespace IndustrialPark.ArchiveEditors
             if (selectedVisibleIndices == null || visibleCount == 0)
                 return new CollectionEditorCoordinator.RemoveResult(false, -1);
 
-            bool[] visibleRemoveMask = new bool[visibleCount];
-            int selectedCount = 0;
-            int firstSelected = int.MaxValue;
-
-            if (selectedVisibleIndices is IList<int> selectedList)
-            {
-                for (int i = 0; i < selectedList.Count; i++)
-                {
-                    int index = selectedList[i];
-                    if ((uint)index < (uint)visibleCount && !visibleRemoveMask[index])
-                    {
-                        visibleRemoveMask[index] = true;
-                        selectedCount++;
-                        if (index < firstSelected)
-                            firstSelected = index;
-                    }
-                }
-            }
-            else
-            {
-                foreach (int index in selectedVisibleIndices)
-                {
-                    if ((uint)index < (uint)visibleCount && !visibleRemoveMask[index])
-                    {
-                        visibleRemoveMask[index] = true;
-                        selectedCount++;
-                        if (index < firstSelected)
-                            firstSelected = index;
-                    }
-                }
-            }
+            bool[] visibleRemoveMask = BuildSelectionMask(visibleCount, selectedVisibleIndices, out int selectedCount, out int firstSelected, out _);
 
             if (selectedCount == 0)
                 return new CollectionEditorCoordinator.RemoveResult(false, -1);
@@ -223,7 +193,7 @@ namespace IndustrialPark.ArchiveEditors
             return new CollectionEditorCoordinator.RemoveResult(true, newSelectedIndex);
         }
 
-        public static CollectionEditor.ReorderResult ReorderItems(
+        public static CollectionEditorCoordinator.ReorderResult ReorderItems(
             IList<object> allItems,
             IList<object> visibleItems,
             IEnumerable<int> selectedVisibleIndices,
@@ -234,47 +204,12 @@ namespace IndustrialPark.ArchiveEditors
 
             int visibleCount = visibleItems.Count;
             if (selectedVisibleIndices == null || visibleCount == 0)
-                return new CollectionEditor.ReorderResult(false, []);
+                return new CollectionEditorCoordinator.ReorderResult(false, []);
 
-            bool[] selectedMask = new bool[visibleCount];
-            int selectedCount = 0;
-            int minSelected = int.MaxValue;
-            int maxSelected = -1;
-
-            if (selectedVisibleIndices is IList<int> selectedList)
-            {
-                for (int i = 0; i < selectedList.Count; i++)
-                {
-                    int index = selectedList[i];
-                    if ((uint)index < (uint)visibleCount && !selectedMask[index])
-                    {
-                        selectedMask[index] = true;
-                        selectedCount++;
-                        if (index < minSelected)
-                            minSelected = index;
-                        if (index > maxSelected)
-                            maxSelected = index;
-                    }
-                }
-            }
-            else
-            {
-                foreach (int index in selectedVisibleIndices)
-                {
-                    if ((uint)index < (uint)visibleCount && !selectedMask[index])
-                    {
-                        selectedMask[index] = true;
-                        selectedCount++;
-                        if (index < minSelected)
-                            minSelected = index;
-                        if (index > maxSelected)
-                            maxSelected = index;
-                    }
-                }
-            }
+            bool[] selectedMask = BuildSelectionMask(visibleCount, selectedVisibleIndices, out int selectedCount, out int minSelected, out int maxSelected);
 
             if (selectedCount == 0)
-                return new CollectionEditor.ReorderResult(false, []);
+                return new CollectionEditorCoordinator.ReorderResult(false, []);
 
             bool canMove = moveUp
                 ? maxSelected >= selectedCount
@@ -285,7 +220,7 @@ namespace IndustrialPark.ArchiveEditors
                 int start = moveUp ? 0 : visibleCount - selectedCount;
                 for (int i = 0; i < selectedCount; i++)
                     unchangedSelection[i] = start + i;
-                return new CollectionEditor.ReorderResult(false, unchangedSelection);
+                return new CollectionEditorCoordinator.ReorderResult(false, unchangedSelection);
             }
 
             bool sameList = ReferenceEquals(allItems, visibleItems);
@@ -306,22 +241,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (i > minMovable)
                     {
                         int target = i - 1;
-                        (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
-                        if (!sameList)
-                        {
-                            if (aligned)
-                            {
-                                (allItems[target], allItems[i]) = (allItems[i], allItems[target]);
-                            }
-                            else
-                            {
-                                int allTarget = visibleToAll[target];
-                                int allCurrent = visibleToAll[i];
-                                if (allTarget >= 0 && allCurrent >= 0)
-                                    (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
-                            }
-                        }
-
+                        SwapVisibleAndBackingItems(allItems, visibleItems, sameList, aligned, visibleToAll, i, target);
                         newSelected[writePos++] = target;
                         minMovable = target + 1;
                     }
@@ -344,22 +264,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (i < maxMovable)
                     {
                         int target = i + 1;
-                        (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
-                        if (!sameList)
-                        {
-                            if (aligned)
-                            {
-                                (allItems[target], allItems[i]) = (allItems[i], allItems[target]);
-                            }
-                            else
-                            {
-                                int allTarget = visibleToAll[target];
-                                int allCurrent = visibleToAll[i];
-                                if (allTarget >= 0 && allCurrent >= 0)
-                                    (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
-                            }
-                        }
-
+                        SwapVisibleAndBackingItems(allItems, visibleItems, sameList, aligned, visibleToAll, i, target);
                         newSelected[--writePos] = target;
                         maxMovable = target - 1;
                     }
@@ -371,7 +276,65 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            return new CollectionEditor.ReorderResult(true, newSelected);
+            return new CollectionEditorCoordinator.ReorderResult(true, newSelected);
+        }
+
+        private static bool[] BuildSelectionMask(
+            int visibleCount, IEnumerable<int> selectedVisibleIndices,
+            out int selectedCount, out int minSelected, out int maxSelected)
+        {
+            bool[] mask = new bool[visibleCount];
+            int count = 0;
+            int min = int.MaxValue;
+            int max = -1;
+
+            if (selectedVisibleIndices is IList<int> selectedList)
+            {
+                for (int i = 0; i < selectedList.Count; i++)
+                    TryMark(selectedList[i]);
+            }
+            else
+            {
+                foreach (int index in selectedVisibleIndices)
+                    TryMark(index);
+            }
+
+            selectedCount = count;
+            minSelected = min;
+            maxSelected = max;
+            return mask;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            void TryMark(int index)
+            {
+                if ((uint)index < (uint)visibleCount && !mask[index])
+                {
+                    mask[index] = true;
+                    count++;
+                    if (index < min) min = index;
+                    if (index > max) max = index;
+                }
+            }
+        }
+
+        private static void SwapVisibleAndBackingItems(
+            IList<object> allItems, IList<object> visibleItems,
+            bool sameList, bool aligned, int[] visibleToAll, int currentIndex, int targetIndex)
+        {
+            (visibleItems[targetIndex], visibleItems[currentIndex]) = (visibleItems[currentIndex], visibleItems[targetIndex]);
+            if (sameList)
+                return;
+
+            if (aligned)
+            {
+                (allItems[targetIndex], allItems[currentIndex]) = (allItems[currentIndex], allItems[targetIndex]);
+                return;
+            }
+
+            int allTarget = visibleToAll[targetIndex];
+            int allCurrent = visibleToAll[currentIndex];
+            if (allTarget >= 0 && allCurrent >= 0)
+                (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
         }
 
         private static int IndexInAllItems(IList<object> allItems, object item)

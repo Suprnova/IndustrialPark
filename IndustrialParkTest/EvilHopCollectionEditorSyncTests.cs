@@ -1282,7 +1282,7 @@ public sealed class EvilHopCollectionEditorSyncTests
 
         int itemRefreshes = 0;
         int gridRefreshes = 0;
-        IAssetPropertyChangeNotifier notifier = CollectionEditor.CreatePropertyChangeNotifier(
+        IAssetPropertyChangeNotifier notifier = CollectionEditorCoordinator.CreatePropertyChangeNotifier(
             () => itemRefreshes++,
             () => gridRefreshes++);
 

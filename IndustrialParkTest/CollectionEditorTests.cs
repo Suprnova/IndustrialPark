@@ -50,7 +50,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var all = new List<object> { a, b, c, d };
         var visible = new List<object> { a, b, c, d };
 
-        var result = CollectionEditor.ReorderItems(all, visible, [0, 1], moveUp: true);
+        var result = CollectionEditorCoordinator.ReorderItems(all, visible, [0, 1], moveUp: true);
 
         Assert.False(result.Changed);
         Assert.Equal([0, 1], result.NewSelectedIndices);
@@ -68,7 +68,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var all = new List<object> { a, b, c, d };
         var visible = new List<object> { a, b, c, d };
 
-        var result = CollectionEditor.ReorderItems(all, visible, [2, 3], moveUp: false);
+        var result = CollectionEditorCoordinator.ReorderItems(all, visible, [2, 3], moveUp: false);
 
         Assert.False(result.Changed);
         Assert.Equal([2, 3], result.NewSelectedIndices);
@@ -87,14 +87,14 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var visible = new List<object> { a, b, c, d };
 
         // Select [0, 2] and move up: 0 stays pinned, 2 moves to 1.
-        var upResult = CollectionEditor.ReorderItems(all, visible, [0, 2], moveUp: true);
+        var upResult = CollectionEditorCoordinator.ReorderItems(all, visible, [0, 2], moveUp: true);
         Assert.True(upResult.Changed);
         Assert.Equal([0, 1], upResult.NewSelectedIndices);
         Assert.Equal([a, c, b, d], visible);
         Assert.Equal([a, c, b, d], all);
 
         // Select [1, 3] and move down: 3 stays pinned, 1 moves to 2.
-        var downResult = CollectionEditor.ReorderItems(all, visible, [1, 3], moveUp: false);
+        var downResult = CollectionEditorCoordinator.ReorderItems(all, visible, [1, 3], moveUp: false);
         Assert.True(downResult.Changed);
         Assert.Equal([2, 3], downResult.NewSelectedIndices);
         Assert.Equal([a, b, c, d], visible);
@@ -112,17 +112,17 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var m5 = new TestItem("match_5");
 
         var all = new List<object> { x0, m1, x2, m3, x4, m5 };
-        var visible = CollectionEditor.FilterItems(all, "match");
+        var visible = CollectionEditorCoordinator.FilterItems(all, "match");
 
         // Move [1, 2] (m3, m5) up over m1 in the filtered view.
-        var result = CollectionEditor.ReorderItems(all, visible, [1, 2], moveUp: true);
+        var result = CollectionEditorCoordinator.ReorderItems(all, visible, [1, 2], moveUp: true);
 
         Assert.True(result.Changed);
         Assert.Equal([0, 1], result.NewSelectedIndices);
         Assert.Equal([m3, m5, m1], visible);
         // Non-matching items remain at their exact indices in allItems; matching slots swapped in place.
         Assert.Equal([x0, m3, x2, m5, x4, m1], all);
-        Assert.Equal([m3, m5, m1], CollectionEditor.FilterItems(all, "match"));
+        Assert.Equal([m3, m5, m1], CollectionEditorCoordinator.FilterItems(all, "match"));
     }
 
     [Fact]
@@ -132,17 +132,17 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var all = Enumerable.Range(0, count)
             .Select(i => (object)new TestItem(i % 2 == 0 ? $"even_{i}" : $"odd_{i}"))
             .ToList();
-        var visible = CollectionEditor.FilterItems(all, "even");
+        var visible = CollectionEditorCoordinator.FilterItems(all, "even");
 
         var selected = Enumerable.Range(1, visible.Count - 1).ToList();
-        var result = CollectionEditor.ReorderItems(all, visible, selected, moveUp: true);
+        var result = CollectionEditorCoordinator.ReorderItems(all, visible, selected, moveUp: true);
 
         Assert.True(result.Changed);
         Assert.Equal(selected.Count, result.NewSelectedIndices.Count);
         Assert.Equal(0, result.NewSelectedIndices[0]);
         Assert.Equal(visible.Count - 2, result.NewSelectedIndices[^1]);
         Assert.Equal("even_0", visible[^1].ToString());
-        Assert.Equal(visible, CollectionEditor.FilterItems(all, "even"));
+        Assert.Equal(visible, CollectionEditorCoordinator.FilterItems(all, "even"));
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
 
         // Adding a non-matching item appends to allItems but NOT to visibleItems.
         var nonMatching = new TestItem("beta_1");
-        var addedIndices1 = CollectionEditor.AddItemsWithFilter(all, visible, [nonMatching], "alpha");
+        var addedIndices1 = CollectionEditorCoordinator.AddItemsWithFilter(all, visible, [nonMatching], "alpha");
 
         Assert.Empty(addedIndices1);
         Assert.Equal([existing, nonMatching], all);
@@ -164,7 +164,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var matchA = new TestItem("alpha_2");
         var skipB = new TestItem("gamma_1");
         var matchC = new TestItem("ALPHA_3");
-        var addedIndices2 = CollectionEditor.AddItemsWithFilter(all, visible, [matchA, skipB, matchC], "alpha");
+        var addedIndices2 = CollectionEditorCoordinator.AddItemsWithFilter(all, visible, [matchA, skipB, matchC], "alpha");
 
         Assert.Equal([1, 2], addedIndices2);
         Assert.Equal([existing, nonMatching, matchA, skipB, matchC], all);
@@ -270,12 +270,12 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var d = new TestItem("D");
         var shared = new List<object> { a, b, c, d };
 
-        var upResult = CollectionEditor.ReorderItems(shared, shared, [1, 3], moveUp: true);
+        var upResult = CollectionEditorCoordinator.ReorderItems(shared, shared, [1, 3], moveUp: true);
         Assert.True(upResult.Changed);
         Assert.Equal([0, 2], upResult.NewSelectedIndices);
         Assert.Equal([b, a, d, c], shared);
 
-        var downResult = CollectionEditor.ReorderItems(shared, shared, [0, 2], moveUp: false);
+        var downResult = CollectionEditorCoordinator.ReorderItems(shared, shared, [0, 2], moveUp: false);
         Assert.True(downResult.Changed);
         Assert.Equal([1, 3], downResult.NewSelectedIndices);
         Assert.Equal([a, b, c, d], shared);
@@ -303,7 +303,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var filteredVisible = new List<object> { null, a, null, null, b };
 
         // Move visible index 2 (second null, at all[3]) up over a (at all[2]).
-        var reorderFiltered = CollectionEditor.ReorderItems(filteredAll, filteredVisible, [2], moveUp: true);
+        var reorderFiltered = CollectionEditorCoordinator.ReorderItems(filteredAll, filteredVisible, [2], moveUp: true);
         Assert.True(reorderFiltered.Changed);
         Assert.Equal([1], reorderFiltered.NewSelectedIndices);
         Assert.Equal([null, null, a, null, b], filteredVisible);
@@ -328,7 +328,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var visible = new List<object> { dup, dup, null, null };
 
         // Move second dup (unmatched -> -1) up over first dup (all[0]): visible swaps, all untouched.
-        var reorderResult = CollectionEditor.ReorderItems(all, visible, [1], moveUp: true);
+        var reorderResult = CollectionEditorCoordinator.ReorderItems(all, visible, [1], moveUp: true);
         Assert.True(reorderResult.Changed);
         Assert.Equal([0], reorderResult.NewSelectedIndices);
         Assert.Equal([dup, dup, null, null], visible);
@@ -373,7 +373,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var allAligned = new CustomObjectList([a, b, c, d, e]);
         var visibleAligned = new CustomObjectList([a, b, c, d, e]);
 
-        var reorderResult = CollectionEditor.ReorderItems(allAligned, visibleAligned, [2, 4], moveUp: true);
+        var reorderResult = CollectionEditorCoordinator.ReorderItems(allAligned, visibleAligned, [2, 4], moveUp: true);
         Assert.True(reorderResult.Changed);
         Assert.Equal([1, 3], reorderResult.NewSelectedIndices);
         Assert.Equal([a, c, b, e, d], visibleAligned);
@@ -405,27 +405,109 @@ public class CollectionEditorTests(ITestOutputHelper output)
         var all = new List<object> { a, b, c, d };
         var visible = new List<object> { a, b, c, d };
 
-        var topNoOp = CollectionEditor.ReorderItems(all, visible, [1, 0, 1, -5, 99], moveUp: true);
+        var topNoOp = CollectionEditorCoordinator.ReorderItems(all, visible, [1, 0, 1, -5, 99], moveUp: true);
         Assert.False(topNoOp.Changed);
         Assert.Equal([0, 1], topNoOp.NewSelectedIndices);
         Assert.Equal([a, b, c, d], visible);
 
-        var bottomNoOp = CollectionEditor.ReorderItems(all, visible, [3, 2, 3], moveUp: false);
+        var bottomNoOp = CollectionEditorCoordinator.ReorderItems(all, visible, [3, 2, 3], moveUp: false);
         Assert.False(bottomNoOp.Changed);
         Assert.Equal([2, 3], bottomNoOp.NewSelectedIndices);
         Assert.Equal([a, b, c, d], visible);
 
-        var fullUpNoOp = CollectionEditor.ReorderItems(all, visible, [3, 1, 2, 0], moveUp: true);
+        var fullUpNoOp = CollectionEditorCoordinator.ReorderItems(all, visible, [3, 1, 2, 0], moveUp: true);
         Assert.False(fullUpNoOp.Changed);
         Assert.Equal([0, 1, 2, 3], fullUpNoOp.NewSelectedIndices);
 
-        var fullDownNoOp = CollectionEditor.ReorderItems(all, visible, [3, 1, 2, 0], moveUp: false);
+        var fullDownNoOp = CollectionEditorCoordinator.ReorderItems(all, visible, [3, 1, 2, 0], moveUp: false);
         Assert.False(fullDownNoOp.Changed);
         Assert.Equal([0, 1, 2, 3], fullDownNoOp.NewSelectedIndices);
 
-        var emptyNoOp = CollectionEditor.ReorderItems(all, visible, [-1, 10], moveUp: true);
+        var emptyNoOp = CollectionEditorCoordinator.ReorderItems(all, visible, [-1, 10], moveUp: true);
         Assert.False(emptyNoOp.Changed);
         Assert.Empty(emptyNoOp.NewSelectedIndices);
+    }
+
+    private static IEnumerable<int> YieldIndices(params int[] indices)
+    {
+        foreach (int index in indices)
+            yield return index;
+    }
+
+    [Fact]
+    public void RemoveItems_AndReorderItems_NonListEnumerableAndDuplicateOutOfRangeIndices_DeduplicateCorrectly()
+    {
+        var a = new TestItem("A");
+        var b = new TestItem("B");
+        var c = new TestItem("C");
+        var d = new TestItem("D");
+        var e = new TestItem("E");
+
+        // Non-IList<int> iterator with duplicates, unsorted order, and out-of-range indices for ReorderItems
+        var all = new List<object> { a, b, c, d, e };
+        var visible = new List<object> { a, b, c, d, e };
+        var reorderUp = CollectionEditorListOperations.ReorderItems(
+            all,
+            visible,
+            YieldIndices(4, -2, 2, 4, 99, 2),
+            moveUp: true);
+
+        Assert.True(reorderUp.Changed);
+        Assert.Equal([1, 3], reorderUp.NewSelectedIndices);
+        Assert.Equal([a, c, b, e, d], visible);
+        Assert.Equal([a, c, b, e, d], all);
+
+        var reorderDown = CollectionEditorListOperations.ReorderItems(
+            all,
+            visible,
+            YieldIndices(3, 1, 1, -1, 10, 3),
+            moveUp: false);
+
+        Assert.True(reorderDown.Changed);
+        Assert.Equal([2, 4], reorderDown.NewSelectedIndices);
+        Assert.Equal([a, b, c, d, e], visible);
+        Assert.Equal([a, b, c, d, e], all);
+
+        // Non-IList<int> iterator with duplicates, unsorted order, and out-of-range indices for RemoveItems
+        var removeResult = CollectionEditorListOperations.RemoveItems(
+            all,
+            visible,
+            YieldIndices(3, -1, 1, 3, 42, 1));
+
+        Assert.True(removeResult.Changed);
+        Assert.Equal(1, removeResult.NewSelectedIndex);
+        Assert.Equal([a, c, e], visible);
+        Assert.Equal([a, c, e], all);
+    }
+
+    [Fact]
+    public void ReorderItems_FilteredMoveUpAndMoveDown_SwapsVisibleAndBackingItemsSymmetrically()
+    {
+        var h0 = new TestItem("hidden_0");
+        var m1 = new TestItem("match_1");
+        var h2 = new TestItem("hidden_2");
+        var m3 = new TestItem("match_3");
+        var h4 = new TestItem("hidden_4");
+        var m5 = new TestItem("match_5");
+        var h6 = new TestItem("hidden_6");
+
+        var all = new List<object> { h0, m1, h2, m3, h4, m5, h6 };
+        var visible = CollectionEditorListOperations.FilterItems(all, "match");
+        Assert.Equal([m1, m3, m5], visible);
+
+        // Filtered move-down: move visible indices [0, 1] (m1, m3) down past m5
+        var downResult = CollectionEditorListOperations.ReorderItems(all, visible, [0, 1], moveUp: false);
+        Assert.True(downResult.Changed);
+        Assert.Equal([1, 2], downResult.NewSelectedIndices);
+        Assert.Equal([m5, m1, m3], visible);
+        Assert.Equal([h0, m5, h2, m1, h4, m3, h6], all);
+
+        // Filtered move-up: move visible indices [1, 2] (m1, m3) back up past m5
+        var upResult = CollectionEditorListOperations.ReorderItems(all, visible, [1, 2], moveUp: true);
+        Assert.True(upResult.Changed);
+        Assert.Equal([0, 1], upResult.NewSelectedIndices);
+        Assert.Equal([m1, m3, m5], visible);
+        Assert.Equal([h0, m1, h2, m3, h4, m5, h6], all);
     }
 
     [Fact]
@@ -479,7 +561,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         {
             var warmAll = new List<object>(items);
             var warmVisible = new List<object>(items);
-            CollectionEditor.ReorderItems(warmAll, warmVisible, initialSelected, moveUp: true);
+            CollectionEditorCoordinator.ReorderItems(warmAll, warmVisible, initialSelected, moveUp: true);
         }
 
         var all = new List<object>(items);
@@ -489,7 +571,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int step = 0; step < steps; step++)
         {
-            var result = CollectionEditor.ReorderItems(all, visible, selected, moveUp: true);
+            var result = CollectionEditorCoordinator.ReorderItems(all, visible, selected, moveUp: true);
             Assert.True(result.Changed);
             selected = result.NewSelectedIndices;
         }
@@ -574,7 +656,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
                 IReadOnlyList<int> selected = initialSelected;
                 for (int step = 0; step < 50; step++)
                 {
-                    var result = CollectionEditor.ReorderItems(all, visible, selected, moveUp: true);
+                    var result = CollectionEditorCoordinator.ReorderItems(all, visible, selected, moveUp: true);
                     selected = result.NewSelectedIndices;
                 }
             };
