@@ -93,7 +93,10 @@ public static class InternalEditorActionHelper
         var code = host.AssetType.GetCode();
         if (host.AssetType == AssetType.Dynamic)
         {
-            var typeString = (legacyAsset ?? host.LegacyAsset)?.TypeString ?? host.AssetKind.DynamicKind?.ToString();
+            var typeString = (legacyAsset ?? host.LegacyAsset)?.TypeString
+                ?? (host.AssetKind.DynamicKind is { } dynamicKind
+                    ? DynamicKindWikiSlugTable.GetWikiSlugOrFallback(dynamicKind)
+                    : null);
             if (!string.IsNullOrEmpty(typeString))
                 code += $"/{typeString}";
         }

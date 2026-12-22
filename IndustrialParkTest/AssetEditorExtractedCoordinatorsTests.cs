@@ -141,6 +141,123 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         }
     }
 
+    [Fact]
+    public void DynamicKindWikiSlugTable_CoversAllOptInDynamicKindsWithMatchingHeavyIronSlugs()
+    {
+        static uint ComputeBkdrHash(string value)
+        {
+            uint hash = 0;
+            foreach (char ch in value.ToUpperInvariant())
+                hash = unchecked(hash * 131u + ch);
+            return hash;
+        }
+
+        Assert.NotEmpty(EvilHopStoragePolicy.OptInDynamicKinds);
+
+        foreach (DynamicKind kind in EvilHopStoragePolicy.OptInDynamicKinds)
+        {
+            Assert.True(
+                DynamicKindWikiSlugTable.TryGetWikiSlug(kind, out string slug),
+                $"Missing Heavy Iron wiki slug mapping for opted-in DynamicKind.{kind}.");
+            Assert.False(
+                string.IsNullOrWhiteSpace(slug),
+                $"Resolved wiki slug for DynamicKind.{kind} must not be empty or whitespace.");
+            Assert.Equal(slug, DynamicKindWikiSlugTable.GetWikiSlugOrFallback(kind));
+            Assert.Equal((uint)kind, ComputeBkdrHash(slug));
+        }
+    }
+
+    [Fact]
+    public void InternalEditorActionHelper_BuildWikiUrl_ResolvesEvilHopDynasLegacyPrecedenceAndFallbacks()
+    {
+        // EvilHop-backed DYNA hosts (LegacyAsset == null) resolve to exact Heavy Iron slugs
+        var busStopHost = AssetHost.FromEvilHop(
+            new BusStopDynamicAsset { Id = new AssetId(0x91000021u), Name = "EVIL_BUSSTOP" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var enemyStandardHost = AssetHost.FromEvilHop(
+            new EnemySBStandardDynamicAsset { Id = new AssetId(0x91000022u), Name = "EVIL_ENEMY" },
+            GameVersion.TSSM,
+            Platform.GameCube);
+        var effectLightHost = AssetHost.FromEvilHop(
+            new EffectLightDynamicAsset { Id = new AssetId(0x91000023u), Name = "EVIL_LIGHT" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var pointerHost = AssetHost.FromEvilHop(
+            new PointerDynamicAsset { Id = new AssetId(0x91000024u), Name = "EVIL_POINTER" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var teleportHost = AssetHost.FromEvilHop(
+            new TeleportDynamicAsset { Id = new AssetId(0x91000025u), Name = "EVIL_TELEPORT" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.Null(busStopHost.LegacyAsset);
+        Assert.Equal(AboutBox.WikiLink + "DYNA/game_object:BusStop", InternalEditorActionHelper.BuildWikiUrl(busStopHost));
+        Assert.Equal(AboutBox.WikiLink + "DYNA/Enemy:SB:Standard", InternalEditorActionHelper.BuildWikiUrl(enemyStandardHost));
+        Assert.Equal(AboutBox.WikiLink + "DYNA/effect:light", InternalEditorActionHelper.BuildWikiUrl(effectLightHost));
+        Assert.Equal(AboutBox.WikiLink + "DYNA/pointer", InternalEditorActionHelper.BuildWikiUrl(pointerHost));
+        Assert.Equal(AboutBox.WikiLink + "DYNA/game_object:Teleport", InternalEditorActionHelper.BuildWikiUrl(teleportHost));
+
+        // Legacy DYNA precedence: host.LegacyAsset and explicit legacyAsset parameter take priority over lookup table
+        var legacyFlicker = new DynaEffectLightFlicker("LEGACY_FLICKER");
+        var legacyFlickerHost = AssetHost.FromLegacy(legacyFlicker, Platform.GameCube);
+        Assert.Equal(
+            AboutBox.WikiLink + "DYNA/effect:LightEffectFlicker",
+            InternalEditorActionHelper.BuildWikiUrl(legacyFlickerHost));
+        Assert.Equal(
+            AboutBox.WikiLink + "DYNA/effect:LightEffectFlicker",
+            InternalEditorActionHelper.BuildWikiUrl(busStopHost, legacyFlicker));
+
+        // Null DynamicKind on an AssetType.Dynamic host omits subtype suffix and returns base DYNA wiki URL
+        var nullDynamicKindHost = AssetHost.FromRecord(
+            new AssetRecord
+            {
+                AssetID = 0x91000026u,
+                AssetName = "NULL_DYNA_KIND",
+                AssetKind = new AssetKind(AssetType.Dynamic),
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube,
+                Data = []
+            },
+            preferEvilHop: false);
+        Assert.Null(nullDynamicKindHost.LegacyAsset);
+        Assert.Null(nullDynamicKindHost.AssetKind.DynamicKind);
+        Assert.Equal(AboutBox.WikiLink + "DYNA", InternalEditorActionHelper.BuildWikiUrl(nullDynamicKindHost));
+
+        // Unmapped DynamicKind values (Unknown1-Unknown5 and custom hashes) fall back to DynamicKind.ToString() without throwing
+        var unknownDynamicKindHost = AssetHost.FromRecord(
+            new AssetRecord
+            {
+                AssetID = 0x91000027u,
+                AssetName = "UNKNOWN_DYNA_KIND",
+                AssetKind = AssetKind.FromDynamic(DynamicKind.Unknown2),
+                Game = GameVersion.Incredibles,
+                Platform = Platform.GameCube,
+                Data = []
+            },
+            preferEvilHop: false);
+        Assert.Equal(
+            AboutBox.WikiLink + "DYNA/Unknown2",
+            InternalEditorActionHelper.BuildWikiUrl(unknownDynamicKindHost));
+
+        const DynamicKind customDynamicKind = (DynamicKind)0x12345678u;
+        var customDynamicKindHost = AssetHost.FromRecord(
+            new AssetRecord
+            {
+                AssetID = 0x91000028u,
+                AssetName = "CUSTOM_DYNA_KIND",
+                AssetKind = AssetKind.FromDynamic(customDynamicKind),
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube,
+                Data = []
+            },
+            preferEvilHop: false);
+        Assert.Equal(
+            AboutBox.WikiLink + $"DYNA/{customDynamicKind}",
+            InternalEditorActionHelper.BuildWikiUrl(customDynamicKindHost));
+    }
+
     #endregion
 
     #region PropertyGridNavigationHelper
