@@ -4,56 +4,30 @@ namespace IndustrialPark;
 
 internal sealed class TextureReplacementBatch<TTexture> where TTexture : class
 {
-    private readonly Dictionary<TTexture, TTexture> replacements = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<string> pendingNames = new();
+    private readonly Dictionary<string, TTexture> pendingByName = new();
 
-    public bool HasPendingNames => pendingNames.Count > 0;
+    public bool HasPendingNames => pendingByName.Count > 0;
 
-    public void Record(string textureName, TTexture oldTexture, TTexture newTexture)
+    public void Record(string textureName, TTexture newTexture)
     {
         if (textureName != null)
-            pendingNames.Add(textureName);
-        if (oldTexture != null && !ReferenceEquals(oldTexture, newTexture))
-            replacements[oldTexture] = newTexture;
+            pendingByName[textureName] = newTexture;
     }
 
     public bool ContainsPendingName(string textureName) =>
-        textureName != null && pendingNames.Contains(textureName);
+        textureName != null && pendingByName.ContainsKey(textureName);
 
-    public TTexture Resolve(TTexture texture) =>
-        Resolve(texture, out _);
-
-    public TTexture Resolve(TTexture texture, out bool cycleDetected)
+    public bool TryResolve(string textureName, out TTexture texture)
     {
-        cycleDetected = false;
-        if (texture == null || replacements.Count == 0 || !replacements.TryGetValue(texture, out var next))
-            return texture;
+        if (textureName != null && pendingByName.TryGetValue(textureName, out texture))
+            return true;
 
-        if (next == null || !replacements.ContainsKey(next))
-            return next;
-
-        var visited = new HashSet<TTexture>(ReferenceEqualityComparer.Instance) { texture };
-        var current = texture;
-        while (current != null && replacements.TryGetValue(current, out next))
-        {
-            if (next == null)
-                return null;
-
-            if (!visited.Add(next))
-            {
-                cycleDetected = true;
-                return current;
-            }
-
-            current = next;
-        }
-
-        return current;
+        texture = null;
+        return false;
     }
 
-    public void Clear()
-    {
-        replacements.Clear();
-        pendingNames.Clear();
-    }
+    public TTexture Resolve(string textureName, TTexture current) =>
+        TryResolve(textureName, out TTexture resolved) ? resolved : current;
+
+    public void Clear() => pendingByName.Clear();
 }

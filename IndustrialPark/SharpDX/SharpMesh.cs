@@ -189,7 +189,11 @@ public class SharpMesh : IDisposable
 
     public void Draw(SharpDevice Device, int subset, ShaderResourceView defaultTexture = null)
     {
-        Device.SetPixelShaderResource(0, Device.RenderTextures ? SubSets[subset].DiffuseMap : (defaultTexture ?? Device.WhiteDefault));
+        ShaderResourceView diffuseMap = SubSets[subset].DiffuseMap;
+        ShaderResourceView resource = Device.RenderTextures && diffuseMap != null && !diffuseMap.IsDisposed
+            ? diffuseMap
+            : (defaultTexture ?? Device.WhiteDefault);
+        Device.SetPixelShaderResource(0, resource);
         if (Device.TestDrawCallback != null)
         {
             Device.TestDrawCallback(this, subset);

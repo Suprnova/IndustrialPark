@@ -4,12 +4,15 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
+using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
+using SharpDX.DXGI;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using Buffer11 = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialParkTest;
 
@@ -263,16 +266,257 @@ public class TextureManagerSubsetIndexTests
         Assert.Same(sharedSrv, subA.DiffuseMap);
         Assert.False(sharedSrv.IsDisposed);
 
-        // Replacing shared_a with replacementSrv while shared_b still references sharedSrv keeps sharedSrv alive.
+        // Replacing shared_a with replacementSrv while shared_b still references sharedSrv keeps sharedSrv alive
+        // and leaves subB bound to sharedSrv.
         manager.ReplaceTexture("shared_a", replacementSrv);
         Assert.Same(replacementSrv, subA.DiffuseMap);
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.False(sharedSrv.IsDisposed);
+
+        // Disposing shared_a after replacement disposes replacementSrv while subB keeps live sharedSrv.
+        manager.DisposeTexture("shared_a");
+        Assert.Same(whiteDefault, subA.DiffuseMap);
+        Assert.True(replacementSrv.IsDisposed);
+        Assert.Same(sharedSrv, subB.DiffuseMap);
         Assert.False(sharedSrv.IsDisposed);
 
         // Disposing shared_b drops refcount to 0 and disposes sharedSrv.
         manager.DisposeTexture("shared_b");
+        Assert.Same(whiteDefault, subB.DiffuseMap);
         Assert.True(sharedSrv.IsDisposed);
-        Assert.False(replacementSrv.IsDisposed);
         Assert.False(whiteDefault.IsDisposed);
+    }
+
+    [Fact]
+    public void SharedShaderResourceView_ReplaceAndDispose_IsolatesSiblingAcrossAllFourSlots()
+    {
+        using var whiteDefault = new FakeShaderResourceView(310);
+        using var sharedSrv = new FakeShaderResourceView(311);
+        using var replacementDiff = new FakeShaderResourceView(312);
+        using var replacementLm = new FakeShaderResourceView(313);
+        using var replacementDual = new FakeShaderResourceView(314);
+        using var replacementJspDual = new FakeShaderResourceView(315);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "diff_a")
+        {
+            LightmapName = "lm_a",
+            DualTextureEffect = CreateDualEffect("dual_a"),
+            JspDualTextureEffect = CreateDualEffect("jsp_dual_a")
+        };
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "diff_b")
+        {
+            LightmapName = "lm_b",
+            DualTextureEffect = CreateDualEffect("dual_b"),
+            JspDualTextureEffect = CreateDualEffect("jsp_dual_b")
+        };
+        // Also place a shared name on a different slot of the same subset to verify UpdateSubsetForDispose guard.
+        var mixedSub = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "diff_a")
+        {
+            LightmapName = "lm_b"
+        };
+
+        ctx.Registry.Track(CreateMesh(subA, subB, mixedSub));
+
+        manager.ReplaceTexture("diff_a", sharedSrv);
+        manager.ReplaceTexture("diff_b", sharedSrv);
+        manager.ReplaceTexture("lm_a", sharedSrv);
+        manager.ReplaceTexture("lm_b", sharedSrv);
+        manager.ReplaceTexture("dual_a", sharedSrv);
+        manager.ReplaceTexture("dual_b", sharedSrv);
+        manager.ReplaceTexture("jsp_dual_a", sharedSrv);
+        manager.ReplaceTexture("jsp_dual_b", sharedSrv);
+
+        Assert.Same(sharedSrv, subA.DiffuseMap);
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subA.Lightmap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subA.DualTextureMap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subA.JspDualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+        Assert.Same(sharedSrv, mixedSub.DiffuseMap);
+        Assert.Same(sharedSrv, mixedSub.Lightmap);
+
+        // Replace each *_a texture and verify all *_b slots remain bound to live sharedSrv.
+        manager.ReplaceTexture("diff_a", replacementDiff);
+        manager.ReplaceTexture("lm_a", replacementLm);
+        manager.ReplaceTexture("dual_a", replacementDual);
+        manager.ReplaceTexture("jsp_dual_a", replacementJspDual);
+
+        Assert.Same(replacementDiff, subA.DiffuseMap);
+        Assert.Same(replacementDiff, mixedSub.DiffuseMap);
+        Assert.Same(replacementLm, subA.Lightmap);
+        Assert.Same(replacementDual, subA.DualTextureMap);
+        Assert.Same(replacementJspDual, subA.JspDualTextureMap);
+
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+        Assert.Same(sharedSrv, mixedSub.Lightmap);
+        Assert.False(sharedSrv.IsDisposed);
+
+        // Dispose each *_a texture: replacement SRVs dispose while *_b slots stay bound to live sharedSrv.
+        manager.DisposeTexture("diff_a");
+        manager.DisposeTexture("lm_a");
+        manager.DisposeTexture("dual_a");
+        manager.DisposeTexture("jsp_dual_a");
+
+        Assert.Same(whiteDefault, subA.DiffuseMap);
+        Assert.Same(whiteDefault, mixedSub.DiffuseMap);
+        Assert.Same(whiteDefault, subA.Lightmap);
+        Assert.Null(subA.DualTextureMap);
+        Assert.Null(subA.JspDualTextureMap);
+
+        Assert.True(replacementDiff.IsDisposed);
+        Assert.True(replacementLm.IsDisposed);
+        Assert.True(replacementDual.IsDisposed);
+        Assert.True(replacementJspDual.IsDisposed);
+
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.Same(sharedSrv, subB.Lightmap);
+        Assert.Same(sharedSrv, subB.DualTextureMap);
+        Assert.Same(sharedSrv, subB.JspDualTextureMap);
+        Assert.Same(sharedSrv, mixedSub.Lightmap);
+        Assert.False(sharedSrv.IsDisposed);
+
+        // Disposing remaining *_b names finally disposes sharedSrv.
+        manager.DisposeTexture("diff_b");
+        manager.DisposeTexture("lm_b");
+        manager.DisposeTexture("dual_b");
+        manager.DisposeTexture("jsp_dual_b");
+
+        Assert.True(sharedSrv.IsDisposed);
+        Assert.Same(whiteDefault, subB.DiffuseMap);
+        Assert.Same(whiteDefault, subB.Lightmap);
+        Assert.Same(whiteDefault, mixedSub.Lightmap);
+        Assert.Null(subB.DualTextureMap);
+        Assert.Null(subB.JspDualTextureMap);
+    }
+
+    [Fact]
+    public void SharedShaderResourceView_AnimatedSubset_ReplaceAndDispose_MatchesActiveNameOnly()
+    {
+        using var whiteDefault = new FakeShaderResourceView(320);
+        using var baseTex = new FakeShaderResourceView(321);
+        using var baseReplacement = new FakeShaderResourceView(322);
+        using var sharedFrame = new FakeShaderResourceView(323);
+        using var frameAReplacement = new FakeShaderResourceView(324);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "anim_base");
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "frame_b");
+        ctx.Registry.Track(CreateMesh(subA, subB));
+
+        manager.ReplaceTexture("anim_base", baseTex);
+        manager.ReplaceTexture("frame_a", sharedFrame);
+        manager.ReplaceTexture("frame_b", sharedFrame);
+
+        manager.SetTextureForAnimation("anim_base", "frame_a");
+        Assert.Equal("frame_a", subA.AnimatedTextureName);
+        Assert.Same(sharedFrame, subA.DiffuseMap);
+        Assert.Same(sharedFrame, subB.DiffuseMap);
+
+        // Replacing anim_base must not overwrite subA while AnimatedTextureName is frame_a.
+        manager.ReplaceTexture("anim_base", baseReplacement);
+        Assert.Same(sharedFrame, subA.DiffuseMap);
+        Assert.Same(sharedFrame, subB.DiffuseMap);
+
+        // Replacing frame_a updates subA only and leaves subB bound to sharedFrame.
+        manager.ReplaceTexture("frame_a", frameAReplacement);
+        Assert.Same(frameAReplacement, subA.DiffuseMap);
+        Assert.Same(sharedFrame, subB.DiffuseMap);
+        Assert.False(sharedFrame.IsDisposed);
+
+        // Disposing frame_a disposes frameAReplacement, restores subA to baseReplacement, and keeps subB on live sharedFrame.
+        manager.DisposeTexture("frame_a");
+        Assert.Null(subA.AnimatedTextureName);
+        Assert.Same(baseReplacement, subA.DiffuseMap);
+        Assert.True(frameAReplacement.IsDisposed);
+        Assert.Same(sharedFrame, subB.DiffuseMap);
+        Assert.False(sharedFrame.IsDisposed);
+
+        manager.DisposeTexture("frame_b");
+        Assert.True(sharedFrame.IsDisposed);
+        Assert.Same(whiteDefault, subB.DiffuseMap);
+    }
+
+    private sealed class RecordingPipelineStateBinder : IPipelineStateBinder
+    {
+        public ShaderResourceView LastPixelShaderResource0 { get; private set; }
+        public int PixelShaderResource0Calls { get; private set; }
+
+        public void SetRasterizerState(RasterizerState state) { }
+        public void SetBlendState(BlendState state) { }
+        public void SetDepthStencilState(DepthStencilState state) { }
+        public void SetPixelSampler(int slot, SamplerState sampler) { }
+        public void SetInputLayout(InputLayout layout) { }
+        public void SetVertexShader(VertexShader shader) { }
+        public void SetPixelShader(PixelShader shader) { }
+        public void SetGeometryShader(GeometryShader shader) { }
+        public void SetDomainShader(DomainShader shader) { }
+        public void SetHullShader(HullShader shader) { }
+        public void SetVertexConstantBuffer(int slot, Buffer11 buffer) { }
+        public void SetPixelConstantBuffer(int slot, Buffer11 buffer) { }
+        public void SetPixelShaderResource(int slot, ShaderResourceView resource)
+        {
+            if (slot == 0)
+            {
+                LastPixelShaderResource0 = resource;
+                PixelShaderResource0Calls++;
+            }
+        }
+        public void SetPrimitiveTopology(PrimitiveTopology topology) { }
+        public void SetVertexBuffer(Buffer11 buffer, int stride, int offset) { }
+        public void SetIndexBuffer(Buffer11 buffer, Format format, int offset) { }
+    }
+
+    [Fact]
+    public void SharpMesh_Draw_FallsBackToDefaultTextureWhenDiffuseMapIsNullOrDisposed()
+    {
+        using var whiteDefault = new FakeShaderResourceView(330);
+        using var customDefault = new FakeShaderResourceView(331);
+        using var liveTexture = new FakeShaderResourceView(332);
+        var disposedTexture = new FakeShaderResourceView(333);
+        disposedTexture.Dispose();
+        Assert.True(disposedTexture.IsDisposed);
+
+        var binder = new RecordingPipelineStateBinder();
+        using var device = new SharpDevice(binder, null, null, null, null, null, null, null, null, null, null)
+        {
+            WhiteDefault = whiteDefault,
+            RenderTextures = true,
+            TestDrawCallback = (_, _) => { }
+        };
+
+        var sub = new SharpSubSet(0, 3, liveTexture, Vector4.One, "draw_tex");
+        var mesh = CreateMesh(sub);
+
+        // Live DiffuseMap binds directly when RenderTextures is true.
+        mesh.Draw(device, 0);
+        Assert.Same(liveTexture, binder.LastPixelShaderResource0);
+
+        // Disposed DiffuseMap falls back to explicit defaultTexture when provided.
+        sub.DiffuseMap = disposedTexture;
+        mesh.Draw(device, 0, customDefault);
+        Assert.Same(customDefault, binder.LastPixelShaderResource0);
+
+        // Disposed DiffuseMap falls back to Device.WhiteDefault when defaultTexture is null.
+        mesh.Draw(device, 0);
+        Assert.Same(whiteDefault, binder.LastPixelShaderResource0);
+
+        // Null DiffuseMap falls back to defaultTexture ?? Device.WhiteDefault.
+        sub.DiffuseMap = null;
+        mesh.Draw(device, 0, customDefault);
+        Assert.Same(customDefault, binder.LastPixelShaderResource0);
+
+        mesh.Draw(device, 0);
+        Assert.Same(whiteDefault, binder.LastPixelShaderResource0);
     }
 
     [Fact]
