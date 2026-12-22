@@ -90,7 +90,7 @@ namespace IndustrialPark.Assets
             waterTileWidth = reader.ReadSingle();
             lodFadeDistance = reader.ReadSingle();
 
-            if (reader.BaseStream.Length > 0x44)
+            if (idle03ExtraOffset > 0x44)
             {
                 AssetVersion = EVersionIncrediblesOthers.Incredibles;
                 WaterTileOffsetX = reader.ReadSingle();
