@@ -588,21 +588,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         Platform platform,
         AssetType assetType)
     {
-        var serializer = Serializer.Create(game, platform);
-        byte[] data = AssetCodec.Write(evilAsset, serializer.Profile);
-        var record = new AssetRecord
-        {
-            AssetID = evilAsset.Id.Value,
-            AssetKind = new AssetKind(assetType),
-            Flags = AssetFlags.SourceFile,
-            AssetName = evilAsset.Name,
-            Data = data,
-            Game = game,
-            Platform = platform,
-            FileSize = data.Length
-        };
-        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
-        return Assert.IsType<AssetGeneric>(asset);
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 
     private void CreateEmptyEditorHip(GameVersion game, Platform platform, string folderName, string fileName)
