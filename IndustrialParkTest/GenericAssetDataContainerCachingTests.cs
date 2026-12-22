@@ -1,5 +1,6 @@
 using EvilHop.Primitives;
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections;
@@ -132,11 +133,9 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < dscoCount; i++)
         {
-            var dsco = new AssetDSCO($"DSCO_{i:D4}")
+            var simp = new AssetSIMP($"SIMP_{i:D4}", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
             {
-                TileName_FirstWhite = $"TILE_W_{i:D4}",
-                TileName_FirstYellow = $"TILE_Y_{i:D4}",
-                TileName_FirstRed = $"TILE_R_{i:D4}",
+                Model = sharedRefA,
                 Links =
                 [
                     new Link(GameVersion.BFBB)
@@ -152,7 +151,7 @@ public sealed class GenericAssetDataContainerCachingTests
                     },
                 ],
             };
-            assets[idx++] = dsco;
+            assets[idx++] = simp;
         }
 
         for (int i = 0; i < jspInfoCount; i++)
@@ -171,34 +170,16 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < crdtCount; i++)
         {
-            var presetTex = new CreditsPreset
+            var pipt = new AssetPIPT($"PIPT_{i:D4}")
             {
-                PresetType = PresetType.Texture,
-            };
-            presetTex.TextStyle_TextureFront.TextureAssetID = sharedRefA;
-            presetTex.BackdropStyle_TextureBack.TextureAssetID = 0x30000000u + (uint)i;
-
-            var presetText = new CreditsPreset
-            {
-                PresetType = PresetType.Textbox,
-            };
-            presetText.TextStyle_TextureFront.TextureAssetID = sharedRefB;
-
-            var entry = new CreditsEntry
-            {
-                Presets = [presetTex, presetText],
-                Titles =
+                Entries =
                 [
-                    new CreditsHunk { Text = $"TITLE_{i:D4}" },
+                    new PipeInfoBFBB(GameVersion.BFBB) { Model = sharedRefA },
+                    new PipeInfoBFBB(GameVersion.BFBB) { Model = 0x30000000u + (uint)i },
+                    new PipeInfoBFBB(GameVersion.BFBB) { Model = sharedRefB },
                 ],
             };
-
-            var crdt = new AssetCRDT($"CRDT_{i:D4}", GameVersion.BFBB)
-            {
-                CrdId = 0x31000000u + (uint)i,
-                Sections = [entry],
-            };
-            assets[idx++] = crdt;
+            assets[idx++] = pipt;
         }
 
         return assets;
@@ -239,36 +220,34 @@ public sealed class GenericAssetDataContainerCachingTests
         const uint otherId = 0x41000002u;
         const uint missingId = 0xDEADBEEFu;
 
-        // AssetDSCO
-        var dsco = new AssetDSCO("DSCO_TEST")
+        // AssetSIMP
+        var simp = new AssetSIMP("SIMP_TEST", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
-            TileName_FirstWhite = "WHITE_TILE_01",
-            TileName_FirstYellow = "YELLOW_TILE_01",
-            TileName_FirstRed = "RED_TILE_01",
+            Model = oldId,
             Links =
             [
                 new Link(GameVersion.BFBB) { TargetAsset = oldId, ArgumentAsset = otherId },
             ],
         };
 
-        dsco.SetGame(GameVersion.Incredibles);
-        Assert.Equal(GameVersion.Incredibles, dsco.game);
-        Assert.Equal(GameVersion.Incredibles, dsco.Links[0].game);
+        simp.SetGame(GameVersion.Incredibles);
+        Assert.Equal(GameVersion.Incredibles, simp.game);
+        Assert.Equal(GameVersion.Incredibles, simp.Links[0].game);
 
-        Assert.True(dsco.HasReference(BKDRHash.Calculate("WHITE_TILE_01")));
-        Assert.True(dsco.HasReference(oldId));
-        Assert.True(dsco.HasReference(otherId));
-        Assert.False(dsco.HasReference(missingId));
+        Assert.True(simp.HasReference(oldId));
+        Assert.True(simp.HasReference(otherId));
+        Assert.False(simp.HasReference(missingId));
 
-        List<uint> dscoHierarchy = dsco.GetHierarchy();
-        Assert.Contains(oldId, dscoHierarchy);
-        Assert.Contains(otherId, dscoHierarchy);
+        List<uint> simpHierarchy = simp.GetHierarchy();
+        Assert.Contains(oldId, simpHierarchy);
+        Assert.Contains(otherId, simpHierarchy);
 
-        Assert.False(dsco.ReplaceReferences(0u, newId));
-        Assert.True(dsco.ReplaceReferences(oldId, newId));
-        Assert.Equal(newId, (uint)dsco.Links[0].TargetAsset);
-        Assert.True(dsco.HasReference(newId));
-        Assert.False(dsco.HasReference(oldId));
+        Assert.False(simp.ReplaceReferences(0u, newId));
+        Assert.True(simp.ReplaceReferences(oldId, newId));
+        Assert.Equal(newId, (uint)simp.Model);
+        Assert.Equal(newId, (uint)simp.Links[0].TargetAsset);
+        Assert.True(simp.HasReference(newId));
+        Assert.False(simp.HasReference(oldId));
 
         // AssetJSP_INFO
         var jsp = new AssetJSP_INFO("JSP_INFO_TEST", GameVersion.BFBB, Platform.GameCube)
@@ -298,51 +277,33 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.False(jsp.HasReference(oldId));
         Assert.True(jsp.HasReference(newId));
 
-        // AssetCRDT
-        var texPreset = new CreditsPreset { PresetType = PresetType.Texture };
-        texPreset.TextStyle_TextureFront.TextureAssetID = oldId;
-        texPreset.BackdropStyle_TextureBack.TextureAssetID = otherId;
-
-        var textPreset = new CreditsPreset { PresetType = PresetType.Textbox };
-        textPreset.TextStyle_TextureFront.TextureAssetID = 0x41000055u;
-
-        var crdt = new AssetCRDT("CRDT_TEST", GameVersion.BFBB)
+        // AssetPIPT (nested GenericAssetDataContainer array)
+        var pipt = new AssetPIPT("PIPT_TEST")
         {
-            CrdId = oldId,
-            Sections =
+            Entries =
             [
-                new CreditsEntry
-                {
-                    Presets = [texPreset, textPreset],
-                    Titles = [new CreditsHunk { Text = "TEST" }],
-                },
+                new PipeInfoBFBB(GameVersion.BFBB) { Model = oldId },
+                new PipeInfoBFBB(GameVersion.BFBB) { Model = otherId },
             ],
         };
 
-        crdt.SetGame(GameVersion.Incredibles);
-        Assert.Equal(GameVersion.Incredibles, crdt.game);
-        Assert.Equal(GameVersion.Incredibles, crdt.Sections[0].game);
-        Assert.Equal(GameVersion.Incredibles, texPreset.game);
-        Assert.Equal(GameVersion.Incredibles, texPreset.TextStyle_TextureFront.game);
-        Assert.Equal(GameVersion.Incredibles, crdt.Sections[0].Titles[0].game);
+        pipt.SetGame(GameVersion.Incredibles);
+        Assert.Equal(GameVersion.Incredibles, pipt.game);
+        Assert.Equal(GameVersion.Incredibles, pipt.Entries[0].game);
 
-        // CreditsPreset overrides HasReference: Texture preset matches, Textbox preset returns false
-        Assert.True(crdt.HasReference(oldId));
-        Assert.True(crdt.HasReference(otherId));
-        Assert.False(crdt.HasReference(0x41000055u));
-        Assert.False(crdt.HasReference(missingId));
+        Assert.True(pipt.HasReference(oldId));
+        Assert.True(pipt.HasReference(otherId));
+        Assert.False(pipt.HasReference(missingId));
 
-        List<uint> crdtHierarchy = crdt.GetHierarchy();
-        Assert.Contains(oldId, crdtHierarchy);
-        Assert.Contains(otherId, crdtHierarchy);
-        Assert.Contains(0x41000055u, crdtHierarchy);
-        Assert.Equal(crdtHierarchy.Count, new HashSet<uint>(crdtHierarchy).Count);
+        List<uint> piptHierarchy = pipt.GetHierarchy();
+        Assert.Contains(oldId, piptHierarchy);
+        Assert.Contains(otherId, piptHierarchy);
+        Assert.Equal(piptHierarchy.Count, new HashSet<uint>(piptHierarchy).Count);
 
-        Assert.True(crdt.ReplaceReferences(oldId, newId));
-        Assert.Equal(newId, (uint)crdt.CrdId);
-        Assert.Equal(newId, (uint)texPreset.TextStyle_TextureFront.TextureAssetID);
-        Assert.False(crdt.HasReference(oldId));
-        Assert.True(crdt.HasReference(newId));
+        Assert.True(pipt.ReplaceReferences(oldId, newId));
+        Assert.Equal(newId, (uint)pipt.Entries[0].Model);
+        Assert.False(pipt.HasReference(oldId));
+        Assert.True(pipt.HasReference(newId));
     }
 
     [Fact]

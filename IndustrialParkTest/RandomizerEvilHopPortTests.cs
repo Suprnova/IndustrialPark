@@ -38,9 +38,13 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var outputPath = Path.Combine(tempRoot, "bb01_out.hip");
 
         var timer = new AssetTIMR("PORT_TIMER") { Time = 10.0f };
-        var surf = new AssetSURF("PORT_SURF", GameVersion.BFBB);
-        surf.zSurfUVFX.TransSpeed_X = 2.0f;
-        surf.zSurfUVFX.TransSpeed_Y = 3.0f;
+        var surfModel = new SurfaceAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_SURF")),
+            Name = "PORT_SURF"
+        };
+        surfModel.Uvfxs[0].TranslationSpeed = new Vector3(2.0f, 3.0f, 0f);
+        var surf = CreateRawAssetFromEvilHop(surfModel, GameVersion.BFBB, Platform.GameCube, AssetType.Surface);
 
         var fly = new AssetFLY("PORT_FLY")
         {
@@ -208,8 +212,23 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "am01.hip");
         var outputPath = Path.Combine(tempRoot, "am01_out.hip");
 
-        var crate = new DynaEnemySupplyCrate("TEST_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
-        var enemy = new DynaEnemyStandard("TEST_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(4f, 5f, 6f), 0u);
+        var crateModel = new EnemySBSupplyCrateDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_CRATE")),
+            Name = "TEST_CRATE",
+            Position = new Vector3(1f, 2f, 3f),
+        };
+        crateModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemySupplyCrateType.crate_wood_bind);
+        var crate = CreateRawAssetFromEvilHop(crateModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
+
+        var enemyModel = new EnemySBStandardDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_ENEMY")),
+            Name = "TEST_ENEMY",
+            Position = new Vector3(4f, 5f, 6f),
+        };
+        enemyModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemyStandardType.fogger_gg_bind);
+        var enemy = CreateRawAssetFromEvilHop(enemyModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
         var ringModel = new RingDynamicAsset
         {
             Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_RING")),
@@ -642,8 +661,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var outputPath = Path.Combine(tempRoot, "align_out.hip");
 
         // BinkVideo is EvilHop Payload-backed and preserves custom Alignment = 64 on save;
-        // DynaEnemyStandard on Incredibles is Untyped (legacy-backed) and carries Alignment = -1 in HIP files.
-        var enemy = new DynaEnemyStandard("ALIGNED_ENEMY", AssetTemplate.Fogger_GoofyGoober, default, 0u) { alignment = -1 };
+        // DynaEnemyIN2Rat on Incredibles is Untyped (legacy-backed) and carries Alignment = -1 in HIP files.
+        var enemy = new DynaEnemyIN2Rat("ALIGNED_ENEMY", default) { alignment = -1 };
         var binkRecord = new AssetRecord(
             "ALIGNED_BINK",
             new AssetKind(AssetType.BinkVideo),

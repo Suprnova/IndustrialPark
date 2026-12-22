@@ -145,15 +145,11 @@ public static class AssetService
             AssetType.SoundInfo when platform == Platform.Xbox => new AssetSNDI_XBOX(record, reader),
             AssetType.SoundInfo when platform == Platform.PlayStation2 => new AssetSNDI_PS2(record, reader),
             AssetType.Boulder => new AssetBOUL(record, reader),
-            AssetType.Button => new AssetBUTN(record, reader),
             AssetType.Camera => new AssetCAM(record, reader),
             AssetType.Counter => new AssetCNTR(record, reader),
             AssetType.CollisionTable => new AssetCOLL(record, reader),
-            AssetType.Credits => new AssetCRDT(record, reader),
             AssetType.Cutscene => new AssetCSN(record, reader),
-            AssetType.DiscoFloor => new AssetDSCO(record, reader),
             AssetType.Duplicator => new AssetDUPC(record, reader),
-            AssetType.Environment => new AssetENV(record, reader),
             AssetType.Fly => new AssetFLY(record, reader),
             AssetType.Fog => new AssetFOG(record, reader),
             AssetType.Group => new AssetGRUP(record, reader),
@@ -176,7 +172,6 @@ public static class AssetService
             AssetType.SoundGroup => new AssetSGRP(record, reader),
             EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(record, reader),
             AssetType.SimpleShadowTable => new AssetSHDW(record, reader),
-            AssetType.Surface => new AssetSURF(record, reader),
             AssetType.Text => new AssetTEXT(record, reader),
             AssetType.Trigger => new AssetTRIG(record, reader),
             AssetType.Timer => new AssetTIMR(record, reader),
@@ -188,7 +183,6 @@ public static class AssetService
             AssetType.ZipLine => new AssetZLIN(record, reader),
 
             AssetType.Sound or AssetType.StreamingSound => new AssetSound(record),
-            AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN => new AssetGeneric(record),
             _ => new AssetGeneric(record),
         };
     }
@@ -201,10 +195,7 @@ public static class AssetService
 
         return type switch
         {
-            DynamicKind.EnemySBStandard => new DynaEnemyStandard(record, reader),
-            DynamicKind.EnemySBSupplyCrate => new DynaEnemySupplyCrate(record, reader),
             DynamicKind.Unknown1 => new DynaSceneProperties(record, reader),
-            DynamicKind.RingControl => new DynaGObjectRingControl(record, reader),
             DynamicKind.Teleport => new DynaGObjectTeleport(record, reader),
             DynamicKind.Unknown3 => new DynaEnemyIN2Rat(record, reader),
 
@@ -215,12 +206,6 @@ public static class AssetService
             _ when !type.IsKnownDynamicKind() || EvilHopStoragePolicy.IsOptInDynamicKind(type) => new DynaGeneric(record, type, reader),
             _ => throw new Exception("Unknown DYNA type: " + type.ToString("X8")),
         };
-    }
-
-    public static void ReplaceReferencesOn(Asset asset, Dictionary<uint, uint> references)
-    {
-        foreach ((uint oldAssetId, uint newAssetId) in references)
-            asset.ReplaceReferences(oldAssetId, newAssetId);
     }
 
     public static void ReplaceReferencesOn(AssetHost host, Dictionary<uint, uint> references)

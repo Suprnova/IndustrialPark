@@ -96,13 +96,18 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
             AssetType.Pendulum);
 
         // Button should NOT have its motion speed mutated by ShufflePlatSpeeds.
-        var button = new AssetBUTN("W1_BUTN", new SharpDX.Vector3(13f, 14f, 15f), AssetTemplate.Button_Red)
+        var buttonModel = new ButtonAsset
         {
-            Motion = new Motion_Mechanism(GameVersion.BFBB) { SlideTime = 10f },
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_BUTN")),
+            Name = "W1_BUTN",
+            Position = new Vector3(13f, 14f, 15f),
+            Scale = new Vector3(1f, 1f, 1f),
+            Motion = new EntityMotion.Mechanism
+            {
+                SlideTime = 10f
+            }
         };
+        var button = CreateRawAssetFromEvilHop(buttonModel, GameVersion.BFBB, Platform.GameCube, AssetType.Button);
 
         // Track platform should be skipped by ShuffleScales.
         var trackPlat = new AssetPLAT("W1_TRACK_PLAT", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform)
@@ -263,8 +268,23 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
             }
         ];
 
-        var crate = new DynaEnemySupplyCrate("TSSM_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
-        var enemy = new DynaEnemyStandard("TSSM_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(4f, 5f, 6f), 0u);
+        var crateModel = new EnemySBSupplyCrateDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TSSM_CRATE")),
+            Name = "TSSM_CRATE",
+            Position = new Vector3(1f, 2f, 3f)
+        };
+        crateModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemySupplyCrateType.crate_wood_bind);
+        var crate = CreateRawAssetFromEvilHop(crateModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
+
+        var enemyModel = new EnemySBStandardDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TSSM_ENEMY")),
+            Name = "TSSM_ENEMY",
+            Position = new Vector3(4f, 5f, 6f)
+        };
+        enemyModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemyStandardType.fogger_gg_bind);
+        var enemy = CreateRawAssetFromEvilHop(enemyModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
 
         WriteSyntheticHip(sourcePath, GameVersion.TSSM, Platform.GameCube, [platA, platB, dizzyPlat, drivenSimp, crate, enemy]);
 
@@ -309,9 +329,9 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
     [Fact]
     public void Wave1_UntypedFallbacks_IncrediblesEnemySB_N100FBoulder_TssmDestructible_Work()
     {
-        // 1. Incredibles Enemy:SB (Untyped in EvilHop 0.9.0)
+        // 1. Incredibles Enemy:IN2:Rat (Untyped in EvilHop 0.9.0)
         var incPath = Path.Combine(tempRoot, "inc01.hip");
-        var incEnemy = new DynaEnemyStandard("INC_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(0f, 0f, 0f), 0u)
+        var incEnemy = new DynaEnemyIN2Rat("INC_ENEMY", new SharpDX.Vector3(0f, 0f, 0f))
         {
             ColorRed = 0f,
             ColorGreen = 0f,
@@ -326,7 +346,7 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         colorSettings.Colors = true;
         colorSettings.brightColors = true;
         Assert.True(incArchive.Randomize(colorSettings));
-        var mutatedIncEnemy = incArchive.GetAsset<DynaEnemyStandard>(incEnemy.assetID);
+        var mutatedIncEnemy = incArchive.GetAsset<DynaEnemyIN2Rat>(incEnemy.assetID);
         Assert.InRange((float)mutatedIncEnemy.ColorRed, 0.5f, 1.0f);
 
         // 2. N100F Boulder (Untyped in EvilHop 0.9.0)

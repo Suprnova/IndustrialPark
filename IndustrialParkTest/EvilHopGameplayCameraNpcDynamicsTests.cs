@@ -743,7 +743,7 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
         Assert.Null(bungeeDropV1Host.LoadDiagnostic);
 
         legacyBungeeDrop.Version = 2;
-        AssetHost bungeeDropV2Host = Archive.CreateDefaultAssetHost(legacyBungeeDrop, GameVersion.BFBB, Platform.GameCube);
+        AssetHost bungeeDropV2Host = Archive.CreateAssetHostForStorage(legacyBungeeDrop, GameVersion.BFBB, Platform.GameCube);
         Assert.True(bungeeDropV2Host.IsEvilHopBacked);
         Assert.Null(bungeeDropV2Host.LegacyAsset);
         Assert.Null(bungeeDropV2Host.LoadDiagnostic);

@@ -35,7 +35,7 @@ public sealed class OpenArchiveReferenceIndex
                     if (openHost.LegacyAsset is AssetANIM_V1)
                         continue;
 
-                    if (openHost.LegacyAsset is AssetCRDT or AssetCSN or AssetJSP_INFO or AssetDSCO)
+                    if (openHost.LegacyAsset is AssetCSN or AssetJSP_INFO)
                     {
                         fallbackHosts ??= new List<AssetHost>();
                         fallbackHosts.Add(openHost);

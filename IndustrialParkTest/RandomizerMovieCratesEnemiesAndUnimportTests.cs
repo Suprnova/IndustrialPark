@@ -31,13 +31,13 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
     [Theory]
     [InlineData(GameVersion.TSSM)]
-    [InlineData(GameVersion.Incredibles)]
     public void RandomizeTikisCrates_FloatingTikiWeightOnly_SelectsCrateHoverBind(GameVersion game)
     {
         var sourcePath = Path.Combine(tempRoot, $"{game}_crates.hip");
         var outputPath = Path.Combine(tempRoot, $"{game}_crates_out.hip");
 
-        var crate = new DynaEnemySupplyCrate("TEST_WOOD_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
+        var crateHost = AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Wood_Crate, "TEST_WOOD_CRATE")[0];
+        var crate = CreateRawAssetFromHost(crateHost, game, Platform.GameCube);
         // Pre-populate MINF so ImportCrateType(..., unimport: false) does not require external EditorFiles.
         var hoverMinf = new AssetMINF($"{EnemySupplyCrateType.crate_hover_bind}.MINF");
 
@@ -65,12 +65,14 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
     [Theory]
     [InlineData(GameVersion.TSSM)]
-    [InlineData(GameVersion.Incredibles)]
     public void RandomizeEnemies_FlingerDesertCandidateHandling_RespectsInclusionExclusionAndTargetWeight(GameVersion game)
     {
         // Case 1: Flinger_Desert >= 0 includes flinger_v1_bind in chooseFrom and randomizes it to spinner_v1_bind.
         var includePath = Path.Combine(tempRoot, $"{game}_flinger_include.hip");
-        var flinger1 = new DynaEnemyStandard("TEST_FLINGER_INC", AssetTemplate.Flinger_Desert, new SharpDX.Vector3(1f, 2f, 3f), 0u);
+        var flinger1 = CreateRawAssetFromHost(
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_INC")[0],
+            game,
+            Platform.GameCube);
         var spinnerMinf = new AssetMINF($"{EnemyStandardType.spinner_v1_bind}.MINF");
         WriteSyntheticHip(includePath, game, Platform.GameCube, [flinger1, spinnerMinf]);
 
@@ -84,7 +86,10 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
         // Case 2: Flinger_Desert < 0 excludes flinger_v1_bind from chooseFrom, leaving it untouched.
         var excludePath = Path.Combine(tempRoot, $"{game}_flinger_exclude.hip");
-        var flinger2 = new DynaEnemyStandard("TEST_FLINGER_EXC", AssetTemplate.Flinger_Desert, new SharpDX.Vector3(4f, 5f, 6f), 0u);
+        var flinger2 = CreateRawAssetFromHost(
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_EXC")[0],
+            game,
+            Platform.GameCube);
         WriteSyntheticHip(excludePath, game, Platform.GameCube, [flinger2, spinnerMinf]);
 
         var excludeArchive = OpenRandomizable(excludePath, game, seed: 101);
@@ -97,7 +102,10 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
         // Case 3: Flinger_Desert > 0 as sole target weight selects flinger_v1_bind for eligible enemies.
         var targetPath = Path.Combine(tempRoot, $"{game}_flinger_target.hip");
-        var fogger = new DynaEnemyStandard("TEST_FOGGER", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(7f, 8f, 9f), 0u);
+        var fogger = CreateRawAssetFromHost(
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Fogger_GoofyGoober, "TEST_FOGGER")[0],
+            game,
+            Platform.GameCube);
         var flingerMinf = new AssetMINF($"{EnemyStandardType.flinger_v1_bind}.MINF");
         WriteSyntheticHip(targetPath, game, Platform.GameCube, [fogger, flingerMinf]);
 
@@ -308,21 +316,23 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
     private static EnemySupplyCrateType GetSupplyCrateType(RandomizableArchive archive, uint assetId)
     {
         var host = archive.GetAssetHost(assetId);
-        if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBSupplyCrateDynamicAsset evilCrate))
-            return (EnemySupplyCrateType)evilCrate.Physical.ModelId.Value;
-
-        Assert.True(host.TryGetLegacyAsset(out DynaEnemySupplyCrate legacyCrate));
-        return legacyCrate.CrateType;
+        Assert.True(host.IsEvilHopBacked);
+        Assert.True(host.TryGetEvilHopAsset(out EnemySBSupplyCrateDynamicAsset evilCrate));
+        return (EnemySupplyCrateType)evilCrate.Physical.ModelId.Value;
     }
 
     private static EnemyStandardType GetStandardEnemyType(RandomizableArchive archive, uint assetId)
     {
         var host = archive.GetAssetHost(assetId);
-        if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBStandardDynamicAsset evilEnemy))
-            return (EnemyStandardType)evilEnemy.Physical.ModelId.Value;
+        Assert.True(host.IsEvilHopBacked);
+        Assert.True(host.TryGetEvilHopAsset(out EnemySBStandardDynamicAsset evilEnemy));
+        return (EnemyStandardType)evilEnemy.Physical.ModelId.Value;
+    }
 
-        Assert.True(host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy));
-        return legacyEnemy.EnemyType;
+    private static IndustrialPark.Assets.Asset CreateRawAssetFromHost(AssetHost host, GameVersion game, Platform platform)
+    {
+        var record = host.ToAssetRecord(game, platform);
+        return new AssetGeneric(record);
     }
 
     private static void WriteSyntheticHip(

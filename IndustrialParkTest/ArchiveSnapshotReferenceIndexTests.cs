@@ -363,14 +363,9 @@ public class ArchiveSnapshotReferenceIndexTests
             var crossPlatModel = new AssetMODL("CROSS_PLAT_MODEL", []) { assetID = 0x01000002u };
             var csnRefModel = new AssetMODL("CSN_REF_MODEL", []) { assetID = 0x01000003u };
             var csnEmbeddedOnlyModel = new AssetMODL("CSN_EMBEDDED_ONLY_MODEL", []) { assetID = 0x01000004u };
-            var dscoRefModel = new AssetMODL("DISCO_TILE_WHITE", []);
             var textRefModel = new AssetMODL("TEXT_INSERT_TARGET", []);
             var unusedModel = new AssetMODL("UNUSED_MODEL", []) { assetID = 0x01000099u };
 
-            var crdtTexRef = CreateSyntheticTextureAsset("CRDT_TEX_REF");
-            crdtTexRef.assetID = 0x02000001u;
-            var crdtTextboxOnlyTex = CreateSyntheticTextureAsset("CRDT_TEXTBOX_ONLY_TEX");
-            crdtTextboxOnlyTex.assetID = 0x02000002u;
             var rwModelTexRef = CreateSyntheticTextureAsset("rw_model_tex.RW3");
             var unusedTex = CreateSyntheticTextureAsset("UNUSED_TEX");
             unusedTex.assetID = 0x02000099u;
@@ -384,8 +379,8 @@ public class ArchiveSnapshotReferenceIndexTests
             IpAsset[] mediaAssets =
             [
                 localPlatModel, crossPlatModel, csnRefModel, csnEmbeddedOnlyModel,
-                dscoRefModel, textRefModel, unusedModel,
-                crdtTexRef, crdtTextboxOnlyTex, rwModelTexRef, unusedTex,
+                textRefModel, unusedModel,
+                rwModelTexRef, unusedTex,
                 usedBsp, unusedBsp, usedJsp, unusedJsp
             ];
 
@@ -416,31 +411,6 @@ public class ArchiveSnapshotReferenceIndexTests
             });
             otherArchive.AddNewAssetHost(AssetHost.FromEvilHop(crossPlat, GameVersion.BFBB, Platform.GameCube), 0);
 
-            // Legacy override: AssetCRDT (Texture preset positive, Textbox preset negative)
-            var crdt = new AssetCRDT("TEST_CRDT", GameVersion.BFBB)
-            {
-                Sections =
-                [
-                    new CreditsEntry
-                    {
-                        Presets =
-                        [
-                            new CreditsPreset
-                            {
-                                PresetType = PresetType.Texture,
-                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTexRef.assetID }
-                            },
-                            new CreditsPreset
-                            {
-                                PresetType = PresetType.Textbox,
-                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTextboxOnlyTex.assetID }
-                            }
-                        ]
-                    }
-                ]
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(crdt, Platform.GameCube), 0);
-
             // Legacy override: AssetCSN (external positive, embedded negative)
             var csn = CreateSyntheticCutscene(csnRefModel.assetID, csnEmbeddedOnlyModel.assetID);
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(csn, Platform.GameCube), 0);
@@ -451,13 +421,6 @@ public class ArchiveSnapshotReferenceIndexTests
                 JSP_AssetIDs = [usedJsp.assetID]
             };
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(jspInfo, Platform.GameCube), 0);
-
-            // Legacy override: AssetDSCO
-            var dsco = new AssetDSCO("TEST_DSCO")
-            {
-                TileName_FirstWhite = "DISCO_TILE_WHITE"
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(dsco, Platform.GameCube), 0);
 
             // Legacy override with GetHierarchy: AssetRenderWareModel (texture reference via World_000B)
             var rwModelReferencer = new AssetMODL("RW_MODEL_REFERENCER", CreateWorldPayloadWithTextureReference("rw_model_tex"));
@@ -493,12 +456,9 @@ public class ArchiveSnapshotReferenceIndexTests
             Assert.Contains(crossPlatModel.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.Contains(csnRefModel.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.DoesNotContain(csnEmbeddedOnlyModel.assetID, verificationSnapshot.ReferencedAssetIds);
-            Assert.Contains(dscoRefModel.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.Contains(textRefModel.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.DoesNotContain(unusedModel.assetID, verificationSnapshot.ReferencedAssetIds);
 
-            Assert.Contains(crdtTexRef.assetID, verificationSnapshot.ReferencedAssetIds);
-            Assert.DoesNotContain(crdtTextboxOnlyTex.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.Contains(rwModelTexRef.assetID, verificationSnapshot.ReferencedAssetIds);
             Assert.DoesNotContain(unusedTex.assetID, verificationSnapshot.ReferencedAssetIds);
 
@@ -514,7 +474,7 @@ public class ArchiveSnapshotReferenceIndexTests
                 .Select(h => (h.AssetID, h.AssetName))
                 .ToList();
 
-            Assert.Equal(7, reportSnapshot.TotalModels);
+            Assert.Equal(6, reportSnapshot.TotalModels);
             Assert.Equal(expectedUnusedModels, reportSnapshot.UnusedModels);
             Assert.Contains((csnEmbeddedOnlyModel.assetID, csnEmbeddedOnlyModel.assetName), reportSnapshot.UnusedModels);
             Assert.Contains((unusedModel.assetID, unusedModel.assetName), reportSnapshot.UnusedModels);
@@ -746,30 +706,6 @@ public class ArchiveSnapshotReferenceIndexTests
             otherArchive.AddNewAssetHost(AssetHost.FromEvilHop(crossPlat, GameVersion.BFBB, Platform.GameCube), 0);
 
             // Fallback reference types in otherArchive
-            var crdt = new AssetCRDT("TEST_CRDT", GameVersion.BFBB)
-            {
-                Sections =
-                [
-                    new CreditsEntry
-                    {
-                        Presets =
-                        [
-                            new CreditsPreset
-                            {
-                                PresetType = PresetType.Texture,
-                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTexRef.assetID }
-                            },
-                            new CreditsPreset
-                            {
-                                PresetType = PresetType.Textbox,
-                                TextStyle_TextureFront = new CreditsTextBox_Texture { TextureAssetID = crdtTextboxOnlyTex.assetID }
-                            }
-                        ]
-                    }
-                ]
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(crdt, Platform.GameCube), 0);
-
             var csn = CreateSyntheticCutscene(csnRefModel.assetID, csnEmbeddedOnlyModel.assetID);
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(csn, Platform.GameCube), 0);
 
@@ -778,12 +714,6 @@ public class ArchiveSnapshotReferenceIndexTests
                 JSP_AssetIDs = [usedJsp.assetID]
             };
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(jspInfo, Platform.GameCube), 0);
-
-            var dsco = new AssetDSCO("TEST_DSCO")
-            {
-                TileName_FirstWhite = "DISCO_TILE_WHITE"
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(dsco, Platform.GameCube), 0);
 
             var rwModelReferencer = new AssetMODL("RW_MODEL_REFERENCER", CreateWorldPayloadWithTextureReference("rw_model_tex"));
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(rwModelReferencer, Platform.GameCube), 0);

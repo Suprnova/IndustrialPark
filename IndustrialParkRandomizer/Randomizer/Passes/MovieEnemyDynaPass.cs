@@ -187,10 +187,6 @@ namespace IndustrialPark.Randomizer
                 {
                     evilCrate.Physical.ModelId = new AssetId((uint)nextType);
                 }
-                else if (host.TryGetLegacyAsset(out DynaEnemySupplyCrate legacyCrate))
-                {
-                    legacyCrate.CrateType = nextType;
-                }
 
                 if (importedTypes.Add(nextType))
                     hipImportService.ImportCrateType(nextType, false);
@@ -254,15 +250,6 @@ namespace IndustrialPark.Randomizer
                         evilEnemy.Physical.Unknown3 = 0;
                         evilEnemy.Physical.Unknown4 = 0;
                     }
-                    else if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
-                    {
-                        legacyEnemy.EnemyType = nextType;
-                        legacyEnemy.EnemyFlags.FlagValueInt = 12;
-                        legacyEnemy.Unknown5C = 0;
-                        legacyEnemy.Unknown60 = 0;
-                        legacyEnemy.Unknown64 = 0;
-                        legacyEnemy.Unknown68 = 0;
-                    }
                 }
                 else
                 {
@@ -272,10 +259,6 @@ namespace IndustrialPark.Randomizer
                     if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBStandardDynamicAsset evilEnemy))
                     {
                         evilEnemy.Physical.ModelId = new AssetId((uint)nextType);
-                    }
-                    else if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
-                    {
-                        legacyEnemy.EnemyType = nextType;
                     }
                 }
 
@@ -295,12 +278,6 @@ namespace IndustrialPark.Randomizer
                 return true;
             }
 
-            if (host.TryGetLegacyAsset(out DynaEnemySupplyCrate legacyCrate))
-            {
-                crateType = legacyCrate.CrateType;
-                return true;
-            }
-
             crateType = default;
             return false;
         }
@@ -310,12 +287,6 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EnemySBStandardDynamicAsset evilEnemy))
             {
                 enemyType = (EnemyStandardType)evilEnemy.Physical.ModelId.Value;
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
-            {
-                enemyType = legacyEnemy.EnemyType;
                 return true;
             }
 

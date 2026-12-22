@@ -344,11 +344,11 @@ public class Phase2NonEntityDecouplingTests
         Assert.Equal("EXPORT_PKUP", pkupName);
         Assert.Null(pkupSkipped);
 
-        // 3) DynaEnemyStandard
-        var enemy = Uninitialized<DynaEnemyStandard>(0x4012u);
+        // 3) DynaEnemyIN2Rat
+        var enemy = Uninitialized<DynaEnemyIN2Rat>(0x4012u);
         enemy.assetName = "EXPORT_ENEMY";
         enemy.assetType = AssetType.Dynamic;
-        typeof(AssetDYNA).GetProperty("Type")!.SetValue(enemy, DynamicKind.EnemySBStandard);
+        typeof(AssetDYNA).GetProperty("Type")!.SetValue(enemy, DynamicKind.Unknown3);
         enemy.Model = modl.assetID;
         Assert.True(renderer.TryResolveExportableModel(enemy, out var enemyModl, out var enemyName, out _, out var enemySkipped));
         Assert.Same(modl, enemyModl);
@@ -401,7 +401,7 @@ public class Phase2NonEntityDecouplingTests
         Assert.IsType<SfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSFX>(12), renderer, null));
         Assert.IsType<LiteRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetLITE>(13), renderer, null));
         Assert.IsType<SdfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSDFX>(14), renderer, null));
-        Assert.IsType<DynaEnemyRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEnemyStandard>(15), renderer, null));
+        Assert.IsType<DynaEnemyRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEnemyIN2Rat>(15), renderer, null));
 
         // RenderableDynaRenderAdapter.Create fallback routing for RenderableDynaBase
         var untypedDyna = Uninitialized<DynaGObjectTeleport>(16);
@@ -414,7 +414,6 @@ public class Phase2NonEntityDecouplingTests
 
         // Scene descriptors
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetPIPT>(30)));
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetENV>(31)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetFOG>(32)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLKIT>(33)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetJSP_INFO>(34)));
@@ -620,7 +619,7 @@ public class Phase2NonEntityDecouplingTests
         const uint teleportModelId = 0x6004u; // overridden below with actual teleportation_box_bind hash
 
         uint actualTeleportModelId = new AssetID("teleportation_box_bind");
-        uint prevRingModelId = DynaGObjectRingControl.RingModelAssetID;
+        uint prevRingModelId = SceneStateService.Default.RingModelAssetId;
         uint pickupHashOpaque = 0x6101u;
         uint pickupHashTransparent = 0x6102u;
         uint pickupHashMissing = 0x6103u;
@@ -642,11 +641,11 @@ public class Phase2NonEntityDecouplingTests
                 Name = "RING_BLEND"
             };
             var ringAdapter = new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(ring, GameVersion.BFBB, Platform.GameCube), ring);
-            DynaGObjectRingControl.RingModelAssetID = opaqueModelId;
+            SceneStateService.Default.RingModelAssetId = opaqueModelId;
             Assert.False(ringAdapter.SpecialBlendMode(sharpRenderer));
-            DynaGObjectRingControl.RingModelAssetID = transparentModelId;
+            SceneStateService.Default.RingModelAssetId = transparentModelId;
             Assert.True(ringAdapter.SpecialBlendMode(sharpRenderer));
-            DynaGObjectRingControl.RingModelAssetID = missingModelId;
+            SceneStateService.Default.RingModelAssetId = missingModelId;
             Assert.True(ringAdapter.SpecialBlendMode(sharpRenderer));
 
             // 2. InPickup (both Model and PulseModel)
@@ -733,7 +732,7 @@ public class Phase2NonEntityDecouplingTests
         }
         finally
         {
-            DynaGObjectRingControl.RingModelAssetID = prevRingModelId;
+            SceneStateService.Default.RingModelAssetId = prevRingModelId;
             AssetTPIK.tpikEntries.Remove(pickupHashOpaque);
             AssetTPIK.tpikEntries.Remove(pickupHashTransparent);
             AssetTPIK.tpikEntries.Remove(pickupHashMissing);

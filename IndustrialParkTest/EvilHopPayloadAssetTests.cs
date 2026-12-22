@@ -206,7 +206,7 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
 
         // Legacy AssetGeneric(BinkVideo) with non-empty data upgrades to native EvilHop PayloadAsset host.
         var legacyBink = new AssetGeneric("LEGACY_BINK", AssetType.BinkVideo, binkBytes);
-        var upgradedHost = Archive.CreateDefaultAssetHost(legacyBink, GameVersion.BFBB, Platform.GameCube);
+        var upgradedHost = Archive.CreateAssetHostForStorage(legacyBink, GameVersion.BFBB, Platform.GameCube);
         Assert.True(upgradedHost.IsEvilHopBacked);
         Assert.IsAssignableFrom<PayloadAsset>(upgradedHost.EvilHopAsset);
         Assert.Equal(binkBytes, upgradedHost.ToAssetRecord().Data);

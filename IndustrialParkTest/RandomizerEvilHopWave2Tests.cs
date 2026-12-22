@@ -534,7 +534,15 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
 
         // 3. w023: Aghast1_PlungersOnDeck
         var w023Path = Path.Combine(tempRoot, "w023.hip");
-        var deckSurf = new AssetSURF("DECK_OF_SHIP", GameVersion.N100F);
+        var deckSurf = CreateRawAssetFromEvilHop(
+            new SurfaceAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("DECK_OF_SHIP")),
+                Name = "DECK_OF_SHIP"
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Surface);
         WriteSyntheticHip(w023Path, GameVersion.N100F, Platform.GameCube, [deckSurf]);
         var w023 = OpenRandomizable(w023Path, GameVersion.N100F, Platform.GameCube, 23);
         Assert.True(w023.Aghast1_PlungersOnDeck());

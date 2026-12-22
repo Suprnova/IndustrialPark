@@ -252,10 +252,6 @@ public class LegacyPromotionFormatProfileTests
         var storageHost = Archive.CreateAssetHostForStorage(CreateLegacyTrigger("TRIG_STORAGE", game), game, platform, protoProfile);
         VerifyPromotedTrigger(storageHost, protoProfile, retailLength);
 
-        // 2. CreateDefaultAssetHost
-        var defaultHost = Archive.CreateDefaultAssetHost(CreateLegacyTrigger("TRIG_DEFAULT", game), game, platform, protoProfile);
-        VerifyPromotedTrigger(defaultHost, protoProfile, retailLength);
-
         using var archive = CreateArchive(game, platform, protoProfile);
 
         // 3. AddNewAsset
@@ -290,10 +286,6 @@ public class LegacyPromotionFormatProfileTests
         // 1. CreateAssetHostForStorage
         var storageHost = Archive.CreateAssetHostForStorage(CreateLegacyBoulder("BOUL_STORAGE", game), game, platform, leftoverProfile);
         VerifyPromotedBoulder(storageHost, leftoverProfile, retailLength);
-
-        // 2. CreateDefaultAssetHost
-        var defaultHost = Archive.CreateDefaultAssetHost(CreateLegacyBoulder("BOUL_DEFAULT", game), game, platform, leftoverProfile);
-        VerifyPromotedBoulder(defaultHost, leftoverProfile, retailLength);
 
         using var archive = CreateArchive(game, platform, leftoverProfile);
 
@@ -337,10 +329,6 @@ public class LegacyPromotionFormatProfileTests
         var storageHost = Archive.CreateAssetHostForStorage(MakeLegacyUiBox("UIBOX_STORAGE", out int retailLen), game, platform, protoProfile);
         VerifyPromotedUiBox(storageHost, protoProfile, retailLen);
 
-        // 2. CreateDefaultAssetHost
-        var defaultHost = Archive.CreateDefaultAssetHost(MakeLegacyUiBox("UIBOX_DEFAULT", out _), game, platform, protoProfile);
-        VerifyPromotedUiBox(defaultHost, protoProfile, retailLen);
-
         using var archive = CreateArchive(game, platform, protoProfile);
 
         // 3. AddNewAsset
@@ -383,10 +371,6 @@ public class LegacyPromotionFormatProfileTests
         var storageHost = Archive.CreateAssetHostForStorage(MakeLegacyFlame("FLAME_STORAGE", out int retailLen), game, platform, protoProfile);
         VerifyPromotedFlameEmitter(storageHost, protoProfile, retailLen);
 
-        // 2. CreateDefaultAssetHost
-        var defaultHost = Archive.CreateDefaultAssetHost(MakeLegacyFlame("FLAME_DEFAULT", out _), game, platform, protoProfile);
-        VerifyPromotedFlameEmitter(defaultHost, protoProfile, retailLen);
-
         using var archive = CreateArchive(game, platform, protoProfile);
 
         // 3. AddNewAsset
@@ -415,7 +399,12 @@ public class LegacyPromotionFormatProfileTests
         };
 
         var emptyLegacy = new EmptyPayloadLegacyAsset("EMPTY_TRIG", AssetType.Trigger, game);
-        var host = Archive.CreateDefaultAssetHost(emptyLegacy, game, platform, protoProfile);
+        var host = Archive.CreateDefaultAssetHost(
+            AssetService.BuildAssetRecord(emptyLegacy, platform),
+            game,
+            platform,
+            out _,
+            protoProfile);
 
         Assert.True(host.IsEvilHopBacked);
         Assert.Null(host.LoadDiagnostic);
@@ -424,9 +413,10 @@ public class LegacyPromotionFormatProfileTests
 
         // Confirm default bytes were generated with protoProfile (shorter than retail default).
         var retailDefault = Archive.CreateDefaultAssetHost(
-            new EmptyPayloadLegacyAsset("EMPTY_TRIG_RETAIL", AssetType.Trigger, game),
+            AssetService.BuildAssetRecord(new EmptyPayloadLegacyAsset("EMPTY_TRIG_RETAIL", AssetType.Trigger, game), platform),
             game,
             platform,
+            out _,
             Serializer.Create(game, platform).Profile);
         Assert.True(host.ToAssetRecord().Data.Length < retailDefault.ToAssetRecord().Data.Length);
     }
@@ -453,13 +443,7 @@ public class LegacyPromotionFormatProfileTests
         Assert.True(storageHost.IsTransitionalLegacyBacked);
         Assert.Equal(protoProfile, storageHost.FormatProfile);
 
-        // 2. CreateDefaultAssetHost
-        var defaultHost = Archive.CreateDefaultAssetHost(MakeTruncatedUiBox("BAD_UIBOX_2"), game, platform, protoProfile);
-        Assert.False(defaultHost.IsEvilHopBacked);
-        Assert.True(defaultHost.IsTransitionalLegacyBacked);
-        Assert.Equal(protoProfile, defaultHost.FormatProfile);
-
-        // 3. AddMultipleAssetHosts
+        // 2. AddMultipleAssetHosts
         using var archive = CreateArchive(game, platform, protoProfile);
         var badMulti = MakeTruncatedUiBox("BAD_UIBOX_3");
         var legacyHost = AssetHost.FromLegacy(badMulti, platform, badMulti.alignment, retailProfile);

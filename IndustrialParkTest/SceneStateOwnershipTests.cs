@@ -517,32 +517,32 @@ public class SceneStateOwnershipTests
 
         var lkitA = Uninitialized<AssetLKIT>(0x4001u, AssetType.LightKit);
         var lkitB = Uninitialized<AssetLKIT>(0x4002u, AssetType.LightKit);
-        var envA = new AssetENV("ENV_A", "CAM_A") { assetID = 0x4011u, Object_LightKit = lkitA.assetID };
-        var envB = new AssetENV("ENV_B", "CAM_B") { assetID = 0x4012u, Object_LightKit = lkitB.assetID };
-        var envNone = new AssetENV("ENV_NONE", "CAM_NONE") { assetID = 0x4013u, Object_LightKit = 0 };
+        var envA = new EnvironmentAsset { Id = new AssetId(0x4011u), Name = "ENV_A", ObjectLightKitId = new AssetId(lkitA.assetID) };
+        var envB = new EnvironmentAsset { Id = new AssetId(0x4012u), Name = "ENV_B", ObjectLightKitId = new AssetId(lkitB.assetID) };
+        var envNone = new EnvironmentAsset { Id = new AssetId(0x4013u), Name = "ENV_NONE", ObjectLightKitId = new AssetId(0) };
 
         archiveA.AddNewAssetHost(AssetHost.FromLegacy(lkitA, archiveA.Platform), 0);
         archiveB.AddNewAssetHost(AssetHost.FromLegacy(lkitB, archiveB.Platform), 0);
-        archiveA.AddNewAssetHost(AssetHost.FromLegacy(envA, archiveA.Platform), 0);
+        archiveA.AddNewAssetHost(AssetHost.FromEvilHop(envA, GameVersion.BFBB, archiveA.Platform), 0);
         Assert.Same(lkitA, renderer.SceneState.SceneLightKit);
 
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(envB, archiveB.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromEvilHop(envB, GameVersion.BFBB, archiveB.Platform), 0);
         Assert.Same(lkitB, renderer.SceneState.SceneLightKit);
 
         // An ENV with Object_LightKit = 0 clears active light kit while present, then restores envB on removal.
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(envNone, archiveB.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromEvilHop(envNone, GameVersion.BFBB, archiveB.Platform), 0);
         Assert.Null(renderer.SceneState.SceneLightKit);
         Assert.Null(renderer.SceneState.ActiveLightKitState);
 
-        archiveB.RemoveAsset(envNone.assetID);
+        archiveB.RemoveAsset(envNone.Id.Value);
         Assert.Same(lkitB, renderer.SceneState.SceneLightKit);
 
         // Removing envB falls back to remaining active envA (lkitA).
-        archiveB.RemoveAsset(envB.assetID);
+        archiveB.RemoveAsset(envB.Id.Value);
         Assert.Same(lkitA, renderer.SceneState.SceneLightKit);
 
         // Removing envA falls back to remaining active LKIT stack (lkitB was added after lkitA).
-        archiveA.RemoveAsset(envA.assetID);
+        archiveA.RemoveAsset(envA.Id.Value);
         Assert.Same(lkitB, renderer.SceneState.SceneLightKit);
 
         // Removing both LKITs clears active light kit completely.
@@ -620,11 +620,11 @@ public class SceneStateOwnershipTests
 
         var targetLkit = Uninitialized<AssetLKIT>(0x4201u, AssetType.LightKit);
         var unrelatedLkit = Uninitialized<AssetLKIT>(0x4202u, AssetType.LightKit);
-        var env = new AssetENV("ENV_CROSS", "CAM_CROSS") { assetID = 0x4211u, Object_LightKit = targetLkit.assetID };
-        var envZero = new AssetENV("ENV_ZERO", "CAM_ZERO") { assetID = 0x4212u, Object_LightKit = 0 };
+        var env = new EnvironmentAsset { Id = new AssetId(0x4211u), Name = "ENV_CROSS", ObjectLightKitId = new AssetId(targetLkit.assetID) };
+        var envZero = new EnvironmentAsset { Id = new AssetId(0x4212u), Name = "ENV_ZERO", ObjectLightKitId = new AssetId(0) };
 
         // Add ENV in archiveEnv before target LKIT exists in archiveLkit.
-        archiveEnv.AddNewAssetHost(AssetHost.FromLegacy(env, archiveEnv.Platform), 0);
+        archiveEnv.AddNewAssetHost(AssetHost.FromEvilHop(env, GameVersion.BFBB, archiveEnv.Platform), 0);
         Assert.Null(renderer.SceneState.SceneLightKit);
         Assert.Null(renderer.SceneState.ActiveLightKitState);
 
@@ -649,7 +649,7 @@ public class SceneStateOwnershipTests
         Assert.Equal(targetLkit.assetID, renderer.SceneState.ActiveLightKitState?.AssetID);
 
         // Object_LightKit == 0 suppresses lighting even when another LKIT loads afterward.
-        archiveEnv.AddNewAssetHost(AssetHost.FromLegacy(envZero, archiveEnv.Platform), 0);
+        archiveEnv.AddNewAssetHost(AssetHost.FromEvilHop(envZero, GameVersion.BFBB, archiveEnv.Platform), 0);
         Assert.Null(renderer.SceneState.SceneLightKit);
         Assert.Null(renderer.SceneState.ActiveLightKitState);
 
@@ -659,7 +659,7 @@ public class SceneStateOwnershipTests
         Assert.Null(renderer.SceneState.ActiveLightKitState);
 
         // Removing envZero restores env's target light kit.
-        archiveEnv.RemoveAsset(envZero.assetID);
+        archiveEnv.RemoveAsset(envZero.Id.Value);
         Assert.Same(targetLkit, renderer.SceneState.SceneLightKit);
     }
 

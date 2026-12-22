@@ -344,9 +344,9 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
     [Fact]
     public void EnsurePreferredHost_SkipsUntypedDynamicKind_And_SetDeltaToDriven_AvoidsUnrelatedDecode()
     {
-        // 1. Incredibles Enemy:SB:Standard is Untyped in EvilHop 0.9.0 -> EnsurePreferredHost returns legacy host directly.
+        // 1. Incredibles Enemy:IN2:Rat is Untyped in EvilHop 0.9.0 -> EnsurePreferredHost returns legacy host directly.
         var incPath = Path.Combine(tempRoot, "inc_untyped.hip");
-        var incEnemy = new DynaEnemyStandard("INC_ENEMY", AssetTemplate.Fogger_Desert, new SharpVector3(1f, 2f, 3f), 0);
+        var incEnemy = new DynaEnemyIN2Rat("INC_ENEMY", new SharpVector3(1f, 2f, 3f));
         WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [incEnemy]);
 
         var incArchive = OpenRandomizable(incPath, GameVersion.Incredibles, Platform.GameCube, 12);
@@ -529,19 +529,35 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
     }
 
     [Fact]
-    public void ShuffleBoxDynaTypes_And_ShuffleEnemyDynaTypes_CommitLegacyFallbackMutations()
+    public void ShuffleBoxDynaTypes_And_ShuffleEnemyDynaTypes_CommitEvilHopMutations()
     {
-        var path = Path.Combine(tempRoot, "inc_fallback_commits.hip");
-        var crate = new DynaEnemySupplyCrate("CRATE_01", AssetTemplate.Wood_Crate, new SharpVector3(1f, 2f, 3f));
-        var enemy = new DynaEnemyStandard("ENEMY_01", AssetTemplate.Fogger_Desert, new SharpVector3(4f, 5f, 6f), 0);
+        var path = Path.Combine(tempRoot, "tssm_enemy_commits.hip");
+        var crateModel = new EnemySBSupplyCrateDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("CRATE_01")),
+            Name = "CRATE_01",
+            Position = new Vector3(1f, 2f, 3f)
+        };
+        crateModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemySupplyCrateType.crate_wood_bind);
+        var crate = CreateRawAssetFromEvilHop(crateModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
+
+        var enemyModel = new EnemySBStandardDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("ENEMY_01")),
+            Name = "ENEMY_01",
+            Position = new Vector3(4f, 5f, 6f)
+        };
+        enemyModel.Physical.ModelId = new EvilHop.Common.AssetId((uint)EnemyStandardType.fogger_de_bind);
+        var enemy = CreateRawAssetFromEvilHop(enemyModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dynamic);
+
         // Include stub model assets and empty utility/enemy import hips so ImportCrateType / ImportEnemyType succeed headlessly.
         var crateWoodModel = new AssetWithData("crate_wood_bind", AssetType.ModelInfo, []) { assetID = (uint)EnemySupplyCrateType.crate_wood_bind };
         var enemyFoggerDeModel = new AssetWithData("fogger_de_bind", AssetType.ModelInfo, []) { assetID = (uint)EnemyStandardType.fogger_de_bind };
-        WriteSyntheticHip(path, GameVersion.Incredibles, Platform.GameCube, [crate, enemy, crateWoodModel, enemyFoggerDeModel]);
-        WriteSyntheticHip(Path.Combine(tempRoot, "MovieGame", "GameCube", "Utility", "crate_wood.hip"), GameVersion.Incredibles, Platform.GameCube, []);
-        WriteSyntheticHip(Path.Combine(tempRoot, "MovieGame", "GameCube", "Enemies", "fogger_desert.HIP"), GameVersion.Incredibles, Platform.GameCube, []);
+        WriteSyntheticHip(path, GameVersion.TSSM, Platform.GameCube, [crate, enemy, crateWoodModel, enemyFoggerDeModel]);
+        WriteSyntheticHip(Path.Combine(tempRoot, "MovieGame", "GameCube", "Utility", "crate_wood.hip"), GameVersion.TSSM, Platform.GameCube, []);
+        WriteSyntheticHip(Path.Combine(tempRoot, "MovieGame", "GameCube", "Enemies", "fogger_desert.HIP"), GameVersion.TSSM, Platform.GameCube, []);
 
-        var archive = OpenRandomizable(path, GameVersion.Incredibles, Platform.GameCube, 99);
+        var archive = OpenRandomizable(path, GameVersion.TSSM, Platform.GameCube, 99);
         int crateChanged = 0;
         int enemyChanged = 0;
         archive.GetHost(crate.assetID).AssetPropertyChanged += _ => crateChanged++;
@@ -587,15 +603,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         settings.TikiProbabilities.StoneTiki = 0;
 
         Assert.True(archive.Randomize(settings));
-        Assert.True(crateChanged > 0, "Legacy DynaEnemySupplyCrate mutation must be committed.");
-        Assert.True(enemyChanged > 0, "Legacy DynaEnemyStandard mutation must be committed.");
+        Assert.True(crateChanged > 0, "EvilHop EnemySBSupplyCrateDynamicAsset mutation must be committed.");
+        Assert.True(enemyChanged > 0, "EvilHop EnemySBStandardDynamicAsset mutation must be committed.");
 
         // Also test non-veryRandom branch (Enemies_Allow_Any_Type = false).
         enemyChanged = 0;
         settings.Tiki_Types = false;
         settings.Enemies_Allow_Any_Type = false;
         Assert.True(archive.Randomize(settings));
-        Assert.True(enemyChanged > 0, "Legacy DynaEnemyStandard non-veryRandom mutation must be committed.");
+        Assert.True(enemyChanged > 0, "EvilHop EnemySBStandardDynamicAsset non-veryRandom mutation must be committed.");
     }
 
     [Fact]
@@ -638,15 +654,21 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         // 1. RandomizeDisco on EvilHop DiscoFloorAsset
         var discoPath = Path.Combine(tempRoot, "disco.hip");
         var discoOut = Path.Combine(tempRoot, "disco_out.hip");
-        var dsco = new AssetDSCO("DISCO_01")
+        var dscoModel = new DiscoFloorAsset
         {
-            AmountOfTiles = 8,
-            Patterns =
-            [
-                new DiscoPattern(8),
-                new DiscoPattern(8)
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("DISCO_01")),
+            Name = "DISCO_01"
         };
+        var state0 = new DiscoFloorAsset.State();
+        var state1 = new DiscoFloorAsset.State();
+        for (int t = 0; t < 8; t++)
+        {
+            state0.Tiles.Add(DiscoFloorAsset.TileState.Off);
+            state1.Tiles.Add(DiscoFloorAsset.TileState.Off);
+        }
+        dscoModel.States.Add(state0);
+        dscoModel.States.Add(state1);
+        var dsco = CreateRawAssetFromEvilHop(dscoModel, GameVersion.BFBB, Platform.GameCube, AssetType.DiscoFloor);
         WriteSyntheticHip(discoPath, GameVersion.BFBB, Platform.GameCube, [dsco]);
         var discoArchive = OpenRandomizable(discoPath, GameVersion.BFBB, Platform.GameCube, 55);
         discoArchive.CommitAssetHost(discoArchive.GetAssetHost(dsco.assetID));

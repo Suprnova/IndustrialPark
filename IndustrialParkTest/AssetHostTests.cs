@@ -98,9 +98,13 @@ public sealed class AssetHostTests
     [InlineData(Platform.GameCube)]
     public void FromRecord_HostsTssmEnemySBDynamicsWithEvilHop070_AndFallsBackToLegacyOnIncredibles(Platform platform)
     {
-        var legacyEnemy = new DynaEnemyStandard("TEST_FOGGER", AssetTemplate.Fogger_GoofyGoober, default, 0u);
-        legacyEnemy.SetGame(GameVersion.TSSM);
-        var tssmRecord = AssetService.BuildAssetRecord(legacyEnemy, platform);
+        var templateHost = AssetFactory.GenerateTemplateHosts(
+            GameVersion.TSSM,
+            platform,
+            _ => false,
+            AssetTemplate.Fogger_GoofyGoober,
+            "TEST_FOGGER")[0];
+        var tssmRecord = templateHost.ToAssetRecord(GameVersion.TSSM, platform);
 
         var tssmHost = AssetHost.FromRecord(
             tssmRecord,
@@ -133,8 +137,8 @@ public sealed class AssetHostTests
         Assert.False(incrediblesHost.IsEvilHopBacked);
         Assert.True(incrediblesHost.IsTransitionalLegacyBacked);
         Assert.Equal(SupportState.Untyped, incrediblesHost.SupportState);
-        Assert.True(incrediblesHost.TryGetLegacyAsset<DynaEnemyStandard>(out var bridgedLegacyEnemy));
-        Assert.Equal(EnemyStandardType.fogger_gg_bind, bridgedLegacyEnemy.EnemyType);
+        Assert.True(incrediblesHost.TryGetLegacyAsset<DynaGeneric>(out var bridgedLegacyDyna));
+        Assert.Equal(DynamicKind.EnemySBStandard, bridgedLegacyDyna.Type);
     }
 
     [Fact]

@@ -36,15 +36,15 @@ public class EditorDialogOptimizationTests
         singleArray.SetValue(wrappedSingle, 0);
         Assert.Equal((AssetSingle)0f, (AssetSingle)singleArray.GetValue(0));
 
-        var tileState = CollectionEditor.CreateDefaultItem(typeof(DiscoTileState), GameVersion.BFBB);
-        Assert.IsType<DiscoTileState>(tileState);
-        Assert.Equal(DiscoTileState.Off, (DiscoTileState)tileState);
+        var tileState = CollectionEditor.CreateDefaultItem(typeof(PiptCullMode), GameVersion.BFBB);
+        Assert.IsType<PiptCullMode>(tileState);
+        Assert.Equal(PiptCullMode.Unknown, (PiptCullMode)tileState);
         var wrappedTileState = CollectionEditor.WrapItemIfNeeded(tileState, isGenericAssetData: false);
-        Assert.IsType<DiscoTileState>(wrappedTileState);
+        Assert.IsType<PiptCullMode>(wrappedTileState);
 
-        var tileArray = Array.CreateInstance(typeof(DiscoTileState), 1);
+        var tileArray = Array.CreateInstance(typeof(PiptCullMode), 1);
         tileArray.SetValue(wrappedTileState, 0);
-        Assert.Equal(DiscoTileState.Off, (DiscoTileState)tileArray.GetValue(0));
+        Assert.Equal(PiptCullMode.Unknown, (PiptCullMode)tileArray.GetValue(0));
     }
 
     [Fact]
@@ -87,10 +87,10 @@ public class EditorDialogOptimizationTests
         var none = CollectionEditor.FilterItems(items, "999");
         Assert.Empty(none);
 
-        var namedItems = new List<object> { DiscoTileState.Off, DiscoTileState.On, DiscoTileState.Random };
-        var caseInsensitive = CollectionEditor.FilterItems(namedItems, "rand");
+        var namedItems = new List<object> { PiptCullMode.Unknown, PiptCullMode.None, PiptCullMode.BackThenFront };
+        var caseInsensitive = CollectionEditor.FilterItems(namedItems, "front");
         Assert.Single(caseInsensitive);
-        Assert.Equal(DiscoTileState.Random, caseInsensitive[0]);
+        Assert.Equal(PiptCullMode.BackThenFront, caseInsensitive[0]);
     }
 
     [Theory]
