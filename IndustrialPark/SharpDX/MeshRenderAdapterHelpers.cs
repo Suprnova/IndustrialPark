@@ -2,6 +2,7 @@ using RenderWareFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -217,24 +218,32 @@ internal static class MeshRenderAdapterHelpers
         gpuResources = renderer.GpuResources ?? gpuResources;
         if (triangles != null && triangles.Count > 0 && !vertices.IsEmpty)
         {
-            var indices = new int[checked(triangles.Count * 3)];
-            int writeIndex = 0;
-            for (int i = 0; i < triangles.Count; i++)
+            int indexCount = checked(triangles.Count * 3);
+            int[] indices = ArrayPool<int>.Shared.Rent(indexCount);
+            try
             {
-                var t = triangles[i];
-                indices[writeIndex++] = t.vertex1;
-                indices[writeIndex++] = t.vertex2;
-                indices[writeIndex++] = t.vertex3;
-            }
+                int writeIndex = 0;
+                for (int i = 0; i < triangles.Count; i++)
+                {
+                    var t = triangles[i];
+                    indices[writeIndex++] = t.vertex1;
+                    indices[writeIndex++] = t.vertex2;
+                    indices[writeIndex++] = t.vertex3;
+                }
 
-            var mesh = SharpMesh.Create(
-                renderer.device,
-                vertices,
-                indices.AsSpan(),
-                new List<SharpSubSet> { new SharpSubSet(0, indices.Length, texture) },
-                SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-            renderer.GpuResources.SetMesh(assetId, mesh);
-            Volatile.Write(ref registeredMesh, mesh);
+                var mesh = SharpMesh.Create(
+                    renderer.device,
+                    vertices,
+                    indices.AsSpan(0, indexCount),
+                    new List<SharpSubSet> { new SharpSubSet(0, indexCount, texture) },
+                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
+                renderer.GpuResources.SetMesh(assetId, mesh);
+                Volatile.Write(ref registeredMesh, mesh);
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(indices);
+            }
         }
         else
         {
