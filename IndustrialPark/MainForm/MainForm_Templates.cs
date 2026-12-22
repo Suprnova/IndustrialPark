@@ -1,13 +1,16 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
 
 public partial class MainForm
 {
+    private UserTemplateManager.TemplateRefreshCoordinator userTemplateRefreshCoordinator;
     private void UnselectTemplateButtons()
     {
         foreach (var i in templateButtons)
@@ -65,7 +68,42 @@ public partial class MainForm
         item.Checked = true;
     }
 
-    public void UpdateUserTemplateComboBox()
+    internal static void ApplyUserTemplateNames(
+        IReadOnlyList<string> names,
+        Action clearItems,
+        Action<string> addItem,
+        Func<int> getWidth,
+        Action<int> setWidth)
+    {
+        clearItems();
+
+        if (names == null || names.Count == 0)
+            return;
+
+        int initialWidth = getWidth();
+        int maxWidth = initialWidth;
+
+        for (int i = 0; i < names.Count; i++)
+        {
+            string fileName = names[i];
+            addItem(fileName);
+
+            int candidateWidth = 8 * fileName.Length;
+            if (candidateWidth > maxWidth)
+                maxWidth = candidateWidth;
+        }
+
+        if (maxWidth > initialWidth)
+            setWidth(maxWidth);
+    }
+
+    public void ApplyUserTemplateNames(IReadOnlyList<string> names)
+    {
+        userTemplateRefreshCoordinator?.NextGeneration();
+        ApplyUserTemplateNamesInternal(names);
+    }
+
+    private void ApplyUserTemplateNamesInternal(IReadOnlyList<string> names)
     {
         if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
             return;
@@ -73,24 +111,47 @@ public partial class MainForm
         toolStripComboBoxUserTemplate.BeginUpdate();
         try
         {
-            toolStripComboBoxUserTemplate.Items.Clear();
-
-            var listResult = UserTemplateManager.TryListTemplateNames(UserTemplateManager.UserTemplatesFolder);
-            if (!listResult.Success)
-                return;
-
-            foreach (string fileName in listResult.Value)
-            {
-                toolStripComboBoxUserTemplate.Items.Add(fileName);
-
-                if (toolStripComboBoxUserTemplate.Size.Width < 8 * fileName.Length)
-                    toolStripComboBoxUserTemplate.Size = new Size(8 * fileName.Length, toolStripComboBoxUserTemplate.Size.Height);
-            }
+            ApplyUserTemplateNames(
+                names,
+                clearItems: () => toolStripComboBoxUserTemplate.Items.Clear(),
+                addItem: fileName => toolStripComboBoxUserTemplate.Items.Add(fileName),
+                getWidth: () => toolStripComboBoxUserTemplate.Size.Width,
+                setWidth: width => toolStripComboBoxUserTemplate.Size = new Size(width, toolStripComboBoxUserTemplate.Size.Height));
         }
         finally
         {
             toolStripComboBoxUserTemplate.EndUpdate();
         }
+    }
+
+    public void UpdateUserTemplateComboBox()
+    {
+        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+            return;
+
+        _ = UpdateUserTemplateComboBoxAsync();
+    }
+
+    internal Task UpdateUserTemplateComboBoxAsync()
+    {
+        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+            return Task.CompletedTask;
+
+        var coordinator = userTemplateRefreshCoordinator ??= new UserTemplateManager.TemplateRefreshCoordinator();
+        string folder = UserTemplateManager.UserTemplatesFolder;
+
+        return coordinator.RefreshAsync(
+            listTemplatesAsync: () => Task.Run(() => UserTemplateManager.EnsureAndListTemplateNames(folder)),
+            isDisposed: () => IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed,
+            applyResult: listResult =>
+            {
+                string[] names = listResult.Success ? listResult.Value : [];
+                ApplyUserTemplateNamesInternal(names);
+
+                var templateManager = Program.UserTemplateManager;
+                if (templateManager != null && !templateManager.IsDisposed && !templateManager.Disposing)
+                    templateManager.ApplyTemplateNames(names);
+            });
     }
 
     private void SetTemplateCase(TemplateNameCase templateCase)
@@ -100,7 +161,8 @@ public partial class MainForm
             item.Checked = (TemplateNameCase)item.Tag == templateCase;
     }
 
-    private void userTemplateToolStripMenuItem_Click(object sender, EventArgs e) => UpdateUserTemplateComboBox();
+    private async void userTemplateToolStripMenuItem_Click(object sender, EventArgs e) =>
+        await UpdateUserTemplateComboBoxAsync();
 
     private void toolStripComboBoxUserTemplate_SelectedIndexChanged(object sender, EventArgs e)
     {
