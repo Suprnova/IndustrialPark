@@ -247,6 +247,7 @@ public sealed partial class ArchiveImportExportCoordinator
                 return;
 
             List<AssetHost> hosts;
+            string layerWarningMessage = null;
             using (beginTransactionScope())
             {
                 if (result.AssetType == AssetType.JSP)
@@ -276,9 +277,7 @@ public sealed partial class ArchiveImportExportCoordinator
                     LayerType requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
                     if (!targetArchive.AutoLayers && targetArchive.GetLayerTypeGeneric(layerIndex) != requiredType)
                     {
-                        showLayerWarning?.Invoke($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
-                        if (ct.IsCancellationRequested || !CanContinue(targetArchive))
-                            return;
+                        layerWarningMessage = $"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.";
                         layerIndex = targetArchive.GetOrCreateLayerOfType(requiredType);
                     }
 
@@ -303,6 +302,8 @@ public sealed partial class ArchiveImportExportCoordinator
             if (result.AssetType == AssetType.JSP)
                 updateKind |= EditorUpdateKind.WorkspaceUi | EditorUpdateKind.SceneMatrices;
             onEditorUpdate?.Invoke(updateKind);
+            if (layerWarningMessage != null && !ct.IsCancellationRequested && CanContinue(targetArchive))
+                showLayerWarning?.Invoke(layerWarningMessage);
             imported = true;
         }, operationName: "Import Models");
 

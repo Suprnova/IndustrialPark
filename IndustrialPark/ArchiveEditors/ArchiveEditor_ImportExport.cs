@@ -79,7 +79,7 @@ public partial class ArchiveEditor
                 canShowUi: () => CanContinueAsyncOperation(targetArchive)),
             getSelectedLayerIndex: () => SelectedLayerIndex,
             removeAssets: RemoveAssets,
-            showLayerWarning: message => MessageBox.Show(message),
+            showLayerWarning: message => MessageBox.Show(this, message),
             setSelectedHosts: hosts => SetSelectedHosts(hosts),
             setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
             onEditorUpdate: OnEditorUpdate);
