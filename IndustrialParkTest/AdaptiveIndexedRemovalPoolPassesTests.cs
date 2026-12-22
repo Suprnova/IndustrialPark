@@ -544,6 +544,123 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
     }
 
     [Theory]
+    [InlineData(false, 200, 1101)]
+    [InlineData(true, 200, 1102)]
+    public void BfbbVillainPass_ShuffleVilTypes_EnemyPool_MatchesOracle_AndDeduplicatesImportChecks(
+        bool veryRandom,
+        int count,
+        int seed)
+    {
+        var npcPool = new[]
+        {
+            NpcType_BFBB.robot_0a_fodder_bind,
+            NpcType_BFBB.ham_bind,
+            NpcType_BFBB.robot_tar_bind,
+            NpcType_BFBB.g_love_bind,
+            NpcType_BFBB.robot_sleepytime_bind
+        };
+
+        var ctx = new FakePassArchiveContext
+        {
+            Game = GameVersion.BFBB,
+            LevelName = "hb01",
+            Random = new Random(seed)
+        };
+
+        foreach (var npc in npcPool)
+        {
+            string minfName = npc == NpcType_BFBB.robot_sleepytime_bind
+                ? "robot_sleepy-time_bind.MINF"
+                : npc + ".MINF";
+            ctx.AddDummyAsset(BKDRHash.Calculate(minfName), minfName);
+        }
+
+        var villains = new List<(VillainAsset Asset, NpcType_BFBB InitialType, uint InitialModel)>(count);
+        for (int i = 0; i < count; i++)
+        {
+            var initialType = npcPool[i % npcPool.Length];
+            uint initialModel = (uint)(0x60000 + i);
+            var vil = new VillainAsset
+            {
+                Id = new AssetId((uint)(0x31000 + i)),
+                Name = $"ENEMY_{i:D4}",
+                NpcModelId = new AssetId((uint)initialType)
+            };
+            vil.Physical.ModelId = new AssetId(initialModel);
+            ctx.AddHost(AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube));
+            villains.Add((vil, initialType, initialModel));
+        }
+
+        var chooseFrom = npcPool.ToList();
+        var setTo = npcPool.ToList();
+
+        var importService = new RandomizerHipImportService(ctx);
+        var pass = new BfbbVillainPass(ctx, importService);
+        Assert.True(pass.ShuffleVilTypes(chooseFrom, setTo, mixModels: false, veryRandom: veryRandom, enemies: true));
+
+        Assert.Equal(0, ctx.CommitAssetHostCallCount);
+        Assert.Equal(1, ctx.CommitAssetHostsCallCount);
+        Assert.Equal(count, ctx.CommittedHosts.Count);
+        Assert.InRange(ctx.ContainsAssetCallCount, 1, npcPool.Length);
+
+        var oracleRng = new Random(seed);
+        var oracleTypes = villains.Select(v => v.InitialType).ToList();
+        var oracleModels = villains.Select(v => v.InitialModel).ToList();
+        var expectedTypes = new NpcType_BFBB[count];
+        var expectedModels = new uint[count];
+
+        for (int i = 0; i < count; i++)
+        {
+            int vilTypesIndex = oracleRng.Next(0, oracleTypes.Count);
+            var nextType = veryRandom ? setTo[oracleRng.Next(0, setTo.Count)] : oracleTypes[vilTypesIndex];
+            uint nextModelId = veryRandom
+                ? BKDRHash.Calculate(nextType == NpcType_BFBB.robot_sleepytime_bind
+                    ? "robot_sleepy-time_bind.MINF"
+                    : nextType + ".MINF")
+                : oracleModels[vilTypesIndex];
+
+            expectedTypes[i] = nextType;
+            expectedModels[i] = nextModelId;
+
+            oracleTypes.RemoveAt(vilTypesIndex);
+            oracleModels.RemoveAt(vilTypesIndex);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            Assert.Equal((uint)expectedTypes[i], villains[i].Asset.NpcModelId.Value);
+            Assert.Equal(expectedModels[i], villains[i].Asset.Physical.ModelId.Value);
+        }
+
+        Assert.Equal(oracleRng.Next(), ctx.Random.Next());
+    }
+
+    [Fact]
+    public void BfbbVillainPass_ShuffleVilTypes_EmptyChooseFromOrNoMatchingHosts_ReturnsFalseWithoutCommit()
+    {
+        var ctx = new FakePassArchiveContext
+        {
+            Game = GameVersion.BFBB,
+            LevelName = "hb01",
+            Random = new Random(123)
+        };
+
+        var vil = new VillainAsset
+        {
+            Id = new AssetId(0x32001),
+            Name = "VIL_ONLY",
+            NpcModelId = new AssetId((uint)NpcType_BFBB.ham_bind)
+        };
+        ctx.AddHost(AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube));
+
+        var pass = new BfbbVillainPass(ctx, new RandomizerHipImportService(ctx));
+        Assert.False(pass.ShuffleVilTypes([], [NpcType_BFBB.ham_bind], false, true, true));
+        Assert.False(pass.ShuffleVilTypes([NpcType_BFBB.robot_tar_bind], [NpcType_BFBB.ham_bind], false, true, true));
+        Assert.Equal(0, ctx.CommitAssetHostsCallCount);
+        Assert.Equal(0, ctx.ContainsAssetCallCount);
+    }
+
+    [Theory]
     [InlineData(20, 1001)]
     [InlineData(2100, 1002)]
     public void WorldGameplayPass_ShuffleCameras_MatchesOracle(int count, int seed)
@@ -950,6 +1067,7 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
         public List<AssetHost> CommittedHosts { get; } = new();
         public int CommitAssetHostCallCount { get; private set; }
         public int CommitAssetHostsCallCount { get; private set; }
+        public int ContainsAssetCallCount { get; private set; }
 
         public GameVersion Game { get; set; } = GameVersion.BFBB;
         public Platform Platform { get; set; } = Platform.GameCube;
@@ -987,7 +1105,11 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
             return false;
         }
 
-        public bool ContainsAsset(uint assetId) => hostsById.ContainsKey(assetId);
+        public bool ContainsAsset(uint assetId)
+        {
+            ContainsAssetCallCount++;
+            return hostsById.ContainsKey(assetId);
+        }
         public bool ContainsAssetWithType(AssetType assetType) => hostList.Any(h => h.AssetType == assetType);
         public bool ContainsAssetWithType(AssetKind kind) => hostList.Any(h => h.AssetKind == kind);
         public AssetHost GetAssetHost(uint assetId) => hostsById[assetId];

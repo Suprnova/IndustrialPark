@@ -65,6 +65,9 @@ namespace IndustrialPark.Randomizer
             if (context.Game != GameVersion.BFBB || !settings.Enemy_Types || !context.ContainsAssetWithType(AssetType.Villain))
                 return false;
 
+            bool arfAllowed = ArfAllowed();
+            bool tubeletsAllowed = TubeletsAllowed();
+
             List<NpcType_BFBB> chooseFrom = new List<NpcType_BFBB>(16);
             if (settings.EnemyProbabilities.Fodder >= 0)
                 chooseFrom.Add(NpcType_BFBB.robot_0a_fodder_bind);
@@ -80,9 +83,9 @@ namespace IndustrialPark.Randomizer
                 chooseFrom.Add(NpcType_BFBB.robot_4a_monsoon_bind);
             if (settings.EnemyProbabilities.Sleepytime >= 0)
                 chooseFrom.Add(NpcType_BFBB.robot_sleepytime_bind);
-            if (settings.EnemyProbabilities.Arf >= 0 && ArfAllowed())
+            if (settings.EnemyProbabilities.Arf >= 0 && arfAllowed)
                 chooseFrom.Add(NpcType_BFBB.robot_arf_bind);
-            if (settings.EnemyProbabilities.Tubelets >= 0 && TubeletsAllowed())
+            if (settings.EnemyProbabilities.Tubelets >= 0 && tubeletsAllowed)
                 chooseFrom.Add(NpcType_BFBB.tubelet_bind);
             if (settings.EnemyProbabilities.Slick >= 0)
                 chooseFrom.Add(NpcType_BFBB.robot_9a_bind);
@@ -108,10 +111,10 @@ namespace IndustrialPark.Randomizer
                 setTo.Add(NpcType_BFBB.robot_4a_monsoon_bind);
             for (int i = 0; i < settings.EnemyProbabilities.Sleepytime; i++)
                 setTo.Add(NpcType_BFBB.robot_sleepytime_bind);
-            if (ArfAllowed())
+            if (arfAllowed)
                 for (int i = 0; i < settings.EnemyProbabilities.Arf; i++)
                     setTo.Add(NpcType_BFBB.robot_arf_bind);
-            if (TubeletsAllowed())
+            if (tubeletsAllowed)
                 for (int i = 0; i < settings.EnemyProbabilities.Tubelets; i++)
                     setTo.Add(NpcType_BFBB.tubelet_bind);
             for (int i = 0; i < settings.EnemyProbabilities.Slick; i++)
@@ -202,28 +205,55 @@ namespace IndustrialPark.Randomizer
                 }
             }
 
-            if (setTo.Count == 0)
+            if (setTo.Count == 0 || chooseFrom.Count == 0)
                 return false;
 
-            var vilHosts = context.GetHostsByType(AssetType.Villain)
-                .Where(h => TryGetVillainNpcType(h, out var npcType) && chooseFrom.Contains(npcType))
-                .ToList();
+            var allVillainHosts = context.GetHostsByType(AssetType.Villain);
+            if (allVillainHosts.Count == 0)
+                return false;
 
-            var vilTypes = new NpcType_BFBB[vilHosts.Count];
-            var models = new uint[vilHosts.Count];
-            for (int i = 0; i < vilHosts.Count; i++)
+            var chooseFromSet = new HashSet<NpcType_BFBB>(chooseFrom);
+            var vilHosts = new List<AssetHost>(allVillainHosts.Count);
+            var villains = new List<VillainAsset>(allVillainHosts.Count);
+            var vilTypes = new NpcType_BFBB[allVillainHosts.Count];
+            var models = new uint[allVillainHosts.Count];
+
+            for (int i = 0; i < allVillainHosts.Count; i++)
             {
-                vilTypes[i] = TryGetVillainNpcType(vilHosts[i], out var npcType) ? npcType : default;
-                models[i] = TryGetVillainModelId(vilHosts[i], out var modelId) ? modelId : 0u;
+                var host = allVillainHosts[i];
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
+                {
+                    var npcType = (NpcType_BFBB)vil.NpcModelId.Value;
+                    if (chooseFromSet.Contains(npcType))
+                    {
+                        int matchedIndex = vilHosts.Count;
+                        vilHosts.Add(host);
+                        villains.Add(vil);
+                        vilTypes[matchedIndex] = npcType;
+                        models[matchedIndex] = vil.Physical.ModelId.Value;
+                    }
+                }
+            }
+
+            if (vilHosts.Count == 0)
+                return false;
+
+            if (vilHosts.Count < vilTypes.Length)
+            {
+                Array.Resize(ref vilTypes, vilHosts.Count);
+                Array.Resize(ref models, vilHosts.Count);
             }
 
             var vilTypesPool = new IndexedRemovalPool<NpcType_BFBB>(vilTypes);
             var modelsPool = new IndexedRemovalPool<uint>(models);
+            var importedTypes = new HashSet<NpcType_BFBB>();
 
-            foreach (var host in vilHosts)
+            for (int i = 0; i < vilHosts.Count; i++)
             {
-                if (TryGetVillainNpcType(host, out var currentType) &&
-                    (currentType == NpcType_BFBB.robot_arf_bind || currentType == NpcType_BFBB.tubelet_bind))
+                var host = vilHosts[i];
+                var vil = villains[i];
+                var currentType = (NpcType_BFBB)vil.NpcModelId.Value;
+                if (currentType == NpcType_BFBB.robot_arf_bind || currentType == NpcType_BFBB.tubelet_bind)
                 {
                     VillainChildLifecycleHelper.KillKids(context, host);
                 }
@@ -236,26 +266,26 @@ namespace IndustrialPark.Randomizer
 
                 var nextType = veryRandom ? setTo[context.Random.Next(0, setTo.Count)] : pulledType;
                 uint nextModelId = enemies && veryRandom
-                    ? BKDRHash.Calculate(nextType == NpcType_BFBB.robot_sleepytime_bind
-                        ? "robot_sleepy-time_bind.MINF"
-                        : nextType + ".MINF")
+                    ? RandomizerHipImportService.GetBfbbNpcMinfHash(nextType)
                     : pulledModelId;
 
-                SetVillainTypeAndModel(host, nextType, nextModelId);
+                vil.NpcModelId = new AssetId((uint)nextType);
+                vil.Physical.ModelId = new AssetId(nextModelId);
 
                 if (nextType == NpcType_BFBB.robot_arf_bind || nextType == NpcType_BFBB.tubelet_bind)
                     VillainChildLifecycleHelper.CreateKids(context, host);
 
-                hipImportService.ImportNpcFile(nextType);
+                if (importedTypes.Add(nextType))
+                    hipImportService.ImportNpcFile(nextType);
             }
 
             context.CommitAssetHosts(vilHosts);
-            return vilHosts.Count != 0;
+            return true;
         }
 
-        private bool ArfAllowed() => !new[] { "hb07", "bb02", "rb01", "sm03" }.Contains(context.LevelName);
+        private bool ArfAllowed() => context.LevelName is not ("hb07" or "bb02" or "rb01" or "sm03");
 
-        private bool TubeletsAllowed() => !new[] { "jf01", "jf02", "jf03", "bb02", "gl01", "rb01", "sm03", "db04" }.Contains(context.LevelName);
+        private bool TubeletsAllowed() => context.LevelName is not ("jf01" or "jf02" or "jf03" or "bb02" or "gl01" or "rb01" or "sm03" or "db04");
 
         private static bool TryGetVillainNpcType(AssetHost host, out NpcType_BFBB npcType)
         {
@@ -279,15 +309,6 @@ namespace IndustrialPark.Randomizer
 
             modelId = 0;
             return false;
-        }
-
-        private static void SetVillainTypeAndModel(AssetHost host, NpcType_BFBB npcType, uint modelId)
-        {
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
-            {
-                vil.NpcModelId = new AssetId((uint)npcType);
-                vil.Physical.ModelId = new AssetId(modelId);
-            }
         }
     }
 }
