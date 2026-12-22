@@ -892,4 +892,165 @@ public class MainFormAsyncLifecycleCoordinatorTests
         Assert.True(coordinator.IsShutdownRequested);
         Assert.Equal(ShutdownState.Closing, coordinator.State);
     }
+
+    [Fact]
+    public async Task EvaluateFormClosing_WhenWorkspaceActionRunning_RejectsNonOsCloseWithoutPromptAndCancelsStagedUpdate()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: deletedPaths.Add);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<WorkspaceActionStatus> workspaceTask = coordinator.RunWorkspaceActionAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+        Assert.True(coordinator.IsWorkspaceActionRunning);
+
+        int promptCalls = 0;
+        CloseDecision dirtyDecision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.CloseWithoutSaving;
+            });
+
+        Assert.Equal(CloseDecision.CancelClose, dirtyDecision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+
+        CloseDecision cleanDecision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: false,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.CloseWithoutSaving;
+            });
+
+        Assert.Equal(CloseDecision.CancelClose, cleanDecision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+
+        // Staged update close during an active workspace action leaves State == Idle so
+        // UpdateCloseCoordinator.CloseForUpdateWithLifecycle cancels the staged update.
+        const string releasePath = "workspace-active-update.json";
+        var processCoordinator = new AppUpdateProcessCoordinator();
+        UpdateStatus checkStatus = await processCoordinator.CheckForUpdatesCoreAsync(
+            throttle: false,
+            updaterPath: "Updater.exe",
+            fileExists: _ => true,
+            startUpdater: _ => new StubUpdaterProcessHandle(exitCode: 0),
+            checkEditorFilesAsync: _ => Task.FromResult(UpdateStatus.AlreadyUpToDate),
+            prompts: new UpdatePromptCallbacks(),
+            releasePath: releasePath,
+            workingDirectory: ".",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(UpdateStatus.Downloaded, checkStatus);
+
+        var closeCoordinator = new UpdateCloseCoordinator(processCoordinator);
+        CloseDecision updateCloseDecision = CloseDecision.AllowCloseNow;
+        closeCoordinator.CloseForUpdateWithLifecycle(
+            isFormUnavailable: () => false,
+            closeForm: () =>
+            {
+                updateCloseDecision = coordinator.EvaluateFormClosing(
+                    isOsShutdown: false,
+                    hasUnsavedChanges: true,
+                    promptUser: () =>
+                    {
+                        promptCalls++;
+                        return UnsavedChangesPromptChoice.SaveAndClose;
+                    });
+            },
+            lifecycleCoordinator: coordinator);
+
+        Assert.Equal(CloseDecision.CancelClose, updateCloseDecision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([releasePath], deletedPaths);
+
+        // Once the workspace action finishes, normal close prompting resumes.
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await workspaceTask);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+
+        CloseDecision afterWorkspaceDecision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.CancelClose;
+            });
+        Assert.Equal(CloseDecision.CancelClose, afterWorkspaceDecision);
+        Assert.Equal(1, promptCalls);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+    }
+
+    [Fact]
+    public async Task EvaluateFormClosing_WhenWorkspaceActionRunning_OsShutdownCancelsShutdownAndAllowsCloseNow()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken workspaceToken = default;
+
+        Task<WorkspaceActionStatus> workspaceTask = coordinator.RunWorkspaceActionAsync(async ct =>
+        {
+            workspaceToken = ct;
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+        Assert.True(coordinator.IsWorkspaceActionRunning);
+        Assert.False(workspaceToken.IsCancellationRequested);
+
+        bool tokenCallbackRan = false;
+        using var reg = workspaceToken.Register(() =>
+        {
+            Task.Run(() =>
+            {
+                Assert.True(coordinator.IsShutdownRequested);
+                Assert.Equal(ShutdownState.Closing, coordinator.State);
+            }).GetAwaiter().GetResult();
+            tokenCallbackRan = true;
+        });
+
+        int promptCalls = 0;
+        CloseDecision decision = coordinator.EvaluateFormClosing(
+            isOsShutdown: true,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.CancelClose;
+            });
+
+        Assert.Equal(CloseDecision.AllowCloseNow, decision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(ShutdownState.Closing, coordinator.State);
+        Assert.True(coordinator.IsShutdownRequested);
+        Assert.True(workspaceToken.IsCancellationRequested);
+        Assert.True(tokenCallbackRan);
+
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await workspaceTask);
+    }
+
+    private sealed class StubUpdaterProcessHandle(int exitCode) : AutomaticUpdater.IUpdaterProcessHandle
+    {
+        public int ExitCode { get; } = exitCode;
+        public bool HasExited => true;
+        public Task WaitForExitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public void Kill(bool entireProcessTree) { }
+        public void Dispose() { }
+    }
 }
