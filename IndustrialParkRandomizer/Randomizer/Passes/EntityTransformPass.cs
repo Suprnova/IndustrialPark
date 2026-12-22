@@ -20,6 +20,8 @@ namespace IndustrialPark.Randomizer
     /// </summary>
     public sealed class EntityTransformPass
     {
+        private static readonly uint FbPlatformModelHash = BKDRHash.Calculate("fb_platform");
+
         private static readonly AssetType[] ScaleTypes =
         [
             AssetType.Boulder,
@@ -254,25 +256,29 @@ namespace IndustrialPark.Randomizer
                 case "fb02":
                 case "fb03":
                 {
-                    uint fbPlatformHash = BKDRHash.Calculate("fb_platform");
+                    bool isFb03 = context.LevelName == "fb03";
                     var platforms = context.GetHostsByType(AssetType.Platform);
 
+                    int writeIndex = 0;
                     for (int i = 0; i < platforms.Count; i++)
                     {
                         var host = platforms[i];
                         bool exclude =
                             host.AssetName.Contains("dizzy", StringComparison.OrdinalIgnoreCase) ||
-                            (context.LevelName == "fb03" && (host.AssetName.Equals("SPRING_SPRING_06") || host.AssetName.Equals("SPRING_DRIVE_MECH_06")));
+                            (isFb03 && (host.AssetName.Equals("SPRING_SPRING_06") || host.AssetName.Equals("SPRING_DRIVE_MECH_06")));
 
                         if (!exclude && host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
                         {
-                            exclude = evilPlat.Physical.ModelId.Value == fbPlatformHash ||
-                                      evilPlat.Links.Any(l => l.DestinationEvent == (short)TSSMEvent.Drivenby);
+                            exclude = evilPlat.Physical.ModelId.Value == FbPlatformModelHash ||
+                                      HasDrivenByLink(evilPlat.Links);
                         }
 
-                        if (exclude)
-                            platforms.RemoveAt(i--);
+                        if (!exclude)
+                            platforms[writeIndex++] = host;
                     }
+
+                    if (writeIndex < platforms.Count)
+                        platforms.RemoveRange(writeIndex, platforms.Count - writeIndex);
 
                     var positions = new List<Vector3>(platforms.Count);
                     foreach (var host in platforms)
@@ -282,6 +288,7 @@ namespace IndustrialPark.Randomizer
                     }
 
                     var drivenByPlatform = platforms.Count > 0 ? BuildDrivenByEntityIndex() : null;
+                    var committedDriven = drivenByPlatform is { Count: > 0 } ? new List<AssetHost>(drivenByPlatform.Count) : null;
 
                     var positionPool = new IndexedRemovalPool<Vector3>(positions);
                     foreach (var host in platforms)
@@ -292,8 +299,11 @@ namespace IndustrialPark.Randomizer
                         var delta = targetPos - currentPos;
 
                         SetEntityPosition(host, targetPos);
-                        SetDeltaToDriven(host.AssetID, delta, drivenByPlatform);
+                        SetDeltaToDriven(host.AssetID, delta, drivenByPlatform, committedDriven);
                     }
+
+                    if (committedDriven != null && committedDriven.Count > 0)
+                        platforms.AddRange(committedDriven);
 
                     context.CommitAssetHosts(platforms);
                     return true;
@@ -301,6 +311,20 @@ namespace IndustrialPark.Randomizer
                 default:
                     return false;
             }
+        }
+
+        private static bool HasDrivenByLink(IReadOnlyList<EvilHop.Assets.Link> links)
+        {
+            if (links == null)
+                return false;
+
+            for (int i = 0; i < links.Count; i++)
+            {
+                if (links[i].DestinationEvent == (short)TSSMEvent.Drivenby)
+                    return true;
+            }
+
+            return false;
         }
 
         private Dictionary<uint, List<AssetHost>> BuildDrivenByEntityIndex()
@@ -345,30 +369,31 @@ namespace IndustrialPark.Randomizer
                 drivenHosts.Add(drivenHost);
         }
 
-        private void SetDeltaToDriven(uint assetID, Vector3 delta, Dictionary<uint, List<AssetHost>> drivenByPlatform)
+        private void SetDeltaToDriven(
+            uint assetID,
+            Vector3 delta,
+            Dictionary<uint, List<AssetHost>> drivenByPlatform,
+            List<AssetHost> committedDriven)
         {
             if (drivenByPlatform == null || !drivenByPlatform.TryGetValue(assetID, out var drivenHosts))
                 return;
 
-            var committed = new List<AssetHost>(drivenHosts.Count);
             foreach (var existing in drivenHosts)
             {
                 var host = context.TryGetHost(existing.AssetID, out var liveHost) ? liveHost : existing;
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
                 {
                     evilEntity.Position += delta;
-                    committed.Add(host);
+                    committedDriven.Add(host);
                 }
                 else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
                 {
                     legacyEntity.PositionX += delta.X;
                     legacyEntity.PositionY += delta.Y;
                     legacyEntity.PositionZ += delta.Z;
-                    committed.Add(host);
+                    committedDriven.Add(host);
                 }
             }
-
-            context.CommitAssetHosts(committed);
         }
 
         private static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
