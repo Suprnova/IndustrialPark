@@ -74,7 +74,12 @@ public class AssetColorEditor : UITypeEditor
 
     public static (DialogResult Result, Color Color) GetColorFromDialog(SharpDX.Vector4 color)
     {
-        return GetColorFromDialog(color.ToColor());
+        return GetColorFromDialog(color, owner: null);
+    }
+
+    public static (DialogResult Result, Color Color) GetColorFromDialog(SharpDX.Vector4 color, IWin32Window owner)
+    {
+        return GetColorFromDialog(color.ToColor(), owner);
     }
 
     public static (DialogResult Result, Color Color) GetColorFromDialog(AssetColor color)

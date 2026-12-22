@@ -38,8 +38,7 @@ namespace IndustrialPark
             InitializeComponent();
             originalText = labelEditHelp.Text;
 
-            foreach (var s in shortcuts)
-                s.IsPreset = !s.EditorAction.HasValue || Program.MainForm.IsKeyBindPreset(s.EditorAction.Value);
+            InitializePresetFlags(shortcuts, Program.MainForm);
 
             RefreshKeybindCache();
 
@@ -116,9 +115,29 @@ namespace IndustrialPark
             return formatted;
         }
 
-        private void RefreshKeybindCache()
+        internal static void InitializePresetFlags(
+            IReadOnlyList<ShortcutInfo> shortcuts,
+            Func<KeyboardAction, bool> isKeyBindPreset)
         {
-            _resolvedActionCache.Clear();
+            foreach (var s in shortcuts)
+                s.IsPreset = !s.EditorAction.HasValue || (isKeyBindPreset != null && isKeyBindPreset(s.EditorAction.Value));
+        }
+
+        private static void InitializePresetFlags(IReadOnlyList<ShortcutInfo> shortcuts, MainForm mainForm) =>
+            InitializePresetFlags(
+                shortcuts,
+                LiveFormGuard.TryGetLive(mainForm, out var liveMainForm) ? liveMainForm.IsKeyBindPreset : null);
+
+        internal static void RefreshKeybindCacheCore(
+            IReadOnlyList<ShortcutInfo> shortcuts,
+            Dictionary<KeyboardAction, (MainForm.KeyBinding Binding, string Formatted)> resolvedActionCache,
+            Func<KeyboardAction, MainForm.KeyBinding> getKeyBind,
+            Func<MainForm.KeyBinding, string> formatBinding)
+        {
+            resolvedActionCache.Clear();
+
+            if (getKeyBind == null)
+                return;
 
             foreach (var shortcut in shortcuts)
             {
@@ -126,12 +145,21 @@ namespace IndustrialPark
                     continue;
 
                 var action = shortcut.EditorAction.Value;
-                if (_resolvedActionCache.ContainsKey(action))
+                if (resolvedActionCache.ContainsKey(action))
                     continue;
 
-                var binding = Program.MainForm.GetKeyBind(action);
-                _resolvedActionCache[action] = (binding, GetFormattedBinding(binding));
+                var binding = getKeyBind(action);
+                resolvedActionCache[action] = (binding, formatBinding(binding));
             }
+        }
+
+        internal void RefreshKeybindCache()
+        {
+            RefreshKeybindCacheCore(
+                shortcuts,
+                _resolvedActionCache,
+                LiveFormGuard.TryGetLiveMainForm(out var mainForm) ? mainForm.GetKeyBind : null,
+                GetFormattedBinding);
         }
 
         private string GetResolvedInput(ShortcutInfo shortcut)
@@ -268,10 +296,19 @@ namespace IndustrialPark
                 return;
             }
 
+            _capturingRow = -1;
+            if (!LiveFormGuard.TryGetLiveMainForm(out var mainForm))
+            {
+                if (dataGridView1 != null && !dataGridView1.IsDisposed)
+                    dataGridView1.Refresh();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+
             Keys modifiers = ModifierKeys & (Keys.Control | Keys.Shift | Keys.Alt);
             var binding = new MainForm.KeyBinding(e.KeyCode, modifiers);
-            Program.MainForm?.SetKeyBind(editorAction, binding, true);
-            _capturingRow = -1;
+            mainForm.SetKeyBind(editorAction, binding, true);
             RefreshKeybindCache();
             ApplySearchFilter();
             dataGridView1.Refresh();
@@ -352,45 +389,95 @@ namespace IndustrialPark
             new("Open new C# Script Editor", "Tools", KeyboardAction.OpenNewScriptEditor),
         };
 
+        internal static bool TryResetKeyBindsCore(
+            bool isMainFormLive,
+            string searchText,
+            Action clearSearchText,
+            Action<bool> resetKeyBinds,
+            Action refreshUi)
+        {
+            if (!isMainFormLive)
+                return false;
+
+            bool classic = false;
+            if (!string.IsNullOrEmpty(searchText) &&
+                searchText.Contains("classic", StringComparison.InvariantCultureIgnoreCase))
+            {
+                classic = true;
+                clearSearchText?.Invoke();
+            }
+
+            resetKeyBinds?.Invoke(classic);
+            refreshUi?.Invoke();
+            return true;
+        }
+
+        internal static bool TryHandleCellMouseKeybindCore(
+            MouseButtons button,
+            ShortcutInfo shortcut,
+            bool isMainFormLive,
+            Action<KeyboardAction> resetKeyBind,
+            Action<KeyboardAction> removeKeyBind,
+            Action refreshUi)
+        {
+            if (button is not (MouseButtons.Right or MouseButtons.Middle) ||
+                shortcut == null ||
+                shortcut.IsPreset ||
+                !shortcut.EditorAction.HasValue ||
+                !isMainFormLive)
+                return false;
+
+            if (button == MouseButtons.Right)
+                resetKeyBind?.Invoke(shortcut.EditorAction.Value);
+            else
+                removeKeyBind?.Invoke(shortcut.EditorAction.Value);
+
+            refreshUi?.Invoke();
+            return true;
+        }
+
         private void buttonDefaults_Click(object sender, EventArgs e)
         {
             _capturingRow = -1;
-            bool classic = false;
-            if (textBoxSearch.Text.Contains("classic", StringComparison.InvariantCultureIgnoreCase))
-            {
-                classic = true;
-                textBoxSearch.Text = "";
-            }
-            Program.MainForm.ResetKeyBinds(classic);
-            RefreshKeybindCache();
-            ApplySearchFilter();
-            dataGridView1.Refresh();
+            bool isLive = LiveFormGuard.TryGetLiveMainForm(out var mainForm);
+            TryResetKeyBindsCore(
+                isLive,
+                textBoxSearch.Text,
+                () => textBoxSearch.Text = "",
+                classic => mainForm.ResetKeyBinds(classic),
+                () =>
+                {
+                    RefreshKeybindCache();
+                    ApplySearchFilter();
+                    dataGridView1.Refresh();
+                });
         }
 
         private void dataGridView1_CellMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
+            if (e.Button is not (MouseButtons.Right or MouseButtons.Middle))
+                return;
+
             if (e.RowIndex < 0 || e.RowIndex >= dataGridView1.Rows.Count ||
                 dataGridView1.Rows[e.RowIndex].DataBoundItem is not ShortcutInfo shortcut ||
                 shortcut.IsPreset ||
                 !shortcut.EditorAction.HasValue)
                 return;
 
-            if (e.Button == MouseButtons.Right)
-            {
-                _capturingRow = -1;
-                Program.MainForm.ResetKeyBind(shortcut.EditorAction.Value);
-                RefreshKeybindCache();
-                ApplySearchFilter();
-                dataGridView1.Invalidate();
-            }
-            else if (e.Button == MouseButtons.Middle)
-            {
-                _capturingRow = -1;
-                Program.MainForm.RemoveKeyBind(shortcut.EditorAction.Value);
-                RefreshKeybindCache();
-                ApplySearchFilter();
-                dataGridView1.Invalidate();
-            }
+            _capturingRow = -1;
+            bool isLive = LiveFormGuard.TryGetLiveMainForm(out var mainForm);
+            TryHandleCellMouseKeybindCore(
+                e.Button,
+                shortcut,
+                isLive,
+                action => mainForm.ResetKeyBind(action),
+                action => mainForm.RemoveKeyBind(action),
+                () =>
+                {
+                    RefreshKeybindCache();
+                    ApplySearchFilter();
+                    dataGridView1.Invalidate();
+                });
         }
     }
 }
