@@ -105,6 +105,9 @@ public sealed class SceneStateService : IPickupTableLookup
         set => fogs.ActiveFogState = value;
     }
 
+    internal (AssetFOG ActiveFog, SceneFogState? ActiveFogState) GetActiveFogSnapshot() =>
+        fogs.GetActiveFogSnapshot();
+
     public bool RenderBasedOnLodt { get; set; }
     public bool RenderBasedOnPipt { get; set; } = true;
 

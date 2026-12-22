@@ -144,14 +144,15 @@ public partial class AssetRenderer
         if (renderContext == null)
             return;
 
-        if (SceneState.ActiveFog != null)
+        (AssetFOG activeFog, SceneFogState? activeFogState) = SceneState.GetActiveFogSnapshot();
+        if (activeFog != null)
         {
-            renderContext.Fog = SceneState.ActiveFog;
+            renderContext.Fog = activeFog;
         }
         else
         {
             renderContext.Fog = null;
-            renderContext.ActiveFogState = SceneState.ActiveFogState;
+            renderContext.ActiveFogState = activeFogState;
         }
     }
 

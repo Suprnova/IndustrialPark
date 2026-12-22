@@ -21,22 +21,37 @@ internal sealed class LightKitSceneStore
 
     public AssetLKIT SceneLightKit
     {
-        get => _sceneLightKit;
+        get
+        {
+            lock (syncLock)
+                return _sceneLightKit;
+        }
         set
         {
-            _sceneLightKit = value;
-            _activeLightKitState = value != null ? SceneLightKitState.FromLegacy(value) : null;
+            SceneLightKitState state = value != null ? SceneLightKitState.FromLegacy(value) : null;
+            lock (syncLock)
+            {
+                _sceneLightKit = value;
+                _activeLightKitState = state;
+            }
         }
     }
 
     public SceneLightKitState ActiveLightKitState
     {
-        get => _activeLightKitState;
+        get
+        {
+            lock (syncLock)
+                return _activeLightKitState;
+        }
         set
         {
-            _activeLightKitState = value;
-            if (value == null)
-                _sceneLightKit = null;
+            lock (syncLock)
+            {
+                _activeLightKitState = value;
+                if (value == null || (_sceneLightKit != null && _sceneLightKit.assetID != value.AssetID))
+                    _sceneLightKit = null;
+            }
         }
     }
 

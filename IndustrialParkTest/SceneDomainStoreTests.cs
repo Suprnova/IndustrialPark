@@ -1,9 +1,13 @@
 using IndustrialPark;
 using IndustrialPark.Assets;
+using RenderWareFile;
 using SharpDX;
+using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 using Asset = IndustrialPark.Assets.Asset;
 
@@ -464,5 +468,372 @@ public class SceneDomainStoreTests
         // Null/unknown source unregistration returns Empty diff.
         Assert.Equal(PiptStateDiff.Empty, store.UnregisterPiptEntries(null));
         Assert.Equal(PiptStateDiff.Empty, store.UnregisterPiptEntries(new object()));
+    }
+
+    private sealed class StubFogRenderContext : IRenderContext
+    {
+        private AssetFOG _fog;
+        private SceneFogState? _activeFogState;
+
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+
+        public AssetFOG Fog
+        {
+            get => _fog;
+            set
+            {
+                _fog = value;
+                _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
+            }
+        }
+
+        public SceneFogState? ActiveFogState
+        {
+            get => _activeFogState;
+            set
+            {
+                _activeFogState = value;
+                if (!value.HasValue || (_fog != null && _fog.assetID != value.Value.AssetID))
+                    _fog = null;
+            }
+        }
+
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+
+        public void CalculateTransformation(IRenderableAsset asset) { }
+        public void SetupAsset(ISetupableAsset asset) { }
+    }
+
+    [Fact]
+    public void FogSceneStore_ActiveFogStateReplacement_ClearsStaleLegacyOnMismatchAndPreservesOnMatch()
+    {
+        var store = new FogSceneStore();
+        var legacyFog = Uninitialized<AssetFOG>(0x3101u);
+        legacyFog.StartDistance = 15f;
+        legacyFog.EndDistance = 150f;
+
+        store.ActiveFog = legacyFog;
+        var initialSnapshot = store.GetActiveFogSnapshot();
+        Assert.Same(legacyFog, initialSnapshot.ActiveFog);
+        Assert.True(initialSnapshot.ActiveFogState.HasValue);
+        Assert.Equal(0x3101u, initialSnapshot.ActiveFogState.Value.AssetID);
+        Assert.Equal(15f, initialSnapshot.ActiveFogState.Value.StartDistance);
+
+        // Replacing ActiveFogState with matching AssetID preserves the legacy AssetFOG reference.
+        var sameIdUpdated = new SceneFogState(
+            0x3101u,
+            new Vector4(0.2f, 0.3f, 0.4f, 1f),
+            new Vector4(0.5f, 0.6f, 0.7f, 1f),
+            30f,
+            300f);
+        store.ActiveFogState = sameIdUpdated;
+
+        var matchedSnapshot = store.GetActiveFogSnapshot();
+        Assert.Same(legacyFog, store.ActiveFog);
+        Assert.Equal(sameIdUpdated, store.ActiveFogState);
+        Assert.Same(legacyFog, matchedSnapshot.ActiveFog);
+        Assert.Equal(sameIdUpdated, matchedSnapshot.ActiveFogState);
+
+        // Replacing ActiveFogState with a different AssetID clears the stale legacy AssetFOG.
+        var differentIdState = new SceneFogState(
+            0x3102u,
+            new Vector4(0.8f, 0.1f, 0.2f, 1f),
+            new Vector4(0.1f, 0.2f, 0.9f, 1f),
+            50f,
+            500f);
+        store.ActiveFogState = differentIdState;
+
+        var replacedSnapshot = store.GetActiveFogSnapshot();
+        Assert.Null(store.ActiveFog);
+        Assert.Equal(differentIdState, store.ActiveFogState);
+        Assert.Null(replacedSnapshot.ActiveFog);
+        Assert.Equal(differentIdState, replacedSnapshot.ActiveFogState);
+
+        // Clearing ActiveFog sets both ActiveFog and ActiveFogState to null.
+        store.ActiveFog = legacyFog;
+        store.ActiveFog = null;
+        var clearedSnapshot = store.GetActiveFogSnapshot();
+        Assert.Null(clearedSnapshot.ActiveFog);
+        Assert.Null(clearedSnapshot.ActiveFogState);
+    }
+
+    [Fact]
+    public void LightKitSceneStore_ActiveLightKitStateReplacement_ClearsStaleLegacyOnMismatchAndPreservesOnMatch()
+    {
+        var store = new LightKitSceneStore();
+        var legacyKit = Uninitialized<AssetLKIT>(0x2301u);
+        legacyKit.Lights =
+        [
+            new LightKitLight { Type = 1, ColorRed = 0.2f, ColorGreen = 0.4f, ColorBlue = 0.6f, ColorAlpha = 1f }
+        ];
+
+        store.SceneLightKit = legacyKit;
+        Assert.Same(legacyKit, store.SceneLightKit);
+        Assert.NotNull(store.ActiveLightKitState);
+        Assert.Equal(0x2301u, store.ActiveLightKitState.AssetID);
+
+        // Replacing ActiveLightKitState with matching AssetID keeps legacy SceneLightKit attached.
+        var sameIdUpdated = new SceneLightKitState(
+            0x2301u,
+            [new SceneLightEntry(2, 0.9f, 0.8f, 0.7f, 1f, new Vector3(0f, 1f, 0f))]);
+        store.ActiveLightKitState = sameIdUpdated;
+
+        Assert.Same(legacyKit, store.SceneLightKit);
+        Assert.Same(sameIdUpdated, store.ActiveLightKitState);
+
+        // Replacing ActiveLightKitState with a different AssetID clears the stale legacy SceneLightKit.
+        var differentIdState = new SceneLightKitState(
+            0x2302u,
+            [new SceneLightEntry(1, 0.3f, 0.3f, 0.3f, 1f, Vector3.Zero)]);
+        store.ActiveLightKitState = differentIdState;
+
+        Assert.Null(store.SceneLightKit);
+        Assert.Same(differentIdState, store.ActiveLightKitState);
+
+        // Clearing SceneLightKit clears both fields.
+        store.SceneLightKit = legacyKit;
+        store.SceneLightKit = null;
+        Assert.Null(store.SceneLightKit);
+        Assert.Null(store.ActiveLightKitState);
+    }
+
+    [Fact]
+    public void AssetRenderer_SyncRenderContextFog_PropagatesAtomicFogStateWithoutRestoringStaleLegacyFog()
+    {
+        var renderContext = new StubFogRenderContext();
+        using var renderer = new AssetRenderer(renderContext);
+
+        var legacyFog = Uninitialized<AssetFOG>(0x3201u);
+        legacyFog.StartDistance = 10f;
+        legacyFog.EndDistance = 100f;
+
+        renderer.AddToRenderableFOGs(legacyFog);
+        Assert.Same(legacyFog, renderContext.Fog);
+        Assert.Equal(0x3201u, renderContext.ActiveFogState?.AssetID);
+
+        // Updating ActiveFogState with the same AssetID keeps legacyFog attached during SyncRenderContextFog.
+        var sameIdState = new SceneFogState(
+            0x3201u,
+            new Vector4(0.1f, 0.2f, 0.3f, 1f),
+            new Vector4(0.4f, 0.5f, 0.6f, 1f),
+            20f,
+            200f);
+        renderer.SceneState.ActiveFogState = sameIdState;
+
+        var previewFog = new SceneFogState(
+            0x32FFu,
+            new Vector4(1f, 0f, 0f, 1f),
+            new Vector4(0f, 1f, 0f, 1f),
+            1f,
+            2f);
+        renderContext.ActiveFogState = previewFog;
+        renderer.ClearPreviewedFog(previewFog.AssetID);
+
+        Assert.Same(legacyFog, renderContext.Fog);
+        Assert.Equal(0x3201u, renderContext.ActiveFogState?.AssetID);
+
+        // Replacing ActiveFogState with a different AssetID clears stale legacyFog so SyncRenderContextFog
+        // propagates the new state instead of restoring legacyFog.
+        var replacementFog = new SceneFogState(
+            0x3202u,
+            new Vector4(0.5f, 0.4f, 0.3f, 1f),
+            new Vector4(0.2f, 0.1f, 0.0f, 1f),
+            40f,
+            400f);
+        renderer.SceneState.ActiveFogState = replacementFog;
+
+        renderContext.ActiveFogState = previewFog;
+        renderer.ClearPreviewedFog(previewFog.AssetID);
+
+        Assert.Null(renderContext.Fog);
+        Assert.Equal(replacementFog, renderContext.ActiveFogState);
+
+        // Clearing ActiveFogState propagates null to both renderContext.Fog and renderContext.ActiveFogState.
+        renderer.SceneState.ActiveFogState = null;
+        renderContext.ActiveFogState = previewFog;
+        renderer.ClearPreviewedFog(previewFog.AssetID);
+
+        Assert.Null(renderContext.Fog);
+        Assert.Null(renderContext.ActiveFogState);
+    }
+
+    [Fact]
+    public async Task FogSceneStore_ConcurrentReadsAndWrites_PreserveAtomicSnapshotInvariants()
+    {
+        var service = new SceneStateService();
+
+        var legacyA = Uninitialized<AssetFOG>(0x4101u);
+        legacyA.StartDistance = 11f;
+        legacyA.EndDistance = 111f;
+
+        var legacyB = Uninitialized<AssetFOG>(0x4102u);
+        legacyB.StartDistance = 22f;
+        legacyB.EndDistance = 222f;
+
+        SceneFogState stateA = SceneFogState.FromLegacy(legacyA);
+        SceneFogState stateB = SceneFogState.FromLegacy(legacyB);
+        var stateC = new SceneFogState(
+            0x4103u,
+            new Vector4(0.11f, 0.22f, 0.33f, 1f),
+            new Vector4(0.44f, 0.55f, 0.66f, 1f),
+            33f,
+            333f);
+        var stateD = new SceneFogState(
+            0x4104u,
+            new Vector4(0.77f, 0.88f, 0.99f, 1f),
+            new Vector4(0.12f, 0.34f, 0.56f, 1f),
+            44f,
+            444f);
+
+        var validStates = new HashSet<SceneFogState> { stateA, stateB, stateC, stateD };
+
+        using var cts = new CancellationTokenSource();
+        CancellationToken testToken = TestContext.Current.CancellationToken;
+        const int writerIterations = 5000;
+
+        Task writer1 = Task.Run(() =>
+        {
+            for (int i = 0; i < writerIterations; i++)
+            {
+                service.AddFog(legacyA);
+                service.ActiveFogState = stateC;
+                service.AddFog(stateD);
+                service.RemoveFog(stateD.AssetID);
+            }
+        }, testToken);
+
+        Task writer2 = Task.Run(() =>
+        {
+            for (int i = 0; i < writerIterations; i++)
+            {
+                service.ActiveFog = legacyB;
+                service.ActiveFogState = stateD;
+                service.ActiveFogState = null;
+                service.RemoveFog(legacyA);
+            }
+        }, testToken);
+
+        Task[] readers = new Task[2];
+        for (int r = 0; r < readers.Length; r++)
+        {
+            readers[r] = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested && !testToken.IsCancellationRequested)
+                {
+                    var (activeFog, activeFogState) = service.GetActiveFogSnapshot();
+                    if (activeFog != null)
+                    {
+                        Assert.True(activeFogState.HasValue);
+                        Assert.Equal(activeFog.assetID, activeFogState.Value.AssetID);
+                    }
+
+                    if (activeFogState.HasValue)
+                        Assert.Contains(activeFogState.Value, validStates);
+
+                    SceneFogState? directState = service.ActiveFogState;
+                    if (directState.HasValue)
+                        Assert.Contains(directState.Value, validStates);
+                }
+            }, testToken);
+        }
+
+        await Task.WhenAll(writer1, writer2);
+        cts.Cancel();
+        await Task.WhenAll(readers);
+    }
+
+    [Fact]
+    public async Task LightKitSceneStore_ConcurrentReadsAndWrites_RemainConsistent()
+    {
+        var store = new LightKitSceneStore();
+        var envSource = new object();
+
+        var legacyA = Uninitialized<AssetLKIT>(0x4201u);
+        legacyA.Lights =
+        [
+            new LightKitLight { Type = 1, ColorRed = 0.25f, ColorGreen = 0.5f, ColorBlue = 0.75f, ColorAlpha = 1f }
+        ];
+
+        var legacyB = Uninitialized<AssetLKIT>(0x4202u);
+        legacyB.Lights =
+        [
+            new LightKitLight { Type = 2, ColorRed = 0.5f, ColorGreen = 0.25f, ColorBlue = 0.1f, ColorAlpha = 1f }
+        ];
+
+        var stateC = new SceneLightKitState(
+            0x4203u,
+            [new SceneLightEntry(2, 0.9f, 0.8f, 0.7f, 1f, new Vector3(0f, 1f, 0f))]);
+        var stateD = new SceneLightKitState(
+            0x4204u,
+            [new SceneLightEntry(1, 0.4f, 0.5f, 0.6f, 1f, Vector3.Zero)]);
+
+        var validIds = new HashSet<uint> { 0x4201u, 0x4202u, 0x4203u, 0x4204u };
+
+        using var cts = new CancellationTokenSource();
+        CancellationToken testToken = TestContext.Current.CancellationToken;
+        const int writerIterations = 3000;
+
+        Task writer1 = Task.Run(() =>
+        {
+            for (int i = 0; i < writerIterations; i++)
+            {
+                store.AddLightKit(legacyA);
+                store.ActiveLightKitState = stateC;
+                store.SetEnvironmentLightKit(envSource, stateD);
+                store.RemoveEnvironmentLightKit(envSource);
+            }
+        }, testToken);
+
+        Task writer2 = Task.Run(() =>
+        {
+            for (int i = 0; i < writerIterations; i++)
+            {
+                store.SceneLightKit = legacyB;
+                store.ActiveLightKitState = stateD;
+                store.ActiveLightKitState = null;
+                store.ClearActiveLightKit();
+                store.RemoveLightKit(legacyA);
+            }
+        }, testToken);
+
+        Task[] readers = new Task[2];
+        for (int r = 0; r < readers.Length; r++)
+        {
+            readers[r] = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested && !testToken.IsCancellationRequested)
+                {
+                    AssetLKIT legacy = store.SceneLightKit;
+                    if (legacy != null)
+                        Assert.Contains(legacy.assetID, validIds);
+
+                    SceneLightKitState state = store.ActiveLightKitState;
+                    if (state != null)
+                    {
+                        Assert.Contains(state.AssetID, validIds);
+                        Assert.NotNull(state.Lights);
+                    }
+
+                    Assert.NotNull(store.GetNormalizedLights(legacyA));
+                }
+            }, testToken);
+        }
+
+        await Task.WhenAll(writer1, writer2);
+        cts.Cancel();
+        await Task.WhenAll(readers);
     }
 }

@@ -14,23 +14,44 @@ internal sealed class FogSceneStore
 
     public AssetFOG ActiveFog
     {
-        get => _activeFog;
+        get
+        {
+            lock (syncLock)
+                return _activeFog;
+        }
         set
         {
-            _activeFog = value;
-            _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
+            SceneFogState? state = value != null ? SceneFogState.FromLegacy(value) : null;
+            lock (syncLock)
+            {
+                _activeFog = value;
+                _activeFogState = state;
+            }
         }
     }
 
     public SceneFogState? ActiveFogState
     {
-        get => _activeFogState;
+        get
+        {
+            lock (syncLock)
+                return _activeFogState;
+        }
         set
         {
-            _activeFogState = value;
-            if (!value.HasValue)
-                _activeFog = null;
+            lock (syncLock)
+            {
+                _activeFogState = value;
+                if (!value.HasValue || (_activeFog != null && _activeFog.assetID != value.Value.AssetID))
+                    _activeFog = null;
+            }
         }
+    }
+
+    internal (AssetFOG ActiveFog, SceneFogState? ActiveFogState) GetActiveFogSnapshot()
+    {
+        lock (syncLock)
+            return (_activeFog, _activeFogState);
     }
 
     public void AddFog(AssetFOG fog)
