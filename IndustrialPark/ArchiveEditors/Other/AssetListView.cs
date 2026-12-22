@@ -19,6 +19,9 @@ internal sealed class AssetListView : ListView
     private readonly Dictionary<uint, AssetListRow> rowsByAssetID = [];
     private readonly HashSet<uint> selectionWithoutHandle = [];
     private AssetListRow[] rows = [];
+    private ImageList indexedImageList;
+    private int indexedImageCount = -1;
+    private AssetIconKeyIndex imageKeyIndex = AssetIconKeyIndex.Empty;
 
     public AssetListView()
     {
@@ -105,17 +108,76 @@ internal sealed class AssetListView : ListView
             SelectedIndices.Add(rowsByAssetID[assetID].Index);
     }
 
+    /// <summary>Assigns <see cref="ListView.SmallImageList"/> and synchronizes the O(1) icon key index.</summary>
+    public void SetSmallImageList(ImageList imageList, AssetIconKeyIndex keyIndex = null)
+    {
+        SmallImageList = imageList;
+        if (imageList == null)
+        {
+            indexedImageList = null;
+            indexedImageCount = -1;
+            imageKeyIndex = AssetIconKeyIndex.Empty;
+            return;
+        }
+
+        int currentCount = imageList.Images.Count;
+        indexedImageList = imageList;
+        indexedImageCount = currentCount;
+        imageKeyIndex = keyIndex != null && keyIndex.ImageCount == currentCount
+            ? keyIndex
+            : AssetIconKeyIndex.FromImageList(imageList);
+    }
+
+    /// <summary>
+    /// Invalidates the cached icon key index so it is rebuilt on next retrieval
+    /// (useful after in-place key renames that preserve <see cref="ImageList.ImageCollection.Count"/>).
+    /// </summary>
+    public void InvalidateImageKeyIndex()
+    {
+        indexedImageCount = -1;
+        imageKeyIndex = AssetIconKeyIndex.Empty;
+    }
+
     protected override void OnRetrieveVirtualItem(RetrieveVirtualItemEventArgs e)
     {
         AssetListRow row = rows[e.ItemIndex];
 
         // A new item has no check box at all until it has been checked once. The list ignores image keys.
-        var item = new ListViewItem(row.Texts, SmallImageList?.Images.IndexOfKey(row.ImageKey) ?? -1) { Checked = true };
+        var item = new ListViewItem(row.Texts, row.ResolveImageIndex(EnsureImageKeyIndex())) { Checked = true };
         if (!IsRowChecked(row.AssetID))
             item.Checked = false;
         e.Item = item;
 
         base.OnRetrieveVirtualItem(e);
+    }
+
+    private AssetIconKeyIndex EnsureImageKeyIndex()
+    {
+        ImageList current = SmallImageList;
+        if (current == null)
+        {
+            if (indexedImageList != null || !ReferenceEquals(imageKeyIndex, AssetIconKeyIndex.Empty))
+            {
+                indexedImageList = null;
+                indexedImageCount = -1;
+                imageKeyIndex = AssetIconKeyIndex.Empty;
+            }
+
+            return imageKeyIndex;
+        }
+
+        int currentCount = current.Images.Count;
+        if (!ReferenceEquals(current, indexedImageList) || currentCount != indexedImageCount)
+        {
+            indexedImageList = current;
+            indexedImageCount = currentCount;
+            imageKeyIndex = ReferenceEquals(current, AssetIconPackLoader.Shared.ImageList)
+                && AssetIconPackLoader.Shared.ImageKeyIndex.ImageCount == currentCount
+                ? AssetIconPackLoader.Shared.ImageKeyIndex
+                : AssetIconKeyIndex.FromImageList(current);
+        }
+
+        return imageKeyIndex;
     }
 
     protected override void OnSearchForVirtualItem(SearchForVirtualItemEventArgs e)

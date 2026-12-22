@@ -192,7 +192,17 @@ public partial class ArchiveEditor
         if (IsDisposed || Disposing || listViewAssets == null || listViewAssets.IsDisposed)
             return;
 
-        listViewAssets.SmallImageList = imageList is { Images.Count: > 0 } ? imageList : null;
+        if (imageList is { Images.Count: > 0 })
+        {
+            AssetIconKeyIndex keyIndex = ReferenceEquals(imageList, AssetIconPackLoader.Shared.ImageList)
+                ? AssetIconPackLoader.Shared.ImageKeyIndex
+                : null;
+            listViewAssets.SetSmallImageList(imageList, keyIndex);
+        }
+        else
+        {
+            listViewAssets.SetSmallImageList(null);
+        }
     }
 
     internal void DisposeEditorUiResources()
@@ -218,7 +228,7 @@ public partial class ArchiveEditor
         Program.UndoBuffer?.RemoveActionsOfArchive(this);
 
         if (listViewAssets != null && !listViewAssets.IsDisposed)
-            listViewAssets.SmallImageList = null;
+            listViewAssets.SetSmallImageList(null);
         if (AssetListDocked)
             Program.MainForm?.UndockAssetList();
         if (verifyResult != null)

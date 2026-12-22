@@ -157,6 +157,69 @@ public class AssetListViewTests
         Assert.Equal(3u, Assert.Single(list.SelectedRows).AssetID);
     });
 
+    [Fact]
+    public void VirtualItemIconResolution_MatchesImageListIndexOfKeyAcrossReloadsAndMutations() => RunWithList(createHandle: true, list =>
+    {
+        AssetListRow[] rows =
+        [
+            new(1, "Default", "a", "Type", "info", "0"),
+            new(2, "trigger", "b", "Type", "info", "0"),
+            new(3, "Missing", "c", "Type", "info", "0"),
+            new(4, null, "d", "Type", "info", "0"),
+            new(5, "", "e", "Type", "info", "0"),
+        ];
+        list.SetRows(rows);
+
+        // No SmallImageList assigned -> all items resolve to -1.
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(-1, list.Items[i].ImageIndex);
+
+        using var bmp = new Bitmap(16, 16);
+        using var pack1 = new ImageList { ImageSize = new Size(16, 16) };
+        pack1.Images.Add(bmp);                 // 0: unnamed ("")
+        pack1.Images.Add("Default", bmp);      // 1
+        pack1.Images.Add("Trigger", bmp);      // 2 (first match)
+        pack1.Images.Add("trigger", bmp);      // 3 (duplicate case variant)
+
+        list.SmallImageList = pack1;
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(pack1.Images.IndexOfKey(rows[i].ImageKey), list.Items[i].ImageIndex);
+
+        // In-place addition detected automatically via Images.Count change.
+        pack1.Images.Add("Missing", bmp);      // 4
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(pack1.Images.IndexOfKey(rows[i].ImageKey), list.Items[i].ImageIndex);
+
+        // In-place removal shifts indices and is detected automatically.
+        pack1.Images.RemoveAt(0);
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(pack1.Images.IndexOfKey(rows[i].ImageKey), list.Items[i].ImageIndex);
+
+        // In-place key rename preserving Count updates after InvalidateImageKeyIndex().
+        pack1.Images.SetKeyName(0, "RenamedDefault");
+        list.InvalidateImageKeyIndex();
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(pack1.Images.IndexOfKey(rows[i].ImageKey), list.Items[i].ImageIndex);
+
+        // Pack switch via SetSmallImageList with prebuilt index.
+        using var pack2 = new ImageList { ImageSize = new Size(16, 16) };
+        pack2.Images.Add("Missing", bmp);      // 0
+        pack2.Images.Add("Default", bmp);      // 1
+        list.SetSmallImageList(pack2, AssetIconKeyIndex.FromImageList(pack2));
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(pack2.Images.IndexOfKey(rows[i].ImageKey), list.Items[i].ImageIndex);
+
+        // Clear all images in-place.
+        pack2.Images.Clear();
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(-1, list.Items[i].ImageIndex);
+
+        // Detach SmallImageList.
+        list.SetSmallImageList(null);
+        for (int i = 0; i < rows.Length; i++)
+            Assert.Equal(-1, list.Items[i].ImageIndex);
+    });
+
     private static AssetListRow Row(uint assetID, string name) => new(assetID, imageKey: null, name, "Type", "info", "3");
 
     private static HashSet<uint> TrackHidden(AssetListView list)
