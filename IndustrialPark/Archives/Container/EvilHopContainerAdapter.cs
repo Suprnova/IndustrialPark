@@ -3,6 +3,7 @@ using EvilHop.Assets;
 using EvilHop.Blocks;
 using EvilHop.Serialization;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -103,6 +104,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 isUnresolvedAmbiguous = true;
             }
         }
+        else if (serializer.Profile.Game == GameVersion.N100F && sniff.Signals.AssetTypes.Contains(AssetType.SimpleShadowTable.GetCode()))
+        {
+            // Early BFBB archives have no PLAT block either, but N100F has no shadow tables.
+            resolvedGame = GameVersion.BFBB;
+        }
         else
         {
             resolvedGame = serializer.Profile.Game;
@@ -134,9 +140,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var pack = MapPackageFromEvilHop(packageBlock);
         var effectiveGameVersion = resolvedGame ?? serializer.Profile.Game;
         GameVersion? containerGame = isUnresolvedAmbiguous ? null : effectiveGameVersion;
-        var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, effectiveGameVersion);
-
         var assetData = evilArchive.MeasureAssetData();
+        var platform = ResolveReadPlatform(
+            serializer.Profile.Platform ?? pack.Platform?.ResolvePlatform() ?? ReadTexturePlatform(dictBlock, assetData),
+            hipb,
+            pack.CreatedDate,
+            effectiveGameVersion);
+
         var (assets, layers, assetTableInf, layerTableInf) = MapDictionaryFromEvilHop(
             dictBlock,
             assetData,
@@ -726,19 +736,19 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     }
 
     private static Platform? ResolveReadPlatform(
-        Platform? sniffedPlatform,
-        ArchivePackageMetadata pack,
+        Platform? statedPlatform,
         ArchiveHipbMetadata hipb,
+        int createdDate,
         GameVersion gameVersion)
     {
-        if (sniffedPlatform.HasValue)
-            return sniffedPlatform.Value;
+        if (statedPlatform.HasValue)
+            return statedPlatform.Value;
 
-        Platform? platform = pack.Platform?.ResolvePlatform();
+        Platform? platform = null;
 
-        if (platform is null && gameVersion == GameVersion.N100F)
+        if (gameVersion == GameVersion.N100F)
         {
-            DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(pack.CreatedDate);
+            DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(createdDate);
             if (hipCreated.Year == 2002 && hipCreated.Month == 4)
                 platform = Platform.PlayStation2;
             else if (hipCreated.Year == 2002 && hipCreated.Month == 8)
@@ -747,10 +757,37 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 platform = Platform.Xbox;
         }
 
-        if (platform is null && hipb?.ScoobyPlatform is not null)
-            platform = hipb.ScoobyPlatform;
+        return platform ?? hipb?.ScoobyPlatform;
+    }
 
-        return platform;
+    /// <summary>
+    /// Reads the platform stored in the archive's first RenderWare texture, for archives whose blocks don't name one.
+    /// </summary>
+    private static Platform? ReadTexturePlatform(Dictionary dictBlock, AssetData assetData)
+    {
+        // The texture dictionary, its struct, the native texture and its struct each start with a 12-byte header, and the
+        // first struct holds 4 bytes.
+        const int platformIdOffset = 52;
+
+        foreach (var header in dictBlock.AssetTable.Headers)
+        {
+            if (DecodeFourCC((uint)header.Type) != AssetType.Texture.GetCode() ||
+                !assetData.TryGetBytes(header, out var texture) ||
+                texture.Length < platformIdOffset + sizeof(uint))
+                continue;
+
+            Platform? platform = BinaryPrimitives.ReadUInt32BigEndian(texture.Span[platformIdOffset..]) switch
+            {
+                0x00000006 => Platform.GameCube,
+                0x05000000 => Platform.Xbox,
+                0x50533200 => Platform.PlayStation2,
+                _ => null
+            };
+            if (platform != null)
+                return platform;
+        }
+
+        return null;
     }
 
     private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
