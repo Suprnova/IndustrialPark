@@ -8,6 +8,8 @@ namespace IndustrialPark
 {
     public partial class CreateGameCubeBanner : OwnerFocusForm
     {
+        private string pendingBannerPath;
+
         public CreateGameCubeBanner()
         {
             InitializeComponent();
@@ -19,7 +21,29 @@ namespace IndustrialPark
         /// <param name="banner">The filepath to the GameCube Banner (.bnr)</param>
         public CreateGameCubeBanner(string banner) : this()
         {
-            UpdateFieldsFromBanner(banner);
+            pendingBannerPath = banner;
+        }
+
+        /// <summary>
+        /// Create a new CreateGameCubeBanner form with a pre-imported banner.
+        /// </summary>
+        /// <param name="banner">The imported GameCube banner</param>
+        /// <param name="sourcePath">The source filepath of the banner</param>
+        public CreateGameCubeBanner(GameCubeBanner banner, string sourcePath) : this()
+        {
+            ApplyBanner(banner, sourcePath);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+
+            if (IsDisposed || Disposing || pendingBannerPath == null)
+                return;
+
+            string bannerPath = pendingBannerPath;
+            pendingBannerPath = null;
+            UpdateFieldsFromBanner(bannerPath);
         }
 
         private void SetBannerImage(Image newImage)
@@ -38,10 +62,12 @@ namespace IndustrialPark
 
         private void saveButton_Click(object sender, EventArgs e)
         {
-            Image sourceImage = bannerPictureBox.Image;
-            if (sourceImage == null)
+            if (IsDisposed || Disposing)
+                return;
+
+            if (bannerPictureBox.Image == null)
             {
-                MessageBox.Show("Please select an image before saving the banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Please select an image before saving the banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -57,6 +83,16 @@ namespace IndustrialPark
 
             if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
+                if (IsDisposed || Disposing)
+                    return;
+
+                Image sourceImage = bannerPictureBox.Image;
+                if (sourceImage == null)
+                {
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), "Please select an image before saving the banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
                 using Bitmap image = GameCubeBannerDialogHelper.RenderBannerBitmap(sourceImage);
 
                 GameCubeBanner banner = new GameCubeBanner(
@@ -70,11 +106,11 @@ namespace IndustrialPark
                 // Save banner to file
                 if (banner.SaveToFile(dialog.FileName))
                 {
-                    MessageBox.Show("Banner saved successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), "Banner saved successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
-                    MessageBox.Show("Failed to save banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to save banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
@@ -90,6 +126,9 @@ namespace IndustrialPark
             
             if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
+                if (IsDisposed || Disposing)
+                    return;
+
                 // Update PictureBox with image
                 try
                 {
@@ -100,26 +139,24 @@ namespace IndustrialPark
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Failed to load image: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to load image: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
 
-        private void UpdateFieldsFromBanner(string filepath)
+        private void ApplyBanner(GameCubeBanner banner, string filepath)
         {
-            // Import banner from file
-            GameCubeBanner banner;
-            try
+            if (banner == null)
+                return;
+
+            if (IsDisposed || Disposing)
             {
-                banner = GameCubeBanner.ImportFromFile(filepath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                MessageBox.Show($"Failed to import banner: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                banner.Image?.Dispose();
                 return;
             }
 
-            if (banner != null)
+            bool imageAssigned = false;
+            try
             {
                 // Set metadata fields
                 titleTextBox.Text = banner.Title;
@@ -130,14 +167,32 @@ namespace IndustrialPark
 
                 // Convert image to PictureBox
                 SetBannerImage(banner.Image);
+                imageAssigned = true;
 
                 // Update image path text box
                 imagePathTextBox.Text = filepath;
+                metadataTextChanged(null, null);
             }
-            else
+            catch
             {
-                MessageBox.Show("Failed to import banner.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!imageAssigned)
+                    banner.Image?.Dispose();
+                throw;
             }
+        }
+
+        private void UpdateFieldsFromBanner(string filepath)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (!GameCubeBannerDialogHelper.TryImportBanner(filepath, out GameCubeBanner banner, out string errorMessage))
+            {
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), errorMessage, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            ApplyBanner(banner, filepath);
         }
         
         private void metadataTextChanged(object sender, EventArgs e)
@@ -163,6 +218,9 @@ namespace IndustrialPark
             
             if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
             {
+                if (IsDisposed || Disposing)
+                    return;
+
                 UpdateFieldsFromBanner(dialog.FileName);
             }
         }
@@ -183,6 +241,9 @@ namespace IndustrialPark
 
         private void CreateGameCubeBanner_DragDrop(object sender, DragEventArgs e)
         {
+            if (IsDisposed || Disposing)
+                return;
+
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true &&
                 GameCubeBannerDialogHelper.TryExtractFirstFileDrop(e.Data.GetData(DataFormats.FileDrop) as string[], out string filePath))
             {
@@ -194,18 +255,19 @@ namespace IndustrialPark
                             using (var image = System.Drawing.Image.FromFile(filePath))
                                 SetBannerImage(new Bitmap(image));
                             imagePathTextBox.Text = filePath;
+                            metadataTextChanged(null, null);
                             break;
                         case BannerDropKind.Banner:
                             UpdateFieldsFromBanner(filePath);
                             break;
                         default:
-                            MessageBox.Show("Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                             break;
                     }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Error: " + ex.Message);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), "Error: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
