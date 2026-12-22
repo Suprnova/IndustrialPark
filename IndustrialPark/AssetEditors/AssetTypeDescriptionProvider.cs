@@ -347,8 +347,12 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 
         AssetMetadataRegistry effectiveRegistry = registry ?? AssetMetadataRegistry.Default;
         effectiveRegistry.TryGetTypeOverride(inner.PropertyType, out var propTypeOverride);
-        var provider = new AssetTypeDescriptionProvider(TypeDescriptor.GetProvider(targetType ?? inner.ComponentType), effectiveRegistry);
-        return new MetadataOverlayPropertyDescriptor(inner, propOverride, propTypeOverride, provider, targetType);
+        Type effectiveTargetType = targetType ?? inner.ComponentType;
+        AssetTypeDescriptionProvider provider = effectiveRegistry.GetProviderCache().OverlayProviders.GetOrAdd(
+            effectiveTargetType,
+            static (type, reg) => new AssetTypeDescriptionProvider(TypeDescriptor.GetProvider(type), reg),
+            effectiveRegistry);
+        return new MetadataOverlayPropertyDescriptor(inner, propOverride, propTypeOverride, provider, effectiveTargetType);
     }
 
     internal static Type GetOverlayTargetType(PropertyDescriptor property)

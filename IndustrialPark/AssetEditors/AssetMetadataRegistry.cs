@@ -36,6 +36,7 @@ public sealed class AssetMetadataRegistry
         public ConcurrentDictionary<(Type TargetType, Type ViewType, PropertyInfo Property), ResolvedEffectiveReferenceFlags> ResolvedEffectivePropertyInfoFlags { get; } = new();
         public ConcurrentDictionary<(Type TargetType, Type ViewType, string PropertyName), ResolvedEffectiveReferenceFlags> ResolvedEffectiveNamedPropertyFlags { get; } = new();
         public ConcurrentDictionary<(Type OwnerAssetType, Type PhysicalInterfaceType), bool> ExposedPhysicalProperties { get; } = new();
+        public ConcurrentDictionary<Type, AssetTypeDescriptionProvider> OverlayProviders { get; } = new();
     }
 
     private sealed class RegistrationBatchScope(AssetMetadataRegistry owner) : IDisposable

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -365,6 +366,383 @@ public sealed class AssetMetadataCachingAndStartupTests
         Assert.NotNull(AssetReferenceStateCache.ResolveSegmentProperty(simp, nameof(SimpleObjectAsset.Position)));
         Assert.NotNull(segBeforeClear);
     }
+
+    [Fact]
+    public void MetadataOverlay_MatchesUnconditionalReflectionOracle_AcrossAllEvilHopAssetSubclasses()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        Type[] assetTypes = typeof(EvilAsset).Assembly
+            .GetExportedTypes()
+            .Where(t => !t.IsAbstract && typeof(EvilAsset).IsAssignableFrom(t))
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.NotEmpty(assetTypes);
+
+        FieldInfo innerField = typeof(MetadataOverlayPropertyDescriptor)
+            .GetField("inner", BindingFlags.NonPublic | BindingFlags.Instance);
+        FieldInfo propOverrideField = typeof(MetadataOverlayPropertyDescriptor)
+            .GetField("propOverride", BindingFlags.NonPublic | BindingFlags.Instance);
+        FieldInfo propTypeOverrideField = typeof(MetadataOverlayPropertyDescriptor)
+            .GetField("propTypeOverride", BindingFlags.NonPublic | BindingFlags.Instance);
+        MethodInfo buildMergedAttrsMethod = typeof(MetadataOverlayPropertyDescriptor)
+            .GetMethod("BuildMergedAttributes", BindingFlags.NonPublic | BindingFlags.Static);
+
+        Assert.NotNull(innerField);
+        Assert.NotNull(propOverrideField);
+        Assert.NotNull(propTypeOverrideField);
+        Assert.NotNull(buildMergedAttrsMethod);
+
+        int overlayCount = 0;
+        foreach (Type assetType in assetTypes)
+        {
+            PropertyDescriptorCollection props = TypeDescriptor.GetProperties(assetType);
+            foreach (PropertyDescriptor prop in props)
+            {
+                if (prop is not MetadataOverlayPropertyDescriptor overlay)
+                    continue;
+
+                overlayCount++;
+                var inner = (PropertyDescriptor)innerField.GetValue(overlay);
+                var propOverride = (PropertyMetadataOverride)propOverrideField.GetValue(overlay);
+                var propTypeOverride = (TypeMetadataOverride)propTypeOverrideField.GetValue(overlay);
+
+                bool expectedHasDeclaredConverter = OracleHasDeclaredPropertyAttribute(
+                    inner.ComponentType, inner.Name, typeof(TypeConverterAttribute));
+                bool expectedHasDeclaredEditor = OracleHasDeclaredPropertyAttribute(
+                    inner.ComponentType, inner.Name, typeof(EditorAttribute));
+
+                var expectedAttrs = (AttributeCollection)buildMergedAttrsMethod.Invoke(
+                    null,
+                    [inner.Attributes, propOverride, propTypeOverride, expectedHasDeclaredConverter, expectedHasDeclaredEditor]);
+
+                Assert.Equal(expectedAttrs.Count, overlay.Attributes.Count);
+                for (int i = 0; i < expectedAttrs.Count; i++)
+                    Assert.Equal(expectedAttrs[i], overlay.Attributes[i]);
+
+                Type expectedConverterType = propOverride?.TypeConverterType ??
+                    (!expectedHasDeclaredConverter ? propTypeOverride?.TypeConverterType : null);
+                TypeConverter expectedConverter = expectedConverterType != null
+                    ? overlay.Provider.GetOrCreateConverter(expectedConverterType)
+                    : inner.Converter;
+                Assert.Equal(expectedConverter?.GetType(), overlay.Converter?.GetType());
+
+                object expectedEditor = OracleGetEditor(
+                    inner,
+                    propOverride,
+                    propTypeOverride,
+                    expectedHasDeclaredEditor,
+                    overlay.Provider,
+                    typeof(UITypeEditor));
+                object actualEditor = overlay.GetEditor(typeof(UITypeEditor));
+                Assert.Equal(expectedEditor?.GetType(), actualEditor?.GetType());
+            }
+        }
+
+        Assert.True(overlayCount > 0, "Expected at least one MetadataOverlayPropertyDescriptor across EvilHop.Assets.Asset subclasses.");
+    }
+
+    [Fact]
+    public void MetadataOverlay_PreservesGetEditorAndConverterFallbackPrecedence()
+    {
+        var registry = new AssetMetadataRegistry(_ => { });
+        var provider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(DerivedDeclaredAttributesTarget)),
+            registry);
+
+        PropertyDescriptor inner = TypeDescriptor.GetProperties(typeof(DerivedDeclaredAttributesTarget))[
+            nameof(BaseDeclaredAttributesTarget.DeclaredBoth)];
+        Assert.NotNull(inner);
+
+        // Neither propOverride nor propTypeOverride sets EditorType -> must fall back to inner.GetEditor
+        var propOnlyOverlay = new MetadataOverlayPropertyDescriptor(
+            inner,
+            new PropertyMetadataOverride { Category = "Fallback" },
+            propTypeOverride: null,
+            provider,
+            typeof(DerivedDeclaredAttributesTarget));
+
+        Assert.IsType<SampleEditorA>(propOnlyOverlay.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<SampleConverterA>(propOnlyOverlay.Converter);
+
+        // propTypeOverride sets converter & editor, but declared property attributes must win
+        var typeOverride = new TypeMetadataOverride
+        {
+            TypeConverterType = typeof(SampleConverterB),
+            EditorType = typeof(SampleEditorB),
+            EditorBaseType = typeof(UITypeEditor)
+        };
+        var declaredWinsOverlay = new MetadataOverlayPropertyDescriptor(
+            inner,
+            new PropertyMetadataOverride { Category = "DeclaredWins" },
+            typeOverride,
+            provider,
+            typeof(DerivedDeclaredAttributesTarget));
+
+        Assert.IsType<SampleEditorA>(declaredWinsOverlay.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<SampleConverterA>(declaredWinsOverlay.Converter);
+
+        // propOverride sets converter & editor -> must override declared property attributes
+        var propOverrideWins = new MetadataOverlayPropertyDescriptor(
+            inner,
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(SampleConverterB),
+                EditorType = typeof(SampleEditorB),
+                EditorBaseType = typeof(UITypeEditor)
+            },
+            typeOverride,
+            provider,
+            typeof(DerivedDeclaredAttributesTarget));
+
+        Assert.IsType<SampleEditorB>(propOverrideWins.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<SampleConverterB>(propOverrideWins.Converter);
+    }
+
+    [Fact]
+    public void MetadataOverlay_GuardsAndCoalescesHierarchyReflectionWalks()
+    {
+        var registry = new AssetMetadataRegistry(_ => { });
+        var provider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(DerivedDeclaredAttributesTarget)),
+            registry);
+
+        PropertyDescriptor realDeclared = TypeDescriptor.GetProperties(typeof(DerivedDeclaredAttributesTarget))[
+            nameof(BaseDeclaredAttributesTarget.DeclaredBoth)];
+        Assert.NotNull(realDeclared);
+
+        // 1. Property-only override with no propTypeOverride -> 0 reflection walks
+        var counter1 = new ReflectionWalkCounter();
+        var inner1 = new ComponentTypeOverridePropertyDescriptor(
+            realDeclared,
+            new CountingTypeDelegator(typeof(DerivedDeclaredAttributesTarget), counter1));
+        _ = new MetadataOverlayPropertyDescriptor(
+            inner1,
+            new PropertyMetadataOverride { Category = "General" },
+            propTypeOverride: null,
+            provider);
+        Assert.Equal(0, counter1.GetPropertyCalls);
+
+        // 2. propOverride already supplies both converter and editor even when propTypeOverride supplies both -> 0 reflection walks
+        var counter2 = new ReflectionWalkCounter();
+        var inner2 = new ComponentTypeOverridePropertyDescriptor(
+            realDeclared,
+            new CountingTypeDelegator(typeof(DerivedDeclaredAttributesTarget), counter2));
+        _ = new MetadataOverlayPropertyDescriptor(
+            inner2,
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(SampleConverterB),
+                EditorType = typeof(SampleEditorB),
+                EditorBaseType = typeof(UITypeEditor)
+            },
+            new TypeMetadataOverride
+            {
+                TypeConverterType = typeof(SampleConverterA),
+                EditorType = typeof(SampleEditorA),
+                EditorBaseType = typeof(UITypeEditor)
+            },
+            provider);
+        Assert.Equal(0, counter2.GetPropertyCalls);
+
+        // 3. Both needConverterCheck and needEditorCheck are true on an inherited property (1 base hop):
+        //    coalesced into ONE walk (2 GetProperty calls: Derived -> Base) instead of two walks (4 calls).
+        var counter3 = new ReflectionWalkCounter();
+        var inner3 = new ComponentTypeOverridePropertyDescriptor(
+            realDeclared,
+            new CountingTypeDelegator(typeof(DerivedDeclaredAttributesTarget), counter3));
+        var coalescedOverlay = new MetadataOverlayPropertyDescriptor(
+            inner3,
+            new PropertyMetadataOverride { Category = "Coalesced" },
+            new TypeMetadataOverride
+            {
+                TypeConverterType = typeof(SampleConverterB),
+                EditorType = typeof(SampleEditorB),
+                EditorBaseType = typeof(UITypeEditor)
+            },
+            provider);
+        Assert.Equal(2, counter3.GetPropertyCalls);
+        // Verify both declared attributes from base class were still detected in the single coalesced walk
+        Assert.IsType<SampleConverterA>(coalescedOverlay.Converter);
+        Assert.IsType<SampleEditorA>(coalescedOverlay.GetEditor(typeof(UITypeEditor)));
+    }
+
+    [Fact]
+    public void CreateOverlayPropertyDescriptor_CachesProviderPerTargetTypeAndRegistry_AndInvalidatesOnVersionBump()
+    {
+        var registryA = new AssetMetadataRegistry(_ => { });
+        var registryB = new AssetMetadataRegistry(_ => { });
+
+        PropertyDescriptor inner = TypeDescriptor.GetProperties(typeof(BatchSampleType))[nameof(BatchSampleType.Value)];
+        Assert.NotNull(inner);
+        var propOverride = new PropertyMetadataOverride { Category = "OverlayCat" };
+
+        var overlayA1 = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, typeof(SharedCacheTypeA), registryA));
+        var overlayA2 = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, typeof(SharedCacheTypeA), registryA));
+        Assert.Same(overlayA1.Provider, overlayA2.Provider);
+        Assert.Equal(typeof(SharedCacheTypeA), overlayA1.TargetType);
+
+        // Null targetType falls back to inner.ComponentType and shares the cached provider for inner.ComponentType
+        var overlayNullTarget = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, targetType: null, registryA));
+        var overlayComponentTarget = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, inner.ComponentType, registryA));
+        Assert.Equal(inner.ComponentType, overlayNullTarget.TargetType);
+        Assert.Same(overlayNullTarget.Provider, overlayComponentTarget.Provider);
+        Assert.NotSame(overlayA1.Provider, overlayNullTarget.Provider);
+
+        // Custom registry instances use isolated ProviderCache.OverlayProviders entries
+        var overlayB = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, typeof(SharedCacheTypeA), registryB));
+        Assert.NotSame(overlayA1.Provider, overlayB.Provider);
+
+        AssetMetadataRegistry.ProviderCache cacheBeforeBump = registryA.GetProviderCache();
+        Assert.Equal(2, cacheBeforeBump.OverlayProviders.Count);
+
+        // Version bump invalidates ProviderCache and drops cached OverlayProviders
+        registryA.NotifyMetadataChanged(typeof(SharedCacheTypeA));
+        AssetMetadataRegistry.ProviderCache cacheAfterBump = registryA.GetProviderCache();
+        Assert.NotSame(cacheBeforeBump, cacheAfterBump);
+        Assert.Empty(cacheAfterBump.OverlayProviders);
+
+        var overlayAAfterBump = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, typeof(SharedCacheTypeA), registryA));
+        var overlayAAfterBump2 = Assert.IsType<MetadataOverlayPropertyDescriptor>(
+            AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(inner, propOverride, typeof(SharedCacheTypeA), registryA));
+        Assert.NotSame(overlayA1.Provider, overlayAAfterBump.Provider);
+        Assert.Same(overlayAAfterBump.Provider, overlayAAfterBump2.Provider);
+    }
+
+    [Fact]
+    public void CreateOverlayPropertyDescriptor_RepeatedCalls_StayWithinReducedAllocationBudget()
+    {
+        var registry = new AssetMetadataRegistry(_ => { });
+        PropertyDescriptor inner = TypeDescriptor.GetProperties(typeof(BatchSampleType))[nameof(BatchSampleType.Value)];
+        Assert.NotNull(inner);
+        var propOverride = new PropertyMetadataOverride { Category = "Budget" };
+
+        // Warm up cache and JIT
+        PropertyDescriptor warmed = AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(
+            inner, propOverride, typeof(SharedCacheTypeA), registry);
+        Assert.IsType<MetadataOverlayPropertyDescriptor>(warmed);
+        Assert.Single(registry.GetProviderCache().OverlayProviders);
+
+        const int iterations = 200;
+        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < iterations; i++)
+        {
+            PropertyDescriptor created = AssetTypeDescriptionProvider.CreateOverlayPropertyDescriptor(
+                inner, propOverride, typeof(SharedCacheTypeA), registry);
+            Assert.NotNull(created);
+        }
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+
+        // Provider is reused (no new OverlayProviders entry created) and per-call allocation stays bounded
+        Assert.Single(registry.GetProviderCache().OverlayProviders);
+        long bytesPerCall = allocatedBytes / iterations;
+        Assert.True(
+            bytesPerCall < 1024,
+            $"Expected cached CreateOverlayPropertyDescriptor to allocate < 1024 B/call, but measured {bytesPerCall} B/call ({allocatedBytes} B over {iterations} calls).");
+    }
+
+    private static bool OracleHasDeclaredPropertyAttribute(Type componentType, string propertyName, Type attributeType)
+    {
+        const BindingFlags Flags =
+            BindingFlags.DeclaredOnly |
+            BindingFlags.Instance |
+            BindingFlags.Public |
+            BindingFlags.NonPublic;
+
+        for (Type current = componentType; current != null; current = current.BaseType)
+        {
+            PropertyInfo propInfo = current.GetProperty(propertyName, Flags);
+            if (propInfo != null)
+                return propInfo.IsDefined(attributeType, inherit: true);
+        }
+
+        return false;
+    }
+
+    private static object OracleGetEditor(
+        PropertyDescriptor inner,
+        PropertyMetadataOverride propOverride,
+        TypeMetadataOverride propTypeOverride,
+        bool hasDeclaredEditor,
+        AssetTypeDescriptionProvider provider,
+        Type editorBaseType)
+    {
+        if (editorBaseType != null)
+        {
+            if (propOverride?.EditorType != null &&
+                editorBaseType.IsAssignableFrom(propOverride.EditorBaseType ?? typeof(UITypeEditor)))
+            {
+                return provider.GetOrCreateEditor(propOverride.EditorType);
+            }
+
+            if (hasDeclaredEditor)
+            {
+                object declaredEditor = inner.GetEditor(editorBaseType);
+                if (declaredEditor != null)
+                    return declaredEditor;
+            }
+
+            if (propTypeOverride?.EditorType != null &&
+                editorBaseType.IsAssignableFrom(propTypeOverride.EditorBaseType ?? typeof(UITypeEditor)))
+            {
+                return provider.GetOrCreateEditor(propTypeOverride.EditorType);
+            }
+        }
+
+        return inner.GetEditor(editorBaseType);
+    }
+
+    private sealed class ReflectionWalkCounter
+    {
+        public int GetPropertyCalls;
+    }
+
+    private sealed class CountingTypeDelegator(Type delegatingType, ReflectionWalkCounter counter) : TypeDelegator(delegatingType)
+    {
+        public override Type BaseType =>
+            typeImpl.BaseType != null ? new CountingTypeDelegator(typeImpl.BaseType, counter) : null;
+
+        protected override PropertyInfo GetPropertyImpl(
+            string name,
+            BindingFlags bindingAttr,
+            Binder binder,
+            Type returnType,
+            Type[] types,
+            ParameterModifier[] modifiers)
+        {
+            counter.GetPropertyCalls++;
+            return typeImpl.GetProperty(name, bindingAttr, binder, returnType, types ?? Type.EmptyTypes, modifiers);
+        }
+    }
+
+    private sealed class ComponentTypeOverridePropertyDescriptor(PropertyDescriptor inner, Type componentTypeOverride)
+        : PropertyDescriptor(inner)
+    {
+        public override Type ComponentType => componentTypeOverride;
+        public override bool IsReadOnly => inner.IsReadOnly;
+        public override Type PropertyType => inner.PropertyType;
+        public override bool CanResetValue(object component) => inner.CanResetValue(component);
+        public override object GetValue(object component) => inner.GetValue(component);
+        public override void ResetValue(object component) => inner.ResetValue(component);
+        public override void SetValue(object component, object value) => inner.SetValue(component, value);
+        public override bool ShouldSerializeValue(object component) => inner.ShouldSerializeValue(component);
+    }
+
+    private class BaseDeclaredAttributesTarget
+    {
+        [TypeConverter(typeof(SampleConverterA))]
+        [Editor(typeof(SampleEditorA), typeof(UITypeEditor))]
+        public int DeclaredBoth { get; set; }
+    }
+
+    private sealed class DerivedDeclaredAttributesTarget : BaseDeclaredAttributesTarget { }
 
     private sealed class BatchSampleType
     {
