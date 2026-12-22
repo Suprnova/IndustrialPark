@@ -1287,6 +1287,72 @@ public class UpdaterTests : IDisposable
         AssertNoStagingOrTempArtifacts(parentDir);
     }
 
+    [Fact]
+    public void AtomicArchiveInstaller_ExtractManyFilesAcrossSharedDirectories_PreservesContentsAndBoundsAllocations()
+    {
+        const int fileCount = 300;
+        const int dirCount = 10;
+
+        string zipPath = Path.Combine(root, "many_files_shared_dirs.zip");
+        var expectedFiles = new Dictionary<string, byte[]>(fileCount, StringComparer.Ordinal);
+        var rng = new Random(4242);
+
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            // Explicit directory entries with both '/' and '\' trailing separators, plus an empty directory.
+            for (int d = 0; d < dirCount; d++)
+            {
+                string sep = (d % 2 == 0) ? "/" : "\\";
+                archive.CreateEntry($"shared_{d:D2}{sep}");
+            }
+            archive.CreateEntry("empty_dir/");
+            archive.CreateEntry("empty_win_dir\\");
+
+            for (int i = 0; i < fileCount; i++)
+            {
+                int d = i % dirCount;
+                string relativePath = $"shared_{d:D2}/file_{i:D4}.bin";
+                byte[] payload = new byte[1024 + (i % 17) * 128];
+                rng.NextBytes(payload);
+                expectedFiles[relativePath] = payload;
+
+                var entry = archive.CreateEntry(relativePath, CompressionLevel.Fastest);
+                using Stream s = entry.Open();
+                s.Write(payload, 0, payload.Length);
+            }
+        }
+
+        // Warm up once so JIT / static initialization does not distort allocation measurement.
+        string warmupStaging = Path.Combine(root, "staging_warmup");
+        AtomicArchiveInstaller.ExtractArchiveToStaging(zipPath, warmupStaging, TestContext.Current.CancellationToken);
+
+        string measuredStaging = Path.Combine(root, "staging_measured");
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        AtomicArchiveInstaller.ExtractArchiveToStaging(zipPath, measuredStaging, TestContext.Current.CancellationToken);
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+
+        // Verify explicit directory entries (including empty directories) were created.
+        for (int d = 0; d < dirCount; d++)
+            Assert.True(Directory.Exists(Path.Combine(measuredStaging, $"shared_{d:D2}")));
+        Assert.True(Directory.Exists(Path.Combine(measuredStaging, "empty_dir")));
+        Assert.True(Directory.Exists(Path.Combine(measuredStaging, "empty_win_dir")));
+
+        // Verify byte-for-byte file contents for all extracted files.
+        foreach (var pair in expectedFiles)
+        {
+            string extractedPath = Path.Combine(measuredStaging, pair.Key.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(extractedPath), $"Expected extracted file '{extractedPath}' to exist.");
+            Assert.Equal(pair.Value, File.ReadAllBytes(extractedPath));
+        }
+
+        // Per-entry 80 KiB allocations would allocate >= 300 * 81,920 B (~23.4 MiB) for copy buffers alone.
+        // With pooled buffers, total allocations are under ~2 MiB; 10 MiB ceiling catches O(N * 80 KiB) regressions without CI flakiness.
+        const long maxAllowedAllocatedBytes = 10L * 1024 * 1024;
+        Assert.True(
+            allocatedBytes < maxAllowedAllocatedBytes,
+            $"Expected ExtractArchiveToStaging to allocate less than {maxAllowedAllocatedBytes:N0} B for {fileCount} files, but allocated {allocatedBytes:N0} B.");
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(-1)]
