@@ -37,59 +37,11 @@ public static class ArchiveVerificationSnapshotCapturer
         var knownAssetIds = new HashSet<uint>(orderedHosts.Count);
         var knownAssetNames = new Dictionary<uint, string>(orderedHosts.Count);
         var referencedAssetIds = new HashSet<uint>();
-        Dictionary<int, IReadOnlyList<string>> preCapturedErrors = null;
 
         foreach (AssetHost host in orderedHosts)
         {
             knownAssetIds.Add(host.AssetID);
             knownAssetNames[host.AssetID] = host.AssetName;
-
-            List<string> animationErrors = null;
-            if (host.EvilHopAsset is EvilHop.Assets.AnimationAsset animationAsset &&
-                AnimationAssetWriteValidator.IsRevisedGame(archive.Game))
-            {
-                animationErrors = new List<string>();
-                AnimationAssetWriteValidator.Validate(animationAsset, archive.Game, animationErrors);
-            }
-
-            if (animationErrors != null && animationErrors.Count > 0)
-            {
-                AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: false);
-                preCapturedErrors ??= new Dictionary<int, IReadOnlyList<string>>();
-                preCapturedErrors[orderedEntries.Count] = animationErrors;
-                orderedRecords.Add(record);
-                orderedEntries.Add(new ArchiveVerificationEntry
-                {
-                    Kind = VerificationEntryKind.Record,
-                    AssetID = record.AssetID,
-                    AssetType = record.AssetType,
-                    AssetName = record.AssetName,
-                    Record = record
-                });
-            }
-            else if (!host.IsEvilHopBacked && host.LegacyAsset != null && TryCreateLightweightVerificationEntry(host, out ArchiveVerificationEntry lightweightEntry))
-            {
-                orderedEntries.Add(lightweightEntry);
-            }
-            else
-            {
-                AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
-                orderedRecords.Add(record);
-                orderedEntries.Add(new ArchiveVerificationEntry
-                {
-                    Kind = VerificationEntryKind.Record,
-                    AssetID = record.AssetID,
-                    AssetType = record.AssetType,
-                    AssetName = record.AssetName,
-                    Record = record
-                });
-            }
-
-            if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
-            {
-                if (effectiveHasReferences(host.AssetID))
-                    referencedAssetIds.Add(host.AssetID);
-            }
         }
 
         // Capture known asset IDs from other open archives on the UI thread so worker verification
@@ -130,6 +82,68 @@ public static class ArchiveVerificationSnapshotCapturer
             }
         }
 
+        DefaultAssetVerificationService evilHopVerificationService = null;
+        List<string> scratchDiagnostics = null;
+
+        foreach (AssetHost host in orderedHosts)
+        {
+            if (host.IsEvilHopBacked && host.EvilHopAsset != null)
+            {
+                evilHopVerificationService ??= new DefaultAssetVerificationService(
+                    new ArchiveVerificationService.SnapshotArchiveContext(knownAssetIds, knownAssetNames),
+                    static _ => false,
+                    archive.Game);
+                scratchDiagnostics ??= new List<string>();
+                scratchDiagnostics.Clear();
+
+                string[] capturedDiagnostics = null;
+                string failureMessage = null;
+                try
+                {
+                    evilHopVerificationService.VerifyAsset(host.EvilHopAsset, scratchDiagnostics);
+                    if (scratchDiagnostics.Count > 0)
+                        capturedDiagnostics = scratchDiagnostics.ToArray();
+                }
+                catch (Exception e)
+                {
+                    failureMessage = e.Message;
+                }
+
+                orderedEntries.Add(new ArchiveVerificationEntry
+                {
+                    Kind = VerificationEntryKind.EvilHop,
+                    AssetID = host.AssetID,
+                    AssetType = host.AssetType,
+                    AssetName = host.AssetName,
+                    Diagnostics = capturedDiagnostics,
+                    FailureMessage = failureMessage
+                });
+            }
+            else if (!host.IsEvilHopBacked && host.LegacyAsset != null && TryCreateLightweightVerificationEntry(host, out ArchiveVerificationEntry lightweightEntry))
+            {
+                orderedEntries.Add(lightweightEntry);
+            }
+            else
+            {
+                AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
+                orderedRecords.Add(record);
+                orderedEntries.Add(new ArchiveVerificationEntry
+                {
+                    Kind = VerificationEntryKind.Record,
+                    AssetID = record.AssetID,
+                    AssetType = record.AssetType,
+                    AssetName = record.AssetName,
+                    Record = record
+                });
+            }
+
+            if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
+            {
+                if (effectiveHasReferences(host.AssetID))
+                    referencedAssetIds.Add(host.AssetID);
+            }
+        }
+
         return new ArchiveVerificationSnapshot
         {
             Game = archive.Game,
@@ -140,7 +154,7 @@ public static class ArchiveVerificationSnapshotCapturer
             KnownAssetIds = knownAssetIds,
             KnownAssetNames = knownAssetNames,
             ReferencedAssetIds = referencedAssetIds,
-            PreCapturedErrorsByRecordIndex = preCapturedErrors
+            PreCapturedErrorsByRecordIndex = null
         };
     }
 

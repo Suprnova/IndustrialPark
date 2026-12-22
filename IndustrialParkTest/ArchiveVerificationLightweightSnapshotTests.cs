@@ -363,12 +363,13 @@ public class ArchiveVerificationLightweightSnapshotTests
             ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
             long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
 
-            // Structural assertions: lightweight media entries carry no serialized byte[] payload
+            // Structural assertions: lightweight media and EvilHop entries carry no serialized byte[] payload
             Assert.Equal(16, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.Texture && e.Record == null));
             Assert.Equal(8, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.RenderWareModel && e.Record == null));
             Assert.Equal(12, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.NoOpPayload && e.Record == null));
-            Assert.Equal(2, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.Record && e.Record?.Data != null));
-            Assert.Equal(2, snapshot.OrderedRecords.Count);
+            Assert.Equal(1, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.EvilHop && e.Record == null));
+            Assert.Equal(1, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.Record && e.Record?.Data != null));
+            Assert.Single(snapshot.OrderedRecords);
 
             // Deterministic allocation budget: capture allocations must be strictly below 10% of raw media payload bytes
             long budgetBytes = totalRawMediaPayloadBytes / 10;

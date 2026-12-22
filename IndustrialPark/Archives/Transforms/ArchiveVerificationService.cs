@@ -43,11 +43,12 @@ public sealed class ArchiveVerificationService
         var result = new List<string>();
         progress?.Report(OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
 
-        var archiveContext = new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames);
-        IAssetVerificationService verificationService = new DefaultAssetVerificationService(
-            archiveContext,
-            id => snapshot.ReferencedAssetIds.Contains(id),
-            snapshot.Game);
+        IAssetVerificationService verificationService = null;
+        IAssetVerificationService GetVerificationService() =>
+            verificationService ??= new DefaultAssetVerificationService(
+                new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames),
+                id => snapshot.ReferencedAssetIds.Contains(id),
+                snapshot.Game);
 
         for (int i = 0; i < total; i++)
         {
@@ -73,20 +74,33 @@ public sealed class ArchiveVerificationService
                 VerificationEntryKind kind = entry?.Kind ?? VerificationEntryKind.Record;
                 switch (kind)
                 {
+                    case VerificationEntryKind.EvilHop:
+                        if (entry.FailureMessage != null)
+                        {
+                            result.Add($"Failed verification on [{assetType}] {assetName}: " + entry.FailureMessage);
+                        }
+                        else if (entry.Diagnostics is { Count: > 0 } diagnostics)
+                        {
+                            string prefix = $"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: ";
+                            for (int d = 0; d < diagnostics.Count; d++)
+                                result.Add(prefix + diagnostics[d]);
+                        }
+                        break;
+
                     case VerificationEntryKind.Texture:
-                        if (!verificationService.HasReferencesTo(entry.AssetID))
+                        if (!GetVerificationService().HasReferencesTo(entry.AssetID))
                             result.Add($"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: Texture appears unused; no references found.");
                         break;
 
                     case VerificationEntryKind.RenderWareModel:
-                        VerifyRenderWareModelEntry(entry, assetType, assetName, verificationService, result);
+                        VerifyRenderWareModelEntry(entry, assetType, assetName, GetVerificationService(), result);
                         break;
 
                     case VerificationEntryKind.NoOpPayload:
                         break;
 
                     default:
-                        VerifyDetachedRecordEntry(record, snapshot, assetType, assetName, verificationService, result);
+                        VerifyDetachedRecordEntry(record, snapshot, assetType, assetName, GetVerificationService(), result);
                         break;
                 }
             }
@@ -237,7 +251,7 @@ public sealed class ArchiveVerificationService
             game: session.Game);
     }
 
-    private sealed class SnapshotArchiveContext(
+    internal sealed class SnapshotArchiveContext(
         IReadOnlySet<uint> knownAssetIds,
         IReadOnlyDictionary<uint, string> knownAssetNames) : IArchiveContext
     {
