@@ -6,7 +6,7 @@ namespace IndustrialPark;
 internal sealed class TextureSubsetIndex
 {
     private readonly Dictionary<string, List<SharpSubSet>> subsetsByDiffuseName = new();
-    private readonly Dictionary<string, List<SharpSubSet>> subsetsByTextureName = new();
+    private readonly Dictionary<string, HashSet<SharpSubSet>> subsetsByTextureName = new();
     private readonly List<SharpSubSet> nullDiffuseSubsets = new();
     private ModelMeshRegistry indexedRegistry;
     private long indexedRegistryVersion = -1;
@@ -137,25 +137,24 @@ internal sealed class TextureSubsetIndex
 
     private void ApplyReplaceIndexed(string textureName, ShaderResourceView texture, ShaderResourceView whiteDefault)
     {
-        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
-            for (int i = 0; i < subsets.Count; i++)
+        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out HashSet<SharpSubSet> subsets))
+            foreach (SharpSubSet sub in subsets)
             {
                 SubsetsTouchedCount++;
-                UpdateSubsetForReplace(subsets[i], textureName, texture, whiteDefault);
+                UpdateSubsetForReplace(sub, textureName, texture, whiteDefault);
             }
     }
 
     private void ApplyDisposeIndexed(string textureName, ShaderResourceView oldTexture,
         bool oldTextureHasZeroRefs, TextureCatalog catalog, ShaderResourceView whiteDefault)
     {
-        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
-            for (int i = subsets.Count - 1; i >= 0; i--)
+        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out HashSet<SharpSubSet> subsets))
+            foreach (SharpSubSet sub in subsets)
             {
-                SharpSubSet sub = subsets[i];
                 SubsetsTouchedCount++;
                 if (UpdateSubsetForDispose(sub, textureName, oldTexture, oldTextureHasZeroRefs, catalog, whiteDefault)
                     && !SubsetReferencesTextureName(sub, textureName))
-                    subsets.RemoveAt(i);
+                    subsets.Remove(sub);
             }
     }
 
@@ -281,16 +280,11 @@ internal sealed class TextureSubsetIndex
             return;
 
         if (oldAnimName != null && !SubsetReferencesTextureName(sub, oldAnimName) &&
-            subsetsByTextureName.TryGetValue(oldAnimName, out List<SharpSubSet> oldBucket))
+            subsetsByTextureName.TryGetValue(oldAnimName, out HashSet<SharpSubSet> oldBucket))
             oldBucket.Remove(sub);
 
         if (newMapName != null)
-        {
-            if (!subsetsByTextureName.TryGetValue(newMapName, out List<SharpSubSet> newBucket))
-                subsetsByTextureName[newMapName] = newBucket = new List<SharpSubSet>(1);
-            if (!newBucket.Contains(sub))
-                newBucket.Add(sub);
-        }
+            GetOrCreateTextureBucket(subsetsByTextureName, newMapName).Add(sub);
     }
 
     private static bool UpdateSubsetForDispose(SharpSubSet sub, string textureName, ShaderResourceView oldTexture,
@@ -329,6 +323,16 @@ internal sealed class TextureSubsetIndex
         if (!index.TryGetValue(name, out List<SharpSubSet> list))
             index[name] = list = new List<SharpSubSet>(1);
         list.Add(subset);
+    }
+
+    private static void AddSubsetToIndex(Dictionary<string, HashSet<SharpSubSet>> index, string name, SharpSubSet subset) =>
+        GetOrCreateTextureBucket(index, name).Add(subset);
+
+    private static HashSet<SharpSubSet> GetOrCreateTextureBucket(Dictionary<string, HashSet<SharpSubSet>> index, string name)
+    {
+        if (!index.TryGetValue(name, out HashSet<SharpSubSet> set))
+            index[name] = set = new HashSet<SharpSubSet>(ReferenceEqualityComparer.Instance);
+        return set;
     }
 
     private static bool SubsetReferencesTextureName(SharpSubSet sub, string textureName) =>

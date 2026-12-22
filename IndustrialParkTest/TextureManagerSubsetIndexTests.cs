@@ -1029,4 +1029,168 @@ public class TextureManagerSubsetIndexTests
         for (int i = batchSize; i < textureCount - batchSize; i++)
             initialViews[i].Dispose();
     }
+
+    [Fact]
+    public void SetTextureForAnimation_SharedSubsets_TogglesReplacesAndDisposesBucketsCorrectly()
+    {
+        const int sharedSubsetCount = 64;
+        const int lightmapOverlapCount = 8;
+
+        using var whiteDefault = new FakeShaderResourceView(9500);
+        using var baseTex = new FakeShaderResourceView(9501);
+        using var frame1 = new FakeShaderResourceView(9502);
+        using var frame1Updated = new FakeShaderResourceView(9503);
+        using var frame2 = new FakeShaderResourceView(9504);
+        using var frame2Updated = new FakeShaderResourceView(9505);
+        using var frame2Readded = new FakeShaderResourceView(9506);
+        using var frame3 = new FakeShaderResourceView(9507);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var sharedSubsets = new SharpSubSet[sharedSubsetCount];
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            sharedSubsets[i] = new SharpSubSet(0, 3, baseTex, Vector4.One, "shared_anim_base")
+            {
+                LightmapName = i < lightmapOverlapCount ? "shared_anim_frame_1" : null
+            };
+        }
+        ctx.Registry.Track(CreateMesh(sharedSubsets));
+
+        manager.ReplaceTexture("shared_anim_base", baseTex);
+        manager.ReplaceTexture("shared_anim_frame_1", frame1);
+        manager.ReplaceTexture("shared_anim_frame_2", frame2);
+        manager.ReplaceTexture("shared_anim_frame_3", frame3);
+
+        int rebuildsAfterSetup = manager.SubsetIndexRebuildCount;
+
+        // Toggle across multiple frames to exercise HashSet bucket removal and reuse across all shared subsets.
+        manager.SetTextureForAnimation("shared_anim_base", "shared_anim_frame_1");
+        manager.SetTextureForAnimation("shared_anim_base", "shared_anim_frame_2");
+        manager.SetTextureForAnimation("shared_anim_base", "shared_anim_frame_1");
+        manager.SetTextureForAnimation("shared_anim_base", "shared_anim_frame_2");
+
+        Assert.Equal(rebuildsAfterSetup, manager.SubsetIndexRebuildCount);
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            Assert.Equal("shared_anim_frame_2", sharedSubsets[i].AnimatedTextureName);
+            Assert.Same(frame2, sharedSubsets[i].DiffuseMap);
+        }
+
+        // Replacing the active animated frame updates all shared subsets.
+        int touchedBeforeReplace2 = manager.IndexedSubsetsTouchedCount;
+        manager.ReplaceTexture("shared_anim_frame_2", frame2Updated);
+        Assert.Equal(touchedBeforeReplace2 + sharedSubsetCount, manager.IndexedSubsetsTouchedCount);
+        Assert.True(frame2.IsDisposed);
+        for (int i = 0; i < sharedSubsetCount; i++)
+            Assert.Same(frame2Updated, sharedSubsets[i].DiffuseMap);
+
+        // Replacing the previous frame only touches subsets still referencing it via LightmapName.
+        int touchedBeforeReplace1 = manager.IndexedSubsetsTouchedCount;
+        manager.ReplaceTexture("shared_anim_frame_1", frame1Updated);
+        Assert.Equal(touchedBeforeReplace1 + lightmapOverlapCount, manager.IndexedSubsetsTouchedCount);
+        Assert.True(frame1.IsDisposed);
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            Assert.Same(frame2Updated, sharedSubsets[i].DiffuseMap);
+            if (i < lightmapOverlapCount)
+                Assert.Same(frame1Updated, sharedSubsets[i].Lightmap);
+            else
+                Assert.Null(sharedSubsets[i].Lightmap);
+        }
+
+        // Disposing the active animated frame clears AnimatedTextureName, restores baseTex, and removes all
+        // shared subsets from the frame_2 HashSet bucket during enumeration.
+        int touchedBeforeDispose2 = manager.IndexedSubsetsTouchedCount;
+        manager.DisposeTexture("shared_anim_frame_2");
+        Assert.Equal(touchedBeforeDispose2 + sharedSubsetCount, manager.IndexedSubsetsTouchedCount);
+        Assert.True(frame2Updated.IsDisposed);
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            Assert.Null(sharedSubsets[i].AnimatedTextureName);
+            Assert.Same(baseTex, sharedSubsets[i].DiffuseMap);
+        }
+
+        // Subsequent replace on the disposed frame touches 0 subsets because the bucket was emptied.
+        int touchedBeforeReadd = manager.IndexedSubsetsTouchedCount;
+        manager.ReplaceTexture("shared_anim_frame_2", frame2Readded);
+        Assert.Equal(touchedBeforeReadd, manager.IndexedSubsetsTouchedCount);
+
+        // Batched dispose after animation also clears all shared subsets without rebuilding or reapplying.
+        manager.SetTextureForAnimation("shared_anim_base", "shared_anim_frame_3");
+        int reapplyBeforeBatch = manager.ReapplyTexturesCallCount;
+        int touchedBeforeBatchDispose = manager.IndexedSubsetsTouchedCount;
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("shared_anim_frame_3");
+        manager.EndTextureUpdates();
+
+        Assert.Equal(rebuildsAfterSetup, manager.SubsetIndexRebuildCount);
+        Assert.Equal(reapplyBeforeBatch, manager.ReapplyTexturesCallCount);
+        Assert.Equal(touchedBeforeBatchDispose + sharedSubsetCount, manager.IndexedSubsetsTouchedCount);
+        Assert.True(frame3.IsDisposed);
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            Assert.Null(sharedSubsets[i].AnimatedTextureName);
+            Assert.Same(baseTex, sharedSubsets[i].DiffuseMap);
+        }
+    }
+
+    [Fact]
+    public void SharedSubsetAnimatedOperations_AllocateZeroBytesAfterWarmup()
+    {
+        const int sharedSubsetCount = 256;
+
+        using var whiteDefault = new FakeShaderResourceView(9600);
+        using var baseTex = new FakeShaderResourceView(9601);
+        using var frameA = new FakeShaderResourceView(9602);
+        using var frameB = new FakeShaderResourceView(9603);
+        using var frameBWarmupReplace = new FakeShaderResourceView(9604);
+        using var frameBTimedReplace = new FakeShaderResourceView(9605);
+        using var warmupDisposeTex = new FakeShaderResourceView(9606);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var sharedSubsets = new SharpSubSet[sharedSubsetCount];
+        for (int i = 0; i < sharedSubsetCount; i++)
+            sharedSubsets[i] = new SharpSubSet(0, 3, baseTex, Vector4.One, "zero_alloc_base");
+        ctx.Registry.Track(CreateMesh(sharedSubsets));
+
+        manager.ReplaceTexture("zero_alloc_base", baseTex);
+        manager.ReplaceTexture("zero_alloc_frame_a", frameA);
+        manager.ReplaceTexture("zero_alloc_frame_b", frameB);
+        manager.ReplaceTexture("zero_alloc_warmup_dispose", warmupDisposeTex);
+
+        // Warmup index, HashSet buckets for both animation frames, and retirement scratch capacity.
+        manager.SetTextureForAnimation("zero_alloc_base", "zero_alloc_frame_a");
+        manager.SetTextureForAnimation("zero_alloc_base", "zero_alloc_frame_b");
+        manager.ReplaceTexture("zero_alloc_frame_b", frameBWarmupReplace);
+        manager.DisposeTexture("zero_alloc_warmup_dispose");
+
+        // 1. Alternating SetTextureForAnimation across shared subsets must allocate 0 bytes.
+        long animBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 10; i++)
+            manager.SetTextureForAnimation("zero_alloc_base", (i & 1) == 0 ? "zero_alloc_frame_a" : "zero_alloc_frame_b");
+        long animAllocated = GC.GetAllocatedBytesForCurrentThread() - animBefore;
+        Assert.Equal(0, animAllocated);
+
+        // 2. ReplaceTexture on the active animated HashSet bucket must allocate 0 bytes.
+        long replaceBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.ReplaceTexture("zero_alloc_frame_b", frameBTimedReplace);
+        long replaceAllocated = GC.GetAllocatedBytesForCurrentThread() - replaceBefore;
+        Assert.Equal(0, replaceAllocated);
+
+        // 3. DisposeTexture removing all shared subsets from the active animated HashSet bucket must allocate 0 bytes.
+        long disposeBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.DisposeTexture("zero_alloc_frame_b");
+        long disposeAllocated = GC.GetAllocatedBytesForCurrentThread() - disposeBefore;
+        Assert.Equal(0, disposeAllocated);
+
+        for (int i = 0; i < sharedSubsetCount; i++)
+        {
+            Assert.Null(sharedSubsets[i].AnimatedTextureName);
+            Assert.Same(baseTex, sharedSubsets[i].DiffuseMap);
+        }
+    }
 }
