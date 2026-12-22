@@ -22,6 +22,22 @@ public partial class AssetRenderer
 
         uint distinctAliasId = modelRegistry.Add(modelAdapter, registerNameAlias);
 
+        if (SceneState.TryGetEffectivePiptEntries(modelAdapter.AssetID, out IReadOnlyList<PipeInfo> effectivePiptEntries) ||
+            (distinctAliasId != 0 && SceneState.TryGetEffectivePiptEntries(distinctAliasId, out effectivePiptEntries)))
+        {
+            modelAdapter.SetPipeline(effectivePiptEntries);
+        }
+        else if (modelAdapter is ModlModelResourceAdapter modlAdapter)
+        {
+            if (modlAdapter.HasPipelineState)
+                modlAdapter.ResetPipeline();
+        }
+        else if (modelAdapter is not MinfModelResourceAdapter and not EvilHopMinfModelResourceAdapter and not DirectModelResourceBridge &&
+            modelAdapter.SpecialBlendMode(null))
+        {
+            modelAdapter.ResetPipeline();
+        }
+
         // Recalculate matrices of assets which use this model
         if (!PauseMatrixRecalculation)
         {

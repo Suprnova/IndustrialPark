@@ -12,6 +12,7 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
     private readonly AssetMODL modl;
     private GpuResourceRegistry gpuResources;
     private RenderWareModelFile registeredModel;
+    private List<PipeInfo> rawPipeEntries;
     private Dictionary<uint, PipeInfo> pipeEntries;
     private bool specialBlendMode;
     private GpuResourceRegistry cachedModelRegistry;
@@ -41,6 +42,8 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
         if (renderer.device == null)
         {
             modl.SetupAtomicFlagsForRender(sections, currentData, 0);
+            if (rawPipeEntries != null)
+                RebuildPipeEntries();
             return;
         }
 
@@ -50,6 +53,8 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
             modelFile = new RenderWareModelFile(renderer.device, sections, renderer.TextureProvider, renderer.completeMeshList);
             modl.SetNativeDataFlag(modelFile.isNativeData);
             modl.SetupAtomicFlagsForRender(sections, currentData, modelFile.meshList?.Count ?? 0);
+            if (rawPipeEntries != null)
+                RebuildPipeEntries();
             renderer.GpuResources.SetModel(modl.assetID, modelFile);
             Volatile.Write(ref registeredModel, modelFile);
         }
@@ -93,16 +98,48 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
         Setup(renderer);
     }
 
+    internal bool HasPipelineState => rawPipeEntries != null || pipeEntries != null;
+    internal IReadOnlyDictionary<uint, PipeInfo> PipeEntries => pipeEntries;
+
     public void SetPipeline(IEnumerable<PipeInfo> piptEntries)
     {
-        pipeEntries = new Dictionary<uint, PipeInfo>();
-        specialBlendMode = false;
-        int lastAtomicIndex = modl.AtomicCount - 1;
-        foreach (var p in piptEntries)
+        if (piptEntries == null)
         {
-            specialBlendMode |= p.SourceBlend != BlendFactorType.None || p.DestinationBlend != BlendFactorType.None;
+            ResetPipeline();
+            return;
+        }
+
+        rawPipeEntries = new List<PipeInfo>(piptEntries);
+        RebuildPipeEntries();
+    }
+
+    public void ResetPipeline()
+    {
+        rawPipeEntries = null;
+        specialBlendMode = false;
+        pipeEntries = null;
+    }
+
+    private void RebuildPipeEntries()
+    {
+        if (rawPipeEntries == null)
+        {
+            pipeEntries = null;
+            specialBlendMode = false;
+            return;
+        }
+
+        var rebuilt = new Dictionary<uint, PipeInfo>();
+        bool hasSpecialBlend = false;
+        int lastAtomicIndex = modl.AtomicCount - 1;
+        foreach (var p in rawPipeEntries)
+        {
+            if (p == null)
+                continue;
+
+            hasSpecialBlend |= p.SourceBlend != BlendFactorType.None || p.DestinationBlend != BlendFactorType.None;
             if (p.SubObjectBits.FlagValueInt == uint.MaxValue)
-                pipeEntries[uint.MaxValue] = p;
+                rebuilt[uint.MaxValue] = p;
             else
             {
                 uint subBits = p.SubObjectBits.FlagValueInt;
@@ -114,23 +151,20 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
                         {
                             var p2 = p.Clone();
                             p2.LightingMode = LightingMode.Prelight;
-                            pipeEntries[(uint)i] = p2;
+                            rebuilt[(uint)i] = p2;
                         }
                         else
                         {
-                            pipeEntries[(uint)i] = p;
+                            rebuilt[(uint)i] = p;
                         }
                     }
                     subBits >>= 1;
                 }
             }
         }
-    }
 
-    public void ResetPipeline()
-    {
-        specialBlendMode = false;
-        pipeEntries = null;
+        pipeEntries = rebuilt;
+        specialBlendMode = hasSpecialBlend;
     }
 
     private RenderWareModelFile ResolveModel(GpuResourceRegistry registry)
