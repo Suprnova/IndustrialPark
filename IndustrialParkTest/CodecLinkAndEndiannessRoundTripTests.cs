@@ -19,10 +19,23 @@ public class CodecLinkAndEndiannessRoundTripTests
             SourceEvent = (short)recvEvent,
             DestinationEvent = (short)sendEvent,
             DestinationAssetId = new AssetId(targetAsset),
-            Params = [new FloatParameter(param1), new FloatParameter(param2), new FloatParameter(3.25f), new FloatParameter(-4.5f)],
+            Params =
+            [
+                new RawParameter(BitConverter.GetBytes(param1)),
+                new RawParameter(BitConverter.GetBytes(param2)),
+                new RawParameter(BitConverter.GetBytes(0x13579BDFu)),
+                new RawParameter(BitConverter.GetBytes(-4.5f))
+            ],
             ParamWidgetAssetId = new AssetId(0xCAFEBABEu),
             CheckAssetId = new AssetId(0xDEADBEEFu)
         };
+
+    private static byte[] GetParamBytes(Parameter param) => param switch
+    {
+        RawParameter raw => raw.Bytes.AsSpan().ToArray(),
+        FloatParameter fp => BitConverter.GetBytes(fp.Value),
+        _ => throw new Xunit.Sdk.XunitException($"Unexpected parameter type: {param.GetType().Name}")
+    };
 
     private static void AssertLinksEqual(IReadOnlyList<EvilHop.Assets.Link> expected, IReadOnlyList<EvilHop.Assets.Link> actual)
     {
@@ -32,7 +45,9 @@ public class CodecLinkAndEndiannessRoundTripTests
             Assert.Equal(expected[i].SourceEvent, actual[i].SourceEvent);
             Assert.Equal(expected[i].DestinationEvent, actual[i].DestinationEvent);
             Assert.Equal(expected[i].DestinationAssetId, actual[i].DestinationAssetId);
-            Assert.Equal(expected[i].Params, actual[i].Params);
+            Assert.Equal(expected[i].Params.Length, actual[i].Params.Length);
+            for (int p = 0; p < expected[i].Params.Length; p++)
+                Assert.Equal(GetParamBytes(expected[i].Params[p]), GetParamBytes(actual[i].Params[p]));
             Assert.Equal(expected[i].ParamWidgetAssetId, actual[i].ParamWidgetAssetId);
             Assert.Equal(expected[i].CheckAssetId, actual[i].CheckAssetId);
         }

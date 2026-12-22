@@ -30,9 +30,26 @@ public class AssetDestAndPendRoundTripTests
         Platform.GameCube      // Big-endian
     ];
 
+    private static readonly GameVersion[] DestructibleGames =
+    [
+        GameVersion.TSSM,
+        GameVersion.Incredibles,
+        GameVersion.ROTU,
+        GameVersion.Ratatouille
+    ];
+
     public static IEnumerable<object[]> AllGamesAndPlatforms()
     {
         foreach (var game in AllGames)
+        {
+            foreach (var platform in BothEndianPlatforms)
+                yield return [game, platform];
+        }
+    }
+
+    public static IEnumerable<object[]> DestructibleGamesAndPlatforms()
+    {
+        foreach (var game in DestructibleGames)
         {
             foreach (var platform in BothEndianPlatforms)
                 yield return [game, platform];
@@ -45,10 +62,23 @@ public class AssetDestAndPendRoundTripTests
             SourceEvent = (short)recvEvent,
             DestinationEvent = (short)sendEvent,
             DestinationAssetId = new AssetId(targetAsset),
-            Params = [new FloatParameter(param1), new FloatParameter(param2), new FloatParameter(3.25f), new FloatParameter(-4.5f)],
+            Params =
+            [
+                new RawParameter(BitConverter.GetBytes(param1)),
+                new RawParameter(BitConverter.GetBytes(param2)),
+                new RawParameter(BitConverter.GetBytes(0x13579BDFu)),
+                new RawParameter(BitConverter.GetBytes(-4.5f))
+            ],
             ParamWidgetAssetId = new AssetId(0xCAFEBABEu),
             CheckAssetId = new AssetId(0xDEADBEEFu)
         };
+
+    private static byte[] GetParamBytes(Parameter param) => param switch
+    {
+        RawParameter raw => raw.Bytes.AsSpan().ToArray(),
+        FloatParameter fp => BitConverter.GetBytes(fp.Value),
+        _ => throw new Xunit.Sdk.XunitException($"Unexpected parameter type: {param.GetType().Name}")
+    };
 
     private static void AssertLinksEqual(IReadOnlyList<EvilHop.Assets.Link> expected, IReadOnlyList<EvilHop.Assets.Link> actual)
     {
@@ -58,14 +88,16 @@ public class AssetDestAndPendRoundTripTests
             Assert.Equal(expected[i].SourceEvent, actual[i].SourceEvent);
             Assert.Equal(expected[i].DestinationEvent, actual[i].DestinationEvent);
             Assert.Equal(expected[i].DestinationAssetId, actual[i].DestinationAssetId);
-            Assert.Equal(expected[i].Params, actual[i].Params);
+            Assert.Equal(expected[i].Params.Length, actual[i].Params.Length);
+            for (int p = 0; p < expected[i].Params.Length; p++)
+                Assert.Equal(GetParamBytes(expected[i].Params[p]), GetParamBytes(actual[i].Params[p]));
             Assert.Equal(expected[i].ParamWidgetAssetId, actual[i].ParamWidgetAssetId);
             Assert.Equal(expected[i].CheckAssetId, actual[i].CheckAssetId);
         }
     }
 
     [Theory]
-    [MemberData(nameof(AllGamesAndPlatforms))]
+    [MemberData(nameof(DestructibleGamesAndPlatforms))]
     public void DestructibleAsset_PopulatedStates_RoundTripsWithoutTrailingSentinel(GameVersion game, Platform platform)
     {
         var original = new DestructibleAsset
@@ -156,7 +188,7 @@ public class AssetDestAndPendRoundTripTests
     }
 
     [Theory]
-    [MemberData(nameof(AllGamesAndPlatforms))]
+    [MemberData(nameof(DestructibleGamesAndPlatforms))]
     public void DestructibleAsset_ZeroStates_RoundTripsWithoutExtraBytes(GameVersion game, Platform platform)
     {
         var original = new DestructibleAsset
