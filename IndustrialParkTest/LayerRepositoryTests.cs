@@ -839,4 +839,103 @@ public class LayerRepositoryTests
         Assert.Equal(0, undoBuffer.ActionCount);
         Assert.False(undoBuffer.CanUndo);
     }
+
+    [Fact]
+    public void ReplaceAsset_PreservesSlotUpdatesReverseIndexOpenedOrderAndFiresEvent()
+    {
+        var entries = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [0x300u, 0x100u, 0x400u, 0x200u] }
+        };
+        var repo = new LayerRepository(entries, _ => null);
+
+        var replacedEvents = new List<(int Layer, uint OldId, uint NewId, int OldLookup, int NewLookup)>();
+        repo.LayerAssetReplaced += (layer, oldId, newId) =>
+            replacedEvents.Add((layer, oldId, newId, repo.GetLayerFromAssetID(oldId), repo.GetLayerFromAssetID(newId)));
+
+        Assert.True(repo.ReplaceAsset(0, 0x100u, 0x500u));
+        Assert.Equal([0x300u, 0x500u, 0x400u, 0x200u], repo.GetLayerAssetIDs(0));
+        Assert.Equal(-1, repo.GetLayerFromAssetID(0x100u));
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x500u));
+        Assert.True(repo.ToLayerEntries().Single().KeepsOpenedOrder);
+        Assert.Equal([(0, 0x100u, 0x500u, -1, 0)], replacedEvents);
+
+        // Same-ID replacement is a no-op that succeeds without firing an extra event
+        Assert.True(repo.ReplaceAsset(0, 0x500u, 0x500u));
+        Assert.Single(replacedEvents);
+        Assert.Equal([0x300u, 0x500u, 0x400u, 0x200u], repo.GetLayerAssetIDs(0));
+
+        // Guard cases: invalid layer, missing old ID, duplicate target ID in same layer, and AutoLayers
+        Assert.False(repo.ReplaceAsset(-1, 0x500u, 0x600u));
+        Assert.False(repo.ReplaceAsset(99, 0x500u, 0x600u));
+        Assert.False(repo.ReplaceAsset(0, 0x999u, 0x600u));
+        Assert.False(repo.ReplaceAsset(0, 0x500u, 0x400u));
+        Assert.Single(replacedEvents);
+
+        repo.AutoLayers = true;
+        Assert.False(repo.ReplaceAsset(0, 0x500u, 0x600u));
+        Assert.Single(replacedEvents);
+    }
+
+    [Fact]
+    public void ReplaceAsset_WithCrossLayerDuplicates_PreservesLowestIndexSemantics()
+    {
+        var repo = new LayerRepository(autoLayers: false);
+        repo.Add(LayerType.Default); // 0
+        repo.Add(LayerType.Model);   // 1
+        repo.Add(LayerType.Texture); // 2
+
+        repo.AddAsset(0, 0x10u);
+        repo.AddAsset(0, 0x30u);
+        repo.AddAsset(2, 0x10u);
+
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x10u));
+
+        // Replacing 0x10 in layer 0 promotes its remaining copy in layer 2
+        Assert.True(repo.ReplaceAsset(0, 0x10u, 0x20u));
+        Assert.Equal([0x20u, 0x30u], repo.GetLayerAssetIDs(0));
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x20u));
+        Assert.Equal(2, repo.GetLayerFromAssetID(0x10u));
+
+        // Replacing 0x30 in layer 0 with 0x10 updates lowest layer back to 0 and preserves promotion on remove
+        Assert.True(repo.ReplaceAsset(0, 0x30u, 0x10u));
+        Assert.Equal([0x20u, 0x10u], repo.GetLayerAssetIDs(0));
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x10u));
+        Assert.Equal(-1, repo.GetLayerFromAssetID(0x30u));
+
+        Assert.True(repo.RemoveAsset(0x10u));
+        Assert.Equal(2, repo.GetLayerFromAssetID(0x10u));
+    }
+
+    [Fact]
+    public void LayerAssetReplacedAction_UndoAndRedo_PreservesSlotReverseIndexAndOpenedOrder()
+    {
+        var entries = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [0x300u, 0x100u, 0x400u, 0x200u] }
+        };
+        var repo = new LayerRepository(entries, _ => null);
+        var undoBuffer = new UndoBuffer();
+        repo.LayerAssetReplaced += (index, oldId, newId) =>
+            undoBuffer.AddActionToTransaction(null, new LayerAssetReplacedAction(repo, index, oldId, newId));
+
+        undoBuffer.BeginTransaction(null);
+        Assert.True(repo.ReplaceAsset(0, 0x100u, 0x500u));
+        undoBuffer.EndTransaction(null);
+
+        Assert.Equal([0x300u, 0x500u, 0x400u, 0x200u], repo.GetLayerAssetIDs(0));
+        Assert.True(repo.ToLayerEntries().Single().KeepsOpenedOrder);
+
+        undoBuffer.Undo();
+        Assert.Equal([0x300u, 0x100u, 0x400u, 0x200u], repo.GetLayerAssetIDs(0));
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x100u));
+        Assert.Equal(-1, repo.GetLayerFromAssetID(0x500u));
+        Assert.True(repo.ToLayerEntries().Single().KeepsOpenedOrder);
+
+        undoBuffer.Redo();
+        Assert.Equal([0x300u, 0x500u, 0x400u, 0x200u], repo.GetLayerAssetIDs(0));
+        Assert.Equal(-1, repo.GetLayerFromAssetID(0x100u));
+        Assert.Equal(0, repo.GetLayerFromAssetID(0x500u));
+        Assert.True(repo.ToLayerEntries().Single().KeepsOpenedOrder);
+    }
 }

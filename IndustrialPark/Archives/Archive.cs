@@ -583,6 +583,34 @@ public class Archive : IDisposable
         return AddNewAssetHost(host, layerIndex);
     }
 
+    public AssetHost ReplaceAssetHost(uint oldAssetID, AssetHost newHost, int layerIndex, bool removeSound = true)
+    {
+        ArgumentNullException.ThrowIfNull(newHost);
+
+        if (oldAssetID != newHost.AssetID && ContainsAsset(newHost.AssetID))
+            RemoveAsset(newHost.AssetID, removeSound);
+
+        if (!AutoLayers && GetLayerFromAssetID(oldAssetID) == layerIndex)
+        {
+            if (oldAssetID != newHost.AssetID)
+                layerRepository.ReplaceAsset(layerIndex, oldAssetID, newHost.AssetID);
+
+            RemoveAssetFromRepository(oldAssetID, removeSound);
+            assetRepository.AddHost(newHost);
+            return newHost;
+        }
+
+        RemoveAsset(oldAssetID, removeSound);
+        return AddNewAssetHost(newHost, layerIndex);
+    }
+
+    public AssetHost ReplaceAssetHost(uint oldAssetID, AssetRecord record, int layerIndex, bool removeSound = true)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var host = CreateAssetHostForStorage(record, testBuild: false, out _);
+        return ReplaceAssetHost(oldAssetID, host, layerIndex, removeSound);
+    }
+
     public Asset AddNewAsset(AssetRecord record, int layerIndex)
     {
         var host = AddNewAssetHost(record, layerIndex);
@@ -604,13 +632,17 @@ public class Archive : IDisposable
         {
             var current = record;
             bool reassignedId = false;
+            bool replaceInPlace = false;
             try
             {
                 if (ContainsAsset(current.AssetID))
                 {
                     if (overwrite)
                     {
-                        RemoveAsset(current.AssetID);
+                        if (!AutoLayers && GetLayerFromAssetID(current.AssetID) == layerIndex)
+                            replaceInPlace = true;
+                        else
+                            RemoveAsset(current.AssetID);
                     }
                     else
                     {
@@ -624,7 +656,9 @@ public class Archive : IDisposable
                     }
                 }
 
-                var host = AddNewAssetHost(current, layerIndex);
+                var host = replaceInPlace
+                    ? ReplaceAssetHost(current.AssetID, current, layerIndex)
+                    : AddNewAssetHost(current, layerIndex);
                 if (reassignedId)
                     host.SyncEmbeddedSelfIds(force: true);
 
@@ -659,13 +693,17 @@ public class Archive : IDisposable
         foreach (AssetHost host in hosts)
         {
             var current = host;
+            bool replaceInPlace = false;
             try
             {
                 if (ContainsAsset(current.AssetID))
                 {
                     if (overwrite)
                     {
-                        RemoveAsset(current.AssetID);
+                        if (!AutoLayers && GetLayerFromAssetID(current.AssetID) == layerIndex)
+                            replaceInPlace = true;
+                        else
+                            RemoveAsset(current.AssetID);
                     }
                     else
                     {
@@ -689,7 +727,10 @@ public class Archive : IDisposable
                         allowDefaultOnEmptyData: false);
                 }
 
-                AddNewAssetHost(current, layerIndex);
+                if (replaceInPlace)
+                    ReplaceAssetHost(current.AssetID, current, layerIndex);
+                else
+                    AddNewAssetHost(current, layerIndex);
 
                 if (current.LegacyAsset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);

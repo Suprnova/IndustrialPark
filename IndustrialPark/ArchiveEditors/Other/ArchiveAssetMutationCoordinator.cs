@@ -162,9 +162,7 @@ public static class ArchiveAssetMutationCoordinator
         ArgumentNullException.ThrowIfNull(archive);
         ArgumentNullException.ThrowIfNull(record);
 
-        archive.RemoveAsset(oldAssetID, false);
-
-        var result = archive.AddNewAssetHost(record, layerIndex);
+        var result = archive.ReplaceAssetHost(oldAssetID, record, layerIndex, removeSound: false);
 
         if (oldAssetID != result.AssetID)
             result.SyncEmbeddedSelfIds(force: true);

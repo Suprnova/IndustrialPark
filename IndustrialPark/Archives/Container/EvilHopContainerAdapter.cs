@@ -1084,7 +1084,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static (bool LayersRecreated, bool HasDuplicateListings) SyncSessionLayersAndAssets(
+    internal static (bool LayersRecreated, bool HasDuplicateListings) SyncSessionLayersAndAssets(
         AssetSession assetSession,
         List<ArchiveLayerEntry> layers,
         Dictionary<uint, AssetRecord> assetDictionary,
@@ -1124,13 +1124,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 assetSession.Layers[i].DebugValue = unchecked((uint)layers[i].DebugValue);
         }
 
-        // Detach all currently attached assets before repopulating layers.
-        foreach (var existingLayer in assetSession.Layers)
-        {
-            while (existingLayer.Assets.Count > 0)
-                existingLayer.Remove(existingLayer.Assets[existingLayer.Assets.Count - 1]);
-        }
-
         var addedAssetIds = new HashSet<uint>();
         var usedEvilAssets = new HashSet<EvilHop.Assets.Asset>(ReferenceEqualityComparer.Instance);
         bool hasDuplicateListings = false;
@@ -1138,6 +1131,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         for (int i = 0; i < layers.Count; i++)
         {
             var evilLayer = assetSession.Layers[i];
+            var targetAssets = new List<EvilHop.Assets.Asset>(layers[i].AssetIds.Count);
+
             foreach (uint assetId in layers[i].AssetIds)
             {
                 if (!addedAssetIds.Add(assetId))
@@ -1146,76 +1141,137 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     continue;
                 }
 
-                EvilHop.Assets.Asset evilAsset = null;
-                AssetHost host = null;
-                bool hasHost = hostById != null && hostById.TryGetValue(assetId, out host);
+                targetAssets.Add(PrepareSessionAsset(
+                    assetId,
+                    assetDictionary,
+                    hostById,
+                    usedEvilAssets,
+                    reusedHostAssets,
+                    gameVersion,
+                    resolvedPlatform));
+            }
 
-                if (hasHost &&
-                    host.TryGetBackingEvilHopAsset(out var backingEvilAsset) &&
-                    usedEvilAssets.Add(backingEvilAsset))
+            if (layersMatch && evilLayer.Assets.Count == targetAssets.Count)
+            {
+                bool rebuildLayer = false;
+                for (int slot = 0; slot < targetAssets.Count; slot++)
                 {
-                    evilAsset = backingEvilAsset;
-                    uint originalChecksum = unchecked((uint)host.Checksum);
-                    reusedHostAssets.Add((evilAsset, originalChecksum));
-                    var hostAssetId = new AssetId(host.AssetID);
-                    evilAsset.Id = hostAssetId;
-                    evilAsset.Name = host.AssetName ?? "";
-                    evilAsset.FileName = host.AssetFileName ?? "";
-                    evilAsset.Physical.Flags = host.Flags;
-                    evilAsset.Physical.Checksum = originalChecksum;
-                    evilAsset.Physical.Alignment = host.Alignment;
-                    EvilHopSelfIdSync.Sync(evilAsset, hostAssetId, preserveExistingSpecialIds: true);
-                    EvilHopEffectDynamicSync.SyncPolymorphicDiscriminators(evilAsset);
-                    evilAsset.Layer?.Remove(evilAsset);
-                }
-                else
-                {
-                    var record = assetDictionary[assetId];
-                    byte[] payload = record.Data;
-                    if (payload == null && hasHost && host.TryGetBackingEvilHopAsset(out var backingAsset))
+                    var existing = evilLayer.Assets[slot];
+                    var replacement = targetAssets[slot];
+
+                    if (ReferenceEquals(existing, replacement))
+                        continue;
+
+                    if (ReferenceEquals(replacement.Layer, evilLayer))
                     {
-                        var prevId = backingAsset.Id;
-                        var prevName = backingAsset.Name;
-                        var prevFileName = backingAsset.FileName;
-                        var prevFlags = backingAsset.Physical.Flags;
-                        var prevChecksum = backingAsset.Physical.Checksum;
-                        var prevAlignment = backingAsset.Physical.Alignment;
-                        var prevSelfIds = EvilHopSelfIdSync.Capture(backingAsset);
-                        try
-                        {
-                            payload = host.ToAssetRecord(gameVersion, resolvedPlatform).Data;
-                        }
-                        finally
-                        {
-                            backingAsset.Id = prevId;
-                            backingAsset.Name = prevName;
-                            backingAsset.FileName = prevFileName;
-                            backingAsset.Physical.Flags = prevFlags;
-                            backingAsset.Physical.Checksum = prevChecksum;
-                            backingAsset.Physical.Alignment = prevAlignment;
-                            EvilHopSelfIdSync.Restore(backingAsset, prevSelfIds);
-                        }
+                        rebuildLayer = true;
+                        break;
                     }
 
-                    var evilType = (AssetType)EncodeFourCC(record.GetAssetTypeCode());
-                    var emptyAsset = new EmptyAsset(evilType)
+                    replacement.Layer?.Remove(replacement);
+
+                    try
                     {
-                        Id = new AssetId(record.AssetID),
-                        Name = record.AssetName ?? "",
-                        FileName = record.AssetFileName ?? ""
-                    };
-                    emptyAsset.Physical.Flags = record.Flags;
-                    emptyAsset.Physical.Checksum = unchecked((uint)record.Checksum);
-                    emptyAsset.Physical.Alignment = record.Alignment;
-                    emptyAsset.SetUnparsedTail(payload ?? []);
-                    evilAsset = emptyAsset;
+                        evilLayer.Replace(existing, replacement);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                    {
+                        rebuildLayer = true;
+                        break;
+                    }
                 }
 
-                evilLayer.Add(evilAsset);
+                if (!rebuildLayer)
+                    continue;
             }
+
+            RebuildSessionLayer(evilLayer, targetAssets);
         }
 
         return (!layersMatch, hasDuplicateListings);
+    }
+
+    private static EvilHop.Assets.Asset PrepareSessionAsset(
+        uint assetId,
+        Dictionary<uint, AssetRecord> assetDictionary,
+        Dictionary<uint, AssetHost> hostById,
+        HashSet<EvilHop.Assets.Asset> usedEvilAssets,
+        List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)> reusedHostAssets,
+        GameVersion gameVersion,
+        Platform resolvedPlatform)
+    {
+        AssetHost host = null;
+        bool hasHost = hostById != null && hostById.TryGetValue(assetId, out host);
+
+        if (hasHost &&
+            host.TryGetBackingEvilHopAsset(out var backingEvilAsset) &&
+            usedEvilAssets.Add(backingEvilAsset))
+        {
+            uint originalChecksum = unchecked((uint)host.Checksum);
+            reusedHostAssets.Add((backingEvilAsset, originalChecksum));
+            var hostAssetId = new AssetId(host.AssetID);
+            backingEvilAsset.Id = hostAssetId;
+            backingEvilAsset.Name = host.AssetName ?? "";
+            backingEvilAsset.FileName = host.AssetFileName ?? "";
+            backingEvilAsset.Physical.Flags = host.Flags;
+            backingEvilAsset.Physical.Checksum = originalChecksum;
+            backingEvilAsset.Physical.Alignment = host.Alignment;
+            EvilHopSelfIdSync.Sync(backingEvilAsset, hostAssetId, preserveExistingSpecialIds: true);
+            EvilHopEffectDynamicSync.SyncPolymorphicDiscriminators(backingEvilAsset);
+            return backingEvilAsset;
+        }
+
+        var record = assetDictionary[assetId];
+        byte[] payload = record.Data;
+        if (payload == null && hasHost && host.TryGetBackingEvilHopAsset(out var backingAsset))
+        {
+            var prevId = backingAsset.Id;
+            var prevName = backingAsset.Name;
+            var prevFileName = backingAsset.FileName;
+            var prevFlags = backingAsset.Physical.Flags;
+            var prevChecksum = backingAsset.Physical.Checksum;
+            var prevAlignment = backingAsset.Physical.Alignment;
+            var prevSelfIds = EvilHopSelfIdSync.Capture(backingAsset);
+            try
+            {
+                payload = host.ToAssetRecord(gameVersion, resolvedPlatform).Data;
+            }
+            finally
+            {
+                backingAsset.Id = prevId;
+                backingAsset.Name = prevName;
+                backingAsset.FileName = prevFileName;
+                backingAsset.Physical.Flags = prevFlags;
+                backingAsset.Physical.Checksum = prevChecksum;
+                backingAsset.Physical.Alignment = prevAlignment;
+                EvilHopSelfIdSync.Restore(backingAsset, prevSelfIds);
+            }
+        }
+
+        var evilType = (AssetType)EncodeFourCC(record.GetAssetTypeCode());
+        var emptyAsset = new EmptyAsset(evilType)
+        {
+            Id = new AssetId(record.AssetID),
+            Name = record.AssetName ?? "",
+            FileName = record.AssetFileName ?? ""
+        };
+        emptyAsset.Physical.Flags = record.Flags;
+        emptyAsset.Physical.Checksum = unchecked((uint)record.Checksum);
+        emptyAsset.Physical.Alignment = record.Alignment;
+        emptyAsset.SetUnparsedTail(payload ?? []);
+        return emptyAsset;
+    }
+
+    private static void RebuildSessionLayer(EvilHop.Assets.Layer evilLayer, List<EvilHop.Assets.Asset> targetAssets)
+    {
+        while (evilLayer.Assets.Count > 0)
+            evilLayer.Remove(evilLayer.Assets[evilLayer.Assets.Count - 1]);
+
+        foreach (var evilAsset in targetAssets)
+        {
+            evilAsset.Layer?.Remove(evilAsset);
+            evilLayer.Add(evilAsset);
+        }
     }
 
     private static void RestoreDuplicateLayerListings(

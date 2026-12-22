@@ -12,7 +12,7 @@ public class Layer
     /// <summary>
     /// The assets this layer was opened with, or <see langword="null"/> for a layer made since.
     /// </summary>
-    internal IReadOnlyList<uint> OpenedAssetIDs;
+    internal List<uint> OpenedAssetIDs;
 
     public Layer(LayerType type)
     {
@@ -46,5 +46,15 @@ public class Layer
             if (OpenedAssetIDs[i] == AssetIDs[kept])
                 kept++;
         return kept == AssetIDs.Count;
+    }
+
+    internal void ReplaceOpenedAssetID(uint oldAssetID, uint newAssetID)
+    {
+        if (OpenedAssetIDs == null || oldAssetID == newAssetID)
+            return;
+
+        int index = OpenedAssetIDs.IndexOf(oldAssetID);
+        if (index >= 0)
+            OpenedAssetIDs[index] = newAssetID;
     }
 }

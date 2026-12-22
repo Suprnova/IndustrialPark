@@ -44,6 +44,7 @@ public class LayerRepository
     public event Action<int[]> LayerIndicesSet;
     public event Action<int, uint> LayerAssetAdded;
     public event Action<int, uint> LayerAssetRemoved;
+    public event Action<int, uint, uint> LayerAssetReplaced;
 
     public LayerRepository(bool autoLayers = false)
     {
@@ -388,6 +389,56 @@ public class LayerRepository
         }
 
         LayerAssetRemoved?.Invoke(layerIndex, assetID);
+        return true;
+    }
+
+    public bool ReplaceAsset(int layerIndex, uint oldAssetID, uint newAssetID)
+    {
+        if (AutoLayers || !IsValidIndex(layerIndex))
+            return false;
+
+        var assetIds = Layers[layerIndex].AssetIDs;
+        int slotIndex = assetIds.IndexOf(oldAssetID);
+        if (slotIndex == -1)
+            return false;
+
+        if (oldAssetID == newAssetID)
+            return true;
+
+        if (assetIds.Contains(newAssetID))
+            return false;
+
+        assetIds[slotIndex] = newAssetID;
+        Layers[layerIndex].ReplaceOpenedAssetID(oldAssetID, newAssetID);
+
+        if (assetLayerIndex.TryGetValue(oldAssetID, out int oldMappedLayer) && oldMappedLayer == layerIndex)
+        {
+            if (hasDuplicateAssetIds)
+            {
+                int nextLayer = FindFirstLayerContaining(oldAssetID, layerIndex);
+                if (nextLayer != -1)
+                    assetLayerIndex[oldAssetID] = nextLayer;
+                else
+                    assetLayerIndex.Remove(oldAssetID);
+            }
+            else
+            {
+                assetLayerIndex.Remove(oldAssetID);
+            }
+        }
+
+        if (assetLayerIndex.TryGetValue(newAssetID, out int existingNewLayer))
+        {
+            hasDuplicateAssetIds = true;
+            if (layerIndex < existingNewLayer)
+                assetLayerIndex[newAssetID] = layerIndex;
+        }
+        else
+        {
+            assetLayerIndex[newAssetID] = layerIndex;
+        }
+
+        LayerAssetReplaced?.Invoke(layerIndex, oldAssetID, newAssetID);
         return true;
     }
 
