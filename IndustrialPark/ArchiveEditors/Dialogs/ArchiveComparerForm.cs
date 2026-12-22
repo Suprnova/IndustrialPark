@@ -17,6 +17,9 @@ public partial class ArchiveComparerForm : Form
     private readonly EditorLifecycleHelper lifecycle = new();
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly AsyncProgressCoordinator progressCoordinator;
+    private readonly ArchiveComparerSession comparisonSession = new();
+    private ArchiveEditor trackedSourceEditor;
+    private ArchiveEditor trackedDestinationEditor;
     private bool closeAfterOperationCompletes;
 
     public ArchiveComparerForm(ArchiveEditorManager archiveEditorManager)
@@ -25,6 +28,10 @@ public partial class ArchiveComparerForm : Form
         InitializeComponent();
         progressCoordinator = lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
         lifecycle.Track(operationRunner);
+        lifecycle.Track(comparisonSession);
+        lifecycle.OnConfirmedClose(DetachTrackedEditors);
+        comboBoxSource.SelectedIndexChanged += OnArchiveSelectionChanged;
+        comboBoxDestination.SelectedIndexChanged += OnArchiveSelectionChanged;
         try
         {
             PopulateArchiveSelectors();
@@ -106,26 +113,119 @@ public partial class ArchiveComparerForm : Form
         buttonSaveDelta.Enabled = defaults.ActionsEnabled;
     }
 
+    private void OnArchiveSelectionChanged(object sender, EventArgs e) => InvalidateComparisonCache();
+
+    private void OnTrackedEditorMutated() => comparisonSession.Invalidate();
+
+    private void OnTrackedEditorStateChanged(ArchiveRefreshKind _) => comparisonSession.Invalidate();
+
+    private void OnTrackedEditorClosedOrDisposed(object sender, EventArgs e) => comparisonSession.Invalidate();
+
+    private void InvalidateComparisonCache()
+    {
+        comparisonSession.Invalidate();
+        DetachTrackedEditors();
+    }
+
+    private void TrackSelectedEditors(ArchiveEditor sourceEditor, ArchiveEditor destinationEditor)
+    {
+        if (ReferenceEquals(trackedSourceEditor, sourceEditor) &&
+            ReferenceEquals(trackedDestinationEditor, destinationEditor))
+        {
+            return;
+        }
+
+        DetachTrackedEditors();
+
+        trackedSourceEditor = sourceEditor;
+        trackedDestinationEditor = destinationEditor;
+
+        AttachEditorInvalidationEvents(trackedSourceEditor);
+        if (!ReferenceEquals(trackedSourceEditor, trackedDestinationEditor))
+            AttachEditorInvalidationEvents(trackedDestinationEditor);
+    }
+
+    private void DetachTrackedEditors()
+    {
+        var oldSource = trackedSourceEditor;
+        var oldDestination = trackedDestinationEditor;
+        trackedSourceEditor = null;
+        trackedDestinationEditor = null;
+
+        DetachEditorInvalidationEvents(oldSource);
+        if (!ReferenceEquals(oldSource, oldDestination))
+            DetachEditorInvalidationEvents(oldDestination);
+    }
+
+    private void AttachEditorInvalidationEvents(ArchiveEditor editor)
+    {
+        if (editor == null)
+            return;
+
+        editor.ChangesMade += OnTrackedEditorMutated;
+        editor.ArchiveStateChanged += OnTrackedEditorStateChanged;
+        editor.FormClosed += OnTrackedEditorClosedOrDisposed;
+        editor.Disposed += OnTrackedEditorClosedOrDisposed;
+    }
+
+    private void DetachEditorInvalidationEvents(ArchiveEditor editor)
+    {
+        if (editor == null)
+            return;
+
+        editor.ChangesMade -= OnTrackedEditorMutated;
+        editor.ArchiveStateChanged -= OnTrackedEditorStateChanged;
+        editor.FormClosed -= OnTrackedEditorClosedOrDisposed;
+        editor.Disposed -= OnTrackedEditorClosedOrDisposed;
+    }
+
+    private bool IsSelectionStillCurrent(
+        ArchiveEditor expectedSourceEditor,
+        Archive expectedSource,
+        ArchiveEditor expectedDestinationEditor,
+        Archive expectedDestination)
+    {
+        if (!CanShowModalDialog())
+            return false;
+
+        var currentSourceEditor = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor;
+        var currentDestinationEditor = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor;
+        if (!ReferenceEquals(currentSourceEditor, expectedSourceEditor) ||
+            !ReferenceEquals(currentDestinationEditor, expectedDestinationEditor))
+        {
+            return false;
+        }
+
+        var sourceState = GetEditorState(expectedSourceEditor);
+        var destinationState = GetEditorState(expectedDestinationEditor);
+        return !sourceState.IsDisposed &&
+            !destinationState.IsDisposed &&
+            ReferenceEquals(sourceState.Archive, expectedSource) &&
+            ReferenceEquals(destinationState.Archive, expectedDestination);
+    }
+
     private async void buttonGenerate_Click(object sender, EventArgs e)
     {
         if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
-        if (!TryGetSelectedArchives(out _, out var source, out _, out var destination))
+        if (!TryGetSelectedArchives(out var sourceEditor, out var source, out var destinationEditor, out var destination))
             return;
 
         if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
-        ArchiveComparisonSnapshot sourceSnapshot;
-        ArchiveComparisonSnapshot destinationSnapshot;
+        ArchiveComparisonSnapshotInput sourceInput;
+        ArchiveComparisonSnapshotInput destinationInput;
+        long captureVersion;
         try
         {
-            sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
-            destinationSnapshot = ArchiveComparisonSnapshot.Capture(destination);
+            TrackSelectedEditors(sourceEditor, destinationEditor);
+            captureVersion = comparisonSession.PrepareComparison(source, destination, out sourceInput, out destinationInput);
         }
         catch (Exception ex)
         {
+            InvalidateComparisonCache();
             if (CanShowModalDialog())
                 MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -135,20 +235,24 @@ public partial class ArchiveComparerForm : Form
         {
             await progressCoordinator.RunAsync(
                 "Comparing Archives",
-                (_, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var comparison = new ArchiveComparer(sourceSnapshot, destinationSnapshot).Compare();
-                    ct.ThrowIfCancellationRequested();
-                    return Task.FromResult(ArchiveComparerCoordinator.BuildReport(comparison));
-                },
+                (_, ct) => Task.FromResult(ArchiveComparerSession.ExecuteComparison(sourceInput, destinationInput, ct)),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
-                onSuccess: report =>
+                onSuccess: result =>
                 {
                     if (CanShowModalDialog())
                     {
-                        textBoxReport.Text = report;
+                        if (IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination))
+                        {
+                            comparisonSession.TryStoreComparison(
+                                captureVersion,
+                                source,
+                                destination,
+                                result.DestinationSnapshot,
+                                result.Comparison);
+                        }
+
+                        textBoxReport.Text = result.Report;
                         buttonSaveDelta.Enabled = true;
                     }
                 },
@@ -203,18 +307,30 @@ public partial class ArchiveComparerForm : Form
             return;
         }
 
-        ArchiveComparisonSnapshot sourceSnapshot;
-        ArchiveComparisonSnapshot destinationSnapshot;
-        try
+        bool hasCachedComparison = comparisonSession.TryGetCachedComparison(
+            source,
+            destination,
+            out ArchiveComparisonSnapshot cachedDestinationSnapshot,
+            out ArchiveComparisonResult cachedComparison);
+
+        ArchiveComparisonSnapshotInput sourceInput = null;
+        ArchiveComparisonSnapshotInput destinationInput = null;
+        long captureVersion = 0;
+
+        if (!hasCachedComparison)
         {
-            sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
-            destinationSnapshot = ArchiveComparisonSnapshot.Capture(destination);
-        }
-        catch (Exception ex)
-        {
-            if (CanShowModalDialog())
-                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+            try
+            {
+                TrackSelectedEditors(sourceEditor, destinationEditor);
+                captureVersion = comparisonSession.PrepareComparison(source, destination, out sourceInput, out destinationInput);
+            }
+            catch (Exception ex)
+            {
+                InvalidateComparisonCache();
+                if (CanShowModalDialog())
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
         }
 
         string targetPath = saveFileDialog.FileName;
@@ -222,25 +338,32 @@ public partial class ArchiveComparerForm : Form
         {
             await progressCoordinator.RunAsync(
                 "Saving Delta Archive",
-                (_, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var deltaArchive = new ArchiveComparer(sourceSnapshot, destinationSnapshot).CreateDeltaArchive();
-                    try
+                (_, ct) => Task.FromResult(ArchiveComparerSession.ExecuteSaveDelta(
+                    cachedDestinationSnapshot,
+                    cachedComparison,
+                    sourceInput,
+                    destinationInput,
+                    (deltaArchive, token) =>
                     {
-                        ct.ThrowIfCancellationRequested();
+                        token.ThrowIfCancellationRequested();
                         deltaArchive.Save(targetPath);
-                    }
-                    finally
-                    {
-                        deltaArchive.Dispose();
-                    }
-                    return Task.CompletedTask;
-                },
+                    },
+                    ct)),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
-                onSuccess: () =>
+                onSuccess: result =>
                 {
+                    if (!result.UsedCachedComparison &&
+                        IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination))
+                    {
+                        comparisonSession.TryStoreComparison(
+                            captureVersion,
+                            source,
+                            destination,
+                            result.DestinationSnapshot,
+                            result.Comparison);
+                    }
+
                     if (CanShowModalDialog())
                         MessageBox.Show(ModalOwnerResolver.Resolve(this), "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 },
