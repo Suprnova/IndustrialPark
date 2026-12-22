@@ -234,6 +234,103 @@ namespace IndustrialParkTest
                 Assert.Equal(1f, snapshot.DirectionalLights[i].Direction.Z, 4);
         }
 
+        [Theory]
+        [InlineData(0f, 0f)]
+        [InlineData(100f, 100f)]
+        [InlineData(-25f, -25f)]
+        [InlineData(200f, 100f)]
+        [InlineData(0f, -10f)]
+        [InlineData(-10f, -50f)]
+        [InlineData(float.NaN, 100f)]
+        [InlineData(10f, float.NaN)]
+        [InlineData(float.NaN, float.NaN)]
+        [InlineData(float.NegativeInfinity, 100f)]
+        [InlineData(10f, float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity, float.PositiveInfinity)]
+        [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
+        [InlineData(-float.MaxValue, float.MaxValue)]
+        public void FrameLightingData_DisablesFogAndZeroesDistances_WhenSpanIsInvalidOrNonFinite(float fogStart, float fogEnd)
+        {
+            var fogColor = new Vector4(0.25f, 0.5f, 0.75f, 1f);
+            var fog = new SceneFogState(0x1001u, fogColor, Vector4.Zero, fogStart, fogEnd);
+
+            var snapshot = FrameLightingData.Create(fog, fogDontRender: false, sceneLightKit: null, lightKitDontRender: false);
+
+            Assert.False(snapshot.FogEnable);
+            Assert.Equal(0f, snapshot.FogStart);
+            Assert.Equal(0f, snapshot.FogEnd);
+            Assert.Equal(fogColor, snapshot.FogColor);
+
+            FogLightRenderData renderData = default;
+            snapshot.ApplyTo(ref renderData);
+            Assert.False(renderData.FogEnable);
+            Assert.Equal(0f, renderData.FogStart);
+            Assert.Equal(0f, renderData.FogEnd);
+            Assert.Equal(fogColor, renderData.FogColor);
+
+            FrameRenderData frameData = snapshot.ToFrameRenderData();
+            Assert.False(frameData.FogEnable);
+            Assert.Equal(0f, frameData.FogStart);
+            Assert.Equal(0f, frameData.FogEnd);
+            Assert.Equal(fogColor, frameData.FogColor);
+        }
+
+        [Fact]
+        public void FrameLightingData_DisablesFogAndZeroesDistances_WhenFogIsHidden()
+        {
+            var fogColor = new Vector4(0.1f, 0.2f, 0.3f, 1f);
+            var validFog = new SceneFogState(0x1002u, fogColor, Vector4.Zero, 10f, 500f);
+
+            var snapshot = FrameLightingData.Create(validFog, fogDontRender: true, sceneLightKit: null, lightKitDontRender: false);
+
+            Assert.False(snapshot.FogEnable);
+            Assert.Equal(0f, snapshot.FogStart);
+            Assert.Equal(0f, snapshot.FogEnd);
+            Assert.Equal(fogColor, snapshot.FogColor);
+
+            FogLightRenderData renderData = default;
+            snapshot.ApplyTo(ref renderData);
+            Assert.False(renderData.FogEnable);
+            Assert.Equal(0f, renderData.FogStart);
+            Assert.Equal(0f, renderData.FogEnd);
+
+            FrameRenderData frameData = snapshot.ToFrameRenderData();
+            Assert.False(frameData.FogEnable);
+            Assert.Equal(0f, frameData.FogStart);
+            Assert.Equal(0f, frameData.FogEnd);
+        }
+
+        [Theory]
+        [InlineData(10f, 500f)]
+        [InlineData(0f, 250f)]
+        [InlineData(-50f, 100f)]
+        [InlineData(-100f, -10f)]
+        public void FrameLightingData_EnablesFogAndPreservesDistances_WhenSpanIsPositiveAndFinite(float fogStart, float fogEnd)
+        {
+            var fogColor = new Vector4(0.4f, 0.6f, 0.8f, 1f);
+            var fog = new SceneFogState(0x1003u, fogColor, Vector4.Zero, fogStart, fogEnd);
+
+            var snapshot = FrameLightingData.Create(fog, fogDontRender: false, sceneLightKit: null, lightKitDontRender: false);
+
+            Assert.True(snapshot.FogEnable);
+            Assert.Equal(fogStart, snapshot.FogStart);
+            Assert.Equal(fogEnd, snapshot.FogEnd);
+            Assert.Equal(fogColor, snapshot.FogColor);
+
+            FogLightRenderData renderData = default;
+            snapshot.ApplyTo(ref renderData);
+            Assert.True(renderData.FogEnable);
+            Assert.Equal(fogStart, renderData.FogStart);
+            Assert.Equal(fogEnd, renderData.FogEnd);
+            Assert.Equal(fogColor, renderData.FogColor);
+
+            FrameRenderData frameData = snapshot.ToFrameRenderData();
+            Assert.True(frameData.FogEnable);
+            Assert.Equal(fogStart, frameData.FogStart);
+            Assert.Equal(fogEnd, frameData.FogEnd);
+            Assert.Equal(fogColor, frameData.FogColor);
+        }
+
         [Fact]
         public void RenderWareVertexLayout_PreservesNormalAndAddsSecondUv()
         {

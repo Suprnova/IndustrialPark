@@ -49,7 +49,11 @@ PS_IN VS(VS_IN input)
     output.position = mul(WorldViewProj, input.position);
     output.texcoord = input.texcoord;
     output.lightmapCoord = input.lightmapCoord;
-    output.fogfactor = saturate((FogEnd - output.position.z) / (FogEnd - FogStart));
+    float fogSpan = FogEnd - FogStart;
+    if (!FogEnable || fogSpan <= 0.0)
+        output.fogfactor = 1.0;
+    else
+        output.fogfactor = saturate((FogEnd - output.position.z) / fogSpan);
     
     float4 finalColor;
     if (dot(SelectedColor, SelectedColor) == 0)
