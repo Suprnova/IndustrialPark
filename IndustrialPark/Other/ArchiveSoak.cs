@@ -79,7 +79,7 @@ public static class ArchiveSoak
         finally
         {
             if (progressBar != null && !progressBar.IsDisposed)
-                progressBar.Close();
+                progressBar.CompleteAndClose();
         }
     }
 

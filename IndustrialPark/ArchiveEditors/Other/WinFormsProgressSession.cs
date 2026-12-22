@@ -48,7 +48,7 @@ internal sealed class WinFormsProgressSession : IArchiveIoProgressSession
 
         closed = true;
         if (!progressBar.IsDisposed)
-            progressBar.Close();
+            progressBar.CompleteAndClose();
     }
 
     public void Dispose()

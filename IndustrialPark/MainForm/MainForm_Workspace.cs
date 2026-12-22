@@ -280,18 +280,37 @@ public partial class MainForm
         return true;
     }
 
-    // Close all forms that are not Archive Editors
+    internal static bool ShouldCloseFormInCloseMostForms(Type formType, bool isDisposed, bool isDisposing)
+    {
+        if (formType == null || isDisposed || isDisposing)
+            return false;
+
+        return !typeof(MainForm).IsAssignableFrom(formType)
+            && !typeof(ArchiveEditor).IsAssignableFrom(formType)
+            && !typeof(ProgressBar).IsAssignableFrom(formType);
+    }
+
+    internal static bool ShouldCloseFormInCloseMostForms(Form form) =>
+        form != null && ShouldCloseFormInCloseMostForms(form.GetType(), form.IsDisposed, form.Disposing);
+
+    // Close all forms that are not MainForm, Archive Editors, or ProgressBar dialogs
     private static void CloseMostForms()
     {
         var openForms = Application.OpenForms;
         var formsToClose = new List<Form>();
 
         for (int i = 0; i < openForms.Count; i++)
-            if (openForms[i].GetType() != typeof(MainForm) && openForms[i].GetType() != typeof(ArchiveEditor))
-                formsToClose.Add(openForms[i]);
+        {
+            Form form = openForms[i];
+            if (ShouldCloseFormInCloseMostForms(form))
+                formsToClose.Add(form);
+        }
 
         foreach (Form form in formsToClose)
-            form.Close();
+        {
+            if (ShouldCloseFormInCloseMostForms(form))
+                form.Close();
+        }
     }
 
     /// <summary>
