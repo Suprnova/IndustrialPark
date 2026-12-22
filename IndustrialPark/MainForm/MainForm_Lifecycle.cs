@@ -36,6 +36,10 @@ public partial class MainForm
 
     private bool IsShutdownRequested => lifecycleCoordinator?.IsShutdownRequested ?? true;
 
+    internal bool IsClosingOrShuttingDown =>
+        lifecycleCoordinator != null &&
+        (lifecycleCoordinator.IsClosingOrSaving || lifecycleCoordinator.IsShutdownRequested);
+
     private Task<WorkspaceActionStatus> RunUpdateCheckAsync(
         Func<CancellationToken, Task> action,
         Action<Exception> onError)

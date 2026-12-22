@@ -1013,6 +1013,65 @@ public class TextureEditorCoordinatorTests
         Assert.IsType<InvalidOperationException>(nullCloneError);
     }
 
+    [Fact]
+    public void AssetRwtxEditorSource_NullArchiveEditorOrNullArchive_ThrowsInvalidOperationInsteadOfNullReference()
+    {
+        var rwtx = (IndustrialPark.Assets.AssetRWTX)RuntimeHelpers.GetUninitializedObject(typeof(IndustrialPark.Assets.AssetRWTX));
+        rwtx.assetName = "detached_tex.RW3";
+
+        Assert.Throws<ArgumentNullException>(() => new InternalTextureEditor.AssetRwtxEditorSource(null, null));
+
+        var nullEditorSource = new InternalTextureEditor.AssetRwtxEditorSource(rwtx, archiveEditor: null);
+        Assert.Equal("detached_tex.RW3", nullEditorSource.AssetName);
+        Assert.Throws<InvalidOperationException>(() => _ = nullEditorSource.Game);
+        Assert.Throws<InvalidOperationException>(() => _ = nullEditorSource.Platform);
+        Assert.Throws<InvalidOperationException>(() => _ = nullEditorSource.Endianness);
+        Assert.Throws<InvalidOperationException>(() =>
+            TextureEditorCoordinator.CaptureTextureExportPayload(nullEditorSource, ".txd"));
+
+        var editorWithNullArchive = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+        editorWithNullArchive.archive = null;
+
+        var nullArchiveSource = new InternalTextureEditor.AssetRwtxEditorSource(rwtx, editorWithNullArchive);
+        Assert.Equal("detached_tex.RW3", nullArchiveSource.AssetName);
+        Assert.Throws<InvalidOperationException>(() => _ = nullArchiveSource.Game);
+        Assert.Throws<InvalidOperationException>(() => _ = nullArchiveSource.Platform);
+        Assert.Throws<InvalidOperationException>(() => _ = nullArchiveSource.Endianness);
+        Assert.Throws<InvalidOperationException>(() =>
+            TextureEditorCoordinator.CaptureTextureExportPayload(nullArchiveSource, ".txd"));
+    }
+
+    [Fact]
+    public void AssetRwtxEditorSource_ValidArchiveEditor_ReturnsArchiveMetadata()
+    {
+        var rwtx = (IndustrialPark.Assets.AssetRWTX)RuntimeHelpers.GetUninitializedObject(typeof(IndustrialPark.Assets.AssetRWTX));
+        rwtx.assetName = "live_tex.RW3";
+
+        var archive = new IndustrialPark.Archives.Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+        try
+        {
+            var editor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            editor.archive = archive;
+
+            var source = new InternalTextureEditor.AssetRwtxEditorSource(rwtx, editor);
+            Assert.Equal("live_tex.RW3", source.AssetName);
+            Assert.Equal(GameVersion.BFBB, source.Game);
+            Assert.Equal(Platform.GameCube, source.Platform);
+            Assert.Equal(Endianness.Big, source.Endianness);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

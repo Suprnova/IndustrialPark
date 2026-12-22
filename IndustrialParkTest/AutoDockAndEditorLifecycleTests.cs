@@ -276,6 +276,219 @@ public class AutoDockAndEditorLifecycleTests
         }
     }
 
+    [Fact]
+    public void IsMainFormLive_CoversAllBooleanCombinations()
+    {
+        foreach (bool hasMainForm in new[] { false, true })
+        foreach (bool isDisposed in new[] { false, true })
+        foreach (bool isDisposing in new[] { false, true })
+        foreach (bool isClosingOrShuttingDown in new[] { false, true })
+        {
+            bool expected = hasMainForm && !isDisposed && !isDisposing && !isClosingOrShuttingDown;
+            bool actual = AssetEditorLifecycleHelper.IsMainFormLive(
+                hasMainForm,
+                isDisposed,
+                isDisposing,
+                isClosingOrShuttingDown);
+
+            Assert.Equal(expected, actual);
+        }
+
+        Assert.False(AssetEditorLifecycleHelper.IsMainFormLive(null));
+    }
+
+    [Fact]
+    public void CanContinueBatchOpenAfterModal_CoversAllBooleanCombinations()
+    {
+        foreach (bool confirmed in new[] { false, true })
+        foreach (bool hasMainForm in new[] { false, true })
+        foreach (bool isDisposed in new[] { false, true })
+        foreach (bool isDisposing in new[] { false, true })
+        foreach (bool isClosingOrShuttingDown in new[] { false, true })
+        {
+            bool expected = confirmed && hasMainForm && !isDisposed && !isDisposing && !isClosingOrShuttingDown;
+            bool actual = AssetEditorLifecycleHelper.CanContinueBatchOpenAfterModal(
+                confirmed,
+                hasMainForm,
+                isDisposed,
+                isDisposing,
+                isClosingOrShuttingDown);
+
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    [Fact]
+    public void CanOpenEditorForArchive_CoversAllBooleanCombinations()
+    {
+        foreach (bool hasArchiveEditor in new[] { false, true })
+        foreach (bool isDisposed in new[] { false, true })
+        foreach (bool isDisposing in new[] { false, true })
+        foreach (bool isBusyOrClosing in new[] { false, true })
+        foreach (bool hasArchive in new[] { false, true })
+        {
+            bool expected = hasArchiveEditor && !isDisposed && !isDisposing && !isBusyOrClosing && hasArchive;
+            bool actual = AssetEditorLifecycleHelper.CanOpenEditorForArchive(
+                hasArchiveEditor,
+                isDisposed,
+                isDisposing,
+                isBusyOrClosing,
+                hasArchive);
+
+            Assert.Equal(expected, actual);
+        }
+
+        Assert.False(AssetEditorLifecycleHelper.CanOpenEditorForArchive(null));
+    }
+
+    [Fact]
+    public void ExecuteBatchOpen_AbortsWhenMainFormClosesDuringConfirmation()
+    {
+        var hosts = new[]
+        {
+            CreateDockableTextHost(0x8E000001u, "BATCH_1"),
+            CreateDockableTextHost(0x8E000002u, "BATCH_2"),
+        };
+        bool mainFormLive = true;
+        var opened = new List<AssetHost>();
+
+        int count = AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            hosts,
+            requiresConfirmation: true,
+            confirmOpen: () =>
+            {
+                // Simulate MainForm starting to close while the modal warning is displayed.
+                mainFormLive = false;
+                return true;
+            },
+            isMainFormLive: () => mainFormLive,
+            openHost: opened.Add);
+
+        Assert.Equal(0, count);
+        Assert.Empty(opened);
+    }
+
+    [Fact]
+    public void ExecuteBatchOpen_SkipsClosedArchiveHostsAndOpensRemainingLiveHosts()
+    {
+        var closedArchiveHost = CreateDockableTextHost(0x8E000011u, "CLOSED_ARCHIVE_HOST");
+        var liveArchiveHost = CreateDockableTextHost(0x8E000012u, "LIVE_ARCHIVE_HOST");
+        var hosts = new[] { closedArchiveHost, liveArchiveHost };
+
+        bool archive1Open = true;
+        bool archive2Open = true;
+        var opened = new List<AssetHost>();
+
+        AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            hosts,
+            requiresConfirmation: true,
+            confirmOpen: () =>
+            {
+                // Simulate archive 1 closing during the confirmation dialog while archive 2 remains live.
+                archive1Open = false;
+                return true;
+            },
+            isMainFormLive: () => true,
+            openHost: host =>
+            {
+                bool hasLiveArchive = ReferenceEquals(host, closedArchiveHost)
+                    ? AssetEditorLifecycleHelper.CanOpenEditorForArchive(archive1Open, false, false, false, archive1Open)
+                    : AssetEditorLifecycleHelper.CanOpenEditorForArchive(archive2Open, false, false, false, archive2Open);
+
+                if (hasLiveArchive)
+                    opened.Add(host);
+            });
+
+        Assert.Single(opened);
+        Assert.Same(liveArchiveHost, opened[0]);
+    }
+
+    [Fact]
+    public void ExecuteBatchOpen_StopsMidLoopWhenMainFormClosesAndSkipsWhenDeclined()
+    {
+        var host1 = CreateDockableTextHost(0x8E000021u, "MID_1");
+        var host2 = CreateDockableTextHost(0x8E000022u, "MID_2");
+        var host3 = CreateDockableTextHost(0x8E000023u, "MID_3");
+
+        bool mainFormLive = true;
+        var opened = new List<AssetHost>();
+        int count = AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            new[] { host1, host2, host3 },
+            requiresConfirmation: false,
+            confirmOpen: () => throw new InvalidOperationException("Confirmation should not be invoked."),
+            isMainFormLive: () => mainFormLive,
+            openHost: host =>
+            {
+                opened.Add(host);
+                mainFormLive = false;
+            });
+
+        Assert.Equal(1, count);
+        Assert.Single(opened);
+        Assert.Same(host1, opened[0]);
+
+        var declined = new List<AssetHost>();
+        int declinedCount = AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            new[] { host1, host2 },
+            requiresConfirmation: true,
+            confirmOpen: () => false,
+            isMainFormLive: () => true,
+            openHost: declined.Add);
+
+        Assert.Equal(0, declinedCount);
+        Assert.Empty(declined);
+
+        int emptyCount = AssetEditorLifecycleHelper.ExecuteBatchOpen(
+            Array.Empty<AssetHost>(),
+            requiresConfirmation: true,
+            confirmOpen: () => throw new InvalidOperationException("Empty batch should not prompt."),
+            isMainFormLive: () => true,
+            openHost: _ => throw new InvalidOperationException("Empty batch should not open."));
+
+        Assert.Equal(0, emptyCount);
+    }
+
+    [Fact]
+    public void OpenAssetEditor_ReturnsWithoutCreatingEditorWhenArchiveEditorMissingOrMainFormClosing()
+    {
+        var previousMainForm = Program.MainForm;
+        var previousArchiveManager = Program.ArchiveManager;
+        try
+        {
+            var manager = new AssetEditorManager();
+            var internalEditors = GetInternalEditorsList(manager);
+            var host = CreateDockableTextHost(0x8E000031u, "DETACHED_HOST");
+
+            // Case 1: ArchiveManager is null -> ArchiveEditorContainingAsset resolves null.
+            Program.MainForm = null;
+            Program.ArchiveManager = null;
+            Assert.Null(Record.Exception(() => manager.OpenAssetEditor(host)));
+            Assert.Empty(internalEditors);
+
+            // Case 2: ArchiveEditor has null archive -> CanOpenEditorForArchive rejects it.
+            var nullArchiveEditor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            Assert.False(AssetEditorLifecycleHelper.CanOpenEditorForArchive(nullArchiveEditor));
+
+            // Case 3: MainForm is shutting down -> IsMainFormLive returns false and OpenAssetEditor returns early.
+            var shuttingDownMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var coordinator = new MainFormAsyncLifecycleCoordinator();
+            typeof(MainForm).GetField("lifecycleCoordinator", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shuttingDownMainForm, coordinator);
+            Assert.True(AssetEditorLifecycleHelper.IsMainFormLive(shuttingDownMainForm));
+
+            coordinator.CancelShutdown();
+            Assert.False(AssetEditorLifecycleHelper.IsMainFormLive(shuttingDownMainForm));
+
+            Program.MainForm = shuttingDownMainForm;
+            Assert.Null(Record.Exception(() => manager.OpenAssetEditor(host)));
+            Assert.Empty(internalEditors);
+        }
+        finally
+        {
+            Program.MainForm = previousMainForm;
+            Program.ArchiveManager = previousArchiveManager;
+        }
+    }
+
     [Theory]
     [InlineData(16, 15, true, DockedEvictionStepAction.EvictOldest)]
     [InlineData(15, 15, true, DockedEvictionStepAction.Stop)]
