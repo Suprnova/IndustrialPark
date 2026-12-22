@@ -537,6 +537,67 @@ public class RenderWareModelFileRenderingTests
         Assert.Equal(128 / 255f, uploaded.AlphaDiscard, precision: 5);
     }
 
+    [Theory]
+    [InlineData((byte)0, 0f)]
+    [InlineData((byte)128, 128 / 255f)]
+    [InlineData((byte)255, 1f)]
+    public void RenderPipt_UploadsExpectedAlphaDiscard_ForNonZFirstAndDualTextureDraws(byte alphaDiscardByte, float expectedAlphaDiscard)
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+
+        var wrapSettings = new SharpDevice.SamplerSettings(DxTextureAddressMode.Wrap, DxTextureAddressMode.Wrap);
+        var diffuseTex = CreateStub<ShaderResourceView>();
+        diffuseTex.Tag = wrapSettings;
+        var dualTex = CreateStub<ShaderResourceView>();
+        dualTex.Tag = wrapSettings;
+        var dualEffect = new MaterialEffectDualTextures
+        {
+            SourceBlendMode = RwBlendFactorType.SourceAlpha,
+            DestBlendMode = RwBlendFactorType.InverseSourceAlpha
+        };
+
+        var mesh = CreateStubMesh(
+        [
+            new SharpSubSet(0, 3, diffuseTex, Vector4.One, "diff0")
+            {
+                DualTextureEffect = dualEffect,
+                DualTextureMap = dualTex
+            }
+        ]);
+        var model = new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>());
+        model.AddToMeshList(mesh);
+
+        var uploadedSubsets = new List<FogLightSubsetRenderData>();
+        renderer._shaderPipeline.FogLightSubsetUploadOverride = data => uploadedSubsets.Add(data);
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.Back,
+            ZWriteMode = ZWriteMode.Enabled,
+            AlphaDiscard = alphaDiscardByte
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        var draws = new List<(PixelShader PixelShader, int UploadCountAtDraw)>();
+        ctx.Device.TestDrawCallback = (_, _) =>
+            draws.Add((ctx.Binder.PixelShaders[^1], uploadedSubsets.Count));
+
+        model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
+
+        // Expect 2 draws: base pass (fogLightShader) and dual-texture pass (fogLightDualShader)
+        Assert.Equal(2, draws.Count);
+        Assert.Same(renderer.fogLightShader.PixelShader, draws[0].PixelShader);
+        Assert.Equal(1, draws[0].UploadCountAtDraw);
+        Assert.Same(renderer.fogLightDualShader.PixelShader, draws[1].PixelShader);
+        Assert.Equal(1, draws[1].UploadCountAtDraw);
+
+        Assert.Contains(ctx.Binder.PixelConstantBuffers, cb => cb.Slot == 2 && ReferenceEquals(cb.Buffer, renderer.fogLightSubsetBuffer.Buffer));
+
+        var uploaded = Assert.Single(uploadedSubsets);
+        Assert.Equal(expectedAlphaDiscard, uploaded.AlphaDiscard, precision: 5);
+    }
+
     [Fact]
     public void RenderPipt_ZFirst_SelectionMaskMode_KeepsColorWriteMaskNoneDuringDepthPrepass()
     {

@@ -14,7 +14,8 @@ internal static class ProjectCommandController
         Func<bool> hasUnsavedChanges,
         Func<UnsavedChangesPromptChoice> promptUnsavedChanges,
         Func<CancellationToken, Task<bool>> saveAllChangesAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool> isUiDisposed = null)
     {
         ArgumentNullException.ThrowIfNull(hasUnsavedChanges);
         ArgumentNullException.ThrowIfNull(promptUnsavedChanges);
@@ -25,6 +26,9 @@ internal static class ProjectCommandController
 
         UnsavedChangesPromptChoice choice = promptUnsavedChanges();
         if (choice == UnsavedChangesPromptChoice.CancelClose)
+            return false;
+
+        if (isUiDisposed?.Invoke() == true || cancellationToken.IsCancellationRequested)
             return false;
 
         if (choice == UnsavedChangesPromptChoice.SaveAndClose)
@@ -52,7 +56,7 @@ internal static class ProjectCommandController
         return lifecycleCoordinator.RunWorkspaceActionAsync(
             async ct =>
             {
-                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct))
+                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct, isUiDisposed))
                     return;
 
                 if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
@@ -97,7 +101,7 @@ internal static class ProjectCommandController
         return lifecycleCoordinator.RunWorkspaceActionAsync(
             async ct =>
             {
-                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct))
+                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct, isUiDisposed))
                     return;
 
                 if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
@@ -132,7 +136,7 @@ internal static class ProjectCommandController
         return lifecycleCoordinator.RunWorkspaceActionAsync(
             async ct =>
             {
-                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct))
+                if (!await ConfirmAndSaveUnsavedChangesAsync(hasUnsavedChanges, promptUnsavedChanges, saveAllChangesAsync, ct, isUiDisposed))
                     return;
 
                 if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)

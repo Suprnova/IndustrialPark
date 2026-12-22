@@ -13,15 +13,18 @@ public sealed class FormShutdownStateMachine
     private readonly object syncRoot = new();
     private readonly ShutdownCancellationController cancellationController;
     private readonly Action cancelPendingUpdate;
+    private readonly Func<bool> isWorkspaceActionRunning;
     private ShutdownState shutdownState = ShutdownState.Idle;
     private bool disposed;
 
     public FormShutdownStateMachine(
         ShutdownCancellationController cancellationController,
-        Action cancelPendingUpdate = null)
+        Action cancelPendingUpdate = null,
+        Func<bool> isWorkspaceActionRunning = null)
     {
         this.cancellationController = cancellationController ?? throw new ArgumentNullException(nameof(cancellationController));
         this.cancelPendingUpdate = cancelPendingUpdate;
+        this.isWorkspaceActionRunning = isWorkspaceActionRunning;
     }
 
     public ShutdownState State
@@ -160,6 +163,7 @@ public sealed class FormShutdownStateMachine
         bool hasUnsavedChanges,
         Func<UnsavedChangesPromptChoice> promptUser = null)
     {
+        bool workspaceActionRunning = isWorkspaceActionRunning?.Invoke() == true;
         bool shouldCancelShutdown = false;
         lock (syncRoot)
         {
@@ -185,7 +189,16 @@ public sealed class FormShutdownStateMachine
                         : CloseDecision.CancelAndWaitForPendingSave;
                 }
             }
-            else if (isOsShutdown || !hasUnsavedChanges)
+            else if (isOsShutdown)
+            {
+                shutdownState = ShutdownState.Closing;
+                shouldCancelShutdown = true;
+            }
+            else if (workspaceActionRunning)
+            {
+                return CloseDecision.CancelClose;
+            }
+            else if (!hasUnsavedChanges)
             {
                 shutdownState = ShutdownState.Closing;
                 return CloseDecision.AllowCloseNow;

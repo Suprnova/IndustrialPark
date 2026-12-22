@@ -717,6 +717,258 @@ public class ArchiveFileLifecycleCoordinatorTests
     }
 
     [Fact]
+    public async Task OpenFileAsync_CommitsArchiveAndReleasesPauseBeforeDeferredWarnings()
+    {
+        Archive current = null;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            var events = new List<string>();
+            ArchiveVersionMismatch shownMismatch = null;
+            string shownTextureWarning = null;
+            var expectedMismatch = new ArchiveVersionMismatch(ExpectedVersion: 2, ActualVersion: 3);
+            var textureBatch = new PreDecodedTextureBatch(
+                [],
+                [new TextureDecodeError(10u, "tex_bad", "Failed to decode tex_bad")]);
+
+            bool ok = await coordinator.OpenFileAsync(
+                fileName: "hb01.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => events.Add("pauseDisposed")),
+                openArchive: (_, _, _) => new ArchiveOpenResult
+                {
+                    Archive = CreateArchive(),
+                    Errors = [],
+                    VersionMismatchWarning = expectedMismatch,
+                    PreDecodedTextures = textureBatch
+                },
+                applyOpenResult: (_, result) =>
+                {
+                    current = result.Archive;
+                    events.Add("commit");
+                },
+                showOpenError: _ => events.Add("openError"),
+                onEditorUpdate: kind => events.Add($"editorUpdate:{kind}"),
+                showVersionMismatchWarning: mismatch =>
+                {
+                    shownMismatch = mismatch;
+                    events.Add("versionWarning");
+                },
+                showTextureDisplayWarning: message =>
+                {
+                    shownTextureWarning = message;
+                    events.Add("textureWarning");
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.NotNull(current);
+            Assert.Equal(expectedMismatch, shownMismatch);
+            Assert.Equal("Failed to decode tex_bad", shownTextureWarning);
+            Assert.Equal(["commit", "pauseDisposed", "editorUpdate:All", "versionWarning", "textureWarning"], events);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenFileAsync_TeardownBeforeCommit_ReleasesArchiveAndPreDecodedTexturesAndSkipsWarnings()
+    {
+        Archive current = null;
+        Archive loadedArchive = CreateArchive();
+        bool isClosing = false;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a, isClosing: () => isClosing);
+
+            var preDecodedTexture = new PreDecodedTexture(
+                assetID: 42u,
+                assetName: "tex_valid",
+                textureName: "tex_valid",
+                textureNativeStruct: null,
+                width: 4,
+                height: 4,
+                mipmaps: [[1, 2, 3, 4]]);
+            var textureBatch = new PreDecodedTextureBatch(
+                [preDecodedTexture],
+                [new TextureDecodeError(43u, "tex_err", "decode failure")]);
+
+            int pauseDisposed = 0;
+            bool committed = false;
+            bool editorUpdated = false;
+            bool versionWarned = false;
+            bool textureWarned = false;
+
+            bool ok = await coordinator.OpenFileAsync(
+                fileName: "closing.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => pauseDisposed++),
+                openArchive: (_, _, _) =>
+                {
+                    isClosing = true;
+                    return new ArchiveOpenResult
+                    {
+                        Archive = loadedArchive,
+                        Errors = [],
+                        VersionMismatchWarning = new ArchiveVersionMismatch(2, 3),
+                        PreDecodedTextures = textureBatch
+                    };
+                },
+                applyOpenResult: (_, result) =>
+                {
+                    committed = true;
+                    current = result.Archive;
+                },
+                showOpenError: _ => { },
+                onEditorUpdate: _ => editorUpdated = true,
+                showVersionMismatchWarning: _ => versionWarned = true,
+                showTextureDisplayWarning: _ => textureWarned = true,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(ok);
+            Assert.False(committed);
+            Assert.False(editorUpdated);
+            Assert.False(versionWarned);
+            Assert.False(textureWarned);
+            Assert.Equal(1, pauseDisposed);
+            Assert.Null(current);
+            Assert.True(loadedArchive.IsDisposed);
+            Assert.Null(preDecodedTexture.Mipmaps);
+            Assert.Empty(textureBatch.Textures);
+        }
+        finally
+        {
+            current?.Dispose();
+            if (!loadedArchive.IsDisposed)
+                loadedArchive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenFileAsync_TeardownDuringFirstWarning_SkipsSecondWarning()
+    {
+        Archive current = null;
+        bool isClosing = false;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a, isClosing: () => isClosing);
+
+            var textureBatch = new PreDecodedTextureBatch(
+                [],
+                [new TextureDecodeError(1u, "tex1", "tex err")]);
+
+            bool committed = false;
+            bool versionWarned = false;
+            bool textureWarned = false;
+
+            bool ok = await coordinator.OpenFileAsync(
+                fileName: "hb01.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => { }),
+                openArchive: (_, _, _) => new ArchiveOpenResult
+                {
+                    Archive = CreateArchive(),
+                    Errors = [],
+                    VersionMismatchWarning = new ArchiveVersionMismatch(2, 3),
+                    PreDecodedTextures = textureBatch
+                },
+                applyOpenResult: (_, result) =>
+                {
+                    committed = true;
+                    current = result.Archive;
+                },
+                showOpenError: _ => { },
+                onEditorUpdate: _ => { },
+                showVersionMismatchWarning: _ =>
+                {
+                    versionWarned = true;
+                    isClosing = true;
+                },
+                showTextureDisplayWarning: _ => textureWarned = true,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.True(committed);
+            Assert.True(versionWarned);
+            Assert.False(textureWarned);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task OpenFileAsync_ArchiveSwapDuringFirstWarning_SkipsSecondWarning()
+    {
+        Archive current = null;
+        Archive swappedArchive = CreateArchive();
+        Archive initialOpened = null;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a);
+
+            var textureBatch = new PreDecodedTextureBatch(
+                [],
+                [new TextureDecodeError(1u, "tex1", "tex err")]);
+
+            bool versionWarned = false;
+            bool textureWarned = false;
+
+            bool ok = await coordinator.OpenFileAsync(
+                fileName: "hb01.hip",
+                notifyEditorUpdate: true,
+                showErrorDialog: true,
+                disposeArchive: _ => { },
+                beginPauseMatrixRecalculation: () => new TrackingScope(() => { }),
+                openArchive: (_, _, _) =>
+                {
+                    initialOpened = CreateArchive();
+                    return new ArchiveOpenResult
+                    {
+                        Archive = initialOpened,
+                        Errors = [],
+                        VersionMismatchWarning = new ArchiveVersionMismatch(2, 3),
+                        PreDecodedTextures = textureBatch
+                    };
+                },
+                applyOpenResult: (_, result) => current = result.Archive,
+                showOpenError: _ => { },
+                onEditorUpdate: _ => { },
+                showVersionMismatchWarning: _ =>
+                {
+                    versionWarned = true;
+                    current = swappedArchive;
+                },
+                showTextureDisplayWarning: _ => textureWarned = true,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.True(versionWarned);
+            Assert.False(textureWarned);
+            Assert.Same(swappedArchive, current);
+        }
+        finally
+        {
+            initialOpened?.Dispose();
+            swappedArchive.Dispose();
+        }
+    }
+
+    [Fact]
     public void TryResolveSaveTargetAndBackup_HandlesPromptYesNoCancelAndNonExistentFile()
     {
         var archive = CreateArchive();

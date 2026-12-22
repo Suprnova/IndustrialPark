@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -219,6 +220,107 @@ public class MainFormLifecycleCollaboratorsTests
     }
 
     [Fact]
+    public void FormShutdownStateMachine_WhenWorkspaceActionRunning_GatesNonOsCloseAndAllowsOsShutdownOutsideLock()
+    {
+        using var cancellation = new ShutdownCancellationController();
+        bool workspaceRunning = true;
+        int workspaceChecks = 0;
+        FormShutdownStateMachine stateMachine = null;
+        stateMachine = new FormShutdownStateMachine(
+            cancellation,
+            isWorkspaceActionRunning: () =>
+            {
+                workspaceChecks++;
+                // Cross-thread read proves isWorkspaceActionRunning is evaluated outside syncRoot.
+                _ = Task.Run(() => stateMachine.State).GetAwaiter().GetResult();
+                return workspaceRunning;
+            });
+
+        int promptCalls = 0;
+        CloseDecision blockedDecision = stateMachine.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            });
+
+        Assert.Equal(CloseDecision.CancelClose, blockedDecision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(1, workspaceChecks);
+        Assert.Equal(ShutdownState.Idle, stateMachine.State);
+        Assert.False(cancellation.IsShutdownRequested);
+
+        bool tokenCallbackRan = false;
+        using var reg = cancellation.GetShutdownToken().Register(() =>
+        {
+            Task.Run(() =>
+            {
+                Assert.Equal(ShutdownState.Closing, stateMachine.State);
+                Assert.True(cancellation.IsShutdownRequested);
+            }).GetAwaiter().GetResult();
+            tokenCallbackRan = true;
+        });
+
+        CloseDecision osDecision = stateMachine.EvaluateFormClosing(
+            isOsShutdown: true,
+            hasUnsavedChanges: true,
+            promptUser: () =>
+            {
+                promptCalls++;
+                return UnsavedChangesPromptChoice.CancelClose;
+            });
+
+        Assert.Equal(CloseDecision.AllowCloseNow, osDecision);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(ShutdownState.Closing, stateMachine.State);
+        Assert.True(cancellation.IsShutdownRequested);
+        Assert.True(tokenCallbackRan);
+    }
+
+    [Fact]
+    public void MessageBox_OverrideForTesting_ExplicitMainOwnerTakesPrecedenceOverActiveChildWindow()
+    {
+        var mainFormWindow = new StubWin32Window(new IntPtr(1001));
+        var activeChildWindow = new StubWin32Window(new IntPtr(2002));
+        var capturedOwners = new List<IWin32Window>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, _, _, _, _, _) =>
+            {
+                capturedOwners.Add(resolvedOwner);
+                return DialogResult.Yes;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => activeChildWindow, () => mainFormWindow)))
+        {
+            // Explicit owner (e.g. ModalOwnerResolver.Resolve(mainForm)) takes precedence over an active child window.
+            IWin32Window explicitOwner = ModalOwnerResolver.Resolve(mainFormWindow, () => activeChildWindow, () => mainFormWindow);
+            Assert.Same(mainFormWindow, explicitOwner);
+
+            DialogResult explicitResult = IndustrialPark.MessageBox.Show(
+                explicitOwner,
+                "Unsaved changes",
+                "Warning",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning);
+            Assert.Equal(DialogResult.Yes, explicitResult);
+
+            // Ownerless calls still fall back to the active child window before MainForm.
+            DialogResult ownerlessResult = IndustrialPark.MessageBox.Show(
+                "Ownerless prompt",
+                "Warning",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning);
+            Assert.Equal(DialogResult.Yes, ownerlessResult);
+        }
+
+        Assert.Equal(2, capturedOwners.Count);
+        Assert.Same(mainFormWindow, capturedOwners[0]);
+        Assert.Same(activeChildWindow, capturedOwners[1]);
+    }
+
+    [Fact]
     public async Task AutomaticUpdater_WorksWithCustomIPendingUpdateLifecycleImplementation()
     {
         var customLifecycle = new StubPendingUpdateLifecycle();
@@ -254,5 +356,10 @@ public class MainFormLifecycleCollaboratorsTests
         public void StagePendingUpdate(string releasePath) => PendingUpdateReleasePath = releasePath;
         public void CancelPendingUpdate() => PendingUpdateReleasePath = null;
         public bool TryLaunchPendingUpdate(Action<string> launchUpdater, Action<Exception> onError = null) => false;
+    }
+
+    private sealed class StubWin32Window(IntPtr handle) : IWin32Window
+    {
+        public IntPtr Handle { get; } = handle;
     }
 }

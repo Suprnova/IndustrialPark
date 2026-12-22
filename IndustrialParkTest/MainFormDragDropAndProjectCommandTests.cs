@@ -170,4 +170,131 @@ public class MainFormDragDropAndProjectCommandTests
 
         Assert.False(ProjectCommandController.RunSaveProjectAs(() => null, _ => true));
     }
+
+    [Fact]
+    public async Task ProjectCommandController_ConfirmAndSaveUnsavedChangesAsync_SkipsSaveWhenDisposedOrCanceledDuringPrompt()
+    {
+        // Case 1: UI becomes disposed while prompt is open.
+        bool uiDisposed = false;
+        int saveCalls = 0;
+        bool disposedResult = await ProjectCommandController.ConfirmAndSaveUnsavedChangesAsync(
+            hasUnsavedChanges: () => true,
+            promptUnsavedChanges: () =>
+            {
+                uiDisposed = true;
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            },
+            saveAllChangesAsync: _ =>
+            {
+                saveCalls++;
+                return Task.FromResult(true);
+            },
+            cancellationToken: CancellationToken.None,
+            isUiDisposed: () => uiDisposed);
+
+        Assert.False(disposedResult);
+        Assert.Equal(0, saveCalls);
+
+        // Case 2: CancellationToken is canceled while prompt is open.
+        using var cts = new CancellationTokenSource();
+        bool canceledResult = await ProjectCommandController.ConfirmAndSaveUnsavedChangesAsync(
+            hasUnsavedChanges: () => true,
+            promptUnsavedChanges: () =>
+            {
+                cts.Cancel();
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            },
+            saveAllChangesAsync: _ =>
+            {
+                saveCalls++;
+                return Task.FromResult(true);
+            },
+            cancellationToken: cts.Token,
+            isUiDisposed: () => false);
+
+        Assert.False(canceledResult);
+        Assert.Equal(0, saveCalls);
+
+        // Case 3: RunCloseAllEditorsAsync, RunNewProjectAsync, and RunOpenProjectAsync forward isUiDisposed.
+        using var lifecycle = new MainFormAsyncLifecycleCoordinator();
+        int downstreamCalls = 0;
+
+        bool closeEditorsDisposed = false;
+        await ProjectCommandController.RunCloseAllEditorsAsync(
+            lifecycle,
+            hasUnsavedChanges: () => true,
+            promptUnsavedChanges: () =>
+            {
+                closeEditorsDisposed = true;
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            },
+            saveAllChangesAsync: _ =>
+            {
+                saveCalls++;
+                return Task.FromResult(true);
+            },
+            snapshotEditors: () => new[] { "ed1" },
+            beginWorkspaceBatch: () => new DisposableTracker(),
+            closeEditorAsync: (_, _) =>
+            {
+                downstreamCalls++;
+                return Task.CompletedTask;
+            },
+            onAllClosed: () => downstreamCalls++,
+            isUiDisposed: () => closeEditorsDisposed);
+
+        bool newProjectDisposed = false;
+        await ProjectCommandController.RunNewProjectAsync(
+            lifecycle,
+            hasUnsavedChanges: () => true,
+            promptUnsavedChanges: () =>
+            {
+                newProjectDisposed = true;
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            },
+            saveAllChangesAsync: _ =>
+            {
+                saveCalls++;
+                return Task.FromResult(true);
+            },
+            setIdlePresence: () => downstreamCalls++,
+            clearCurrentProjectPath: () => downstreamCalls++,
+            applyEmptyProjectAsync: _ =>
+            {
+                downstreamCalls++;
+                return Task.CompletedTask;
+            },
+            onCompleted: () => downstreamCalls++,
+            isUiDisposed: () => newProjectDisposed);
+
+        bool openProjectDisposed = false;
+        await ProjectCommandController.RunOpenProjectAsync(
+            lifecycle,
+            hasUnsavedChanges: () => true,
+            promptUnsavedChanges: () =>
+            {
+                openProjectDisposed = true;
+                return UnsavedChangesPromptChoice.SaveAndClose;
+            },
+            saveAllChangesAsync: _ =>
+            {
+                saveCalls++;
+                return Task.FromResult(true);
+            },
+            setIdlePresence: () => downstreamCalls++,
+            selectProjectFilePath: () =>
+            {
+                downstreamCalls++;
+                return @"C:\proj\level.json";
+            },
+            applyProjectFromPathAsync: (_, _) =>
+            {
+                downstreamCalls++;
+                return Task.CompletedTask;
+            },
+            isUiDisposed: () => openProjectDisposed);
+
+        Assert.Equal(0, saveCalls);
+        Assert.Equal(0, downstreamCalls);
+    }
 }

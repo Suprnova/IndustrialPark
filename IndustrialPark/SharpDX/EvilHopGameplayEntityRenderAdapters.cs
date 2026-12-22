@@ -2,6 +2,7 @@ using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark;
@@ -248,5 +249,120 @@ public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapt
             UvAnimOffset,
             host.IsSelected,
             ensureOpaqueAlpha: true);
+    }
+}
+
+public sealed class EvilHopVillainEntityRenderAdapter : EvilHopEntityRenderAdapter
+{
+    private readonly VillainAsset villain;
+    private uint cachedMovePointId;
+    private bool cachedMvptInitialized;
+    private bool hasCachedMvpt;
+    private Vector3 cachedMvptPosition;
+    private float cachedMvptZoneRadius;
+
+    public EvilHopVillainEntityRenderAdapter(
+        AssetHost host,
+        VillainAsset villain,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
+        : base(host, villain, assetRenderer, archiveContext)
+    {
+        this.villain = villain;
+    }
+
+    internal uint CachedMovePointId => cachedMovePointId;
+    internal bool HasCachedMovePoint => hasCachedMvpt;
+
+    private bool HasActiveMovePoint => villain.MovePointId.Value != 0 && hasCachedMvpt;
+
+    protected override bool UsesPreviewLocalWorld => HasActiveMovePoint || driverTracker.HasDriver;
+
+    protected override bool UsesDriverForPreview => !HasActiveMovePoint && driverTracker.HasDriver;
+
+    public override void ResetMovementPreview()
+    {
+        base.ResetMovementPreview();
+        CacheMovePointParameters();
+    }
+
+    private void CacheMovePointParameters()
+    {
+        uint movePointId = villain.MovePointId.Value;
+        cachedMovePointId = movePointId;
+        cachedMvptInitialized = true;
+        if (movePointId != 0 &&
+            EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
+                ResolveArchiveContext(),
+                movePointId,
+                out var mvptPosition,
+                out var mvptZoneRadius))
+        {
+            hasCachedMvpt = true;
+            cachedMvptPosition = mvptPosition;
+            cachedMvptZoneRadius = mvptZoneRadius;
+            return;
+        }
+
+        hasCachedMvpt = false;
+        cachedMvptPosition = Vector3.Zero;
+        cachedMvptZoneRadius = 0f;
+    }
+
+    protected override void PreparePreviewState()
+    {
+        uint movePointId = villain.MovePointId.Value;
+        if (movePointId != 0)
+        {
+            if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+            {
+                CacheMovePointParameters();
+                previewGeneration++;
+            }
+        }
+        else if (cachedMovePointId != 0)
+        {
+            cachedMovePointId = 0;
+            hasCachedMvpt = false;
+            previewGeneration++;
+        }
+    }
+
+    internal override bool IsTransformCacheValid(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        uint movePointId = villain.MovePointId.Value;
+        if (movePointId != 0)
+        {
+            if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+                return false;
+        }
+        else if (cachedMovePointId != 0)
+        {
+            return false;
+        }
+
+        return base.IsTransformCacheValid(renderer, visited);
+    }
+
+    private protected override bool TryComputePreviewLocalWorld(
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        IDriverEntityRenderAdapter driverAdapter,
+        out Matrix previewEntityWorld,
+        out bool canCache)
+    {
+        if (HasActiveMovePoint)
+        {
+            previewEntityWorld = Matrix.Scaling(ScaleVector)
+                * Matrix.Translation(cachedMvptPosition)
+                * Matrix.Translation(
+                    (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
+                    0f,
+                    (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+            canCache = true;
+            return true;
+        }
+
+        return base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out previewEntityWorld, out canCache);
     }
 }
