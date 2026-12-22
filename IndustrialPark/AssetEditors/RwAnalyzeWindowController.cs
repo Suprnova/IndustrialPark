@@ -56,15 +56,43 @@ internal sealed class RwAnalyzeWindowController
     public IRwAnalyzeWindow CurrentWindow => currentWindow;
     public RWAnalyze CurrentForm => (currentWindow as RwAnalyzeFormAdapter)?.Form;
 
+    internal static bool IsValidOwner(IWin32Window owner)
+    {
+        if (owner == null)
+            return true;
+
+        if (owner is MainForm mainForm)
+            return AssetEditorLifecycleHelper.IsMainFormLive(mainForm);
+
+        return ModalOwnerResolver.IsLiveOwner(owner);
+    }
+
     public void Open(RWSection[] sections, IWin32Window owner)
     {
         ArgumentNullException.ThrowIfNull(sections);
 
+        if (!IsValidOwner(owner))
+            return;
+
         Close();
         var window = windowFactory(sections);
-        window.FormClosed += OnWindowFormClosed;
-        currentWindow = window;
-        window.Show(owner);
+        AssetEditorLifecycleHelper.OpenWithRollback(
+            window,
+            dockAndShow: w =>
+            {
+                w.FormClosed += OnWindowFormClosed;
+                currentWindow = w;
+                w.Show(owner);
+            },
+            register: _ => { },
+            cleanupOnFailure: w =>
+            {
+                w.FormClosed -= OnWindowFormClosed;
+                if (ReferenceEquals(currentWindow, w))
+                    currentWindow = null;
+            },
+            isDisposed: w => w.IsDisposed,
+            disposeEditor: w => w.Dispose());
     }
 
     public bool RefreshIfOpen(Func<RWSection[]> getSections)

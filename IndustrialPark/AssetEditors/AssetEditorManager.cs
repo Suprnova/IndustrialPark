@@ -86,15 +86,26 @@ public class AssetEditorManager
         return rebound;
     }
 
+    internal static IEnumerable<AssetHost> FindOpenableHostsByAssetId(IEnumerable<ArchiveEditor> archiveEditors, uint assetID)
+    {
+        if (archiveEditors == null)
+            yield break;
+
+        foreach (ArchiveEditor ae in archiveEditors)
+        {
+            if (ae != null && !ae.IsBusyOrClosing && ae.archive != null && ae.archive.TryGetHost(assetID, out AssetHost host))
+                yield return host;
+        }
+    }
+
     public void OpenInternalEditor(uint assetID)
     {
         var archiveManager = Program.ArchiveManager;
         if (archiveManager?.ArchiveEditors == null)
             return;
 
-        foreach (ArchiveEditor ae in archiveManager.ArchiveEditors)
-            if (ae.archive != null && ae.archive.TryGetHost(assetID, out AssetHost host))
-                OpenAssetEditor(host, Control.MousePosition);
+        foreach (AssetHost host in FindOpenableHostsByAssetId(archiveManager.ArchiveEditors, assetID))
+            OpenAssetEditor(host, Control.MousePosition);
     }
 
     public void OpenInternalEditors()
@@ -336,6 +347,9 @@ public class AssetEditorManager
 
     public void OpenMultiAssetEditor(IEnumerable<Asset> list, System.Drawing.Point? location)
     {
+        if (list == null)
+            return;
+
         OpenMultiAssetEditor(list.Select(a => AssetEditorFactory.ResolveHostForAsset(a)), location, archive: null);
     }
 
@@ -344,19 +358,67 @@ public class AssetEditorManager
         OpenMultiAssetEditor(list, location, archive: null);
     }
 
+    internal static bool CanOpenMultiAssetEditorForArchives(
+        IReadOnlyList<AssetHost> hosts,
+        Archive explicitArchive,
+        ArchiveEditorManager archiveManager)
+    {
+        if (archiveManager == null)
+            return true;
+
+        if (explicitArchive != null && archiveManager.ArchiveEditors != null)
+        {
+            foreach (var ae in archiveManager.ArchiveEditors)
+            {
+                if (ae != null && ae.IsSameArchive(explicitArchive) && !AssetEditorLifecycleHelper.CanOpenEditorForArchive(ae))
+                    return false;
+            }
+        }
+
+        if (hosts == null)
+            return true;
+
+        for (int i = 0; i < hosts.Count; i++)
+        {
+            var host = hosts[i];
+            if (host == null)
+                continue;
+
+            var archiveEditor = archiveManager.ArchiveEditorContainingAsset(host);
+            if (archiveEditor != null && !AssetEditorLifecycleHelper.CanOpenEditorForArchive(archiveEditor))
+                return false;
+        }
+
+        return true;
+    }
+
     public void OpenMultiAssetEditor(IEnumerable<AssetHost> list, System.Drawing.Point? location, Archive archive)
     {
+        if (list == null)
+            return;
+
         var hosts = list as IList<AssetHost> ?? list.ToList();
+        if (hosts.Count == 0)
+            return;
+
+        var mainForm = Program.MainForm;
+        if (mainForm != null && !AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
+            return;
+
+        var hostList = hosts as IReadOnlyList<AssetHost> ?? hosts.ToArray();
+        var archiveManager = Program.ArchiveManager;
+        if (!CanOpenMultiAssetEditorForArchives(hostList, archive, archiveManager))
+            return;
+
         var ownerArchives = MultiAssetEditorSession.ResolveOwnerArchives(
-            hosts as IReadOnlyList<AssetHost> ?? hosts.ToArray(),
+            hostList,
             archive,
-            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host)?.archive);
+            host => archiveManager?.ArchiveEditorContainingAsset(host)?.archive);
 
         foreach (var host in hosts)
             CloseEditor(host);
 
         var editor = new InternalMultiAssetEditor([.. hosts], ownerArchives);
-        var mainForm = Program.MainForm;
         editor.KeyPreview = true;
         editor.KeyDown += (sender, e) => AssetEditorShortcutRouter.HandleEditorKeyDown(editor, e, Program.UndoBuffer);
         if (location.HasValue)
@@ -375,7 +437,7 @@ public class AssetEditorManager
             editor,
             dockAndShow: ed =>
             {
-                if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+                if (mainForm != null)
                     ed.Show(mainForm);
                 else
                     ed.Show();

@@ -180,6 +180,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public IEnumerable<uint> SelectedAssetIDs => selectionManager.SelectedAssetIDs;
     private AssetHistoryManager historyManager;
     private ScrollableMessageBox verifyResult;
+    private ScrollableMessageBox convertResult;
     private readonly System.Windows.Forms.Timer findAssetDebounceTimer;
     public IEnumerable<string> LayerNames => comboBoxLayers.Items.Cast<object>().Select(o => o.ToString());
 

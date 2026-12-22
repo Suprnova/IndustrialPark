@@ -26,9 +26,93 @@ public partial class ArchiveEditor
                 if (unconvertable.Count > 0)
                 {
                     var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
-                    new ScrollableMessageBox($"[{Path.GetFileName(targetArchive.CurrentFilePath)}] Unconvertable assets", text).Show(Program.MainForm);
+                    ShowReportDialog(ref convertResult, $"[{Path.GetFileName(targetArchive.CurrentFilePath)}] Unconvertable assets", text);
                 }
             });
+    }
+
+    private void ShowReportDialog(ref ScrollableMessageBox dialogSlot, string title, string text)
+    {
+        TryShowReportDialog(
+            ref dialogSlot,
+            isBusyOrClosing: IsBusyOrClosing,
+            mainForm: Program.MainForm,
+            resolveOwner: () => ModalOwnerResolver.Resolve(this),
+            createDialog: () => new ScrollableMessageBox(title, text),
+            showDialog: (dialog, owner) =>
+            {
+                if (owner != null)
+                    dialog.Show(owner);
+                else
+                    dialog.Show();
+            },
+            isDisposed: dialog => dialog.IsDisposed,
+            closeDialog: dialog =>
+            {
+                if (!dialog.IsDisposed && !dialog.Disposing)
+                    dialog.Close();
+            },
+            disposeDialog: dialog => dialog.Dispose());
+    }
+
+    internal static bool TryShowReportDialog<TDialog>(
+        ref TDialog dialogSlot,
+        bool isBusyOrClosing,
+        MainForm mainForm,
+        Func<IWin32Window> resolveOwner,
+        Func<TDialog> createDialog,
+        Action<TDialog, IWin32Window> showDialog,
+        Func<TDialog, bool> isDisposed,
+        Action<TDialog> closeDialog,
+        Action<TDialog> disposeDialog)
+        where TDialog : class
+    {
+        ArgumentNullException.ThrowIfNull(createDialog);
+        ArgumentNullException.ThrowIfNull(showDialog);
+        ArgumentNullException.ThrowIfNull(isDisposed);
+        ArgumentNullException.ThrowIfNull(closeDialog);
+        ArgumentNullException.ThrowIfNull(disposeDialog);
+
+        if (isBusyOrClosing)
+            return false;
+
+        if (mainForm != null && !AssetEditorLifecycleHelper.IsMainFormLive(mainForm))
+            return false;
+
+        var existing = dialogSlot;
+        dialogSlot = null;
+        if (existing != null)
+        {
+            if (!isDisposed(existing))
+                closeDialog(existing);
+            if (!isDisposed(existing))
+                disposeDialog(existing);
+        }
+
+        IWin32Window owner = resolveOwner?.Invoke();
+        var dialog = createDialog();
+        if (dialog == null)
+            return false;
+
+        bool shown = false;
+        try
+        {
+            showDialog(dialog, owner);
+            if (!isDisposed(dialog))
+                dialogSlot = dialog;
+            shown = true;
+            return true;
+        }
+        finally
+        {
+            if (!shown)
+            {
+                if (ReferenceEquals(dialogSlot, dialog))
+                    dialogSlot = null;
+                if (!isDisposed(dialog))
+                    disposeDialog(dialog);
+            }
+        }
     }
 
     private async void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
@@ -119,16 +203,8 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Verify Archive", () =>
             importExportCoordinator.VerifyArchiveAsync(
-                closeExistingResult: () =>
-                {
-                    if (verifyResult != null && !verifyResult.IsDisposed)
-                        verifyResult.Close();
-                },
-                showResult: report =>
-                {
-                    verifyResult = new ScrollableMessageBox("Verify results on " + Text, report);
-                    verifyResult.Show(Program.MainForm);
-                },
+                closeExistingResult: () => CloseAndDisposeReportDialog(ref verifyResult),
+                showResult: report => ShowReportDialog(ref verifyResult, "Verify results on " + Text, report),
                 showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)),
             requireArchive: true);
     }

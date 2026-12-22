@@ -457,7 +457,10 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         public int CloseCount { get; private set; }
         public int DisposeCount { get; private set; }
         public RWSection[] LastSections { get; private set; }
+        public IWin32Window LastOwner { get; private set; }
         public bool ThrowOnSetData { get; set; }
+        public bool ThrowOnShow { get; set; }
+        public bool HasFormClosedSubscribers => FormClosed != null;
 
         public event FormClosedEventHandler FormClosed;
 
@@ -470,7 +473,13 @@ public sealed class AssetEditorExtractedCoordinatorsTests
             LastSections = sections;
         }
 
-        public void Show(IWin32Window owner) => ShowCount++;
+        public void Show(IWin32Window owner)
+        {
+            LastOwner = owner;
+            ShowCount++;
+            if (ThrowOnShow)
+                throw new InvalidOperationException("show failed");
+        }
 
         public void Close()
         {
@@ -488,6 +497,11 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         {
             FormClosed?.Invoke(sender ?? this, new FormClosedEventArgs(CloseReason.UserClosing));
         }
+    }
+
+    private sealed class StubWin32Owner(IntPtr handle, bool throwObjectDisposed = false) : IWin32Window
+    {
+        public IntPtr Handle => throwObjectDisposed ? throw new ObjectDisposedException(nameof(StubWin32Owner)) : handle;
     }
 
     [Fact]
@@ -537,6 +551,107 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.Null(controller.CurrentForm);
         controller.Close();
         Assert.Equal(0, created[2].CloseCount);
+    }
+
+    [Fact]
+    public void RwAnalyzeWindowController_Open_RejectsInvalidOwnersAndPermitsNullOrLiveOwner()
+    {
+        var created = new List<FakeRwAnalyzeWindow>();
+        var controller = new RwAnalyzeWindowController(sections =>
+        {
+            var win = new FakeRwAnalyzeWindow();
+            win.SetData(sections);
+            created.Add(win);
+            return win;
+        });
+
+        // Null owner is permitted for unowned/headless paths.
+        controller.Open([], owner: null);
+        Assert.True(controller.IsOpen);
+        Assert.Single(created);
+        Assert.Null(created[0].LastOwner);
+
+        // Zero-handle and ObjectDisposedException-throwing IWin32Window owners are rejected without closing existing window.
+        controller.Open([], owner: new StubWin32Owner(IntPtr.Zero));
+        controller.Open([], owner: new StubWin32Owner(IntPtr.Zero, throwObjectDisposed: true));
+        Assert.Single(created);
+        Assert.Equal(0, created[0].CloseCount);
+        Assert.Same(created[0], controller.CurrentWindow);
+
+        // Disposed Control and disposed/closing MainForm owners are rejected.
+        var disposedControl = (Control)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Control));
+        MarkControlDisposedHeadless(disposedControl);
+        controller.Open([], owner: disposedControl);
+
+        var disposedMainForm = (MainForm)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        MarkControlDisposedHeadless(disposedMainForm);
+        controller.Open([], owner: disposedMainForm);
+
+        var closingMainForm = (MainForm)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        var lifecycleCoordinator = new MainFormAsyncLifecycleCoordinator();
+        lifecycleCoordinator.CancelShutdown();
+        typeof(MainForm).GetField("lifecycleCoordinator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(closingMainForm, lifecycleCoordinator);
+        controller.Open([], owner: closingMainForm);
+
+        Assert.Single(created);
+        Assert.Equal(0, created[0].CloseCount);
+        Assert.Same(created[0], controller.CurrentWindow);
+
+        // Live non-null IWin32Window owner is accepted and passed through to Show(owner).
+        var liveOwner = new StubWin32Owner(new IntPtr(0x1234));
+        controller.Open([], owner: liveOwner);
+        Assert.Equal(2, created.Count);
+        Assert.Equal(1, created[0].CloseCount);
+        Assert.Same(created[1], controller.CurrentWindow);
+        Assert.Same(liveOwner, created[1].LastOwner);
+    }
+
+    [Fact]
+    public void RwAnalyzeWindowController_Open_RollsBackWhenShowThrows()
+    {
+        bool throwOnShow = true;
+        var created = new List<FakeRwAnalyzeWindow>();
+        var controller = new RwAnalyzeWindowController(sections =>
+        {
+            var win = new FakeRwAnalyzeWindow { ThrowOnShow = throwOnShow };
+            win.SetData(sections);
+            created.Add(win);
+            return win;
+        });
+
+        Assert.Throws<InvalidOperationException>(() => controller.Open([], owner: null));
+
+        var failed = Assert.Single(created);
+        Assert.False(controller.IsOpen);
+        Assert.Null(controller.CurrentWindow);
+        Assert.Equal(1, failed.ShowCount);
+        Assert.Equal(1, failed.DisposeCount);
+        Assert.True(failed.IsDisposed);
+        Assert.False(failed.HasFormClosedSubscribers);
+
+        // Subsequent open succeeds cleanly after rollback.
+        throwOnShow = false;
+        controller.Open([], owner: null);
+        Assert.Equal(2, created.Count);
+        Assert.True(controller.IsOpen);
+        Assert.Same(created[1], controller.CurrentWindow);
+        Assert.True(created[1].HasFormClosedSubscribers);
+    }
+
+    private static void MarkControlDisposedHeadless(Control control)
+    {
+        var setState = typeof(Control).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .FirstOrDefault(m =>
+                m.Name == "SetState" &&
+                m.GetParameters().Length == 2 &&
+                m.GetParameters()[1].ParameterType == typeof(bool));
+        Assert.NotNull(setState);
+        var flagType = setState.GetParameters()[0].ParameterType;
+        object disposedFlag = flagType.IsEnum
+            ? Enum.Parse(flagType, "Disposed")
+            : 0x00000800;
+        setState.Invoke(control, [disposedFlag, true]);
     }
 
     #endregion

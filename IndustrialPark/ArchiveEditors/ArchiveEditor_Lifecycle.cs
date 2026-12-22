@@ -231,14 +231,22 @@ public partial class ArchiveEditor
             listViewAssets.SetSmallImageList(null);
         if (AssetListDocked)
             Program.MainForm?.UndockAssetList();
-        if (verifyResult != null)
-        {
-            var verifyBox = verifyResult;
-            verifyResult = null;
-            if (!verifyBox.IsDisposed) verifyBox.Close();
-            if (!verifyBox.IsDisposed) verifyBox.Dispose();
-        }
+        CloseAndDisposeReportDialog(ref verifyResult);
+        CloseAndDisposeReportDialog(ref convertResult);
         dockingController?.Dispose();
+    }
+
+    internal static void CloseAndDisposeReportDialog(ref ScrollableMessageBox dialog)
+    {
+        var existing = dialog;
+        dialog = null;
+        if (existing == null)
+            return;
+
+        if (!existing.IsDisposed && !existing.Disposing)
+            existing.Close();
+        if (!existing.IsDisposed)
+            existing.Dispose();
     }
 
     private void DisposeArchiveAndResidualSubscriptions(bool showProgressBar)
