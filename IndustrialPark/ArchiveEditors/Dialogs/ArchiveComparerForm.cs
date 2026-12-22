@@ -215,13 +215,29 @@ public partial class ArchiveComparerForm : Form
         if (!CanShowModalDialog() || progressCoordinator.IsRunning)
             return;
 
-        ArchiveComparisonSnapshotInput sourceInput;
-        ArchiveComparisonSnapshotInput destinationInput;
-        long captureVersion;
+        Task<AsyncProgressResult<ArchiveComparisonExecutionResult>> compareTask;
         try
         {
             TrackSelectedEditors(sourceEditor, destinationEditor);
-            captureVersion = comparisonSession.PrepareComparison(source, destination, out sourceInput, out destinationInput);
+            compareTask = comparisonSession.RunCompareAsync(
+                progressCoordinator,
+                source,
+                destination,
+                canCommitResult: () => IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination),
+                onSuccess: result =>
+                {
+                    if (CanShowModalDialog() &&
+                        IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination))
+                    {
+                        textBoxReport.Text = result.Report;
+                        buttonSaveDelta.Enabled = true;
+                    }
+                },
+                onError: ex =>
+                {
+                    if (CanShowModalDialog())
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         }
         catch (Exception ex)
         {
@@ -233,34 +249,7 @@ public partial class ArchiveComparerForm : Form
 
         try
         {
-            await progressCoordinator.RunAsync(
-                "Comparing Archives",
-                (_, ct) => Task.FromResult(ArchiveComparerSession.ExecuteComparison(sourceInput, destinationInput, ct)),
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
-                onSuccess: result =>
-                {
-                    if (CanShowModalDialog())
-                    {
-                        if (IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination))
-                        {
-                            comparisonSession.TryStoreComparison(
-                                captureVersion,
-                                source,
-                                destination,
-                                result.DestinationSnapshot,
-                                result.Comparison);
-                        }
-
-                        textBoxReport.Text = result.Report;
-                        buttonSaveDelta.Enabled = true;
-                    }
-                },
-                onError: ex =>
-                {
-                    if (CanShowModalDialog())
-                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                });
+            await compareTask;
         }
         finally
         {
@@ -307,63 +296,23 @@ public partial class ArchiveComparerForm : Form
             return;
         }
 
-        bool hasCachedComparison = comparisonSession.TryGetCachedComparison(
-            source,
-            destination,
-            out ArchiveComparisonSnapshot cachedDestinationSnapshot,
-            out ArchiveComparisonResult cachedComparison);
-
-        ArchiveComparisonSnapshotInput sourceInput = null;
-        ArchiveComparisonSnapshotInput destinationInput = null;
-        long captureVersion = 0;
-
-        if (!hasCachedComparison)
-        {
-            try
-            {
-                TrackSelectedEditors(sourceEditor, destinationEditor);
-                captureVersion = comparisonSession.PrepareComparison(source, destination, out sourceInput, out destinationInput);
-            }
-            catch (Exception ex)
-            {
-                InvalidateComparisonCache();
-                if (CanShowModalDialog())
-                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-        }
-
         string targetPath = saveFileDialog.FileName;
+        Task<AsyncProgressResult<ArchiveDeltaExecutionResult>> saveTask;
         try
         {
-            await progressCoordinator.RunAsync(
-                "Saving Delta Archive",
-                (_, ct) => Task.FromResult(ArchiveComparerSession.ExecuteSaveDelta(
-                    cachedDestinationSnapshot,
-                    cachedComparison,
-                    sourceInput,
-                    destinationInput,
-                    (deltaArchive, token) =>
-                    {
-                        token.ThrowIfCancellationRequested();
-                        deltaArchive.Save(targetPath);
-                    },
-                    ct)),
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
-                onSuccess: result =>
+            TrackSelectedEditors(sourceEditor, destinationEditor);
+            saveTask = comparisonSession.RunSaveDeltaAsync(
+                progressCoordinator,
+                source,
+                destination,
+                (deltaArchive, token) =>
                 {
-                    if (!result.UsedCachedComparison &&
-                        IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination))
-                    {
-                        comparisonSession.TryStoreComparison(
-                            captureVersion,
-                            source,
-                            destination,
-                            result.DestinationSnapshot,
-                            result.Comparison);
-                    }
-
+                    token.ThrowIfCancellationRequested();
+                    deltaArchive.Save(targetPath);
+                },
+                canCommitCache: () => IsSelectionStillCurrent(sourceEditor, source, destinationEditor, destination),
+                onSuccess: _ =>
+                {
                     if (CanShowModalDialog())
                         MessageBox.Show(ModalOwnerResolver.Resolve(this), "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 },
@@ -372,6 +321,18 @@ public partial class ArchiveComparerForm : Form
                     if (CanShowModalDialog())
                         MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
+        }
+        catch (Exception ex)
+        {
+            InvalidateComparisonCache();
+            if (CanShowModalDialog())
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        try
+        {
+            await saveTask;
         }
         finally
         {
