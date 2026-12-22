@@ -195,7 +195,7 @@ namespace IndustrialPark.ArchiveEditors
                     string message = loadResult.Errors.Count == 1
                         ? $"Unable to read \"{Path.GetFileName(loadResult.Errors[0].FilePath)}\": {loadResult.Errors[0].Error.Message}"
                         : $"Unable to read {loadResult.Errors.Count} file(s):\n{string.Join("\n", loadResult.Errors.Select(err => $"{Path.GetFileName(err.FilePath)}: {err.Error.Message}"))}";
-                    MessageBox.Show(message, "Error reading raw asset files", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error reading raw asset files", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
             catch (OperationCanceledException)
@@ -204,7 +204,7 @@ namespace IndustrialPark.ArchiveEditors
             catch (Exception ex)
             {
                 if (!IsDisposed && !Disposing)
-                    MessageBox.Show($"Error reading raw asset files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error reading raw asset files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -269,13 +269,13 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (!state.CanConfirm)
             {
-                MessageBox.Show("Select a valid asset type and import at least one file before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Select a valid asset type and import at least one file before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
                 return;
             }
             if (state.IsCustomType && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
             {
-                MessageBox.Show("Enter a custom asset type code of 1 to 4 single byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Enter a custom asset type code of 1 to 4 single byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
                 return;
             }

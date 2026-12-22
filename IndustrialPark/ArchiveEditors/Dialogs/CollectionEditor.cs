@@ -145,7 +145,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Unable to add item: " + ex.Message);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to add item: " + ex.Message);
             }
         }
 
@@ -208,7 +208,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Unable to copy items: " + ex.Message);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to copy items: " + ex.Message);
             }
         }
 
@@ -245,7 +245,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Unable to paste items: " + ex.Message + " Are you sure you have items of the correct type copied?");
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to paste items: " + ex.Message + " Are you sure you have items of the correct type copied?");
             }
         }
 

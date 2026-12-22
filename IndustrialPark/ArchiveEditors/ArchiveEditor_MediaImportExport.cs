@@ -34,7 +34,7 @@ public partial class ArchiveEditor
             onEditorUpdate: OnEditorUpdate,
             setSelectedHosts: hosts => SetSelectedHosts(hosts),
             setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
-            showNewLayerCreatedNotice: () => MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information));
+            showNewLayerCreatedNotice: () => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information));
     }
 
     private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -48,8 +48,8 @@ public partial class ArchiveEditor
                         ? (true, saveFileDialog.SelectedPath)
                         : (false, (string)null);
                 },
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                showWarnings: warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showWarnings: warnings => MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
             requireArchive: true);
     }
 
@@ -86,8 +86,8 @@ public partial class ArchiveEditor
                         : (false, (string)null);
                 },
                 confirmVgmstream: (_, _) => SoundService.ConfirmVgmstreamToolsOnUiThread(),
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                showWarnings: errors => MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showWarnings: errors => MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
             requireArchive: true);
     }
 
@@ -105,8 +105,8 @@ public partial class ArchiveEditor
                         ? (true, saveFileDialog.SelectedPath)
                         : (false, (string)null);
                 },
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                showWarnings: errors => MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showWarnings: errors => MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning)),
             requireArchive: true);
     }
 
@@ -123,7 +123,7 @@ public partial class ArchiveEditor
             setRequestedLayerIndex: safeLayerIndex => refreshCoordinator.RequestedLayerIndex = safeLayerIndex,
             requestSelection: ids => refreshCoordinator.RequestSelection(ids),
             onEditorUpdate: OnEditorUpdate,
-            showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
 
     private Task ExportTXDAsync() =>
         mediaTransferCoordinator.ExportTxdAsync(
@@ -134,8 +134,8 @@ public partial class ArchiveEditor
                     ? (true, saveTXD.FileName)
                     : (false, (string)null);
             },
-            showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-            showWarnings: messages => MessageBox.Show(string.Join("\n", messages), "Export TXD Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            showWarnings: messages => MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", messages), "Export TXD Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning));
 
     private Task ImportSoundsAsync(bool raw, AssetType assetType) =>
         mediaTransferCoordinator.ImportSoundsAsync(
@@ -164,7 +164,7 @@ public partial class ArchiveEditor
             onEditorUpdate: OnEditorUpdate,
             setSelectedHosts: hosts => SetSelectedHosts(hosts),
             setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
-            showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
 
     internal sealed record RawAssetExportItem(string FileName, byte[] Data, string CaptureError = null);
 
@@ -208,8 +208,8 @@ public partial class ArchiveEditor
                         ? (true, folderBrowserDialog.SelectedPath)
                         : (false, (string)null);
                 },
-                showError: message => MessageBox.Show(message),
-                showWarnings: warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message),
+                showWarnings: warnings => MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning));
         }, requireArchive: true);
     }
 }

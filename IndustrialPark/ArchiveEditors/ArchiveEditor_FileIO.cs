@@ -66,7 +66,7 @@ public partial class ArchiveEditor
                 {
                     Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
                     if (CanContinueAsyncOperation())
-                        MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }));
     }
 
@@ -173,7 +173,7 @@ public partial class ArchiveEditor
                     });
                 },
                 ApplyOpenResult = ApplyOpenResult,
-                ShowOpenError = message => MessageBox.Show(message),
+                ShowOpenError = message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message),
                 OnEditorUpdate = OnEditorUpdate,
                 ShowVersionMismatchWarning = ShowVersionMismatchWarning,
                 ShowTextureDisplayWarning = ShowTextureDisplayWarning
@@ -286,7 +286,7 @@ public partial class ArchiveEditor
                     MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button3)),
-                ShowError = message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                ShowError = message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
             },
             cancellationToken);
 

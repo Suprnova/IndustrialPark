@@ -35,6 +35,7 @@ public partial class ArchiveEditor
             canContinue: () => !IsBusyOrClosing && CanContinueAsyncOperation(targetArchive),
             showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, owner: this),
             showOverwriteDialog: r => MessageBox.Show(
+                ModalOwnerResolver.Resolve(this),
                 $"Archive already contains asset with id [{r.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.",
                 "Asset already exists",
                 MessageBoxButtons.YesNoCancel,
@@ -158,7 +159,7 @@ public partial class ArchiveEditor
 
         string formatted = ArchiveEditorMenuStateCoordinator.FormatCopyAssetNames(assetNames);
         if (!ShellAndClipboardHelper.TrySetClipboardText(formatted, out string errorMessage))
-            MessageBox.Show("Unable to copy asset names: " + errorMessage);
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to copy asset names: " + errorMessage);
     }
 
     public void PasteAssets()
@@ -186,7 +187,7 @@ public partial class ArchiveEditor
         if (!result.Succeeded)
         {
             if (!IsBusyOrClosing && CanContinueAsyncOperation(targetArchive))
-                MessageBox.Show(result.ErrorMessage);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), result.ErrorMessage);
             return;
         }
 
@@ -332,6 +333,7 @@ public partial class ArchiveEditor
                     initialRecord,
                     this),
                 showOverwriteDialog: r => MessageBox.Show(
+                    ModalOwnerResolver.Resolve(this),
                     $"Archive already contains asset with id [{r.AssetID:X8}]: {targetArchive.GetHost(r.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.",
                     "Asset already exists",
                     MessageBoxButtons.YesNoCancel,
@@ -365,7 +367,7 @@ public partial class ArchiveEditor
         catch (Exception ex)
         {
             if (CanContinueAsyncOperation())
-                MessageBox.Show("Unable to edit asset: " + ex.Message);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to edit asset: " + ex.Message);
         }
 
         return null;
@@ -422,9 +424,9 @@ public partial class ArchiveEditor
         if (ShowPlacementErrorOverride != null)
             ShowPlacementErrorOverride(errorMessage, errorTitle);
         else if (!string.IsNullOrEmpty(errorTitle))
-            MessageBox.Show(errorMessage, errorTitle, MessageBoxButtons.OK);
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), errorMessage, errorTitle, MessageBoxButtons.OK);
         else if (!string.IsNullOrEmpty(errorMessage))
-            MessageBox.Show(errorMessage);
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), errorMessage);
     }
 
     public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position) =>

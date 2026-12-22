@@ -206,6 +206,313 @@ public class ModalOwnerAndSoundWarningTests
     }
 
     [Fact]
+    public void WinFormsArchivePromptService_ShowMessageAndConfirm_RouteResolvedOwnersAndForwardArguments()
+    {
+        var preferred = new StubWindow(new IntPtr(801));
+        var active = new StubWindow(new IntPtr(802));
+        var main = new StubWindow(new IntPtr(803));
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
+        DialogResult nextResult = DialogResult.Yes;
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon));
+                return nextResult;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => active, () => main)))
+        {
+            var livePrompts = new WinFormsArchiveHost.WinFormsArchivePromptService(() => preferred);
+            livePrompts.ShowMessage("plain message");
+            livePrompts.ShowMessage("warn message", "Warning", ArchivePromptIcon.Warning);
+            Assert.True(livePrompts.Confirm("Continue?", "Confirm", ArchivePromptIcon.Question));
+
+            nextResult = DialogResult.No;
+            Assert.False(livePrompts.Confirm("Overwrite?", null, ArchivePromptIcon.Error));
+
+            Assert.Equal(4, calls.Count);
+            Assert.All(calls, c => Assert.Same(preferred, c.Owner));
+            Assert.Equal(("plain message", (string)null, (MessageBoxButtons?)null, (MessageBoxIcon?)null), (calls[0].Text, calls[0].Caption, calls[0].Buttons, calls[0].Icon));
+            Assert.Equal(("warn message", "Warning", (MessageBoxButtons?)MessageBoxButtons.OK, (MessageBoxIcon?)MessageBoxIcon.Warning), (calls[1].Text, calls[1].Caption, calls[1].Buttons, calls[1].Icon));
+            Assert.Equal(("Continue?", "Confirm", (MessageBoxButtons?)MessageBoxButtons.YesNo, (MessageBoxIcon?)MessageBoxIcon.Question), (calls[2].Text, calls[2].Caption, calls[2].Buttons, calls[2].Icon));
+            Assert.Equal(("Overwrite?", string.Empty, (MessageBoxButtons?)MessageBoxButtons.YesNo, (MessageBoxIcon?)MessageBoxIcon.Error), (calls[3].Text, calls[3].Caption, calls[3].Buttons, calls[3].Icon));
+
+            // Null preferred owner falls back cleanly via ModalOwnerResolver without throwing.
+            calls.Clear();
+            IWin32Window currentActive = active;
+            var fallbackPrompts = new WinFormsArchiveHost.WinFormsArchivePromptService(
+                () => null,
+                owner => ModalOwnerResolver.Resolve(owner, () => currentActive, () => main));
+
+            fallbackPrompts.ShowMessage("fallback active");
+            currentActive = null;
+            fallbackPrompts.ShowMessage("fallback main", "Info", ArchivePromptIcon.Information);
+            Assert.Equal(2, calls.Count);
+            Assert.Same(active, calls[0].Owner);
+            Assert.Same(main, calls[1].Owner);
+        }
+    }
+
+    [Fact]
+    public void WinFormsAssetServicesInitializer_ShowWarning_RoutesResolvedOwnerAndForwardsMessage()
+    {
+        var preferred = new StubWindow(new IntPtr(811));
+        var active = new StubWindow(new IntPtr(812));
+        var main = new StubWindow(new IntPtr(813));
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon));
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => active, () => main)))
+        {
+            WinFormsAssetServicesInitializer.ShowWarning("asset warning", preferred);
+            WinFormsAssetServicesInitializer.ShowWarning(
+                "fallback active",
+                preferredOwner: null,
+                ownerResolver: owner => ModalOwnerResolver.Resolve(owner, () => active, () => main));
+            WinFormsAssetServicesInitializer.ShowWarning(
+                "fallback null",
+                preferredOwner: null,
+                ownerResolver: owner => ModalOwnerResolver.Resolve(owner, () => null, () => null));
+        }
+
+        Assert.Equal(3, calls.Count);
+        Assert.Same(preferred, calls[0].Owner);
+        Assert.Equal("asset warning", calls[0].Text);
+        Assert.Null(calls[0].Caption);
+        Assert.Null(calls[0].Buttons);
+        Assert.Null(calls[0].Icon);
+
+        Assert.Same(active, calls[1].Owner);
+        Assert.Equal("fallback active", calls[1].Text);
+
+        // When both preferred and resolver return null, MessageBox.OverrideForTesting's resolver supplies active.
+        Assert.Same(active, calls[2].Owner);
+        Assert.Equal("fallback null", calls[2].Text);
+    }
+
+    [Fact]
+    public void ImportModelCoordinator_ShowImportError_RoutesResolvedOwnerAndForwardsErrorDetails()
+    {
+        var preferred = new StubWindow(new IntPtr(821));
+        var active = new StubWindow(new IntPtr(822));
+        var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
+
+        using (IndustrialPark.MessageBox.OverrideForTesting(
+            (resolvedOwner, text, caption, buttons, icon, _) =>
+            {
+                calls.Add((resolvedOwner, text, caption, buttons, icon));
+                return DialogResult.OK;
+            },
+            owner => ModalOwnerResolver.Resolve(owner, () => active, () => null)))
+        {
+            ImportModelCoordinator.ShowImportError(preferred, "Model failed to import");
+        }
+
+        var call = Assert.Single(calls);
+        Assert.Same(preferred, call.Owner);
+        Assert.Equal("Model failed to import", call.Text);
+        Assert.Equal("Error Importing Model", call.Caption);
+        Assert.Equal(MessageBoxButtons.OK, call.Buttons);
+        Assert.Equal(MessageBoxIcon.Error, call.Icon);
+    }
+
+    [Fact]
+    public void ArchiveEditorsSource_HasNoOwnerlessMessageBoxShowCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string archiveEditorsDir = Path.Combine(repoRoot, "IndustrialPark", "ArchiveEditors");
+        Assert.True(Directory.Exists(archiveEditorsDir), $"Expected directory to exist: {archiveEditorsDir}");
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+        int totalCalls = 0;
+
+        foreach (string file in Directory.EnumerateFiles(archiveEditorsDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (IsBuildArtifactPath(relativePath))
+                continue;
+
+            scannedFiles++;
+            string source = StripCSharpComments(File.ReadAllText(file));
+            var (callCount, fileViolations) = FindOwnerlessMessageBoxShowViolations(source, relativePath);
+            totalCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/ArchiveEditors.");
+        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/ArchiveEditors.");
+        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/ArchiveEditors:\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void ArchiveEditorsMessageBoxPolicyScanner_FlagsOwnerlessCallsAndAllowsOwnedCalls()
+    {
+        string sample = StripCSharpComments("""
+            MessageBox.Show("only text");
+            MessageBox.Show("text", "caption", MessageBoxButtons.OK);
+            MessageBox.Show(
+                "multi-line text",
+                "caption",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            MessageBox.Show("text", "caption", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
+            MessageBox.Show(null, "explicit null owner");
+
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), "owned 1");
+            MessageBox.Show(this, "owned 2", "caption", MessageBoxButtons.OK);
+            MessageBox.Show(ModalOwnerResolver.Resolve(mainForm), "owned 3", "caption", MessageBoxButtons.YesNo, ToMessageBoxIcon(icon));
+            MessageBox.Show(this, "owned 4", "caption", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
+            """);
+
+        var (callCount, violations) = FindOwnerlessMessageBoxShowViolations(sample, "Sample.cs");
+        Assert.Equal(9, callCount);
+        Assert.Equal(5, violations.Count);
+    }
+
+    private static readonly Regex MessageBoxShowCallRegex = new(@"\bMessageBox\s*\.\s*Show\s*\(", RegexOptions.Compiled);
+
+    private static (int CallCount, List<string> Violations) FindOwnerlessMessageBoxShowViolations(string strippedSource, string relativePath)
+    {
+        var violations = new List<string>();
+        int callCount = 0;
+
+        foreach (Match match in MessageBoxShowCallRegex.Matches(strippedSource))
+        {
+            callCount++;
+            int openParenIndex = match.Index + match.Length - 1;
+            int lineNumber = 1;
+            for (int i = 0; i < match.Index; i++)
+            {
+                if (strippedSource[i] == '\n')
+                    lineNumber++;
+            }
+
+            List<string> args = ParseTopLevelCallArguments(strippedSource, openParenIndex);
+            bool isOwnerless = args.Count == 1
+                || args.Count == 3
+                || (args.Count is 4 or 5 && args[2].Contains("MessageBoxButtons", StringComparison.Ordinal))
+                || (args.Count > 0 && string.Equals(args[0].Trim(), "null", StringComparison.Ordinal));
+
+            if (isOwnerless)
+                violations.Add($"{relativePath}:{lineNumber}: ownerless MessageBox.Show call");
+        }
+
+        return (callCount, violations);
+    }
+
+    private static List<string> ParseTopLevelCallArguments(string source, int openParenIndex)
+    {
+        var args = new List<string>();
+        int depth = 0;
+        int argStart = openParenIndex + 1;
+        bool inString = false;
+        bool inVerbatimString = false;
+        bool inChar = false;
+
+        for (int i = openParenIndex; i < source.Length; i++)
+        {
+            char c = source[i];
+            char next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+            if (inVerbatimString)
+            {
+                if (c == '"')
+                {
+                    if (next == '"')
+                        i++;
+                    else
+                        inVerbatimString = false;
+                }
+                continue;
+            }
+
+            if (inString)
+            {
+                if (c == '\\' && i + 1 < source.Length)
+                    i++;
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (inChar)
+            {
+                if (c == '\\' && i + 1 < source.Length)
+                    i++;
+                else if (c == '\'')
+                    inChar = false;
+                continue;
+            }
+
+            if (c == '@' && next == '"')
+            {
+                inVerbatimString = true;
+                i++;
+                continue;
+            }
+
+            if (c == '$' && next == '@' && i + 2 < source.Length && source[i + 2] == '"')
+            {
+                inVerbatimString = true;
+                i += 2;
+                continue;
+            }
+
+            if (c == '@' && next == '$' && i + 2 < source.Length && source[i + 2] == '"')
+            {
+                inVerbatimString = true;
+                i += 2;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                continue;
+            }
+
+            if (c is '(' or '[' or '{')
+            {
+                depth++;
+                continue;
+            }
+
+            if (c is ')' or ']' or '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    string lastArg = source[argStart..i].Trim();
+                    if (lastArg.Length > 0)
+                        args.Add(lastArg);
+                    break;
+                }
+                continue;
+            }
+
+            if (c == ',' && depth == 1)
+            {
+                args.Add(source[argStart..i].Trim());
+                argStart = i + 1;
+            }
+        }
+
+        return args;
+    }
+
+    [Fact]
     public void ProductionSource_HasNoOwnerlessShowDialogOrDirectSystemMessageBoxCalls()
     {
         string repoRoot = FindRepositoryRoot();

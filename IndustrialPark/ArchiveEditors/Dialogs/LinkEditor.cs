@@ -235,7 +235,7 @@ namespace IndustrialPark.ArchiveEditors
 
             string serialized = LinkEditorCoordinator.SerializeLinks(selectedLinks);
             if (!ShellAndClipboardHelper.TrySetClipboardText(serialized, out string errorMessage))
-                MessageBox.Show("Unable to copy links: " + errorMessage);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to copy links: " + errorMessage);
         }
 
         private void buttonPaste_Click(object sender, EventArgs e)
@@ -270,7 +270,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Unable to paste links: " + ex.Message + ". Are you sure you have links copied?");
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to paste links: " + ex.Message + ". Are you sure you have links copied?");
             }
         }
 
@@ -389,7 +389,7 @@ namespace IndustrialPark.ArchiveEditors
         private void button1_Click(object sender, EventArgs e)
         {
             if (!ShellAndClipboardHelper.TryOpenFileWithShell(AboutBox.WikiLink + "Events", out string launchError))
-                MessageBox.Show($"Unable to open Events wiki link: {launchError}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Unable to open Events wiki link: {launchError}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private void buttonTargetSelf_Click(object sender, EventArgs e)
@@ -402,7 +402,7 @@ namespace IndustrialPark.ArchiveEditors
             if (LinkEditorCoordinator.TryIncrementSequenceName(textBoxTargetAsset.Text, out string incremented))
                 textBoxTargetAsset.Text = incremented;
             else
-                MessageBox.Show("Unable to find sequence number in asset name");
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unable to find sequence number in asset name");
         }
 
         private void comboBox_KeyDown(object sender, KeyEventArgs e)
