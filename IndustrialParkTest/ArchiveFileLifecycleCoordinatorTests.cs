@@ -1093,6 +1093,223 @@ public class ArchiveFileLifecycleCoordinatorTests
         Assert.Contains("err2", multi);
     }
 
+    [Fact]
+    public async Task OpenFileAsync_WithNullRequestOrRequiredCallbacks_ThrowsArgumentNullException()
+    {
+        using var host = new AsyncProgressOperationHost();
+        var coordinator = CreateCoordinator(host, () => null, _ => { });
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            coordinator.OpenFileAsync(null, TestContext.Current.CancellationToken));
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "hb01.hip",
+                    OpenArchive = (_, _, _) => new ArchiveOpenResult { Archive = CreateArchive(), Errors = [] },
+                    ApplyOpenResult = (_, _) => { }
+                },
+                TestContext.Current.CancellationToken));
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "hb01.hip",
+                    DisposeArchive = _ => { },
+                    ApplyOpenResult = (_, _) => { }
+                },
+                TestContext.Current.CancellationToken));
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "hb01.hip",
+                    DisposeArchive = _ => { },
+                    OpenArchive = (_, _, _) => new ArchiveOpenResult { Archive = CreateArchive(), Errors = [] }
+                },
+                TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_WithNullRequest_ThrowsArgumentNullException()
+    {
+        using var host = new AsyncProgressOperationHost();
+        var coordinator = CreateCoordinator(host, () => null, _ => { });
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            coordinator.SaveArchiveAsync(null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task OpenFileAsync_RequestOverload_MatchesLegacyBehavior()
+    {
+        Archive current = null;
+        bool isDisposed = false;
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => current, a => current = a, isDisposed: () => isDisposed);
+
+            var events = new List<string>();
+            ArchiveVersionMismatch shownMismatch = null;
+            string shownTextureWarning = null;
+            var expectedMismatch = new ArchiveVersionMismatch(ExpectedVersion: 2, ActualVersion: 3);
+            var textureBatch = new PreDecodedTextureBatch(
+                [],
+                [new TextureDecodeError(10u, "tex_bad", "Failed to decode tex_bad")]);
+
+            bool ok = await coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "hb01.hip",
+                    NotifyEditorUpdate = true,
+                    ShowErrorDialog = true,
+                    DisposeArchive = _ => events.Add("dispose"),
+                    BeginPauseMatrixRecalculation = () => new TrackingScope(() => events.Add("pauseDisposed")),
+                    OpenArchive = (_, _, _) => new ArchiveOpenResult
+                    {
+                        Archive = CreateArchive(),
+                        Errors = [],
+                        VersionMismatchWarning = expectedMismatch,
+                        PreDecodedTextures = textureBatch
+                    },
+                    ApplyOpenResult = (_, result) =>
+                    {
+                        current = result.Archive;
+                        events.Add("commit");
+                    },
+                    ShowOpenError = _ => events.Add("openError"),
+                    OnEditorUpdate = kind => events.Add($"editorUpdate:{kind}"),
+                    ShowVersionMismatchWarning = mismatch =>
+                    {
+                        shownMismatch = mismatch;
+                        events.Add("versionWarning");
+                    },
+                    ShowTextureDisplayWarning = message =>
+                    {
+                        shownTextureWarning = message;
+                        events.Add("textureWarning");
+                    }
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.NotNull(current);
+            Assert.Equal(expectedMismatch, shownMismatch);
+            Assert.Equal("Failed to decode tex_bad", shownTextureWarning);
+            Assert.Equal(["dispose", "commit", "pauseDisposed", "editorUpdate:All", "versionWarning", "textureWarning"], events);
+
+            string shownError = null;
+            bool failed = await coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "bad.hip",
+                    NotifyEditorUpdate = true,
+                    ShowErrorDialog = true,
+                    DisposeArchive = _ => { },
+                    BeginPauseMatrixRecalculation = () => new TrackingScope(() => { }),
+                    OpenArchive = (_, _, _) => throw new InvalidOperationException("corrupt hip"),
+                    ApplyOpenResult = (_, _) => { },
+                    ShowOpenError = msg => shownError = msg,
+                    OnEditorUpdate = _ => { }
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(failed);
+            Assert.Contains("corrupt hip", shownError);
+
+            Archive leakedArchive = CreateArchive();
+            bool appliedAfterDispose = false;
+            bool disposedResult = await coordinator.OpenFileAsync(
+                new ArchiveOpenFileRequest
+                {
+                    FileName = "late.hip",
+                    NotifyEditorUpdate = true,
+                    ShowErrorDialog = true,
+                    DisposeArchive = _ => { },
+                    BeginPauseMatrixRecalculation = () => new TrackingScope(() => { }),
+                    OpenArchive = (_, _, _) =>
+                    {
+                        isDisposed = true;
+                        return new ArchiveOpenResult { Archive = leakedArchive, Errors = [] };
+                    },
+                    ApplyOpenResult = (_, _) => appliedAfterDispose = true,
+                    ShowOpenError = _ => { },
+                    OnEditorUpdate = _ => { }
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(disposedResult);
+            Assert.False(appliedAfterDispose);
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SaveArchiveAsync_RequestOverload_MatchesLegacyBehavior()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive, _ => { });
+
+            bool wrote = false;
+            bool applied = false;
+            bool? capturedBackup = null;
+            bool ok = await coordinator.SaveArchiveAsync(
+                new ArchiveSaveRequest
+                {
+                    Path = "/tmp/test.hip",
+                    CreateBackupSetting = null,
+                    FileExists = _ => true,
+                    PromptBackupChoice = _ => UnsavedChangesChoice.Save,
+                    ShowError = _ => { },
+                    CaptureSnapshot = (a, p, b) =>
+                    {
+                        capturedBackup = b;
+                        return a.CaptureSaveSnapshot(p, b);
+                    },
+                    WriteSnapshot = _ => wrote = true,
+                    ApplySavedSnapshot = (_, _) => applied = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.True(capturedBackup);
+            Assert.True(wrote);
+            Assert.True(applied);
+
+            string error = null;
+            bool failed = await coordinator.SaveArchiveAsync(
+                new ArchiveSaveRequest
+                {
+                    Path = "/tmp/test.hip",
+                    CreateBackupSetting = false,
+                    FileExists = _ => false,
+                    PromptBackupChoice = _ => UnsavedChangesChoice.Discard,
+                    ShowError = msg => error = msg,
+                    CaptureSnapshot = (a, p, b) => a.CaptureSaveSnapshot(p, b),
+                    WriteSnapshot = _ => throw new InvalidOperationException("disk error"),
+                    ApplySavedSnapshot = (_, _) => { }
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(failed);
+            Assert.Contains("disk error", error);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
     private sealed class TrackingScope(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
