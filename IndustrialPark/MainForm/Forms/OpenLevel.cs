@@ -11,6 +11,7 @@ namespace IndustrialPark
     public partial class OpenLevel : OwnerFocusForm
     {
         private readonly OpenLevelCoordinator coordinator = new();
+        private readonly OpenLevelImportGuard importGuard = new();
 
         public OpenLevel()
         {
@@ -89,7 +90,7 @@ namespace IndustrialPark
         {
             if (!IsDisposed && !Disposing)
             {
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -97,71 +98,70 @@ namespace IndustrialPark
         {
             try
             {
-                OpenLevelImportSelection selection = BuildImportSelection();
-
-                // Check for duplicates and warn as necessary
-                if (OpenLevelCoordinator.HasDuplicateImportTargets(selection))
-                {
-                    if (MessageBox.Show("Are you sure you want to open duplicate files?",
-                        "Duplicate files detected",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Warning) == DialogResult.No)
+                await importGuard.RunImportAsync(
+                    isDisposed: () => IsDisposed || Disposing,
+                    readSelection: BuildImportSelection,
+                    resolveOwner: () => ModalOwnerResolver.Resolve(this),
+                    runImportAsync: async toOpen =>
                     {
-                        return;
-                    }
-                }
+                        var mainForm = Program.MainForm;
+                        if (mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
+                            return;
 
-                IReadOnlyList<OpenLevelImportEntry> toOpen = OpenLevelCoordinator.BuildImportEntries(selection);
-                if (toOpen.Count == 0)
-                    return;
+                        OpenLevelImportOutcome outcome = await WorkspaceWorkflowCoordinator.RunOpenLevelImportAsync(
+                            mainForm.RunWorkspaceActionAsync,
+                            entries: toOpen,
+                            beginPauseMatrixRecalculation: () =>
+                            {
+                                var renderer = Program.Renderer;
+                                return renderer != null && !renderer.IsDisposed
+                                    ? renderer.Assets.BeginPauseMatrixRecalculation()
+                                    : null;
+                            },
+                            addArchiveEditorAsync: async (filePath, ct) =>
+                                await mainForm.AddArchiveEditorAsync(filePath, recalculateMatrices: false, cancellationToken: ct) != null,
+                            updateCloseAllState: importSuccessful =>
+                            {
+                                if (!mainForm.IsDisposed && !mainForm.Disposing)
+                                {
+                                    bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
+                                    mainForm.SetCloseAllArchivesEnabled(
+                                        OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
+                                }
+                            },
+                            recalculateMatricesAfterImport: () =>
+                            {
+                                var currentMainForm = Program.MainForm;
+                                var currentRenderer = Program.Renderer;
+                                OpenLevelHelper.TryRecalculateMatricesAfterImport(
+                                    mainFormIsNullOrDisposed: currentMainForm == null || currentMainForm.IsDisposed || currentMainForm.Disposing,
+                                    rendererIsNullOrDisposed: currentRenderer == null || currentRenderer.IsDisposed,
+                                    recalculateMatrices: () => currentRenderer.Assets.RecalculateAllMatrices(currentRenderer));
+                            },
+                            onEntryError: (entry, ex) =>
+                            {
+                                if (!IsDisposed && !Disposing)
+                                {
+                                    MessageBox.Show(
+                                        ModalOwnerResolver.Resolve(this),
+                                        $"{entry.Label} could not be opened: " + ex.Message,
+                                        "Open failed",
+                                        MessageBoxButtons.OK,
+                                        MessageBoxIcon.Error);
+                                }
+                            },
+                            setDialogEnabled: enabled =>
+                            {
+                                if (!IsDisposed && !Disposing)
+                                    Enabled = enabled;
+                            },
+                            isDialogOrMainFormDisposed: () => IsDisposed || Disposing || mainForm.IsDisposed || mainForm.Disposing);
 
-                var mainForm = Program.MainForm;
-                if (mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
-                    return;
-
-                OpenLevelImportOutcome outcome = await WorkspaceWorkflowCoordinator.RunOpenLevelImportAsync(
-                    mainForm.RunWorkspaceActionAsync,
-                    entries: toOpen,
-                    beginPauseMatrixRecalculation: () =>
-                    {
-                        var renderer = Program.Renderer;
-                        return renderer != null && !renderer.IsDisposed
-                            ? renderer.Assets.BeginPauseMatrixRecalculation()
-                            : null;
-                    },
-                    addArchiveEditorAsync: async (filePath, ct) =>
-                        await mainForm.AddArchiveEditorAsync(filePath, recalculateMatrices: false, cancellationToken: ct) != null,
-                    updateCloseAllState: importSuccessful =>
-                    {
-                        if (!mainForm.IsDisposed && !mainForm.Disposing)
+                        if (outcome.ShouldCloseDialog && !IsDisposed && !Disposing)
                         {
-                            bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
-                            mainForm.SetCloseAllArchivesEnabled(
-                                OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
+                            Close();
                         }
-                    },
-                    recalculateMatricesAfterImport: () =>
-                    {
-                        var currentMainForm = Program.MainForm;
-                        var currentRenderer = Program.Renderer;
-                        OpenLevelHelper.TryRecalculateMatricesAfterImport(
-                            mainFormIsNullOrDisposed: currentMainForm == null || currentMainForm.IsDisposed || currentMainForm.Disposing,
-                            rendererIsNullOrDisposed: currentRenderer == null || currentRenderer.IsDisposed,
-                            recalculateMatrices: () => currentRenderer.Assets.RecalculateAllMatrices(currentRenderer));
-                    },
-                    onEntryError: (entry, ex) =>
-                        MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                    setDialogEnabled: enabled =>
-                    {
-                        if (!IsDisposed && !Disposing)
-                            Enabled = enabled;
-                    },
-                    isDialogOrMainFormDisposed: () => IsDisposed || Disposing || mainForm.IsDisposed || mainForm.Disposing);
-
-                if (outcome.ShouldCloseDialog && !IsDisposed && !Disposing)
-                {
-                    Close();
-                }
+                    });
             }
             catch (OperationCanceledException)
             {
@@ -221,6 +221,7 @@ namespace IndustrialPark
             if (result.HasWarning && !IsDisposed && !Disposing)
             {
                 MessageBox.Show(
+                    ModalOwnerResolver.Resolve(this),
                     $"Could not scan corresponding level files: {result.ErrorMessage}",
                     "File scan warning",
                     MessageBoxButtons.OK,
@@ -238,6 +239,9 @@ namespace IndustrialPark
 
                 if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 {
+                    if (IsDisposed || Disposing)
+                        return;
+
                     txtHIP.Text = dialog.FileName;
                     chkHIP.Checked = true;
                     Text = $"Open Level - {Path.GetFileNameWithoutExtension(dialog.FileName)}";
@@ -270,6 +274,9 @@ namespace IndustrialPark
 
                 if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
                 {
+                    if (IsDisposed || Disposing)
+                        return;
+
                     txtHOP.Text = dialog.FileName;
                     chkHOP.Checked = true;
                     Text = $"Open Level - {Path.GetFileNameWithoutExtension(dialog.FileName)}";
@@ -294,17 +301,26 @@ namespace IndustrialPark
 
         private void btnBOOTSelect_Click(object sender, EventArgs e)
         {
-            using OpenFileDialog dialog = new OpenFileDialog();
-            dialog.Filter = "BOOT HIP Files|BOOT.hip";
-            dialog.Title = "Please choose a BOOT.HIP file";
-
-            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
+            try
             {
-                txtBOOT.Text = dialog.FileName;
-                chkBOOT.Checked = true;
-                txtBOOT.SelectionStart = txtBOOT.Text.Length;
-                txtBOOT.SelectionLength = 0;
-                RefreshImportButtonState();
+                using OpenFileDialog dialog = new OpenFileDialog();
+                dialog.Filter = "BOOT HIP Files|BOOT.hip";
+                dialog.Title = "Please choose a BOOT.HIP file";
+
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
+                {
+                    if (IsDisposed || Disposing)
+                        return;
+
+                    txtBOOT.Text = dialog.FileName;
+                    chkBOOT.Checked = true;
+                    txtBOOT.SelectionStart = txtBOOT.Text.Length;
+                    txtBOOT.SelectionLength = 0;
+                    RefreshImportButtonState();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
             }
         }
 
@@ -327,15 +343,24 @@ namespace IndustrialPark
 
         private void btnAddLocalizationFile_Click(object sender, EventArgs e)
         {
-            using OpenFileDialog dialog = new OpenFileDialog();
-            dialog.Filter = "Localization HIP files|*.hip";
-            dialog.Title = "Please choose one or more localization HIP files";
-            dialog.Multiselect = true;
-
-            if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
+            try
             {
-                AddLocalizationPaths(dialog.FileNames);
-                RefreshImportButtonState();
+                using OpenFileDialog dialog = new OpenFileDialog();
+                dialog.Filter = "Localization HIP files|*.hip";
+                dialog.Title = "Please choose one or more localization HIP files";
+                dialog.Multiselect = true;
+
+                if (dialog.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
+                {
+                    if (IsDisposed || Disposing)
+                        return;
+
+                    AddLocalizationPaths(dialog.FileNames);
+                    RefreshImportButtonState();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
             }
         }
 
