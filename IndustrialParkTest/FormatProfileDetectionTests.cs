@@ -217,4 +217,248 @@ public sealed class FormatProfileDetectionTests : IDisposable
             Assert.Equal(release, host.FormatProfile);
         });
     }
+
+    [Theory]
+    [InlineData(null, GameVersion.BFBB, Platform.GameCube)]
+    [InlineData("b301", GameVersion.BFBB, Platform.GameCube)]
+    [InlineData("db05", GameVersion.BFBB, Platform.PlayStation2)]
+    [InlineData("gl01", GameVersion.BFBB, Platform.GameCube)]
+    [InlineData("Incredibles prototype", GameVersion.Incredibles, Platform.GameCube)]
+    public void Detector_CachesDecodedAssetsInSingleReleasePass_AndArchiveAdoptsExactInstances(
+        string build, GameVersion game, Platform platform)
+    {
+        var release = Serializer.Create(game, platform).Profile;
+        var expectedProfile = build is null ? release : ProfileOf(build, game, platform);
+        var kinds = KindsOf(game).ToArray();
+        string path = SaveNewArchive(expectedProfile, kinds);
+
+        var container = ArchiveContainerAdapter.Default.Load(path, game);
+        container.Game = game;
+        container.Platform = platform;
+
+        int releaseDecodes = 0;
+        int totalDecodes = 0;
+        FormatProfileDetector.Apply(container, (_, decodeProfile) =>
+        {
+            totalDecodes++;
+            if (decodeProfile == release)
+                releaseDecodes++;
+        });
+
+        Assert.Equal(expectedProfile, container.FormatProfile);
+        Assert.Equal(kinds.Length, releaseDecodes);
+        if (build is null)
+            Assert.Equal(kinds.Length, totalDecodes);
+
+        Assert.NotNull(container.PreDecodedEvilHopAssets);
+        Assert.Equal(expectedProfile, container.PreDecodedEvilHopProfile);
+        Assert.Equal(kinds.Length, container.PreDecodedEvilHopAssets.Count);
+
+        var expectedById = new Dictionary<uint, EvilHop.Assets.Asset>(container.PreDecodedEvilHopAssets);
+
+        using var archive = new Archive(container, path, subscriptions: false, out var errors);
+
+        Assert.Empty(errors);
+        Assert.Null(container.PreDecodedEvilHopAssets);
+        Assert.Null(container.PreDecodedEvilHopProfile);
+        Assert.Equal(expectedProfile, archive.FormatProfile);
+        Assert.Equal(kinds.Length, archive.AssetCount);
+
+        foreach (var (assetId, expectedAsset) in expectedById)
+        {
+            var host = archive.GetHost(assetId);
+            Assert.True(host.IsEvilHopBacked);
+            Assert.Same(expectedAsset, host.EvilHopAsset);
+        }
+    }
+
+    [Fact]
+    public void Detector_WhenSeveralOlderLayoutsFit_DiscardsPreDecodedAssets()
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        string path = SaveNewArchive(ProfileOf("b301", GameVersion.BFBB, Platform.GameCube), new AssetKind(AssetType.Surface));
+
+        var container = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        container.Game = GameVersion.BFBB;
+        container.Platform = Platform.GameCube;
+
+        FormatProfileDetector.Apply(container);
+
+        Assert.Equal(release, container.FormatProfile);
+        Assert.Null(container.PreDecodedEvilHopAssets);
+        Assert.Null(container.PreDecodedEvilHopProfile);
+    }
+
+    [Fact]
+    public void ArchiveContainer_InvalidatesPreDecodedAssets_WhenGamePlatformOrFormatProfileChanges()
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        string path = SaveNewArchive(release, BfbbKinds);
+
+        // FormatProfile change
+        var c1 = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        c1.Game = GameVersion.BFBB;
+        c1.Platform = Platform.GameCube;
+        FormatProfileDetector.Apply(c1);
+        Assert.NotNull(c1.PreDecodedEvilHopAssets);
+        c1.FormatProfile = release with { SurfaceHasDamageFields = false };
+        Assert.Null(c1.PreDecodedEvilHopAssets);
+        Assert.Null(c1.PreDecodedEvilHopProfile);
+
+        // Platform change
+        var c2 = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        c2.Game = GameVersion.BFBB;
+        c2.Platform = Platform.GameCube;
+        FormatProfileDetector.Apply(c2);
+        Assert.NotNull(c2.PreDecodedEvilHopAssets);
+        c2.Platform = Platform.Xbox;
+        Assert.Null(c2.PreDecodedEvilHopAssets);
+        Assert.Null(c2.PreDecodedEvilHopProfile);
+
+        // Game change
+        var c3 = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        c3.Game = GameVersion.BFBB;
+        c3.Platform = Platform.GameCube;
+        FormatProfileDetector.Apply(c3);
+        Assert.NotNull(c3.PreDecodedEvilHopAssets);
+        c3.Game = GameVersion.Incredibles;
+        Assert.Null(c3.PreDecodedEvilHopAssets);
+        Assert.Null(c3.PreDecodedEvilHopProfile);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("b301")]
+    [InlineData("gl01")]
+    public void ArchiveOpen_AdoptedHostsMatchBaselineFromRecordByteForByte(string build)
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        var expectedProfile = build is null ? release : ProfileOf(build, GameVersion.BFBB, Platform.GameCube);
+        string path = SaveNewArchive(expectedProfile, BfbbKinds);
+
+        var rawContainer = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        rawContainer.Game = GameVersion.BFBB;
+        rawContainer.Platform = Platform.GameCube;
+
+        var openResult = Archive.Open(path, new() { KnownGame = GameVersion.BFBB, KnownPlatform = Platform.GameCube });
+        using var archive = openResult.Archive;
+
+        Assert.Empty(openResult.Errors);
+        Assert.Equal(expectedProfile, archive.FormatProfile);
+
+        foreach (var record in rawContainer.Assets)
+        {
+            var normalized = record with { Game = GameVersion.BFBB, Platform = Platform.GameCube };
+            var baseline = AssetHost.FromRecord(normalized, preferEvilHop: true, formatProfile: expectedProfile);
+            var adopted = archive.GetHost(record.AssetID);
+
+            Assert.Equal(baseline.IsEvilHopBacked, adopted.IsEvilHopBacked);
+            Assert.Equal(baseline.FormatProfile, adopted.FormatProfile);
+            Assert.Equal(baseline.Flags, adopted.Flags);
+            Assert.Equal(baseline.Checksum, adopted.Checksum);
+            Assert.Equal(baseline.Alignment, adopted.Alignment);
+            Assert.Equal(baseline.AssetName, adopted.AssetName);
+            Assert.Equal(baseline.AssetFileName, adopted.AssetFileName);
+            Assert.Equal(baseline.AssetKind, adopted.AssetKind);
+
+            byte[] baselineBytes = AssetCodec.Write(baseline.EvilHopAsset, baseline.FormatProfile);
+            byte[] adoptedBytes = AssetCodec.Write(adopted.EvilHopAsset, adopted.FormatProfile);
+            Assert.Equal(baselineBytes, adoptedBytes);
+        }
+    }
+
+    [Fact]
+    public void ArchiveOpen_WithAssetTypeFilter_ClearsUnusedPreDecodedAssets()
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        string path = SaveNewArchive(release, BfbbKinds);
+
+        var container = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        container.Game = GameVersion.BFBB;
+        container.Platform = Platform.GameCube;
+        FormatProfileDetector.Apply(container);
+        Assert.Equal(BfbbKinds.Length, container.PreDecodedEvilHopAssets.Count);
+
+        var keepId = container.Assets.First(a => a.AssetType == AssetType.SimpleObject).AssetID;
+        var expectedSimp = container.PreDecodedEvilHopAssets[keepId];
+
+        container.Assets.RemoveAll(a => a.AssetID != keepId);
+        foreach (var layer in container.Layers)
+            layer.AssetIds.RemoveAll(id => id != keepId);
+
+        using var archive = new Archive(container, path, subscriptions: false, out var errors);
+
+        Assert.Empty(errors);
+        Assert.Null(container.PreDecodedEvilHopAssets);
+        Assert.Null(container.PreDecodedEvilHopProfile);
+        Assert.Equal(1, archive.AssetCount);
+        Assert.Same(expectedSimp, archive.GetHost(keepId).EvilHopAsset);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("b301")]
+    [InlineData("gl01")]
+    public void ImportHip_ClearsPreDecodedAssetsAndMatchesBaselineByteForByte(string build)
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        var sourceProfile = build is null ? release : ProfileOf(build, GameVersion.BFBB, Platform.GameCube);
+        string path = SaveNewArchive(sourceProfile, BfbbKinds);
+
+        var hip = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        hip.Game = GameVersion.BFBB;
+        hip.Platform = Platform.GameCube;
+
+        using var target = CreateArchive(release, []);
+        var importedIds = target.Transformer.ImportHip(hip, forceOverwrite: true).ToList();
+
+        Assert.Null(hip.PreDecodedEvilHopAssets);
+        Assert.Null(hip.PreDecodedEvilHopProfile);
+        Assert.Equal(BfbbKinds.Length, importedIds.Count);
+
+        foreach (var record in hip.Assets)
+        {
+            var normalized = record with { Game = GameVersion.BFBB, Platform = Platform.GameCube };
+            var baseline = AssetHost.FromRecord(normalized, preferEvilHop: true, formatProfile: sourceProfile);
+            baseline.SetArchiveTarget(GameVersion.BFBB, Platform.GameCube, release);
+
+            var imported = target.GetHost(record.AssetID);
+            Assert.Equal(baseline.IsEvilHopBacked, imported.IsEvilHopBacked);
+            Assert.Equal(baseline.FormatProfile, imported.FormatProfile);
+            Assert.Equal(baseline.Flags, imported.Flags);
+            Assert.Equal(baseline.Checksum, imported.Checksum);
+            Assert.Equal(baseline.Alignment, imported.Alignment);
+
+            byte[] baselineBytes = AssetCodec.Write(baseline.EvilHopAsset, release);
+            byte[] importedBytes = AssetCodec.Write(imported.EvilHopAsset, release);
+            Assert.Equal(baselineBytes, importedBytes);
+        }
+    }
+
+    [Fact]
+    public void CreateAssetHostForStorage_AdoptsPreDecodedAssetAndPreservesEmptyDataLegacyFallback()
+    {
+        var release = Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+        string path = SaveNewArchive(release, new AssetKind(AssetType.SimpleObject));
+
+        var container = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB);
+        container.Game = GameVersion.BFBB;
+        container.Platform = Platform.GameCube;
+        FormatProfileDetector.Apply(container);
+
+        var record = Assert.Single(container.Assets);
+        Assert.True(container.TryTakePreDecodedEvilHopAsset(record.AssetID, release, out var preDecoded));
+
+        var adopted = Archive.CreateAssetHostForStorage(
+            record, GameVersion.BFBB, Platform.GameCube, testBuild: true, out var error, release, preDecoded);
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.True(adopted.IsEvilHopBacked);
+        Assert.Same(preDecoded, adopted.EvilHopAsset);
+
+        // Empty-data record must still fall back to legacy even if a pre-decoded asset is provided.
+        var emptyRecord = record with { Data = [] };
+        var emptyHost = Archive.CreateAssetHostForStorage(
+            emptyRecord, GameVersion.BFBB, Platform.GameCube, testBuild: true, out _, release, preDecoded);
+        Assert.False(emptyHost.IsEvilHopBacked);
+    }
 }

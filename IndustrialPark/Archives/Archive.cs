@@ -240,6 +240,7 @@ public class Archive : IDisposable
         displaySink?.BeginTextureUpdates();
         try
         {
+            var resolvedSessionProfile = ResolveFormatProfile(session.FormatProfile, game, platform);
             var loadedAssetIds = new HashSet<uint>(container.Assets.Count);
             for (int i = 0; i < layerRepository.LayerCount; i++)
                 foreach (var u in layerRepository.GetLayerAssetIDs(i))
@@ -251,7 +252,8 @@ public class Archive : IDisposable
                     if (record.Game != game || record.Platform != platform)
                         record = record with { Game = game, Platform = platform };
 
-                    var assetHost = CreateAssetHostForStorage(record, testBuild: true, out AssetError error);
+                    container.TryTakePreDecodedEvilHopAsset(record.AssetID, resolvedSessionProfile, out var preDecoded);
+                    var assetHost = CreateAssetHostForStorage(record, game, platform, testBuild: true, out AssetError error, session.FormatProfile, preDecoded);
                     assetRepository.AddHost(assetHost);
 
                     if (error.reason != ErrorReason.NoError)
@@ -261,6 +263,7 @@ public class Archive : IDisposable
         }
         finally
         {
+            container.ClearPreDecodedEvilHopAssets();
             displaySink?.EndTextureUpdates();
         }
 
@@ -954,7 +957,8 @@ public class Archive : IDisposable
         Platform defaultPlatform,
         bool testBuild,
         out AssetError error,
-        FormatProfile formatProfile = null)
+        FormatProfile formatProfile = null,
+        EvilHop.Assets.Asset preDecodedEvilHopAsset = null)
     {
         var resolvedGame = record.Game ?? defaultGame;
         var resolvedPlatform = record.Platform ?? defaultPlatform;
@@ -966,6 +970,18 @@ public class Archive : IDisposable
         if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform)
             && normalized.Data is { Length: > 0 })
         {
+            if (preDecodedEvilHopAsset is { Support: not EvilHop.Assets.SupportState.Untyped })
+            {
+                error = new AssetError
+                {
+                    reason = ErrorReason.NoError,
+                    assetType = normalized.AssetKind,
+                    assetID = normalized.AssetID,
+                    assetName = normalized.AssetName
+                };
+                return AssetHost.FromPreDecodedRecord(normalized, preDecodedEvilHopAsset, resolvedProfile);
+            }
+
             AssetError fallbackError = new()
             {
                 reason = ErrorReason.NoError,
