@@ -354,15 +354,14 @@ public class RenderWareModelFileRenderingTests
         model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
 
         Assert.Equal(2, draws.Count);
-        Assert.Same(ctx.RasterBack, draws[0].Raster);
+        Assert.Same(ctx.RasterFront, draws[0].Raster);
         Assert.Same(ctx.DefaultDepth, draws[0].Depth);
-        Assert.Same(ctx.RasterFront, draws[1].Raster);
+        Assert.Same(ctx.RasterBack, draws[1].Raster);
         Assert.Same(ctx.DefaultDepth, draws[1].Depth);
 
-        Assert.Equal(3, ctx.Binder.RasterizerStates.Count);
-        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
-        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[1]);
-        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[2]);
+        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[0]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[1]);
         Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
     }
 
@@ -440,28 +439,27 @@ public class RenderWareModelFileRenderingTests
 
         Assert.Equal(4, draws.Count);
 
-        // Cull pass 0 (Back): depth prepass then color pass
-        Assert.Same(ctx.RasterBack, draws[0].Raster);
+        // Cull pass 0 (Back faces): depth prepass then color pass
+        Assert.Same(ctx.RasterFront, draws[0].Raster);
         Assert.Same(ctx.DefaultDepth, draws[0].Depth);
         Assert.Equal((ColorWriteMaskFlags)0, ctx.BlendDescriptions[draws[0].Blend].Description.RenderTarget[0].RenderTargetWriteMask);
 
-        Assert.Same(ctx.RasterBack, draws[1].Raster);
+        Assert.Same(ctx.RasterFront, draws[1].Raster);
         Assert.Same(ctx.DualPassDepth, draws[1].Depth);
         Assert.Equal(ColorWriteMaskFlags.All, ctx.BlendDescriptions[draws[1].Blend].Description.RenderTarget[0].RenderTargetWriteMask);
 
-        // Cull pass 1 (Front): depth prepass then color pass
-        Assert.Same(ctx.RasterFront, draws[2].Raster);
+        // Cull pass 1 (Front faces): depth prepass then color pass
+        Assert.Same(ctx.RasterBack, draws[2].Raster);
         Assert.Same(ctx.DefaultDepth, draws[2].Depth);
         Assert.Same(draws[0].Blend, draws[2].Blend);
 
-        Assert.Same(ctx.RasterFront, draws[3].Raster);
+        Assert.Same(ctx.RasterBack, draws[3].Raster);
         Assert.Same(ctx.DualPassDepth, draws[3].Depth);
         Assert.Same(draws[1].Blend, draws[3].Blend);
 
-        Assert.Equal(3, ctx.Binder.RasterizerStates.Count);
-        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[0]);
-        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[1]);
-        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[2]);
+        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[0]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[1]);
 
         Assert.Equal(5, ctx.Binder.DepthStencilStates.Count);
         Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[0]);
@@ -640,5 +638,84 @@ public class RenderWareModelFileRenderingTests
         Assert.Same(ctx.DefaultDepth, ctx.Binder.DepthStencilStates[^1]);
         Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
         Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[^1]);
+    }
+
+    [Fact]
+    public void RenderPipt_BackThenFrontWithDisabledZWriteAndAlphaBlend_DrawsBackFacesBeforeFrontFaces()
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.BackThenFront,
+            ZWriteMode = ZWriteMode.Disabled,
+            SourceBlend = PiptBlendFactorType.SourceAlpha,
+            DestinationBlend = PiptBlendFactorType.InverseSourceAlpha
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        var draws = new List<(RasterizerState Raster, DepthStencilState Depth, BlendState Blend)>();
+        ctx.Device.TestDrawCallback = (_, _) =>
+            draws.Add((ctx.Device.CurrentRasterState, ctx.Device.CurrentDepthState, ctx.Device.CurrentBlendState));
+
+        model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries);
+
+        Assert.Equal(2, draws.Count);
+
+        // Pass 0: back faces with read-only depth and alpha blending
+        Assert.Same(ctx.RasterFront, draws[0].Raster);
+        Assert.Same(ctx.ReadOnlyDepth, draws[0].Depth);
+        Assert.True(ctx.BlendDescriptions.TryGetValue(draws[0].Blend, out var blendInfo));
+        Assert.True(blendInfo.Description.RenderTarget[0].IsBlendEnabled);
+        Assert.Equal(BlendOption.SourceAlpha, blendInfo.Description.RenderTarget[0].SourceBlend);
+        Assert.Equal(BlendOption.InverseSourceAlpha, blendInfo.Description.RenderTarget[0].DestinationBlend);
+
+        // Pass 1: front faces with read-only depth and identical alpha blend state
+        Assert.Same(ctx.RasterBack, draws[1].Raster);
+        Assert.Same(ctx.ReadOnlyDepth, draws[1].Depth);
+        Assert.Same(draws[0].Blend, draws[1].Blend);
+
+        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[0]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[1]);
+
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+    }
+
+    [Fact]
+    public void RenderPipt_BackThenFront_RestoresDefaultRasterState_WhenPass0Throws()
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+
+        var pipe = new PipeInfoBFBB(GameVersion.BFBB)
+        {
+            CullMode = PiptCullMode.BackThenFront,
+            ZWriteMode = ZWriteMode.Enabled
+        };
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = pipe };
+
+        RasterizerState rasterAtThrow = null;
+        ctx.Device.TestDrawCallback = (_, _) =>
+        {
+            rasterAtThrow = ctx.Device.CurrentRasterState;
+            throw new InvalidOperationException("Simulated pass 0 failure");
+        };
+
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+            model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries)));
+
+        Assert.Same(ctx.RasterFront, rasterAtThrow);
+        Assert.Equal(2, ctx.Binder.RasterizerStates.Count);
+        Assert.Same(ctx.RasterFront, ctx.Binder.RasterizerStates[0]);
+        Assert.Same(ctx.RasterBack, ctx.Binder.RasterizerStates[1]);
+        Assert.Same(ctx.RasterBack, ctx.Device.CurrentRasterState);
+        Assert.Same(ctx.DefaultBlend, ctx.Device.CurrentBlendState);
+        Assert.Same(ctx.DefaultDepth, ctx.Device.CurrentDepthState);
     }
 }
