@@ -144,16 +144,11 @@ public static class AssetService
             AssetType.Boulder => new AssetBOUL(record, reader),
             AssetType.Button => new AssetBUTN(record, reader),
             AssetType.Camera => new AssetCAM(record, reader),
-            AssetType.CameraCurve => new AssetCCRV(record, reader),
             AssetType.Counter => new AssetCNTR(record, reader),
             AssetType.CollisionTable => new AssetCOLL(record, reader),
-            AssetType.Conditional => new AssetCOND(record, reader),
             AssetType.Credits => new AssetCRDT(record, reader),
             AssetType.Cutscene => new AssetCSN(record, reader),
-            AssetType.DestructibleAsset => new AssetDEST(record, reader),
-            AssetType.Dispatcher => new AssetDPAT(record, reader),
             AssetType.DiscoFloor => new AssetDSCO(record, reader),
-            AssetType.DestructibleObject => new AssetDSTR(record, reader),
             AssetType.Duplicator => new AssetDUPC(record, reader),
             AssetType.Environment => new AssetENV(record, reader),
             AssetType.Fly => new AssetFLY(record, reader),
@@ -167,21 +162,17 @@ public static class AssetService
             AssetType.Marker => new AssetMRKR(record, reader),
             AssetType.MovePoint => new AssetMVPT(record, reader),
             AssetType.NPC => new AssetNPC(record, reader),
-            AssetType.OneLiner => new AssetONEL(record, reader),
-            AssetType.Pendulum => new AssetPEND(record, reader),
             AssetType.ProgressScript => new AssetPGRS(record, reader),
             AssetType.PipeInfoTable => new AssetPIPT(record, reader),
             AssetType.Pickup => new AssetPKUP(record, reader),
             AssetType.Platform => new AssetPLAT(record, reader),
             AssetType.Player => new AssetPLYR(record, reader),
-            AssetType.Portal => new AssetPORT(record, reader),
             AssetType.Script => new AssetSCRP(record, reader),
             AssetType.SoundEffect => new AssetSDFX(record, reader),
             AssetType.SoundFX => new AssetSFX(record, reader),
             AssetType.SoundGroup => new AssetSGRP(record, reader),
             EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(record, reader),
             AssetType.SimpleShadowTable => new AssetSHDW(record, reader),
-            AssetType.Shrapnel => new AssetSHRP(record, reader),
             AssetType.Surface => new AssetSURF(record, reader),
             AssetType.Text => new AssetTEXT(record, reader),
             AssetType.Trigger => new AssetTRIG(record, reader),
@@ -207,24 +198,11 @@ public static class AssetService
 
         return type switch
         {
-            DynamicKind.EnemySBBucketOTron => new DynaEnemyBucketOTron(record, reader),
-            DynamicKind.EnemySBCritter => new DynaEnemyCritter(record, reader),
             DynamicKind.EnemySBStandard => new DynaEnemyStandard(record, reader),
             DynamicKind.EnemySBSupplyCrate => new DynaEnemySupplyCrate(record, reader),
-            DynamicKind.EnemySBTurret => new DynaEnemyTurret(record, reader),
             DynamicKind.Unknown1 => new DynaSceneProperties(record, reader),
-            DynamicKind.BusStop => new DynaGObjectBusStop(record, reader),
-            DynamicKind.Flythrough => new DynaGObjectFlythrough(record, reader),
-            DynamicKind.Ring => new DynaGObjectRing(record, reader),
             DynamicKind.RingControl => new DynaGObjectRingControl(record, reader),
             DynamicKind.Teleport => new DynaGObjectTeleport(record, reader),
-            DynamicKind.BungeeDrop => new DynaGObjectBungeeDrop(record, reader),
-            DynamicKind.BungeeHook => new DynaGObjectBungeeHook(record, reader),
-            DynamicKind.TalkBox => new DynaGObjectTalkBox(record, reader),
-            DynamicKind.Pointer => new DynaPointer(record, reader),
-            DynamicKind.HUDCompassObject => new DynaHudCompassObject(record, reader),
-            DynamicKind.HUDCompassSystem => new DynaHudCompassSystem(record, reader),
-            DynamicKind.EnemyIN2Bomber => new DynaEnemyIN2Bomber(record, reader),
             DynamicKind.Unknown3 => new DynaEnemyIN2Rat(record, reader),
 
             DynamicKind.Unknown5 => new DynaEffectBossBrain(record, reader),
@@ -294,45 +272,6 @@ public static class AssetService
         return assetName + suffix;
     }
 
-    public static IEnumerable<(Asset asset, int layerIndex)> DuplicateAssets(
-        IEnumerable<Asset> assets,
-        Platform platform,
-        Func<uint, int> getLayer,
-        Func<uint, bool> exists,
-        bool updateReferences)
-    {
-        var result = new List<(Asset asset, int layerIndex)>();
-        Dictionary<uint, uint> references = new Dictionary<uint, uint>();
-
-        foreach (var asset in assets)
-        {
-            AssetRecord record = BuildAssetRecord(asset, platform);
-
-            var previousAssetID = record.AssetID;
-
-            var assetName = GetUniqueAssetName(record.AssetName, record.AssetID, false, false, exists);
-            if (assetName != record.AssetName || record.AssetID == 0 || string.IsNullOrEmpty(record.AssetName))
-            {
-                record = record with
-                {
-                    AssetID = BKDRHash.Calculate(assetName ?? ""),
-                    AssetName = assetName
-                };
-            }
-
-            if (previousAssetID != record.AssetID)
-                references.Add(previousAssetID, record.AssetID);
-
-            result.Add((ConvertRecordToAsset(record, false, out _), getLayer(previousAssetID)));
-        }
-
-        if (updateReferences)
-            foreach (var (asset, _) in result)
-                ReplaceReferencesOn(asset, references);
-
-        return result;
-    }
-
     public static IEnumerable<(AssetHost host, int layerIndex)> DuplicateAssetHosts(
         IEnumerable<AssetHost> hosts,
         Func<uint, int> getLayer,
@@ -379,22 +318,6 @@ public static class AssetService
 
     public delegate bool TryGetAsset(uint u, out Asset asset);
 
-    public static IEnumerable<Asset> GetAssetsAndHierarchy(IEnumerable<Asset> assets, IArchiveWorkspaceHost workspace = null)
-    {
-        workspace ??= ArchiveHostDefaults.Current.Workspace;
-        List<Asset> result = [.. assets];
-
-        for (int i = 0; i < result.Count; i++)
-        {
-            var hierarchy = result[i].GetHierarchy();
-            foreach (var u in hierarchy)
-                if (u != 0 && !result.Any(a => a.assetID == u) && workspace.FindArchiveContainingAsset(u) is Archive archive && archive.TryGetAsset(u, out Asset targetAsset))
-                    result.Add(targetAsset);
-        }
-
-        return result;
-    }
-
     public static IEnumerable<AssetHost> GetAssetHostsAndHierarchy(IEnumerable<AssetHost> hosts, IArchiveWorkspaceHost workspace = null)
     {
         workspace ??= ArchiveHostDefaults.Current.Workspace;
@@ -410,17 +333,6 @@ public static class AssetService
 
         return result;
     }
-
-    public static List<AssetClipboard> AssetsToClipboard(
-        IEnumerable<Asset> assets,
-        Platform sessionPlatform,
-        Func<uint, byte[], byte[]> getSoundData,
-        IArchivePromptService promptService = null) =>
-        AssetHostsToClipboard(
-            assets.Select(asset => AssetHost.FromLegacy(asset, sessionPlatform, asset.alignment)),
-            sessionPlatform,
-            getSoundData,
-            promptService);
 
     public static List<AssetClipboard> AssetHostsToClipboard(
         IEnumerable<AssetHost> hosts,
@@ -449,30 +361,6 @@ public static class AssetService
         }
         return result;
     }
-
-    public static List<Asset> ClipboardToAssets(
-        Platform sessionPlatform,
-        GameVersion sessionGame,
-        bool updateRefs,
-        bool replaceExisting,
-        Func<uint, bool> exists,
-        bool isTemplate,
-        List<AssetClipboard> clipboard,
-        IArchivePromptService promptService = null,
-        FormatProfile formatProfile = null) =>
-        ClipboardToAssetHosts(
-            sessionPlatform,
-            sessionGame,
-            updateRefs,
-            replaceExisting,
-            exists,
-            isTemplate,
-            clipboard,
-            promptService,
-            formatProfile)
-            .Where(host => host.LegacyAsset != null)
-            .Select(host => host.LegacyAsset)
-            .ToList();
 
     public static List<AssetHost> ClipboardToAssetHosts(
         Platform sessionPlatform,

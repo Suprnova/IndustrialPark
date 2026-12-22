@@ -1237,7 +1237,7 @@ public sealed class AssetEditorHostMigrationTests
             Assert.Equal(cmdKind, cmd.Type);
         }
 
-        // Legacy ParticleCommand, Shrapnel, and default types
+        // Legacy ParticleCommand and default types
         var legacyParsFactory = CollectionEditorCoordinator.CreateItemFactory(
             typeof(ParticleCommand),
             GameVersion.BFBB,
@@ -1247,16 +1247,6 @@ public sealed class AssetEditorHostMigrationTests
                 return (ParticleCommandType.Age, true);
             });
         Assert.IsType<ParticleCommand_Age>(legacyParsFactory());
-
-        var legacyShrpFactory = CollectionEditorCoordinator.CreateItemFactory(
-            typeof(Shrapnel),
-            GameVersion.BFBB,
-            (enumType, _) =>
-            {
-                Assert.Equal(typeof(IShrapnelType), enumType);
-                return (IShrapnelType.Particle, true);
-            });
-        Assert.IsType<ShrapnelEntry_Particle>(legacyShrpFactory());
 
         var defaultTableEntryFactory = CollectionEditorCoordinator.CreateItemFactory(typeof(LODTableAsset.Entry), GameVersion.BFBB);
         Assert.IsType<LODTableAsset.Entry>(defaultTableEntryFactory());

@@ -519,15 +519,6 @@ public static class AssetFactoryService
 
     public static AssetID TemplateModelAssetID = 0;
 
-    public static void AssignDefaultModelToTemplate(AssetTemplate template, Asset asset)
-    {
-        if (TemplateModelAssetID != 0 &&
-            noModelTemplates.Contains(template) &&
-            asset is EntityAsset entity &&
-            entity.Model == 0)
-            entity.Model = TemplateModelAssetID;
-    }
-
     public static void AssignDefaultModelToTemplate(AssetTemplate template, AssetHost host)
     {
         if (TemplateModelAssetID == 0 || host == null || !noModelTemplates.Contains(template))

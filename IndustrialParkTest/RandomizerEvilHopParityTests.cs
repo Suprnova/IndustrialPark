@@ -305,7 +305,16 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var simpModelRef = new AssetSIMP("SIMP_MODEL_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Model = targetId };
         var simpSurfRef = new AssetSIMP("SIMP_SURF_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Surface = targetId };
         var simpAnimRef = new AssetSIMP("SIMP_ANIM_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Animation = targetId };
-        var busStop = new DynaGObjectBusStop("BUS_REF", 0, targetId, 0);
+        var busStop = CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_REF")),
+                Name = "BUS_REF",
+                CameraId = new EvilHop.Common.AssetId(targetId),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
         var grp = new AssetGRUP("GRP_REF") { Items = [targetId] };
         var untouchedLegacy = new AssetGeneric("UNTOUCHED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
 
@@ -404,12 +413,20 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
                 EventSendBFBB = BFBBEvent.Preload,
                 TargetAsset = destTargetId
             });
-        var kf01Fly = new AssetDYNA_StubFlyWidget("KF01_FLYTHOUGH_WIDGET", GameVersion.BFBB);
+        var kf01Fly = CreateRawAssetFromEvilHop(
+            new FlythroughDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("KF01_FLYTHOUGH_WIDGET")),
+                Name = "KF01_FLYTHOUGH_WIDGET",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
         WriteSyntheticHip(kf01Path, GameVersion.BFBB, Platform.GameCube, [kf01Csnm, kf01Fly]);
 
         var kf01 = OpenRandomizable(kf01Path, GameVersion.BFBB, Platform.GameCube, 5);
         ConfigureBackend(kf01, kf01Csnm.assetID, sourceEvil);
-        ConfigureBackend(kf01, kf01Fly.assetID, targetEvil);
+        ConfigureBackend(kf01, kf01Fly.assetID, useEvilHop: true);
 
         var cutsceneSettings = new RandomizerSettings();
         cutsceneSettings.SetAllFalse();
@@ -427,7 +444,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         // --- b302: KillFinalBossCutscenes ---
         var b302Dir = Path.Combine(tempRoot, $"b302_{sourceEvil}_{targetEvil}");
         var b302Path = Path.Combine(b302Dir, "b302.hip");
-        var b302Disp = new AssetDPAT("BOSS3_OPEN_DISP");
+        var b302Disp = CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS3_OPEN_DISP")),
+                Name = "BOSS3_OPEN_DISP",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dispatcher);
         var b302Vil = new AssetVIL("BOSS_NPC", new SharpVector3(), AssetTemplate.Fodder, 0)
         {
             Links =
@@ -690,19 +715,18 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         // 4. VerifyPickupsBFBB gl03 clearing links on EvilHop host 0x0B48E8AC
         var gl03Path = Path.Combine(tempRoot, "gl03.hip");
-        var gl03Dyna = new DynaGObjectBusStop("GL03_DYNA", 0, 0, 0)
+        var gl03DynaModel = new BusStopDynamicAsset
         {
-            assetID = 0x0B48E8ACu,
-            Links =
-            [
-                new LegacyLink(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.SceneBegin,
-                    EventSendBFBB = BFBBEvent.Disable,
-                    TargetAsset = 0xF70F6FEEu
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(0x0B48E8ACu),
+            Name = "GL03_DYNA",
         };
+        gl03DynaModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Disable,
+            DestinationAssetId = new EvilHop.Common.AssetId(0xF70F6FEEu),
+        });
+        var gl03Dyna = CreateRawAssetFromEvilHop(gl03DynaModel, GameVersion.BFBB, Platform.GameCube, AssetType.Dynamic);
         var gl03Pkup1 = new AssetPKUP("GL03_PKUP_TARGET", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red)
         {
             assetID = 0xF70F6FEEu
@@ -726,7 +750,16 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var busCam = new AssetCAM("BUS_CAM", new SharpVector3(999f, 999f, 999f), AssetTemplate.Camera);
         var freeCam1 = new AssetCAM("FREE_CAM_1", new SharpVector3(1f, 2f, 3f), AssetTemplate.Camera);
         var freeCam2 = new AssetCAM("FREE_CAM_2", new SharpVector3(10f, 20f, 30f), AssetTemplate.Camera);
-        var busStop = new DynaGObjectBusStop("BUS_STOP", 0, busCam.assetID, 0);
+        var busStop = CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_STOP")),
+                Name = "BUS_STOP",
+                CameraId = new EvilHop.Common.AssetId(busCam.assetID),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
         WriteSyntheticHip(camPath, GameVersion.BFBB, Platform.GameCube, [busCam, freeCam1, freeCam2, busStop]);
 
         var camArchive = OpenRandomizable(camPath, GameVersion.BFBB, Platform.GameCube, 1234);
@@ -743,12 +776,14 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.Equal(new Vector3(999f, 999f, 999f), savedBusCam.Position);
     }
 
-    private sealed class AssetDYNA_StubFlyWidget : DynaGObjectFlythrough
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
     {
-        public AssetDYNA_StubFlyWidget(string name, GameVersion game) : base(name)
-        {
-            SetGame(game);
-        }
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 
     private sealed class TestWorkspaceHost(IReadOnlyList<Archive> openArchives) : IArchiveWorkspaceHost

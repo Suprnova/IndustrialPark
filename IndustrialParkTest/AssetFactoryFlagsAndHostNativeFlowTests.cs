@@ -198,27 +198,27 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
     }
 
     [Fact]
-    public void GenerateDefaultAssets_N100F_GameCube_StampsUpperFlagBitOnEmptyBspAndAllDefaultAssets()
+    public void GenerateDefaultAssetHosts_N100F_GameCube_StampsUpperFlagBitOnEmptyBspAndAllDefaultAssets()
     {
         const AssetFlags n100fGameCubeBit = (AssetFlags)0x80000000u;
 
-        var (_, assetsEnumerable) = AssetFactory.GenerateDefaultAssets(GameVersion.N100F, Platform.GameCube);
-        var assets = assetsEnumerable.ToList();
+        var (_, hostsEnumerable) = AssetFactory.GenerateDefaultAssetHosts(GameVersion.N100F, Platform.GameCube);
+        var hosts = hostsEnumerable.ToList();
 
-        Assert.NotEmpty(assets);
+        Assert.NotEmpty(hosts);
 
-        var emptyBsp = Assert.Single(assets, a => a.assetName == "empty_bsp");
-        Assert.Equal(AssetType.BSP, emptyBsp.assetType);
+        var emptyBsp = Assert.Single(hosts, a => a.AssetName == "empty_bsp");
+        Assert.Equal(AssetType.BSP, emptyBsp.AssetType);
         Assert.Equal(
             AssetService.AssetFlagsFromAssetType(emptyBsp.AssetKind, GameVersion.N100F, Platform.GameCube),
-            emptyBsp.flags);
-        Assert.NotEqual(AssetFlags.None, emptyBsp.flags & n100fGameCubeBit);
+            emptyBsp.Flags);
+        Assert.NotEqual(AssetFlags.None, emptyBsp.Flags & n100fGameCubeBit);
 
-        foreach (var asset in assets)
+        foreach (var host in hosts)
         {
             Assert.Equal(
-                AssetService.AssetFlagsFromAssetType(asset.AssetKind, GameVersion.N100F, Platform.GameCube),
-                asset.flags);
+                AssetService.AssetFlagsFromAssetType(host.AssetKind, GameVersion.N100F, Platform.GameCube),
+                host.Flags);
         }
     }
 
@@ -229,30 +229,30 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
     [InlineData(GameVersion.BFBB, Platform.Xbox)]
     [InlineData(GameVersion.Incredibles, Platform.GameCube)]
     [InlineData(GameVersion.Incredibles, Platform.PlayStation2)]
-    public void GenerateDefaultAssets_And_GenerateTemplate_StampTargetGameAndPlatformFlags(
+    public void GenerateDefaultAssetHosts_And_GenerateTemplateHosts_StampTargetGameAndPlatformFlags(
         GameVersion game,
         Platform platform)
     {
-        var (_, defaultAssets) = AssetFactory.GenerateDefaultAssets(game, platform);
-        foreach (var asset in defaultAssets)
+        var (_, defaultHosts) = AssetFactory.GenerateDefaultAssetHosts(game, platform);
+        foreach (var host in defaultHosts)
         {
             Assert.Equal(
-                AssetService.AssetFlagsFromAssetType(asset.AssetKind, game, platform),
-                asset.flags);
+                AssetService.AssetFlagsFromAssetType(host.AssetKind, game, platform),
+                host.Flags);
         }
 
         var generatedTemplates = new[]
         {
-            AssetFactory.GenerateTemplate(game, platform, _ => false, AssetTemplate.Simple_Object, "test_simp", Vector3.Zero, true)[0],
-            AssetFactory.GenerateTemplate(game, platform, _ => false, AssetTemplate.Group, "test_grup", Vector3.Zero, true)[0],
-            AssetFactory.GenerateTemplate(game, platform, _ => false, AssetTemplate.Counter, "test_cntr", Vector3.Zero, true)[0],
+            AssetFactory.GenerateTemplateHosts(game, platform, _ => false, AssetTemplate.Simple_Object, "test_simp", Vector3.Zero, true)[0],
+            AssetFactory.GenerateTemplateHosts(game, platform, _ => false, AssetTemplate.Group, "test_grup", Vector3.Zero, true)[0],
+            AssetFactory.GenerateTemplateHosts(game, platform, _ => false, AssetTemplate.Counter, "test_cntr", Vector3.Zero, true)[0],
         };
 
-        foreach (var asset in generatedTemplates)
+        foreach (var host in generatedTemplates)
         {
             Assert.Equal(
-                AssetService.AssetFlagsFromAssetType(asset.AssetKind, game, platform),
-                asset.flags);
+                AssetService.AssetFlagsFromAssetType(host.AssetKind, game, platform),
+                host.Flags);
         }
     }
 
@@ -297,14 +297,8 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
         int defaultLayer = archive.AddLayer(LayerType.Default);
 
-        var counter = (AssetCNTR)AssetFactory.GenerateTemplate(
-            GameVersion.BFBB,
-            Platform.GameCube,
-            archive.ContainsAsset,
-            AssetTemplate.Counter,
-            "promoted_counter",
-            Vector3.Zero,
-            true)[0];
+        var counter = new AssetCNTR("promoted_counter");
+        counter.SetGame(GameVersion.BFBB);
 
         Asset returned = archive.AddNewAsset(counter, defaultLayer);
 
@@ -392,7 +386,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
 
         // Use an opted-in EvilHop asset record to verify ExecuteTextureImport + ImportAssetHosts
         // retains EvilHop-backed hosts without dropping them like legacy ImportAssets would.
-        var envAsset = (AssetENV)AssetFactory.GenerateTemplate(
+        var envHost = AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB,
             Platform.GameCube,
             archive.ContainsAsset,
@@ -400,7 +394,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             "imported_env_test",
             Vector3.Zero,
             true)[0];
-        var record = AssetService.BuildAssetRecord(envAsset, Platform.GameCube);
+        var record = envHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube);
 
         var comboBoxItems = new List<string> { archive.LayerToString(0) };
 
@@ -426,8 +420,8 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         Assert.Equal(LayerType.Texture, archive.GetLayerTypeGeneric(layerIndex));
         var host = Assert.Single(hosts);
         Assert.True(host.IsEvilHopBacked);
-        Assert.Equal(envAsset.assetID, host.AssetID);
-        Assert.Same(host, archive.GetHost(envAsset.assetID));
+        Assert.Equal(envHost.AssetID, host.AssetID);
+        Assert.Same(host, archive.GetHost(envHost.AssetID));
     }
 
     [Fact]

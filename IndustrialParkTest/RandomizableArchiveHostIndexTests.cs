@@ -426,7 +426,16 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
         // Seed a BusStop + Camera pair so DynamicKind.BusStop is present.
         var busCam = new AssetCAM("BUS_CAM_00", new SharpVector3(100f, 50f, 25f), AssetTemplate.Camera);
         assets.Add(busCam);
-        assets.Add(new DynaGObjectBusStop("BUS_STOP_00", 0u, busCam.assetID, 0u));
+        assets.Add(CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_STOP_00")),
+                Name = "BUS_STOP_00",
+                CameraId = new EvilHop.Common.AssetId(busCam.assetID),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic));
 
         int i = 0;
         while (assets.Count < totalHosts)
@@ -437,7 +446,17 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                     assets.Add(new AssetPLAT($"PLAT_{i:D4}", new SharpVector3(i, 0f, 0f), AssetTemplate.Platform));
                     break;
                 case 1:
-                    assets.Add(new AssetPEND($"PEND_{i:D4}", new SharpVector3(i, 1f, 0f)));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new PendulumAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"PEND_{i:D4}")),
+                            Name = $"PEND_{i:D4}",
+                            Position = new Vector3(i, 1f, 0f),
+                            Scale = Vector3.One,
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Pendulum));
                     break;
                 case 2:
                     assets.Add(new AssetPKUP($"PKUP_{i:D4}", GameVersion.BFBB, new SharpVector3(i, 2f, 0f), AssetTemplate.Shiny_Red));
@@ -552,5 +571,15 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
             assetTableInf: container.AssetTableInf,
             layerTableInf: container.LayerTableInf);
         return adapter.SaveToBytes(normalized, includeHipb: true);
+    }
+
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
+    {
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 }

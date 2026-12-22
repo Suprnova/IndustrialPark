@@ -273,35 +273,26 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
         };
         in2.Physical.ModelId = new AssetId(0x51000001u);
 
-        var legacyIn2 = new DynaEnemyIN2Bomber("IN2_BOMBER", new Vector3(2f, 3f, 4f))
-        {
-            Yaw = 35f,
-            Pitch = 15f,
-            Roll = -10f,
-            ScaleX = 1.2f,
-            ScaleY = 1.4f,
-            ScaleZ = 0.8f,
-            Model = 0x51000001u
-        };
-
         var in2Host = AssetHost.FromEvilHop(in2, GameVersion.ROTU, Platform.GameCube);
         var evilAdapter = Assert.IsType<EvilHopEnemySbRenderAdapter>(
             DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(in2Host, renderer.Assets, archiveContext: null));
-        var legacyAdapter = new DynaEnemyRenderAdapter(legacyIn2);
 
         evilAdapter.CalculateTransformation(renderer);
-        legacyAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(legacyAdapter.World, evilAdapter.World);
-        Assert.Equal(legacyAdapter.GetBoundingBox(), evilAdapter.GetBoundingBox());
+        var expectedWorld =
+            Matrix.Scaling(1.2f, 1.4f, 0.8f) *
+            Matrix.RotationYawPitchRoll(
+                MathUtil.DegreesToRadians(35f),
+                MathUtil.DegreesToRadians(15f),
+                MathUtil.DegreesToRadians(-10f)) *
+            Matrix.Translation(2f, 3f, 4f);
+        Assert.Equal(expectedWorld, evilAdapter.World);
 
         // Raycast fallback cube at enemy position
         var ray = new Ray(new Vector3(2f, 3f, 14f), new Vector3(0f, 0f, -1f));
         float? evilHit = evilAdapter.GetIntersectionPosition(renderer, ray);
-        float? legacyHit = legacyAdapter.GetIntersectionPosition(renderer, ray);
         Assert.NotNull(evilHit);
-        Assert.NotNull(legacyHit);
-        Assert.Equal(legacyHit.Value, evilHit.Value, 4);
+        Assert.True(evilHit.Value > 0f);
 
         // Model export
         Assert.True(evilAdapter.TryGetExportableModel(renderer.Assets, out uint exportModelId, out string exportName, out Matrix exportWorld));

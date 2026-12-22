@@ -336,9 +336,9 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void DuplicateAssetsAndDuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
+    public void DuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
     {
-        // 1. Legacy DuplicateAssets preserves data and remaps references via AssetRecord.
+        // 1. DuplicateAssetHosts preserves data and remaps references via AssetRecord.
         var timer = new AssetTIMR("DUP_TIMER") { Time = 12.25f };
         timer.SetGame(GameVersion.BFBB);
         var counter = new AssetCNTR("DUP_CNTR") { Count = 42 };
@@ -353,17 +353,18 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             }
         ];
 
+        var timerHost = AssetHost.FromLegacy(timer, platform);
+        var counterHost = AssetHost.FromLegacy(counter, platform);
         var existingIds = new HashSet<uint> { timer.assetID, counter.assetID };
-        var duplicated = AssetService.DuplicateAssets(
-            [timer, counter],
-            platform,
+        var duplicated = AssetService.DuplicateAssetHosts(
+            [timerHost, counterHost],
             _ => 0,
             existingIds.Contains,
             updateReferences: true).ToList();
 
         Assert.Equal(2, duplicated.Count);
-        var dupTimer = Assert.IsType<AssetTIMR>(duplicated[0].asset);
-        var dupCounter = Assert.IsType<AssetCNTR>(duplicated[1].asset);
+        var dupTimer = Assert.IsType<AssetTIMR>(duplicated[0].host.LegacyAsset);
+        var dupCounter = Assert.IsType<AssetCNTR>(duplicated[1].host.LegacyAsset);
         Assert.NotEqual(timer.assetID, dupTimer.assetID);
         Assert.Equal(12.25f, (float)dupTimer.Time, 3);
         Assert.Equal(dupTimer.assetID, (uint)dupCounter.Links[0].TargetAsset);
@@ -404,15 +405,23 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         surf.zSurfUVFX.TransSpeed_Y = 3.0f;
         var pickup1 = new AssetPKUP("ZERO_RT_PKUP_1", GameVersion.TSSM, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
         var pickup2 = new AssetPKUP("ZERO_RT_PKUP_2", GameVersion.TSSM, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
-        var ring = new DynaGObjectRing("ZERO_RT_RING", new SharpDX.Vector3(1f, 2f, 3f))
+        var ringAsset = new RingDynamicAsset
         {
-            ScaleX = 2f,
-            ScaleY = 2f,
-            ScaleZ = 2f,
-            Radius = 5f
+            Id = new AssetId(new AssetID("ZERO_RT_RING")),
+            Name = "ZERO_RT_RING",
         };
+        ringAsset.Physical.Location = new Vector3(1f, 2f, 3f);
+        ringAsset.Physical.Scale = new Vector3(2f, 2f, 2f);
+        ringAsset.Physical.Radius = 5f;
+        var ringHost = AssetHost.FromEvilHop(ringAsset, GameVersion.TSSM, platform);
 
-        WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [timer, surf, pickup1, pickup2, ring]);
+        WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [
+            AssetHost.FromLegacy(timer, platform),
+            AssetHost.FromLegacy(surf, platform),
+            AssetHost.FromLegacy(pickup1, platform),
+            AssetHost.FromLegacy(pickup2, platform),
+            ringHost
+        ]);
 
         var archive = RandomizableArchive.Open(
             sourcePath,
@@ -443,7 +452,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         // All four EvilHop-backed passes must commit EvilHop hosts natively into AssetRepository
         // without converting back to legacy Asset models via AssetService.ConvertRecordToAsset.
-        foreach (var id in new[] { timer.assetID, surf.assetID, pickup1.assetID, pickup2.assetID, ring.assetID })
+        foreach (var id in new[] { timer.assetID, surf.assetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
         {
             var repoHost = archive.GetHost(id);
             Assert.True(repoHost.IsEvilHopBacked, $"Expected {repoHost.AssetName} to be EvilHop-backed after commit.");
@@ -454,13 +463,13 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         // Capture references and run a second pass: the exact same repository-owned AssetHost instances are mutated in place.
         var timerHostBefore = archive.GetHost(timer.assetID);
         var surfHostBefore = archive.GetHost(surf.assetID);
-        var ringHostBefore = archive.GetHost(ring.assetID);
+        var ringHostBefore = archive.GetHost(ringHost.AssetID);
 
         Assert.True(archive.Randomize(settings));
 
         Assert.Same(timerHostBefore, archive.GetHost(timer.assetID));
         Assert.Same(surfHostBefore, archive.GetHost(surf.assetID));
-        Assert.Same(ringHostBefore, archive.GetHost(ring.assetID));
+        Assert.Same(ringHostBefore, archive.GetHost(ringHost.AssetID));
 
         archive.Save(outputPath);
 
@@ -530,19 +539,16 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         string path,
         GameVersion game,
         Platform platform,
-        IReadOnlyList<IndustrialPark.Assets.Asset> assets)
+        IReadOnlyList<AssetHost> hosts)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
 
         var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
-        var records = new List<AssetRecord>(assets.Count);
-        foreach (var asset in assets)
-        {
-            asset.SetGame(game);
-            records.Add(AssetService.BuildAssetRecord(asset, platform));
-        }
+        var records = new List<AssetRecord>(hosts.Count);
+        foreach (var host in hosts)
+            records.Add(host.ToAssetRecord(game, platform));
 
-        var layers = LayerService.BuildLayers(assets, game).Select(l => l.ToLayerEntry()).ToList();
+        var layers = LayerService.BuildLayers(hosts, game).Select(l => l.ToLayerEntry()).ToList();
         var hipb = new ArchiveHipbMetadata
         {
             HasNoLayers = 0,

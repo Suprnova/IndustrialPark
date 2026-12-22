@@ -38,7 +38,15 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bb01_templates.hip");
         var outputPath = Path.Combine(tempRoot, "bb01_templates_out.hip");
 
-        var seedAsset = new AssetDPAT("SEED_DPAT");
+        var seedAsset = CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SEED_DPAT")),
+                Name = "SEED_DPAT",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dispatcher);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [seedAsset]);
 
         var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 1234);
@@ -80,8 +88,8 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
                 Assert.Equal($"{baseName}_02", secondHost.AssetName);
                 Assert.NotEqual(host.AssetID, secondHost.AssetID);
 
-                // Compare serialized bytes against legacy AssetFactory.GenerateTemplate.
-                var legacyAsset = Assert.Single(AssetFactory.GenerateTemplate(
+                // Compare serialized bytes against AssetFactory.GenerateTemplateHosts.
+                var factoryHost = Assert.Single(AssetFactory.GenerateTemplateHosts(
                     GameVersion.BFBB,
                     Platform.GameCube,
                     _ => false,
@@ -89,14 +97,13 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
                     host.AssetName,
                     new SharpVector3(position.X, position.Y, position.Z),
                     ignoreNumber: true));
-                legacyAsset.SetGame(GameVersion.BFBB);
-                var legacyRecord = AssetService.BuildAssetRecord(legacyAsset, Platform.GameCube);
+                var factoryRecord = factoryHost.ToAssetRecord();
 
-                Assert.Equal(legacyAsset.assetID, host.AssetID);
-                Assert.Equal(legacyAsset.flags, host.Flags);
+                Assert.Equal(factoryHost.AssetID, host.AssetID);
+                Assert.Equal(factoryHost.Flags, host.Flags);
 
                 var evilRecord = host.ToAssetRecord();
-                Assert.Equal(legacyRecord.Data, evilRecord.Data);
+                Assert.Equal(factoryRecord.Data, evilRecord.Data);
             }
 
             // Spot-check key template fields directly on EvilHop assets.
@@ -157,7 +164,15 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
     public void PlaceTemplateHost_ScoobyPickup_ClearsEnabledOnStartFlag()
     {
         var sourcePath = Path.Combine(tempRoot, "h001_scooby_pkup.hip");
-        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [new AssetDPAT("SEED_DPAT")]);
+        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SEED_DPAT")),
+                Name = "SEED_DPAT",
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Dispatcher)]);
 
         var archive = OpenRandomizable(sourcePath, GameVersion.N100F, Platform.GameCube, 42);
         var host = archive.PlaceTemplateHost(AssetTemplate.Warp_Gate, "SCOOBY_WARP", new Vector3(1f, 2f, 3f));
@@ -262,17 +277,22 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(80f, reloadedLodt.Entries[0].MaxDistance, 3);
         }
 
-        // 6. TSSM: DestructibleObject
+        // 6. TSSM: DestructibleObject (untyped raw preservation after legacy AssetDSTR retirement)
         {
             var tssmPath = Path.Combine(tempRoot, "tssm_untyped.hip");
             var tssmOut = Path.Combine(tempRoot, "tssm_untyped_out.hip");
 
-            var dstr = new AssetDSTR("TSSM_DSTR_01", new SharpVector3(5f, 10f, 15f), AssetTemplate.Destructible_Object)
-            {
-                ScaleX = 1f,
-                ScaleY = 1f,
-                ScaleZ = 1f
-            };
+            var dstr = CreateRawAssetFromEvilHop(
+                new DestructibleObjectAsset
+                {
+                    Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TSSM_DSTR_01")),
+                    Name = "TSSM_DSTR_01",
+                    Position = new Vector3(5f, 10f, 15f),
+                    Scale = Vector3.One,
+                },
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.DestructibleObject);
 
             WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [dstr]);
             var archive = OpenRandomizable(tssmPath, GameVersion.TSSM, Platform.GameCube, 202);
@@ -284,9 +304,8 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             archive.Save(tssmOut);
 
             var reloaded = OpenRandomizable(tssmOut, GameVersion.TSSM, Platform.GameCube, 202);
-            Assert.True(reloaded.GetAssetHost(dstr.assetID).TryGetLegacyAsset<AssetDSTR>(out var reloadedDstr));
-            Assert.Equal(10f, reloadedDstr.PositionX, 3);
-            Assert.Equal(2f, reloadedDstr.ScaleX, 3);
+            Assert.True(reloaded.GetAssetHost(dstr.assetID).TryGetLegacyAsset<AssetGeneric>(out var reloadedDstr));
+            Assert.Equal(dstr.Data, reloadedDstr.Data);
         }
     }
 
@@ -606,7 +625,7 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             .ToList();
 
         var singleMethod = Assert.Single(portInToSkipMethods);
-        Assert.DoesNotContain(singleMethod.GetParameters(), p => p.ParameterType == typeof(AssetPORT));
+        Assert.All(singleMethod.GetParameters(), p => Assert.NotEqual("AssetPORT", p.ParameterType.Name));
 
         // BFBB rules
         Assert.True(RandomizerHelper.PortInToSkip(GameVersion.BFBB, "bb01", "TOHB01", "hb01", []));
@@ -695,5 +714,15 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
 
         var container = new ArchiveContainer(game, platform, package, records, layers, hipb);
         new EvilHopContainerAdapter().Save(container, outputPath, includeHipb: true);
+    }
+
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
+    {
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 }

@@ -44,11 +44,12 @@ public class CustomAssetTypeTests
 
         var asset = Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(record, true, out _));
         Assert.Equal(code.TrimEnd(' '), asset.AssetInfo);
-        var clipboard = AssetService.AssetsToClipboard([asset], Platform.PlayStation2, null);
+        var host = AssetHost.FromLegacy(asset, Platform.PlayStation2);
+        var clipboard = AssetService.AssetHostsToClipboard([host], Platform.PlayStation2, null);
         var json = JsonConvert.SerializeObject(clipboard);
         var restored = JsonConvert.DeserializeObject<List<AssetClipboard>>(json);
-        var pasted = Assert.Single(AssetService.ClipboardToAssets(Platform.PlayStation2, GameVersion.BFBB, false, false, _ => false, false, restored));
-        var rebuilt = AssetService.BuildAssetRecord(pasted, Platform.PlayStation2);
+        var pasted = Assert.Single(AssetService.ClipboardToAssetHosts(Platform.PlayStation2, GameVersion.BFBB, false, false, _ => false, false, restored));
+        var rebuilt = pasted.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2);
         Assert.Equal(customType, rebuilt.AssetType);
         Assert.Equal(code, rebuilt.GetAssetTypeCode());
         Assert.Equal(data, rebuilt.Data);

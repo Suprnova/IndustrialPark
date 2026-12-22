@@ -337,8 +337,8 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.True(host.IsEvilHopBacked);
         Assert.Equal(bytes, host.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data);
 
-        var parsed = Assert.IsType<DynaGObjectBusStop>(AssetService.ConvertRecordToAsset(loadedRecord, true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsed = Assert.IsType<DynaGeneric>(AssetService.ConvertRecordToAsset(loadedRecord, true, out var error));
+        Assert.Equal(ErrorReason.NotImplemented, error.reason);
         Assert.Equal(bytes, parsed.Serialize(Endianness.Little));
     }
 

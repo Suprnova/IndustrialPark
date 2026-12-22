@@ -400,23 +400,24 @@ public class EvilHopDirectUsageTests
         var layers = LayerService.BuildLayers([restored], GameVersion.BFBB);
         Assert.Contains(layers, l => l.Type == LayerType.JSPInfo && l.AssetIDs.Contains(restored.assetID));
 
-        var clipboard = AssetService.AssetsToClipboard([restored], Platform.GameCube, (_, d) => d);
+        var restoredHost = AssetHost.FromLegacy(restored, Platform.GameCube);
+        var clipboard = AssetService.AssetHostsToClipboard([restoredHost], Platform.GameCube, (_, d) => d);
         Assert.Single(clipboard);
         Assert.Null(clipboard[0].rwVersion);
         Assert.True(clipboard[0].AHDR.isJspInfo);
 
-        var pasted = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.BFBB, false, true, _ => false, false, clipboard);
+        var pasted = AssetService.ClipboardToAssetHosts(Platform.GameCube, GameVersion.BFBB, false, true, _ => false, false, clipboard);
         Assert.Single(pasted);
-        Assert.IsType<AssetJSP_INFO>(pasted[0]);
+        Assert.IsType<AssetJSP_INFO>(pasted[0].LegacyAsset);
 
         // Cross-game paste (e.g., BFBB -> Incredibles/N100F) must skip the RW version prompt even if rwVersion is mismatched.
         var crossGameClipboard = new List<AssetClipboard>
         {
             new(clipboard[0].AHDR.ToAssetRecord(), clipboard[0].jspExtraInfo, RenderWareFile.RWVersion.Undefined, GameVersion.BFBB)
         };
-        var pastedCrossGame = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.Incredibles, false, true, _ => false, false, crossGameClipboard);
+        var pastedCrossGame = AssetService.ClipboardToAssetHosts(Platform.GameCube, GameVersion.Incredibles, false, true, _ => false, false, crossGameClipboard);
         Assert.Single(pastedCrossGame);
-        Assert.IsType<AssetJSP_INFO>(pastedCrossGame[0]);
+        Assert.IsType<AssetJSP_INFO>(pastedCrossGame[0].LegacyAsset);
 
         // Archive.SetAssetData (replace data) on a JSPInfo must keep it as AssetJSP_INFO rather than turning it into AssetJSP.
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);

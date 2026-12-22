@@ -1,10 +1,14 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
+using EvilHop.Assets;
+using EvilHop.Common;
+using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using SharpDX;
 using Xunit;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -26,6 +30,14 @@ public class AssetDestAndPendRoundTripTests
         Platform.GameCube      // Big-endian
     ];
 
+    private static readonly GameVersion[] DestructibleGames =
+    [
+        GameVersion.TSSM,
+        GameVersion.Incredibles,
+        GameVersion.ROTU,
+        GameVersion.Ratatouille
+    ];
+
     public static IEnumerable<object[]> AllGamesAndPlatforms()
     {
         foreach (var game in AllGames)
@@ -35,249 +47,251 @@ public class AssetDestAndPendRoundTripTests
         }
     }
 
-    private static Link CreateLink(GameVersion game, ushort recvEvent, ushort sendEvent, uint targetAsset, uint param1, float param2) =>
-        new(game)
+    public static IEnumerable<object[]> DestructibleGamesAndPlatforms()
+    {
+        foreach (var game in DestructibleGames)
         {
-            EventReceiveID = recvEvent,
-            EventSendID = sendEvent,
-            TargetAsset = targetAsset,
-            Parameter1 = param1,
-            FloatParameter2 = param2,
-            Parameter3 = 0x13579BDFu,
-            FloatParameter4 = -4.5f,
-            ArgumentAsset = 0xCAFEBABEu,
-            SourceCheckAsset = 0xDEADBEEFu
+            foreach (var platform in BothEndianPlatforms)
+                yield return [game, platform];
+        }
+    }
+
+    private static EvilHop.Assets.Link CreateLink(ushort recvEvent, ushort sendEvent, uint targetAsset, uint param1, float param2) =>
+        new()
+        {
+            SourceEvent = (short)recvEvent,
+            DestinationEvent = (short)sendEvent,
+            DestinationAssetId = new AssetId(targetAsset),
+            Params =
+            [
+                new RawParameter(BitConverter.GetBytes(param1)),
+                new RawParameter(BitConverter.GetBytes(param2)),
+                new RawParameter(BitConverter.GetBytes(0x13579BDFu)),
+                new RawParameter(BitConverter.GetBytes(-4.5f))
+            ],
+            ParamWidgetAssetId = new AssetId(0xCAFEBABEu),
+            CheckAssetId = new AssetId(0xDEADBEEFu)
         };
 
-    private static void AssertLinksEqual(Link[] expected, Link[] actual)
+    private static byte[] GetParamBytes(Parameter param) => param switch
     {
-        Assert.Equal(expected.Length, actual.Length);
-        for (int i = 0; i < expected.Length; i++)
+        RawParameter raw => raw.Bytes.AsSpan().ToArray(),
+        FloatParameter fp => BitConverter.GetBytes(fp.Value),
+        _ => throw new Xunit.Sdk.XunitException($"Unexpected parameter type: {param.GetType().Name}")
+    };
+
+    private static void AssertLinksEqual(IReadOnlyList<EvilHop.Assets.Link> expected, IReadOnlyList<EvilHop.Assets.Link> actual)
+    {
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
         {
-            Assert.Equal(expected[i].EventReceiveID, actual[i].EventReceiveID);
-            Assert.Equal(expected[i].EventSendID, actual[i].EventSendID);
-            Assert.Equal(expected[i].TargetAsset, actual[i].TargetAsset);
-            Assert.Equal(expected[i].Parameter1, actual[i].Parameter1);
-            Assert.Equal(expected[i].Parameter2, actual[i].Parameter2);
-            Assert.Equal(expected[i].Parameter3, actual[i].Parameter3);
-            Assert.Equal(expected[i].Parameter4, actual[i].Parameter4);
-            Assert.Equal(expected[i].ArgumentAsset, actual[i].ArgumentAsset);
-            Assert.Equal(expected[i].SourceCheckAsset, actual[i].SourceCheckAsset);
+            Assert.Equal(expected[i].SourceEvent, actual[i].SourceEvent);
+            Assert.Equal(expected[i].DestinationEvent, actual[i].DestinationEvent);
+            Assert.Equal(expected[i].DestinationAssetId, actual[i].DestinationAssetId);
+            Assert.Equal(expected[i].Params.Length, actual[i].Params.Length);
+            for (int p = 0; p < expected[i].Params.Length; p++)
+                Assert.Equal(GetParamBytes(expected[i].Params[p]), GetParamBytes(actual[i].Params[p]));
+            Assert.Equal(expected[i].ParamWidgetAssetId, actual[i].ParamWidgetAssetId);
+            Assert.Equal(expected[i].CheckAssetId, actual[i].CheckAssetId);
         }
     }
 
     [Theory]
-    [MemberData(nameof(AllGamesAndPlatforms))]
-    public void AssetDEST_PopulatedStates_RoundTripsWithoutTrailingSentinel(GameVersion game, Platform platform)
+    [MemberData(nameof(DestructibleGamesAndPlatforms))]
+    public void DestructibleAsset_PopulatedStates_RoundTripsWithoutTrailingSentinel(GameVersion game, Platform platform)
     {
-        Endianness endianness = platform.Endianness();
+        var original = new DestructibleAsset
+        {
+            Id = new AssetId(new AssetID($"TEST_DEST_{game}_{platform}")),
+            Name = $"TEST_DEST_{game}_{platform}",
+            ModelInfoId = new AssetId(0x11223344u),
+            HitPoints = 150u,
+            HealthPoints = 25u,
+            ExperiencePoints = 75u,
+            HealthChance = 0.375f,
+            ExperienceChance = 0.625f,
+            IdleSoundGroupId = new AssetId(0x55667788u),
+            RespawnTime = 12.5f,
+            TargetPriority = 7
+        };
+        var state0 = new DestructibleAsset.State
+        {
+            Percent = 100,
+            ModelId = new AssetId(0x10101010u),
+            ShrapnelId = new AssetId(0x20202020u),
+            HitShrapnelId = new AssetId(0x30303030u),
+            IdleSoundGroupId = new AssetId(0x40404040u),
+            FxSoundGroupId = new AssetId(0x50505050u),
+            HitSoundGroupId = new AssetId(0x60606060u),
+            SwitchFxSoundGroupId = new AssetId(0x70707070u),
+            SwitchHitSoundGroupId = new AssetId(0x80808080u),
+            HitRumbleId = new AssetId(0x90909090u),
+            SwitchRumbleId = new AssetId(0xA0A0A0A0u),
+            FxFlags = 0x00000003u
+        };
+        state0.AnimationIds.Add(new AssetId(0x01020304u));
+        state0.AnimationIds.Add(new AssetId(0x05060708u));
+        var state1 = new DestructibleAsset.State
+        {
+            Percent = 50,
+            ModelId = new AssetId(0xB0B0B0B0u),
+            FxFlags = 0x0000000Cu
+        };
+        original.States.Add(state0);
+        original.States.Add(state1);
 
-        var original = new AssetDEST($"TEST_DEST_{game}_{platform}");
-        original.SetGame(game);
-        original.ModelInfo = 0x11223344u;
-        original.HitPoints = 150u;
-        original.HitFilter = 0x0000001Fu;
-        original.HitFilter_Excluded = 0x000000E0u;
-        original.HealthPoints = 25u;
-        original.ExpPoints = 75u;
-        original.HealthChance = 0.375f;
-        original.ExpChance = 0.625f;
-        original.LaunchFlag.FlagValueInt = 0x00000005u;
-        original.Behaviour = 3u;
-        original.Flags.FlagValueInt = 0x0000000Au;
-        original.SoundGroup_Idle = 0x55667788u;
-        original.Respawn = 12.5f;
-        original.TargetPriority = 7;
-        original.States =
-        [
-            new DestState
-            {
-                Percent = 100,
-                Model = 0x10101010u,
-                Shrapnel_Destroy = 0x20202020u,
-                Shrapnel_Hit = 0x30303030u,
-                SoundGroup_Idle = 0x40404040u,
-                SoundGroup_Fx = 0x50505050u,
-                SoundGroup_Hit = 0x60606060u,
-                SoundGroup_Fx_Switch = 0x70707070u,
-                SoundGroup_Hit_Switch = 0x80808080u,
-                Rumble_Hit = 0x90909090u,
-                Rumble_Switch = 0xA0A0A0A0u,
-                FxFlags = { FlagValueInt = 0x00000003u },
-                Animations = [0x01020304u, 0x05060708u]
-            },
-            new DestState
-            {
-                Percent = 50,
-                Model = 0xB0B0B0B0u,
-                FxFlags = { FlagValueInt = 0x0000000Cu },
-                Animations = []
-            }
-        ];
-
-        byte[] serialized = original.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
 
         int headerSize = game >= GameVersion.ROTU ? 60 : 40;
         int statesSize = (52 + 2 * 4) + 52;
         Assert.Equal(headerSize + statesSize, serialized.Length);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetDEST>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<DestructibleAsset>(parsedHost.EvilHopAsset);
 
-        Assert.Equal(original.ModelInfo, parsed.ModelInfo);
+        Assert.Equal(original.ModelInfoId, parsed.ModelInfoId);
         Assert.Equal(original.HitPoints, parsed.HitPoints);
-        Assert.Equal(original.HitFilter, parsed.HitFilter);
         if (game >= GameVersion.ROTU)
         {
-            Assert.Equal(original.HitFilter_Excluded, parsed.HitFilter_Excluded);
             Assert.Equal(original.HealthPoints, parsed.HealthPoints);
-            Assert.Equal(original.ExpPoints, parsed.ExpPoints);
-            Assert.Equal((float)original.HealthChance, (float)parsed.HealthChance);
-            Assert.Equal((float)original.ExpChance, (float)parsed.ExpChance);
+            Assert.Equal(original.ExperiencePoints, parsed.ExperiencePoints);
+            Assert.Equal(original.HealthChance, parsed.HealthChance);
+            Assert.Equal(original.ExperienceChance, parsed.ExperienceChance);
         }
-        Assert.Equal(original.LaunchFlag.FlagValueInt, parsed.LaunchFlag.FlagValueInt);
-        Assert.Equal(original.Behaviour, parsed.Behaviour);
-        Assert.Equal(original.Flags.FlagValueInt, parsed.Flags.FlagValueInt);
-        Assert.Equal(original.SoundGroup_Idle, parsed.SoundGroup_Idle);
-        Assert.Equal((float)original.Respawn, (float)parsed.Respawn);
+        Assert.Equal(original.IdleSoundGroupId, parsed.IdleSoundGroupId);
+        Assert.Equal(original.RespawnTime, parsed.RespawnTime);
         Assert.Equal(original.TargetPriority, parsed.TargetPriority);
 
-        Assert.Equal(2, parsed.States.Length);
-        Assert.Equal(100, parsed.States[0].Percent);
-        Assert.Equal(original.States[0].Model, parsed.States[0].Model);
-        Assert.Equal(original.States[0].Shrapnel_Destroy, parsed.States[0].Shrapnel_Destroy);
-        Assert.Equal(original.States[0].Shrapnel_Hit, parsed.States[0].Shrapnel_Hit);
-        Assert.Equal(original.States[0].SoundGroup_Idle, parsed.States[0].SoundGroup_Idle);
-        Assert.Equal(original.States[0].SoundGroup_Fx, parsed.States[0].SoundGroup_Fx);
-        Assert.Equal(original.States[0].SoundGroup_Hit, parsed.States[0].SoundGroup_Hit);
-        Assert.Equal(original.States[0].SoundGroup_Fx_Switch, parsed.States[0].SoundGroup_Fx_Switch);
-        Assert.Equal(original.States[0].SoundGroup_Hit_Switch, parsed.States[0].SoundGroup_Hit_Switch);
-        Assert.Equal(original.States[0].Rumble_Hit, parsed.States[0].Rumble_Hit);
-        Assert.Equal(original.States[0].Rumble_Switch, parsed.States[0].Rumble_Switch);
-        Assert.Equal(original.States[0].FxFlags.FlagValueInt, parsed.States[0].FxFlags.FlagValueInt);
-        Assert.Equal(original.States[0].Animations, parsed.States[0].Animations);
-        Assert.Equal(50, parsed.States[1].Percent);
-        Assert.Equal(original.States[1].Model, parsed.States[1].Model);
-        Assert.Empty(parsed.States[1].Animations);
+        Assert.Equal(2, parsed.States.Count);
+        Assert.Equal(100u, parsed.States[0].Percent);
+        Assert.Equal(original.States[0].ModelId, parsed.States[0].ModelId);
+        Assert.Equal(original.States[0].ShrapnelId, parsed.States[0].ShrapnelId);
+        Assert.Equal(original.States[0].HitShrapnelId, parsed.States[0].HitShrapnelId);
+        Assert.Equal(original.States[0].IdleSoundGroupId, parsed.States[0].IdleSoundGroupId);
+        Assert.Equal(original.States[0].FxSoundGroupId, parsed.States[0].FxSoundGroupId);
+        Assert.Equal(original.States[0].HitSoundGroupId, parsed.States[0].HitSoundGroupId);
+        Assert.Equal(original.States[0].SwitchFxSoundGroupId, parsed.States[0].SwitchFxSoundGroupId);
+        Assert.Equal(original.States[0].SwitchHitSoundGroupId, parsed.States[0].SwitchHitSoundGroupId);
+        Assert.Equal(original.States[0].HitRumbleId, parsed.States[0].HitRumbleId);
+        Assert.Equal(original.States[0].SwitchRumbleId, parsed.States[0].SwitchRumbleId);
+        Assert.Equal(original.States[0].FxFlags, parsed.States[0].FxFlags);
+        Assert.Equal(original.States[0].AnimationIds, parsed.States[0].AnimationIds);
+        Assert.Equal(50u, parsed.States[1].Percent);
+        Assert.Equal(original.States[1].ModelId, parsed.States[1].ModelId);
+        Assert.Empty(parsed.States[1].AnimationIds);
 
-        Assert.Equal(serialized, parsed.Serialize(endianness));
+        Assert.Equal(serialized, parsedHost.ToAssetRecord(game, platform).Data);
     }
 
     [Theory]
-    [MemberData(nameof(AllGamesAndPlatforms))]
-    public void AssetDEST_ZeroStates_RoundTripsWithoutExtraBytes(GameVersion game, Platform platform)
+    [MemberData(nameof(DestructibleGamesAndPlatforms))]
+    public void DestructibleAsset_ZeroStates_RoundTripsWithoutExtraBytes(GameVersion game, Platform platform)
     {
-        Endianness endianness = platform.Endianness();
+        var original = new DestructibleAsset
+        {
+            Id = new AssetId(new AssetID($"TEST_DEST_EMPTY_{game}_{platform}")),
+            Name = $"TEST_DEST_EMPTY_{game}_{platform}",
+            ModelInfoId = new AssetId(0xAABBCCDDu),
+            RespawnTime = 4.25f,
+            TargetPriority = 2
+        };
 
-        var original = new AssetDEST($"TEST_DEST_EMPTY_{game}_{platform}");
-        original.SetGame(game);
-        original.ModelInfo = 0xAABBCCDDu;
-        original.Respawn = 4.25f;
-        original.TargetPriority = 2;
-        original.States = [];
-
-        byte[] serialized = original.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
         int expectedLength = game >= GameVersion.ROTU ? 60 : 40;
         Assert.Equal(expectedLength, serialized.Length);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetDEST>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<DestructibleAsset>(parsedHost.EvilHopAsset);
 
         Assert.Empty(parsed.States);
-        Assert.Equal(original.ModelInfo, parsed.ModelInfo);
-        Assert.Equal((float)original.Respawn, (float)parsed.Respawn);
+        Assert.Equal(original.ModelInfoId, parsed.ModelInfoId);
+        Assert.Equal(original.RespawnTime, parsed.RespawnTime);
         Assert.Equal(original.TargetPriority, parsed.TargetPriority);
-        Assert.Equal(serialized, parsed.Serialize(endianness));
+        Assert.Equal(serialized, parsedHost.ToAssetRecord(game, platform).Data);
     }
 
     [Theory]
     [MemberData(nameof(AllGamesAndPlatforms))]
-    public void AssetPEND_NonZeroFloatsAndLinks_RoundTripsAcrossAllGames(GameVersion game, Platform platform)
+    public void PendulumAsset_NonZeroFloatsAndLinks_RoundTripsAcrossAllGames(GameVersion game, Platform platform)
     {
-        Endianness endianness = platform.Endianness();
-
-        var original = new AssetPEND($"TEST_PEND_{game}_{platform}", new Vector3(12.5f, -3.25f, 44.0f));
-        original.SetGame(game);
-        original.Motion = new Motion_Pendulum(game)
+        var original = new PendulumAsset
         {
-            UseBanking = true,
-            MotionFlags = { FlagValueShort = 0x0005 },
-            PendulumFlags = 0x03,
-            Plane = 0x02,
-            Length = 10.5f,
-            Range = 45.0f,
-            Period = 3.5f,
-            Phase = 90.0f
+            Id = new AssetId(new AssetID($"TEST_PEND_{game}_{platform}")),
+            Name = $"TEST_PEND_{game}_{platform}",
+            Position = new NumVector3(12.5f, -3.25f, 44.0f),
+            Motion = new EntityMotion.Pendulum
+            {
+                PendulumFlags = 0x03,
+                Plane = 0x02,
+                Length = 10.5f,
+                Range = 1.25f,
+                Period = 3.5f,
+                Phase = 0.75f
+            }
         };
-        original.Lt = 1.5f;
-        original.Q1t = -2.25f;
-        original.Q3t = 3.75f;
-        original.Links =
-        [
-            CreateLink(game, 0x0001, 0x0002, 0x11223344u, 0x01020304u, 1.5f),
-            CreateLink(game, 0x0010, 0x0020, 0x55667788u, 0x05060708u, -3.25f)
-        ];
+        original.Links.Add(CreateLink(0x0001, 0x0002, 0x11223344u, 0x01020304u, 1.5f));
+        original.Links.Add(CreateLink(0x0010, 0x0020, 0x55667788u, 0x05060708u, -3.25f));
 
-        byte[] serialized = original.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
 
         int ltOffset = 0x74 + (game == GameVersion.BFBB ? 4 : 0) + (game >= GameVersion.Incredibles ? 0x0C : 0);
         int motionEndOffset = (game == GameVersion.BFBB ? 0x54 : 0x50) + 0x18;
-        Assert.Equal(ltOffset + 12 + 2 * Link.sizeOfStruct, serialized.Length);
+        Assert.Equal(ltOffset + 12 + 2 * IndustrialPark.Assets.Link.sizeOfStruct, serialized.Length);
 
         // Verify any padding gap between Motion_Pendulum and Lt is zero-filled.
         for (int i = motionEndOffset; i < ltOffset; i++)
             Assert.Equal((byte)0, serialized[i]);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetPEND>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<PendulumAsset>(parsedHost.EvilHopAsset);
 
-        Assert.Equal((float)original.Lt, (float)parsed.Lt);
-        Assert.Equal((float)original.Q1t, (float)parsed.Q1t);
-        Assert.Equal((float)original.Q3t, (float)parsed.Q3t);
-
-        var origMotion = Assert.IsType<Motion_Pendulum>(original.Motion);
-        var parsedMotion = Assert.IsType<Motion_Pendulum>(parsed.Motion);
-        Assert.Equal(origMotion.UseBanking, parsedMotion.UseBanking);
-        Assert.Equal(origMotion.MotionFlags.FlagValueShort, parsedMotion.MotionFlags.FlagValueShort);
-        Assert.Equal(origMotion.PendulumFlags, parsedMotion.PendulumFlags);
-        Assert.Equal(origMotion.Plane, parsedMotion.Plane);
-        Assert.Equal((float)origMotion.Length, (float)parsedMotion.Length);
-        Assert.Equal((float)origMotion.Range, (float)parsedMotion.Range, precision: 4);
-        Assert.Equal((float)origMotion.Period, (float)parsedMotion.Period);
-        Assert.Equal((float)origMotion.Phase, (float)parsedMotion.Phase, precision: 4);
+        Assert.Equal(original.Motion.PendulumFlags, parsed.Motion.PendulumFlags);
+        Assert.Equal(original.Motion.Plane, parsed.Motion.Plane);
+        Assert.Equal(original.Motion.Length, parsed.Motion.Length);
+        Assert.Equal(original.Motion.Range, parsed.Motion.Range, precision: 4);
+        Assert.Equal(original.Motion.Period, parsed.Motion.Period);
+        Assert.Equal(original.Motion.Phase, parsed.Motion.Phase, precision: 4);
 
         AssertLinksEqual(original.Links, parsed.Links);
-        Assert.Equal(serialized, parsed.Serialize(endianness));
+        Assert.Equal(serialized, parsedHost.ToAssetRecord(game, platform).Data);
     }
 
     [Theory]
     [MemberData(nameof(AllGamesAndPlatforms))]
-    public void AssetPEND_ZeroLinks_RoundTripsWithExactSize(GameVersion game, Platform platform)
+    public void PendulumAsset_ZeroLinks_RoundTripsWithExactSize(GameVersion game, Platform platform)
     {
-        Endianness endianness = platform.Endianness();
+        var original = new PendulumAsset
+        {
+            Id = new AssetId(new AssetID($"TEST_PEND_NOLINKS_{game}_{platform}")),
+            Name = $"TEST_PEND_NOLINKS_{game}_{platform}",
+            Position = new NumVector3(1.0f, 2.0f, 3.0f),
+            Motion = new EntityMotion.Pendulum()
+        };
 
-        var original = new AssetPEND($"TEST_PEND_NOLINKS_{game}_{platform}", new Vector3(1.0f, 2.0f, 3.0f));
-        original.SetGame(game);
-        original.Lt = 0.25f;
-        original.Q1t = 0.5f;
-        original.Q3t = 0.75f;
-        original.Links = [];
-
-        byte[] serialized = original.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
         int expectedLength = 0x74 + (game == GameVersion.BFBB ? 4 : 0) + (game >= GameVersion.Incredibles ? 0x0C : 0) + 12;
         Assert.Equal(expectedLength, serialized.Length);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetPEND>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<PendulumAsset>(parsedHost.EvilHopAsset);
 
         Assert.Empty(parsed.Links);
-        Assert.Equal((float)original.Lt, (float)parsed.Lt);
-        Assert.Equal((float)original.Q1t, (float)parsed.Q1t);
-        Assert.Equal((float)original.Q3t, (float)parsed.Q3t);
-        Assert.Equal(serialized, parsed.Serialize(endianness));
+        Assert.Equal(serialized, parsedHost.ToAssetRecord(game, platform).Data);
     }
 }

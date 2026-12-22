@@ -458,12 +458,6 @@ namespace IndustrialPark.ArchiveEditors
                 return (selected, ok);
             }
 
-            if (enumType == typeof(IShrapnelType))
-            {
-                var (selected, ok) = ChooseGeneric<IShrapnelType>.Get(allowedValues.Cast<IShrapnelType>(), this);
-                return (selected, ok);
-            }
-
             if (enumType == typeof(ShrapnelAsset.FragmentKind))
             {
                 var (selected, ok) = ChooseGeneric<ShrapnelAsset.FragmentKind>.Get(allowedValues.Cast<ShrapnelAsset.FragmentKind>(), this);

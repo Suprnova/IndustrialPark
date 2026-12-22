@@ -54,7 +54,10 @@ public class PasteAssetsTests
         group.SetGame(GameVersion.BFBB);
         archive.AddNewAsset(existing, layer);
 
-        var clipboard = AssetService.AssetsToClipboard([source, group], Platform.GameCube, null);
+        var clipboard = AssetService.AssetHostsToClipboard(
+            [AssetHost.FromLegacy(source, Platform.GameCube), AssetHost.FromLegacy(group, Platform.GameCube)],
+            Platform.GameCube,
+            null);
         var converted = AssetService.ClipboardToAssetHosts(Platform.GameCube, GameVersion.BFBB, true,
             replaceExisting, archive.ContainsAsset, false, clipboard);
         var pasted = archive.AddMultipleAssetHosts(converted, layer, replaceExisting);
@@ -149,7 +152,7 @@ public class PasteAssetsTests
         Assert.Null(clipboard[0].AHDR.game);
         Assert.Null(clipboard[0].AHDR.platform);
 
-        var pasted = AssetService.ClipboardToAssets(
+        var pasted = AssetService.ClipboardToAssetHosts(
             Platform.GameCube,
             GameVersion.BFBB,
             updateRefs: false,
@@ -159,25 +162,30 @@ public class PasteAssetsTests
             clipboard: clipboard);
 
         Assert.Single(pasted);
-        Assert.Equal(GameVersion.BFBB, pasted[0].game);
-        Assert.Equal(AssetType.RawImage, pasted[0].assetType);
+        Assert.Equal(GameVersion.BFBB, pasted[0].Game);
+        Assert.Equal(AssetType.RawImage, pasted[0].AssetType);
     }
 
     [Theory]
     [InlineData("null", "null")]
     [InlineData("\"Unknown\"", "\"Unknown\"")]
     [InlineData("0", "0")]
-    public void ClipboardToAssets_DecodesGameCubeDynaHashUsingSessionPlatformWhenClipboardPlatformIsNull(string rawGame, string rawPlatform)
+    public void ClipboardToAssetHosts_DecodesGameCubeDynaHashUsingSessionPlatformWhenClipboardPlatformIsNull(string rawGame, string rawPlatform)
     {
-        var source = new DynaPointer("GC_POINTER", new Vector3(1f, 2f, 3f));
-        source.SetGame(GameVersion.BFBB);
-        byte[] gcData = source.Serialize(Endianness.Big);
+        var source = new EvilHop.Assets.PointerDynamicAsset
+        {
+            Id = new EvilHop.Common.AssetId(new AssetID("GC_POINTER")),
+            Name = "GC_POINTER",
+            Position = new System.Numerics.Vector3(1f, 2f, 3f)
+        };
+        var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
+        byte[] gcData = sourceHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data;
 
         string json = $$"""
         [
             {
                 "AHDR": {
-                    "assetID": {{source.assetID}},
+                    "assetID": {{sourceHost.AssetID}},
                     "assetType": "DYNA",
                     "flags": 0,
                     "assetName": "GC_POINTER",

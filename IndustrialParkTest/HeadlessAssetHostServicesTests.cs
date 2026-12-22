@@ -257,11 +257,6 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Contains(hostHierarchy, h => h.AssetID == evilRefHost.AssetID);
         Assert.Contains(hostHierarchy, h => h.AssetID == targetHost.AssetID);
 
-        // Legacy GetAssetsAndHierarchy skips EvilHop-native hosts safely without KeyNotFoundException.
-        var legacyHierarchy = AssetService.GetAssetsAndHierarchy([legacyGrup], workspace).ToList();
-        Assert.Single(legacyHierarchy);
-        Assert.Same(legacyGrup, legacyHierarchy[0]);
-
         // DuplicateAssetHosts rewrites references on EvilHop-native hosts.
         var duplicated = AssetService.DuplicateAssetHosts(
             [targetHost, evilRefHost],

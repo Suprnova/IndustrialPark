@@ -1,138 +1,148 @@
 #nullable enable
 using EvilHop.Assets;
+using EvilHop.Common;
 using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using Link = IndustrialPark.Assets.Link;
 using System;
-using System.Buffers.Binary;
-using System.IO;
-using System.Text;
+using System.Collections.Generic;
 using Xunit;
 
 namespace IndustrialParkTest;
 
 public class CodecLinkAndEndiannessRoundTripTests
 {
-    private static Link CreateLink(GameVersion game, ushort recvEvent, ushort sendEvent, uint targetAsset, uint param1, float param2) =>
-        new(game)
+    private static EvilHop.Assets.Link CreateLink(ushort recvEvent, ushort sendEvent, uint targetAsset, uint param1, float param2) =>
+        new()
         {
-            EventReceiveID = recvEvent,
-            EventSendID = sendEvent,
-            TargetAsset = targetAsset,
-            Parameter1 = param1,
-            FloatParameter2 = param2,
-            Parameter3 = 0x13579BDFu,
-            FloatParameter4 = -4.5f,
-            ArgumentAsset = 0xCAFEBABEu,
-            SourceCheckAsset = 0xDEADBEEFu
+            SourceEvent = (short)recvEvent,
+            DestinationEvent = (short)sendEvent,
+            DestinationAssetId = new AssetId(targetAsset),
+            Params =
+            [
+                new RawParameter(BitConverter.GetBytes(param1)),
+                new RawParameter(BitConverter.GetBytes(param2)),
+                new RawParameter(BitConverter.GetBytes(0x13579BDFu)),
+                new RawParameter(BitConverter.GetBytes(-4.5f))
+            ],
+            ParamWidgetAssetId = new AssetId(0xCAFEBABEu),
+            CheckAssetId = new AssetId(0xDEADBEEFu)
         };
 
-    private static void AssertLinksEqual(Link[] expected, Link[] actual)
+    private static byte[] GetParamBytes(Parameter param) => param switch
     {
-        Assert.Equal(expected.Length, actual.Length);
-        for (int i = 0; i < expected.Length; i++)
+        RawParameter raw => raw.Bytes.AsSpan().ToArray(),
+        FloatParameter fp => BitConverter.GetBytes(fp.Value),
+        _ => throw new Xunit.Sdk.XunitException($"Unexpected parameter type: {param.GetType().Name}")
+    };
+
+    private static void AssertLinksEqual(IReadOnlyList<EvilHop.Assets.Link> expected, IReadOnlyList<EvilHop.Assets.Link> actual)
+    {
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
         {
-            Assert.Equal(expected[i].EventReceiveID, actual[i].EventReceiveID);
-            Assert.Equal(expected[i].EventSendID, actual[i].EventSendID);
-            Assert.Equal(expected[i].TargetAsset, actual[i].TargetAsset);
-            Assert.Equal(expected[i].Parameter1, actual[i].Parameter1);
-            Assert.Equal(expected[i].Parameter2, actual[i].Parameter2);
-            Assert.Equal(expected[i].Parameter3, actual[i].Parameter3);
-            Assert.Equal(expected[i].Parameter4, actual[i].Parameter4);
-            Assert.Equal(expected[i].ArgumentAsset, actual[i].ArgumentAsset);
-            Assert.Equal(expected[i].SourceCheckAsset, actual[i].SourceCheckAsset);
+            Assert.Equal(expected[i].SourceEvent, actual[i].SourceEvent);
+            Assert.Equal(expected[i].DestinationEvent, actual[i].DestinationEvent);
+            Assert.Equal(expected[i].DestinationAssetId, actual[i].DestinationAssetId);
+            Assert.Equal(expected[i].Params.Length, actual[i].Params.Length);
+            for (int p = 0; p < expected[i].Params.Length; p++)
+                Assert.Equal(GetParamBytes(expected[i].Params[p]), GetParamBytes(actual[i].Params[p]));
+            Assert.Equal(expected[i].ParamWidgetAssetId, actual[i].ParamWidgetAssetId);
+            Assert.Equal(expected[i].CheckAssetId, actual[i].CheckAssetId);
         }
     }
 
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void AssetCCRV_RoundTripsMultipleLinks(Platform platform)
+    public void CameraCurveAsset_RoundTripsMultipleLinks(Platform platform)
     {
         const GameVersion game = GameVersion.ROTU;
-        Endianness endianness = platform.Endianness();
 
-        var original = new AssetCCRV("TEST_CCRV_LINKS");
-        original.SetGame(game);
-        original.BaseFlags = 0x001D;
-        original.mVersion = 4;
-        original.mCameraType = 2;
-        original.mFlags.FlagValueInt = 0x000000A5u;
-        original.mTransitionType = 1;
-        original.mTransitionTime = 1.75f;
-        original.mCurveID = 0x10203040u;
-        original.mCurveID2 = 0x50607080u;
-        original.CurveBeads =
-        [
-            new CameraCurveBead
-            {
-                mCurveU = 0.25f,
-                mCurveU2 = 0.75f,
-                mDistanceAdjust = 2.5f,
-                mPitchOffset = -0.5f,
-                mTargetRadius = 4.0f,
-                mTargetMarginAngle = 0.125f,
-                mLeadOffset = 1.0f,
-                mYOffset = 0.5f,
-                mNearWallAdjust = 0.75f,
-                mFarWallAdjust = 1.25f
-            }
-        ];
-        original.Links =
-        [
-            CreateLink(game, 0x0001, 0x0002, 0x11223344u, 0x01020304u, 1.5f),
-            CreateLink(game, 0x0010, 0x0020, 0x55667788u, 0x05060708u, -3.25f)
-        ];
+        var original = new CameraCurveAsset
+        {
+            Id = new AssetId(new AssetID("TEST_CCRV_LINKS")),
+            Name = "TEST_CCRV_LINKS",
+            IsEnabled = true,
+            IsPersistent = true,
+            VisibleDuringCutscenes = true,
+            CameraType = CameraKind.Path,
+            TransitionType = CameraTransitionKind.Linear,
+            TransitionTime = 1.75f,
+            CurveId1 = new AssetId(0x10203040u),
+            CurveId2 = new AssetId(0x50607080u)
+        };
+        original.Beads.Add(new CameraCurveAsset.Bead
+        {
+            CurveU1 = 0.25f,
+            CurveU2 = 0.75f,
+            DistanceAdjust = 2.5f,
+            PitchOffset = -0.5f,
+            TargetRadius = 4.0f,
+            TargetMarginAngle = 0.125f,
+            LeadOffset = 1.0f,
+            YOffset = 0.5f,
+            NearWallAdjust = 0.75f,
+            FarWallAdjust = 1.25f
+        });
+        original.Links.Add(CreateLink(0x0001, 0x0002, 0x11223344u, 0x01020304u, 1.5f));
+        original.Links.Add(CreateLink(0x0010, 0x0020, 0x55667788u, 0x05060708u, -3.25f));
 
-        byte[] serialized = original.Serialize(endianness);
-        Assert.Equal(8 + 32 + 40 + 2 * Link.sizeOfStruct, serialized.Length);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
+        Assert.Equal(8 + 32 + 40 + 2 * IndustrialPark.Assets.Link.sizeOfStruct, serialized.Length);
         Assert.Equal((byte)2, serialized[5]);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetCCRV>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<CameraCurveAsset>(parsedHost.EvilHopAsset);
 
-        Assert.Equal(original.assetID, parsed.assetID);
-        Assert.Equal(original.BaseFlags, parsed.BaseFlags);
-        Assert.Equal(original.mVersion, parsed.mVersion);
-        Assert.Equal(original.mCameraType, parsed.mCameraType);
-        Assert.Equal(original.mFlags.FlagValueInt, parsed.mFlags.FlagValueInt);
-        Assert.Equal(original.mTransitionType, parsed.mTransitionType);
-        Assert.Equal(original.mTransitionTime, parsed.mTransitionTime);
-        Assert.Equal(original.mCurveID, parsed.mCurveID);
-        Assert.Equal(original.mCurveID2, parsed.mCurveID2);
-        Assert.Single(parsed.CurveBeads);
-        Assert.Equal(original.CurveBeads[0].mCurveU, parsed.CurveBeads[0].mCurveU);
-        Assert.Equal(original.CurveBeads[0].mFarWallAdjust, parsed.CurveBeads[0].mFarWallAdjust);
+        Assert.Equal(original.Id, parsed.Id);
+        Assert.Equal(original.IsEnabled, parsed.IsEnabled);
+        Assert.Equal(original.IsPersistent, parsed.IsPersistent);
+        Assert.Equal(original.VisibleDuringCutscenes, parsed.VisibleDuringCutscenes);
+        Assert.Equal(original.CameraType, parsed.CameraType);
+        Assert.Equal(original.TransitionType, parsed.TransitionType);
+        Assert.Equal(original.TransitionTime, parsed.TransitionTime);
+        Assert.Equal(original.CurveId1, parsed.CurveId1);
+        Assert.Equal(original.CurveId2, parsed.CurveId2);
+        Assert.Single(parsed.Beads);
+        Assert.Equal(original.Beads[0].CurveU1, parsed.Beads[0].CurveU1);
+        Assert.Equal(original.Beads[0].FarWallAdjust, parsed.Beads[0].FarWallAdjust);
         AssertLinksEqual(original.Links, parsed.Links);
 
-        byte[] reserialized = parsed.Serialize(endianness);
+        byte[] reserialized = parsedHost.ToAssetRecord(game, platform).Data;
         Assert.Equal(serialized, reserialized);
     }
 
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void AssetCCRV_ZeroLinks_RoundTripsWithoutExtraBytes(Platform platform)
+    public void CameraCurveAsset_ZeroLinks_RoundTripsWithoutExtraBytes(Platform platform)
     {
         const GameVersion game = GameVersion.ROTU;
-        Endianness endianness = platform.Endianness();
 
-        var original = new AssetCCRV("TEST_CCRV_NOLINKS");
-        original.SetGame(game);
-        original.Links = [];
+        var original = new CameraCurveAsset
+        {
+            Id = new AssetId(new AssetID("TEST_CCRV_NOLINKS")),
+            Name = "TEST_CCRV_NOLINKS"
+        };
 
-        byte[] serialized = original.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(original, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
         Assert.Equal(8 + 32, serialized.Length);
         Assert.Equal((byte)0, serialized[5]);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        var parsed = Assert.IsType<AssetCCRV>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        var parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var parsed = Assert.IsType<CameraCurveAsset>(parsedHost.EvilHopAsset);
 
         Assert.Empty(parsed.Links);
-        Assert.Equal(serialized, parsed.Serialize(endianness));
+        Assert.Equal(serialized, parsedHost.ToAssetRecord(game, platform).Data);
     }
 }

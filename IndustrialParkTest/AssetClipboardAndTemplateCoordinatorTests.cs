@@ -13,8 +13,8 @@ public class AssetClipboardAndTemplateCoordinatorTests
 {
     private static string BuildValidClipboardJson(string assetName = "TEST_TRIG")
     {
-        var trig = new AssetTRIG(assetName, Vector3.Zero, AssetTemplate.Box_Trigger);
-        List<AssetClipboard> clipboard = AssetService.AssetsToClipboard([trig], Platform.GameCube, (_, d) => d);
+        var trig = AssetHost.FromLegacy(new AssetTRIG(assetName, Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard([trig], Platform.GameCube, (_, d) => d);
         return JsonConvert.SerializeObject(clipboard, Formatting.None);
     }
 
@@ -128,7 +128,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
             getCurrentUserTemplate: () => "my_template.json");
 
         // Unselected manual layer fails
-        TemplatePlacementResult noLayer = coordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult noLayer = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.Box_Trigger,
             Vector3.Zero,
             autoLayers: false,
@@ -140,7 +140,7 @@ public class AssetClipboardAndTemplateCoordinatorTests
         Assert.Contains("select a layer", noLayer.ErrorMessage);
 
         // Null template fails with title
-        TemplatePlacementResult nullTemplate = coordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult nullTemplate = coordinator.PrepareTemplatePlacementHosts(
             AssetTemplate.Null,
             Vector3.Zero,
             autoLayers: true,
@@ -203,8 +203,8 @@ public class AssetClipboardAndTemplateCoordinatorTests
             getClipboardText: () => captured,
             setClipboardText: text => captured = text);
 
-        var trig = new AssetTRIG("COPY_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
-        string json = coordinator.CopyAssetsToClipboard([trig], includeHierarchy: false, Platform.GameCube, (_, d) => d);
+        var trig = AssetHost.FromLegacy(new AssetTRIG("COPY_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        string json = coordinator.CopyAssetHostsToClipboard([trig], includeHierarchy: false, Platform.GameCube, (_, d) => d);
 
         Assert.NotNull(json);
         Assert.Equal(json, captured);
@@ -279,7 +279,10 @@ public class AssetClipboardAndTemplateCoordinatorTests
         ];
 
         string json = JsonConvert.SerializeObject(
-            AssetService.AssetsToClipboard([marker, trig], Platform.GameCube, (_, d) => d),
+            AssetService.AssetHostsToClipboard(
+                [AssetHost.FromLegacy(marker, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube)],
+                Platform.GameCube,
+                (_, d) => d),
             Formatting.None);
 
         int clipboardReads = 0;

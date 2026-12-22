@@ -52,7 +52,16 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             .Select(i => CreateCamera($"FREE_CAM_{i:D2}", new SharpVector3(10f * (i + 1), 20f * (i + 1), 30f * (i + 1)), i + 3))
             .ToList();
 
-        var busStop = new DynaGObjectBusStop("BUS_STOP_01", 0u, busCam.assetID, 0u);
+        var busStop = CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_STOP_01")),
+                Name = "BUS_STOP_01",
+                CameraId = new EvilHop.Common.AssetId(busCam.assetID),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
         var taxi = CreateDynaTaxi("TAXI_01", taxiCam.assetID);
         var filler = Enumerable.Range(0, 10)
             .Select(i => (Asset)new AssetSIMP($"FILLER_SIMP_{i:D2}", new SharpVector3(i, i * 2f, i * 3f), AssetTemplate.Simple_Object))
@@ -152,9 +161,10 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat0.assetID)]
         };
 
-        // Duplicate Drivenby links to the SAME platform (Legacy-backed AssetDSTR in TSSM): delta must apply only ONCE.
-        var dupDrivenLegacy = new AssetDSTR("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Crate)
+        // Duplicate Drivenby links to the SAME platform (Legacy-backed TRCK AssetSIMP in TSSM): delta must apply only ONCE.
+        var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
         {
+            assetType = EvilHopExtensions.AssetTypeTrack,
             Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
         };
 
@@ -890,7 +900,16 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         for (int i = 3; i < cameraCount; i++)
             assets.Add(CreateCamera($"CAM_{i:D4}", new SharpVector3(i, i * 2f, i * 3f), i));
 
-        assets.Add(new DynaGObjectBusStop("BUS_STOP_BENCH", 0u, busCam.assetID, 0u));
+        assets.Add(CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_STOP_BENCH")),
+                Name = "BUS_STOP_BENCH",
+                CameraId = new EvilHop.Common.AssetId(busCam.assetID),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic));
         assets.Add(CreateDynaTaxi("TAXI_BENCH", taxiCam.assetID));
 
         int fillerIndex = 0;
@@ -1233,5 +1252,15 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             assetTableInf: container.AssetTableInf,
             layerTableInf: container.LayerTableInf);
         return adapter.SaveToBytes(normalized, includeHipb: true);
+    }
+
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
+    {
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 }

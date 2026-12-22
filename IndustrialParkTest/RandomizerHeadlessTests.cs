@@ -829,8 +829,20 @@ public sealed class RandomizerHeadlessTests : IDisposable
             new AssetPKUP("TEST_PKUP_02", GameVersion.BFBB, new Vector3(10f, 20f, 30f), AssetTemplate.Shiny_Yellow),
             new AssetPKUP("TEST_PKUP_03", GameVersion.BFBB, new Vector3(-5f, 4f, 15f), AssetTemplate.Shiny_Red),
             new AssetMVPT("TEST_MVPT_01", new Vector3(0f, 1f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint) { ZoneRadius = 4.0f },
-            new AssetPORT("TEST_PORT_01") { DestinationLevel = warpDestinationLevel }
+            CreatePortalRawAsset("TEST_PORT_01", warpDestinationLevel)
         ];
+    }
+
+    private static AssetGeneric CreatePortalRawAsset(string name, string destinationLevel)
+    {
+        var portal = new EvilHop.Assets.PortalAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            SceneId = destinationLevel,
+        };
+        byte[] data = EvilHop.Assets.AssetCodec.Write(portal, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return new AssetGeneric(name, AssetType.Portal, data) { assetID = portal.Id.Value };
     }
 
     private static void WriteSyntheticHip(
