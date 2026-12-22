@@ -214,14 +214,16 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(2, triangles.Count);
 
         // First triangle uses original indices 0, 1, 2
-        Assert.Equal((ushort)0, triangles[0].vertex1);
-        Assert.Equal((ushort)1, triangles[0].vertex2);
-        Assert.Equal((ushort)2, triangles[0].vertex3);
+        Assert.Equal(0, triangles[0].MaterialIndex);
+        Assert.Equal(0, triangles[0].Vertex1);
+        Assert.Equal(1, triangles[0].Vertex2);
+        Assert.Equal(2, triangles[0].Vertex3);
 
         // Second triangle uses duplicated indices 4, 5, 6 with updated UVs and matching positions
-        Assert.Equal((ushort)4, triangles[1].vertex1);
-        Assert.Equal((ushort)5, triangles[1].vertex2);
-        Assert.Equal((ushort)6, triangles[1].vertex3);
+        Assert.Equal(0, triangles[1].MaterialIndex);
+        Assert.Equal(4, triangles[1].Vertex1);
+        Assert.Equal(5, triangles[1].Vertex2);
+        Assert.Equal(6, triangles[1].Vertex3);
 
         Assert.Equal(new Vector2(1.0f, 0.0f), vertices[4].TextureCoordinate);
         Assert.Equal((Vector3)vertices[1].Position, (Vector3)vertices[4].Position);
@@ -269,9 +271,10 @@ public class RenderAdapterGeometryBoundsTests
         var (vertices, triangles, _) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
 
         Assert.Equal(4, vertices.Count);
-        Assert.Equal((ushort)1, triangles[1].vertex1);
-        Assert.Equal((ushort)3, triangles[1].vertex2);
-        Assert.Equal((ushort)2, triangles[1].vertex3);
+        Assert.Equal(0, triangles[1].MaterialIndex);
+        Assert.Equal(1, triangles[1].Vertex1);
+        Assert.Equal(3, triangles[1].Vertex2);
+        Assert.Equal(2, triangles[1].Vertex3);
     }
 
     // 2. Cyclic Drivenby chains in LocalWorld
