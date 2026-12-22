@@ -5,8 +5,6 @@ using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -14,6 +12,19 @@ namespace IndustrialPark;
 public partial class MainForm
 {
     internal ISettingsWorkspaceTarget CreateSettingsWorkspaceTarget() => new MainFormSettingsWorkspaceTarget(this);
+
+    private bool TryGetLiveRenderer(out SharpRenderer activeRenderer)
+    {
+        SharpRenderer current = renderer;
+        if (current != null && !current.IsDisposed)
+        {
+            activeRenderer = current;
+            return true;
+        }
+
+        activeRenderer = null;
+        return false;
+    }
 
     internal static bool GetShowAboutOnStartup(AboutBox aboutBox) =>
         aboutBox != null && !aboutBox.IsDisposed && !aboutBox.Disposing && aboutBox.ShowOnStartup;
@@ -95,21 +106,28 @@ public partial class MainForm
 
         public bool RenderBasedOnLodt
         {
-            get => form.renderer.SceneState.RenderBasedOnLodt;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null
+                && activeRenderer.SceneState.RenderBasedOnLodt;
             set
             {
-                form.useLODTForRenderingToolStripMenuItem.Checked = value;
-                form.renderer.SceneState.RenderBasedOnLodt = value;
+                if (form.useLODTForRenderingToolStripMenuItem != null)
+                    form.useLODTForRenderingToolStripMenuItem.Checked = value;
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null)
+                    activeRenderer.SceneState.RenderBasedOnLodt = value;
             }
         }
 
         public bool RenderBasedOnPipt
         {
-            get => form.renderer.SceneState.RenderBasedOnPipt;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null
+                ? activeRenderer.SceneState.RenderBasedOnPipt
+                : true;
             set
             {
-                form.usePIPTForRenderingToolStripMenuItem.Checked = value;
-                form.renderer.SceneState.RenderBasedOnPipt = value;
+                if (form.usePIPTForRenderingToolStripMenuItem != null)
+                    form.usePIPTForRenderingToolStripMenuItem.Checked = value;
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null)
+                    activeRenderer.SceneState.RenderBasedOnPipt = value;
             }
         }
 
@@ -262,28 +280,40 @@ public partial class MainForm
 
         public bool WireframeWidgets
         {
-            get => form.renderer.WireframeWidgets;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.WireframeWidgets;
             set
             {
-                form.wireframeWidgetsToolStripMenuItem.Checked = value;
-                form.renderer.WireframeWidgets = value;
+                if (form.wireframeWidgetsToolStripMenuItem != null)
+                    form.wireframeWidgetsToolStripMenuItem.Checked = value;
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer))
+                    activeRenderer.WireframeWidgets = value;
             }
         }
 
         public bool Fog
         {
-            get => !form.renderer.Visibility.FogHidden;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Visibility != null
+                ? !activeRenderer.Visibility.FogHidden
+                : true;
             set
             {
-                form.fogToolStripMenuItem.Checked = value;
-                form.renderer.Visibility.FogHidden = !value;
+                if (form.fogToolStripMenuItem != null)
+                    form.fogToolStripMenuItem.Checked = value;
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Visibility != null)
+                    activeRenderer.Visibility.FogHidden = !value;
             }
         }
 
         public RendererColors Colors
         {
-            get => form.renderer.colors;
-            set => form.renderer.colors = value;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer)
+                ? activeRenderer.colors
+                : default;
+            set
+            {
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer))
+                    activeRenderer.colors = value;
+            }
         }
 
         public int DockLeftSizeInit { set => form.SetDockLeftSizeInit(value); }
@@ -311,14 +341,26 @@ public partial class MainForm
 
         public float CameraSpeed
         {
-            get => form.renderer.Camera.Speed;
-            set => form.renderer.Camera.Speed = value;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Camera != null
+                ? activeRenderer.Camera.Speed
+                : SharpCamera.DEFAULT_SPEED;
+            set
+            {
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Camera != null)
+                    activeRenderer.Camera.Speed = value;
+            }
         }
 
         public float CameraSpeedRot
         {
-            get => form.renderer.Camera.SpeedRot;
-            set => form.renderer.Camera.SpeedRot = value;
+            get => form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Camera != null
+                ? activeRenderer.Camera.SpeedRot
+                : SharpCamera.DEFAULT_SPEED_ROT;
+            set
+            {
+                if (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.Camera != null)
+                    activeRenderer.Camera.SpeedRot = value;
+            }
         }
 
         public bool ShowEditorsWhenLoadingProject
@@ -402,116 +444,10 @@ public partial class MainForm
 
         public void OnProjectNetworkPathBlocked(string projectPath) =>
             MessageBox.Show(
+                ModalOwnerResolver.Resolve(form),
                 $"Blocked loading project from network/UNC path \"{projectPath}\". Network paths are not allowed when loading projects.",
                 "Blocked Network Path",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
-    }
-
-    private sealed class MainFormProjectWorkspaceTarget(MainForm form) : IProjectWorkspaceTarget
-    {
-        public IEnumerable<IArchiveSession> OpenSessions => form.archiveSessionsProvider();
-        public IAssetVisibilityRegistry VisibilityRegistry => form.visibilityRegistry;
-        public bool IsDisposed => form.IsDisposed;
-
-        public void ClearTextures() => Program.TextureManager.ClearTextures();
-
-        public bool PauseMatrixRecalculation
-        {
-            get => Program.Renderer.Assets.PauseMatrixRecalculation;
-            set => Program.Renderer.Assets.PauseMatrixRecalculation = value;
-        }
-
-        public IDisposable BeginPauseMatrixRecalculation() => form.BeginWorkspaceBatch(flushMatricesOnExit: false);
-
-        public void RecalculateAllMatrices() => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-
-        public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken) =>
-            form.AddArchiveEditorAsync(path, scoobyPlatform, showEditors, recalculateMatrices: false, cancellationToken: cancellationToken);
-
-        public void OnProjectVersionMismatch(int projectVersion, int currentVersion) =>
-            MessageBox.Show(
-                "You are trying to open a project file made with a different version of Industrial Park. The program will attempt to load the project, but there is a chance it will not load properly.",
-                "Warning",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-
-        public void OnArchiveFileNotFound(string path) =>
-            MessageBox.Show(
-                "Error opening " + path + ": file not found",
-                "File not Found",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-
-        public void OnArchiveNetworkPathBlocked(string path) =>
-            MessageBox.Show(
-                $"Blocked opening archive from network/UNC path \"{path}\". Network paths are not allowed when loading projects.",
-                "Blocked Network Path",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-
-        public SharpDX.Vector3 CameraPosition
-        {
-            get => form.renderer.Camera.Position;
-            set => form.renderer.Camera.SetPosition(value);
-        }
-
-        public float CameraYaw
-        {
-            get => form.renderer.Camera.Yaw;
-            set => form.renderer.Camera.Yaw = value;
-        }
-
-        public float CameraPitch
-        {
-            get => form.renderer.Camera.Pitch;
-            set => form.renderer.Camera.Pitch = value;
-        }
-
-        public float CameraFieldOfView
-        {
-            get => form.renderer.Camera.FieldOfView;
-            set => form.renderer.Camera.FieldOfView = value;
-        }
-
-        public float CameraFarPlane
-        {
-            get => form.renderer.Camera.FarPlane;
-            set => form.renderer.Camera.FarPlane = value;
-        }
-
-        public SharpDX.Color4 BackgroundColor
-        {
-            get => Program.Renderer.backgroundColor;
-            set => form.renderer.backgroundColor = value;
-        }
-
-        public RendererColors Colors
-        {
-            get => form.renderer.colors;
-            set => form.renderer.colors = value;
-        }
-
-        public SharpDX.Vector3 Grid
-        {
-            get => form.gizmoManager.Grid;
-            set => form.gizmoManager.Grid = value;
-        }
-
-        public bool IsDrawingUI
-        {
-            get => form.renderer.isDrawingUI;
-            set
-            {
-                form.uIModeToolStripMenuItem.Checked = value;
-                form.renderer.isDrawingUI = value;
-            }
-        }
-
-        public void SyncVisibilityUi()
-        {
-            form.SyncAssetVisibilityMenuCheckStates();
-            form.UpdateToolbarVisibilityButtons();
-        }
     }
 }
