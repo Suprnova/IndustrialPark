@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
@@ -1343,10 +1344,10 @@ public sealed class EvilHopCollectionEditorSyncTests
             ConstructorInfo ctor = typeof(CollectionEditor).GetConstructor(
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 null,
-                [typeof(GameVersion), typeof(Platform?), typeof(Type), typeof(Array), typeof(AssetPropertyCollectionOptionsAttribute)],
+                [typeof(GameVersion), typeof(Platform?), typeof(Type), typeof(Array), typeof(AssetPropertyCollectionOptionsAttribute), typeof(FormatProfile)],
                 null);
             Assert.NotNull(ctor);
-            using var dialog = (CollectionEditor)ctor.Invoke([GameVersion.BFBB, null, typeof(CreditsAsset.Section), new[] { section }, null]);
+            using var dialog = (CollectionEditor)ctor.Invoke([GameVersion.BFBB, null, typeof(CreditsAsset.Section), new[] { section }, null, null]);
             FieldInfo gridField = typeof(CollectionEditor).GetField("propertyGridItem", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(gridField);
             var refGrid = Assert.IsType<AssetReferencePropertyGrid>(gridField.GetValue(dialog));

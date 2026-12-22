@@ -90,7 +90,7 @@ public partial class InternalAssetEditor : InternalEditor
                         propertyGridAsset.Refresh();
                 });
         }
-        propertyGridAsset.SelectedObject = editableTarget != null ? DynamicTypeDescriptor.Create(editableTarget) : null;
+        propertyGridAsset.SelectedObject = editableTarget != null ? DynamicTypeDescriptor.Create(editableTarget, assetHost.FormatProfile) : null;
         viewToolStripMenuItem.Visible = CanViewAssetHost(assetHost);
     }
 

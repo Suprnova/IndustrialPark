@@ -88,7 +88,7 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
     internal static object[] CreateDescriptors(AssetHost[] hosts) =>
         (hosts ?? Array.Empty<AssetHost>())
-            .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset))
+            .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset, h.FormatProfile))
             .ToArray();
 
     internal static string FormatTitleLabel(AssetHost[] hosts) =>

@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using System;
 using System.Collections;
@@ -89,7 +90,10 @@ namespace IndustrialPark.ArchiveEditors
         public static object CreateDefaultItem(Type type, GameVersion game) =>
             CollectionEditorItemFactory.CreateDefaultItem(type, game);
 
-        public static object WrapItemIfNeeded(object item, bool isGenericAssetData)
+        public static object WrapItemIfNeeded(object item, bool isGenericAssetData) =>
+            WrapItemIfNeeded(item, isGenericAssetData, formatProfile: null);
+
+        public static object WrapItemIfNeeded(object item, bool isGenericAssetData, FormatProfile formatProfile)
         {
             if (item != null)
             {
@@ -97,7 +101,9 @@ namespace IndustrialPark.ArchiveEditors
                 AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(item.GetType());
             }
 
-            return isGenericAssetData && item != null ? DynamicTypeDescriptor.Create(item) : item;
+            return item != null && (isGenericAssetData || FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), formatProfile))
+                ? DynamicTypeDescriptor.Create(item, formatProfile)
+                : item;
         }
 
         public static object UnwrapItemIfNeeded(object item) =>
@@ -119,5 +125,8 @@ namespace IndustrialPark.ArchiveEditors
 
         public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText) =>
             CollectionEditorClipboardCodec.DeserializeItemsFromClipboard(type, game, clipboardText);
+
+        public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText, FormatProfile formatProfile) =>
+            CollectionEditorClipboardCodec.DeserializeItemsFromClipboard(type, game, clipboardText, formatProfile);
     }
 }

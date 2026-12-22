@@ -1,8 +1,10 @@
+using EvilHop.Serialization;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -57,10 +59,34 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         Type ownerComponentType = ResolveOwnerComponentType(context, value);
         AttributeFilterKey filterKey = AttributeFilterKey.Create(attributes);
         ConverterCache currentCache = GetCache();
-        return currentCache.Properties.GetOrAdd(
+        PropertyDescriptorCollection baseProperties = currentCache.Properties.GetOrAdd(
             (interfaceType, ownerComponentType, filterKey),
             static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, key.OwnerComponentType, attrs),
             attributes);
+
+        return HideMissingFields(baseProperties, interfaceType, context?.Instance);
+    }
+
+    /// <summary>
+    /// Leaves out the fields that the layout of any selected asset lacks.
+    /// </summary>
+    private static PropertyDescriptorCollection HideMissingFields(
+        PropertyDescriptorCollection properties,
+        Type interfaceType,
+        object instance)
+    {
+        object[] selected = instance as object[] ?? [instance];
+        FormatProfile[] profiles = [.. selected
+            .OfType<DynamicTypeDescriptor>()
+            .Select(descriptor => descriptor.FormatProfile)
+            .Where(profile => FormatProfileFieldPolicy.HidesAnyProperty(interfaceType, profile))];
+        if (profiles.Length == 0)
+            return properties;
+
+        return new PropertyDescriptorCollection(
+            [.. properties.Cast<PropertyDescriptor>()
+                .Where(property => !profiles.Any(profile => FormatProfileFieldPolicy.IsHidden(interfaceType, property.Name, profile)))],
+            readOnly: true);
     }
 
     private static Type ResolveOwnerComponentType(ITypeDescriptorContext context, object value)

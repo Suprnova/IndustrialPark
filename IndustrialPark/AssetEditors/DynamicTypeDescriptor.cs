@@ -1,23 +1,37 @@
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Linq;
 using System.Threading;
 
 [TypeConverter(typeof(ExpandableObjectConverter))]
 public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChanged
 {
-    public static DynamicTypeDescriptor Create(object item)
+    /// <summary>
+    /// The layout <see cref="Component"/> is stored in, or <see langword="null"/> when it isn't known. Fields the layout
+    /// lacks are left out of <see cref="Properties"/>.
+    /// </summary>
+    internal FormatProfile FormatProfile { get; private init; }
+
+    public static DynamicTypeDescriptor Create(object item, FormatProfile profile = null)
     {
         if (item == null)
             throw new ArgumentNullException(nameof(item));
 
         IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
-        DynamicTypeDescriptor dt = new DynamicTypeDescriptor(item.GetType());
+        DynamicTypeDescriptor dt = new DynamicTypeDescriptor(item.GetType())
+        {
+            FormatProfile = profile
+        };
         if (item is GenericAssetDataContainer gadc)
             gadc.SetDynamicProperties(dt);
+        if (IndustrialPark.FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), profile))
+            dt.Properties = new PropertyDescriptorCollection([.. dt.Properties.Cast<PropertyDescriptor>()
+                .Where(property => !IndustrialPark.FormatProfileFieldPolicy.IsHidden(item.GetType(), property.Name, profile))]);
         return dt.FromComponent(item);
     }
 

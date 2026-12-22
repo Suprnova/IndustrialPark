@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.ArchiveEditors;
 using System;
 using System.Collections;
@@ -45,12 +46,13 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         var editorService = provider?.GetService(typeof(ICollectionEditorService)) as ICollectionEditorService;
         Platform? platform = CollectionEditorContextResolver.ResolvePlatform(context?.Instance, provider);
+        FormatProfile formatProfile = CollectionEditorContextResolver.ResolveFormatProfile(context?.Instance);
         var owner = provider?.GetService(typeof(System.Windows.Forms.IWin32Window)) as System.Windows.Forms.IWin32Window
             ?? provider as System.Windows.Forms.IWin32Window;
         Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor =
             editorService != null
                 ? editorService.EditCollection
-                : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts, owner);
+                : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts, owner, formatProfile);
 
         List<Physical.IParticleSystemAsset> particleTargets = MultiTargetEditorHelper.UnwrapTargets(context?.Instance)
             .OfType<Physical.IParticleSystemAsset>()

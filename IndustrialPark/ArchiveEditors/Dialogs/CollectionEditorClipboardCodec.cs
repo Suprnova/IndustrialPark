@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
@@ -67,7 +68,10 @@ namespace IndustrialPark.ArchiveEditors
             return JsonConvert.SerializeObject(typedItems, type.MakeArrayType(), ClipboardJsonSettings);
         }
 
-        public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText)
+        public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText) =>
+            DeserializeItemsFromClipboard(type, game, clipboardText, formatProfile: null);
+
+        public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText, FormatProfile formatProfile)
         {
             ArgumentNullException.ThrowIfNull(type);
             bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
@@ -78,7 +82,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (clipboard == null)
                     throw new InvalidOperationException("Clipboard does not contain valid items.");
                 foreach (var item in clipboard)
-                    pastedItems.Add(CollectionEditorCoordinator.WrapItemIfNeeded(CollectionEditorItemFactory.CreatePastedInstance(type, game, item), true));
+                    pastedItems.Add(CollectionEditorCoordinator.WrapItemIfNeeded(CollectionEditorItemFactory.CreatePastedInstance(type, game, item), true, formatProfile));
             }
             else
             {
@@ -89,7 +93,7 @@ namespace IndustrialPark.ArchiveEditors
                 if (clipboard == null)
                     throw new InvalidOperationException("Clipboard does not contain valid items.");
                 foreach (var item in clipboard)
-                    pastedItems.Add(CollectionEditorCoordinator.WrapItemIfNeeded(item, false));
+                    pastedItems.Add(CollectionEditorCoordinator.WrapItemIfNeeded(item, false, formatProfile));
             }
             return pastedItems;
         }

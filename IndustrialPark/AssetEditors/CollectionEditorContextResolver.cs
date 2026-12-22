@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using System;
@@ -58,6 +59,27 @@ internal static class CollectionEditorContextResolver
 
         if (provider?.GetService(typeof(ILinkContextProvider)) is ILinkContextProvider serviceContextProvider)
             return serviceContextProvider.GetLinkEditContext(null).Platform;
+
+        return null;
+    }
+
+    internal static FormatProfile ResolveFormatProfile(object instance)
+    {
+        if (instance is DynamicTypeDescriptor dtd && dtd.FormatProfile != null)
+            return dtd.FormatProfile;
+
+        if (instance is object[] array)
+        {
+            for (int i = 0; i < array.Length; i++)
+            {
+                if (array[i] is DynamicTypeDescriptor itemDtd && itemDtd.FormatProfile != null)
+                    return itemDtd.FormatProfile;
+            }
+        }
+
+        object target = MultiTargetEditorHelper.UnwrapTarget(instance);
+        if (target is AssetHost host)
+            return host.FormatProfile;
 
         return null;
     }

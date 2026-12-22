@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -13,11 +14,14 @@ namespace IndustrialPark.ArchiveEditors
     public partial class CollectionEditor : Form
     {
         public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner = null) =>
-            Get(game, null, type, items, options, owner);
+            Get(game, null, type, items, options, owner, null);
 
-        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner = null)
+        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner = null) =>
+            Get(game, platform, type, items, options, owner, null);
+
+        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, IWin32Window owner, FormatProfile formatProfile)
         {
-            using var editor = new CollectionEditor(game, platform, type, items, options);
+            using var editor = new CollectionEditor(game, platform, type, items, options, formatProfile);
             editor.ShowDialog(ModalOwnerResolver.Resolve(owner));
 
             if (editor.OK)
@@ -28,11 +32,12 @@ namespace IndustrialPark.ArchiveEditors
         private readonly GameVersion game;
         private readonly Type type;
         private readonly bool isGenericAssetData;
+        private readonly FormatProfile formatProfile;
 
         // all items, including those hidden by the search filter; listBoxItems only shows the filtered ones
         private readonly List<object> allItems = new List<object>();
 
-        private CollectionEditor(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        private CollectionEditor(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, FormatProfile formatProfile = null)
         {
             InitializeComponent();
 
@@ -49,6 +54,7 @@ namespace IndustrialPark.ArchiveEditors
 
             this.game = game;
             this.type = type;
+            this.formatProfile = formatProfile;
             AssetMetadataRegistration.EnsureRegistered();
             AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
             isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
@@ -88,7 +94,7 @@ namespace IndustrialPark.ArchiveEditors
                 listBoxItems.Items.Clear();
                 if (items != null)
                     foreach (var item in items)
-                        allItems.Add(WrapItemIfNeeded(item, isGenericAssetData));
+                        allItems.Add(WrapItemIfNeeded(item, isGenericAssetData, formatProfile));
                 if (allItems.Count > 0)
                     listBoxItems.Items.AddRange(allItems.ToArray());
             }
@@ -115,7 +121,7 @@ namespace IndustrialPark.ArchiveEditors
                 var newItem = CreateNewInstance();
                 if (newItem != null)
                 {
-                    var item = WrapItemIfNeeded(newItem, isGenericAssetData);
+                    var item = WrapItemIfNeeded(newItem, isGenericAssetData, formatProfile);
                     allItems.Add(item);
 
                     if (MatchesFilter(item, textBoxSearch.Text))
@@ -210,7 +216,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
-                var pastedItems = DeserializeItemsFromClipboard(type, game, Clipboard.GetText());
+                var pastedItems = DeserializeItemsFromClipboard(type, game, Clipboard.GetText(), formatProfile);
                 if (pastedItems.Count == 0)
                     return;
 
@@ -423,6 +429,9 @@ namespace IndustrialPark.ArchiveEditors
         internal static object WrapItemIfNeeded(object item, bool isGenericAssetData) =>
             CollectionEditorCoordinator.WrapItemIfNeeded(item, isGenericAssetData);
 
+        internal static object WrapItemIfNeeded(object item, bool isGenericAssetData, FormatProfile formatProfile) =>
+            CollectionEditorCoordinator.WrapItemIfNeeded(item, isGenericAssetData, formatProfile);
+
         internal static object UnwrapItemIfNeeded(object item) =>
             CollectionEditorCoordinator.UnwrapItemIfNeeded(item);
 
@@ -437,6 +446,9 @@ namespace IndustrialPark.ArchiveEditors
 
         internal static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText) =>
             CollectionEditorCoordinator.DeserializeItemsFromClipboard(type, game, clipboardText);
+
+        internal static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText, FormatProfile formatProfile) =>
+            CollectionEditorCoordinator.DeserializeItemsFromClipboard(type, game, clipboardText, formatProfile);
 
         private (object selected, bool ok) ChooseEnumValue(Type enumType, IEnumerable allowedValues)
         {
