@@ -46,7 +46,11 @@ namespace IndustrialPark.Randomizer
         {
             var hosts = new List<AssetHost>();
             foreach (var host in assetRepository.Hosts)
-                hosts.Add(EnsurePreferredHost(host));
+                hosts.Add(host);
+
+            for (int i = 0; i < hosts.Count; i++)
+                hosts[i] = EnsurePreferredHost(hosts[i]);
+
             return hosts;
         }
 
@@ -94,11 +98,12 @@ namespace IndustrialPark.Randomizer
             var result = new List<AssetHost>();
             foreach (var existing in assetRepository.Hosts)
             {
-                if (!predicate(existing))
-                    continue;
-
-                result.Add(EnsurePreferredHost(existing));
+                if (predicate(existing))
+                    result.Add(existing);
             }
+
+            for (int i = 0; i < result.Count; i++)
+                result[i] = EnsurePreferredHost(result[i]);
 
             return result;
         }
@@ -417,7 +422,11 @@ namespace IndustrialPark.Randomizer
                 return host;
 
             var preferred = CreateAssetHost(host.LegacyAsset);
-            return preferred.IsEvilHopBacked ? preferred : host;
+            if (!preferred.IsEvilHopBacked)
+                return host;
+
+            assetRepository.AddHost(preferred);
+            return preferred;
         }
 
         private AssetHost CreateAssetHost(IndustrialPark.Assets.Asset legacy)

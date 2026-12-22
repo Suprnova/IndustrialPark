@@ -323,11 +323,11 @@ public static class EvilHopStoragePolicy
 
     /// <summary>
     /// Determines whether an <see cref="AssetHost"/> may be promoted to EvilHop storage for callers
-    /// that accept both opted-in <see cref="SupportState.Typed"/> and <see cref="SupportState.Payload"/>
+    /// that accept opted-in <see cref="SupportState.Typed"/> and opted-in <see cref="SupportState.Payload"/>
     /// hosts (such as <c>RandomizableArchive</c>).
     /// Rejects <see cref="AssetKind.IsJspInfo"/>, unknown custom asset types,
-    /// <see cref="SupportState.Untyped"/>, and any <see cref="SupportState.Typed"/> kind that fails
-    /// <see cref="IsOptInKind"/>, while allowing <see cref="SupportState.Payload"/>.
+    /// <see cref="SupportState.Untyped"/>, non-opt-in <see cref="SupportState.Payload"/> types,
+    /// and any <see cref="SupportState.Typed"/> kind that fails <see cref="IsOptInKind"/>.
     /// </summary>
     public static bool ShouldPromoteToEvilHop(AssetHost host, GameVersion game)
     {
@@ -343,11 +343,11 @@ public static class EvilHopStoragePolicy
 
     /// <summary>
     /// Determines whether an <see cref="AssetKind"/> may be promoted to EvilHop storage for callers
-    /// that accept both opted-in <see cref="SupportState.Typed"/> and <see cref="SupportState.Payload"/>
+    /// that accept opted-in <see cref="SupportState.Typed"/> and opted-in <see cref="SupportState.Payload"/>
     /// hosts.
     /// Rejects <see cref="AssetKind.IsJspInfo"/>, unknown custom asset types,
-    /// <see cref="SupportState.Untyped"/>, and any <see cref="SupportState.Typed"/> kind that fails
-    /// <see cref="IsOptInKind"/>, while allowing <see cref="SupportState.Payload"/>.
+    /// <see cref="SupportState.Untyped"/>, non-opt-in <see cref="SupportState.Payload"/> types,
+    /// and any <see cref="SupportState.Typed"/> kind that fails <see cref="IsOptInKind"/>.
     /// </summary>
     public static bool ShouldPromoteToEvilHop(AssetKind assetKind, GameVersion game, short? dynamicVersion = null)
     {
@@ -375,7 +375,7 @@ public static class EvilHopStoragePolicy
 
         return support switch
         {
-            SupportState.Payload => true,
+            SupportState.Payload => IsOptInPayloadAssetType(assetKind.AssetType),
             SupportState.Typed => IsOptInKind(assetKind),
             _ => false
         };

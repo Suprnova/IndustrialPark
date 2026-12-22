@@ -257,10 +257,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             if (scoobyBoot)
             {
                 var theraHost = archive.GetAssetHost(theraId);
-                Assert.True(theraHost.TryGetEvilHopAsset<PayloadAsset>(out var payloadAsset));
-                using var ms = new MemoryStream();
-                payloadAsset.SaveTo(ms);
-                Assert.Equal(theraPayload, ms.ToArray());
+                Assert.False(theraHost.IsEvilHopBacked);
+                Assert.True(theraHost.TryGetPayloadBytes(out var actualTheraPayload));
+                Assert.Equal(theraPayload, actualTheraPayload);
             }
 
             return ReadDeterministicArchiveSnapshot(outPath, GameVersion.BFBB);
@@ -369,10 +368,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             Assert.Equal(expected.Name, actual.Name.ToArray());
 
             var streamHost = reloaded.GetAssetHost(expected.SoundAssetId);
-            Assert.True(streamHost.TryGetEvilHopAsset<PayloadAsset>(out var payloadAsset));
-            using var ms = new MemoryStream();
-            payloadAsset.SaveTo(ms);
-            Assert.Equal(originalStreamPayloads[expected.SoundAssetId], ms.ToArray());
+            Assert.False(streamHost.IsEvilHopBacked);
+            Assert.True(streamHost.TryGetPayloadBytes(out var actualStreamPayload));
+            Assert.Equal(originalStreamPayloads[expected.SoundAssetId], actualStreamPayload);
         }
     }
 

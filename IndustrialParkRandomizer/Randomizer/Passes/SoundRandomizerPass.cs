@@ -9,8 +9,7 @@ using static IndustrialPark.Randomizer.RandomizerHelper;
 namespace IndustrialPark.Randomizer
 {
     /// <summary>
-    /// Handles SoundInfo/SNDI randomization for GCN V2, typed SoundInfo headers,
-    /// and legacy SNDI fallback via <see cref="SoundInfoLegacyFallbackHelper"/>.
+    /// Handles SoundInfo/SNDI randomization for GCN V2 and typed SoundInfo headers.
     /// Strictly free of SharpDX and System.Windows.Forms dependencies.
     /// </summary>
     public sealed class SoundRandomizerPass
@@ -46,33 +45,11 @@ namespace IndustrialPark.Randomizer
                         modifiedHosts.Add(host);
                     }
                 }
-                else
-                {
-                    if (RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited, modifiedHosts))
-                    {
-                        result = true;
-                        modifiedHosts.Add(host);
-                    }
-                }
             }
 
             context.CommitAssetHosts(modifiedHosts);
             return result;
         }
-
-        internal bool RandomizeSoundInfoLegacyFallback(
-            AssetHost host,
-            bool mixTypes,
-            bool scoobyBoot,
-            bool limited,
-            List<AssetHost> modifiedHosts) =>
-            SoundInfoLegacyFallbackHelper.RandomizeSoundInfoLegacyFallback(
-                context,
-                host,
-                mixTypes,
-                scoobyBoot,
-                limited,
-                modifiedHosts);
 
         private bool RandomizeSoundInfoGcnV2(SoundInfoAsset sndi)
         {

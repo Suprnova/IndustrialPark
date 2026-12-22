@@ -171,10 +171,10 @@ public sealed class RandomizerMaterialColorTests : IDisposable
         emptyGeoHost.AssetPropertyChanged += _ => changedNotifications++;
         zeroMatHost.AssetPropertyChanged += _ => changedNotifications++;
 
-        Assert.True(emptyGeoHost.TryGetEvilHopAsset(out PayloadAsset emptyGeoPayloadBefore));
-        Assert.True(zeroMatHost.TryGetEvilHopAsset(out PayloadAsset zeroMatPayloadBefore));
-        byte[] beforeEmptyGeo = ReadPayloadBytes(emptyGeoPayloadBefore);
-        byte[] beforeZeroMat = ReadPayloadBytes(zeroMatPayloadBefore);
+        Assert.False(emptyGeoHost.IsEvilHopBacked);
+        Assert.False(zeroMatHost.IsEvilHopBacked);
+        Assert.True(emptyGeoHost.TryGetPayloadBytes(out byte[] beforeEmptyGeo));
+        Assert.True(zeroMatHost.TryGetPayloadBytes(out byte[] beforeZeroMat));
 
         bool colored = archive.ShuffleLevelModelMaterialColors(brightColors: true, strongColors: false);
 
@@ -185,10 +185,10 @@ public sealed class RandomizerMaterialColorTests : IDisposable
         Assert.Equal(referenceRandom.Next(), archiveRandom.Next());
 
         // Payloads must remain byte-identical.
-        Assert.True(archive.GetAssetHost(jspEmptyGeo.assetID).TryGetEvilHopAsset(out PayloadAsset emptyGeoPayloadAfter));
-        Assert.True(archive.GetAssetHost(jspZeroMat.assetID).TryGetEvilHopAsset(out PayloadAsset zeroMatPayloadAfter));
-        Assert.Equal(beforeEmptyGeo, ReadPayloadBytes(emptyGeoPayloadAfter));
-        Assert.Equal(beforeZeroMat, ReadPayloadBytes(zeroMatPayloadAfter));
+        Assert.True(archive.GetAssetHost(jspEmptyGeo.assetID).TryGetPayloadBytes(out byte[] afterEmptyGeo));
+        Assert.True(archive.GetAssetHost(jspZeroMat.assetID).TryGetPayloadBytes(out byte[] afterZeroMat));
+        Assert.Equal(beforeEmptyGeo, afterEmptyGeo);
+        Assert.Equal(beforeZeroMat, afterZeroMat);
     }
 
     [Fact]

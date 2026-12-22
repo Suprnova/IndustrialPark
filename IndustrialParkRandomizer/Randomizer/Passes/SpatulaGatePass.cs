@@ -8,8 +8,6 @@ using System.Numerics;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
-using LegacyBaseAsset = IndustrialPark.Assets.BaseAsset;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 
 namespace IndustrialPark.Randomizer
 {
@@ -207,7 +205,7 @@ namespace IndustrialPark.Randomizer
             if (!context.TryGetHost(assetID, out var host))
                 return;
 
-            context.TryMutateHost<EvilBaseAsset, LegacyBaseAsset>(
+            context.TryMutateHost<EvilBaseAsset>(
                 host,
                 evilBase =>
                 {
@@ -220,22 +218,6 @@ namespace IndustrialPark.Randomizer
                             changed = true;
                         }
                     }
-                    return changed;
-                },
-                legacyBase =>
-                {
-                    bool changed = false;
-                    var links = legacyBase.Links;
-                    for (int i = 0; i < links.Length; i++)
-                    {
-                        if (links[i].EventSendBFBB == BFBBEvent.GiveShinyObjects)
-                        {
-                            links[i].FloatParameter1 = shinyAmount;
-                            changed = true;
-                        }
-                    }
-                    if (changed)
-                        legacyBase.Links = links;
                     return changed;
                 });
         }
@@ -252,10 +234,9 @@ namespace IndustrialPark.Randomizer
         private static void SetPlaceableAssetModel(IRandomizerArchiveContext context, uint assetID, string modelName)
         {
             uint modelHash = BKDRHash.Calculate(modelName);
-            context.MutateHostById<EvilEntityAsset, LegacyEntityAsset>(
+            context.MutateHostById<EvilEntityAsset>(
                 assetID,
-                entity => entity.Physical.ModelId = new AssetId(modelHash),
-                legacyEntity => legacyEntity.Model = modelName);
+                entity => entity.Physical.ModelId = new AssetId(modelHash));
         }
     }
 }

@@ -6,7 +6,6 @@ using System;
 using System.Numerics;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 
 namespace IndustrialPark.Randomizer
 {
@@ -33,20 +32,12 @@ namespace IndustrialPark.Randomizer
             };
 
             var hosts = context.GetHostsByTypes(allowed);
-            return context.MutateHosts<EvilEntityAsset, LegacyEntityAsset>(
+            return context.MutateHosts<EvilEntityAsset>(
                 hosts,
                 (_, evilEntity) =>
                 {
                     var color = GetRandomColorVector(context.Random, brightColors, strongColors);
                     evilEntity.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, evilEntity.ColorMultiplier.A);
-                    return true;
-                },
-                (_, legacyEntity) =>
-                {
-                    var color = GetRandomColorVector(context.Random, brightColors, strongColors);
-                    legacyEntity.ColorRed = color.X;
-                    legacyEntity.ColorGreen = color.Y;
-                    legacyEntity.ColorBlue = color.Z;
                     return true;
                 });
         }
