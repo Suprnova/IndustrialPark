@@ -15,6 +15,7 @@ using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public sealed class RandomizerMenuServicesTests : IDisposable
 {
     private readonly string tempRoot = Path.Combine(Path.GetTempPath(), $"ip_rand_menu_tests_{Guid.NewGuid():N}");

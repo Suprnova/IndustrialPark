@@ -10,6 +10,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public sealed class AssetReferenceGridPaintAndTraversalTests
 {
     private sealed class StubArchiveContext(params uint[] presentAssetIds) : IArchiveContext

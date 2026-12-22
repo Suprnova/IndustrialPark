@@ -19,6 +19,7 @@ using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
 {
     private readonly string tempRoot = Path.Combine(Path.GetTempPath(), $"ip_rand_coord_tests_{Guid.NewGuid():N}");
