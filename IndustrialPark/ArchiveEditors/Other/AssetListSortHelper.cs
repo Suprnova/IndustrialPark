@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -8,6 +9,24 @@ public readonly record struct AssetSortState(int Column, bool ReverseSorting);
 
 public static class AssetListSortHelper
 {
+    [ThreadStatic]
+    private static long linkCountParseCount;
+
+    internal static long LinkCountParseCount => linkCountParseCount;
+
+    internal static void ResetLinkCountParseCount() => linkCountParseCount = 0;
+
+    public static int ParseLinkCount(string linksText)
+    {
+        linkCountParseCount++;
+        if (string.IsNullOrEmpty(linksText) || linksText == "-")
+            return -1;
+
+        return int.TryParse(linksText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count)
+            ? count
+            : -1;
+    }
+
     public static string StripSortIndicator(string columnHeader)
     {
         if (string.IsNullOrEmpty(columnHeader))
@@ -48,13 +67,37 @@ public static class AssetListSortHelper
         }
         else if (column == 4)
         {
-            int links1 = x.ColumnText == "-" ? -1 : Convert.ToInt32(x.ColumnText);
-            int links2 = y.ColumnText == "-" ? -1 : Convert.ToInt32(y.ColumnText);
-            comp = links1.CompareTo(links2);
+            comp = ParseLinkCount(x.ColumnText).CompareTo(ParseLinkCount(y.ColumnText));
         }
         else
         {
-            comp = string.Compare(x.ColumnText, y.ColumnText, StringComparison.CurrentCulture);
+            comp = string.Compare(x.ColumnText, y.ColumnText, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return reverseSorting ? -comp : comp;
+    }
+
+    internal static int CompareRows(AssetListRow x, AssetListRow y, int column, bool reverseSorting)
+    {
+        if (ReferenceEquals(x, y))
+            return 0;
+        if (x is null)
+            return reverseSorting ? 1 : -1;
+        if (y is null)
+            return reverseSorting ? -1 : 1;
+
+        int comp;
+        if (column == 1)
+        {
+            comp = x.AssetID.CompareTo(y.AssetID);
+        }
+        else if (column == 4)
+        {
+            comp = x.LinkCount.CompareTo(y.LinkCount);
+        }
+        else
+        {
+            comp = string.Compare(x.Texts[column], y.Texts[column], StringComparison.OrdinalIgnoreCase);
         }
 
         return reverseSorting ? -comp : comp;
