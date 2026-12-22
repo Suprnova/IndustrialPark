@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using EvilHop.Serialization;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Linq;
 using System.Reflection;
@@ -16,11 +17,11 @@ internal static class FormatProfileFieldPolicy
     private sealed record Rule(
         Func<FormatProfile, bool> IsPresent,
         Type OwnerType,
-        FrozenSet<string> HiddenProperties)
-    {
-        public bool AppliesTo(Type ownerType, FormatProfile profile) =>
-            !IsPresent(profile) && OwnerType.IsAssignableFrom(ownerType);
-    }
+        FrozenSet<string> HiddenProperties);
+
+    internal const int MaxRulesForBitmask = sizeof(uint) * 8;
+
+    private static readonly ConcurrentDictionary<Type, Rule[]> ApplicableRulesByType = new();
 
     private static readonly Rule[] Rules =
     [
@@ -117,20 +118,120 @@ internal static class FormatProfileFieldPolicy
             CreateSet(nameof(Physical.INPCAsset.VillFlags), nameof(Physical.INPCAsset.PathAssetId)))
     ];
 
+    static FormatProfileFieldPolicy()
+    {
+        if (Rules.Length > MaxRulesForBitmask)
+        {
+            throw new InvalidOperationException(
+                $"{nameof(FormatProfileFieldPolicy)} defines {Rules.Length} rules, exceeding the {MaxRulesForBitmask}-bit hidden-rule mask capacity.");
+        }
+    }
+
+    internal static int RuleCount => Rules.Length;
+
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="profile"/> lacks <paramref name="propertyName"/>
     /// on <paramref name="ownerType"/>. A <see langword="null"/> profile hides nothing.
     /// </summary>
-    internal static bool IsHidden(Type ownerType, string propertyName, FormatProfile profile) =>
-        profile != null &&
-        Rules.Any(rule => rule.HiddenProperties.Contains(propertyName) && rule.AppliesTo(ownerType, profile));
+    internal static bool IsHidden(Type ownerType, string propertyName, FormatProfile profile)
+    {
+        if (profile == null || ownerType == null)
+            return false;
+
+        Rule[] applicable = GetApplicableRules(ownerType);
+        for (int i = 0; i < applicable.Length; i++)
+        {
+            Rule rule = applicable[i];
+            if (rule.HiddenProperties.Contains(propertyName) && !rule.IsPresent(profile))
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="profile"/> hides at least one property
     /// on <paramref name="ownerType"/>.
     /// </summary>
-    internal static bool HidesAnyProperty(Type ownerType, FormatProfile profile) =>
-        profile != null && Rules.Any(rule => rule.AppliesTo(ownerType, profile));
+    internal static bool HidesAnyProperty(Type ownerType, FormatProfile profile)
+    {
+        if (profile == null || ownerType == null)
+            return false;
+
+        Rule[] applicable = GetApplicableRules(ownerType);
+        for (int i = 0; i < applicable.Length; i++)
+        {
+            if (!applicable[i].IsPresent(profile))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Encodes the active hidden rules for <paramref name="ownerType"/> under <paramref name="profile"/>
+    /// into a bitmask. Returns <c>0</c> when <paramref name="profile"/> is <see langword="null"/> or hides nothing.
+    /// </summary>
+    internal static uint GetHiddenRuleMask(Type ownerType, FormatProfile profile)
+    {
+        if (profile == null || ownerType == null)
+            return 0;
+
+        Rule[] applicable = GetApplicableRules(ownerType);
+        uint mask = 0;
+        for (int i = 0; i < applicable.Length; i++)
+        {
+            if (!applicable[i].IsPresent(profile))
+                mask |= 1u << i;
+        }
+
+        return mask;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when any rule enabled in <paramref name="hiddenRuleMask"/>
+    /// for <paramref name="ownerType"/> hides <paramref name="propertyName"/>.
+    /// </summary>
+    internal static bool IsHiddenByMask(Type ownerType, string propertyName, uint hiddenRuleMask)
+    {
+        if (hiddenRuleMask == 0 || ownerType == null)
+            return false;
+
+        Rule[] applicable = GetApplicableRules(ownerType);
+        for (int i = 0; i < applicable.Length; i++)
+        {
+            if ((hiddenRuleMask & (1u << i)) != 0 && applicable[i].HiddenProperties.Contains(propertyName))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static Rule[] GetApplicableRules(Type ownerType) =>
+        ApplicableRulesByType.GetOrAdd(ownerType, static type => BuildApplicableRules(type));
+
+    private static Rule[] BuildApplicableRules(Type ownerType)
+    {
+        int count = 0;
+        for (int i = 0; i < Rules.Length; i++)
+        {
+            if (Rules[i].OwnerType.IsAssignableFrom(ownerType))
+                count++;
+        }
+
+        if (count == 0)
+            return Array.Empty<Rule>();
+
+        var matches = new Rule[count];
+        int index = 0;
+        for (int i = 0; i < Rules.Length; i++)
+        {
+            if (Rules[i].OwnerType.IsAssignableFrom(ownerType))
+                matches[index++] = Rules[i];
+        }
+
+        return matches;
+    }
 
     private static FrozenSet<string> CreateSet(params string[] names) =>
         names.ToFrozenSet(StringComparer.Ordinal);

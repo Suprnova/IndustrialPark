@@ -673,6 +673,171 @@ public sealed class FormatProfileFieldPolicyTests
         Assert.Equal(0.5f, typedResult[0].PulseAddScale);
     }
 
+    [Fact]
+    public void FormatProfileFieldPolicy_BitmaskHelpers_MatchPolicyAndHandleNullInputs()
+    {
+        Assert.InRange(FormatProfileFieldPolicy.RuleCount, 1, FormatProfileFieldPolicy.MaxRulesForBitmask);
+
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(null, BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(SimpleObjectAsset), null));
+        Assert.False(FormatProfileFieldPolicy.IsHidden(null, nameof(EntityAsset.ColorMultiplier), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), null));
+        Assert.Equal(0u, FormatProfileFieldPolicy.GetHiddenRuleMask(null, BaseProfile));
+        Assert.Equal(0u, FormatProfileFieldPolicy.GetHiddenRuleMask(typeof(SimpleObjectAsset), null));
+        Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(null, nameof(EntityAsset.ColorMultiplier), 1u));
+        Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), 0u));
+
+        foreach (var row in PolicyTableRows())
+        {
+            Func<FormatProfile, FormatProfile> disableFlag = row.Data.Item2;
+            Func<FormatProfile, FormatProfile> enableFlag = row.Data.Item3;
+            object target = row.Data.Item4();
+            bool isPhysical = row.Data.Item5;
+            string[] expectedProperties = row.Data.Item6;
+
+            Type ownerType = isPhysical
+                ? TypeDescriptor.GetProperties(target.GetType())[nameof(EvilAsset.Physical)]!.PropertyType
+                : target.GetType();
+            FormatProfile offProfile = disableFlag(BaseProfile);
+            FormatProfile onProfile = enableFlag(BaseProfile);
+
+            uint offMask = FormatProfileFieldPolicy.GetHiddenRuleMask(ownerType, offProfile);
+            uint onMask = FormatProfileFieldPolicy.GetHiddenRuleMask(ownerType, onProfile);
+
+            Assert.NotEqual(0u, offMask);
+            Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(ownerType, offProfile));
+            Assert.Equal(FormatProfileFieldPolicy.HidesAnyProperty(ownerType, onProfile), onMask != 0u);
+
+            foreach (string propertyName in expectedProperties)
+            {
+                Assert.True(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, offProfile));
+                Assert.True(FormatProfileFieldPolicy.IsHiddenByMask(ownerType, propertyName, offMask));
+                Assert.False(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, onProfile));
+                Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(ownerType, propertyName, onMask));
+            }
+        }
+    }
+
+    [Fact]
+    public void EvilHopPhysicalTypeConverter_FilteredCache_ReusesInstanceAndInvalidatesOnClearAndRegistryVersionBump()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        EvilHopPhysicalTypeConverter.ClearCache();
+
+        FormatProfile fullProfile = BaseProfile with { EntityHasExtendedFields = true };
+        FormatProfile legacyProfile = BaseProfile with { EntityHasExtendedFields = false };
+
+        var entity = new SimpleObjectAsset();
+        DynamicTypeDescriptor offDescriptor = DynamicTypeDescriptor.Create(entity, legacyProfile);
+        object[] mixedDescriptors =
+        [
+            DynamicTypeDescriptor.Create(new SimpleObjectAsset(), fullProfile),
+            DynamicTypeDescriptor.Create(new SimpleObjectAsset(), legacyProfile)
+        ];
+
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(typeof(SimpleObjectAsset))[nameof(EvilAsset.Physical)]!;
+        var converter = new EvilHopPhysicalTypeConverter();
+        Attribute[] browsable = [BrowsableAttribute.Yes];
+        var singleOffContext = new TestTypeDescriptorContext(offDescriptor, physicalProp);
+        var mixedContext = new TestTypeDescriptorContext(mixedDescriptors, physicalProp);
+
+        // Act & Assert: filtered collection is cached and shared for equivalent hidden rule masks
+        PropertyDescriptorCollection filtered1 = converter.GetProperties(singleOffContext, entity.Physical, browsable);
+        PropertyDescriptorCollection filtered2 = converter.GetProperties(singleOffContext, entity.Physical, browsable);
+        PropertyDescriptorCollection filteredMixed = converter.GetProperties(mixedContext, entity.Physical, browsable);
+
+        Assert.Same(filtered1, filtered2);
+        Assert.Same(filtered1, filteredMixed);
+        Assert.Null(filtered1[nameof(Physical.IEntity.SurfaceId)]);
+        Assert.Null(filtered1[nameof(Physical.IEntity.SeeThroughSpeed)]);
+        Assert.Null(filtered1[nameof(Physical.IEntity.AnimListId)]);
+        string[] expectedNames = filtered1.Cast<PropertyDescriptor>().Select(static p => p.Name).ToArray();
+
+        // ClearCache invalidates both base and filtered caches
+        EvilHopPhysicalTypeConverter.ClearCache();
+        PropertyDescriptorCollection afterClear = converter.GetProperties(singleOffContext, entity.Physical, browsable);
+        Assert.NotSame(filtered1, afterClear);
+        Assert.Same(afterClear, converter.GetProperties(singleOffContext, entity.Physical, browsable));
+        Assert.Equal(expectedNames, afterClear.Cast<PropertyDescriptor>().Select(static p => p.Name).ToArray());
+
+        // Bumping AssetMetadataRegistry.Default.Version invalidates both base and filtered caches
+        long versionBefore = AssetMetadataRegistry.Default.Version;
+        AssetMetadataRegistry.Default.RegisterProperty(
+            typeof(FilteredCacheInvalidationMarker),
+            nameof(FilteredCacheInvalidationMarker.Marker),
+            new PropertyMetadataOverride { Category = "FilteredCacheInvalidation" });
+        Assert.True(AssetMetadataRegistry.Default.Version > versionBefore);
+
+        PropertyDescriptorCollection afterVersionBump = converter.GetProperties(singleOffContext, entity.Physical, browsable);
+        Assert.NotSame(afterClear, afterVersionBump);
+        Assert.Same(afterVersionBump, converter.GetProperties(singleOffContext, entity.Physical, browsable));
+        Assert.Equal(expectedNames, afterVersionBump.Cast<PropertyDescriptor>().Select(static p => p.Name).ToArray());
+    }
+
+    [Fact]
+    public void FormatProfileFieldPolicyAndConverter_SteadyState_AllocateZeroManagedBytes()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        FormatProfile fullProfile = BaseProfile with { EntityHasExtendedFields = true };
+        FormatProfile legacyProfile = BaseProfile with { EntityHasExtendedFields = false };
+
+        var entity = new SimpleObjectAsset();
+        DynamicTypeDescriptor onDescriptor = DynamicTypeDescriptor.Create(entity, fullProfile);
+        DynamicTypeDescriptor offDescriptor = DynamicTypeDescriptor.Create(entity, legacyProfile);
+
+        var multi50Descriptors = new object[50];
+        for (int i = 0; i < 49; i++)
+            multi50Descriptors[i] = DynamicTypeDescriptor.Create(new SimpleObjectAsset(), fullProfile);
+        multi50Descriptors[49] = DynamicTypeDescriptor.Create(new SimpleObjectAsset(), legacyProfile);
+
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(typeof(SimpleObjectAsset))[nameof(EvilAsset.Physical)]!;
+        var converter = new EvilHopPhysicalTypeConverter();
+        Attribute[] browsable = [BrowsableAttribute.Yes];
+        object physicalValue = entity.Physical;
+
+        var singleNoHiddenContext = new TestTypeDescriptorContext(onDescriptor, physicalProp);
+        var singleHiddenContext = new TestTypeDescriptorContext(offDescriptor, physicalProp);
+        var multi50HiddenContext = new TestTypeDescriptorContext(multi50Descriptors, physicalProp);
+
+        // Act & Assert
+        AllocationAssert.ZeroBytes(() =>
+        {
+            Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(typeof(Physical.IEntity), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(Physical.IEntity), fullProfile));
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            Assert.True(FormatProfileFieldPolicy.IsHidden(typeof(Physical.IEntity), nameof(Physical.IEntity.SurfaceId), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(Physical.IEntity), nameof(Physical.IEntity.SurfaceId), fullProfile));
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            PropertyDescriptorCollection props = converter.GetProperties(singleNoHiddenContext, physicalValue, browsable);
+            Assert.NotNull(props[nameof(Physical.IEntity.SurfaceId)]);
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            PropertyDescriptorCollection props = converter.GetProperties(singleHiddenContext, physicalValue, browsable);
+            Assert.Null(props[nameof(Physical.IEntity.SurfaceId)]);
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            PropertyDescriptorCollection props = converter.GetProperties(multi50HiddenContext, physicalValue, browsable);
+            Assert.Null(props[nameof(Physical.IEntity.SurfaceId)]);
+        });
+    }
+
+    private sealed class FilteredCacheInvalidationMarker
+    {
+        public int Marker { get; set; }
+    }
+
     private static PropertyDescriptorCollection GetTargetProperties(object target, FormatProfile profile, bool isPhysical)
     {
         DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(target, profile);
