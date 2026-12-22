@@ -112,6 +112,15 @@ public class AssetSelectionManager
         return true;
     }
 
+    public bool IsSelected(AssetHost host) =>
+        host != null && selectedHosts.Contains(host);
+
+    public void Select(AssetHost host)
+    {
+        if (SelectHostCore(host))
+            NotifySelectionChanged();
+    }
+
     public void SetSelected(params IEnumerable<AssetHost> hosts)
     {
         if (hosts == null)

@@ -1479,4 +1479,271 @@ public class ArchiveEventSyncCoordinatorTests
         Assert.Equal(2, refreshedCount);
         Assert.Equal(0, allocBytes);
     }
+
+    [Fact]
+    public void SetAssetData_PreservesIsInvisibleForHiddenAndVisibleHosts()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+
+            // EvilHop-backed hosts (hidden and visible)
+            AssetHost evilHidden = AddTestHost(archive, "mrkr_hidden");
+            evilHidden.IsInvisible = true;
+            AssetHost evilVisible = AddTestHost(archive, "mrkr_visible");
+            evilVisible.IsInvisible = false;
+
+            // Legacy-backed hosts (hidden and visible)
+            var legacyHiddenAsset = new DynaGObjectTeleport("TELEPORT_HIDDEN", 0x10000001u);
+            archive.AddNewAsset(legacyHiddenAsset, layer);
+            AssetHost legacyHidden = archive.GetHost(legacyHiddenAsset.assetID);
+            legacyHidden.IsInvisible = true;
+
+            var legacyVisibleAsset = new DynaGObjectTeleport("TELEPORT_VISIBLE", 0x10000002u);
+            archive.AddNewAsset(legacyVisibleAsset, layer);
+            AssetHost legacyVisible = archive.GetHost(legacyVisibleAsset.assetID);
+            legacyVisible.IsInvisible = false;
+
+            archive.SetAssetData(evilHidden.AssetID, evilHidden.ToAssetRecord().Data, archive.Game, archive.Platform);
+            archive.SetAssetData(evilVisible.AssetID, evilVisible.ToAssetRecord().Data, archive.Game, archive.Platform);
+            archive.SetAssetData(legacyHidden.AssetID, legacyHidden.ToAssetRecord().Data, archive.Game, archive.Platform);
+            archive.SetAssetData(legacyVisible.AssetID, legacyVisible.ToAssetRecord().Data, archive.Game, archive.Platform);
+
+            AssetHost replacedEvilHidden = archive.GetHost(evilHidden.AssetID);
+            AssetHost replacedEvilVisible = archive.GetHost(evilVisible.AssetID);
+            AssetHost replacedLegacyHidden = archive.GetHost(legacyHidden.AssetID);
+            AssetHost replacedLegacyVisible = archive.GetHost(legacyVisible.AssetID);
+
+            Assert.NotSame(evilHidden, replacedEvilHidden);
+            Assert.NotSame(evilVisible, replacedEvilVisible);
+            Assert.NotSame(legacyHidden, replacedLegacyHidden);
+            Assert.NotSame(legacyVisible, replacedLegacyVisible);
+
+            Assert.True(replacedEvilHidden.IsInvisible);
+            Assert.False(replacedEvilVisible.IsInvisible);
+            Assert.True(replacedLegacyHidden.IsInvisible);
+            Assert.False(replacedLegacyVisible.IsInvisible);
+
+            if (replacedLegacyHidden.LegacyAsset != null)
+                Assert.True(replacedLegacyHidden.LegacyAsset.isInvisible);
+            if (replacedLegacyVisible.LegacyAsset != null)
+                Assert.False(replacedLegacyVisible.LegacyAsset.isInvisible);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_DataSwapRestoresSelectionOnReplacementHostWithoutStaleReferences()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var selectionManager = new AssetSelectionManager();
+            var events = new List<string>();
+            bool isDataSwap = false;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, assetId, added, _) =>
+                    {
+                        if (assetId.HasValue && added.HasValue)
+                            events.Add(added.Value ? $"notify-add:{assetId.Value:X8}" : $"notify-remove:{assetId.Value:X8}");
+                    },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = action => action(),
+                    IsArchiveActive = _ => true,
+                    IsAssetDataSwap = (_, _) => isDataSwap,
+                    IsHostSelected = selectionManager.IsSelected,
+                    SelectHost = host =>
+                    {
+                        events.Add($"select:{host.AssetID:X8}");
+                        selectionManager.Select(host);
+                    },
+                    UnselectHost = host =>
+                    {
+                        events.Add($"unselect:{host.AssetID:X8}");
+                        selectionManager.Unselect(host);
+                    },
+                });
+
+            AssetHost originalHost = AddTestHost(archive, "mrkr_swap_select");
+            selectionManager.SetSelected(originalHost);
+            Assert.True(selectionManager.IsSelected(originalHost));
+            events.Clear();
+
+            isDataSwap = true;
+            archive.SetAssetData(originalHost.AssetID, originalHost.ToAssetRecord().Data, archive.Game, archive.Platform);
+            isDataSwap = false;
+
+            AssetHost replacementHost = archive.GetHost(originalHost.AssetID);
+            Assert.NotSame(originalHost, replacementHost);
+
+            Assert.False(originalHost.IsSelected);
+            Assert.False(selectionManager.IsSelected(originalHost));
+            Assert.True(replacementHost.IsSelected);
+            Assert.True(selectionManager.IsSelected(replacementHost));
+
+            AssetHost selected = Assert.Single(selectionManager.SelectedHosts);
+            Assert.Same(replacementHost, selected);
+            Assert.Equal(1, selectionManager.SelectedAssetCount);
+
+            int selectIndex = events.IndexOf($"select:{originalHost.AssetID:X8}");
+            int notifyAddIndex = events.IndexOf($"notify-add:{originalHost.AssetID:X8}");
+            Assert.True(selectIndex >= 0);
+            Assert.True(notifyAddIndex > selectIndex);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_DataSwapPreservesMultiSelection()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var selectionManager = new AssetSelectionManager();
+            bool isDataSwap = false;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, _, _, _) => { },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = action => action(),
+                    IsArchiveActive = _ => true,
+                    IsAssetDataSwap = (_, _) => isDataSwap,
+                    IsHostSelected = selectionManager.IsSelected,
+                    SelectHost = selectionManager.Select,
+                    UnselectHost = selectionManager.Unselect,
+                });
+
+            AssetHost host1 = AddTestHost(archive, "mrkr_multi_1");
+            AssetHost host2 = AddTestHost(archive, "mrkr_multi_2");
+            selectionManager.SetSelected(host1, host2);
+
+            isDataSwap = true;
+            archive.SetAssetData(host1.AssetID, host1.ToAssetRecord().Data, archive.Game, archive.Platform);
+            isDataSwap = false;
+
+            AssetHost replacedHost1 = archive.GetHost(host1.AssetID);
+            Assert.NotSame(host1, replacedHost1);
+            Assert.Equal(2, selectionManager.SelectedAssetCount);
+            Assert.True(selectionManager.IsSelected(replacedHost1));
+            Assert.True(selectionManager.IsSelected(host2));
+            Assert.False(selectionManager.IsSelected(host1));
+            Assert.Contains(replacedHost1, selectionManager.SelectedHosts);
+            Assert.Contains(host2, selectionManager.SelectedHosts);
+            Assert.DoesNotContain(host1, selectionManager.SelectedHosts);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WireArchiveSubscriptions_DataSwapKeepsUnselectedUnselectedAndHandlesNonSwapRemoval()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
+            var autocompleteTracker = new AssetAutocompleteTracker();
+            var selectionManager = new AssetSelectionManager();
+            bool isArchiveActive = true;
+            bool isDataSwap = false;
+
+            ArchiveSubscriptionCoordinator.WireArchiveSubscriptions(
+                archive,
+                subscriptions,
+                autocompleteTracker,
+                new ArchiveEventSyncAdapters
+                {
+                    InitializeAutocompleteNames = _ => { },
+                    NotifyArchiveStateChanged = (_, _, _, _) => { },
+                    RecordTransformMutation = (_, _) => { },
+                    RunOnUiThread = action => action(),
+                    IsArchiveActive = _ => isArchiveActive,
+                    IsAssetDataSwap = (_, _) => isDataSwap,
+                    IsHostSelected = selectionManager.IsSelected,
+                    SelectHost = selectionManager.Select,
+                    UnselectHost = selectionManager.Unselect,
+                });
+
+            // 1. Unselected swapped host stays unselected
+            AssetHost unselectedHost = AddTestHost(archive, "mrkr_unselected");
+            isDataSwap = true;
+            archive.SetAssetData(unselectedHost.AssetID, unselectedHost.ToAssetRecord().Data, archive.Game, archive.Platform);
+            isDataSwap = false;
+
+            AssetHost replacedUnselected = archive.GetHost(unselectedHost.AssetID);
+            Assert.NotSame(unselectedHost, replacedUnselected);
+            Assert.False(replacedUnselected.IsSelected);
+            Assert.False(selectionManager.IsSelected(replacedUnselected));
+            Assert.Empty(selectionManager.SelectedHosts);
+
+            // 2. Non-swap removal unselects host and re-adding the same ID does not select it
+            AssetHost removedHost = AddTestHost(archive, "mrkr_removed");
+            AssetRecord removedRecord = removedHost.ToAssetRecord();
+            selectionManager.SetSelected(removedHost);
+
+            archive.RemoveAsset(removedHost.AssetID);
+            Assert.False(removedHost.IsSelected);
+            Assert.Empty(selectionManager.SelectedHosts);
+
+            AssetHost readdedHost = archive.ImportAssetHosts([removedRecord], 0, overwrite: true)[0];
+            Assert.False(readdedHost.IsSelected);
+            Assert.False(selectionManager.IsSelected(readdedHost));
+            Assert.Empty(selectionManager.SelectedHosts);
+
+            // 3. Swap removal without matching HostAdded clears selection immediately,
+            //    and a subsequent non-swap removal clears any stale pending ID.
+            AssetHost staleSwapHost = AddTestHost(archive, "mrkr_stale_swap");
+            AssetRecord staleSwapRecord = staleSwapHost.ToAssetRecord();
+            selectionManager.SetSelected(staleSwapHost);
+
+            isDataSwap = true;
+            archive.RemoveAsset(staleSwapHost.AssetID);
+            isDataSwap = false;
+
+            Assert.False(staleSwapHost.IsSelected);
+            Assert.Empty(selectionManager.SelectedHosts);
+
+            // Re-insert while inactive so pending ID is not consumed by HostAdded,
+            // then remove as a non-swap while active to clear the stale pending ID.
+            isArchiveActive = false;
+            archive.ImportAssetHosts([staleSwapRecord], 0, overwrite: true);
+            isArchiveActive = true;
+            archive.RemoveAsset(staleSwapRecord.AssetID);
+
+            AssetHost laterHost = archive.ImportAssetHosts([staleSwapRecord], 0, overwrite: true)[0];
+            Assert.False(laterHost.IsSelected);
+            Assert.False(selectionManager.IsSelected(laterHost));
+            Assert.Empty(selectionManager.SelectedHosts);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }

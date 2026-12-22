@@ -876,6 +876,7 @@ public class Archive : IDisposable
         try
         {
             var newHost = CreateAssetHostForStorage(record, testBuild: false, out _);
+            newHost.IsInvisible = existingHost.IsInvisible;
             assetRepository.AddHost(newHost);
         }
         catch (Exception e)
