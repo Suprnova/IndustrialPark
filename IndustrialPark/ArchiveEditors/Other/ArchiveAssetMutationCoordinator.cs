@@ -217,6 +217,9 @@ public static class ArchiveAssetMutationCoordinator
         if (record == null)
             return null;
 
+        if (!targetArchive.AutoLayers && (selectedLayerIndex < 0 || selectedLayerIndex >= targetArchive.LayerCount))
+            return null;
+
         using (beginTransactionScope?.Invoke())
         {
             return targetArchive.AddNewAssetHost(record, selectedLayerIndex);
@@ -246,7 +249,6 @@ public static class ArchiveAssetMutationCoordinator
         if (host == null)
             return null;
 
-        var oldLayer = targetArchive.GetLayerFromAssetID(host.AssetID);
         var oldAssetID = host.AssetID;
 
         AssetRecord record = ArchiveEditorPromptWorkflows.ResolveAssetHeaderWithArchiveGuard(
@@ -260,6 +262,11 @@ public static class ArchiveAssetMutationCoordinator
 
         if (record == null)
             return null;
+
+        if (!targetArchive.ContainsAsset(oldAssetID))
+            return null;
+
+        int oldLayer = targetArchive.GetLayerFromAssetID(oldAssetID);
 
         IEnumerable<Archive> referenceArchives = getReferenceArchives?.Invoke();
         AssetHost updatedHost;

@@ -265,6 +265,31 @@ public partial class ArchiveEditor
         }
     }
 
+    internal static List<TEditor> FilterEligibleReferenceEditors<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, bool> hasArchive,
+        Func<TEditor, bool> isDisposed,
+        Func<TEditor, bool> isDisposing,
+        Func<TEditor, bool> isBusyOrClosing)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(hasArchive);
+        ArgumentNullException.ThrowIfNull(isDisposed);
+        ArgumentNullException.ThrowIfNull(isDisposing);
+        ArgumentNullException.ThrowIfNull(isBusyOrClosing);
+
+        if (editors == null)
+            return [];
+
+        return editors
+            .Where(editor => editor != null
+                && hasArchive(editor)
+                && !isDisposed(editor)
+                && !isDisposing(editor)
+                && !isBusyOrClosing(editor))
+            .ToList();
+    }
+
     internal static AssetHost ApplyHeaderEditRecord(
         Archive archive,
         uint oldAssetID,
@@ -317,7 +342,12 @@ public partial class ArchiveEditor
                 updateReferences: UpdateReferencesOnCopy,
                 getReferenceArchives: () =>
                 {
-                    openEditors = Program.ArchiveEditors.Where(ae => ae?.archive != null).ToList();
+                    openEditors = FilterEligibleReferenceEditors(
+                        Program.ArchiveEditors,
+                        ae => ae.archive != null,
+                        ae => ae.IsDisposed,
+                        ae => ae.Disposing,
+                        ae => ae.IsBusyOrClosing);
                     return openEditors.Select(ae => ae.archive);
                 },
                 beginPropertyChangeBatchForArchive: target =>

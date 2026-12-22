@@ -431,4 +431,159 @@ public class ArchiveAssetMutationCoordinatorTests
             archive.Dispose();
         }
     }
+
+    private sealed record FakeReferenceEditor(
+        string Name,
+        bool HasArchive,
+        bool IsDisposed,
+        bool IsDisposing,
+        bool IsBusyOrClosing);
+
+    [Fact]
+    public void ExecuteHeaderEdit_AbortsWithoutMutatingWhenAssetRemovedDuringDialog()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            AssetHost marker = AddMarkerHost(archive, "REMOVE_DURING_EDIT");
+            uint oldId = marker.AssetID;
+
+            int txCount = 0;
+            int getRefArchivesCount = 0;
+
+            HeaderEditResult? result = ArchiveAssetMutationCoordinator.ExecuteHeaderEdit(
+                archive,
+                marker,
+                canContinue: () => true,
+                showInitialHeaderDialog: initial =>
+                {
+                    archive.RemoveAsset(oldId, false);
+                    return initial with { AssetName = "SHOULD_NOT_APPLY" };
+                },
+                showOverwriteDialog: _ => DialogResult.Cancel,
+                showRetryHeaderDialog: r => r,
+                confirmAssetType: _ => true,
+                beginTransactionScope: () => { txCount++; return new ActionDisposable(() => { }); },
+                updateReferences: true,
+                getReferenceArchives: () => { getRefArchivesCount++; return [archive]; });
+
+            Assert.Null(result);
+            Assert.Equal(0, txCount);
+            Assert.Equal(0, getRefArchivesCount);
+            Assert.Equal(0, archive.AssetCount);
+            Assert.False(archive.ContainsAsset(oldId));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ExecuteHeaderEdit_UsesPostModalLayerIndexWhenAssetMovedDuringDialog()
+    {
+        var archive = CreateArchive(autoLayers: false);
+        try
+        {
+            int layer0 = archive.AddLayer(LayerType.Default);
+            int layer1 = archive.AddLayer(LayerType.Default);
+
+            var initialRecord = new AssetRecord("MOVE_DURING_EDIT", new AssetKind(AssetType.Marker), AssetFlags.None, [1, 2, 3, 4], archive.Game, archive.Platform);
+            AssetHost marker = archive.ImportAssetHosts([initialRecord], layer0, overwrite: true)[0];
+            uint oldId = marker.AssetID;
+            const uint newId = 0x77009999u;
+            Assert.Equal(layer0, archive.GetLayerFromAssetID(oldId));
+
+            HeaderEditResult? result = ArchiveAssetMutationCoordinator.ExecuteHeaderEdit(
+                archive,
+                marker,
+                canContinue: () => true,
+                showInitialHeaderDialog: record =>
+                {
+                    archive.RemoveAsset(oldId, false);
+                    archive.ImportAssetHosts([record], layer1, overwrite: true);
+                    Assert.Equal(layer1, archive.GetLayerFromAssetID(oldId));
+                    return record with { AssetID = newId, AssetName = "MOVED_AND_EDITED" };
+                },
+                showOverwriteDialog: _ => DialogResult.Cancel,
+                showRetryHeaderDialog: r => r,
+                confirmAssetType: _ => true,
+                beginTransactionScope: () => new ActionDisposable(() => { }));
+
+            Assert.NotNull(result);
+            Assert.Equal(oldId, result.Value.OldAssetID);
+            Assert.Equal(newId, result.Value.UpdatedHost.AssetID);
+            Assert.False(archive.ContainsAsset(oldId));
+            Assert.True(archive.ContainsAsset(newId));
+            Assert.Equal(layer1, archive.GetLayerFromAssetID(newId));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ExecuteImportAsset_AbortsWithoutMutatingWhenManualLayerRemovedDuringDialog()
+    {
+        var manualArchive = CreateArchive(autoLayers: false);
+        try
+        {
+            _ = manualArchive.AddLayer(LayerType.Default);
+            int layer1 = manualArchive.AddLayer(LayerType.Default);
+
+            var record = new AssetRecord("STALE_LAYER_IMPORT", new AssetKind(AssetType.Marker), AssetFlags.None, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+            int txCount = 0;
+
+            AssetHost imported = ArchiveAssetMutationCoordinator.ExecuteImportAsset(
+                manualArchive,
+                selectedLayerIndex: layer1,
+                canContinue: () => true,
+                showInitialHeaderDialog: () =>
+                {
+                    manualArchive.RemoveLayer(layer1);
+                    return record;
+                },
+                showOverwriteDialog: _ => DialogResult.Cancel,
+                showRetryHeaderDialog: r => r,
+                confirmAssetType: _ => true,
+                beginTransactionScope: () => { txCount++; return new ActionDisposable(() => { }); });
+
+            Assert.Null(imported);
+            Assert.Equal(0, txCount);
+            Assert.Equal(0, manualArchive.AssetCount);
+            Assert.False(manualArchive.ContainsAsset(record.AssetID));
+        }
+        finally
+        {
+            manualArchive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void FilterEligibleReferenceEditors_ExcludesNullNoArchiveDisposedDisposingAndBusyEditors()
+    {
+        Assert.Empty(ArchiveEditor.FilterEligibleReferenceEditors<FakeReferenceEditor>(
+            null,
+            e => e.HasArchive,
+            e => e.IsDisposed,
+            e => e.IsDisposing,
+            e => e.IsBusyOrClosing));
+
+        var eligible1 = new FakeReferenceEditor("eligible1", HasArchive: true, IsDisposed: false, IsDisposing: false, IsBusyOrClosing: false);
+        var noArchive = new FakeReferenceEditor("noArchive", HasArchive: false, IsDisposed: false, IsDisposing: false, IsBusyOrClosing: false);
+        var disposed = new FakeReferenceEditor("disposed", HasArchive: true, IsDisposed: true, IsDisposing: false, IsBusyOrClosing: false);
+        var disposing = new FakeReferenceEditor("disposing", HasArchive: true, IsDisposed: false, IsDisposing: true, IsBusyOrClosing: false);
+        var busy = new FakeReferenceEditor("busy", HasArchive: true, IsDisposed: false, IsDisposing: false, IsBusyOrClosing: true);
+        var eligible2 = new FakeReferenceEditor("eligible2", HasArchive: true, IsDisposed: false, IsDisposing: false, IsBusyOrClosing: false);
+
+        List<FakeReferenceEditor> filtered = ArchiveEditor.FilterEligibleReferenceEditors(
+            [null, eligible1, noArchive, disposed, disposing, busy, eligible2],
+            e => e.HasArchive,
+            e => e.IsDisposed,
+            e => e.IsDisposing,
+            e => e.IsBusyOrClosing);
+
+        Assert.Equal([eligible1, eligible2], filtered);
+    }
 }
