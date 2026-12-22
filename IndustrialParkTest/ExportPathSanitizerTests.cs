@@ -391,6 +391,116 @@ public class ExportPathSanitizerTests
         }
     }
 
+    [Theory]
+    [InlineData(@"[PLAT] \..\..\canary_traversal")]
+    [InlineData("[TEXT] ../../canary_traversal")]
+    [InlineData("[PLAT] CON")]
+    [InlineData("   ")]
+    [InlineData("")]
+    public void CombineSafePath_DebugBuildDumpSuffixes_ConfinesPathsAndPreservesSuffixes(string rawAssetName)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "ip-build-test-out-" + Guid.NewGuid().ToString("N"));
+        string fullFolder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string fullFolderPrefix = fullFolder + Path.DirectorySeparatorChar;
+
+        foreach (string suffix in new[] { " correct", " incorct" })
+        {
+            string result = ExportPathSanitizer.CombineSafePath(folder, rawAssetName, suffix);
+            string fullResult = Path.GetFullPath(result);
+            string fileName = Path.GetFileName(fullResult);
+
+            Assert.StartsWith(fullFolderPrefix, fullResult, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(fullFolder, Path.GetDirectoryName(fullResult), StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("..", fileName, StringComparison.Ordinal);
+            Assert.DoesNotContain('/', fileName);
+            Assert.DoesNotContain('\\', fileName);
+            Assert.DoesNotContain(':', fileName);
+            Assert.EndsWith(suffix, fileName, StringComparison.Ordinal);
+            Assert.True(fileName.Length <= ExportPathSanitizer.DefaultMaxFileNameLength);
+            Assert.False(ExportPathSanitizer.IsReservedWindowsDeviceName(fileName));
+        }
+    }
+
+    [Fact]
+    public void CombineSafePath_DebugBuildDumpSuffixes_TruncatesOverlongNamesWhilePreservingSuffixes()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "ip-build-test-out-long-" + Guid.NewGuid().ToString("N"));
+        string fullFolder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string overlongAssetName = "[PLAT] " + new string('a', 300);
+
+        foreach (string suffix in new[] { " correct", " incorct" })
+        {
+            string result = ExportPathSanitizer.CombineSafePath(folder, overlongAssetName, suffix);
+            string fullResult = Path.GetFullPath(result);
+            string fileName = Path.GetFileName(fullResult);
+
+            Assert.Equal(fullFolder, Path.GetDirectoryName(fullResult), StringComparer.OrdinalIgnoreCase);
+            Assert.EndsWith(suffix, fileName, StringComparison.Ordinal);
+            Assert.True(fileName.Length <= ExportPathSanitizer.DefaultMaxFileNameLength);
+        }
+    }
+
+#if DEBUG
+    [Fact]
+    public void AssetService_ConvertRecordToAsset_ConfinesDebugBuildDumpPathsInsideBuildTestOut()
+    {
+        string canaryToken = "canary_traversal_" + Guid.NewGuid().ToString("N");
+        string traversalAssetName = $@"\..\..\{canaryToken}";
+
+        // Valid AssetTEXT payload ("ab") with non-zero trailing padding bytes so re-serialization mismatches.
+        byte[] mismatchedTextData = [2, 0, 0, 0, (byte)'a', (byte)'b', 0xFF, 0xFF];
+        byte[] expectedBuiltData = [2, 0, 0, 0, (byte)'a', (byte)'b', 0x00, 0x00];
+        var record = new AssetRecord
+        {
+            AssetID = AssetRecord.BKDRHash(traversalAssetName),
+            AssetType = AssetType.Text,
+            AssetName = traversalAssetName,
+            Data = mismatchedTextData,
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2,
+            FileSize = mismatchedTextData.Length
+        };
+
+        string assemblyDir = Path.GetDirectoryName(typeof(AssetService).Assembly.Location);
+        if (string.IsNullOrEmpty(assemblyDir))
+            assemblyDir = AppContext.BaseDirectory;
+        string buildTestOutDir = Path.Combine(assemblyDir, "build_test_out");
+        string fullBuildTestOutDir = Path.GetFullPath(buildTestOutDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string formattedName = $"[{record.AssetType}] {record.AssetName}";
+        string expectedCorrectPath = ExportPathSanitizer.CombineSafePath(buildTestOutDir, formattedName, " correct");
+        string expectedIncorrectPath = ExportPathSanitizer.CombineSafePath(buildTestOutDir, formattedName, " incorct");
+        string escapedCorrectPath = Path.GetFullPath(Path.Combine(buildTestOutDir, formattedName + " correct"));
+        string escapedIncorrectPath = Path.GetFullPath(Path.Combine(buildTestOutDir, formattedName + " incorct"));
+
+        try
+        {
+            Asset result = AssetService.ConvertRecordToAsset(record, testBuild: true, out AssetError error);
+
+            Assert.Equal(ErrorReason.CannotBuild, error.reason);
+            Assert.IsType<AssetGeneric>(result);
+            Assert.Equal(fullBuildTestOutDir, Path.GetDirectoryName(Path.GetFullPath(expectedCorrectPath)), StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(fullBuildTestOutDir, Path.GetDirectoryName(Path.GetFullPath(expectedIncorrectPath)), StringComparer.OrdinalIgnoreCase);
+            Assert.True(File.Exists(expectedCorrectPath));
+            Assert.True(File.Exists(expectedIncorrectPath));
+            Assert.False(File.Exists(escapedCorrectPath));
+            Assert.False(File.Exists(escapedIncorrectPath));
+            Assert.Equal(mismatchedTextData, File.ReadAllBytes(expectedCorrectPath));
+            Assert.Equal(expectedBuiltData, File.ReadAllBytes(expectedIncorrectPath));
+        }
+        finally
+        {
+            if (File.Exists(expectedCorrectPath))
+                File.Delete(expectedCorrectPath);
+            if (File.Exists(expectedIncorrectPath))
+                File.Delete(expectedIncorrectPath);
+            if (File.Exists(escapedCorrectPath))
+                File.Delete(escapedCorrectPath);
+            if (File.Exists(escapedIncorrectPath))
+                File.Delete(escapedIncorrectPath);
+        }
+    }
+#endif
+
     private sealed class NoopDisposable : IDisposable
     {
         public void Dispose() { }
