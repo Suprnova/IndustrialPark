@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark
 {
-    public partial class ProgressBar : Form, IProgressBar
+    public partial class ProgressBar : OwnerFocusForm, IProgressBar
     {
         private CancellationTokenSource cancellationTokenSource;
         private bool ownsCancellationTokenSource;

@@ -376,21 +376,17 @@ public partial class ArchiveEditor
 
     private sealed class WinFormsArchiveDisposalProgress(IWin32Window owner, string title) : IArchiveDisposalProgress
     {
-        private readonly ProgressBar progressBar = new(title);
+        private readonly WinFormsProgressBarAdapter progressBar = new(owner, title, cancellable: false);
 
         public void Initialize(int totalSteps) => progressBar.SetProgressBar(0, totalSteps, 1);
-        public void Show() => progressBar.Show(owner);
-        public void PerformStep() => progressBar.PerformStep();
-        public void Close()
+        public void Show() => progressBar.Show();
+        public void PerformStep()
         {
-            if (!progressBar.IsDisposed)
-                progressBar.Close();
+            progressBar.PerformStep();
+            progressBar.ShowIfDue();
         }
 
-        public void Dispose()
-        {
-            if (!progressBar.IsDisposed)
-                progressBar.Dispose();
-        }
+        public void Close() => progressBar.Close();
+        public void Dispose() => progressBar.Dispose();
     }
 }

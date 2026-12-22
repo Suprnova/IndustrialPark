@@ -3,8 +3,10 @@ using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -12,14 +14,24 @@ internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
 {
     private readonly IWin32Window owner;
     private readonly ProgressBar progressBar;
+    private readonly Timer showTimer;
+    private long dueAt = long.MaxValue;
     private bool closed;
 
-    public WinFormsProgressBarAdapter(IWin32Window owner, string title, bool cancellable)
+    public WinFormsProgressBarAdapter(IWin32Window owner, string title, bool cancellable, int showDelayMilliseconds = 500)
     {
         this.owner = owner;
         progressBar = new ProgressBar(title, cancellable);
         progressBar.CancelRequested += OnCancelRequested;
+
+        // Progress reported before the window is shown still needs a handle to reach it.
+        _ = progressBar.Handle;
+
+        showTimer = new Timer { Interval = showDelayMilliseconds };
+        showTimer.Tick += (_, _) => ShowNow();
     }
+
+    internal bool IsShown => progressBar.Visible;
 
     public event EventHandler CancelRequested;
 
@@ -45,15 +57,39 @@ internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
             progressBar.ReportProgress(progress);
     }
 
+    /// <summary>
+    /// Shows the progress window after a short delay, unless it is closed by then. Quick work would only make it flash.
+    /// </summary>
     public void Show()
     {
         if (closed || progressBar.IsDisposed)
             return;
 
-        if (owner is Control ownerControl && !ownerControl.IsDisposed && ownerControl.IsHandleCreated)
-            progressBar.Show(owner);
-        else
-            progressBar.Show();
+        dueAt = Environment.TickCount64 + showTimer.Interval;
+        showTimer.Start();
+    }
+
+    /// <summary>
+    /// Shows the progress window if its delay has passed. Work that keeps the UI thread busy calls this as it goes,
+    /// because the window can't appear by itself until that thread is free.
+    /// </summary>
+    public void ShowIfDue()
+    {
+        if (!closed && !IsShown && Environment.TickCount64 >= dueAt)
+            ShowNow();
+    }
+
+    private void ShowNow()
+    {
+        // Wait while the work asks the user something, or the progress window would cover the question.
+        if (Application.OpenForms.Cast<Form>().Any(form => form.Modal))
+            return;
+
+        showTimer.Stop();
+        if (closed || progressBar.IsDisposed)
+            return;
+
+        progressBar.ShowDrawn(ModalOwnerResolver.Resolve(owner) is Control { IsHandleCreated: true } visibleOwner ? visibleOwner : null);
     }
 
     public void Close()
@@ -62,6 +98,7 @@ internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
             return;
 
         closed = true;
+        showTimer.Dispose();
         if (!progressBar.IsDisposed)
             progressBar.Close();
     }
