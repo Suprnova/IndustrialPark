@@ -10,6 +10,12 @@ internal static class LiveFormGuard
     internal static bool IsLive(Control control) =>
         control != null && IsLiveState(true, control.IsDisposed, control.Disposing);
 
+    internal static bool IsHandleReadyState(bool hasInstance, bool isDisposed, bool disposing, bool isHandleCreated) =>
+        IsLiveState(hasInstance, isDisposed, disposing) && isHandleCreated;
+
+    internal static bool IsHandleReady(Control control) =>
+        control != null && IsHandleReadyState(true, control.IsDisposed, control.Disposing, control.IsHandleCreated);
+
     internal static bool TryGetLive<TControl>(TControl control, out TControl liveControl)
         where TControl : Control
     {

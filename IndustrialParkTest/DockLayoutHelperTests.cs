@@ -1,4 +1,5 @@
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using System.Drawing;
 using Xunit;
 
@@ -99,5 +100,173 @@ public class DockLayoutHelperTests
             scrollBarWidth: 17,
             maxHeight: 400);
         Assert.Equal(new Size(120 + 14 + 17 + 12, 400), tallSize);
+    }
+
+    [Fact]
+    public void TryEvaluatePointerInDockingZone_ReturnsFalseWithoutReadingBoundsWhenNotHandleReady()
+    {
+        var imaginary = new Rectangle(600, 0, 200, 500);
+        var docked = new Rectangle(500, 0, 300, 500);
+        bool cursorRead = false;
+        bool boundsRead = false;
+
+        // Form not handle-ready skips cursor and RectangleToScreen reads.
+        Assert.False(DockLayoutHelper.TryEvaluatePointerInDockingZone(
+            formHandleReady: false,
+            tabControlHandleReady: true,
+            hasDockedEditors: true,
+            getCursorPosition: () => { cursorRead = true; return new Point(550, 100); },
+            getDockedTabScreenBounds: () => { boundsRead = true; return docked; },
+            imaginary));
+        Assert.False(cursorRead);
+        Assert.False(boundsRead);
+
+        // tabControlRight not handle-ready skips cursor and RectangleToScreen reads.
+        Assert.False(DockLayoutHelper.TryEvaluatePointerInDockingZone(
+            formHandleReady: true,
+            tabControlHandleReady: false,
+            hasDockedEditors: true,
+            getCursorPosition: () => { cursorRead = true; return new Point(550, 100); },
+            getDockedTabScreenBounds: () => { boundsRead = true; return docked; },
+            imaginary));
+        Assert.False(cursorRead);
+        Assert.False(boundsRead);
+
+        // Both handle-ready evaluates docked bounds when non-empty and imaginary zone when empty.
+        Assert.True(DockLayoutHelper.TryEvaluatePointerInDockingZone(
+            formHandleReady: true,
+            tabControlHandleReady: true,
+            hasDockedEditors: true,
+            getCursorPosition: () => { cursorRead = true; return new Point(550, 100); },
+            getDockedTabScreenBounds: () => { boundsRead = true; return docked; },
+            imaginary));
+        Assert.True(cursorRead);
+        Assert.True(boundsRead);
+
+        boundsRead = false;
+        Assert.True(DockLayoutHelper.TryEvaluatePointerInDockingZone(
+            formHandleReady: true,
+            tabControlHandleReady: true,
+            hasDockedEditors: false,
+            getCursorPosition: () => new Point(650, 100),
+            getDockedTabScreenBounds: () => { boundsRead = true; return docked; },
+            imaginary));
+        Assert.False(boundsRead);
+    }
+
+    [Fact]
+    public void TryCaptureEmptyDockPanelBounds_RequiresHandleReadyControlsAndZeroDockedEditors()
+    {
+        var expectedBounds = new Rectangle(400, 50, 320, 600);
+        bool boundsRead = false;
+
+        Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formHandleReady: false,
+            tabControlHandleReady: true,
+            splitContainerLive: true,
+            dockedEditorsCount: 0,
+            () => { boundsRead = true; return expectedBounds; },
+            out _));
+        Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formHandleReady: true,
+            tabControlHandleReady: false,
+            splitContainerLive: true,
+            dockedEditorsCount: 0,
+            () => { boundsRead = true; return expectedBounds; },
+            out _));
+        Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formHandleReady: true,
+            tabControlHandleReady: true,
+            splitContainerLive: false,
+            dockedEditorsCount: 0,
+            () => { boundsRead = true; return expectedBounds; },
+            out _));
+        Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formHandleReady: true,
+            tabControlHandleReady: true,
+            splitContainerLive: true,
+            dockedEditorsCount: 1,
+            () => { boundsRead = true; return expectedBounds; },
+            out _));
+        Assert.False(boundsRead);
+
+        Assert.True(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formHandleReady: true,
+            tabControlHandleReady: true,
+            splitContainerLive: true,
+            dockedEditorsCount: 0,
+            () => { boundsRead = true; return expectedBounds; },
+            out Rectangle captured));
+        Assert.True(boundsRead);
+        Assert.Equal(expectedBounds, captured);
+    }
+
+    [Fact]
+    public void InternalEditor_ProcessDockingWindowMessage_SkipsDockingAndClearsStateWhenMainFormNotLive()
+    {
+        bool isInDockingZone = false;
+        bool queried = false;
+        bool dropped = false;
+
+        // Disposing/disposed MainForm skips WM_MOVING docking query and clears stale state.
+        isInDockingZone = true;
+        Assert.False(InternalEditor.ProcessDockingWindowMessage(
+            InternalEditor.WM_MOVING,
+            isDocked: false,
+            isMainFormLive: false,
+            ref isInDockingZone,
+            queryPointerInDockingZone: () => { queried = true; return true; },
+            onFormDropped: () => dropped = true));
+        Assert.False(isInDockingZone);
+        Assert.False(queried);
+        Assert.False(dropped);
+
+        // Live MainForm tracks WM_MOVING inside docking zone.
+        Assert.True(InternalEditor.ProcessDockingWindowMessage(
+            InternalEditor.WM_MOVING,
+            isDocked: false,
+            isMainFormLive: true,
+            ref isInDockingZone,
+            queryPointerInDockingZone: () => { queried = true; return true; },
+            onFormDropped: () => dropped = true));
+        Assert.True(isInDockingZone);
+        Assert.True(queried);
+        Assert.False(dropped);
+
+        // If MainForm begins disposing before WM_EXITSIZEMOVE, FormDropped is not raised and state resets.
+        Assert.False(InternalEditor.ProcessDockingWindowMessage(
+            InternalEditor.WM_EXITSIZEMOVE,
+            isDocked: false,
+            isMainFormLive: false,
+            ref isInDockingZone,
+            queryPointerInDockingZone: () => true,
+            onFormDropped: () => dropped = true));
+        Assert.False(isInDockingZone);
+        Assert.False(dropped);
+
+        // Live MainForm completes drag-and-drop on WM_EXITSIZEMOVE.
+        isInDockingZone = true;
+        Assert.True(InternalEditor.ProcessDockingWindowMessage(
+            InternalEditor.WM_EXITSIZEMOVE,
+            isDocked: false,
+            isMainFormLive: true,
+            ref isInDockingZone,
+            queryPointerInDockingZone: () => true,
+            onFormDropped: () => dropped = true));
+        Assert.False(isInDockingZone);
+        Assert.True(dropped);
+
+        // Already-docked editor ignores WM_MOVING and clears state.
+        queried = false;
+        isInDockingZone = true;
+        Assert.False(InternalEditor.ProcessDockingWindowMessage(
+            InternalEditor.WM_MOVING,
+            isDocked: true,
+            isMainFormLive: true,
+            ref isInDockingZone,
+            queryPointerInDockingZone: () => { queried = true; return true; },
+            onFormDropped: () => { }));
+        Assert.False(isInDockingZone);
+        Assert.False(queried);
     }
 }
