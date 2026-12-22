@@ -34,12 +34,25 @@ namespace IndustrialPark.ArchiveEditors
         private readonly bool isGenericAssetData;
         private readonly FormatProfile formatProfile;
 
+        internal const int SearchDebounceIntervalMs = 150;
+
         // all items, including those hidden by the search filter; listBoxItems only shows the filtered ones
         private readonly List<object> allItems = new List<object>();
+        private readonly CollectionEditorDisplayTextCache displayTextCache = new();
+        private readonly System.Windows.Forms.Timer searchDebounceTimer;
+        private readonly CollectionEditorSearchDebouncer searchDebouncer;
+        private bool isClosing;
 
         private CollectionEditor(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options, FormatProfile formatProfile = null)
         {
             InitializeComponent();
+
+            searchDebounceTimer = new System.Windows.Forms.Timer(components) { Interval = SearchDebounceIntervalMs };
+            searchDebouncer = new CollectionEditorSearchDebouncer(
+                new WinFormsSearchDebounceTimer(searchDebounceTimer),
+                ApplySearchFilter,
+                CanApplySearchFilter);
+            textBoxSearch.KeyDown += textBoxSearch_KeyDown;
 
             if (propertyGridItem is AssetReferencePropertyGrid refGrid)
             {
@@ -118,13 +131,15 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
+                FlushPendingSearch();
+
                 var newItem = CreateNewInstance();
                 if (newItem != null)
                 {
                     var item = WrapItemIfNeeded(newItem, isGenericAssetData, formatProfile);
                     allItems.Add(item);
 
-                    if (MatchesFilter(item, textBoxSearch.Text))
+                    if (CollectionEditorListOperations.MatchesFilter(item, textBoxSearch.Text, displayTextCache))
                     {
                         programaticallyChangingSelection = true;
                         listBoxItems.BeginUpdate();
@@ -174,9 +189,19 @@ namespace IndustrialPark.ArchiveEditors
 
             var visibleItems = CopyVisibleItems();
             var selectedIndices = CopySelectedIndices();
+            var removedItems = new List<object>(selectedIndices.Length);
+            for (int i = 0; i < selectedIndices.Length; i++)
+            {
+                int idx = selectedIndices[i];
+                if ((uint)idx < (uint)visibleItems.Count)
+                    removedItems.Add(visibleItems[idx]);
+            }
+
             CollectionEditorCoordinator.RemoveResult result = RemoveItems(allItems, visibleItems, selectedIndices);
             if (!result.Changed)
                 return;
+
+            displayTextCache.InvalidateRange(removedItems);
 
             programaticallyChangingSelection = true;
             listBoxItems.BeginUpdate();
@@ -197,6 +222,7 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             UpdatePropertyGridSelection();
+            FlushPendingSearch();
         }
 
         private void buttonCopy_Click(object sender, EventArgs e)
@@ -216,12 +242,14 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
+                FlushPendingSearch();
+
                 var pastedItems = DeserializeItemsFromClipboard(type, game, Clipboard.GetText(), formatProfile);
                 if (pastedItems.Count == 0)
                     return;
 
                 allItems.AddRange(pastedItems);
-                var visiblePasted = FilterItems(pastedItems, textBoxSearch.Text);
+                var visiblePasted = CollectionEditorListOperations.FilterItems(pastedItems, textBoxSearch.Text, displayTextCache);
                 if (visiblePasted.Count == 0)
                     return;
 
@@ -264,6 +292,7 @@ namespace IndustrialPark.ArchiveEditors
 
             listBoxItems.Items[index1] = visibleItems[index1];
             listBoxItems.Items[index2] = visibleItems[index2];
+            FlushPendingSearch();
         }
 
         internal readonly record struct ReorderResult(bool Changed, IReadOnlyList<int> NewSelectedIndices);
@@ -294,13 +323,75 @@ namespace IndustrialPark.ArchiveEditors
             bool moveUp) =>
             CollectionEditorCoordinator.ReorderItems(allItems, visibleItems, selectedVisibleIndices, moveUp);
 
-        private void textBoxSearch_TextChanged(object sender, EventArgs e)
+        internal bool CanApplySearchFilter() =>
+            !IsDisposed &&
+            !Disposing &&
+            !isClosing &&
+            allItems != null &&
+            textBoxSearch is { IsDisposed: false, Disposing: false } &&
+            listBoxItems is { IsDisposed: false, Disposing: false } &&
+            propertyGridItem is { IsDisposed: false, Disposing: false };
+
+        internal void StopSearchDebounceTimer()
         {
+            searchDebouncer?.CancelPending();
+            searchDebounceTimer?.Stop();
+        }
+
+        internal void FlushPendingSearch()
+        {
+            searchDebouncer?.FlushPending();
+        }
+
+        internal void DisposeSearchResources()
+        {
+            isClosing = true;
+            searchDebounceTimer?.Stop();
+            searchDebouncer?.Dispose();
+            displayTextCache?.Clear();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            isClosing = true;
+            StopSearchDebounceTimer();
+            base.OnFormClosing(e);
+        }
+
+        internal void textBoxSearch_TextChanged(object sender, EventArgs e)
+        {
+            if (!CanApplySearchFilter())
+            {
+                StopSearchDebounceTimer();
+                return;
+            }
+
+            if (searchDebouncer != null)
+                searchDebouncer.NotifySearchTextChanged(textBoxSearch.Text);
+            else
+                ApplySearchFilter();
+        }
+
+        private void textBoxSearch_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                FlushPendingSearch();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
+        }
+
+        internal void ApplySearchFilter()
+        {
+            if (!CanApplySearchFilter())
+                return;
+
             var selected = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (var item in listBoxItems.SelectedItems)
                 selected.Add(item);
 
-            var filtered = FilterItems(allItems, textBoxSearch.Text);
+            var filtered = CollectionEditorListOperations.FilterItems(allItems, textBoxSearch.Text, displayTextCache);
 
             programaticallyChangingSelection = true;
             listBoxItems.BeginUpdate();
@@ -327,7 +418,11 @@ namespace IndustrialPark.ArchiveEditors
 
         // pressing Enter in the search box shouldn't trigger the OK button and close the dialog
         private void textBoxSearch_Enter(object sender, EventArgs e) => AcceptButton = null;
-        private void textBoxSearch_Leave(object sender, EventArgs e) => AcceptButton = buttonOK;
+        private void textBoxSearch_Leave(object sender, EventArgs e)
+        {
+            FlushPendingSearch();
+            AcceptButton = buttonOK;
+        }
 
         private void MoveSelectedItems(bool moveUp)
         {
@@ -360,6 +455,7 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             UpdatePropertyGridSelection();
+            FlushPendingSearch();
         }
 
         private void buttonArrowUp_Click(object sender, EventArgs e) => MoveSelectedItems(moveUp: true);
@@ -368,11 +464,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCancel_Click(object sender, EventArgs e)
         {
+            isClosing = true;
+            StopSearchDebounceTimer();
             Close();
         }
 
         private void buttonOK_Click(object sender, EventArgs e)
         {
+            isClosing = true;
+            StopSearchDebounceTimer();
             OK = true;
             Close();
         }
@@ -405,7 +505,11 @@ namespace IndustrialPark.ArchiveEditors
             {
                 listBoxItems.SelectedIndices.Clear();
                 foreach (int i in selectedIndices)
-                    listBoxItems.Items[i] = listBoxItems.Items[i];
+                {
+                    object item = listBoxItems.Items[i];
+                    displayTextCache?.Invalidate(item);
+                    listBoxItems.Items[i] = item;
+                }
                 foreach (var i in selectedIndices)
                     listBoxItems.SetSelected(i, true);
             }
@@ -414,6 +518,8 @@ namespace IndustrialPark.ArchiveEditors
                 listBoxItems.EndUpdate();
                 programaticallyChangingSelection = false;
             }
+
+            FlushPendingSearch();
         }
 
         private void propertyGridItem_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
