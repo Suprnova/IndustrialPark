@@ -1,6 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -14,6 +15,7 @@ public sealed class GizmoPlacementCalculator
     private readonly RotationGizmoPlacementStrategy rotationStrategy;
     private readonly ScaleGizmoPlacementStrategy scaleStrategy;
     private readonly PositionLocalGizmoPlacementStrategy positionLocalStrategy;
+    private readonly Func<IAssetTransformAdapter, BoundingBox> getAssetBoundingBox;
 
     private GizmoBase[] activeGizmos;
     private GizmoMode activeMode = GizmoMode.None;
@@ -88,6 +90,7 @@ public sealed class GizmoPlacementCalculator
         rotationStrategy = new RotationGizmoPlacementStrategy(rotationGizmos);
         scaleStrategy = new ScaleGizmoPlacementStrategy(scaleGizmos);
         positionLocalStrategy = new PositionLocalGizmoPlacementStrategy(positionGizmos, triggerPositionGizmos);
+        getAssetBoundingBox = GetAssetBoundingBox;
     }
 
     public void RefreshSelectedHosts(IEnumerable<AssetHost> hosts)
@@ -123,6 +126,11 @@ public sealed class GizmoPlacementCalculator
         ResetPlacementCache();
     }
 
+    public void InvalidatePlacementTransform()
+    {
+        ResetPlacementCache();
+    }
+
     private void ResetPlacementCache()
     {
         hasCachedPlacement = false;
@@ -154,7 +162,7 @@ public sealed class GizmoPlacementCalculator
         }
 
         GizmoPlacementResult result = strategy != null
-            ? strategy.ComputePlacement(selectionState, cameraPosition, GetAssetBoundingBox)
+            ? strategy.ComputePlacement(selectionState, cameraPosition, getAssetBoundingBox)
             : new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
 
         sortByCameraDistance = result.SortByCameraDistance;

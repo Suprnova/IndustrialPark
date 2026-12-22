@@ -170,7 +170,16 @@ public class GizmoManager
 
     public void FinishGizmoMovement()
     {
-        dragSession.Finish(renderContext, getArchiveSessions);
+        bool movementApplied = dragSession.IsActive && dragSession.HasAppliedMovement;
+        try
+        {
+            dragSession.Finish(renderContext, getArchiveSessions);
+        }
+        finally
+        {
+            if (movementApplied)
+                placementCalculator.InvalidatePlacementCache();
+        }
     }
 
     public void MouseMoveGizmos(Matrix viewProjection, int deltaX, int deltaY, bool grid)
@@ -186,6 +195,6 @@ public class GizmoManager
             renderContext);
 
         if (changed)
-            placementCalculator.InvalidatePlacementCache();
+            placementCalculator.InvalidatePlacementTransform();
     }
 }
