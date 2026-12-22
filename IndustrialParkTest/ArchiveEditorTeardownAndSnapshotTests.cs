@@ -215,48 +215,376 @@ public class ArchiveEditorTeardownAndSnapshotTests
         Assert.Equal(["non-cancellable-finished", "dispose-ui", "dispose-archive", "dispose-coordinators"], events);
     }
 
+    private sealed class DedicatedThreadUiDispatcher : IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> queue = new();
+        private readonly Thread thread;
+
+        public int ThreadId => thread.ManagedThreadId;
+
+        public DedicatedThreadUiDispatcher()
+        {
+            thread = new Thread(Pump)
+            {
+                IsBackground = true,
+                Name = "TestUiDispatcher"
+            };
+            thread.Start();
+        }
+
+        public bool TryPost(Action action)
+        {
+            if (action == null)
+                return false;
+
+            try
+            {
+                queue.Add(action);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private void Pump()
+        {
+            foreach (Action work in queue.GetConsumingEnumerable())
+                work();
+        }
+
+        public void Dispose()
+        {
+            queue.CompleteAdding();
+            thread.Join(TimeSpan.FromSeconds(5));
+            queue.Dispose();
+        }
+    }
+
     [Fact]
     public async Task TeardownCoordinator_DisposeSynchronously_DefersArchiveDisposalUntilWorkerFinishes()
     {
+        using var uiDispatcher = new DedicatedThreadUiDispatcher();
         using var runner = new AsyncOperationRunner();
         var events = new List<string>();
+        var eventsGate = new object();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var archiveDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        int? uiDisposeThreadId = null;
+        int? archiveDisposeThreadId = null;
+        bool? archiveDisposedOnThreadPool = null;
+        int archiveDisposeCount = 0;
+        int coordinatorDisposeCount = 0;
+        int skippedCount = 0;
+
+        void RecordEvent(string name)
+        {
+            lock (eventsGate)
+                events.Add(name);
+        }
 
         var teardown = new ArchiveEditorTeardownCoordinator(
             hasActiveOperation: () => runner.HasActiveOperation,
             cancelOperations: runner.Cancel,
             cancelAndDrainAsync: runner.CancelAndDrainAsync,
-            disposeUiResources: () => events.Add("dispose-ui"),
-            disposeArchiveAndSubscriptions: _ => events.Add("dispose-archive"),
+            disposeUiResources: () =>
+            {
+                uiDisposeThreadId = Environment.CurrentManagedThreadId;
+                RecordEvent("dispose-ui");
+            },
+            disposeArchiveAndSubscriptions: _ =>
+            {
+                Interlocked.Increment(ref archiveDisposeCount);
+                archiveDisposeThreadId = Environment.CurrentManagedThreadId;
+                archiveDisposedOnThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+                RecordEvent("dispose-archive");
+                archiveDisposed.TrySetResult();
+            },
             disposeCoordinators: () =>
             {
-                events.Add("dispose-coordinators");
-                archiveDisposed.TrySetResult();
-            });
+                Interlocked.Increment(ref coordinatorDisposeCount);
+                RecordEvent("dispose-coordinators");
+                coordinatorsDisposed.TrySetResult();
+            },
+            tryPostToUiThread: uiDispatcher.TryPost,
+            onDeferredArchiveDisposalSkipped: () => Interlocked.Increment(ref skippedCount));
 
         Task activeOp = runner.RunAsync(async (_, _) =>
         {
             started.TrySetResult();
             await releaseWorker.Task;
-            events.Add("worker-finished");
+            RecordEvent("worker-finished");
         }, cancellationToken: TestContext.Current.CancellationToken);
 
         await started.Task;
 
-        // DisposeSynchronously returns immediately without blocking the caller
+        // DisposeSynchronously runs immediate UI cleanup synchronously and returns without blocking
+        int callingThreadId = Environment.CurrentManagedThreadId;
         teardown.DisposeSynchronously();
         Assert.True(teardown.IsClosing);
-        Assert.Equal(["dispose-ui"], events);
+        Assert.Equal(callingThreadId, uiDisposeThreadId);
+        lock (eventsGate)
+            Assert.Equal(["dispose-ui"], events);
         Assert.False(teardown.IsTeardownComplete);
+        Assert.Equal(0, archiveDisposeCount);
 
         releaseWorker.TrySetResult();
         await activeOp;
-        await archiveDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await Task.WhenAll(archiveDisposed.Task, coordinatorsDisposed.Task)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.True(teardown.IsTeardownComplete);
-        Assert.Equal(["dispose-ui", "worker-finished", "dispose-archive", "dispose-coordinators"], events);
+        Assert.False(teardown.DeferredArchiveDisposalSkipped);
+        Assert.Equal(0, skippedCount);
+        Assert.Equal(1, archiveDisposeCount);
+        Assert.Equal(1, coordinatorDisposeCount);
+        Assert.Equal(uiDispatcher.ThreadId, archiveDisposeThreadId);
+        Assert.False(archiveDisposedOnThreadPool);
+        lock (eventsGate)
+        {
+            Assert.Equal("dispose-ui", events[0]);
+            Assert.Equal("worker-finished", events[1]);
+            Assert.Contains("dispose-archive", events);
+            Assert.Contains("dispose-coordinators", events);
+        }
+    }
+
+    [Fact]
+    public async Task TeardownCoordinator_DisposeSynchronously_NeverDisposesArchiveOffUiThread_WhenDispatcherIsNull()
+    {
+        SynchronizationContext previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            using var runner = new AsyncOperationRunner();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            int uiDisposeCount = 0;
+            int archiveDisposeCount = 0;
+            int coordinatorDisposeCount = 0;
+            int skippedCount = 0;
+
+            var teardown = new ArchiveEditorTeardownCoordinator(
+                hasActiveOperation: () => runner.HasActiveOperation,
+                cancelOperations: runner.Cancel,
+                cancelAndDrainAsync: runner.CancelAndDrainAsync,
+                disposeUiResources: () => Interlocked.Increment(ref uiDisposeCount),
+                disposeArchiveAndSubscriptions: _ => Interlocked.Increment(ref archiveDisposeCount),
+                disposeCoordinators: () =>
+                {
+                    Interlocked.Increment(ref coordinatorDisposeCount);
+                    coordinatorsDisposed.TrySetResult();
+                },
+                tryPostToUiThread: null,
+                onDeferredArchiveDisposalSkipped: () => Interlocked.Increment(ref skippedCount));
+
+            Task activeOp = runner.RunAsync(async (_, _) =>
+            {
+                started.TrySetResult();
+                await releaseWorker.Task;
+            }, cancellationToken: TestContext.Current.CancellationToken);
+
+            await started.Task;
+
+            teardown.DisposeSynchronously();
+            Assert.Equal(1, uiDisposeCount);
+
+            releaseWorker.TrySetResult();
+            await activeOp;
+            await coordinatorsDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, archiveDisposeCount);
+            Assert.Equal(1, coordinatorDisposeCount);
+            Assert.Equal(1, skippedCount);
+            Assert.True(teardown.DeferredArchiveDisposalSkipped);
+            Assert.False(teardown.IsTeardownComplete);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+    }
+
+    [Fact]
+    public async Task TeardownCoordinator_DisposeSynchronously_NeverDisposesArchiveOffUiThread_WhenDispatcherReturnsFalse()
+    {
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        int uiDisposeCount = 0;
+        int archiveDisposeCount = 0;
+        int coordinatorDisposeCount = 0;
+        int postAttempts = 0;
+        int skippedCount = 0;
+
+        var teardown = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => runner.HasActiveOperation,
+            cancelOperations: runner.Cancel,
+            cancelAndDrainAsync: runner.CancelAndDrainAsync,
+            disposeUiResources: () => Interlocked.Increment(ref uiDisposeCount),
+            disposeArchiveAndSubscriptions: _ => Interlocked.Increment(ref archiveDisposeCount),
+            disposeCoordinators: () =>
+            {
+                Interlocked.Increment(ref coordinatorDisposeCount);
+                coordinatorsDisposed.TrySetResult();
+            },
+            tryPostToUiThread: _ =>
+            {
+                Interlocked.Increment(ref postAttempts);
+                return false;
+            },
+            onDeferredArchiveDisposalSkipped: () => Interlocked.Increment(ref skippedCount));
+
+        Task activeOp = runner.RunAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await releaseWorker.Task;
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+
+        teardown.DisposeSynchronously();
+        Assert.Equal(1, uiDisposeCount);
+
+        releaseWorker.TrySetResult();
+        await activeOp;
+        await coordinatorsDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, postAttempts);
+        Assert.Equal(0, archiveDisposeCount);
+        Assert.Equal(1, coordinatorDisposeCount);
+        Assert.Equal(1, skippedCount);
+        Assert.True(teardown.DeferredArchiveDisposalSkipped);
+        Assert.False(teardown.IsTeardownComplete);
+    }
+
+    [Fact]
+    public async Task TeardownCoordinator_DisposeSynchronously_NeverDisposesArchiveOffUiThread_WhenDispatcherThrows()
+    {
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        int uiDisposeCount = 0;
+        int archiveDisposeCount = 0;
+        int coordinatorDisposeCount = 0;
+        int postAttempts = 0;
+        int skippedCount = 0;
+
+        var teardown = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => runner.HasActiveOperation,
+            cancelOperations: runner.Cancel,
+            cancelAndDrainAsync: runner.CancelAndDrainAsync,
+            disposeUiResources: () => Interlocked.Increment(ref uiDisposeCount),
+            disposeArchiveAndSubscriptions: _ => Interlocked.Increment(ref archiveDisposeCount),
+            disposeCoordinators: () =>
+            {
+                Interlocked.Increment(ref coordinatorDisposeCount);
+                coordinatorsDisposed.TrySetResult();
+            },
+            tryPostToUiThread: _ =>
+            {
+                Interlocked.Increment(ref postAttempts);
+                throw new InvalidOperationException("UI message loop has terminated.");
+            },
+            onDeferredArchiveDisposalSkipped: () => Interlocked.Increment(ref skippedCount));
+
+        Task activeOp = runner.RunAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await releaseWorker.Task;
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+
+        teardown.DisposeSynchronously();
+        Assert.Equal(1, uiDisposeCount);
+
+        releaseWorker.TrySetResult();
+        await activeOp;
+        await coordinatorsDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, postAttempts);
+        Assert.Equal(0, archiveDisposeCount);
+        Assert.Equal(1, coordinatorDisposeCount);
+        Assert.Equal(1, skippedCount);
+        Assert.True(teardown.DeferredArchiveDisposalSkipped);
+        Assert.False(teardown.IsTeardownComplete);
+    }
+
+    [Fact]
+    public async Task TeardownCoordinator_DisposeSynchronously_RemainsIdempotentAcrossRepeatedCallsDuringDrain()
+    {
+        using var uiDispatcher = new DedicatedThreadUiDispatcher();
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var archiveDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        int uiDisposeCount = 0;
+        int archiveDisposeCount = 0;
+        int coordinatorDisposeCount = 0;
+        int drainCalls = 0;
+
+        var teardown = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => runner.HasActiveOperation,
+            cancelOperations: runner.Cancel,
+            cancelAndDrainAsync: ct =>
+            {
+                Interlocked.Increment(ref drainCalls);
+                return runner.CancelAndDrainAsync(ct);
+            },
+            disposeUiResources: () => Interlocked.Increment(ref uiDisposeCount),
+            disposeArchiveAndSubscriptions: _ =>
+            {
+                Interlocked.Increment(ref archiveDisposeCount);
+                archiveDisposed.TrySetResult();
+            },
+            disposeCoordinators: () =>
+            {
+                Interlocked.Increment(ref coordinatorDisposeCount);
+                coordinatorsDisposed.TrySetResult();
+            },
+            tryPostToUiThread: uiDispatcher.TryPost);
+
+        Task activeOp = runner.RunAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await releaseWorker.Task;
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+
+        teardown.DisposeSynchronously();
+        teardown.DisposeSynchronously();
+        Task closeTask = teardown.CloseAsync(showProgressBar: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, uiDisposeCount);
+
+        releaseWorker.TrySetResult();
+        await activeOp;
+        await closeTask;
+        await Task.WhenAll(archiveDisposed.Task, coordinatorsDisposed.Task)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        teardown.DisposeSynchronously();
+        teardown.CompleteCloseSynchronously(showProgressBar: false);
+
+        Assert.True(teardown.IsTeardownComplete);
+        Assert.Equal(1, uiDisposeCount);
+        Assert.Equal(1, archiveDisposeCount);
+        Assert.Equal(1, coordinatorDisposeCount);
+        Assert.True(drainCalls >= 1);
     }
 
     [Fact]

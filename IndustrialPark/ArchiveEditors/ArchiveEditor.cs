@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -33,6 +34,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveEditorTeardownCoordinator teardownCoordinator;
+    private readonly SynchronizationContext uiSyncContext;
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private readonly ArchiveFilesizeStatusUpdater filesizeStatusUpdater = new(FileSystemArchiveFileMetadataReader.Instance);
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
@@ -196,13 +198,16 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             throw new ArgumentException("Synchronous archive opening in the ArchiveEditor constructor is not supported. Use OpenFileAsync or MainForm.AddArchiveEditorAsync instead.", nameof(filePath));
 
         InitializeComponent();
+        uiSyncContext = SynchronizationContext.Current;
         teardownCoordinator = new ArchiveEditorTeardownCoordinator(
             hasActiveOperation: () => HasActiveAsyncOperation,
             cancelOperations: CancelAllAsyncOperations,
             cancelAndDrainAsync: CancelAndDrainAllAsyncOperationsAsync,
             disposeUiResources: DisposeEditorUiResources,
             disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
-            disposeCoordinators: DisposeAsyncCoordinators);
+            disposeCoordinators: DisposeAsyncCoordinators,
+            tryPostToUiThread: TryPostDeferredTeardownToUiThread,
+            onDeferredArchiveDisposalSkipped: OnDeferredArchiveDisposalSkipped);
         asyncOperationHost = new AsyncProgressOperationHost(
             setUiEnabled: SyncEditorUiEnabled,
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
