@@ -1,0 +1,129 @@
+using EvilHop.Assets;
+using EvilHop.Primitives;
+using EvilHop.Serialization;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+using Archive = IndustrialPark.Archives.Archive;
+
+namespace IndustrialParkTest;
+
+public sealed class ArchiveLayerOrderTests : IDisposable
+{
+    private static readonly uint[] OpenedOrder = [0x300, 0x100, 0x400, 0x200];
+
+    private readonly string directory = Directory.CreateTempSubdirectory("IndustrialParkLayerOrder").FullName;
+
+    public void Dispose() => Directory.Delete(directory, recursive: true);
+
+    private static AssetRecord MakeRecord(uint id, AssetType type, GameVersion game, Platform platform, byte[] data = null) => new()
+    {
+        AssetID = id,
+        AssetName = $"{type}_{id:X}",
+        AssetFileName = "",
+        AssetKind = new AssetKind(type),
+        Flags = AssetFlags.SourceVirtual,
+        Data = data ?? new byte[32],
+        Game = game,
+        Platform = platform
+    };
+
+    private static AssetRecord MakeCounter(uint id)
+    {
+        var counter = new CounterAsset { Id = new AssetId(id), Name = $"Counter_{id:X}" };
+        byte[] data = AssetCodec.Write(counter, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return MakeRecord(id, AssetType.Counter, GameVersion.BFBB, Platform.GameCube, data);
+    }
+
+    private static AssetRecord MakeTimer(uint id)
+    {
+        var timer = new TimerAsset { Id = new AssetId(id), Name = $"Timer_{id:X}" };
+        byte[] data = AssetCodec.Write(timer, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return MakeRecord(id, AssetType.Timer, GameVersion.BFBB, Platform.GameCube, data);
+    }
+
+    private string WriteFile(GameVersion game, Platform platform, LayerType layerType, params AssetRecord[] records)
+    {
+        var layer = new ArchiveLayerEntry
+        {
+            Type = layerType,
+            AssetIds = [.. records.Select(record => record.AssetID)],
+            KeepsOpenedOrder = true
+        };
+        var container = new ArchiveContainer(game, platform, new ArchivePackageMetadata(), [.. records], [layer]);
+        string path = Path.Combine(directory, "level.HIP");
+        ArchiveContainerAdapter.Default.Save(container, path, includeHipb: false);
+        return path;
+    }
+
+    private static Archive Open(string path, GameVersion game, Platform platform) =>
+        Archive.Open(path, new() { KnownGame = game, KnownPlatform = platform }).Archive;
+
+    private static List<uint> SaveAndReadLayer(Archive archive, string path, bool useSnapshot)
+    {
+        archive.LegacySave = true;
+        if (useSnapshot)
+            Archive.WriteSaveSnapshot(archive.CaptureSaveSnapshot(path));
+        else
+            archive.Save(path);
+        return ArchiveContainerAdapter.Default.Load(path, archive.Game).Layers.Single().AssetIds;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_WhenNothingWasAddedToALayer_KeepsItsOrder(bool useSnapshot)
+    {
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.Default,
+            MakeCounter(0x300), MakeTimer(0x100), MakeCounter(0x400), MakeTimer(0x200));
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+
+        var saved = SaveAndReadLayer(archive, path, useSnapshot);
+
+        Assert.Equal(OpenedOrder, saved);
+    }
+
+    [Fact]
+    public void Save_WhenAnAssetWasRemovedFromALayer_KeepsTheOrderOfTheRest()
+    {
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.Default,
+            MakeCounter(0x300), MakeTimer(0x100), MakeCounter(0x400), MakeTimer(0x200));
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+        archive.RemoveAsset(0x100);
+
+        var saved = SaveAndReadLayer(archive, path, useSnapshot: true);
+
+        Assert.Equal([0x300, 0x400, 0x200], saved);
+    }
+
+    [Fact]
+    public void Save_WhenAnAssetWasAddedToALayer_SortsItByAssetType()
+    {
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.Default,
+            MakeCounter(0x300), MakeTimer(0x100), MakeCounter(0x400), MakeTimer(0x200));
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(MakeTimer(0x050), 0);
+
+        var saved = SaveAndReadLayer(archive, path, useSnapshot: true);
+
+        Assert.Equal([0x100, 0x200, 0x050, 0x300, 0x400], saved);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_OfAPs2SoundLayer_KeepsItsOrder(bool useSnapshot)
+    {
+        string path = WriteFile(GameVersion.BFBB, Platform.PlayStation2, LayerType.SRAM,
+            [.. OpenedOrder.Select(id => MakeRecord(id, AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2))]);
+        using var archive = Open(path, GameVersion.BFBB, Platform.PlayStation2);
+
+        var saved = SaveAndReadLayer(archive, path, useSnapshot);
+
+        Assert.Equal(OpenedOrder, saved);
+    }
+}

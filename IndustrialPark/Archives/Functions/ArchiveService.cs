@@ -63,26 +63,35 @@ public static class ArchiveService
         var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
         var assetRecords = new List<AssetRecord>(hostList.Count);
 
+        var layers = layerManager.AutoLayers
+            ? LayerService.BuildLayers(hostList, session.Game).Select(l => l.ToLayerEntry()).ToList()
+            : layerManager.ToLayerEntries().ToList();
+
+        // A PS2 sound table lists its sounds in the order of the layer that holds them.
+        var layerPositions = new Dictionary<uint, int>();
+        if (session.Platform == Platform.PlayStation2)
+            foreach (uint id in layers.SelectMany(layer => layer.AssetIds))
+                layerPositions.TryAdd(id, layerPositions.Count);
+
         foreach (var host in hostList)
         {
             if (host.LegacyAsset != null)
             {
                 host.LegacyAsset.SetGame(session.Game);
                 if (host.LegacyAsset is AssetSNDI_PS2 sndips2)
-                    sndips2.OrderEntries();
+                    sndips2.OrderEntries(layerPositions);
             }
             else if (host.EvilHopAsset is EvilHop.Assets.SoundInfoAsset evilSndi)
             {
-                EvilHopSoundInfoAdapter.NormalizeEntryOrder(evilSndi, session.Game, session.Platform);
+                if (session.Platform == Platform.PlayStation2)
+                    EvilHopSoundInfoAdapter.OrderPs2Entries(evilSndi, layerPositions);
+                else
+                    EvilHopSoundInfoAdapter.NormalizeEntryOrder(evilSndi, session.Game, session.Platform);
             }
 
             bool includePayload = !(deferEvilHopSerialization && (host.IsEvilHopBacked || host.HasBackingPayloadAsset));
             assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform, includePayload: includePayload));
         }
-
-        var layers = layerManager.AutoLayers
-            ? LayerService.BuildLayers(hostList, session.Game).Select(l => l.ToLayerEntry()).ToList()
-            : layerManager.ToLayerEntries().ToList();
 
         var hipb = new ArchiveHipbMetadata
         {

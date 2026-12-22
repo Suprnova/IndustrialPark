@@ -202,24 +202,14 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         // Validate and sort layer asset lists before syncing into AssetSession.
-        foreach (var layer in container.Layers)
+        foreach (var layer in container.Layers.Where(layer => !layer.KeepsOpenedOrder))
         {
-            bool isSRAM = layer.Type == LayerType.SRAM;
-
             var sorted = layer.AssetIds
                 .OrderBy(u => ArchiveAssetOrdering.GetCompareValue(
                     assetDictionary[u],
                     saveProfile,
                     hostById != null && hostById.TryGetValue(u, out var host) ? host : null))
                 .ToList();
-
-            if (platform == Platform.PlayStation2 && isSRAM)
-            {
-                sorted = sorted
-                    .GroupBy(u => assetDictionary[u].AssetKind)
-                    .SelectMany(g => g.OrderBy(id => id))
-                    .ToList();
-            }
 
             layer.AssetIds.Clear();
             layer.AssetIds.AddRange(sorted);

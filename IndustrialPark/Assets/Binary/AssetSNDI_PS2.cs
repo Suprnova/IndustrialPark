@@ -234,10 +234,10 @@ namespace IndustrialPark.Assets
                     e.Serialize(writer);
         }
 
-        public void OrderEntries()
+        public void OrderEntries(IReadOnlyDictionary<uint, int> layerPositions)
         {
-            Entries_SND = Entries_SND.OrderBy(i => i.SoundAssetID).ToArray();
-            Entries_SNDS = Entries_SNDS.OrderBy(i => i.SoundAssetID).ToArray();
+            Entries_SND = [.. Entries_SND.OrderBy(i => layerPositions.GetValueOrDefault((uint)i.SoundAssetID, int.MaxValue))];
+            Entries_SNDS = [.. Entries_SNDS.OrderBy(i => layerPositions.GetValueOrDefault((uint)i.SoundAssetID, int.MaxValue))];
         }
 
         public void AddEntry(byte[] soundData, uint assetID, AssetType assetType, out byte[] finalData)

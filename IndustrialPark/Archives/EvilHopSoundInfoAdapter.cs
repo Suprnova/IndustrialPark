@@ -29,6 +29,24 @@ internal static class EvilHopSoundInfoAdapter
     private static readonly IComparer<SoundInfoAsset.Sound> GcnV2SoundIdComparer =
         Comparer<SoundInfoAsset.Sound>.Create(static (a, b) => a.SoundAssetId.Value.CompareTo(b.SoundAssetId.Value));
 
+    /// <summary>
+    /// Orders a PlayStation 2 <paramref name="soundInfo"/>'s entries by their sound's position in the archive's layers,
+    /// with entries that have no sound last.
+    /// </summary>
+    public static void OrderPs2Entries(SoundInfoAsset soundInfo, IReadOnlyDictionary<uint, int> layerPositions)
+    {
+        ArgumentNullException.ThrowIfNull(soundInfo);
+
+        foreach (var headers in new[] { soundInfo.Effects, soundInfo.Streams })
+        {
+            var ordered = headers
+                .OrderBy(header => layerPositions.GetValueOrDefault(header.SoundAssetId.Value, int.MaxValue))
+                .ToList();
+            for (int i = 0; i < ordered.Count; i++)
+                headers[i] = ordered[i];
+        }
+    }
+
     public static void NormalizeEntryOrder(SoundInfoAsset soundInfo, GameVersion game, Platform platform)
     {
         ArgumentNullException.ThrowIfNull(soundInfo);

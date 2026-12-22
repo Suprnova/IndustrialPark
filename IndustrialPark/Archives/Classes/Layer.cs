@@ -9,6 +9,11 @@ public class Layer
     public List<uint> AssetIDs;
     public string LayerName;
 
+    /// <summary>
+    /// The assets this layer was opened with, or <see langword="null"/> for a layer made since.
+    /// </summary>
+    internal IReadOnlyList<uint> OpenedAssetIDs;
+
     public Layer(LayerType type)
     {
         Type = type;
@@ -27,6 +32,19 @@ public class Layer
     {
         Type = Type,
         AssetIds = AssetIDs,
-        DebugValue = -1
+        DebugValue = -1,
+        KeepsOpenedOrder = KeepsOpenedOrder()
     };
+
+    private bool KeepsOpenedOrder()
+    {
+        if (OpenedAssetIDs == null)
+            return false;
+
+        int kept = 0;
+        for (int i = 0; i < OpenedAssetIDs.Count && kept < AssetIDs.Count; i++)
+            if (OpenedAssetIDs[i] == AssetIDs[kept])
+                kept++;
+        return kept == AssetIDs.Count;
+    }
 }

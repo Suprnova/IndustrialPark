@@ -45,6 +45,12 @@ public sealed record ArchiveLayerEntry
     public LayerType Type { get; init; }
     public List<uint> AssetIds { get; init; } = [];
     public int DebugValue { get; init; } = -1;
+
+    /// <summary>
+    /// Whether <see cref="AssetIds"/> is still in the order the archive was opened with, which saving then keeps instead
+    /// of sorting by asset type.
+    /// </summary>
+    public bool KeepsOpenedOrder { get; init; }
 }
 
 public sealed record ArchiveHipbMetadata

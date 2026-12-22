@@ -713,12 +713,16 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         return Assert.IsType<SoundInfoAsset>(decoded.EvilHopAsset);
     }
 
-    private static ArchiveContainer BuildSoundInfoContainer(GameVersion game, Platform platform, AssetHost sndiHost)
+    private static ArchiveContainer BuildSoundInfoContainer(
+        GameVersion game, Platform platform, AssetHost sndiHost, params uint[] layerSoundIds)
     {
         var session = new ArchiveSession(platform, game, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
         var layers = new LayerRepository(autoLayers: false);
         int sndiLayer = layers.GetOrCreateLayerOfType(LayerType.SoundTable);
         layers.AddAsset(sndiLayer, sndiHost.AssetID);
+        int soundLayer = layers.GetOrCreateLayerOfType(LayerType.SRAM);
+        foreach (uint id in layerSoundIds)
+            layers.AddAsset(soundLayer, id);
         return ArchiveService.BuildContainer(session, [sndiHost], layers);
     }
 
@@ -770,7 +774,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     [Fact]
-    public void ArchiveService_BuildContainer_NormalizesUnsortedPs2SoundInfo_WithoutSortingCutscenes()
+    public void ArchiveService_BuildContainer_OrdersPs2SoundInfoLikeTheLayer_WithoutSortingCutscenes()
     {
         var sndi = new SoundInfoAsset
         {
@@ -779,19 +783,21 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         };
         sndi.Effects.Add(CreateSyntheticVagHeader(0x20000002u));
         sndi.Effects.Add(CreateSyntheticVagHeader(0x10000001u));
+        sndi.Effects.Add(CreateSyntheticVagHeader(0x25000000u));
         sndi.Streams.Add(CreateSyntheticVagHeader(0x40000004u));
         sndi.Streams.Add(CreateSyntheticVagHeader(0x30000003u));
         sndi.Cutscenes.Add(CreateSyntheticVagHeader(0x60000006u));
         sndi.Cutscenes.Add(CreateSyntheticVagHeader(0x50000005u));
 
         var sndiHost = AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.PlayStation2);
-        ArchiveContainer container = BuildSoundInfoContainer(GameVersion.BFBB, Platform.PlayStation2, sndiHost);
+        ArchiveContainer container = BuildSoundInfoContainer(
+            GameVersion.BFBB, Platform.PlayStation2, sndiHost, 0x25000000u, 0x10000001u, 0x20000002u, 0x40000004u, 0x30000003u);
 
         Assert.Equal([0x60000006u, 0x50000005u], sndi.Cutscenes.Select(e => e.SoundAssetId.Value).ToArray());
 
         SoundInfoAsset serialized = DeserializeSoundInfoFromContainer(container);
-        Assert.Equal([0x10000001u, 0x20000002u], serialized.Effects.Select(e => e.SoundAssetId.Value).ToArray());
-        Assert.Equal([0x30000003u, 0x40000004u], serialized.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x25000000u, 0x10000001u, 0x20000002u], serialized.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x40000004u, 0x30000003u], serialized.Streams.Select(e => e.SoundAssetId.Value).ToArray());
     }
 
     [Fact]

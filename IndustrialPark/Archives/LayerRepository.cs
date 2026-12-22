@@ -54,7 +54,11 @@ public class LayerRepository
     public LayerRepository(IReadOnlyList<ArchiveLayerEntry> layers, Func<int, string> getLayerName) : this(false)
     {
         for (int i = 0; i < layers.Count; i++)
-            Layers.Add(LayerService.FromLayerEntry(layers[i], getLayerName(i)));
+        {
+            var layer = LayerService.FromLayerEntry(layers[i], getLayerName(i));
+            layer.OpenedAssetIDs = [.. layer.AssetIDs];
+            Layers.Add(layer);
+        }
         RebuildAssetLayerIndex();
     }
 
