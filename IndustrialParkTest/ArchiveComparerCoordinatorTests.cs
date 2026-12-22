@@ -4,6 +4,8 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -469,5 +471,437 @@ public class ArchiveComparerCoordinatorTests
         lifecycle.Dispose();
         Assert.Equal(1, trackedResource.DisposeCount);
         Assert.Equal(1, confirmedCloseCount);
+    }
+
+    private static Archive CreateTestArchive()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UnixEpoch,
+            "test-date",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+        archive.AddLayer();
+        return archive;
+    }
+
+    private static (Archive Source, Archive Destination) CreateComparisonArchivePair()
+    {
+        var source = CreateTestArchive();
+        var destination = CreateTestArchive();
+
+        // Source-only (tombstones in delta)
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000001u), Name = "EVIL_SRC_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
+        var legacySrcOnly = new AssetTIMR("LEGACY_SRC_ONLY") { assetID = 0x62000001u, Time = 1.0f };
+        legacySrcOnly.SetGame(GameVersion.BFBB);
+        source.AddNewAsset(legacySrcOnly, 0);
+
+        // Destination-only
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000002u), Name = "EVIL_DST_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
+        var legacyDstOnly = new AssetTIMR("LEGACY_DST_ONLY") { assetID = 0x62000002u, Time = 2.0f };
+        legacyDstOnly.SetGame(GameVersion.BFBB);
+        destination.AddNewAsset(legacyDstOnly, 0);
+
+        // Modified
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 1.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 3.5f }, GameVersion.BFBB, Platform.GameCube), 0);
+        var legacyModSrc = new AssetTIMR("LEGACY_MOD") { assetID = 0x62000003u, Time = 1.0f };
+        legacyModSrc.SetGame(GameVersion.BFBB);
+        var legacyModDst = new AssetTIMR("LEGACY_MOD") { assetID = 0x62000003u, Time = 4.5f };
+        legacyModDst.SetGame(GameVersion.BFBB);
+        source.AddNewAsset(legacyModSrc, 0);
+        destination.AddNewAsset(legacyModDst, 0);
+
+        // Identical (omitted from delta)
+        source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
+        var legacySameSrc = new AssetTIMR("LEGACY_SAME") { assetID = 0x62000004u, Time = 5.0f };
+        legacySameSrc.SetGame(GameVersion.BFBB);
+        var legacySameDst = new AssetTIMR("LEGACY_SAME") { assetID = 0x62000004u, Time = 5.0f };
+        legacySameDst.SetGame(GameVersion.BFBB);
+        source.AddNewAsset(legacySameSrc, 0);
+        destination.AddNewAsset(legacySameDst, 0);
+
+        return (source, destination);
+    }
+
+    private sealed record CapturedDeltaEntry(uint AssetID, AssetType AssetType, string AssetName, byte[] Data);
+
+    private static List<CapturedDeltaEntry> CaptureDeltaEntries(Archive delta) =>
+        delta.Hosts
+            .OrderBy(h => h.AssetID)
+            .Select(h => new CapturedDeltaEntry(
+                h.AssetID,
+                h.AssetType,
+                h.AssetName,
+                h.ToAssetRecord(delta.Game, delta.Platform).Data))
+            .ToList();
+
+    private static void AssertDeltaEntriesEqual(IReadOnlyList<CapturedDeltaEntry> expected, IReadOnlyList<CapturedDeltaEntry> actual)
+    {
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].AssetID, actual[i].AssetID);
+            Assert.Equal(expected[i].AssetType, actual[i].AssetType);
+            Assert.Equal(expected[i].AssetName, actual[i].AssetName);
+            Assert.Equal(expected[i].Data, actual[i].Data);
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_CompareAndSaveDelta_ReusedDeltaMatchesFreshDeltaAcrossEvilHopAndLegacyAssets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            using Archive freshDelta = ArchiveComparer.CreateDeltaArchive(source, destination);
+            List<CapturedDeltaEntry> expectedEntries = CaptureDeltaEntries(freshDelta);
+
+            AsyncProgressResult<ArchiveComparisonExecutionResult> compareResult =
+                await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+
+            Assert.True(compareResult.Succeeded);
+            Assert.True(session.HasCachedComparison);
+            Assert.Contains("Assets present in source but not destination (2)", compareResult.Value.Report);
+            Assert.Contains("Assets present in destination but not source (2)", compareResult.Value.Report);
+            Assert.Contains("Assets present in both with modified data (2)", compareResult.Value.Report);
+            Assert.Contains("Assets present in both with identical data (2)", compareResult.Value.Report);
+
+            List<CapturedDeltaEntry> firstCachedEntries = null;
+            AsyncProgressResult<ArchiveDeltaExecutionResult> firstSave =
+                await session.RunSaveDeltaAsync(
+                    coordinator,
+                    source,
+                    destination,
+                    (delta, _) => firstCachedEntries = CaptureDeltaEntries(delta),
+                    cancellationToken: ct);
+
+            Assert.True(firstSave.Succeeded);
+            Assert.True(firstSave.Value.UsedCachedComparison);
+            Assert.NotNull(firstCachedEntries);
+            AssertDeltaEntriesEqual(expectedEntries, firstCachedEntries);
+
+            // Second Save Delta reuses the same cached comparison cleanly and produces identical output.
+            List<CapturedDeltaEntry> secondCachedEntries = null;
+            AsyncProgressResult<ArchiveDeltaExecutionResult> secondSave =
+                await session.RunSaveDeltaAsync(
+                    coordinator,
+                    source,
+                    destination,
+                    (delta, _) => secondCachedEntries = CaptureDeltaEntries(delta),
+                    cancellationToken: ct);
+
+            Assert.True(secondSave.Succeeded);
+            Assert.True(secondSave.Value.UsedCachedComparison);
+            Assert.NotNull(secondCachedEntries);
+            AssertDeltaEntriesEqual(expectedEntries, secondCachedEntries);
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_InvalidatesOnSelectionChangeSwappedDirectionAndRecompare()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        Archive third = CreateTestArchive();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            var thirdAsset = new AssetTIMR("THIRD_ONLY") { assetID = 0x63000001u, Time = 7.0f };
+            thirdAsset.SetGame(GameVersion.BFBB);
+            third.AddNewAsset(thirdAsset, 0);
+
+            var compareResult = await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(compareResult.Succeeded);
+            Assert.True(session.HasCachedComparison);
+
+            // Swapped direction must miss the cache and produce the reverse delta.
+            Assert.False(session.TryGetCachedComparison(destination, source, out _, out _));
+
+            List<CapturedDeltaEntry> swappedEntries = null;
+            var swappedSave = await session.RunSaveDeltaAsync(
+                coordinator,
+                destination,
+                source,
+                (delta, _) => swappedEntries = CaptureDeltaEntries(delta),
+                cancellationToken: ct);
+
+            Assert.True(swappedSave.Succeeded);
+            Assert.False(swappedSave.Value.UsedCachedComparison);
+            using (Archive expectedSwapped = ArchiveComparer.CreateDeltaArchive(destination, source))
+                AssertDeltaEntriesEqual(CaptureDeltaEntries(expectedSwapped), swappedEntries);
+
+            // Now (destination, source) is cached, while (source, third) misses.
+            Assert.True(session.TryGetCachedComparison(destination, source, out _, out _));
+            Assert.False(session.TryGetCachedComparison(source, third, out _, out _));
+
+            // Re-compare immediately invalidates the prior cache before execution completes.
+            long versionBefore = session.Version;
+            long prepareVersion = session.PrepareComparison(source, third, out _, out _);
+            Assert.True(prepareVersion > versionBefore);
+            Assert.False(session.HasCachedComparison);
+            Assert.False(session.TryGetCachedComparison(destination, source, out _, out _));
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+            third.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_InvalidatesOnArchiveMutationInFlightMutationAndDisposal()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            var initialCompare = await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(initialCompare.Succeeded);
+            Assert.True(session.HasCachedComparison);
+
+            // 1. Structural mutation (adding an asset) invalidates cache automatically via Archive.Subscriber.
+            var addedAsset = new AssetTIMR("NEW_DST_ASSET") { assetID = 0x64000001u, Time = 9.0f };
+            addedAsset.SetGame(GameVersion.BFBB);
+            destination.AddNewAsset(addedAsset, 0);
+
+            Assert.False(session.HasCachedComparison);
+
+            List<CapturedDeltaEntry> postAddEntries = null;
+            var postAddSave = await session.RunSaveDeltaAsync(
+                coordinator,
+                source,
+                destination,
+                (delta, _) => postAddEntries = CaptureDeltaEntries(delta),
+                cancellationToken: ct);
+
+            Assert.True(postAddSave.Succeeded);
+            Assert.False(postAddSave.Value.UsedCachedComparison);
+            Assert.Contains(postAddEntries, e => e.AssetID == 0x64000001u);
+
+            // Subsequent Save Delta without further mutation hits the cache populated by Save Delta.
+            var secondSave = await session.RunSaveDeltaAsync(
+                coordinator,
+                source,
+                destination,
+                (_, _) => { },
+                cancellationToken: ct);
+            Assert.True(secondSave.Succeeded);
+            Assert.True(secondSave.Value.UsedCachedComparison);
+
+            // 2. Structural removal invalidates cache automatically.
+            destination.RemoveAsset(0x64000001u);
+            Assert.False(session.HasCachedComparison);
+
+            // 3. Explicit Invalidate (modeling in-place property edit) invalidates cache.
+            await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(session.HasCachedComparison);
+            ((CameraCurveAsset)destination.GetHost(0x61000004u).EvilHopAsset).TransitionTime = 42.0f;
+            session.Invalidate();
+            Assert.False(session.HasCachedComparison);
+
+            List<CapturedDeltaEntry> postEditEntries = null;
+            var postEditSave = await session.RunSaveDeltaAsync(
+                coordinator,
+                source,
+                destination,
+                (delta, _) => postEditEntries = CaptureDeltaEntries(delta),
+                cancellationToken: ct);
+            Assert.True(postEditSave.Succeeded);
+            Assert.False(postEditSave.Value.UsedCachedComparison);
+            Assert.Contains(postEditEntries, e => e.AssetID == 0x61000004u);
+
+            // 4. Mutation while comparison is in flight prevents stale result from being cached.
+            long captureVersion = session.PrepareComparison(source, destination, out var srcInput, out var dstInput);
+            ArchiveComparisonExecutionResult computed = ArchiveComparerSession.ExecuteComparison(srcInput, dstInput, ct);
+            session.Invalidate(); // simulates mutation occurring before onSuccess commits
+            Assert.False(session.TryStoreComparison(captureVersion, source, destination, computed.DestinationSnapshot, computed.Comparison));
+            Assert.False(session.HasCachedComparison);
+
+            // 5. Disposing a tracked archive invalidates the cache.
+            await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(session.HasCachedComparison);
+            destination.Dispose();
+            Assert.False(session.HasCachedComparison);
+            Assert.False(session.TryGetCachedComparison(source, destination, out _, out _));
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_AsyncCancellationAndDispose_AreNonBlockingAndLifecycleSafe()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        var session = new ArchiveComparerSession();
+
+        try
+        {
+            // Pre-canceled token cancels immediately without populating cache.
+            using (var preCanceled = new CancellationTokenSource())
+            {
+                preCanceled.Cancel();
+                var canceledCompare = await session.RunCompareAsync(
+                    coordinator,
+                    source,
+                    destination,
+                    cancellationToken: preCanceled.Token);
+                Assert.True(canceledCompare.Executed);
+                Assert.True(canceledCompare.Canceled);
+                Assert.False(session.HasCachedComparison);
+            }
+
+            // Mid-operation cancellation using non-blocking TaskCompletionSource + WaitAsync.
+            var saveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelSignaled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var midCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+            var runningSaveTask = session.RunSaveDeltaAsync(
+                coordinator,
+                source,
+                destination,
+                async (_, token) =>
+                {
+                    saveEntered.TrySetResult();
+                    await cancelSignaled.Task.WaitAsync(token).ConfigureAwait(false);
+                },
+                cancellationToken: midCts.Token);
+
+            await saveEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.True(coordinator.IsRunning);
+
+            midCts.Cancel();
+
+            var midCanceledResult = await runningSaveTask.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.True(midCanceledResult.Executed);
+            Assert.True(midCanceledResult.Canceled);
+            Assert.False(coordinator.IsRunning);
+            Assert.False(session.HasCachedComparison);
+
+            // Populate cache, then verify Dispose clears cache, detaches subscriptions, and rejects new work.
+            var goodCompare = await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(goodCompare.Succeeded);
+            Assert.True(session.HasCachedComparison);
+
+            session.Dispose();
+            Assert.False(session.HasCachedComparison);
+            Assert.False(session.TryGetCachedComparison(source, destination, out _, out _));
+            Assert.Throws<ObjectDisposedException>(() => session.PrepareComparison(source, destination, out _, out _));
+
+            // Mutating archives after session disposal must not throw.
+            var afterDisposeAsset = new AssetTIMR("AFTER_DISPOSE") { assetID = 0x65000001u, Time = 1.0f };
+            afterDisposeAsset.SetGame(GameVersion.BFBB);
+            source.AddNewAsset(afterDisposeAsset, 0);
+        }
+        finally
+        {
+            session.Dispose();
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ArchiveComparerSession_LightweightInputCaptureAndCachedSaveDelta_AvoidUiSerializationAndRepeatAllocations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const int assetCount = 120;
+        const int payloadBytes = 4096;
+
+        static byte[] MakePayload(int size, byte seed)
+        {
+            byte[] buf = new byte[size];
+            for (int i = 0; i < size; i += 64)
+                buf[i] = (byte)(seed + (i >> 6));
+            return buf;
+        }
+
+        var source = CreateTestArchive();
+        var destination = CreateTestArchive();
+
+        for (int i = 0; i < assetCount; i++)
+        {
+            uint id = 0x70000000u + (uint)i;
+            byte[] srcData = MakePayload(payloadBytes, (byte)(i & 0xFF));
+            byte[] dstData = i < 10
+                ? MakePayload(payloadBytes, (byte)((i + 100) & 0xFF)) // 10 modified
+                : (byte[])srcData.Clone();                             // 110 identical
+
+            source.AddNewAsset(new AssetGeneric($"ASSET_{i}", AssetType.RawImage, srcData) { assetID = id }, 0);
+            destination.AddNewAsset(new AssetGeneric($"ASSET_{i}", AssetType.RawImage, dstData) { assetID = id }, 0);
+        }
+
+        try
+        {
+            // Warm up JIT
+            var warmInputSrc = ArchiveComparisonSnapshot.CaptureInput(source);
+            var warmInputDst = ArchiveComparisonSnapshot.CaptureInput(destination);
+            var warmCompare = ArchiveComparerSession.ExecuteComparison(warmInputSrc, warmInputDst, ct);
+            ArchiveComparerSession.ExecuteSaveDelta(warmCompare.DestinationSnapshot, warmCompare.Comparison, null, null, (_, _) => { }, ct);
+
+            // 1. UI-thread CaptureInput must allocate a tiny fraction of full ArchiveComparisonSnapshot.Capture.
+            long beforeFullCapture = GC.GetAllocatedBytesForCurrentThread();
+            _ = ArchiveComparisonSnapshot.Capture(source);
+            _ = ArchiveComparisonSnapshot.Capture(destination);
+            long fullCaptureAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeFullCapture;
+
+            long beforeLightCapture = GC.GetAllocatedBytesForCurrentThread();
+            var srcInput = ArchiveComparisonSnapshot.CaptureInput(source);
+            var dstInput = ArchiveComparisonSnapshot.CaptureInput(destination);
+            long lightCaptureAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeLightCapture;
+
+            Assert.True(
+                lightCaptureAlloc * 20 < fullCaptureAlloc,
+                $"Expected lightweight UI-thread CaptureInput ({lightCaptureAlloc:N0} B) to allocate <5% of full Capture ({fullCaptureAlloc:N0} B).");
+
+            // 2. Cached Save Delta must allocate strictly less than uncached Save Delta (no repeat serialization/comparison).
+            var compareExec = ArchiveComparerSession.ExecuteComparison(srcInput, dstInput, ct);
+
+            long beforeUncachedDelta = GC.GetAllocatedBytesForCurrentThread();
+            var uncachedResult = ArchiveComparerSession.ExecuteSaveDelta(null, null, srcInput, dstInput, (_, _) => { }, ct);
+            long uncachedDeltaAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeUncachedDelta;
+
+            long beforeCachedDelta = GC.GetAllocatedBytesForCurrentThread();
+            var cachedResult = ArchiveComparerSession.ExecuteSaveDelta(compareExec.DestinationSnapshot, compareExec.Comparison, null, null, (_, _) => { }, ct);
+            long cachedDeltaAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeCachedDelta;
+
+            Assert.False(uncachedResult.UsedCachedComparison);
+            Assert.True(cachedResult.UsedCachedComparison);
+            Assert.True(
+                cachedDeltaAlloc * 5 < uncachedDeltaAlloc,
+                $"Expected cached Save Delta ({cachedDeltaAlloc:N0} B) to allocate <20% of uncached Save Delta ({uncachedDeltaAlloc:N0} B).");
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
     }
 }

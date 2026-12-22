@@ -4,10 +4,62 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace IndustrialPark.Archives;
 
 public readonly record struct ArchiveAssetKey(uint AssetID, AssetType AssetType);
+
+/// <summary>
+/// Lightweight UI-thread capture of an <see cref="Archive"/>'s immutable metadata and host list,
+/// suitable for off-thread serialization into an <see cref="ArchiveComparisonSnapshot"/>.
+/// </summary>
+public sealed class ArchiveComparisonSnapshotInput
+{
+    public GameVersion Game { get; }
+    public Platform Platform { get; }
+    public DateTime FileDate { get; }
+    public string DateString { get; }
+    public FormatProfile FormatProfile { get; }
+    public IReadOnlyList<AssetHost> Hosts { get; }
+
+    public ArchiveComparisonSnapshotInput(
+        GameVersion game,
+        Platform platform,
+        DateTime fileDate,
+        string dateString,
+        FormatProfile formatProfile,
+        IReadOnlyList<AssetHost> hosts)
+    {
+        Game = game;
+        Platform = platform;
+        FileDate = fileDate;
+        DateString = dateString;
+        FormatProfile = formatProfile;
+        Hosts = hosts ?? throw new ArgumentNullException(nameof(hosts));
+    }
+
+    public ArchiveComparisonSnapshot Materialize(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var records = new List<AssetRecord>(Hosts.Count);
+        for (int i = 0; i < Hosts.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // AssetHost.ToAssetRecord always allocates a fresh detached byte[] payload.
+            records.Add(Hosts[i].ToAssetRecord(Game, Platform, includePayload: true));
+        }
+
+        return new ArchiveComparisonSnapshot(
+            Game,
+            Platform,
+            FileDate,
+            DateString,
+            FormatProfile,
+            records);
+    }
+}
 
 /// <summary>
 /// Immutable point-in-time snapshot of an <see cref="Archive"/> used for archive comparison and delta creation.
@@ -44,27 +96,27 @@ public sealed class ArchiveComparisonSnapshot
         Records = records ?? throw new ArgumentNullException(nameof(records));
     }
 
-    public static ArchiveComparisonSnapshot Capture(Archive archive)
+    public static ArchiveComparisonSnapshotInput CaptureInput(Archive archive)
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        var records = archive.Hosts.TryGetNonEnumeratedCount(out int count)
-            ? new List<AssetRecord>(count)
-            : new List<AssetRecord>();
+        var hosts = archive.Hosts.TryGetNonEnumeratedCount(out int count)
+            ? new List<AssetHost>(count)
+            : new List<AssetHost>();
         foreach (AssetHost host in archive.Hosts)
-        {
-            // AssetHost.ToAssetRecord always allocates a fresh detached byte[] payload.
-            records.Add(host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true));
-        }
+            hosts.Add(host);
 
-        return new ArchiveComparisonSnapshot(
+        return new ArchiveComparisonSnapshotInput(
             archive.Game,
             archive.Platform,
             archive.FileDate,
             archive.DateString,
             archive.FormatProfile,
-            records);
+            hosts);
     }
+
+    public static ArchiveComparisonSnapshot Capture(Archive archive) =>
+        CaptureInput(archive).Materialize(CancellationToken.None);
 }
 
 public class ArchiveComparer
@@ -91,7 +143,13 @@ public class ArchiveComparer
         new ArchiveComparer(source, destination).Compare();
 
     public static ArchiveComparisonResult CompareSnapshots(ArchiveComparisonSnapshot source, ArchiveComparisonSnapshot destination) =>
-        new ArchiveComparer(source, destination).Compare();
+        CompareSnapshotsCancellable(source, destination, CancellationToken.None);
+
+    internal static ArchiveComparisonResult CompareSnapshotsCancellable(
+        ArchiveComparisonSnapshot source,
+        ArchiveComparisonSnapshot destination,
+        CancellationToken cancellationToken) =>
+        new ArchiveComparer(source, destination).CompareCancellable(cancellationToken);
 
     public static Archive CreateDeltaArchive(Archive source, Archive destination) =>
         new ArchiveComparer(source, destination).CreateDeltaArchive();
@@ -108,7 +166,13 @@ public class ArchiveComparer
     /// treat snapshot payloads as read-only and must not reuse a snapshot after mutating a non-payload-backed
     /// legacy <see cref="AssetGeneric.Data"/> buffer in place on the resulting delta archive.
     /// </remarks>
-    public static Archive CreateDeltaArchive(ArchiveComparisonSnapshot destination, ArchiveComparisonResult comparison)
+    public static Archive CreateDeltaArchive(ArchiveComparisonSnapshot destination, ArchiveComparisonResult comparison) =>
+        CreateDeltaArchiveCancellable(destination, comparison, CancellationToken.None);
+
+    internal static Archive CreateDeltaArchiveCancellable(
+        ArchiveComparisonSnapshot destination,
+        ArchiveComparisonResult comparison,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(comparison);
@@ -119,13 +183,18 @@ public class ArchiveComparer
             destination.Game,
             destination.FileDate,
             destination.DateString,
-            destination.FormatProfile);
+            destination.FormatProfile,
+            cancellationToken);
     }
 
-    public ArchiveComparisonResult Compare()
+    public ArchiveComparisonResult Compare() => CompareCancellable(CancellationToken.None);
+
+    internal ArchiveComparisonResult CompareCancellable(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (sourceSnapshot != null && destinationSnapshot != null)
-            return cachedSnapshotComparison ??= CompareFromSnapshots(sourceSnapshot, destinationSnapshot);
+            return cachedSnapshotComparison ??= CompareFromSnapshots(sourceSnapshot, destinationSnapshot, cancellationToken);
 
         var sourceHosts = source.Hosts.ToDictionary(GetAssetKey);
         var destinationHosts = destination.Hosts.ToDictionary(GetAssetKey);
@@ -137,6 +206,7 @@ public class ArchiveComparer
 
         foreach (var key in sourceHosts.Keys.Concat(destinationHosts.Keys).Distinct())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             sourceHosts.TryGetValue(key, out var sourceHost);
             destinationHosts.TryGetValue(key, out var destinationHost);
 
@@ -169,8 +239,11 @@ public class ArchiveComparer
 
     private static ArchiveComparisonResult CompareFromSnapshots(
         ArchiveComparisonSnapshot src,
-        ArchiveComparisonSnapshot dst)
+        ArchiveComparisonSnapshot dst,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var sourceRecords = src.Records.ToDictionary(GetAssetKey);
         var destinationRecords = dst.Records.ToDictionary(GetAssetKey);
 
@@ -181,6 +254,7 @@ public class ArchiveComparer
 
         foreach (var key in sourceRecords.Keys.Concat(destinationRecords.Keys).Distinct())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             sourceRecords.TryGetValue(key, out var sourceRecord);
             destinationRecords.TryGetValue(key, out var destinationRecord);
 
@@ -209,7 +283,7 @@ public class ArchiveComparer
         return new ArchiveComparisonResult(sourceOnly, destinationOnly, identical, modified);
     }
 
-    public Archive CreateDeltaArchive() => CreateDeltaArchive(Compare());
+    public Archive CreateDeltaArchive() => CreateDeltaArchiveCancellable(Compare(), CancellationToken.None);
 
     /// <summary>
     /// Creates a delta archive from a precomputed <see cref="ArchiveComparisonResult"/> without re-running
@@ -220,7 +294,10 @@ public class ArchiveComparer
     /// treat snapshot payloads as read-only and must not reuse a snapshot after mutating a non-payload-backed
     /// legacy <see cref="AssetGeneric.Data"/> buffer in place on the resulting delta archive.
     /// </remarks>
-    public Archive CreateDeltaArchive(ArchiveComparisonResult comparison)
+    public Archive CreateDeltaArchive(ArchiveComparisonResult comparison) =>
+        CreateDeltaArchiveCancellable(comparison, CancellationToken.None);
+
+    internal Archive CreateDeltaArchiveCancellable(ArchiveComparisonResult comparison, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(comparison);
 
@@ -230,7 +307,7 @@ public class ArchiveComparer
         string dstDateString = destinationSnapshot?.DateString ?? destination.DateString;
         FormatProfile dstFormatProfile = destinationSnapshot?.FormatProfile ?? destination.FormatProfile;
 
-        return BuildDeltaArchive(comparison, dstPlatform, dstGame, dstFileDate, dstDateString, dstFormatProfile);
+        return BuildDeltaArchive(comparison, dstPlatform, dstGame, dstFileDate, dstDateString, dstFormatProfile, cancellationToken);
     }
 
     private static Archive BuildDeltaArchive(
@@ -239,8 +316,11 @@ public class ArchiveComparer
         GameVersion dstGame,
         DateTime dstFileDate,
         string dstDateString,
-        FormatProfile dstFormatProfile)
+        FormatProfile dstFormatProfile,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var delta = new Archive(
             dstPlatform,
             dstGame,
@@ -251,75 +331,85 @@ public class ArchiveComparer
             subscriptions: false,
             formatProfile: dstFormatProfile);
 
-        foreach (var assetComparison in comparison.AssetsOnlyInDestination.Concat(comparison.ModifiedAssets))
+        try
         {
-            if (assetComparison.DestinationRecord != null)
+            foreach (var assetComparison in comparison.AssetsOnlyInDestination.Concat(comparison.ModifiedAssets))
             {
-                var clonedHost = Archive.CreateAssetHostForStorage(
-                    assetComparison.DestinationRecord,
-                    dstGame,
-                    dstPlatform,
-                    testBuild: false,
-                    out _,
-                    dstFormatProfile);
-                delta.AddNewAssetHost(clonedHost, -1);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (assetComparison.DestinationRecord != null)
+                {
+                    var clonedHost = Archive.CreateAssetHostForStorage(
+                        assetComparison.DestinationRecord,
+                        dstGame,
+                        dstPlatform,
+                        testBuild: false,
+                        out _,
+                        dstFormatProfile);
+                    delta.AddNewAssetHost(clonedHost, -1);
+                }
+                else if (assetComparison.DestinationHost != null)
+                {
+                    var record = assetComparison.DestinationHost.ToAssetRecord(dstGame, dstPlatform);
+                    var clonedHost = Archive.CreateAssetHostForStorage(
+                        record,
+                        dstGame,
+                        dstPlatform,
+                        testBuild: false,
+                        out _,
+                        dstFormatProfile);
+                    delta.AddNewAssetHost(clonedHost, -1);
+                }
+                else if (assetComparison.DestinationAsset != null)
+                {
+                    var record = AssetService.BuildAssetRecord(assetComparison.DestinationAsset, dstPlatform);
+                    var clonedHost = Archive.CreateAssetHostForStorage(
+                        record,
+                        dstGame,
+                        dstPlatform,
+                        testBuild: false,
+                        out _,
+                        dstFormatProfile);
+                    delta.AddNewAssetHost(clonedHost, -1);
+                }
             }
-            else if (assetComparison.DestinationHost != null)
-            {
-                var record = assetComparison.DestinationHost.ToAssetRecord(dstGame, dstPlatform);
-                var clonedHost = Archive.CreateAssetHostForStorage(
-                    record,
-                    dstGame,
-                    dstPlatform,
-                    testBuild: false,
-                    out _,
-                    dstFormatProfile);
-                delta.AddNewAssetHost(clonedHost, -1);
-            }
-            else if (assetComparison.DestinationAsset != null)
-            {
-                var record = AssetService.BuildAssetRecord(assetComparison.DestinationAsset, dstPlatform);
-                var clonedHost = Archive.CreateAssetHostForStorage(
-                    record,
-                    dstGame,
-                    dstPlatform,
-                    testBuild: false,
-                    out _,
-                    dstFormatProfile);
-                delta.AddNewAssetHost(clonedHost, -1);
-            }
-        }
 
-        foreach (var assetComparison in comparison.AssetsOnlyInSource)
+            foreach (var assetComparison in comparison.AssetsOnlyInSource)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                AssetGeneric removedAsset;
+                if (assetComparison.SourceRecord != null)
+                {
+                    removedAsset = new AssetGeneric(assetComparison.SourceRecord.AssetName, assetComparison.SourceRecord.AssetType, [])
+                    {
+                        assetID = assetComparison.SourceRecord.AssetID
+                    };
+                }
+                else if (assetComparison.SourceHost != null)
+                {
+                    removedAsset = new AssetGeneric(assetComparison.SourceHost.AssetName, assetComparison.SourceHost.AssetType, [])
+                    {
+                        assetID = assetComparison.SourceHost.AssetID
+                    };
+                }
+                else
+                {
+                    removedAsset = new AssetGeneric(assetComparison.SourceAsset.assetName, assetComparison.SourceAsset.assetType, [])
+                    {
+                        assetID = assetComparison.SourceAsset.assetID
+                    };
+                }
+                delta.AddNewAsset(removedAsset, -1);
+            }
+
+            // identical assets: skip
+
+            return delta;
+        }
+        catch
         {
-            AssetGeneric removedAsset;
-            if (assetComparison.SourceRecord != null)
-            {
-                removedAsset = new AssetGeneric(assetComparison.SourceRecord.AssetName, assetComparison.SourceRecord.AssetType, [])
-                {
-                    assetID = assetComparison.SourceRecord.AssetID
-                };
-            }
-            else if (assetComparison.SourceHost != null)
-            {
-                removedAsset = new AssetGeneric(assetComparison.SourceHost.AssetName, assetComparison.SourceHost.AssetType, [])
-                {
-                    assetID = assetComparison.SourceHost.AssetID
-                };
-            }
-            else
-            {
-                removedAsset = new AssetGeneric(assetComparison.SourceAsset.assetName, assetComparison.SourceAsset.assetType, [])
-                {
-                    assetID = assetComparison.SourceAsset.assetID
-                };
-            }
-            delta.AddNewAsset(removedAsset, -1);
+            delta.Dispose();
+            throw;
         }
-
-        // identical assets: skip
-
-        return delta;
     }
 
     private static ArchiveAssetKey GetAssetKey(AssetHost host) => new(host.AssetID, host.AssetType);
