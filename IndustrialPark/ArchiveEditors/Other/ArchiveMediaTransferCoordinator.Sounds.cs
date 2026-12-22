@@ -331,7 +331,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             return false;
         }
 
-        if (errors.Count > 0)
+        if (outcome.Succeeded && errors.Count > 0)
             showWarnings?.Invoke(errors);
 
         return outcome.Succeeded;

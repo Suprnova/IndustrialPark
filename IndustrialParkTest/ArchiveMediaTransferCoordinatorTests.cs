@@ -679,6 +679,123 @@ public class ArchiveMediaTransferCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task ExportAllSoundsRawAsync_CanceledAfterWarning_SuppressesShowWarnings()
+    {
+        var archive = new Archive(Platform.Xbox, GameVersion.BFBB, DateTime.UtcNow, "", autoLayers: false, false);
+        try
+        {
+            int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+            for (int i = 0; i < 3; i++)
+            {
+                var sound = new AssetSound($"raw_warn_cancel_{i}", AssetType.Sound, GameVersion.BFBB, Platform.Xbox, BuildSyntheticXboxPcmWav(256, (byte)i))
+                {
+                    assetID = 0x50000000u + (uint)i
+                };
+                archive.AddNewAsset(sound, sram);
+                archive.SoundManager.AddToSoundInfo(sound);
+            }
+
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            int writeCalls = 0;
+            string error = null;
+            IReadOnlyList<string> warnings = null;
+
+            bool ok = await coordinator.ExportAllSoundsRawAsync(
+                selectOutputFolder: _ => (true, "/tmp/raw_warn_cancel"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                writeBytes: (_, _) =>
+                {
+                    writeCalls++;
+                    if (writeCalls == 1)
+                        throw new IOException("per-item warning");
+                    host.Cancel();
+                });
+
+            Assert.False(ok);
+            Assert.Null(error);
+            Assert.Null(warnings);
+            Assert.Equal(2, writeCalls);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ExportTxdAsync_CanceledAfterWarning_SuppressesShowWarnings()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            string error = null;
+            IReadOnlyList<string> warnings = null;
+
+            bool ok = await coordinator.ExportTxdAsync(
+                selectOutputFile: _ => (true, "/tmp/canceled.txd"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                captureSnapshot: _ => new TextureTxdExportSnapshot([], 0, []),
+                exportTxd: (_, _, prompt) =>
+                {
+                    prompt.ShowMessage("warning before cancel");
+                    throw new OperationCanceledException();
+                });
+
+            Assert.False(ok);
+            Assert.Null(error);
+            Assert.Null(warnings);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ExportRawAssetsAsync_SingleAssetRemovedDuringSaveDialog_ReturnsFalseWithoutExporting()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            AssetHost h1 = AddTestHost(archive, "removed_during_save");
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            var written = new Dictionary<string, byte[]>();
+            string error = null;
+            bool warningsCalled = false;
+
+            bool ok = await coordinator.ExportRawAssetsAsync(
+                selectedHosts: [h1],
+                selectSingleSaveFile: (arch, _) =>
+                {
+                    arch.RemoveAsset(h1.AssetID, false);
+                    return (true, "/tmp/removed.bin");
+                },
+                selectOutputFolder: _ => (false, null),
+                showError: msg => error = msg,
+                showWarnings: _ => warningsCalled = true,
+                writeBytes: (path, data) => written[path] = data);
+
+            Assert.False(ok);
+            Assert.Null(error);
+            Assert.False(warningsCalled);
+            Assert.Empty(written);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
     private sealed class NoopScope : IDisposable
     {
         public void Dispose() { }

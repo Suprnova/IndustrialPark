@@ -352,7 +352,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             return false;
         }
 
-        if (promptCollector.Messages.Count > 0)
+        if (outcome.Succeeded && promptCollector.Messages.Count > 0)
             showWarnings?.Invoke(promptCollector.Messages);
 
         return outcome.Succeeded;
@@ -377,6 +377,9 @@ public sealed partial class ArchiveMediaTransferCoordinator
             string assetFileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
 
             if (!TryPromptWithGuard(arch => selectSingleSaveFile(arch, assetFileName), out Archive targetArchive, out string targetFileName))
+                return false;
+
+            if (!targetArchive.ContainsAsset(host.AssetID))
                 return false;
 
             byte[] detachedData;
