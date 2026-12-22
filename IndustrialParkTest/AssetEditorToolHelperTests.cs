@@ -43,12 +43,53 @@ public sealed class AssetEditorToolHelperTests
         Assert.True(AssetEditorToolHelper.CanRunToolAction(false, false, false, host));
         Assert.True(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, currentArchive: null, requireArchive: false));
         Assert.True(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, archive, requireArchive: true));
+        Assert.True(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, archive, requireArchive: true, isBusy: false));
 
         Assert.False(AssetEditorToolHelper.CanRunToolAction(true, false, false, host, archive, requireArchive: true));
         Assert.False(AssetEditorToolHelper.CanRunToolAction(false, true, false, host, archive, requireArchive: true));
         Assert.False(AssetEditorToolHelper.CanRunToolAction(false, false, true, host, archive, requireArchive: true));
         Assert.False(AssetEditorToolHelper.CanRunToolAction(false, false, false, currentHost: null, archive, requireArchive: false));
         Assert.False(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, currentArchive: null, requireArchive: true));
+        Assert.False(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, currentArchive: null, requireArchive: false, isBusy: true));
+        Assert.False(AssetEditorToolHelper.CanRunToolAction(false, false, false, host, archive, requireArchive: true, isBusy: true));
+    }
+
+    [Fact]
+    public void TryEditHeader_RespectsCanStartAndCanOpenEditorGuards()
+    {
+        var host = CreateCameraHost();
+        var updatedHost = CreateCameraHost();
+
+        int editCalls = 0;
+        int openCalls = 0;
+        Assert.False(InternalEditorActionHelper.TryEditHeader(
+            host,
+            _ => { editCalls++; return updatedHost; },
+            _ => openCalls++,
+            canStart: () => false,
+            canOpenEditor: () => true));
+        Assert.Equal(0, editCalls);
+        Assert.Equal(0, openCalls);
+
+        Assert.False(InternalEditorActionHelper.TryEditHeader(
+            host,
+            _ => { editCalls++; return updatedHost; },
+            _ => openCalls++,
+            canStart: () => true,
+            canOpenEditor: () => false));
+        Assert.Equal(1, editCalls);
+        Assert.Equal(0, openCalls);
+
+        AssetHost opened = null;
+        Assert.True(InternalEditorActionHelper.TryEditHeader(
+            host,
+            _ => { editCalls++; return updatedHost; },
+            h => { openCalls++; opened = h; },
+            canStart: () => true,
+            canOpenEditor: () => true));
+        Assert.Equal(2, editCalls);
+        Assert.Equal(1, openCalls);
+        Assert.Same(updatedHost, opened);
     }
 
     [Fact]

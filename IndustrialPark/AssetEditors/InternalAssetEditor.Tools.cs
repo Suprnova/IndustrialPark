@@ -9,14 +9,15 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class InternalAssetEditor
 {
-    private bool CanRunToolAction(bool requireArchive = false) =>
+    internal bool CanRunToolAction(bool requireArchive = false) =>
         AssetEditorToolHelper.CanRunToolAction(
             Lifecycle.IsClosed,
             IsDisposed,
             Disposing,
             assetHost,
             archiveEditor?.archive,
-            requireArchive);
+            requireArchive,
+            isBusy: IsModalActionBusy);
 
     private void ShowToolError(string message, bool showErrorIcon = true)
     {
@@ -153,6 +154,33 @@ public partial class InternalAssetEditor
     internal static IWin32Window ResolveToolTipTarget(Button button, ToolStripMenuItem menuItem, IWin32Window fallbackWindow) =>
         (IWin32Window)button ?? menuItem?.GetCurrentParent() ?? menuItem?.Owner ?? fallbackWindow;
 
+    internal bool TryRunBakeToolWithModalGuard(
+        Func<bool> confirm,
+        Action<AssetHost> applyBake,
+        Action<Exception> onError = null)
+    {
+        EditorModalContext context = default;
+        return TryRunConfirmedAction(
+            canStart: () =>
+            {
+                if (!InternalEditorActionHelper.CanStartModalAction(
+                        Lifecycle.IsClosed,
+                        IsDisposed || Disposing,
+                        IsModalActionBusy,
+                        assetHost))
+                {
+                    return false;
+                }
+
+                context = CaptureModalContext();
+                return true;
+            },
+            confirm: confirm,
+            canApplyAfterConfirm: () => CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null),
+            apply: () => applyBake(context.ExpectedHost),
+            onError: onError);
+    }
+
     private void SetupForBakeScaleRot()
     {
         AddRow();
@@ -164,25 +192,9 @@ public partial class InternalAssetEditor
         {
             (var button, var menuItem) = AddTool(label, (_, _) =>
             {
-                EditorModalContext context = default;
-                TryRunConfirmedAction(
-                    canStart: () =>
-                    {
-                        if (!InternalEditorActionHelper.CanStartModalAction(
-                                Lifecycle.IsClosed,
-                                IsDisposed || Disposing,
-                                IsModalActionBusy,
-                                assetHost))
-                        {
-                            return false;
-                        }
-
-                        context = CaptureModalContext();
-                        return true;
-                    },
+                TryRunBakeToolWithModalGuard(
                     confirm: () => MessageBox.Show(this, description, label, MessageBoxButtons.OKCancel) == DialogResult.OK,
-                    canApplyAfterConfirm: () => CanContinueModalAction(context),
-                    apply: () => applyBake(context.ExpectedHost),
+                    applyBake: applyBake,
                     onError: ex => ShowToolError($"Unable to {errorAction}: {ex.Message}"));
             });
             if (button != null)
