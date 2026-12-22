@@ -32,8 +32,17 @@ namespace IndustrialPark.ArchiveEditors
         public static bool MatchesFilter(object item, string searchText) =>
             CollectionEditorListOperations.MatchesFilter(item, searchText);
 
+        internal static bool MatchesFilter(object item, string searchText, CollectionEditorDisplayTextCache displayTextCache) =>
+            CollectionEditorListOperations.MatchesFilter(item, searchText, displayTextCache);
+
         public static List<object> FilterItems(IReadOnlyList<object> items, string searchText) =>
             CollectionEditorListOperations.FilterItems(items, searchText);
+
+        internal static List<object> FilterItems(
+            IReadOnlyList<object> items,
+            string searchText,
+            CollectionEditorDisplayTextCache displayTextCache) =>
+            CollectionEditorListOperations.FilterItems(items, searchText, displayTextCache);
 
         public static List<int> AddItemsWithFilter(
             IList<object> allItems,

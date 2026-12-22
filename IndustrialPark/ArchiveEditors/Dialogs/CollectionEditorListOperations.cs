@@ -7,19 +7,66 @@ namespace IndustrialPark.ArchiveEditors
 {
     internal static class CollectionEditorListOperations
     {
-        public static bool MatchesFilter(object item, string searchText)
+        internal static string NormalizeSearchQuery(string searchText)
         {
-            string search = searchText?.Trim() ?? string.Empty;
-            return search.Length == 0 || (item?.ToString()?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false);
+            if (string.IsNullOrWhiteSpace(searchText))
+                return string.Empty;
+
+            return searchText.Trim();
         }
 
-        public static List<object> FilterItems(IReadOnlyList<object> items, string searchText)
+        public static bool MatchesFilter(object item, string searchText) =>
+            MatchesNormalizedFilter(item, NormalizeSearchQuery(searchText), displayTextCache: null);
+
+        public static bool MatchesFilter(object item, string searchText, CollectionEditorDisplayTextCache displayTextCache) =>
+            MatchesNormalizedFilter(item, NormalizeSearchQuery(searchText), displayTextCache);
+
+        private static bool MatchesNormalizedFilter(
+            object item,
+            string normalizedSearch,
+            CollectionEditorDisplayTextCache displayTextCache)
         {
-            var filtered = new List<object>(items.Count);
-            for (int i = 0; i < items.Count; i++)
+            if (normalizedSearch.Length == 0)
+                return true;
+
+            if (item == null)
+                return false;
+
+            string displayText = displayTextCache != null
+                ? displayTextCache.GetDisplayText(item)
+                : item.ToString();
+
+            return displayText != null && displayText.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static List<object> FilterItems(IReadOnlyList<object> items, string searchText) =>
+            FilterItems(items, searchText, displayTextCache: null);
+
+        public static List<object> FilterItems(
+            IReadOnlyList<object> items,
+            string searchText,
+            CollectionEditorDisplayTextCache displayTextCache)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+
+            int count = items.Count;
+            if (count == 0)
+                return new List<object>();
+
+            string normalizedSearch = NormalizeSearchQuery(searchText);
+            if (normalizedSearch.Length == 0)
             {
-                var item = items[i];
-                if (MatchesFilter(item, searchText))
+                var all = new List<object>(count);
+                for (int i = 0; i < count; i++)
+                    all.Add(items[i]);
+                return all;
+            }
+
+            var filtered = new List<object>();
+            for (int i = 0; i < count; i++)
+            {
+                object item = items[i];
+                if (MatchesNormalizedFilter(item, normalizedSearch, displayTextCache))
                     filtered.Add(item);
             }
             return filtered;
@@ -29,7 +76,15 @@ namespace IndustrialPark.ArchiveEditors
             IList<object> allItems,
             IList<object> visibleItems,
             IEnumerable<object> itemsToAdd,
-            string searchText)
+            string searchText) =>
+            AddItemsWithFilter(allItems, visibleItems, itemsToAdd, searchText, displayTextCache: null);
+
+        public static List<int> AddItemsWithFilter(
+            IList<object> allItems,
+            IList<object> visibleItems,
+            IEnumerable<object> itemsToAdd,
+            string searchText,
+            CollectionEditorDisplayTextCache displayTextCache)
         {
             ArgumentNullException.ThrowIfNull(allItems);
             ArgumentNullException.ThrowIfNull(visibleItems);
@@ -38,10 +93,11 @@ namespace IndustrialPark.ArchiveEditors
             if (itemsToAdd == null)
                 return addedVisibleIndices;
 
+            string normalizedSearch = NormalizeSearchQuery(searchText);
             foreach (var item in itemsToAdd)
             {
                 allItems.Add(item);
-                if (MatchesFilter(item, searchText))
+                if (MatchesNormalizedFilter(item, normalizedSearch, displayTextCache))
                 {
                     addedVisibleIndices.Add(visibleItems.Count);
                     visibleItems.Add(item);
