@@ -167,13 +167,14 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
         var addedLegacyHost = AssetHost.FromLegacy(legacyTimer, Platform.GameCube, legacyTimer.alignment);
         archive.AddNewAssetHost(addedLegacyHost, -1);
 
+        Assert.False(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
         Assert.True(archive.ContainsAssetWithType(AssetType.Timer));
         Assert.Equal(
             archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Timer).Select(h => h.AssetID).ToArray(),
             archive.GetHostsByType(AssetType.Timer).Select(h => h.AssetID).ToArray());
 
-        // 2. CommitAssetHost (legacy-to-EvilHop promotion)
-        Assert.False(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
+        // 2. GetHostsByType promotes and caches the opted-in legacy host, and CommitAssetHost keeps it indexed
+        Assert.True(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
         var promotedTimerHost = archive.GetAssetHost(legacyTimer.assetID);
         Assert.True(promotedTimerHost.IsEvilHopBacked);
         archive.CommitAssetHost(promotedTimerHost);

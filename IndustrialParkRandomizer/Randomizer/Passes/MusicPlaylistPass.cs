@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
-using LegacyBaseAsset = IndustrialPark.Assets.BaseAsset;
 
 namespace IndustrialPark.Randomizer
 {
@@ -35,7 +34,7 @@ namespace IndustrialPark.Randomizer
             uint targetGroupId = BKDRHash.Calculate(MusicGroupAssetName + "_01");
             var targetingHosts = context.FindWhoTargetsHosts(musicDispId);
 
-            context.MutateHosts<EvilBaseAsset, LegacyBaseAsset>(
+            context.MutateHosts<EvilBaseAsset>(
                 targetingHosts,
                 (_, evilBase) =>
                 {
@@ -49,23 +48,6 @@ namespace IndustrialPark.Randomizer
                             changed = true;
                         }
                     }
-                    return changed;
-                },
-                (_, legacyBase) =>
-                {
-                    bool changed = false;
-                    var links = legacyBase.Links;
-                    foreach (var link in links)
-                    {
-                        if (link.EventSendBFBB == BFBBEvent.PlayMusic)
-                        {
-                            link.EventSendBFBB = BFBBEvent.Run;
-                            link.TargetAsset = MusicGroupAssetName + "_01";
-                            changed = true;
-                        }
-                    }
-                    if (changed)
-                        legacyBase.Links = links;
                     return changed;
                 });
 

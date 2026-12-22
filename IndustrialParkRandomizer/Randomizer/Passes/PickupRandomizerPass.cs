@@ -192,16 +192,6 @@ namespace IndustrialPark.Randomizer
                 return false;
             }
 
-            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
-            {
-                foreach (var link in legacyPickup.Links)
-                {
-                    if (link.EventSendBFBB == BFBBEvent.Mount)
-                        return true;
-                }
-                return false;
-            }
-
             return false;
         }
 
@@ -211,11 +201,6 @@ namespace IndustrialPark.Randomizer
             {
                 evilPickup.Flags = PickupAsset.Behavior.EnabledOnStart;
                 evilPickup.EntityFlags = EntityFlags.Visible;
-            }
-            else if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
-            {
-                legacyPickup.PickupFlags = EPickupFlags.InitiallyVisible;
-                legacyPickup.VisibilityFlags.FlagValueByte = 1;
             }
         }
 

@@ -9,8 +9,6 @@ using System.Numerics;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilLink = EvilHop.Assets.Link;
-using LegacyBaseAsset = IndustrialPark.Assets.BaseAsset;
-using LegacyLink = IndustrialPark.Assets.Link;
 
 namespace IndustrialPark.Randomizer
 {
@@ -93,15 +91,11 @@ namespace IndustrialPark.Randomizer
                     uint kf01fly = BKDRHash.Calculate("KF01_FLYTHOUGH_WIDGET");
 
                     List<EvilLink> csnmEvilLinks = null;
-                    List<LegacyLink> csnmLegacyLinks = null;
 
                     if (context.TryGetHost(kf01csnm, out var csnmHost))
-                    {
                         TryGetHostLinksAsEvil(csnmHost, out csnmEvilLinks);
-                        TryGetHostLinksAsLegacy(context, csnmHost, out csnmLegacyLinks);
-                    }
 
-                    context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                    context.MutateHostById<EvilBaseAsset>(
                         kf01fly,
                         evilFly =>
                         {
@@ -118,22 +112,6 @@ namespace IndustrialPark.Randomizer
                                 else if (evilFly.Links[i].DestinationEvent == (short)BFBBEvent.Preload)
                                     evilFly.Links.RemoveAt(i--);
                             }
-                        },
-                        legacyFly =>
-                        {
-                            var flyLinks = legacyFly.Links.ToList();
-                            if (csnmLegacyLinks != null)
-                                flyLinks.AddRange(csnmLegacyLinks.Select(l => l.Clone()));
-
-                            for (int i = 0; i < flyLinks.Count; i++)
-                            {
-                                if (flyLinks[i].EventReceiveBFBB == BFBBEvent.Done)
-                                    flyLinks[i].EventReceiveBFBB = BFBBEvent.Stop;
-                                else if (flyLinks[i].EventSendBFBB == BFBBEvent.Preload)
-                                    flyLinks.RemoveAt(i--);
-                            }
-
-                            legacyFly.Links = flyLinks.ToArray();
                         });
 
                     return true;
@@ -141,10 +119,9 @@ namespace IndustrialPark.Randomizer
 
                 case "rb01":
                     RemoveFirstBfbbPreloadLink(BKDRHash.Calculate("RB01_FLYTHOUGH_WIDGET"));
-                    context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                    context.MutateHostById<EvilBaseAsset>(
                         BKDRHash.Calculate("SLEEPY_DESP_02"),
-                        evil => evil.IsPersistent = false,
-                        legacy => legacy.StateIsPersistent = false);
+                        evil => evil.IsPersistent = false);
                     return true;
             }
 
@@ -158,7 +135,7 @@ namespace IndustrialPark.Randomizer
                 case "b101":
                 {
                     uint frenchNarrId = BKDRHash.Calculate("FRENCH_NARR2PORTAL_SCRIPT");
-                    context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                    context.MutateHostById<EvilBaseAsset>(
                         BKDRHash.Calculate("AUTOSAVE_DONE_DISP"),
                         evil =>
                         {
@@ -166,16 +143,6 @@ namespace IndustrialPark.Randomizer
                             {
                                 evil.Links[0].DestinationEvent = (short)TSSMEvent.Run;
                                 evil.Links[0].DestinationAssetId = new AssetId(frenchNarrId);
-                            }
-                        },
-                        legacy =>
-                        {
-                            var links = legacy.Links;
-                            if (links.Length > 0)
-                            {
-                                links[0].EventSendTSSM = TSSMEvent.Run;
-                                links[0].TargetAsset = "FRENCH_NARR2PORTAL_SCRIPT";
-                                legacy.Links = links;
                             }
                         });
 
@@ -243,10 +210,9 @@ namespace IndustrialPark.Randomizer
                         0x5F45B82Au));
                 });
 
-            context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+            context.MutateHostById<EvilBaseAsset>(
                 BKDRHash.Calculate("EXIT_TALKBOX_HB05"),
-                talkbox => talkbox.Links.Clear(),
-                legacyTalkbox => legacyTalkbox.Links = []);
+                talkbox => talkbox.Links.Clear());
 
             context.MutateHostById<TextAsset>(
                 BKDRHash.Calculate("exit_hb05_text"),
@@ -359,15 +325,14 @@ namespace IndustrialPark.Randomizer
 
         private void SetBaseAssetEnabled(uint assetId, bool enabled)
         {
-            context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+            context.MutateHostById<EvilBaseAsset>(
                 assetId,
-                evil => evil.IsEnabled = enabled,
-                legacy => legacy.EnabledOnStart = enabled);
+                evil => evil.IsEnabled = enabled);
         }
 
         private void RemoveFirstBfbbPreloadLink(uint assetId)
         {
-            context.MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+            context.MutateHostById<EvilBaseAsset>(
                 assetId,
                 evil =>
                 {
@@ -378,16 +343,6 @@ namespace IndustrialPark.Randomizer
                             evil.Links.RemoveAt(i);
                             break;
                         }
-                    }
-                },
-                legacy =>
-                {
-                    var links = legacy.Links.ToList();
-                    int idx = links.FindIndex(l => l.EventSendBFBB == BFBBEvent.Preload);
-                    if (idx >= 0)
-                    {
-                        links.RemoveAt(idx);
-                        legacy.Links = links.ToArray();
                     }
                 });
         }

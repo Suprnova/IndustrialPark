@@ -226,11 +226,18 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         Assert.Equal(SupportState.Untyped, AssetSupport.Of(DynamicKind.EnemySBStandard, GameVersion.Incredibles, 1));
         Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(AssetKind.FromDynamic(DynamicKind.EnemySBStandard), GameVersion.Incredibles, dynamicVersion: 1));
 
-        // SupportState.Payload types -> allowed.
-        Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Texture), GameVersion.BFBB));
-        Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.JSP), GameVersion.BFBB));
-        Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Sound), GameVersion.BFBB));
-        Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.StreamingSound), GameVersion.BFBB));
+        // Non-opt-in SupportState.Payload types -> rejected.
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Texture), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Model), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.BSP), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.JSP), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Sound), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.StreamingSound), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.StreamingTexture), GameVersion.BFBB));
+        Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.RawImage), GameVersion.BFBB));
+
+        // Opted-in SupportState.Payload type -> allowed.
+        Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.BinkVideo), GameVersion.BFBB));
 
         // Opted-in SupportState.Typed types -> allowed.
         Assert.True(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Timer), GameVersion.BFBB));
@@ -411,7 +418,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
     }
 
     [Fact]
-    public void RandomizableArchive_PreservesPayloadPromotionForTextureJspSoundAndStreamingSound()
+    public void RandomizableArchive_KeepsNonOptInPayloadsLegacyBacked_AndPromotesOptInBinkVideo()
     {
         var sourcePath = Path.Combine(tempRoot, "bfbb_payloads.hip");
 
@@ -419,8 +426,9 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         var jsp = new AssetJSP("PAYLOAD_JSP", AssetType.JSP, [0x50, 0x60, 0x70, 0x80]);
         var snd = new AssetWithData("PAYLOAD_SND", AssetType.Sound, [0x01, 0x02, 0x03, 0x04]);
         var snds = new AssetWithData("PAYLOAD_SNDS", AssetType.StreamingSound, [0x11, 0x12, 0x13, 0x14]);
+        var bik = new AssetWithData("PAYLOAD_BIK", AssetType.BinkVideo, [0x42, 0x49, 0x4B, 0x69]);
 
-        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [tex, jsp, snd, snds]);
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [tex, jsp, snd, snds, bik]);
 
         var archive = RandomizableArchive.Open(
             sourcePath,
@@ -437,11 +445,18 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
         {
             foreach (var asset in new IpAsset[] { tex, jsp, snd, snds })
             {
+                var repoHost = archive.GetHost(asset.assetID);
                 var host = archive.GetAssetHost(asset.assetID);
-                Assert.True(host.IsEvilHopBacked, $"Expected {asset.assetType} to be promoted to EvilHop.");
-                Assert.Equal(SupportState.Payload, host.SupportState);
-                Assert.True(host.TryGetEvilHopAsset<PayloadAsset>(out _));
+                Assert.Same(repoHost, host);
+                Assert.False(host.IsEvilHopBacked, $"Expected {asset.assetType} to remain legacy-backed without read-time promotion.");
+                Assert.True(host.TryGetPayloadBytes(out var payload));
+                Assert.NotEmpty(payload);
             }
+
+            var bikHost = archive.GetAssetHost(bik.assetID);
+            Assert.True(bikHost.IsEvilHopBacked, "Expected opted-in BinkVideo to remain EvilHop-backed.");
+            Assert.Equal(SupportState.Payload, bikHost.SupportState);
+            Assert.True(bikHost.TryGetEvilHopAsset<PayloadAsset>(out _));
         }
         finally
         {

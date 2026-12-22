@@ -3,7 +3,6 @@ using EvilHop.Primitives;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -11,8 +10,6 @@ using System.Numerics;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 using EvilLink = EvilHop.Assets.Link;
-using LegacyBaseAsset = IndustrialPark.Assets.BaseAsset;
-using LegacyLink = IndustrialPark.Assets.Link;
 
 namespace IndustrialPark.Randomizer
 {
@@ -182,82 +179,11 @@ namespace IndustrialPark.Randomizer
             CheckAssetId = link.CheckAssetId
         };
 
-        public static EvilLink ConvertLegacyLinkToEvil(LegacyLink legacy) => new()
-        {
-            SourceEvent = unchecked((short)legacy.EventReceiveID),
-            DestinationEvent = unchecked((short)legacy.EventSendID),
-            DestinationAssetId = new AssetId(legacy.TargetAsset),
-            Params = ImmutableArray.Create<Parameter>(
-                new IntParameter(unchecked((int)(uint)legacy.Parameter1)),
-                new IntParameter(unchecked((int)(uint)legacy.Parameter2)),
-                new IntParameter(unchecked((int)(uint)legacy.Parameter3)),
-                new IntParameter(unchecked((int)(uint)legacy.Parameter4))),
-            ParamWidgetAssetId = new AssetId(legacy.ArgumentAsset),
-            CheckAssetId = new AssetId(legacy.SourceCheckAsset)
-        };
-
-        public static uint EvilParameterToUInt32(ImmutableArray<Parameter> parameters, int index, bool isBigEndian)
-        {
-            if (parameters.IsDefault || index < 0 || index >= parameters.Length)
-                return 0u;
-
-            return parameters[index] switch
-            {
-                FloatParameter fp => BitConverter.SingleToUInt32Bits(fp.Value),
-                IntParameter ip => unchecked((uint)ip.Value),
-                AssetIdParameter ap => ap.Value.Value,
-                RawParameter rp when !rp.Bytes.IsDefault && rp.Bytes.Length == 4 =>
-                    isBigEndian
-                        ? BinaryPrimitives.ReadUInt32BigEndian(rp.Bytes.AsSpan())
-                        : BinaryPrimitives.ReadUInt32LittleEndian(rp.Bytes.AsSpan()),
-                _ => 0u
-            };
-        }
-
-        public static LegacyLink ConvertEvilLinkToLegacy(EvilLink evil, GameVersion game, bool isBigEndian) => new(game)
-        {
-            EventReceiveID = unchecked((ushort)evil.SourceEvent),
-            EventSendID = unchecked((ushort)evil.DestinationEvent),
-            TargetAsset = evil.DestinationAssetId.Value,
-            Parameter1 = EvilParameterToUInt32(evil.Params, 0, isBigEndian),
-            Parameter2 = EvilParameterToUInt32(evil.Params, 1, isBigEndian),
-            Parameter3 = EvilParameterToUInt32(evil.Params, 2, isBigEndian),
-            Parameter4 = EvilParameterToUInt32(evil.Params, 3, isBigEndian),
-            ArgumentAsset = evil.ParamWidgetAssetId.Value,
-            SourceCheckAsset = evil.CheckAssetId.Value
-        };
-
         public static bool TryGetHostLinksAsEvil(AssetHost host, out List<EvilLink> links)
         {
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilBaseAsset evilBase))
             {
                 links = evilBase.Links.Select(CloneEvilLink).ToList();
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out LegacyBaseAsset legacyBase))
-            {
-                links = legacyBase.Links.Select(ConvertLegacyLinkToEvil).ToList();
-                return true;
-            }
-
-            links = null;
-            return false;
-        }
-
-        public static bool TryGetHostLinksAsLegacy(IRandomizerArchiveContext context, AssetHost host, out List<LegacyLink> links)
-        {
-            bool isBigEndian = context.Platform == Platform.GameCube;
-
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilBaseAsset evilBase))
-            {
-                links = evilBase.Links.Select(l => ConvertEvilLinkToLegacy(l, context.Game, isBigEndian)).ToList();
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out LegacyBaseAsset legacyBase))
-            {
-                links = legacyBase.Links.Select(l => l.Clone()).ToList();
                 return true;
             }
 

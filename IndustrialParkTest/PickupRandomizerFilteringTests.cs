@@ -320,25 +320,31 @@ public sealed class PickupRandomizerFilteringTests
         nonMountEvilAsset.Links.Add(RandomizerEvilHopHelpers.CreateEvilLink(BFBBEvent.SceneBegin, BFBBEvent.Visible, 99u));
         var nonMountEvil = ctx.AddHost(AssetHost.FromEvilHop(nonMountEvilAsset, GameVersion.BFBB, Platform.GameCube));
 
-        var mountLegacyAsset = new AssetPKUP("MOUNT_LEGACY", GameVersion.BFBB, new SharpVector3(7f, 8f, 9f), AssetTemplate.Shiny_Red)
+        var mountEvil2Asset = new PickupAsset
         {
-            Links = [new LegacyLink(GameVersion.BFBB) { EventSendBFBB = BFBBEvent.Mount }]
+            Id = new AssetId(BKDRHash.Calculate("MOUNT_EVIL_2")),
+            Name = "MOUNT_EVIL_2",
+            Position = new Vector3(7f, 8f, 9f)
         };
-        var mountLegacy = ctx.AddHost(AssetHost.FromLegacy(mountLegacyAsset, Platform.GameCube));
+        mountEvil2Asset.Links.Add(RandomizerEvilHopHelpers.CreateEvilLink(BFBBEvent.SceneBegin, BFBBEvent.Mount, 99u));
+        var mountEvil2 = ctx.AddHost(AssetHost.FromEvilHop(mountEvil2Asset, GameVersion.BFBB, Platform.GameCube));
 
-        var keepLegacyAsset = new AssetPKUP("KEEP_LEGACY", GameVersion.BFBB, new SharpVector3(10f, 11f, 12f), AssetTemplate.Shiny_Blue)
+        var keepEvil2Asset = new PickupAsset
         {
-            Links = [new LegacyLink(GameVersion.BFBB) { EventSendBFBB = BFBBEvent.Visible }]
+            Id = new AssetId(BKDRHash.Calculate("KEEP_EVIL_2")),
+            Name = "KEEP_EVIL_2",
+            Position = new Vector3(10f, 11f, 12f)
         };
-        var keepLegacy = ctx.AddHost(AssetHost.FromLegacy(keepLegacyAsset, Platform.GameCube));
+        keepEvil2Asset.Links.Add(RandomizerEvilHopHelpers.CreateEvilLink(BFBBEvent.SceneBegin, BFBBEvent.Visible, 99u));
+        var keepEvil2 = ctx.AddHost(AssetHost.FromEvilHop(keepEvil2Asset, GameVersion.BFBB, Platform.GameCube));
 
-        var hosts = new List<AssetHost> { keepEvil, mountEvil, nonMountEvil, mountLegacy, keepLegacy };
+        var hosts = new List<AssetHost> { keepEvil, mountEvil, nonMountEvil, mountEvil2, keepEvil2 };
 
         var pass = new PickupRandomizerPass(ctx);
         pass.VerifyPickupsBFBB(hosts);
 
         Assert.Equal(
-            ["KEEP_EVIL_01", "NON_MOUNT_EVIL", "KEEP_LEGACY"],
+            ["KEEP_EVIL_01", "NON_MOUNT_EVIL", "KEEP_EVIL_2"],
             hosts.Select(h => h.AssetName).ToArray());
     }
 
