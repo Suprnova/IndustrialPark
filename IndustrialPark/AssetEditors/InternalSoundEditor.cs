@@ -313,16 +313,20 @@ namespace IndustrialPark.ArchiveEditors
             if (Lifecycle.IsClosed || IsDisposed || jawData == null || archiveEditor?.archive is not Archive archive)
                 return;
 
-            SoundTransferWorkflowCoordinator.ApplyJawData(
+            bool errorShown = false;
+            bool applied = SoundTransferWorkflowCoordinator.ApplyJawData(
                 archive,
                 asset,
                 jawData,
                 beginTransactionScope: () => archiveEditor.BeginTransactionScope(),
                 onError: ex =>
                 {
-                    if (!IsDisposed)
-                        MessageBox.Show(this, ex.Message);
+                    errorShown = true;
+                    ShowTransferError($"Unable to apply JAW data: {ex.Message}");
                 });
+
+            if (!applied && !errorShown)
+                ShowTransferError("Unable to apply JAW data because the archive's JAW table could not be parsed as an editable JAW asset.");
         }
 
         private async void buttonPlay_Click(object sender, EventArgs e)
