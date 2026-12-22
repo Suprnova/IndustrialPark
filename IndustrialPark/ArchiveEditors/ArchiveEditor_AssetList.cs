@@ -301,8 +301,11 @@ public partial class ArchiveEditor
     private void listViewAssets_ColumnClick(object sender, ColumnClickEventArgs e)
     {
         assetListController.ToggleSortColumn(e.Column);
-        listViewBatchAdapter.RunBatchedUiMutation(() => listViewAssets.SortRows(CreateActiveSorter()));
-        SyncAssetListColumnHeaders();
+        listViewBatchAdapter.RunBatchedUiMutation(() =>
+        {
+            listViewAssets.SortRows(CreateActiveSorter());
+            SyncAssetListColumnHeaders();
+        });
     }
 
     private void listViewAssets_MouseDown(object sender, MouseEventArgs e)

@@ -17,6 +17,14 @@ internal sealed class AssetListRow(uint assetID, string imageKey, string name, s
     /// <summary>The text of each column: name, ID, type, info and links.</summary>
     public string[] Texts { get; } = [name, assetID.ToString("X8"), type, info, links];
 
+    /// <summary>The pre-parsed link count for sorting column 4 (<c>-1</c> when absent or non-numeric).</summary>
+    public int LinkCount { get; private set; } = AssetListSortHelper.ParseLinkCount(links);
+
     /// <summary>Replaces the text of the info and links columns.</summary>
-    public void SetInfo(string info, string links) => (Texts[3], Texts[4]) = (info, links);
+    public void SetInfo(string info, string links)
+    {
+        Texts[3] = info;
+        Texts[4] = links;
+        LinkCount = AssetListSortHelper.ParseLinkCount(links);
+    }
 }
