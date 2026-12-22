@@ -18,6 +18,38 @@ public static class ExportPathSanitizer
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ReservedWindowsDeviceNamesLookup =
+        ReservedWindowsDeviceNames.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    internal readonly struct ConfinedBaseDirectory
+    {
+        public string FullPath { get; }
+        public string NormalizedPrefix { get; }
+
+        private ConfinedBaseDirectory(string fullPath, string normalizedPrefix)
+        {
+            FullPath = fullPath;
+            NormalizedPrefix = normalizedPrefix;
+        }
+
+        public static ConfinedBaseDirectory Create(string baseDirectory)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+            string fullBaseDirectory = Path.GetFullPath(baseDirectory);
+            return new ConfinedBaseDirectory(fullBaseDirectory, NormalizeBasePrefix(fullBaseDirectory));
+        }
+
+        internal static ConfinedBaseDirectory FromCanonicalFullPath(string fullBaseDirectory)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(fullBaseDirectory);
+            return new ConfinedBaseDirectory(fullBaseDirectory, NormalizeBasePrefix(fullBaseDirectory));
+        }
+
+        private static string NormalizeBasePrefix(string fullBaseDirectory) =>
+            fullBaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+    }
+
     private static HashSet<char> BuildInvalidFileNameChars()
     {
         var chars = new HashSet<char>(Path.GetInvalidFileNameChars());
@@ -40,14 +72,19 @@ public static class ExportPathSanitizer
         if (string.IsNullOrWhiteSpace(name))
             return safeFallback;
 
-        var buffer = new char[name.Length];
+        if (IsAlreadySafeFileName(name, maxLength))
+            return name;
+
+        Span<char> buffer = name.Length <= 256
+            ? stackalloc char[name.Length]
+            : new char[name.Length];
         for (int i = 0; i < name.Length; i++)
         {
             char c = name[i];
             buffer[i] = (char.IsControl(c) || InvalidFileNameChars.Contains(c)) ? '_' : c;
         }
 
-        string sanitized = new string(buffer).Trim(' ', '.');
+        string sanitized = new string(buffer.Trim(" .".AsSpan()));
         while (sanitized.Contains("..", StringComparison.Ordinal))
             sanitized = sanitized.Replace("..", "_", StringComparison.Ordinal);
 
@@ -59,7 +96,7 @@ public static class ExportPathSanitizer
         if (string.IsNullOrEmpty(sanitized))
             return safeFallback;
 
-        if (IsReservedWindowsDeviceName(sanitized))
+        if (IsReservedWindowsDeviceName(sanitized.AsSpan()))
         {
             sanitized = "_" + sanitized;
             if (sanitized.Length > maxLength)
@@ -67,6 +104,37 @@ public static class ExportPathSanitizer
         }
 
         return string.IsNullOrEmpty(sanitized) ? safeFallback : sanitized;
+    }
+
+    private static bool IsAlreadySafeFileName(string name, int maxLength)
+    {
+        if (name.Length > maxLength)
+            return false;
+
+        char first = name[0];
+        char last = name[^1];
+        if (first == ' ' || first == '.' || last == ' ' || last == '.')
+            return false;
+
+        bool prevWasDot = false;
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (char.IsControl(c) || InvalidFileNameChars.Contains(c))
+                return false;
+            if (c == '.')
+            {
+                if (prevWasDot)
+                    return false;
+                prevWasDot = true;
+            }
+            else
+            {
+                prevWasDot = false;
+            }
+        }
+
+        return !IsReservedWindowsDeviceName(name.AsSpan());
     }
 
     public static string SanitizeFileNameWithExtension(
@@ -95,7 +163,7 @@ public static class ExportPathSanitizer
             safeStem = DefaultFallbackName;
 
         string combined = safeStem + extension;
-        if (IsReservedWindowsDeviceName(combined))
+        if (IsReservedWindowsDeviceName(combined.AsSpan()))
         {
             int prefixedStemBudget = Math.Max(1, stemBudget - 1);
             if (safeStem.Length > prefixedStemBudget)
@@ -113,8 +181,17 @@ public static class ExportPathSanitizer
         string fallbackName = DefaultFallbackName,
         int maxLength = DefaultMaxFileNameLength)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+        var confinedBase = ConfinedBaseDirectory.Create(baseDirectory);
+        return CombineSafePath(in confinedBase, rawName, extension, fallbackName, maxLength);
+    }
 
+    internal static string CombineSafePath(
+        in ConfinedBaseDirectory baseDirectory,
+        string rawName,
+        string extension = null,
+        string fallbackName = DefaultFallbackName,
+        int maxLength = DefaultMaxFileNameLength)
+    {
         string safeFileName = string.IsNullOrEmpty(extension)
             ? SanitizeFileName(rawName, fallbackName, maxLength)
             : SanitizeFileNameWithExtension(rawName, extension, fallbackName, maxLength);
@@ -122,9 +199,8 @@ public static class ExportPathSanitizer
         if (string.IsNullOrEmpty(safeFileName))
             safeFileName = DefaultFallbackName;
 
-        string fullBaseDirectory = Path.GetFullPath(baseDirectory);
-        string candidatePath = Path.Combine(fullBaseDirectory, safeFileName);
-        return EnsureConfinedPath(fullBaseDirectory, candidatePath);
+        string candidatePath = Path.Combine(baseDirectory.FullPath, safeFileName);
+        return EnsureConfinedPath(in baseDirectory, candidatePath);
     }
 
     public static string CombineSafeUniquePath(
@@ -135,8 +211,18 @@ public static class ExportPathSanitizer
         string fallbackName = DefaultFallbackName,
         int maxLength = DefaultMaxFileNameLength)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+        var confinedBase = ConfinedBaseDirectory.Create(baseDirectory);
+        return CombineSafeUniquePath(in confinedBase, rawName, usedFileNames, extension, fallbackName, maxLength);
+    }
 
+    internal static string CombineSafeUniquePath(
+        in ConfinedBaseDirectory baseDirectory,
+        string rawName,
+        ISet<string> usedFileNames,
+        string extension = null,
+        string fallbackName = DefaultFallbackName,
+        int maxLength = DefaultMaxFileNameLength)
+    {
         string safeFileName = string.IsNullOrEmpty(extension)
             ? SanitizeFileName(rawName, fallbackName, maxLength)
             : SanitizeFileNameWithExtension(rawName, extension, fallbackName, maxLength);
@@ -180,38 +266,41 @@ public static class ExportPathSanitizer
             safeFileName = uniqueFileName;
         }
 
-        string fullBaseDirectory = Path.GetFullPath(baseDirectory);
-        string candidatePath = Path.Combine(fullBaseDirectory, safeFileName);
-        return EnsureConfinedPath(fullBaseDirectory, candidatePath);
+        string candidatePath = Path.Combine(baseDirectory.FullPath, safeFileName);
+        return EnsureConfinedPath(in baseDirectory, candidatePath);
     }
 
     internal static string EnsureConfinedPath(string baseDirectory, string candidatePath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+        var confinedBase = ConfinedBaseDirectory.Create(baseDirectory);
+        return EnsureConfinedPath(in confinedBase, candidatePath);
+    }
+
+    internal static string EnsureConfinedPath(in ConfinedBaseDirectory baseDirectory, string candidatePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory.FullPath, nameof(baseDirectory));
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory.NormalizedPrefix, nameof(baseDirectory));
         ArgumentException.ThrowIfNullOrWhiteSpace(candidatePath);
 
-        string fullBaseDirectory = Path.GetFullPath(baseDirectory);
-        string normalizedBasePrefix = fullBaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
         string fullTargetPath = Path.GetFullPath(candidatePath);
 
         StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
-        if (!fullTargetPath.StartsWith(normalizedBasePrefix, comparison) ||
-            fullTargetPath.Length <= normalizedBasePrefix.Length)
+        if (!fullTargetPath.StartsWith(baseDirectory.NormalizedPrefix, comparison) ||
+            fullTargetPath.Length <= baseDirectory.NormalizedPrefix.Length)
         {
             throw new InvalidOperationException(
-                $"Resolved export path '{fullTargetPath}' escapes target directory '{fullBaseDirectory}'.");
+                $"Resolved export path '{fullTargetPath}' escapes target directory '{baseDirectory.FullPath}'.");
         }
 
-        string relativeSegment = fullTargetPath[normalizedBasePrefix.Length..];
+        ReadOnlySpan<char> relativeSegment = fullTargetPath.AsSpan(baseDirectory.NormalizedPrefix.Length);
         if (relativeSegment.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
             relativeSegment.IndexOf(Path.AltDirectorySeparatorChar) >= 0)
         {
             throw new InvalidOperationException(
-                $"Resolved export path '{fullTargetPath}' must stay directly inside target directory '{fullBaseDirectory}'.");
+                $"Resolved export path '{fullTargetPath}' must stay directly inside target directory '{baseDirectory.FullPath}'.");
         }
 
         return fullTargetPath;
@@ -222,9 +311,17 @@ public static class ExportPathSanitizer
         if (string.IsNullOrWhiteSpace(fileName))
             return false;
 
+        return IsReservedWindowsDeviceName(fileName.AsSpan());
+    }
+
+    private static bool IsReservedWindowsDeviceName(ReadOnlySpan<char> fileName)
+    {
+        if (fileName.IsWhiteSpace())
+            return false;
+
         int dotIndex = fileName.IndexOf('.');
-        string stem = (dotIndex >= 0 ? fileName[..dotIndex] : fileName).TrimEnd(' ');
-        return ReservedWindowsDeviceNames.Contains(stem);
+        ReadOnlySpan<char> stem = (dotIndex >= 0 ? fileName[..dotIndex] : fileName).TrimEnd(' ');
+        return ReservedWindowsDeviceNamesLookup.Contains(stem);
     }
 
     private static void ValidateSuffixOrExtension(string suffix)
