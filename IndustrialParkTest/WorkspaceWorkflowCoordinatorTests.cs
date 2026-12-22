@@ -446,9 +446,10 @@ public class WorkspaceWorkflowCoordinatorTests
             onArchiveSaveFailed: _ => { },
             captureLaunchTarget: () =>
             {
-                coordinator.EvaluateFormClosing(
-                    isOsShutdown: false,
+                CloseDecision closeDecision = coordinator.EvaluateFormClosing(
+                    isOsShutdown: true,
                     hasUnsavedChanges: false);
+                Assert.Equal(CloseDecision.AllowCloseNow, closeDecision);
                 return new StageLaunchTarget(GameVersion.BFBB, Platform.GameCube, "hb01.hip");
             },
             launchGameAsync: _ =>
