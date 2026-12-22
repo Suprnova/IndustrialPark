@@ -142,12 +142,33 @@ public partial class MainForm
     {
         CleanupMainFormSubscriptionsAndWindows();
         StopAndDisposeRenderer();
-        SoundUtility_vgmstream.Dispose();
+        DrainDownloadsAndDisposeVgmstream(lifecycleCoordinator, SoundUtility_vgmstream.Dispose);
         base.OnFormClosed(e);
         CompleteFormClosedLifecycle(
             lifecycleCoordinator,
             AutomaticUpdater.StartApplyUpdateProcess,
             onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+    }
+
+    internal static void DrainDownloadsAndDisposeVgmstream(
+        MainFormAsyncLifecycleCoordinator coordinator,
+        Action disposeVgmstream,
+        TimeSpan? timeout = null)
+    {
+        try
+        {
+            coordinator?.CancelAndDrainDownloads(timeout);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (TimeoutException)
+        {
+        }
+        finally
+        {
+            disposeVgmstream?.Invoke();
+        }
     }
 
     internal static void CompleteFormClosedLifecycle(

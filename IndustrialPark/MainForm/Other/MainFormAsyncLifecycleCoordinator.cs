@@ -46,7 +46,10 @@ public enum CloseDecision
 /// </summary>
 public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle, IDisposable
 {
+    public static readonly TimeSpan DefaultDownloadDrainTimeout = TimeSpan.FromSeconds(2);
+
     private readonly ShutdownCancellationController cancellationController = new();
+    private readonly AsyncOperationRunner downloadRunner = new();
     private readonly PendingUpdateStager pendingUpdateStager;
     private readonly FormShutdownStateMachine stateMachine;
     private readonly ExclusiveAsyncActionGate workspaceActionGate;
@@ -79,6 +82,8 @@ public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle,
 
     public bool IsCheckingForUpdates => updateCheckGate.IsRunning;
 
+    public AsyncOperationRunner DownloadRunner => downloadRunner;
+
     public string PendingUpdateReleasePath => pendingUpdateStager.PendingUpdateReleasePath;
 
     public ShutdownState State => stateMachine.State;
@@ -96,9 +101,51 @@ public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle,
     public CancellationToken GetShutdownToken() => cancellationController.GetShutdownToken();
 
     /// <summary>
-    /// Cancels the shutdown token if not yet disposed. Safe to call multiple times or after disposal.
+    /// Cancels the shutdown token and any active tracked download if not yet disposed.
+    /// Safe to call multiple times or after disposal.
     /// </summary>
-    public void CancelShutdown() => cancellationController.Cancel();
+    public void CancelShutdown()
+    {
+        cancellationController.Cancel();
+        downloadRunner.Cancel();
+    }
+
+    /// <summary>
+    /// Cancels any active tracked download and awaits its background completion up to <paramref name="timeout"/>.
+    /// Returns <see langword="true"/> if drained before the timeout, or <see langword="false"/> if the wait timed out or was canceled.
+    /// </summary>
+    public async Task<bool> CancelAndDrainDownloadsAsync(
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        TimeSpan effectiveTimeout = timeout ?? DefaultDownloadDrainTimeout;
+        if (effectiveTimeout < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), "Drain timeout cannot be negative.");
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+
+        try
+        {
+            await downloadRunner.CancelAndDrainAsync(timeoutCts.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Synchronously cancels any active tracked download and waits up to <paramref name="timeout"/>
+    /// for its thread-pool completion task without requiring the UI synchronization context.
+    /// </summary>
+    public bool CancelAndDrainDownloads(TimeSpan? timeout = null) =>
+        CancelAndDrainDownloadsAsync(timeout).GetAwaiter().GetResult();
 
     /// <summary>
     /// Runs an exclusive workspace async action, rejecting overlapping calls and cleanly
@@ -192,6 +239,7 @@ public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle,
     {
         stateMachine.MarkDisposed();
         cancellationController.Dispose();
+        downloadRunner.Dispose();
         pendingUpdateStager.Dispose();
     }
 }
