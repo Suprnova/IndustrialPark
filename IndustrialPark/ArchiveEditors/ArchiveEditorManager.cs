@@ -127,19 +127,15 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
 
     public void CopySelectedAssets(bool hierarchy)
     {
-        var hosts = ArchiveEditors
-            .Where(ae => !ae.IsBusyOrClosing)
-            .SelectMany(ae => ae.SelectedHosts)
-            .ToList();
-
-        if (hierarchy)
-            hosts = [.. AssetService.GetAssetHostsAndHierarchy(hosts, WinFormsArchiveHost.Instance.Workspace)];
-
-        var clipboard = ArchiveWorkspaceMutationCoordinator.BuildClipboardForHosts(
-            hosts,
-            host => ArchiveEditorContainingAsset(host)?.archive,
+        var clipboard = ArchiveWorkspaceMutationCoordinator.BuildClipboardForSelectedEditors(
+            ArchiveEditors,
+            ae => ae.archive,
+            ae => ae.SelectedHosts,
             archive => archive.Platform,
-            archive => archive.GetSoundData);
+            archive => archive.GetSoundData,
+            ae => ae.IsBusyOrClosing,
+            hierarchy ? hosts => AssetService.GetAssetHostsAndHierarchy(hosts, WinFormsArchiveHost.Instance.Workspace) : null,
+            hierarchy ? host => ArchiveEditorContainingAsset(host)?.archive : null);
 
         if (!ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload(clipboard, out string errorMessage))
         {
@@ -161,6 +157,27 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
         where TArchive : class =>
         ArchiveWorkspaceMutationCoordinator.BuildClipboardForHosts(hosts, resolveArchive, getPlatform, getSoundDataProvider);
+
+    internal static List<AssetClipboard> BuildClipboardForSelectedEditors<TEditor, TArchive>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, TArchive> getArchive,
+        Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
+        Func<TArchive, Platform> getPlatform,
+        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider,
+        Func<TEditor, bool> isBusyOrClosing = null,
+        Func<IReadOnlyList<AssetHost>, IEnumerable<AssetHost>> expandHierarchy = null,
+        Func<AssetHost, TArchive> resolveFallbackArchive = null)
+        where TEditor : class
+        where TArchive : class =>
+        ArchiveWorkspaceMutationCoordinator.BuildClipboardForSelectedEditors(
+            editors,
+            getArchive,
+            getSelectedHosts,
+            getPlatform,
+            getSoundDataProvider,
+            isBusyOrClosing,
+            expandHierarchy,
+            resolveFallbackArchive);
 
     private bool HasBusyTargetedArchiveEditor() =>
         ArchiveEditors.Any(ae => ae.Targeted && ae.HasArchive && ae.IsBusyOrClosing);
