@@ -1,5 +1,6 @@
 using SharpDX;
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -81,6 +82,9 @@ public class MinfReference : GenericAssetDataContainer
 
 public class MinfParam : GenericAssetDataContainer
 {
+    private static readonly FrozenSet<uint> s_validParamTypes =
+        Enum.GetValues<EMinfParamType>().Select(p => (uint)p).ToFrozenSet();
+
     private readonly string originalValue = null;
     private readonly byte[] originalData = null;
     private readonly byte originalWordLength = 0;
@@ -88,7 +92,11 @@ public class MinfParam : GenericAssetDataContainer
     public AssetID Type_Hex { get; set; }
     public EMinfParamType Type_Enum
     {
-        get => Enum.GetValues<EMinfParamType>().Cast<EMinfParamType>().FirstOrDefault(p => Type_Hex.Equals((uint)p), EMinfParamType.Unknown);
+        get
+        {
+            uint value = Type_Hex;
+            return s_validParamTypes.Contains(value) ? (EMinfParamType)value : EMinfParamType.Unknown;
+        }
         set => Type_Hex = (uint)value;
     }
     [Description("Value is a string (in this case, representing one or more numbers), but it's not an actual number - so be careful with the formatting! Anything you type will be accepted.")]
@@ -142,6 +150,17 @@ public class MinfParam : GenericAssetDataContainer
 
 public class AssetMINF : Asset
 {
+    private static readonly FrozenSet<uint> s_validBrainIdsBfbb =
+        Enum.GetValues<EBrainID_BFBB>().Select(p => (uint)p).ToFrozenSet();
+    private static readonly FrozenSet<uint> s_validBrainIdsMovie =
+        Enum.GetValues<EBrainID_Movie>().Select(p => (uint)p).ToFrozenSet();
+    private static readonly FrozenSet<uint> s_validBrainIdsIncredibles =
+        Enum.GetValues<EBrainID_Incredibles>().Select(p => (uint)p).ToFrozenSet();
+    private static readonly FrozenSet<uint> s_validBrainIdsRotu =
+        Enum.GetValues<EBrainID_ROTU>().Select(p => (uint)p).ToFrozenSet();
+    private static readonly FrozenSet<uint> s_validBrainIdsRatProto =
+        Enum.GetValues<EBrainID_RatProto>().Select(p => (uint)p).ToFrozenSet();
+
     private const string categoryName = "Model Info";
     public override string AssetInfo => string.Join(", ", References.Select(r => HexUIntTypeConverter.StringFromAssetID(r.Model)));
 
@@ -157,31 +176,51 @@ public class AssetMINF : Asset
     [Category(categoryNameBrain)]
     public EBrainID_BFBB BrainID_BFBB
     {
-        get => Enum.GetValues(typeof(EBrainID_BFBB)).Cast<EBrainID_BFBB>().DefaultIfEmpty(EBrainID_BFBB.Unknown).FirstOrDefault(p => BrainID.Equals((uint)p));
+        get
+        {
+            uint value = BrainID;
+            return s_validBrainIdsBfbb.Contains(value) ? (EBrainID_BFBB)value : EBrainID_BFBB.Unknown;
+        }
         set { BrainID = (uint)value; }
     }
     [Category(categoryNameBrain)]
     public EBrainID_Movie BrainID_Movie
     {
-        get => Enum.GetValues(typeof(EBrainID_Movie)).Cast<EBrainID_Movie>().DefaultIfEmpty(EBrainID_Movie.Unknown).FirstOrDefault(p => BrainID.Equals((uint)p));
+        get
+        {
+            uint value = BrainID;
+            return s_validBrainIdsMovie.Contains(value) ? (EBrainID_Movie)value : EBrainID_Movie.Unknown;
+        }
         set { BrainID = (uint)value; }
     }
     [Category(categoryNameBrain)]
     public EBrainID_Incredibles BrainID_Incredibles
     {
-        get => Enum.GetValues(typeof(EBrainID_Incredibles)).Cast<EBrainID_Incredibles>().DefaultIfEmpty(EBrainID_Incredibles.Unknown).FirstOrDefault(p => BrainID.Equals((uint)p));
+        get
+        {
+            uint value = BrainID;
+            return s_validBrainIdsIncredibles.Contains(value) ? (EBrainID_Incredibles)value : EBrainID_Incredibles.Unknown;
+        }
         set { BrainID = (uint)value; }
     }
     [Category(categoryNameBrain)]
     public EBrainID_ROTU BrainID_ROTU
     {
-        get => Enum.GetValues(typeof(EBrainID_ROTU)).Cast<EBrainID_ROTU>().DefaultIfEmpty(EBrainID_ROTU.Unknown).FirstOrDefault(p => BrainID.Equals((uint)p));
+        get
+        {
+            uint value = BrainID;
+            return s_validBrainIdsRotu.Contains(value) ? (EBrainID_ROTU)value : EBrainID_ROTU.Unknown;
+        }
         set { BrainID = (uint)value; }
     }
     [Category(categoryNameBrain)]
     public EBrainID_RatProto BrainID_RatProto
     {
-        get => Enum.GetValues(typeof(EBrainID_RatProto)).Cast<EBrainID_RatProto>().DefaultIfEmpty(EBrainID_RatProto.Unknown).FirstOrDefault(p => BrainID.Equals((uint)p));
+        get
+        {
+            uint value = BrainID;
+            return s_validBrainIdsRatProto.Contains(value) ? (EBrainID_RatProto)value : EBrainID_RatProto.Unknown;
+        }
         set { BrainID = (uint)value; }
     }
 
@@ -268,7 +307,7 @@ public class AssetMINF : Asset
             return Vector3.One;
 
         foreach (var param in _parameters)
-            if (param != null && param.Type_Enum == EMinfParamType.ScaleModel)
+            if (param != null && (uint)param.Type_Hex == (uint)EMinfParamType.ScaleModel)
                 return ParamToVector(param.Value);
         return Vector3.One;
     }
@@ -339,7 +378,7 @@ public class AssetMINF : Asset
 
         var sparamIndex = -1;
         for (int i = 0; i < mparams.Count; i++)
-            if (mparams[i] != null && mparams[i].Type_Enum == EMinfParamType.ScaleModel)
+            if (mparams[i] != null && (uint)mparams[i].Type_Hex == (uint)EMinfParamType.ScaleModel)
             {
                 sparamIndex = i;
                 break;

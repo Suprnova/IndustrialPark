@@ -1,5 +1,6 @@
 using IndustrialPark.Assets;
 using SharpDX;
+using System;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -168,5 +169,141 @@ public class AssetMinfLocaleAndTransformTests
 
         minfOnlyNullEntry.ApplyScale(new Vector3(3f, 4f, 5f));
         Assert.Equal(Matrix.Scaling(3f, 4f, 5f), minfOnlyNullEntry.TransformMatrix);
+    }
+
+    [Fact]
+    public void MinfParam_TypeEnum_ResolvesAllDefinedMembersDuplicatesAndUnknownHashes()
+    {
+        var param = new MinfParam();
+
+        foreach (EMinfParamType expected in Enum.GetValues<EMinfParamType>())
+        {
+            param.Type_Hex = (uint)expected;
+            Assert.Equal(expected, param.Type_Enum);
+
+            param.Type_Enum = expected;
+            Assert.Equal((uint)expected, (uint)param.Type_Hex);
+        }
+
+        // Duplicate underlying value 0xE9413A39 (eyeBone and EyeBone)
+        const uint duplicateEyeBoneHash = 0xE9413A39u;
+        param.Type_Hex = duplicateEyeBoneHash;
+        Assert.Equal(EMinfParamType.eyeBone, param.Type_Enum);
+        Assert.Equal(EMinfParamType.EyeBone, param.Type_Enum);
+
+        // Unknown hashes including 0 return Unknown
+        foreach (uint unknownHash in new[] { 0u, 1u, 0xDEADBEEFu, uint.MaxValue })
+        {
+            param.Type_Hex = unknownHash;
+            Assert.Equal(EMinfParamType.Unknown, param.Type_Enum);
+        }
+    }
+
+    [Fact]
+    public void AssetMinf_BrainIdGetters_ResolveAllDefinedMembersAndUnknownHashes()
+    {
+        var minf = new AssetMINF("BRAIN_ID_PARITY_MINF");
+
+        foreach (EBrainID_BFBB expected in Enum.GetValues<EBrainID_BFBB>())
+        {
+            minf.BrainID = (uint)expected;
+            Assert.Equal(expected, minf.BrainID_BFBB);
+
+            minf.BrainID_BFBB = expected;
+            Assert.Equal((uint)expected, (uint)minf.BrainID);
+        }
+
+        foreach (EBrainID_Movie expected in Enum.GetValues<EBrainID_Movie>())
+        {
+            minf.BrainID = (uint)expected;
+            Assert.Equal(expected, minf.BrainID_Movie);
+
+            minf.BrainID_Movie = expected;
+            Assert.Equal((uint)expected, (uint)minf.BrainID);
+        }
+
+        foreach (EBrainID_Incredibles expected in Enum.GetValues<EBrainID_Incredibles>())
+        {
+            minf.BrainID = (uint)expected;
+            Assert.Equal(expected, minf.BrainID_Incredibles);
+
+            minf.BrainID_Incredibles = expected;
+            Assert.Equal((uint)expected, (uint)minf.BrainID);
+        }
+
+        foreach (EBrainID_ROTU expected in Enum.GetValues<EBrainID_ROTU>())
+        {
+            minf.BrainID = (uint)expected;
+            Assert.Equal(expected, minf.BrainID_ROTU);
+
+            minf.BrainID_ROTU = expected;
+            Assert.Equal((uint)expected, (uint)minf.BrainID);
+        }
+
+        foreach (EBrainID_RatProto expected in Enum.GetValues<EBrainID_RatProto>())
+        {
+            minf.BrainID = (uint)expected;
+            Assert.Equal(expected, minf.BrainID_RatProto);
+
+            minf.BrainID_RatProto = expected;
+            Assert.Equal((uint)expected, (uint)minf.BrainID);
+        }
+
+        foreach (uint unknownHash in new[] { 0u, 1u, 0xDEADBEEFu, uint.MaxValue })
+        {
+            minf.BrainID = unknownHash;
+            Assert.Equal(EBrainID_BFBB.Unknown, minf.BrainID_BFBB);
+            Assert.Equal(EBrainID_Movie.Unknown, minf.BrainID_Movie);
+            Assert.Equal(EBrainID_Incredibles.Unknown, minf.BrainID_Incredibles);
+            Assert.Equal(EBrainID_ROTU.Unknown, minf.BrainID_ROTU);
+            Assert.Equal(EBrainID_RatProto.Unknown, minf.BrainID_RatProto);
+        }
+
+        // Hash valid only in BFBB must return Unknown for other games
+        minf.BrainID = (uint)EBrainID_BFBB.NPC_TYPE_FODDER;
+        Assert.Equal(EBrainID_BFBB.NPC_TYPE_FODDER, minf.BrainID_BFBB);
+        Assert.Equal(EBrainID_Movie.Unknown, minf.BrainID_Movie);
+        Assert.Equal(EBrainID_Incredibles.Unknown, minf.BrainID_Incredibles);
+        Assert.Equal(EBrainID_ROTU.Unknown, minf.BrainID_ROTU);
+        Assert.Equal(EBrainID_RatProto.Unknown, minf.BrainID_RatProto);
+    }
+
+    [Fact]
+    public void AssetMinf_HotPaths_AllocateZeroBytesInSteadyState()
+    {
+        var minf = new AssetMINF("ZERO_ALLOC_MINF")
+        {
+            BrainID = (uint)EBrainID_BFBB.NPC_TYPE_FODDER,
+            Parameters =
+            [
+                null,
+                new MinfParam { Type_Hex = (uint)EMinfParamType.Acceleration, Value = "1.0" },
+                new MinfParam { Type_Hex = 0xE9413A39u, Value = "2" },
+                new MinfParam { Type_Hex = 0xDEADBEEFu, Value = "0.0" },
+                new MinfParam { Type_Hex = (uint)EMinfParamType.ScaleModel, Value = "{ 1.5, 2.0, 0.5 }" }
+            ]
+        };
+
+        var knownParam = minf.Parameters[1];
+        var duplicateParam = minf.Parameters[2];
+        var unknownParam = minf.Parameters[3];
+
+        AllocationAssert.ZeroBytes(() => minf.CalculateTransformation());
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = knownParam.Type_Enum;
+            _ = duplicateParam.Type_Enum;
+            _ = unknownParam.Type_Enum;
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = minf.BrainID_BFBB;
+            _ = minf.BrainID_Movie;
+            _ = minf.BrainID_Incredibles;
+            _ = minf.BrainID_ROTU;
+            _ = minf.BrainID_RatProto;
+        });
     }
 }
