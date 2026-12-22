@@ -92,9 +92,27 @@ namespace IndustrialPark.ArchiveEditors
             ApplyPiptViewState(piptController.Refresh(GetAssetID()));
         }
 
+        private bool TryBeginTablePropertyEdit(AssetType tableType)
+        {
+            if (CanStartEditorAction(requireArchive: true))
+                return true;
+
+            if (ModelEditorWorkflowCoordinator.ShouldReloadTableGridAfterRejectedEdit(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    assetHost,
+                    archiveEditor?.archive))
+            {
+                ReloadTableBox(tableType);
+            }
+
+            return false;
+        }
+
         private void buttonCreatePipeInfo_Click(object sender, EventArgs e)
         {
-            if (archiveEditor?.archive == null)
+            if (!CanStartEditorAction(requireArchive: true))
                 return;
 
             using (archiveEditor.BeginTransactionScope())
@@ -106,7 +124,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonDeletePipeInfo_Click(object sender, EventArgs e)
         {
-            if (archiveEditor?.archive == null)
+            if (!CanStartEditorAction(requireArchive: true))
                 return;
 
             using (archiveEditor.BeginTransactionScope())
@@ -119,16 +137,25 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonArrowUp_Click(object sender, EventArgs e)
         {
+            if (!CanStartEditorAction(requireArchive: true))
+                return;
+
             ApplyPiptViewState(piptController.MoveUp(GetAssetID()));
         }
 
         private void buttonArrowDown_Click(object sender, EventArgs e)
         {
+            if (!CanStartEditorAction(requireArchive: true))
+                return;
+
             ApplyPiptViewState(piptController.MoveDown(GetAssetID()));
         }
 
         private void propertyGridPipeInfo_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
+            if (!TryBeginTablePropertyEdit(AssetType.PipeInfoTable))
+                return;
+
             using (SuppressTableSync(AssetType.PipeInfoTable))
             {
                 piptController.NotifyEntryModified(GetAssetID());
@@ -149,7 +176,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateLevelOfDetail_Click(object sender, EventArgs e)
         {
-            if (archiveEditor?.archive is not Archive archive)
+            if (!CanStartEditorAction(requireArchive: true) || archiveEditor?.archive is not Archive archive)
                 return;
 
             using (archiveEditor.BeginTransactionScope())
@@ -169,6 +196,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridLevelOfDetail_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
+            if (!TryBeginTablePropertyEdit(AssetType.LODTable))
+                return;
             if (propertyGridLevelOfDetail.SelectedObject == null)
                 return;
             using (SuppressTableSync(AssetType.LODTable))
@@ -192,7 +221,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateCollision_Click(object sender, EventArgs e)
         {
-            if (archiveEditor?.archive == null)
+            if (!CanStartEditorAction(requireArchive: true))
                 return;
 
             using (archiveEditor.BeginTransactionScope())
@@ -212,6 +241,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridCollision_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
+            if (!TryBeginTablePropertyEdit(AssetType.CollisionTable))
+                return;
             if (propertyGridCollision.SelectedObject == null)
                 return;
             using (SuppressTableSync(AssetType.CollisionTable))
@@ -234,7 +265,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateShadow_Click(object sender, EventArgs e)
         {
-            if (archiveEditor?.archive == null)
+            if (!CanStartEditorAction(requireArchive: true))
                 return;
 
             using (archiveEditor.BeginTransactionScope())
@@ -254,6 +285,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridShadow_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
+            if (!TryBeginTablePropertyEdit(AssetType.SimpleShadowTable))
+                return;
             if (propertyGridShadow.SelectedObject == null)
                 return;
             using (SuppressTableSync(AssetType.SimpleShadowTable))

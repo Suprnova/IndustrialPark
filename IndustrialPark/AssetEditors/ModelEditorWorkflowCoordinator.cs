@@ -53,6 +53,30 @@ public static class ModelEditorWorkflowCoordinator
         bool applied) =>
         !isClosed && !isDisposed && (!executed || canceled || !applied);
 
+    public static bool ShouldReloadTableGridAfterRejectedEdit(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        AssetHost currentHost,
+        Archive currentArchive) =>
+        !isClosed &&
+        !isDisposed &&
+        !isDisposing &&
+        currentHost != null &&
+        currentArchive != null;
+
+    public static bool CanHandleHighlightChange(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        AssetHost currentHost,
+        bool isProgrammaticUpdate) =>
+        !isClosed &&
+        !isDisposed &&
+        !isDisposing &&
+        currentHost != null &&
+        !isProgrammaticUpdate;
+
     public static bool ClearAtomicHighlight(uint assetId, Func<uint, RenderWareModelFile> resolveModel)
     {
         var model = resolveModel?.Invoke(assetId);
@@ -61,6 +85,64 @@ public static class ModelEditorWorkflowCoordinator
 
         model.highlightAtomic = -1;
         return true;
+    }
+
+    public static bool TryApplyAtomicHighlight(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        AssetHost currentHost,
+        bool isProgrammaticUpdate,
+        uint assetId,
+        int highlightAtomic,
+        Func<uint, RenderWareModelFile> resolveModel,
+        out uint updatedHighlightedAssetId)
+    {
+        if (!CanHandleHighlightChange(isClosed, isDisposed, isDisposing, currentHost, isProgrammaticUpdate))
+        {
+            updatedHighlightedAssetId = 0;
+            return false;
+        }
+
+        updatedHighlightedAssetId = assetId;
+        var model = resolveModel?.Invoke(assetId);
+        if (model != null)
+            model.highlightAtomic = highlightAtomic;
+        return true;
+    }
+
+    public static bool ResetAtomicHighlight(
+        uint assetId,
+        Func<uint, RenderWareModelFile> resolveModel,
+        Action<bool> setProgrammaticUpdate,
+        Action resetHighlightControl)
+    {
+        bool cleared = ClearAtomicHighlight(assetId, resolveModel);
+        if (resetHighlightControl != null)
+        {
+            setProgrammaticUpdate?.Invoke(true);
+            try
+            {
+                resetHighlightControl();
+            }
+            finally
+            {
+                setProgrammaticUpdate?.Invoke(false);
+            }
+        }
+
+        return cleared;
+    }
+
+    public static uint SyncAtomicHighlightOnAssetReplaced(
+        uint previousAssetId,
+        uint replacementAssetId,
+        Func<uint, RenderWareModelFile> resolveModel,
+        Action<bool> setProgrammaticUpdate,
+        Action resetHighlightControl)
+    {
+        ResetAtomicHighlight(previousAssetId, resolveModel, setProgrammaticUpdate, resetHighlightControl);
+        return replacementAssetId;
     }
 
     public static ModelTransformWorkItem CreateVertexColorTransformWork(
