@@ -21,7 +21,7 @@ public class ArchiveTransformer
     {
         packConverter = new ArchivePackConverter(session, assetRepository, layerRepository, host);
         hipImportService = new ArchiveHipImportService(session, assetRepository, layerRepository, host);
-        verificationService = new ArchiveVerificationService(session, assetRepository);
+        verificationService = new ArchiveVerificationService(session, assetRepository, host);
     }
 
     public ArchiveHeaderEditResult? PromptEditArchiveHeader() =>

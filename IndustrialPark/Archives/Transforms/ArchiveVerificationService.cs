@@ -11,11 +11,16 @@ public sealed class ArchiveVerificationService
 {
     private readonly ArchiveSession session;
     private readonly AssetRepository assetRepository;
+    private readonly IArchiveHost host;
 
-    public ArchiveVerificationService(ArchiveSession session, AssetRepository assetRepository)
+    public ArchiveVerificationService(
+        ArchiveSession session,
+        AssetRepository assetRepository,
+        IArchiveHost host = null)
     {
         this.session = session ?? throw new ArgumentNullException(nameof(session));
         this.assetRepository = assetRepository ?? throw new ArgumentNullException(nameof(assetRepository));
+        this.host = host;
     }
 
     public static ArchiveVerificationSnapshot CaptureVerificationSnapshot(
@@ -109,8 +114,8 @@ public sealed class ArchiveVerificationService
         var result = new List<string>();
 
         List<AssetHost> ordered = assetRepository.Hosts
-            .OrderBy(f => f.AssetName)
-            .OrderBy(f => f.AssetType.ToString())
+            .OrderBy(f => ArchiveVerificationSnapshotCapturer.GetAssetTypeSortName(f.AssetType))
+            .ThenBy(f => f.AssetName)
             .ToList();
 
         int total = ordered.Count;
@@ -133,7 +138,8 @@ public sealed class ArchiveVerificationService
                 }
                 else if (assetHost.LegacyAsset != null)
                 {
-                    assetHost.LegacyAsset.Verify(ref resultAsset);
+                    verificationService ??= CreateVerificationService();
+                    assetHost.LegacyAsset.Verify(verificationService, resultAsset);
                 }
                 else if (assetHost.EvilHopAsset != null)
                 {
@@ -218,10 +224,18 @@ public sealed class ArchiveVerificationService
             result.Add($"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: " + s);
     }
 
-    private DefaultAssetVerificationService CreateVerificationService() =>
-        new DefaultAssetVerificationService(
+    private DefaultAssetVerificationService CreateVerificationService()
+    {
+        OpenArchiveReferenceIndex referenceIndex = null;
+        return new DefaultAssetVerificationService(
             new RepositoryArchiveContext(assetRepository, AssetServices.ArchiveContext),
+            id =>
+            {
+                referenceIndex ??= OpenArchiveReferenceIndex.Build(host?.Workspace);
+                return referenceIndex.HasReference(id);
+            },
             game: session.Game);
+    }
 
     private sealed class SnapshotArchiveContext(
         IReadOnlySet<uint> knownAssetIds,
