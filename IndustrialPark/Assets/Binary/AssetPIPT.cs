@@ -189,6 +189,15 @@ namespace IndustrialPark.Assets
 
         public abstract byte AlphaDiscard { get; set; }
 
+        /// <summary>The <see cref="DrawPasses"/> pass that the model parts using this entry are drawn in.</summary>
+        internal int DrawPass => SourceBlend == BlendFactorType.None && DestinationBlend == BlendFactorType.None
+            ? DrawPasses.Opaque
+            : DrawPasses.ForLayer(DrawLayer, IsSortDisabled);
+
+        private protected abstract int DrawLayer { get; }
+
+        private protected virtual bool IsSortDisabled => false;
+
         protected uint GetFlagField(int shift, int bits) => (PipeFlags >> shift) & ((1u << bits) - 1);
 
         protected void SetFlagField(uint value, int shift, int bits, string propertyName)
@@ -341,6 +350,8 @@ namespace IndustrialPark.Assets
             set => SetFlagField((uint)value, 2, 2, nameof(ZWriteMode));
         }
 
+        private protected override int DrawLayer => (int)GetFlagField(19, 5);
+
         [Category(categoryNameFlags), DisplayName("Unknown J (0-3)")]
         public uint UnknownJ
         {
@@ -433,6 +444,11 @@ namespace IndustrialPark.Assets
                 layer = value;
             }
         }
+
+        private protected override int DrawLayer => (int)Layer;
+
+        private protected override bool IsSortDisabled => AlphaSortDisable;
+
         [Category(categoryName)]
         public override byte AlphaDiscard { get; set; }
         [Category(categoryName)]

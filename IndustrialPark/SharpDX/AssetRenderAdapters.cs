@@ -30,6 +30,12 @@ public interface IAssetRenderAdapter
     bool ShouldDraw(SharpRenderer renderer);
     void Draw(SharpRenderer renderer);
     bool SpecialBlendMode(SharpRenderer renderer);
+
+    /// <summary>
+    /// The set of <see cref="DrawPasses"/> this asset's model parts are split over, or 0 if it's always drawn as a whole.
+    /// </summary>
+    internal ulong GetDrawPasses(SharpRenderer renderer) => 0;
+
     float GetDistanceFrom(Vector3 position);
     float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward);
     void UpdateMovementPreview(double frames);
@@ -82,6 +88,9 @@ public interface IModelResourceAdapter
 
     internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
         SpecialBlendMode(renderer);
+
+    /// <inheritdoc cref="IAssetRenderAdapter.GetDrawPasses"/>
+    internal ulong GetDrawPasses(SharpRenderer renderer, HashSet<uint> visited = null) => 0;
 
     internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
         ResolveExportableModl(renderer);

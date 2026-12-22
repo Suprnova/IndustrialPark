@@ -32,6 +32,9 @@ internal static class RenderPassSorting
 
     public static readonly IComparer<SharpRenderer.TransparentAdapterEntry> TransparentAdapterDepthComparer = Comparer<SharpRenderer.TransparentAdapterEntry>.Create(static (a, b) =>
     {
+        int passComparison = (a.Pass ?? DrawPasses.Default).CompareTo(b.Pass ?? DrawPasses.Default);
+        if (passComparison != 0)
+            return passComparison;
         int depthComparison = b.Depth.CompareTo(a.Depth);
         if (depthComparison != 0)
             return depthComparison;

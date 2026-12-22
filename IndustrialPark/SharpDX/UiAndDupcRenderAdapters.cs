@@ -183,6 +183,7 @@ public sealed class DupcRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => inner.SpecialBlendMode(renderer);
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => inner.GetDrawPasses(renderer);
     public override float GetDistanceFrom(Vector3 position) => inner.GetDistanceFrom(position);
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => inner.GetCameraDepth(cameraPosition, cameraForward);
     public override void UpdateMovementPreview(double frames) => inner.UpdateMovementPreview(frames);

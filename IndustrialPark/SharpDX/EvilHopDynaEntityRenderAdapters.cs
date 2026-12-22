@@ -111,6 +111,8 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
 
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, ModelAssetId);
+
     public override float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, PositionVector);
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
@@ -223,6 +225,8 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRingModelAssetId(renderer)));
+
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, ResolveRingModelAssetId(renderer));
 
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
@@ -452,6 +456,8 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
+
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, ModelAssetId);
 
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, hasCachedPosition ? cachedPosition : ResolvePosition());

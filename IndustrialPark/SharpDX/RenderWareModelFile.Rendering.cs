@@ -326,12 +326,15 @@ public partial class RenderWareModelFile
                 if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
                     continue;
 
+                bool hasPipe = pipeEntries.TryGetValue((uint)i, out PipeInfo pipe) || pipeEntries.TryGetValue(uint.MaxValue, out pipe);
+                if (!renderer.IsDrawingPass(pipe?.DrawPass ?? DrawPasses.Opaque))
+                    continue;
+
                 float alphaDiscard = 0f;
                 bool ignoreFog = false;
                 renderer.device.SetDefaultDepthState();
                 renderer.device.SetCullModeNone();
 
-                bool hasPipe = pipeEntries.TryGetValue((uint)i, out PipeInfo pipe) || pipeEntries.TryGetValue(uint.MaxValue, out pipe);
                 bool backThenFront = hasPipe && pipe.CullMode == PiptCullMode.BackThenFront;
                 bool zFirst = hasPipe && pipe.ZWriteMode == ZWriteMode.ZFirst;
 

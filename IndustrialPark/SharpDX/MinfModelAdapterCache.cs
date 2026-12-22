@@ -208,6 +208,44 @@ internal sealed class MinfModelAdapterCache
         }
     }
 
+    public ulong GetDrawPasses<TSource>(
+        uint ownerAssetId,
+        SharpRenderer renderer,
+        HashSet<uint> visited,
+        TSource references,
+        int referenceCount,
+        Func<TSource, int, uint> getModelId)
+    {
+        if (references == null || referenceCount == 0)
+            return 0;
+
+        bool ownsVisited = visited == null;
+        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
+        bool added = false;
+
+        try
+        {
+            added = visited.Add(ownerAssetId);
+            if (!added)
+                return 0;
+
+            if (AssetMINF.drawOnlyFirst || referenceCount == 1)
+                return ResolvePrimary(renderer?.Assets, getModelId(references, 0))?.GetDrawPasses(renderer, visited) ?? 0;
+
+            ulong passes = 0;
+            foreach (var modelAdapter in ResolveAll(renderer?.Assets, references, referenceCount, getModelId))
+                passes |= modelAdapter?.GetDrawPasses(renderer, visited) ?? 0;
+            return passes;
+        }
+        finally
+        {
+            if (ownsVisited)
+                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
+            else if (added)
+                visited.Remove(ownerAssetId);
+        }
+    }
+
     public AssetMODL ResolveExportableModl(
         uint ownerAssetId,
         uint primaryModelId,

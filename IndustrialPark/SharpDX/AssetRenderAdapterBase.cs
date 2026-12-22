@@ -42,6 +42,17 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter, IModelDepend
     public abstract void Draw(SharpRenderer renderer);
 
     public virtual bool SpecialBlendMode(SharpRenderer renderer) => false;
+
+    internal virtual ulong GetDrawPasses(SharpRenderer renderer) => 0;
+
+    ulong IAssetRenderAdapter.GetDrawPasses(SharpRenderer renderer) => GetDrawPasses(renderer);
+
+    private protected ulong GetModelDrawPasses(SharpRenderer renderer, uint modelId) =>
+        ResolveModelAdapter(renderer, modelId)?.GetDrawPasses(renderer) ?? 0;
+
+    private protected bool IsLastDrawPass(SharpRenderer renderer) =>
+        renderer.ActiveDrawPass is not int pass || GetDrawPasses(renderer) >> pass == 1;
+
     public abstract float GetDistanceFrom(Vector3 position);
 
     public virtual float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) =>

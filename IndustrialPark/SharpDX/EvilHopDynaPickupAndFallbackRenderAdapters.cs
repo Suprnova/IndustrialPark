@@ -114,6 +114,8 @@ public sealed class EvilHopModelFallbackDynaRenderAdapter : AssetRenderAdapterBa
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, getModelId()));
 
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, getModelId());
+
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, getPosition());
 
@@ -268,6 +270,12 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
         if (!drew)
             renderer.DrawCube(world, host.IsSelected);
     }
+
+    internal override ulong GetDrawPasses(SharpRenderer renderer) =>
+        AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry)
+            ? GetModelDrawPasses(renderer, tpikEntry.Model) |
+                (pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel)?.GetDrawPasses(renderer) ?? 0)
+            : 0;
 
     public override bool SpecialBlendMode(SharpRenderer renderer)
     {

@@ -101,6 +101,9 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
         cache.SpecialBlendMode(AssetID, PrimaryModelId, renderer, visited);
 
+    ulong IModelResourceAdapter.GetDrawPasses(SharpRenderer renderer, HashSet<uint> visited) =>
+        cache.GetDrawPasses(AssetID, renderer, visited, minf.ModelInstances, minf.ModelInstances?.Count ?? 0, GetInstanceModelId);
+
     public void ApplyScale(Vector3 factor)
     {
         var parameters = minf.Parameters;

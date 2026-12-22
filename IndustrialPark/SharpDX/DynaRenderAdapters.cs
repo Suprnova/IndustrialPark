@@ -62,6 +62,8 @@ public sealed class DynaEnemyRenderAdapter : AssetRenderAdapterBase, IAssetPickA
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, enemy.Model));
 
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, enemy.Model);
+
     public override float GetDistanceFrom(Vector3 cameraPosition) =>
         Vector3.Distance(cameraPosition, new Vector3(enemy.PositionX, enemy.PositionY, enemy.PositionZ));
 

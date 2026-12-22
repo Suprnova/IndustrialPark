@@ -355,6 +355,33 @@ public class RenderWareModelFileRenderingTests
         Assert.Equal([ctx.NoDepth, ctx.DefaultDepth], ctx.Binder.DepthStencilStates);
     }
 
+    [Theory]
+    [InlineData(null, 3)]
+    [InlineData(DrawPasses.Opaque, 1)]
+    [InlineData(24, 1)]
+    [InlineData(26, 1)]
+    [InlineData(28, 0)]
+    public void RenderPipt_WhileDrawingOnePass_DrawsOnlyTheAtomicsInIt(int? pass, int expectedDraws)
+    {
+        var ctx = CreateTestDevice();
+        var renderer = CreatePiptTestRenderer(ctx);
+        var model = CreateSingleSubsetModel();
+        model.AddToMeshList(CreateSingleSubsetModel().meshList[0]);
+        model.AddToMeshList(CreateSingleSubsetModel().meshList[0]);
+        var pipeEntries = new Dictionary<uint, PipeInfo> { [0u] = MakeBlended(PIPTLayerType.PREFX), [1u] = MakeBlended(PIPTLayerType.POSTFX) };
+        int draws = 0;
+        ctx.Device.TestDrawCallback = (_, _) => draws++;
+        var adapter = new SkyDomeAdapter(() =>
+            model.RenderPipt(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false, atomicFlags: null, pipeEntries));
+
+        renderer.DrawInPass(adapter, pass);
+
+        Assert.Equal(expectedDraws, draws);
+
+        static PipeInfoMovie MakeBlended(PIPTLayerType layer) =>
+            new(GameVersion.TSSM) { SourceBlend = PiptBlendFactorType.SourceAlpha, Layer = layer };
+    }
+
     private sealed class SkyDomeAdapter(Action draw) : AssetRenderAdapterBase
     {
         public override uint AssetID => 0x1234;

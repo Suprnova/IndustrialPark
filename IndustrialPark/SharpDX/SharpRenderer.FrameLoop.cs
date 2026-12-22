@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Numerics;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -21,7 +22,27 @@ public partial class SharpRenderer
         JspRenderAdapter Adapter = null,
         RenderWareModelFile Model = null);
     public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
-    public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth);
+
+    /// <param name="Pass">The one pass of <paramref name="Adapter"/>'s to draw, or <see langword="null"/> to draw it whole.</param>
+    public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth, int? Pass = null);
+
+    /// <summary>The pass that model parts must belong to to be drawn, or <see langword="null"/> while drawing all of them.</summary>
+    internal int? ActiveDrawPass { get; private set; }
+
+    internal bool IsDrawingPass(int pass) => ActiveDrawPass is not int active || active == pass;
+
+    internal void DrawInPass(IAssetRenderAdapter adapter, int? pass)
+    {
+        ActiveDrawPass = pass;
+        try
+        {
+            adapter.Draw(this);
+        }
+        finally
+        {
+            ActiveDrawPass = null;
+        }
+    }
 
     public static void SortJspNodes(List<JspRenderNode> nodes) =>
         RenderPassSorting.SortJspNodes(nodes);
@@ -225,17 +246,15 @@ public partial class SharpRenderer
                         continue;
                     if (a.IsWidget)
                         _widgetAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
-                    else if (a.SpecialBlendMode(this))
-                        _transparentAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
                     else
-                        a.Draw(this);
+                        DrawOpaqueParts(a, _transparentAssets);
                 }
 
                 DrawJspSortPass(_jspNodes, secondPass: true);
 
                 RenderPassSorting.SortTransparentAdapterEntries(_transparentAssets);
                 for (int i = 0; i < _transparentAssets.Count; i++)
-                    _transparentAssets[i].Adapter.Draw(this);
+                    DrawInPass(_transparentAssets[i].Adapter, _transparentAssets[i].Pass);
 
                 RenderPassSorting.SortTransparentAdapterEntries(_widgetAssets);
                 DrawWidgetAssets(_widgetAssets);
@@ -283,6 +302,30 @@ public partial class SharpRenderer
         RenderViewportOverlays();
 
         return device.Present();
+    }
+
+    /// <summary>Draws the opaque parts of an asset and adds the others to <paramref name="blendedParts"/>.</summary>
+    internal void DrawOpaqueParts(IAssetRenderAdapter adapter, List<TransparentAdapterEntry> blendedParts)
+    {
+        const ulong opaque = 1UL << DrawPasses.Opaque;
+        ulong passes = adapter.GetDrawPasses(this);
+        if (passes == opaque || (passes == 0 && !adapter.SpecialBlendMode(this)))
+        {
+            adapter.Draw(this);
+            return;
+        }
+
+        float depth = adapter.GetCameraDepth(Camera.Position, Camera.Forward);
+        if (passes == 0)
+        {
+            blendedParts.Add(new TransparentAdapterEntry(adapter, depth));
+            return;
+        }
+
+        if ((passes & opaque) != 0)
+            DrawInPass(adapter, DrawPasses.Opaque);
+        for (ulong blended = passes & ~opaque; blended != 0; blended &= blended - 1)
+            blendedParts.Add(new TransparentAdapterEntry(adapter, depth, BitOperations.TrailingZeroCount(blended)));
     }
 
     internal void DrawSkyDomes(List<IAssetRenderAdapter> skyDomes)

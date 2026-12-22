@@ -154,7 +154,7 @@ public sealed class EvilHopNpcEntityRenderAdapter : EvilHopEntityRenderAdapter
             host.IsSelected,
             ensureOpaqueAlpha: true);
 
-        if (host.IsSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume)
+        if (host.IsSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume && IsLastDrawPass(renderer))
             renderer.DrawDetectionSector(detectionWorld, detectionFov);
     }
 }

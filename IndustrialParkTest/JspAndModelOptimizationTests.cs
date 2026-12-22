@@ -322,6 +322,44 @@ public class JspAndModelOptimizationTests
     }
 
     [Fact]
+    public void GetDrawPasses_OfAModelInfo_CombinesThePassesOfItsModelsParts()
+    {
+        var mixed = new CountingAssetMODL("mixed.dff", SerializeClumpBytes(AtomicFlags.Render, AtomicFlags.Render)) { assetID = 0x7101u };
+        var plain = new CountingAssetMODL("plain.dff", SerializeClumpBytes(AtomicFlags.Render)) { assetID = 0x7102u };
+        var minf = new AssetMINF("MIXED_AND_PLAIN") { assetID = 0x7103u };
+        minf.References = [new MinfReference { Model = plain.assetID }, new MinfReference { Model = mixed.assetID }];
+        var entry = new PipeInfoMovie(GameVersion.TSSM) { SourceBlend = BlendFactorType.SourceAlpha, Layer = PIPTLayerType.PREFX };
+        entry.SubObjectBits.FlagValueInt = 0b01;
+        IModelResourceAdapter mixedAdapter = new ModlModelResourceAdapter(mixed);
+        IModelResourceAdapter plainAdapter = new ModlModelResourceAdapter(plain);
+        IModelResourceAdapter minfAdapter = new MinfModelResourceAdapter(minf);
+        var assets = new AssetRenderer { PauseMatrixRecalculation = true };
+        assets.AddModelAdapter(mixedAdapter);
+        assets.AddModelAdapter(plainAdapter);
+        var renderer = new SharpRenderer { Assets = assets };
+
+        mixedAdapter.SetPipeline([entry]);
+
+        const ulong opaque = 1UL << DrawPasses.Opaque;
+        Assert.Equal(opaque, plainAdapter.GetDrawPasses(renderer));
+        Assert.Equal(opaque | 1UL << entry.DrawPass, mixedAdapter.GetDrawPasses(renderer));
+        Assert.Equal(opaque | 1UL << entry.DrawPass, minfAdapter.GetDrawPasses(renderer));
+    }
+
+    [Fact]
+    public void GetDrawPasses_AfterAnEntryIsEditedInPlace_FollowsTheEdit()
+    {
+        var entry = new PipeInfoMovie(GameVersion.TSSM) { SourceBlend = BlendFactorType.SourceAlpha, Layer = PIPTLayerType.PREFX };
+        entry.SubObjectBits.FlagValueInt = uint.MaxValue;
+        IModelResourceAdapter adapter = new ModlModelResourceAdapter(new CountingAssetMODL("edited.dff", SerializeClumpBytes(AtomicFlags.Render)));
+        adapter.SetPipeline([entry]);
+
+        entry.Layer = PIPTLayerType.POSTFX;
+
+        Assert.Equal(1UL << DrawPasses.ForLayer((int)PIPTLayerType.POSTFX, sortDisabled: false), adapter.GetDrawPasses(null));
+    }
+
+    [Fact]
     public void AssetJSP_INFO_SetJspAssets_ReusesCachedAtomicCountsAndSlicesNodes()
     {
         var jsp1 = new CountingAssetJSP("jsp_one", SerializeClumpBytes(AtomicFlags.Render, AtomicFlags.Render));

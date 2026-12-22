@@ -318,6 +318,7 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public override void Draw(SharpRenderer renderer) => inner.Draw(renderer);
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => inner.SpecialBlendMode(renderer);
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => inner.GetDrawPasses(renderer);
 
     public override float GetDistanceFrom(Vector3 position) => inner.GetDistanceFrom(position);
 

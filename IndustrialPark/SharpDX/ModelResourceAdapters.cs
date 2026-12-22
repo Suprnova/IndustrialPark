@@ -154,10 +154,9 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
         if (model == null)
             return;
 
-        bool usePipt = renderer.SceneState?.RenderBasedOnPipt ?? true;
-        if (usePipt && pipeEntries != null)
+        if (UsesPipt(renderer))
             model.RenderPipt(renderer, world, color, uvAnimOffset, isSelected || modl.isSelected, modl.DontDrawMeshNumber, pipeEntries);
-        else
+        else if (renderer.IsDrawingPass(PassWithoutPipt))
             model.Render(renderer, world, color, uvAnimOffset, isSelected || modl.isSelected, modl.DontDrawMeshNumber);
     }
 
@@ -165,6 +164,23 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
         ResolveModel(rendererA?.GpuResources);
 
     public bool SpecialBlendMode(SharpRenderer renderer) => specialBlendMode;
+
+    private int PassWithoutPipt => specialBlendMode ? DrawPasses.Default : DrawPasses.Opaque;
+
+    private bool UsesPipt(SharpRenderer renderer) =>
+        pipeEntries != null && (renderer?.SceneState?.RenderBasedOnPipt ?? true);
+
+    ulong IModelResourceAdapter.GetDrawPasses(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (!UsesPipt(renderer))
+            return 1UL << PassWithoutPipt;
+
+        // Parts without an entry of their own are opaque.
+        ulong passes = pipeEntries.ContainsKey(uint.MaxValue) ? 0 : 1UL << DrawPasses.Opaque;
+        foreach (PipeInfo entry in pipeEntries.Values)
+            passes |= 1UL << entry.DrawPass;
+        return passes;
+    }
 
     public void ApplyScale(Vector3 factor) => modl.ApplyScale(factor);
 
@@ -232,6 +248,9 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
     internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
         cache.SpecialBlendMode(AssetID, PrimaryModelId, renderer, visited);
+
+    ulong IModelResourceAdapter.GetDrawPasses(SharpRenderer renderer, HashSet<uint> visited) =>
+        cache.GetDrawPasses(AssetID, renderer, visited, minf.References, minf.References?.Length ?? 0, GetReferenceModelId);
 
     public void ApplyScale(Vector3 factor) => minf.ApplyScale(factor);
 

@@ -176,6 +176,8 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)));
 
+    internal override ulong GetDrawPasses(SharpRenderer renderer) => GetModelDrawPasses(renderer, ResolveRenderModelId(renderer));
+
     public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (!ShouldDraw(renderer))

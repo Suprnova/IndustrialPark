@@ -147,7 +147,7 @@ public sealed class NpcEntityRenderAdapter : EntityRenderAdapter
             npc.isSelected,
             ensureOpaqueAlpha: true);
 
-        if (npc.isSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume)
+        if (npc.isSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume && IsLastDrawPass(renderer))
             renderer.DrawDetectionSector(detectionWorld, detectionFov);
     }
 }
