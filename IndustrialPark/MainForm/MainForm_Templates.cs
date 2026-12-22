@@ -10,7 +10,7 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
-    private UserTemplateManager.TemplateRefreshCoordinator userTemplateRefreshCoordinator;
+    private TemplateRefreshCoordinator userTemplateRefreshCoordinator;
     private void UnselectTemplateButtons()
     {
         foreach (var i in templateButtons)
@@ -103,9 +103,44 @@ public partial class MainForm
         ApplyUserTemplateNamesInternal(names);
     }
 
+    private bool IsUserTemplateComboBoxDisposed() =>
+        IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed;
+
+    internal static async Task<bool> RunGuardedTemplateRefreshAsync(
+        Func<Task> refreshAsync,
+        Func<bool> isDisposed,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(refreshAsync);
+
+        if (isDisposed?.Invoke() == true)
+            return false;
+
+        try
+        {
+            await refreshAsync();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (isDisposed?.Invoke() != true)
+                onError?.Invoke(ex);
+
+            return false;
+        }
+    }
+
     private void ApplyUserTemplateNamesInternal(IReadOnlyList<string> names)
     {
-        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+        if (IsUserTemplateComboBoxDisposed())
             return;
 
         toolStripComboBoxUserTemplate.BeginUpdate();
@@ -126,23 +161,28 @@ public partial class MainForm
 
     public void UpdateUserTemplateComboBox()
     {
-        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+        if (IsUserTemplateComboBoxDisposed())
             return;
 
-        _ = UpdateUserTemplateComboBoxAsync();
+        _ = UpdateUserTemplateComboBoxSafelyAsync();
     }
+
+    internal Task<bool> UpdateUserTemplateComboBoxSafelyAsync() =>
+        RunGuardedTemplateRefreshAsync(
+            UpdateUserTemplateComboBoxAsync,
+            IsUserTemplateComboBoxDisposed);
 
     internal Task UpdateUserTemplateComboBoxAsync()
     {
-        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+        if (IsUserTemplateComboBoxDisposed())
             return Task.CompletedTask;
 
-        var coordinator = userTemplateRefreshCoordinator ??= new UserTemplateManager.TemplateRefreshCoordinator();
+        var coordinator = userTemplateRefreshCoordinator ??= new TemplateRefreshCoordinator();
         string folder = UserTemplateManager.UserTemplatesFolder;
 
         return coordinator.RefreshAsync(
-            listTemplatesAsync: () => Task.Run(() => UserTemplateManager.EnsureAndListTemplateNames(folder)),
-            isDisposed: () => IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed,
+            listTemplatesAsync: () => Task.Run(() => UserTemplateStore.EnsureAndListTemplateNames(folder)),
+            isDisposed: IsUserTemplateComboBoxDisposed,
             applyResult: listResult =>
             {
                 string[] names = listResult.Success ? listResult.Value : [];
@@ -162,7 +202,7 @@ public partial class MainForm
     }
 
     private async void userTemplateToolStripMenuItem_Click(object sender, EventArgs e) =>
-        await UpdateUserTemplateComboBoxAsync();
+        await UpdateUserTemplateComboBoxSafelyAsync();
 
     private void toolStripComboBoxUserTemplate_SelectedIndexChanged(object sender, EventArgs e)
     {

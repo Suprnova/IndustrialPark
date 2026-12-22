@@ -127,7 +127,7 @@ public class UserTemplateManagerPerformanceTests
     [Fact]
     public async Task TemplateRefreshCoordinator_PerformsOneScanPerRefreshAndPropagatesToListAndComboBox()
     {
-        var coordinator = new UserTemplateManager.TemplateRefreshCoordinator();
+        var coordinator = new TemplateRefreshCoordinator();
         int scanCount = 0;
         var listBoxItems = new List<string>();
         var comboBoxItems = new List<string>();
@@ -136,7 +136,7 @@ public class UserTemplateManagerPerformanceTests
             listTemplatesAsync: () =>
             {
                 scanCount++;
-                return Task.FromResult(UserTemplateManager.TemplateIoResult<string[]>.Ok(["Alpha", "Beta"]));
+                return Task.FromResult(TemplateIoResult<string[]>.Ok(["Alpha", "Beta"]));
             },
             isDisposed: () => false,
             applyResult: result =>
@@ -157,9 +157,9 @@ public class UserTemplateManagerPerformanceTests
     [Fact]
     public async Task TemplateRefreshCoordinator_DiscardsStaleGenerationSnapshots()
     {
-        var coordinator = new UserTemplateManager.TemplateRefreshCoordinator();
-        var staleScan = new TaskCompletionSource<UserTemplateManager.TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var newerScan = new TaskCompletionSource<UserTemplateManager.TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new TemplateRefreshCoordinator();
+        var staleScan = new TaskCompletionSource<TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newerScan = new TaskCompletionSource<TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var appliedSnapshots = new List<string[]>();
 
         Task<bool> staleRefresh = coordinator.RefreshAsync(
@@ -172,10 +172,10 @@ public class UserTemplateManagerPerformanceTests
             isDisposed: () => false,
             applyResult: result => appliedSnapshots.Add(result.Value));
 
-        newerScan.SetResult(UserTemplateManager.TemplateIoResult<string[]>.Ok(["NewerTemplate"]));
+        newerScan.SetResult(TemplateIoResult<string[]>.Ok(["NewerTemplate"]));
         Assert.True(await newerRefresh);
 
-        staleScan.SetResult(UserTemplateManager.TemplateIoResult<string[]>.Ok(["StaleTemplate"]));
+        staleScan.SetResult(TemplateIoResult<string[]>.Ok(["StaleTemplate"]));
         Assert.False(await staleRefresh);
 
         string[] applied = Assert.Single(appliedSnapshots);
@@ -185,8 +185,8 @@ public class UserTemplateManagerPerformanceTests
     [Fact]
     public async Task TemplateRefreshCoordinator_DiscardsInFlightResultWhenDisposed()
     {
-        var coordinator = new UserTemplateManager.TemplateRefreshCoordinator();
-        var pendingScan = new TaskCompletionSource<UserTemplateManager.TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new TemplateRefreshCoordinator();
+        var pendingScan = new TaskCompletionSource<TemplateIoResult<string[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool disposed = false;
         int applyCount = 0;
 
@@ -196,7 +196,7 @@ public class UserTemplateManagerPerformanceTests
             applyResult: _ => applyCount++);
 
         disposed = true;
-        pendingScan.SetResult(UserTemplateManager.TemplateIoResult<string[]>.Ok(["TemplateAfterDispose"]));
+        pendingScan.SetResult(TemplateIoResult<string[]>.Ok(["TemplateAfterDispose"]));
 
         Assert.False(await refresh);
         Assert.Equal(0, applyCount);
