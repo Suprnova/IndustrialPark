@@ -357,23 +357,35 @@ public sealed class ArchiveSubscriptionUnregisterTests
         using var runner = new AsyncOperationRunner();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var deferredDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var archivePosted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinatorsDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deferredEventsGate = new object();
         var deferredEvents = new List<string>();
+
+        void RecordDeferredEvent(string name)
+        {
+            lock (deferredEventsGate)
+                deferredEvents.Add(name);
+        }
 
         var deferredTeardown = new ArchiveEditorTeardownCoordinator(
             hasActiveOperation: () => runner.HasActiveOperation,
             cancelOperations: runner.Cancel,
             cancelAndDrainAsync: runner.CancelAndDrainAsync,
-            disposeUiResources: () => deferredEvents.Add("ui"),
-            disposeArchiveAndSubscriptions: _ => deferredEvents.Add("dispose"),
-            disposeCoordinators: () => deferredEvents.Add("coordinators"),
+            disposeUiResources: () => RecordDeferredEvent("ui"),
+            disposeArchiveAndSubscriptions: _ => RecordDeferredEvent("dispose"),
+            disposeCoordinators: () =>
+            {
+                RecordDeferredEvent("coordinators");
+                coordinatorsDisposed.TrySetResult();
+            },
             tryPostToUiThread: action =>
             {
                 action();
-                deferredDone.TrySetResult();
+                archivePosted.TrySetResult();
                 return true;
             },
-            unregisterArchiveSubscriptions: () => deferredEvents.Add("unregister"));
+            unregisterArchiveSubscriptions: () => RecordDeferredEvent("unregister"));
 
         Task activeOp = runner.RunAsync(async (_, _) =>
         {
@@ -385,9 +397,14 @@ public sealed class ArchiveSubscriptionUnregisterTests
         deferredTeardown.DisposeSynchronously();
         release.TrySetResult();
         await activeOp;
-        await deferredDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await Task.WhenAll(archivePosted.Task, coordinatorsDisposed.Task)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal(["ui", "dispose", "unregister", "coordinators"], deferredEvents);
+        string[] deferredSnapshot;
+        lock (deferredEventsGate)
+            deferredSnapshot = [.. deferredEvents];
+
+        Assert.Equal(["ui", "dispose", "unregister", "coordinators"], deferredSnapshot);
     }
 
     [Fact]

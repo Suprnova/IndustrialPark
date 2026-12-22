@@ -1,14 +1,13 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using Newtonsoft.Json;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -333,25 +332,35 @@ namespace IndustrialPark
             return string.IsNullOrEmpty(sanitized) ? "Template" : sanitized;
         }
 
-        private static bool ReadNextNonCommentToken(JsonTextReader reader)
+        private static readonly JsonReaderOptions ClipboardJsonReaderOptions = new()
         {
-            while (reader.Read())
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true
+        };
+
+        private static bool IsAhdrPropertyName(ref Utf8JsonReader reader)
+        {
+            if (!reader.ValueIsEscaped)
             {
-                if (reader.TokenType != JsonToken.Comment)
-                    return true;
+                ReadOnlySpan<byte> span = reader.ValueSpan;
+                return span.Length == 4
+                    && (span[0] | 0x20) == 'a'
+                    && (span[1] | 0x20) == 'h'
+                    && (span[2] | 0x20) == 'd'
+                    && (span[3] | 0x20) == 'r';
             }
 
-            return false;
+            return string.Equals(reader.GetString(), "AHDR", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static AssetType ParseClipboardAssetTypeToken(JsonTextReader reader)
+        private static AssetType ParseClipboardAssetTypeToken(ref Utf8JsonReader reader)
         {
-            if (reader.TokenType == JsonToken.Null)
+            if (reader.TokenType == JsonTokenType.Null)
                 return default;
 
-            if (reader.TokenType == JsonToken.String)
+            if (reader.TokenType == JsonTokenType.String)
             {
-                string s = reader.Value as string;
+                string s = reader.GetString();
                 if (!string.IsNullOrEmpty(s))
                 {
                     if (LegacyAssetNameTable.TryParse(s, out var kind))
@@ -363,13 +372,16 @@ namespace IndustrialPark
                 return default;
             }
 
-            if (reader.TokenType == JsonToken.Integer)
+            if (reader.TokenType == JsonTokenType.Number)
             {
-                long raw = Convert.ToInt64(reader.Value, CultureInfo.InvariantCulture);
-                if (raw >= 0x20202020L && raw <= uint.MaxValue)
-                    return (AssetType)(uint)raw;
-                if (LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
-                    return legacyKind.AssetType;
+                if (reader.TryGetInt64(out long raw))
+                {
+                    if (raw >= 0x20202020L && raw <= uint.MaxValue)
+                        return (AssetType)(uint)raw;
+                    if (raw >= int.MinValue && raw <= int.MaxValue &&
+                        LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
+                        return legacyKind.AssetType;
+                }
 
                 return default;
             }
@@ -379,7 +391,7 @@ namespace IndustrialPark
         }
 
         private static bool TryReadAhdrHeaderFields(
-            JsonTextReader reader,
+            ref Utf8JsonReader reader,
             out AssetType assetType,
             out string assetName,
             out string errorMessage)
@@ -388,46 +400,60 @@ namespace IndustrialPark
             assetName = null;
             errorMessage = null;
 
-            while (ReadNextNonCommentToken(reader))
+            while (reader.Read())
             {
-                if (reader.TokenType == JsonToken.EndObject)
+                if (reader.TokenType == JsonTokenType.EndObject)
                     return true;
 
-                if (reader.TokenType != JsonToken.PropertyName)
+                if (reader.TokenType != JsonTokenType.PropertyName)
                 {
                     errorMessage = "Error pasting objects from clipboard: Unexpected token while reading AHDR object. Are you sure you have assets copied?";
                     return false;
                 }
 
-                string propertyName = reader.Value as string;
-                if (!ReadNextNonCommentToken(reader))
+                bool isAssetType = reader.ValueTextEquals("assetType"u8);
+                bool isAssetName = !isAssetType && reader.ValueTextEquals("assetName"u8);
+
+                if (!reader.Read())
                 {
                     errorMessage = "Error pasting objects from clipboard: Unexpected end while reading AHDR object. Are you sure you have assets copied?";
                     return false;
                 }
 
-                if (string.Equals(propertyName, "assetType", StringComparison.Ordinal))
+                if (isAssetType)
                 {
-                    assetType = ParseClipboardAssetTypeToken(reader);
+                    assetType = ParseClipboardAssetTypeToken(ref reader);
                 }
-                else if (string.Equals(propertyName, "assetName", StringComparison.Ordinal))
+                else if (isAssetName)
                 {
-                    if (reader.TokenType == JsonToken.Null)
+                    if (reader.TokenType == JsonTokenType.Null)
                     {
                         assetName = null;
                     }
-                    else if (reader.TokenType == JsonToken.String)
+                    else if (reader.TokenType == JsonTokenType.String)
                     {
-                        assetName = reader.Value as string;
+                        assetName = reader.GetString();
                     }
-                    else if (reader.TokenType == JsonToken.StartObject || reader.TokenType == JsonToken.StartArray)
+                    else if (reader.TokenType == JsonTokenType.StartObject || reader.TokenType == JsonTokenType.StartArray)
                     {
                         errorMessage = "Error pasting objects from clipboard: Invalid assetName in AHDR object. Are you sure you have assets copied?";
                         return false;
                     }
+                    else if (reader.TokenType == JsonTokenType.True)
+                    {
+                        assetName = bool.TrueString;
+                    }
+                    else if (reader.TokenType == JsonTokenType.False)
+                    {
+                        assetName = bool.FalseString;
+                    }
+                    else if (reader.TokenType == JsonTokenType.Number)
+                    {
+                        assetName = Encoding.UTF8.GetString(reader.ValueSpan);
+                    }
                     else
                     {
-                        assetName = Convert.ToString(reader.Value, CultureInfo.InvariantCulture);
+                        assetName = null;
                     }
                 }
                 else
@@ -441,7 +467,7 @@ namespace IndustrialPark
         }
 
         private static bool TryReadAssetClipboardElement(
-            JsonTextReader reader,
+            ref Utf8JsonReader reader,
             out bool hasAhdr,
             out AssetType assetType,
             out string assetName,
@@ -452,39 +478,40 @@ namespace IndustrialPark
             assetName = null;
             errorMessage = null;
 
-            while (ReadNextNonCommentToken(reader))
+            while (reader.Read())
             {
-                if (reader.TokenType == JsonToken.EndObject)
+                if (reader.TokenType == JsonTokenType.EndObject)
                     return true;
 
-                if (reader.TokenType != JsonToken.PropertyName)
+                if (reader.TokenType != JsonTokenType.PropertyName)
                 {
                     errorMessage = "Error pasting objects from clipboard: Unexpected token while reading asset object. Are you sure you have assets copied?";
                     return false;
                 }
 
-                string propertyName = reader.Value as string;
-                if (!ReadNextNonCommentToken(reader))
+                bool isAhdr = IsAhdrPropertyName(ref reader);
+
+                if (!reader.Read())
                 {
                     errorMessage = "Error pasting objects from clipboard: Unexpected end while reading asset object. Are you sure you have assets copied?";
                     return false;
                 }
 
-                if (string.Equals(propertyName, "AHDR", StringComparison.OrdinalIgnoreCase))
+                if (isAhdr)
                 {
-                    if (reader.TokenType == JsonToken.Null)
+                    if (reader.TokenType == JsonTokenType.Null)
                     {
                         hasAhdr = false;
                         continue;
                     }
 
-                    if (reader.TokenType != JsonToken.StartObject)
+                    if (reader.TokenType != JsonTokenType.StartObject)
                     {
                         errorMessage = "Error pasting objects from clipboard: Expected AHDR object in clipboard JSON. Are you sure you have assets copied?";
                         return false;
                     }
 
-                    if (!TryReadAhdrHeaderFields(reader, out assetType, out assetName, out errorMessage))
+                    if (!TryReadAhdrHeaderFields(ref reader, out assetType, out assetName, out errorMessage))
                         return false;
 
                     hasAhdr = true;
@@ -499,19 +526,6 @@ namespace IndustrialPark
             return false;
         }
 
-        private sealed class SharedCharArrayPool : IArrayPool<char>
-        {
-            public static readonly SharedCharArrayPool Instance = new();
-
-            public char[] Rent(int minimumLength) => ArrayPool<char>.Shared.Rent(minimumLength);
-
-            public void Return(char[] array)
-            {
-                if (array != null)
-                    ArrayPool<char>.Shared.Return(array);
-            }
-        }
-
         internal static bool TryExtractTemplateFileNameFromJson(string json, out string templateName, out string errorMessage)
         {
             templateName = string.Empty;
@@ -523,20 +537,22 @@ namespace IndustrialPark
                 return false;
             }
 
+            int utf8ByteCount = Encoding.UTF8.GetByteCount(json);
+            byte[] rentedBuffer = ArrayPool<byte>.Shared.Rent(utf8ByteCount);
             try
             {
-                using var stringReader = new StringReader(json);
-                using var reader = new JsonTextReader(stringReader) { ArrayPool = SharedCharArrayPool.Instance };
+                int writtenBytes = Encoding.UTF8.GetBytes(json, rentedBuffer);
+                var reader = new Utf8JsonReader(rentedBuffer.AsSpan(0, writtenBytes), ClipboardJsonReaderOptions);
 
-                if (!ReadNextNonCommentToken(reader))
+                if (!reader.Read())
                 {
                     errorMessage = "Error pasting objects from clipboard: clipboard does not contain any valid assets.";
                     return false;
                 }
 
-                if (reader.TokenType == JsonToken.Null)
+                if (reader.TokenType == JsonTokenType.Null)
                 {
-                    if (ReadNextNonCommentToken(reader))
+                    if (reader.Read())
                     {
                         errorMessage = "Error pasting objects from clipboard: Additional text encountered after finished reading JSON content. Are you sure you have assets copied?";
                         return false;
@@ -546,7 +562,7 @@ namespace IndustrialPark
                     return false;
                 }
 
-                if (reader.TokenType != JsonToken.StartArray)
+                if (reader.TokenType != JsonTokenType.StartArray)
                 {
                     errorMessage = "Error pasting objects from clipboard: Clipboard JSON must be a JSON array. Are you sure you have assets copied?";
                     return false;
@@ -555,21 +571,21 @@ namespace IndustrialPark
                 var nameBuilder = new StringBuilder();
                 int validAssetCount = 0;
 
-                while (ReadNextNonCommentToken(reader))
+                while (reader.Read())
                 {
-                    if (reader.TokenType == JsonToken.EndArray)
+                    if (reader.TokenType == JsonTokenType.EndArray)
                         break;
 
-                    if (reader.TokenType == JsonToken.Null)
+                    if (reader.TokenType == JsonTokenType.Null)
                         continue;
 
-                    if (reader.TokenType != JsonToken.StartObject)
+                    if (reader.TokenType != JsonTokenType.StartObject)
                     {
                         errorMessage = "Error pasting objects from clipboard: Expected asset object in clipboard JSON array. Are you sure you have assets copied?";
                         return false;
                     }
 
-                    if (!TryReadAssetClipboardElement(reader, out bool hasAhdr, out AssetType assetType, out string assetName, out errorMessage))
+                    if (!TryReadAssetClipboardElement(ref reader, out bool hasAhdr, out AssetType assetType, out string assetName, out errorMessage))
                         return false;
 
                     if (hasAhdr)
@@ -579,13 +595,13 @@ namespace IndustrialPark
                     }
                 }
 
-                if (reader.TokenType != JsonToken.EndArray)
+                if (reader.TokenType != JsonTokenType.EndArray)
                 {
                     errorMessage = "Error pasting objects from clipboard: Unexpected end when reading JSON array. Are you sure you have assets copied?";
                     return false;
                 }
 
-                if (ReadNextNonCommentToken(reader))
+                if (reader.Read())
                 {
                     errorMessage = "Error pasting objects from clipboard: Additional text encountered after finished reading JSON content. Are you sure you have assets copied?";
                     return false;
@@ -605,6 +621,10 @@ namespace IndustrialPark
             {
                 errorMessage = "Error pasting objects from clipboard: " + ex.Message + ". Are you sure you have assets copied?";
                 return false;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rentedBuffer);
             }
         }
 
