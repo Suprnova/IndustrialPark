@@ -809,7 +809,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         };
 
         for (int i = 0; i < warpDestinationLevels.Length; i++)
-            assets.Add(new AssetPORT($"TEST_PORT_{i + 1:D2}") { DestinationLevel = warpDestinationLevels[i] });
+            assets.Add(CreatePortalRawAsset($"TEST_PORT_{i + 1:D2}", warpDestinationLevels[i]));
 
         return assets;
     }
@@ -844,8 +844,20 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         return
         [
             new AssetTIMR("TEST_TIMR_01") { Time = 5.0f },
-            new AssetPORT("TEST_PORT_01") { DestinationLevel = warpDestinationLevel }
+            CreatePortalRawAsset("TEST_PORT_01", warpDestinationLevel)
         ];
+    }
+
+    private static AssetGeneric CreatePortalRawAsset(string name, string destinationLevel)
+    {
+        var portal = new EvilHop.Assets.PortalAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            SceneId = destinationLevel,
+        };
+        byte[] data = EvilHop.Assets.AssetCodec.Write(portal, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return new AssetGeneric(name, AssetType.Portal, data) { assetID = portal.Id.Value };
     }
 
     private static void WriteSyntheticHip(

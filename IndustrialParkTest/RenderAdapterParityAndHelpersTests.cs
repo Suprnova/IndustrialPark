@@ -748,16 +748,6 @@ public class RenderAdapterParityAndHelpersTests
         protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
     }
 
-    private sealed class TestRotatableDyna : RenderableRotatableDynaBase
-    {
-        public TestRotatableDyna(string name, Vector3 position)
-            : base(name, DynamicKind.CameraPreset, position)
-        {
-        }
-
-        protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
-    }
-
     private sealed class TestScaleDynaEnemy : DynaEnemy
     {
         public TestScaleDynaEnemy(string name, Vector3 position)
@@ -854,9 +844,8 @@ public class RenderAdapterParityAndHelpersTests
             () => freezableModelId,
             () => freezablePos);
 
-        // 4. RenderableDynaRenderAdapter & DynaRotatableCubeRenderAdapter (0.5f cube)
+        // 4. RenderableDynaRenderAdapter (0.5f cube)
         var baseDyna = new TestRenderableDyna("BASE_DYNA", new Vector3(0f, 0f, 10f));
-        var rotDyna = new TestRotatableDyna("ROT_DYNA", new Vector3(0f, 0f, 10f));
 
         var expectedCubeBox = new BoundingBox(new Vector3(-0.25f, -0.25f, 9.75f), new Vector3(0.25f, 0.25f, 10.25f));
         var centerRayZ = new Ray(new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, -1f));
@@ -868,8 +857,7 @@ public class RenderAdapterParityAndHelpersTests
             new EvilHopEnemySbRenderAdapter(AssetHost.FromEvilHop(evilEnemy, GameVersion.Incredibles, Platform.GameCube), evilEnemy),
             new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(evilRing, GameVersion.Incredibles, Platform.GameCube), evilRing),
             freezableAdapter,
-            new RenderableDynaRenderAdapter(baseDyna),
-            new DynaRotatableCubeRenderAdapter(rotDyna)
+            new RenderableDynaRenderAdapter(baseDyna)
         ];
 
         foreach (var adapter in cubeFallbackAdapters)

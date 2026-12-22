@@ -105,11 +105,7 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
     }
 
     public static RenderableDynaRenderAdapter Create(RenderableDynaBase dyna, IArchiveContext archiveContext = null) =>
-        dyna switch
-        {
-            RenderableRotatableDynaBase rotatable => new DynaRotatableCubeRenderAdapter(rotatable, archiveContext),
-            _ => new RenderableDynaRenderAdapter(dyna, archiveContext),
-        };
+        new RenderableDynaRenderAdapter(dyna, archiveContext);
 
     public override uint AssetID => dyna.assetID;
     public override object TargetAsset => dyna;
@@ -144,27 +140,5 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
             return RenderGeometryMath.TriangleIntersection(ray, GetTriangleSource(renderer), GetVertexSource(renderer), Matrix.Scaling(WidgetScale) * world);
         return null;
-    }
-}
-
-public class DynaRotatableCubeRenderAdapter : RenderableDynaRenderAdapter
-{
-    protected readonly RenderableRotatableDynaBase rotatable;
-
-    public DynaRotatableCubeRenderAdapter(RenderableRotatableDynaBase rotatable, IArchiveContext archiveContext = null)
-        : base(rotatable, archiveContext)
-    {
-        this.rotatable = rotatable;
-    }
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.RotationYawPitchRoll(
-                MathUtil.DegreesToRadians(rotatable.Yaw),
-                MathUtil.DegreesToRadians(rotatable.Pitch),
-                MathUtil.DegreesToRadians(rotatable.Roll))
-            * Matrix.Translation(rotatable.PositionX, rotatable.PositionY, rotatable.PositionZ);
-
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
 }

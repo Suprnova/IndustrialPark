@@ -49,7 +49,15 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             TaskBox1 = 0x11112222,
             TaskBox2 = 0x33334444
         };
-        var busStop = new DynaGObjectBusStop("GL01_BUSSTOP", 0u, 0u, 0u);
+        var busStop = CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("GL01_BUSSTOP")),
+                Name = "GL01_BUSSTOP",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
 
         var teleMarker1 = new AssetMRKR("TELE_MK_01", new SharpDX.Vector3(100f, 1f, 0f));
         var teleMarker2 = new AssetMRKR("TELE_MK_02", new SharpDX.Vector3(200f, 2f, 0f));
@@ -203,20 +211,28 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // 1. BFBB hb01: FixTreedome + RandomizePlaylist + RandomizePlaylistLocal
         var hb01Path = Path.Combine(tempRoot, "hb01.hip");
         var hb01Out = Path.Combine(tempRoot, "hb01_out.hip");
-        var talkbox = new DynaGObjectTalkBox("EXIT_TALKBOX_HB05", false)
+        var talkboxModel = new TalkBoxDynamicAsset
         {
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.SceneBegin,
-                    EventSendBFBB = BFBBEvent.Run,
-                    TargetAsset = 0x12345678
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EXIT_TALKBOX_HB05")),
+            Name = "EXIT_TALKBOX_HB05",
         };
+        talkboxModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Run,
+            DestinationAssetId = new EvilHop.Common.AssetId(0x12345678u),
+        });
+        var talkbox = CreateRawAssetFromEvilHop(talkboxModel, GameVersion.BFBB, Platform.GameCube, AssetType.Dynamic);
         var exitText = new AssetTEXT("exit_hb05_text") { Text = "Enter Treedome?" };
-        var musicDisp = new AssetDPAT("MUSIC_DISP");
+        var musicDisp = CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("MUSIC_DISP")),
+                Name = "MUSIC_DISP",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dispatcher);
         var musicCaller = new AssetTRIG("MUSIC_CALLER", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger)
         {
             Links =
@@ -255,7 +271,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
 
         // 2. BFBB b302: KillFinalBossCutscenes
         var b302Path = Path.Combine(tempRoot, "b302.hip");
-        var bossOpen = new AssetDPAT("BOSS3_OPEN_DISP") { EnabledOnStart = true };
+        var bossOpen = CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS3_OPEN_DISP")),
+                Name = "BOSS3_OPEN_DISP",
+                IsEnabled = true,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dispatcher);
         var bossNpc = new AssetVIL("BOSS_NPC", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Fodder, 0u)
         {
             Links =
@@ -294,18 +319,18 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // 3. TSSM b101: DisableCutscenesMovie
         var b101Path = Path.Combine(tempRoot, "b101.hip");
         var b101Out = Path.Combine(tempRoot, "b101_out.hip");
-        var autoDisp = new AssetDPAT("AUTOSAVE_DONE_DISP")
+        var autoDispModel = new DispatcherAsset
         {
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.TSSM)
-                {
-                    EventReceiveTSSM = TSSMEvent.SceneBegin,
-                    EventSendTSSM = TSSMEvent.Visible,
-                    TargetAsset = 0x11111111
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("AUTOSAVE_DONE_DISP")),
+            Name = "AUTOSAVE_DONE_DISP",
         };
+        autoDispModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)TSSMEvent.SceneBegin,
+            DestinationEvent = (short)TSSMEvent.Visible,
+            DestinationAssetId = new EvilHop.Common.AssetId(0x11111111u),
+        });
+        var autoDisp = CreateRawAssetFromEvilHop(autoDispModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dispatcher);
         var deathScript = new AssetSCRP("BOSS_DEATH_HAVE_TOKEN_SCRIPT")
         {
             TimedLinks =
@@ -343,7 +368,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // 1. hb08 Spatula Gate (with fixed spatReqChum so deterministic)
         var hb08Path = Path.Combine(tempRoot, "hb08.hip");
         var hb08Out = Path.Combine(tempRoot, "hb08_out.hip");
-        var tollCond = new AssetCOND("TOLL_DOOR_CONDITIONAL_01") { EvaluationAmount = 74 };
+        var tollCond = CreateRawAssetFromEvilHop(
+            new ConditionalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TOLL_DOOR_CONDITIONAL_01")),
+                Name = "TOLL_DOOR_CONDITIONAL_01",
+                EvaluationAmount = 74,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Conditional);
         var num5 = new AssetPLAT("NUMBER_5_MECH_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
         var num7 = new AssetPLAT("NUMBER_7_MECH_01", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
         var denialText = new AssetTEXT("exit_b301_denial_text") { Text = "Need 75 spatulas!" };
@@ -374,20 +408,21 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // 2. hb02 Shiny Gates
         var hb02Path = Path.Combine(tempRoot, "hb02.hip");
         var hb02Out = Path.Combine(tempRoot, "hb02_out.hip");
-        var soCond = new AssetCOND("SOGATE_COND_01")
+        var soCondModel = new ConditionalAsset
         {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SOGATE_COND_01")),
+            Name = "SOGATE_COND_01",
             EvaluationAmount = 50,
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.True,
-                    EventSendBFBB = BFBBEvent.GiveShinyObjects,
-                    FloatParameter1 = -50f,
-                    TargetAsset = BKDRHash.Calculate("SPONGEBOB")
-                }
-            ]
         };
+        var soLink = new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.True,
+            DestinationEvent = (short)BFBBEvent.GiveShinyObjects,
+            DestinationAssetId = new EvilHop.Common.AssetId(BKDRHash.Calculate("SPONGEBOB")),
+            Params = [new FloatParameter(-50f), new FloatParameter(0f), new FloatParameter(0f), new FloatParameter(0f)],
+        };
+        soCondModel.Links.Add(soLink);
+        var soCond = CreateRawAssetFromEvilHop(soCondModel, GameVersion.BFBB, Platform.GameCube, AssetType.Conditional);
         var mech4 = new AssetPLAT("SHINY_OBJ_MECH_04", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
         var mech3 = new AssetPLAT("SHINY_OBJ_MECH_03", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
         var gateText = new AssetTEXT("SHINY_TEXT") { assetID = 0xB5FF7865, Text = "Pay 50 shiny objects." };
@@ -447,7 +482,15 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         {
             PickReferenceID = (uint)PickupReference.Shovel
         };
-        var checkShovelCond = new AssetCOND("CHECK SHOVEL CONDITIONAL");
+        var checkShovelCond = CreateRawAssetFromEvilHop(
+            new ConditionalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("CHECK SHOVEL CONDITIONAL")),
+                Name = "CHECK SHOVEL CONDITIONAL",
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Conditional);
 
         WriteSyntheticHip(h001Path, GameVersion.N100F, Platform.GameCube, [pickTable, shovel, checkShovelCond]);
         var h001 = OpenRandomizable(h001Path, GameVersion.N100F, Platform.GameCube, 10);
@@ -515,7 +558,15 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         CreateEmptyEditorHip(GameVersion.N100F, Platform.GameCube, "Pickups", "warp_gate.hip");
         var w028Path = Path.Combine(tempRoot, "w028.hip");
         var w028Out = Path.Combine(tempRoot, "w028_out.hip");
-        WriteSyntheticHip(w028Path, GameVersion.N100F, Platform.GameCube, [new AssetDPAT("DUMMY")]);
+        WriteSyntheticHip(w028Path, GameVersion.N100F, Platform.GameCube, [CreateRawAssetFromEvilHop(
+            new DispatcherAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("DUMMY")),
+                Name = "DUMMY",
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Dispatcher)]);
         var w028 = OpenRandomizable(w028Path, GameVersion.N100F, Platform.GameCube, 28);
         w028.AddWarpGateToRedbeard();
         w028.Save(w028Out);

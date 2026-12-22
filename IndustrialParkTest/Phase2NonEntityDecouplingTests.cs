@@ -77,7 +77,7 @@ public class Phase2NonEntityDecouplingTests
         lkit.assetType = AssetType.LightKit;
         var cam = Uninitialized<AssetCAM>(0x12);
         cam.assetType = AssetType.Camera;
-        var compass = Uninitialized<DynaHudCompassObject>(0x13);
+        var compass = Uninitialized<DynaGeneric>(0x13);
         compass.assetType = AssetType.Dynamic;
         typeof(AssetDYNA).GetProperty("Type")!.SetValue(compass, DynamicKind.HUDCompassObject);
 
@@ -403,13 +403,10 @@ public class Phase2NonEntityDecouplingTests
         Assert.IsType<SdfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSDFX>(14), renderer, null));
         Assert.IsType<DynaEnemyRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEnemyStandard>(15), renderer, null));
 
-        // RenderableDynaRenderAdapter.Create fallback routing for untyped RenderableDynaBase vs RenderableRotatableDynaBase
-        var untypedDyna = Uninitialized<DynaPointer>(16);
-        var untypedRotatableDyna = Uninitialized<DynaGObjectRing>(17);
+        // RenderableDynaRenderAdapter.Create fallback routing for RenderableDynaBase
+        var untypedDyna = Uninitialized<DynaGObjectTeleport>(16);
         Assert.IsType<RenderableDynaRenderAdapter>(RenderableDynaRenderAdapter.Create(untypedDyna));
-        Assert.IsType<DynaRotatableCubeRenderAdapter>(RenderableDynaRenderAdapter.Create(untypedRotatableDyna));
         Assert.IsType<RenderableDynaRenderAdapter>(factory.CreateRenderAdapter(untypedDyna, renderer, null));
-        Assert.IsType<DynaRotatableCubeRenderAdapter>(factory.CreateRenderAdapter(untypedRotatableDyna, renderer, null));
 
         // Model adapters
         Assert.IsType<ModlModelResourceAdapter>(factory.CreateModelAdapter(Uninitialized<AssetMODL>(21)));
@@ -452,7 +449,6 @@ public class Phase2NonEntityDecouplingTests
             typeof(AssetSDFX),
             typeof(DynaEnemy),
             typeof(RenderableDynaBase),
-            typeof(RenderableRotatableDynaBase),
         ];
 
         foreach (var type in nonEntityTypes)

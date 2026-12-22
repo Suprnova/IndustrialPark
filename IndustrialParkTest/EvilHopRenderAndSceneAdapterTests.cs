@@ -1759,21 +1759,15 @@ public class EvilHopRenderAndSceneAdapterTests
     [InlineData(0.75f, -0.45f, 1.15f)]
     [InlineData(-1.2f, 0.85f, -0.6f)]
     [InlineData(MathUtil.PiOverTwo, MathUtil.PiOverFour, -MathUtil.PiOverFour)]
-    public void EvilHopRingDynaRenderAdapter_World_MatchesLegacyDynaGObjectRingForRadianRotations(
+    public void EvilHopRingDynaRenderAdapter_World_MatchesExpectedMatrixForRadianRotations(
         float yawRadians,
         float pitchRadians,
         float rollRadians)
     {
         var position = new Vector3(4f, -2.5f, 9f);
-
-        var legacyRing = new DynaGObjectRing("LEGACY_RING", position)
-        {
-            Yaw = MathUtil.RadiansToDegrees(yawRadians),
-            Pitch = MathUtil.RadiansToDegrees(pitchRadians),
-            Roll = MathUtil.RadiansToDegrees(rollRadians)
-        };
-        var legacyAdapter = new DynaRotatableCubeRenderAdapter(legacyRing);
-        legacyAdapter.CalculateTransformation(null);
+        var expectedWorld =
+            Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians) *
+            Matrix.Translation(position);
 
         var ring = new RingDynamicAsset
         {
@@ -1788,7 +1782,7 @@ public class EvilHopRenderAndSceneAdapterTests
         var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring);
         ringAdapter.CalculateTransformation(null);
 
-        AssertMatricesEqual(legacyAdapter.World, ringAdapter.World);
+        AssertMatricesEqual(expectedWorld, ringAdapter.World);
     }
 
     [Theory]
@@ -1828,14 +1822,7 @@ public class EvilHopRenderAndSceneAdapterTests
             ring.Physical.Scale = System.Numerics.Vector3.One;
             ring.Physical.DrivenById = new AssetId(driverId);
 
-            var legacyRing = new DynaGObjectRing("LEGACY_ORIGIN_RING", Vector3.Zero)
-            {
-                Yaw = MathUtil.RadiansToDegrees(yawRadians),
-                Pitch = MathUtil.RadiansToDegrees(pitchRadians),
-                Roll = MathUtil.RadiansToDegrees(rollRadians)
-            };
-            var legacyAdapter = new DynaRotatableCubeRenderAdapter(legacyRing);
-            legacyAdapter.CalculateTransformation(null);
+            Matrix expectedOriginRotation = Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians);
 
             Matrix driverRotation = Matrix.RotationYawPitchRoll(0.4f, -0.25f, 0.3f);
             var driverMovedPos = new Vector3(15f, 5f, -4f);
@@ -1851,7 +1838,7 @@ public class EvilHopRenderAndSceneAdapterTests
             EntityRenderAdapter.MovementPreview = true;
             Matrix drivenWorld = ringAdapter.LocalWorld(sharpRenderer);
 
-            Matrix expectedDrivenWorld = legacyAdapter.World
+            Matrix expectedDrivenWorld = expectedOriginRotation
                 * Matrix.Translation(ringPos - driverOrigin)
                 * driverRotation
                 * Matrix.Translation(driverMovedPos);

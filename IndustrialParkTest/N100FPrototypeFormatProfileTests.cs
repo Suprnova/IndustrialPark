@@ -1069,12 +1069,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         try
         {
             // Legacy asset added via Archive.AddNewAsset
-            var legacyGroup = (AssetGRUP)AssetFactory.GenerateTemplate(
-                GameVersion.N100F,
-                Platform.PlayStation2,
-                archive.ContainsAsset,
-                AssetTemplate.Group,
-                "PROTO_GROUP")[0];
+            var legacyGroup = new AssetGRUP("PROTO_GROUP");
             archive.AddNewAsset(legacyGroup, 0);
 
             Assert.True(archive.TryGetHost(legacyGroup.assetID, out var groupHost));
@@ -1109,12 +1104,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
 
             // Merging a legacy-backed incoming SNDI host exercises MergeHostIntoTarget's AssetHost.FromRecord path
             // and forwards incomingHost.FormatProfile ?? session.FormatProfile.
-            var incomingLegacySndi = (AssetSNDI_PS2)AssetFactory.GenerateTemplate(
-                GameVersion.N100F,
-                Platform.PlayStation2,
-                _ => false,
-                AssetTemplate.Sound_Info,
-                "INCOMING_SNDI")[0];
+            var incomingLegacySndi = new AssetSNDI_PS2("INCOMING_SNDI");
             incomingLegacySndi.SetGame(GameVersion.N100F);
             incomingLegacySndi.Entries_SND =
             [
@@ -1134,12 +1124,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Contains(mergedSndi.Effects, e => e.SoundAssetId.Value == 0x11111111u);
 
             // Merging an incoming legacy host without an explicit FormatProfile falls back to session.FormatProfile.
-            var incomingLegacySndi2 = (AssetSNDI_PS2)AssetFactory.GenerateTemplate(
-                GameVersion.N100F,
-                Platform.PlayStation2,
-                _ => false,
-                AssetTemplate.Sound_Info,
-                "INCOMING_SNDI_2")[0];
+            var incomingLegacySndi2 = new AssetSNDI_PS2("INCOMING_SNDI_2");
             incomingLegacySndi2.SetGame(GameVersion.N100F);
             incomingLegacySndi2.Entries_SND =
             [
@@ -1288,12 +1273,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(AssetCodec.Write(retailPlayer, protoProfile), pastedHost.ToAssetRecord().Data);
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
-            var legacyGroup = (AssetGRUP)AssetFactory.GenerateTemplate(
-                GameVersion.N100F,
-                Platform.PlayStation2,
-                archive.ContainsAsset,
-                AssetTemplate.Group,
-                "PASTED_LEGACY_GROUP")[0];
+            var legacyGroup = new AssetGRUP("PASTED_LEGACY_GROUP");
             archive.AddMultipleAssets([legacyGroup], 0, overwrite: true);
             Assert.True(archive.TryGetHost(legacyGroup.assetID, out var pastedGroupHost));
             Assert.Equal(protoProfile, pastedGroupHost.FormatProfile);
@@ -1413,12 +1393,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(protoProfile, hostContainer.FormatProfile);
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
-        var legacyGroup = (AssetGRUP)AssetFactory.GenerateTemplate(
-            GameVersion.N100F,
-            Platform.PlayStation2,
-            _ => false,
-            AssetTemplate.Group,
-            "BUILD_LEGACY_GROUP")[0];
+        var legacyGroup = new AssetGRUP("BUILD_LEGACY_GROUP");
         var legacyContainer = ArchiveService.BuildContainer(session, [legacyGroup], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
         Assert.All(legacyContainer.AssetHosts, h => Assert.Equal(protoProfile, h.FormatProfile));
@@ -1665,12 +1640,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(platProtoBytes, placedPlat.ToAssetRecord().Data);
 
             // 2. CreateAssetHost (exercised via GetAssetHost -> EnsurePreferredHost on a legacy-backed host) preserves FormatProfile.
-            var legacyTimr = (AssetTIMR)AssetFactory.GenerateTemplate(
-                GameVersion.N100F,
-                Platform.PlayStation2,
-                randomizable.ContainsAsset,
-                AssetTemplate.Timer,
-                "RANDO_LEGACY_TIMR")[0];
+            var legacyTimr = new AssetTIMR("RANDO_LEGACY_TIMR");
             legacyTimr.SetGame(GameVersion.N100F);
             var legacyHost = AssetHost.FromLegacy(legacyTimr, Platform.PlayStation2, legacyTimr.alignment);
             randomizable.AddNewAssetHost(legacyHost, -1);

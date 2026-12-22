@@ -21,15 +21,12 @@ public class LegacyAssetCountTests
     public static TheoryData<string, AssetReader> Readers => new()
     {
         { nameof(AssetCOLL), (record, reader) => new AssetCOLL(record, reader) },
-        { nameof(AssetDEST), (record, reader) => new AssetDEST(record, reader) },
         { nameof(AssetJAW), (record, reader) => new AssetJAW(record, reader) },
         { nameof(AssetLKIT), (record, reader) => new AssetLKIT(record, reader) },
         { nameof(AssetLODT), (record, reader) => new AssetLODT(record, reader) },
         { nameof(AssetMINF), (record, reader) => new AssetMINF(record, reader) },
-        { nameof(AssetONEL), (record, reader) => new AssetONEL(record, reader) },
         { nameof(AssetPIPT), (record, reader) => new AssetPIPT(record, reader) },
         { nameof(AssetSHDW), (record, reader) => new AssetSHDW(record, reader) },
-        { nameof(AssetSHRP), (record, reader) => new AssetSHRP(record, reader) },
         { nameof(AssetSNDI_GCN_V1), (record, reader) => new AssetSNDI_GCN_V1(record, reader) },
         { nameof(AssetSNDI_PS2), (record, reader) => new AssetSNDI_PS2(record, reader) },
         { nameof(AssetSNDI_XBOX), (record, reader) => new AssetSNDI_XBOX(record, reader) },

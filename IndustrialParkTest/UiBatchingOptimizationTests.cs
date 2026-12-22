@@ -297,7 +297,10 @@ public class UiBatchingOptimizationTests
             var trigTemplate = new AssetTRIG("USER_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
             trigTemplate.SetGame(GameVersion.BFBB);
             string userTemplateJson = JsonConvert.SerializeObject(
-                AssetService.AssetsToClipboard([trigTemplate], Platform.GameCube, (_, d) => d),
+                AssetService.AssetHostsToClipboard(
+                    [AssetHost.FromLegacy(trigTemplate, Platform.GameCube)],
+                    Platform.GameCube,
+                    (_, d) => d),
                 Formatting.None);
             int readFileCalls = 0;
 
@@ -414,7 +417,10 @@ public class UiBatchingOptimizationTests
             var trigTemplate = new AssetTRIG("DECLINE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
             trigTemplate.SetGame(GameVersion.BFBB);
             string validTemplateJson = JsonConvert.SerializeObject(
-                AssetService.AssetsToClipboard([trigTemplate], Platform.GameCube, (_, d) => d),
+                AssetService.AssetHostsToClipboard(
+                    [AssetHost.FromLegacy(trigTemplate, Platform.GameCube)],
+                    Platform.GameCube,
+                    (_, d) => d),
                 Formatting.None);
 
             using var editor = new ArchiveEditor(null, null)
@@ -512,7 +518,10 @@ public class UiBatchingOptimizationTests
         var templateAsset = new AssetTRIG("BENCH_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
         templateAsset.SetGame(GameVersion.BFBB);
         string templateJson = JsonConvert.SerializeObject(
-            AssetService.AssetsToClipboard([templateAsset], Platform.GameCube, (_, d) => d),
+            AssetService.AssetHostsToClipboard(
+                [AssetHost.FromLegacy(templateAsset, Platform.GameCube)],
+                Platform.GameCube,
+                (_, d) => d),
             Formatting.None);
 
         var positions = new List<Vector3>(placementCount);

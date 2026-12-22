@@ -151,27 +151,30 @@ public class LegacyAssetRecordAndEndianIOTests
     [InlineData(GameVersion.BFBB, Platform.GameCube)]
     [InlineData(GameVersion.ROTU, Platform.PlayStation2)]
     [InlineData(GameVersion.ROTU, Platform.GameCube)]
-    public void AssetPORT_RoundTrips_DestinationLevelEndianness_ViaAssetRecord(GameVersion game, Platform platform)
+    public void PortalAsset_RoundTrips_DestinationLevelEndianness_ViaAssetRecord(GameVersion game, Platform platform)
     {
-        var original = new AssetPORT("PORT_TEST")
+        var portal = new EvilHop.Assets.PortalAsset
         {
-            Camera = 0x11223344u,
-            DestinationMarker = 0x55667788u,
-            Rotation = 90.0f,
-            DestinationLevel = "HB01"
+            Id = new EvilHop.Common.AssetId(new AssetID("PORT_TEST")),
+            Name = "PORT_TEST",
+            CameraId = new EvilHop.Common.AssetId(0x11223344u),
+            MarkerId = new EvilHop.Common.AssetId(0x55667788u),
+            Angle = 90.0f,
+            SceneId = "HB01"
         };
-        original.SetGame(game);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        Asset parsed = AssetService.ConvertRecordToAsset(record, testBuild: true, out AssetError error);
+        var originalHost = AssetHost.FromEvilHop(portal, game, platform);
+        AssetRecord record = originalHost.ToAssetRecord(game, platform);
+        AssetHost parsedHost = AssetHost.FromRecord(record, preferEvilHop: true);
 
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        var portAsset = Assert.IsType<AssetPORT>(parsed);
-        Assert.Equal("HB01", portAsset.DestinationLevel);
-        Assert.Equal(0x11223344u, (uint)portAsset.Camera);
-        Assert.Equal(0x55667788u, (uint)portAsset.DestinationMarker);
-        Assert.Equal(90.0f, (float)portAsset.Rotation);
-        Assert.Equal(record.Data, portAsset.Serialize(platform.Endianness()));
+        Assert.True(parsedHost.IsEvilHopBacked);
+        Assert.Null(parsedHost.LoadDiagnostic);
+        var portAsset = Assert.IsType<EvilHop.Assets.PortalAsset>(parsedHost.EvilHopAsset);
+        Assert.Equal("HB01", portAsset.SceneId);
+        Assert.Equal(0x11223344u, portAsset.CameraId.Value);
+        Assert.Equal(0x55667788u, portAsset.MarkerId.Value);
+        Assert.Equal(90.0f, portAsset.Angle);
+        Assert.Equal(record.Data, parsedHost.ToAssetRecord(game, platform).Data);
     }
 
     [Theory]

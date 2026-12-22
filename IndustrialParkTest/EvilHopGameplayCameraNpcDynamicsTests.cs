@@ -691,7 +691,7 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
 
         foreach (var (template, game, expectedKind, expectedEvilType, expectedVersion) in cases)
         {
-            List<IndustrialPark.Assets.Asset> generated = AssetFactory.GenerateTemplate(
+            List<AssetHost> generated = AssetFactory.GenerateTemplateHosts(
                 game,
                 Platform.GameCube,
                 _ => false,
@@ -701,12 +701,11 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
 
             Assert.NotEmpty(generated);
 
-            // Promote every generated asset (including companion assets like Bungee_Hook_SIMP / BUNGEE_MARKER)
+            // Every generated asset (including companion assets like Bungee_Hook_SIMP / BUNGEE_MARKER) is EvilHop-backed.
             AssetHost primaryHost = null;
-            foreach (IndustrialPark.Assets.Asset legacy in generated)
+            foreach (AssetHost host in generated)
             {
-                AssetHost host = Archive.CreateDefaultAssetHost(legacy, game, Platform.GameCube);
-                Assert.True(host.IsEvilHopBacked, $"Expected {template} ({legacy.assetType}) to promote to EvilHop host.");
+                Assert.True(host.IsEvilHopBacked, $"Expected {template} ({host.AssetType}) to generate an EvilHop host.");
                 Assert.Null(host.LegacyAsset);
                 Assert.Null(host.LoadDiagnostic);
 
@@ -722,10 +721,8 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
                 Assert.Equal(expectedVersion.Value, dyna.Physical.Version);
         }
 
-        // Bungee_Drop: legacy DynaGObjectBungeeDrop uses constVersion=1 (Untyped in EvilHop v0.10.0),
-        // so the unmodified template stays safely on legacy while its companion Marker promotes to EvilHop;
-        // a v2 BungeeDrop (the EvilHop-typed BFBB/TSSM version) promotes cleanly to BungeeDropDynamicAsset.
-        List<IndustrialPark.Assets.Asset> bungeeDropGenerated = AssetFactory.GenerateTemplate(
+        // Bungee_Drop generates an EvilHop BungeeDropDynamicAsset and companion MarkerAsset.
+        List<AssetHost> bungeeDropGenerated = AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB,
             Platform.GameCube,
             _ => false,
@@ -733,26 +730,28 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
             "TEST_BUNGEE_DROP_BFBB",
             Vector3.Zero);
 
-        var legacyBungeeDrop = Assert.Single(bungeeDropGenerated.OfType<DynaGObjectBungeeDrop>());
-        var legacyBungeeMarker = Assert.Single(bungeeDropGenerated.OfType<AssetMRKR>());
-        AssetHost markerHost = Archive.CreateDefaultAssetHost(legacyBungeeMarker, GameVersion.BFBB, Platform.GameCube);
+        var bungeeDropHost = Assert.Single(bungeeDropGenerated, h => h.AssetKind == AssetKind.FromDynamic(DynamicKind.BungeeDrop));
+        var markerHost = Assert.Single(bungeeDropGenerated, h => h.AssetType == AssetType.Marker);
         Assert.True(markerHost.IsEvilHopBacked);
         Assert.IsType<MarkerAsset>(markerHost.EvilHopAsset);
 
-        AssetHost bungeeDropV1Host = Archive.CreateDefaultAssetHost(legacyBungeeDrop, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(bungeeDropV1Host.IsEvilHopBacked);
-        Assert.Same(legacyBungeeDrop, bungeeDropV1Host.LegacyAsset);
-        Assert.Null(bungeeDropV1Host.LoadDiagnostic);
+        Assert.True(bungeeDropHost.IsEvilHopBacked);
+        Assert.Null(bungeeDropHost.LegacyAsset);
+        Assert.Null(bungeeDropHost.LoadDiagnostic);
+        var evilBungeeDrop = Assert.IsType<BungeeDropDynamicAsset>(bungeeDropHost.EvilHopAsset);
+        Assert.Equal(DynamicKind.BungeeDrop, evilBungeeDrop.Kind);
+        Assert.Equal(markerHost.AssetID, evilBungeeDrop.MarkerId.Value);
 
-        legacyBungeeDrop.Version = 2;
-        AssetHost bungeeDropV2Host = Archive.CreateDefaultAssetHost(legacyBungeeDrop, GameVersion.BFBB, Platform.GameCube);
+        // Round-tripping a v2 BungeeDrop (the EvilHop-typed BFBB/TSSM version) preserves typed BungeeDropDynamicAsset.
+        evilBungeeDrop.Physical.Version = 2;
+        AssetHost bungeeDropV2Host = AssetHost.FromRecord(bungeeDropHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube), preferEvilHop: true);
         Assert.True(bungeeDropV2Host.IsEvilHopBacked);
         Assert.Null(bungeeDropV2Host.LegacyAsset);
         Assert.Null(bungeeDropV2Host.LoadDiagnostic);
-        var evilBungeeDrop = Assert.IsType<BungeeDropDynamicAsset>(bungeeDropV2Host.EvilHopAsset);
-        Assert.Equal(DynamicKind.BungeeDrop, evilBungeeDrop.Kind);
-        Assert.Equal((short)2, evilBungeeDrop.Physical.Version);
-        Assert.Equal(legacyBungeeMarker.assetID, evilBungeeDrop.MarkerId.Value);
+        var reloadedBungeeDrop = Assert.IsType<BungeeDropDynamicAsset>(bungeeDropV2Host.EvilHopAsset);
+        Assert.Equal(DynamicKind.BungeeDrop, reloadedBungeeDrop.Kind);
+        Assert.Equal((short)2, reloadedBungeeDrop.Physical.Version);
+        Assert.Equal(markerHost.AssetID, reloadedBungeeDrop.MarkerId.Value);
         Assert.Equal(1u, evilBungeeDrop.Physical.SetViewAngle);
     }
 }

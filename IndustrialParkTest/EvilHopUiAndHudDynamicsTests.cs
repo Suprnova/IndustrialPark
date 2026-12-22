@@ -401,9 +401,9 @@ public sealed class EvilHopUiAndHudDynamicsTests
     }
 
     [Fact]
-    public void Template_HudCompassSystem_PromotesCleanlyToEvilHopHost()
+    public void Template_HudCompassSystem_GeneratesEvilHopHostAndRoundTrips()
     {
-        List<IndustrialPark.Assets.Asset> generated = AssetFactory.GenerateTemplate(
+        List<AssetHost> generated = AssetFactory.GenerateTemplateHosts(
             GameVersion.Ratatouille,
             Platform.GameCube,
             _ => false,
@@ -411,23 +411,27 @@ public sealed class EvilHopUiAndHudDynamicsTests
             "TEST_HUD_COMPASS_SYSTEM",
             Vector3.Zero);
 
-        var legacyCompass = Assert.IsType<DynaHudCompassSystem>(Assert.Single(generated));
-        legacyCompass.TextureID = 0x12345678u;
-        legacyCompass.Radius = 42.5f;
-        legacyCompass.MinBeadSize = 0.75f;
-        legacyCompass.MaxBeadSize = 2.25f;
-
-        AssetHost host = Archive.CreateDefaultAssetHost(legacyCompass, GameVersion.Ratatouille, Platform.GameCube);
+        var host = Assert.Single(generated);
         Assert.True(host.IsEvilHopBacked);
         Assert.Null(host.LegacyAsset);
         Assert.Null(host.LoadDiagnostic);
 
         var evilCompass = Assert.IsType<HUDCompassSystemDynamicAsset>(host.EvilHopAsset);
-        Assert.Equal(DynamicKind.HUDCompassSystem, evilCompass.Kind);
-        Assert.Equal((short)3, evilCompass.Physical.Version);
-        Assert.Equal(0x12345678u, evilCompass.TextureId.Value);
-        Assert.Equal(42.5f, evilCompass.Physical.Radius);
-        Assert.Equal(0.75f, evilCompass.Physical.MinBeadSize);
+        evilCompass.TextureId = new AssetId(0x12345678u);
+        evilCompass.Physical.Radius = 42.5f;
+        evilCompass.Physical.MinBeadSize = 0.75f;
+        evilCompass.Physical.MaxBeadSize = 2.25f;
+
+        var reloaded = AssetHost.FromRecord(host.ToAssetRecord(GameVersion.Ratatouille, Platform.GameCube), preferEvilHop: true);
+        Assert.True(reloaded.IsEvilHopBacked);
+        Assert.Null(reloaded.LoadDiagnostic);
+
+        var reloadedCompass = Assert.IsType<HUDCompassSystemDynamicAsset>(reloaded.EvilHopAsset);
+        Assert.Equal(DynamicKind.HUDCompassSystem, reloadedCompass.Kind);
+        Assert.Equal((short)3, reloadedCompass.Physical.Version);
+        Assert.Equal(0x12345678u, reloadedCompass.TextureId.Value);
+        Assert.Equal(42.5f, reloadedCompass.Physical.Radius);
+        Assert.Equal(0.75f, reloadedCompass.Physical.MinBeadSize);
         Assert.Equal(2.25f, evilCompass.Physical.MaxBeadSize);
         Assert.Equal(HexUIntTypeConverter.StringFromAssetID(0x12345678u), AssetHostDisplayMetadata.FormatInfo(host, id => HexUIntTypeConverter.StringFromAssetID(id)));
     }

@@ -33,11 +33,11 @@ public class TemplateNamingTests : IDisposable
 
         for (int number = 1; number <= 101; number++)
         {
-            var asset = Assert.Single(AssetFactory.GenerateTemplate(
+            var host = Assert.Single(AssetFactory.GenerateTemplateHosts(
                 GameVersion.BFBB, Platform.GameCube, existing.Contains, AssetTemplate.Box_Trigger));
 
-            Assert.Equal(prefix + number.ToString("D2", CultureInfo.InvariantCulture), asset.assetName);
-            Assert.True(existing.Add(asset.assetID));
+            Assert.Equal(prefix + number.ToString("D2", CultureInfo.InvariantCulture), host.AssetName);
+            Assert.True(existing.Add(host.AssetID));
         }
     }
 
@@ -51,10 +51,10 @@ public class TemplateNamingTests : IDisposable
     {
         AssetFactory.TemplateCase = templateCase;
 
-        Assert.Equal(movePointName, Assert.Single(AssetFactory.GenerateTemplate(
-            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.MovePoint)).assetName);
-        Assert.Equal(npcName, Assert.Single(AssetFactory.GenerateTemplate(
-            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.NPC_Settings_Object)).assetName);
+        Assert.Equal(movePointName, Assert.Single(AssetFactory.GenerateTemplateHosts(
+            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.MovePoint)).AssetName);
+        Assert.Equal(npcName, Assert.Single(AssetFactory.GenerateTemplateHosts(
+            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.NPC_Settings_Object)).AssetName);
     }
 
     [Theory]
@@ -67,11 +67,11 @@ public class TemplateNamingTests : IDisposable
 
         for (int number = 1; number <= 2; number++)
         {
-            var asset = Assert.Single(AssetFactory.GenerateTemplate(
+            var host = Assert.Single(AssetFactory.GenerateTemplateHosts(
                 GameVersion.Incredibles, Platform.GameCube, existing.Contains, AssetTemplate.Turret_v1));
 
-            Assert.Equal(prefix + number.ToString("D2", CultureInfo.InvariantCulture), asset.assetName);
-            Assert.True(existing.Add(asset.assetID));
+            Assert.Equal(prefix + number.ToString("D2", CultureInfo.InvariantCulture), host.AssetName);
+            Assert.True(existing.Add(host.AssetID));
         }
     }
 
@@ -85,19 +85,19 @@ public class TemplateNamingTests : IDisposable
     {
         AssetFactory.TemplateCase = templateCase;
 
-        Assert.Equal("My_FIXED_Name", Assert.Single(AssetFactory.GenerateTemplate(
+        Assert.Equal("My_FIXED_Name", Assert.Single(AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Counter,
-            assetName: "My_FIXED_Name", ignoreNumber: true)).assetName);
-        Assert.Equal("My_FIXED_Name_01", Assert.Single(AssetFactory.GenerateTemplate(
+            assetName: "My_FIXED_Name", ignoreNumber: true)).AssetName);
+        Assert.Equal("My_FIXED_Name_01", Assert.Single(AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Counter,
-            assetName: "My_FIXED_Name_01")).assetName);
-        Assert.Equal("My_FIXED_Name_02", Assert.Single(AssetFactory.GenerateTemplate(
+            assetName: "My_FIXED_Name_01")).AssetName);
+        Assert.Equal("My_FIXED_Name_02", Assert.Single(AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB, Platform.GameCube, id => id == new AssetID("My_FIXED_Name_01"),
-            AssetTemplate.Counter, assetName: "My_FIXED_Name_01")).assetName);
-        Assert.Equal("STARTCAM", Assert.Single(AssetFactory.GenerateTemplate(
-            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Start_Camera)).assetName);
-        Assert.Equal("sound_info", Assert.Single(AssetFactory.GenerateTemplate(
-            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Sound_Info)).assetName);
+            AssetTemplate.Counter, assetName: "My_FIXED_Name_01")).AssetName);
+        Assert.Equal("STARTCAM", Assert.Single(AssetFactory.GenerateTemplateHosts(
+            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Start_Camera)).AssetName);
+        Assert.Equal("sound_info", Assert.Single(AssetFactory.GenerateTemplateHosts(
+            GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Sound_Info)).AssetName);
     }
 
     [Theory]
@@ -110,14 +110,15 @@ public class TemplateNamingTests : IDisposable
     {
         AssetFactory.TemplateCase = templateCase;
 
-        var assets = AssetFactory.GenerateTemplate(
+        var hosts = AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB, Platform.GameCube, _ => false, AssetTemplate.Bungee_Hook);
 
-        Assert.Equal(2, assets.Count);
-        Assert.Equal(2, assets.Select(asset => asset.assetID).Distinct().Count());
-        var hook = Assert.Single(assets.OfType<DynaGObjectBungeeHook>());
-        var entity = Assert.Single(assets, asset => asset != hook);
-        Assert.Equal(entity.assetID, (uint)hook.Entity);
+        Assert.Equal(2, hosts.Count);
+        Assert.Equal(2, hosts.Select(host => host.AssetID).Distinct().Count());
+        var hookHost = Assert.Single(hosts, h => h.EvilHopAsset is EvilHop.Assets.BungeeHookDynamicAsset);
+        var hook = Assert.IsType<EvilHop.Assets.BungeeHookDynamicAsset>(hookHost.EvilHopAsset);
+        var entity = Assert.Single(hosts, host => host != hookHost);
+        Assert.Equal(entity.AssetID, hook.EntityId.Value);
     }
 
     [Theory]

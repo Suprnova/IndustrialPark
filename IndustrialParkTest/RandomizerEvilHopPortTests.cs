@@ -77,7 +77,15 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         };
         var cam1 = new AssetCAM("PORT_CAM_01", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Camera);
         var cam2 = new AssetCAM("PORT_CAM_02", new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Camera);
-        var busStop = new DynaGObjectBusStop("PORT_BUSSTOP", 0u, 0u, 0u);
+        var busStop = CreateRawAssetFromEvilHop(
+            new BusStopDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_BUSSTOP")),
+                Name = "PORT_BUSSTOP",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
         var lodt = new AssetLODT("PORT_LODT")
         {
             Entries =
@@ -92,11 +100,17 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
                 }
             ]
         };
-        var portal = new AssetPORT("PORT_WARP")
-        {
-            DestinationLevel = "JF01",
-            Rotation = 45f
-        };
+        var portal = CreateRawAssetFromEvilHop(
+            new PortalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_WARP")),
+                Name = "PORT_WARP",
+                SceneId = "JF01",
+                Angle = 45f,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Portal);
 
         WriteSyntheticHip(
             sourcePath,
@@ -196,13 +210,19 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
 
         var crate = new DynaEnemySupplyCrate("TEST_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
         var enemy = new DynaEnemyStandard("TEST_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(4f, 5f, 6f), 0u);
-        var ring = new DynaGObjectRing("TEST_RING", new SharpDX.Vector3(7f, 8f, 9f))
+        var ringModel = new RingDynamicAsset
         {
-            ScaleX = 2f,
-            ScaleY = 2f,
-            ScaleZ = 2f,
-            Radius = 5f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_RING")),
+            Name = "TEST_RING",
         };
+        ringModel.Physical.Location = new Vector3(7f, 8f, 9f);
+        ringModel.Physical.Scale = new Vector3(2f, 2f, 2f);
+        ringModel.Physical.Radius = 5f;
+        var ring = CreateRawAssetFromEvilHop(
+            ringModel,
+            GameVersion.TSSM,
+            Platform.GameCube,
+            AssetType.Dynamic);
 
         // Pre-populate MINF markers so ImportCrateType / ImportDynaEnemyTypes do not require external EditorFiles.
         var crateMinf = new AssetMINF("crate_explode_bind.MINF");
@@ -677,7 +697,16 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
     public void ShouldFillWithUnique_TreatsReversedSelfWarpsAsSameLevel()
     {
         var sourcePath = Path.Combine(tempRoot, "bb01.hip");
-        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [new AssetPORT("PORT_WARP") { DestinationLevel = "JF01" }]);
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [CreateRawAssetFromEvilHop(
+            new PortalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_WARP")),
+                Name = "PORT_WARP",
+                SceneId = "JF01",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Portal)]);
 
         var archive = RandomizableArchive.Open(
             sourcePath,
@@ -702,11 +731,17 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
     public void SetWarpNames_RefillsFromUnique_WhenOnlyReversedSelfWarpsRemain()
     {
         var sourcePath = Path.Combine(tempRoot, "bb01.hip");
-        var portal = new AssetPORT("PORT_WARP")
-        {
-            DestinationLevel = "JF01",
-            Rotation = 45f
-        };
+        var portal = CreateRawAssetFromEvilHop(
+            new PortalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_WARP")),
+                Name = "PORT_WARP",
+                SceneId = "JF01",
+                Angle = 45f,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Portal);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [portal]);
 
         var archive = RandomizableArchive.Open(
@@ -743,12 +778,18 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
     {
         var sourcePath = Path.Combine(tempRoot, "bb01.hip");
         var originalMarkerId = BKDRHash.Calculate("FROMBB01");
-        var portal = new AssetPORT("PORT_WARP")
-        {
-            DestinationLevel = "JF01",
-            Rotation = 45f,
-            DestinationMarker = originalMarkerId
-        };
+        var portal = CreateRawAssetFromEvilHop(
+            new PortalAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_WARP")),
+                Name = "PORT_WARP",
+                SceneId = "JF01",
+                Angle = 45f,
+                MarkerId = new EvilHop.Common.AssetId(originalMarkerId),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Portal);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [portal]);
 
         var archive = RandomizableArchive.Open(
@@ -817,5 +858,15 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
 
         var container = new ArchiveContainer(game, platform, package, records, layers, hipb);
         new EvilHopContainerAdapter().Save(container, path, includeHipb: true);
+    }
+
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
+    {
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 }

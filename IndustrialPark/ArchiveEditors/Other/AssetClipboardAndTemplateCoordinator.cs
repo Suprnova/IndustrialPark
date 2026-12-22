@@ -26,25 +26,12 @@ public sealed record OverwriteDecisionResult(
     bool Proceed,
     bool OverwriteExisting);
 
-public sealed record PastePreparationResult(
-    bool Succeeded,
-    bool Canceled,
-    bool OverwriteExisting,
-    List<Asset> Assets,
-    string ErrorMessage);
-
 public sealed record PasteHostPreparationResult(
     bool Succeeded,
     bool Canceled,
     bool OverwriteExisting,
     List<AssetHost> Hosts,
     string ErrorMessage);
-
-public sealed record TemplatePlacementResult(
-    bool Succeeded,
-    List<Asset> Assets,
-    string ErrorMessage,
-    string ErrorTitle = null);
 
 public sealed record TemplateHostPlacementResult(
     bool Succeeded,
@@ -74,26 +61,6 @@ public sealed class AssetClipboardAndTemplateCoordinator
         this.getCurrentUserTemplate = getCurrentUserTemplate ?? (() => string.Empty);
     }
 
-    public string CopyAssetsToClipboard(
-        IEnumerable<Asset> selectedAssets,
-        bool includeHierarchy,
-        Platform platform,
-        Func<uint, byte[], byte[]> getSoundData)
-    {
-        var assets = selectedAssets?.ToList() ?? [];
-        if (assets.Count == 0)
-            return null;
-
-        if (includeHierarchy)
-            assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
-
-        return CopyAssetHostsToClipboard(
-            assets.Select(asset => AssetHost.FromLegacy(asset, platform, asset.alignment)),
-            includeHierarchy: false,
-            platform,
-            getSoundData);
-    }
-
     public string CopyAssetHostsToClipboard(
         IEnumerable<AssetHost> selectedHosts,
         bool includeHierarchy,
@@ -112,25 +79,6 @@ public sealed class AssetClipboardAndTemplateCoordinator
         string json = JsonConvert.SerializeObject(clipboard, Formatting.None);
         setClipboardText(json);
         return json;
-    }
-
-    public List<(Asset asset, int layerIndex)> PrepareDuplicateAssets(
-        IEnumerable<Asset> selectedAssets,
-        Platform platform,
-        Func<uint, int> getLayerFromAssetId,
-        Func<uint, bool> containsAsset,
-        bool updateReferencesOnCopy)
-    {
-        var assets = selectedAssets?.ToList() ?? [];
-        if (assets.Count == 0)
-            return [];
-
-        return AssetService.DuplicateAssets(
-            assets,
-            platform,
-            getLayerFromAssetId,
-            containsAsset,
-            updateReferencesOnCopy).ToList();
     }
 
     public List<(AssetHost host, int layerIndex)> PrepareDuplicateAssetHosts(
@@ -188,42 +136,6 @@ public sealed class AssetClipboardAndTemplateCoordinator
         }
 
         return new OverwriteDecisionResult(Proceed: true, OverwriteExisting: replaceExisting.GetValueOrDefault());
-    }
-
-    public PastePreparationResult PreparePaste(
-        bool autoLayers,
-        int selectedLayerIndex,
-        Platform platform,
-        GameVersion game,
-        bool updateReferencesOnCopy,
-        bool? replaceAssetsOnPasteSetting,
-        Func<uint, bool> containsAsset,
-        Func<OverwritePromptChoice> promptOverwrite,
-        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null,
-        FormatProfile formatProfile = null)
-    {
-        PasteHostPreparationResult hostResult = PreparePasteHosts(
-            autoLayers,
-            selectedLayerIndex,
-            platform,
-            game,
-            updateReferencesOnCopy,
-            replaceAssetsOnPasteSetting,
-            containsAsset,
-            promptOverwrite,
-            clipboardToAssets != null
-                ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
-                    .ToList()
-                : null,
-            formatProfile);
-
-        return new PastePreparationResult(
-            Succeeded: hostResult.Succeeded,
-            Canceled: hostResult.Canceled,
-            OverwriteExisting: hostResult.OverwriteExisting,
-            Assets: hostResult.Hosts?.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList(),
-            ErrorMessage: hostResult.ErrorMessage);
     }
 
     public PasteHostPreparationResult PreparePasteHosts(
@@ -300,45 +212,6 @@ public sealed class AssetClipboardAndTemplateCoordinator
             OverwriteExisting: decision.OverwriteExisting,
             Hosts: hosts,
             ErrorMessage: null);
-    }
-
-    public TemplatePlacementResult PrepareTemplatePlacement(
-        AssetTemplate template,
-        Vector3 position,
-        bool autoLayers,
-        int selectedLayerIndex,
-        GameVersion game,
-        Platform platform,
-        Func<uint, bool> containsAsset,
-        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null,
-        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<Asset>> generateBuiltInTemplate = null,
-        FormatProfile formatProfile = null)
-    {
-        TemplateHostPlacementResult hostResult = PrepareTemplatePlacementHosts(
-            template,
-            position,
-            autoLayers,
-            selectedLayerIndex,
-            game,
-            platform,
-            containsAsset,
-            clipboardToAssets != null
-                ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
-                    .ToList()
-                : null,
-            generateBuiltInTemplate != null
-                ? (g, p, c, tmpl, pos) => generateBuiltInTemplate(g, p, c, tmpl, pos)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
-                    .ToList()
-                : null,
-            formatProfile);
-
-        return new TemplatePlacementResult(
-            Succeeded: hostResult.Succeeded,
-            Assets: hostResult.Hosts?.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList(),
-            ErrorMessage: hostResult.ErrorMessage,
-            ErrorTitle: hostResult.ErrorTitle);
     }
 
     public TemplateHostPlacementResult PrepareTemplatePlacementHosts(

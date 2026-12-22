@@ -30,17 +30,6 @@ namespace IndustrialPark.ArchiveEditors
                 };
             }
 
-            if (type == typeof(Shrapnel))
-            {
-                return () =>
-                {
-                    if (enumChooser == null)
-                        return null;
-                    var (selected, ok) = enumChooser(typeof(IShrapnelType), AssetSHRP.GetValidShrpTypes(game));
-                    return ok ? AssetSHRP.CreateEntry((IShrapnelType)selected, game) : null;
-                };
-            }
-
             if (type == typeof(ShrapnelAsset.Fragment))
             {
                 return () =>

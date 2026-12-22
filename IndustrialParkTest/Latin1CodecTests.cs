@@ -174,25 +174,25 @@ public class Latin1CodecTests
     [InlineData(GameVersion.BFBB, Platform.GameCube, "\u0080\u00C0\u00E9\u00FF", true)]
     [InlineData(GameVersion.Incredibles, Platform.PlayStation2, "\u00A9\u00DF\u00F1\u00FE", true)]
     [InlineData(GameVersion.Incredibles, Platform.GameCube, "\u00A9\u00DF\u00F1\u00FE", false)]
-    public void AssetPortRoundTripsAsciiAndLatin1DestinationLevelWithExpectedByteOrder(
+    public void PortalAssetRoundTripsAsciiAndLatin1DestinationLevelWithExpectedByteOrder(
         GameVersion game,
         Platform platform,
         string destinationLevel,
         bool expectedBackwards)
     {
-        var endianness = platform.Endianness();
-        Assert.Equal(expectedBackwards, AssetPORT.DestinationLevelIsBackwards(game, endianness));
-
-        var portal = new AssetPORT("LATIN1_PORT")
+        var portal = new EvilHop.Assets.PortalAsset
         {
-            Camera = 0x11111111u,
-            DestinationMarker = 0x22222222u,
-            Rotation = 1.5f,
-            DestinationLevel = destinationLevel
+            Id = new EvilHop.Common.AssetId(new AssetID("LATIN1_PORT")),
+            Name = "LATIN1_PORT",
+            CameraId = new EvilHop.Common.AssetId(0x11111111u),
+            MarkerId = new EvilHop.Common.AssetId(0x22222222u),
+            Angle = 1.5f,
+            SceneId = destinationLevel
         };
-        portal.SetGame(game);
 
-        byte[] serialized = portal.Serialize(endianness);
+        var host = AssetHost.FromEvilHop(portal, game, platform);
+        AssetRecord record = host.ToAssetRecord(game, platform);
+        byte[] serialized = record.Data;
 
         // BaseAsset header (8 bytes) + Camera (4) + DestinationMarker (4) + Rotation (4) = offset 20.
         byte[] rawLevelBytes = serialized[20..24];
@@ -201,40 +201,14 @@ public class Latin1CodecTests
             Array.Reverse(expectedWireBytes);
         Assert.Equal(expectedWireBytes, rawLevelBytes);
 
-        var record = new AssetRecord
-        {
-            AssetID = portal.assetID,
-            AssetKind = new AssetKind(AssetType.Portal),
-            Flags = AssetFlags.SourceVirtual,
-            AssetName = portal.assetName,
-            Data = serialized,
-            Game = game,
-            Platform = platform,
-            FileSize = serialized.Length
-        };
+        var restoredHost = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(restoredHost.IsEvilHopBacked);
+        Assert.Null(restoredHost.LoadDiagnostic);
+        var restored = Assert.IsType<EvilHop.Assets.PortalAsset>(restoredHost.EvilHopAsset);
 
-        var restored = Assert.IsType<AssetPORT>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-
-        Assert.Equal(destinationLevel, restored.DestinationLevel);
-        Assert.Equal(portal.Camera, restored.Camera);
-        Assert.Equal(portal.DestinationMarker, restored.DestinationMarker);
-        Assert.Equal(portal.Rotation, restored.Rotation);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("ABC")]
-    [InlineData("ABCDE")]
-    [InlineData("\u0100ABC")]
-    [InlineData("AB\u017F0")]
-    [InlineData("A\u20AC01")]
-    [InlineData("01\u3042Z")]
-    public void AssetPortDestinationLevelRejectsNullWrongLengthAndCharsAbove0xFF(string invalidValue)
-    {
-        var portal = new AssetPORT("INVALID_PORT");
-
-        Assert.Throws<ArgumentException>(() => { portal.DestinationLevel = invalidValue; });
+        Assert.Equal(destinationLevel, restored.SceneId);
+        Assert.Equal(portal.CameraId, restored.CameraId);
+        Assert.Equal(portal.MarkerId, restored.MarkerId);
+        Assert.Equal(portal.Angle, restored.Angle);
     }
 }

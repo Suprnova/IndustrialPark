@@ -52,7 +52,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
         // - s005: 1 slot (must be skipped and remain untouched)
         WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
             CreatePowerupPickups("H001_PWR", 8, i => new Vector3(i * 2f, 1f, 0f))
-                .Append<Asset>(new AssetCOND("CHECK SHOVEL CONDITIONAL")));
+                .Append<Asset>(CreateConditionalRawAsset("CHECK SHOVEL CONDITIONAL", GameVersion.N100F, Platform.GameCube)));
         WriteSyntheticHip(Path.Combine(backupDir, "w0", "w028.hip"), GameVersion.N100F, Platform.GameCube,
             CreatePowerupPickups("W028_PWR", 6, i => new Vector3(i * 2f, 2f, 0f)));
         WriteSyntheticHip(Path.Combine(backupDir, "s0", "s002.hip"), GameVersion.N100F, Platform.GameCube,
@@ -217,7 +217,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
 
         WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
             CreatePowerupPickups("H001_P", 4, i => new Vector3(i * 3f, 1f, 0f))
-                .Append<Asset>(new AssetCOND("CHECK SHOVEL CONDITIONAL")));
+                .Append<Asset>(CreateConditionalRawAsset("CHECK SHOVEL CONDITIONAL", GameVersion.N100F, Platform.GameCube)));
         WriteSyntheticHip(Path.Combine(backupDir, "s0", "s002.hip"), GameVersion.N100F, Platform.GameCube,
             CreatePowerupPickups("S002_P", 3, i => new Vector3(i * 3f, i == 0 ? 35f : 5f, 0f)));
         WriteSyntheticHip(Path.Combine(backupDir, "w0", "w025.hip"), GameVersion.N100F, Platform.GameCube,
@@ -721,6 +721,17 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
             assetTableInf: container.AssetTableInf,
             layerTableInf: container.LayerTableInf);
         return adapter.SaveToBytes(normalized, includeHipb: true);
+    }
+
+    private static AssetGeneric CreateConditionalRawAsset(string name, GameVersion game, Platform platform)
+    {
+        var cond = new ConditionalAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+        };
+        byte[] data = AssetCodec.Write(cond, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(name, AssetType.Conditional, data) { assetID = cond.Id.Value };
     }
 
     private sealed class CallbackProgressBar : IProgressBar

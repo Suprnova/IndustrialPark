@@ -76,16 +76,24 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
             ScaleZ = 1f
         };
 
-        var pend = new AssetPEND("W1_PEND", new SharpDX.Vector3(10f, 11f, 12f))
-        {
-            Motion = new Motion_Pendulum(GameVersion.BFBB)
+        var pend = CreateRawAssetFromEvilHop(
+            new PendulumAsset
             {
-                Length = 8f,
-                Period = 4f,
-                Phase = 1f,
-                Range = 2f
-            }
-        };
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_PEND")),
+                Name = "W1_PEND",
+                Position = new Vector3(10f, 11f, 12f),
+                Scale = Vector3.One,
+                Motion = new EntityMotion.Pendulum
+                {
+                    Length = 8f,
+                    Period = 4f,
+                    Phase = 1f,
+                    Range = 2f
+                }
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Pendulum);
 
         // Button should NOT have its motion speed mutated by ShufflePlatSpeeds.
         var button = new AssetBUTN("W1_BUTN", new SharpDX.Vector3(13f, 14f, 15f), AssetTemplate.Button_Red)
@@ -341,20 +349,33 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         Assert.True(scoobyArchive.Randomize(scaleSettings));
         Assert.Equal(2.5f, scoobyArchive.GetAsset<AssetBOUL>(scoobyBoulder.assetID).ScaleX, 3);
 
-        // 3. TSSM DestructibleObject (Untyped in EvilHop 0.9.0)
+        // 3. TSSM DestructibleObject (Untyped in EvilHop; preserved as raw AssetGeneric after legacy AssetDSTR retirement)
         var tssmPath = Path.Combine(tempRoot, "bb02.hip");
-        var tssmDstr = new AssetDSTR("TSSM_DSTR", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Null)
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
-        };
+        var tssmDstr = CreateRawAssetFromEvilHop(
+            new DestructibleObjectAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TSSM_DSTR")),
+                Name = "TSSM_DSTR",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.DestructibleObject);
         WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [tssmDstr]);
         var tssmArchive = OpenRandomizable(tssmPath, GameVersion.TSSM, Platform.GameCube, 13);
         Assert.Equal(SupportState.Untyped, tssmArchive.GetAssetHost(tssmDstr.assetID).SupportState);
+        Assert.IsType<AssetGeneric>(tssmArchive.GetAsset(tssmDstr.assetID));
+    }
 
-        Assert.True(tssmArchive.Randomize(scaleSettings));
-        Assert.Equal(2.5f, tssmArchive.GetAsset<AssetDSTR>(tssmDstr.assetID).ScaleX, 3);
+    private static AssetGeneric CreateRawAssetFromEvilHop(
+        EvilHop.Assets.Asset evilAsset,
+        GameVersion game,
+        Platform platform,
+        AssetType assetType)
+    {
+        byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
     }
 
     private RandomizableArchive OpenRandomizable(string path, GameVersion game, Platform platform, int seed)
