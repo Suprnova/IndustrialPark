@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using EvilHop.Assets;
 using EvilHop.Common;
@@ -271,6 +272,76 @@ public class EvilHopTemplateHostTests
         LegacyLink[] timer2Links = LinkListCodec.ToIndustrialParkLinks(timer2.Links, GameVersion.BFBB, LinkType.Normal, isBigEndian: true);
         Assert.Single(timer2Links);
         Assert.Equal((ushort)BFBBEvent.Invisible, timer2Links[0].EventSendID);
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube)]
+    [InlineData(Platform.PlayStation2)]
+    public void ConvertScriptHostToGroupOfTimerHosts_PreservesTypedLinkParametersAndReferences(Platform platform)
+    {
+        AssetHost scriptHost = Assert.Single(AssetFactory.GenerateTemplateHosts(
+            GameVersion.BFBB,
+            platform,
+            _ => false,
+            AssetTemplate.Script,
+            assetName: "TYPED_PARAM_SCRIPT",
+            ignoreNumber: true));
+
+        var script = Assert.IsType<ScriptAsset>(scriptHost.EvilHopAsset);
+        uint targetId = 0x11223344u;
+        uint paramAssetId = 0x55667788u;
+        int intParamValue = -42;
+        float floatParamValue = 2.5f;
+        byte[] rawParamBytes = [0xDE, 0xAD, 0xBE, 0xEF];
+
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.25f,
+            WidgetId = new EvilAssetId(targetId),
+            ParamEvent = (uint)BFBBEvent.SetSpeed,
+            Param = ImmutableArray.Create<Parameter>(
+                new FloatParameter(floatParamValue),
+                new AssetIdParameter(new EvilAssetId(paramAssetId)),
+                new RawParameter(rawParamBytes),
+                new IntParameter(intParamValue)),
+            ParamWidgetId = new EvilAssetId(0u),
+            Enabled = true
+        });
+
+        List<AssetHost> result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(
+            scriptHost,
+            platform,
+            _ => false);
+
+        Assert.Equal(2, result.Count);
+        AssetHost timerHost = result[1];
+        var timer = Assert.IsType<TimerAsset>(timerHost.EvilHopAsset);
+        var convertedLink = Assert.Single(timer.Links);
+
+        Assert.Equal(4, convertedLink.Params.Length);
+
+        var floatParam = Assert.IsType<FloatParameter>(convertedLink.Params[0]);
+        Assert.Equal(floatParamValue, floatParam.Value);
+
+        var assetIdParam = Assert.IsType<AssetIdParameter>(convertedLink.Params[1]);
+        Assert.Equal(paramAssetId, assetIdParam.Value.Value);
+
+        var rawParam = Assert.IsType<RawParameter>(convertedLink.Params[2]);
+        Assert.Equal(rawParamBytes, rawParam.Bytes.ToArray());
+
+        var intParam = Assert.IsType<IntParameter>(convertedLink.Params[3]);
+        Assert.Equal(intParamValue, intParam.Value);
+
+        Assert.True(timerHost.HasReference(paramAssetId));
+        Assert.False(timerHost.HasReference(unchecked((uint)intParamValue)));
+
+        bool isBigEndian = platform.Endianness() == Endianness.Big;
+        LegacyLink convertedLegacyLink = Assert.Single(
+            LinkListCodec.ToIndustrialParkLinks(timer.Links, GameVersion.BFBB, LinkType.Normal, isBigEndian));
+        Assert.Equal(LinkParameterKind.Float, convertedLegacyLink.ParameterKind1);
+        Assert.Equal(LinkParameterKind.AssetId, convertedLegacyLink.ParameterKind2);
+        Assert.Equal(LinkParameterKind.Raw, convertedLegacyLink.ParameterKind3);
+        Assert.Equal(LinkParameterKind.Int, convertedLegacyLink.ParameterKind4);
     }
 
     [Theory]

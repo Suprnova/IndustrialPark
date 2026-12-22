@@ -70,6 +70,10 @@ public static class ScriptToTimerGroupConverter
                 Parameter2 = link.Parameter2,
                 Parameter3 = link.Parameter3,
                 Parameter4 = link.Parameter4,
+                ParameterKind1 = link.ParameterKind1,
+                ParameterKind2 = link.ParameterKind2,
+                ParameterKind3 = link.ParameterKind3,
+                ParameterKind4 = link.ParameterKind4,
             };
 
             timer.Links.Clear();
