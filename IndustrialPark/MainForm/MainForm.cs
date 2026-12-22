@@ -197,9 +197,9 @@ public partial class MainForm : Form, IViewportHost
                 if (Program.Renderer != null && !Program.Renderer.IsDisposed)
                     Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
             },
-            onFileError: (_, ex) => MessageBox.Show("Error opening file: " + ex.Message),
+            onFileError: (_, ex) => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Error opening file: " + ex.Message),
             isUiDisposed: () => IsDisposed || Disposing,
-            onGateError: ex => MessageBox.Show("Error opening file: " + ex.Message));
+            onGateError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Error opening file: " + ex.Message));
     }
 
     private void MainForm_Shown(object sender, EventArgs e)
@@ -245,7 +245,7 @@ public partial class MainForm : Form, IViewportHost
                 SetAllAssetTypesVisible();
             },
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Error closing editors: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error closing editors: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void projectNewToolStripMenuItem1_Click(object sender, EventArgs e)
@@ -264,7 +264,7 @@ public partial class MainForm : Form, IViewportHost
                 SetAllAssetTypesVisible();
             },
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Failed to create new project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to create new project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void projectOpenToolStripMenuItem_Click(object sender, EventArgs e)
@@ -283,7 +283,7 @@ public partial class MainForm : Form, IViewportHost
             applyProjectFromPathAsync: (path, ct) =>
                 ApplyProjectAsync(path, projectShowEditorsWhenLoadingToolStripMenuItem.Checked, ct),
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Failed to open project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to open project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void projectSaveToolStripMenuItem_Click(object sender, EventArgs e)

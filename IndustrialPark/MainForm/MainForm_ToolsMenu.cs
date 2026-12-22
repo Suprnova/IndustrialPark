@@ -26,7 +26,7 @@ public partial class MainForm
         await lifecycleCoordinator.RunWorkspaceActionAsync(
             async ct => await SaveAllChangesAsync(ct),
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Error saving archives: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error saving archives: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private StageLaunchTarget? TryCaptureLaunchableStageTarget() =>
@@ -42,7 +42,7 @@ public partial class MainForm
             target,
             (launchTarget, ct) => Task.Run(() => RemoteControl.RunGameAsync(launchTarget.Game, launchTarget.Platform, launchTarget.FilePath, ct), ct),
             isBlockedOrShuttingDown: () => IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested,
-            onError: ex => MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
             cancellationToken: cancellationToken);
 
     private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
@@ -51,8 +51,8 @@ public partial class MainForm
             TryCaptureLaunchableStageTarget,
             (launchTarget, ct) => Task.Run(() => RemoteControl.RunGameAsync(launchTarget.Game, launchTarget.Platform, launchTarget.FilePath, ct), ct),
             isBlockedOrShuttingDown: () => IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested,
-            onNoStageFound: () => MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-            onError: ex => MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            onNoStageFound: () => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
             cancellationToken: GetShutdownToken());
     }
 
@@ -101,7 +101,7 @@ public partial class MainForm
                     }
 
                     if (format == null || textureExtension == null)
-                        MessageBox.Show("Unsupported format for exporting scene");
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), "Unsupported format for exporting scene");
                 }
 
                 if (format == null)
@@ -130,18 +130,18 @@ public partial class MainForm
 
                 if (sceneOutcome.Error != null)
                 {
-                    MessageBox.Show($"Error exporting scene: {sceneOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error exporting scene: {sceneOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return false;
                 }
 
                 if (sceneOutcome.Result.Warnings.Count > 0)
-                    MessageBox.Show(string.Join("\n\n", sceneOutcome.Result.Warnings), "Export Scene Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n\n", sceneOutcome.Result.Warnings), "Export Scene Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
                 textureNames = sceneOutcome.Result.TextureNames;
                 return true;
             },
             confirmExportTextures: () =>
-                MessageBox.Show("Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes,
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes,
             exportTexturesAsync: async ct =>
             {
                 var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
@@ -159,14 +159,14 @@ public partial class MainForm
                     cancellationToken: ct);
 
                 if (textureOutcome.Error != null && !IsDisposed && !Disposing)
-                    MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 else if (textureOutcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed && !Disposing)
-                    MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
                 return textureOutcome.Succeeded;
             },
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Error exporting scene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error exporting scene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void archiveComparerToolStripMenuItem_Click(object sender, EventArgs e)
@@ -179,7 +179,7 @@ public partial class MainForm
     {
         await RunUpdateCheckAsync(
             ct => AutomaticUpdater.CheckForUpdatesNowAsync(this, ct, lifecycleCoordinator),
-            onError: ex => MessageBox.Show($"Failed to check for updates: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to check for updates: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void downloadOrUpdateEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -194,14 +194,14 @@ public partial class MainForm
                 switch (result)
                 {
                     case UpdateStatus.AlreadyUpToDate:
-                        MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), "Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         break;
                     case UpdateStatus.Error:
-                        MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         break;
                 }
             },
-            onError: ex => MessageBox.Show($"Failed to download or update editor files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to download or update editor files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void downloadVgmstreamToolStripMenuItem_Click(object sender, EventArgs e)
@@ -216,8 +216,8 @@ public partial class MainForm
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Downloading vgmstream..."),
             cancellationToken: GetShutdownToken(),
-            onSuccess: () => MessageBox.Show("Downloaded vgmstream successfully.", "vgmstream", MessageBoxButtons.OK, MessageBoxIcon.Information),
-            onError: ex => MessageBox.Show($"Failed to download vgmstream:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onSuccess: () => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Downloaded vgmstream successfully.", "vgmstream", MessageBoxButtons.OK, MessageBoxIcon.Information),
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to download vgmstream:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     internal static bool IsOsInvocationException(Exception ex) =>
@@ -229,6 +229,7 @@ public partial class MainForm
     private void ensureAssociationsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (DialogResult.OK == MessageBox.Show(
+            ModalOwnerResolver.Resolve(this),
             "Will set Industrial Park as default application for HIP, HOP and BNR (GameCube banner) file formats on registry.",
             "Associate HIP/HOP files",
             MessageBoxButtons.OKCancel,
@@ -236,7 +237,7 @@ public partial class MainForm
         {
             TryRunOsAction(
                 () => FileAssociations.FileAssociations.EnsureAssociationsSet(),
-                ex => MessageBox.Show($"Failed to set file associations:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to set file associations:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
     }
 
@@ -251,7 +252,7 @@ public partial class MainForm
         if (openFile.ShowDialog(ModalOwnerResolver.Resolve(this)) == DialogResult.OK)
         {
             RemoteControl.DolphinPath = openFile.FileName;
-            MessageBox.Show($"Dolphin path set successfully:\n{RemoteControl.DolphinPath}", "Dolphin path set", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Dolphin path set successfully:\n{RemoteControl.DolphinPath}", "Dolphin path set", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -374,7 +375,7 @@ public partial class MainForm
                 }
             },
             isUiDisposed: () => IsDisposed || Disposing,
-            onError: ex => MessageBox.Show($"Soak failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Soak failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private sealed class SoakProgressScope(Action onDispose) : IDisposable
@@ -424,7 +425,7 @@ public partial class MainForm
         }
         else
         {
-            MessageBox.Show("You must have exactly 2 markers selected to use Connect Markers.");
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), "You must have exactly 2 markers selected to use Connect Markers.");
             markerConnector.Hide();
         }
     }
@@ -442,6 +443,7 @@ public partial class MainForm
                 hasUnsavedChanges: ae => ae.UnsavedChanges,
                 saveArchiveAsync: (ae, ct) => ae.SaveAsync(ct),
                 onArchiveSaveFailed: ae => MessageBox.Show(
+                    ModalOwnerResolver.Resolve(this),
                     $"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
                     "Warning",
                     MessageBoxButtons.OK,
@@ -451,10 +453,11 @@ public partial class MainForm
                 onNoStageFound: () =>
                 {
                     if (!IsDisposed && !Disposing)
-                        MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), "Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 },
                 isUiDisposed: () => IsDisposed || Disposing,
                 onSaveError: ex => MessageBox.Show(
+                    ModalOwnerResolver.Resolve(this),
                     $"Failed to save archives before running game: {ex.Message}",
                     "Error",
                     MessageBoxButtons.OK,

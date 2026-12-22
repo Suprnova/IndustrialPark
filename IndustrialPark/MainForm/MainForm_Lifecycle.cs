@@ -69,6 +69,7 @@ public partial class MainForm
     private UnsavedChangesPromptChoice PromptUnsavedChangesBeforeClosing()
     {
         DialogResult result = MessageBox.Show(
+            ModalOwnerResolver.Resolve(this),
             "You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?",
             "Warning",
             MessageBoxButtons.YesNoCancel,
@@ -109,7 +110,7 @@ public partial class MainForm
                 onError: ex =>
                 {
                     if (!IsDisposed && !Disposing)
-                        MessageBox.Show($"Failed to save changes before closing: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to save changes before closing: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 });
             return;
         }

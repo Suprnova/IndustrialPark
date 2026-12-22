@@ -56,7 +56,8 @@ public sealed class MainFormAsyncLifecycleCoordinator : IPendingUpdateLifecycle,
     {
         stateMachine = new FormShutdownStateMachine(
             cancellationController,
-            cancelPendingUpdate: () => pendingUpdateStager?.CancelPendingUpdate());
+            cancelPendingUpdate: () => pendingUpdateStager?.CancelPendingUpdate(),
+            isWorkspaceActionRunning: () => workspaceActionGate?.IsRunning == true);
 
         pendingUpdateStager = new PendingUpdateStager(
             deleteFile: deleteFile,
