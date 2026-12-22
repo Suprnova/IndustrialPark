@@ -120,6 +120,7 @@ public static class ArchiveSubscriptionCoordinator
         archive.Subscriber.SubscribeToLayerIndicesSet(_ => notify(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.Menus, null, null, null));
         archive.Subscriber.SubscribeToLayerAssetAdded((_, assetID) => notify(ArchiveRefreshKind.LayerMetadata, assetID, true, null));
         archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => notify(ArchiveRefreshKind.LayerMetadata, assetID, false, null));
+        archive.Subscriber.SubscribeToLayerAssetReplaced((_, _, newAssetID) => notify(ArchiveRefreshKind.LayerMetadata, newAssetID, true, null));
 
         var pendingSwappedSelectedAssetIds = new HashSet<uint>();
 

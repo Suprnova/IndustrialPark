@@ -54,6 +54,7 @@ public class ArchiveSubscriber
     public void SubscribeToLayerIndicesSet(Action<int[]> action) => layerRepository.LayerIndicesSet += action;
     public void SubscribeToLayerAssetAdded(Action<int, uint> action) => layerRepository.LayerAssetAdded += action;
     public void SubscribeToLayerAssetRemoved(Action<int, uint> action) => layerRepository.LayerAssetRemoved += action;
+    public void SubscribeToLayerAssetReplaced(Action<int, uint, uint> action) => layerRepository.LayerAssetReplaced += action;
 
     public bool AttachSubscriptionsAndDisplay(PreDecodedTextureBatch preDecodedTextures = null)
     {
@@ -352,5 +353,6 @@ public class ArchiveSubscriber
         SubscribeToLayerIndicesSet((indices) => undoHost.AddActionToTransaction(owner, new AllLayersMovedAction(layerRepository, indices)));
         SubscribeToLayerAssetAdded((index, assetID) => undoHost.AddActionToTransaction(owner, new LayerAssetAddedAction(layerRepository, index, assetID)));
         SubscribeToLayerAssetRemoved((index, assetID) => undoHost.AddActionToTransaction(owner, new LayerAssetAddedAction(layerRepository, index, assetID, true)));
+        SubscribeToLayerAssetReplaced((index, oldAssetID, newAssetID) => undoHost.AddActionToTransaction(owner, new LayerAssetReplacedAction(layerRepository, index, oldAssetID, newAssetID)));
     }
 }
