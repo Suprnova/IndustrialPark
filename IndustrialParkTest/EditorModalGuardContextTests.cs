@@ -213,6 +213,271 @@ public class EditorModalGuardContextTests
     }
 
     [Fact]
+    public void CanOpenEditorAfterHeaderEdit_AllowsClosedOrDisposedOldEditor_AndRejectsBusyArchiveStateSwapAndRebind()
+    {
+        var host1 = CreateTextHost("header_reopen_asset");
+        var host2 = CreateTextHost("header_reopen_asset");
+        var archive1 = CreateArchive("header_archive_1");
+        var archive2 = CreateArchive("header_archive_2");
+
+        var context = new EditorModalContext(Generation: 5, ExpectedHost: host1, ExpectedArchive: archive1);
+
+        // Matching state without archive requirement (old editor may already be closed/disposed).
+        Assert.True(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1));
+
+        // Matching state with archive requirement.
+        Assert.True(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Old editor became busy.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: true,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Archive editor disposed.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: true,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Archive editor busy or closing.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: true,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Generation mismatch (rebind).
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 6,
+            currentHost: host1,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Host reference replacement.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host2,
+            currentArchive: archive1,
+            requireArchive: true));
+
+        // Null expected host is never valid.
+        var nullHostContext = new EditorModalContext(Generation: 5, ExpectedHost: null, ExpectedArchive: archive1);
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            nullHostContext,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: null,
+            currentArchive: archive1,
+            requireArchive: false));
+
+        // Archive swap rejected when requireArchive is true.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: archive2,
+            requireArchive: true));
+
+        // Archive cleared rejected when requireArchive is true.
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            context,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: null,
+            requireArchive: true));
+
+        // Missing expected archive rejected when requireArchive is true.
+        var nullArchiveContext = new EditorModalContext(Generation: 5, ExpectedHost: host1, ExpectedArchive: null);
+        Assert.False(InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+            nullArchiveContext,
+            isEditorBusy: false,
+            isArchiveEditorDisposed: false,
+            isArchiveEditorBusyOrClosing: false,
+            currentGeneration: 5,
+            currentHost: host1,
+            currentArchive: null,
+            requireArchive: true));
+    }
+
+    [Fact]
+    public void SimulatedHeaderEdit_ReopensWhenOldEditorClosesOrDisposes_AndBlocksArchiveEditorBusyClosingDisposalSwapOrRebind()
+    {
+        var archive1 = CreateArchive("header_sim_archive_1");
+        var archive2 = CreateArchive("header_sim_archive_2");
+        var originalHost = CreateTextHost("header_sim_asset");
+        var reboundHost = CreateTextHost("header_sim_asset");
+        var editedHost = CreateTextHost("header_sim_asset_edited");
+
+        (bool Result, AssetHost OpenedHost) RunHeaderEdit(
+            Action<EditorLifecycleHelper, Action> duringEdit,
+            bool returnNullHost = false,
+            bool startClosed = false,
+            bool startDisposed = false,
+            bool startBusy = false)
+        {
+            var lifecycle = new EditorLifecycleHelper();
+            if (startClosed)
+                lifecycle.CompleteClose(cancelled: false);
+
+            bool isEditorDisposed = startDisposed;
+            bool isEditorBusy = startBusy;
+            bool isArchiveEditorDisposed = false;
+            bool isArchiveEditorBusyOrClosing = false;
+            long generation = 1;
+            AssetHost currentHost = originalHost;
+            Archive currentArchive = archive1;
+            AssetHost capturedOpenedHost = null;
+
+            bool started = InternalEditorActionHelper.CanStartModalAction(
+                lifecycle.IsClosed,
+                isEditorDisposed,
+                isEditorBusy,
+                currentHost);
+            if (!started)
+                return (false, null);
+
+            var context = new EditorModalContext(generation, currentHost, currentArchive);
+            bool result = InternalEditorActionHelper.TryEditHeader(
+                context.ExpectedHost,
+                _ =>
+                {
+                    duringEdit?.Invoke(lifecycle, () => isEditorDisposed = true);
+                    return returnNullHost ? null : editedHost;
+                },
+                h => capturedOpenedHost = h,
+                canOpenEditor: () => InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+                    context,
+                    isEditorBusy,
+                    isArchiveEditorDisposed,
+                    isArchiveEditorBusyOrClosing,
+                    generation,
+                    currentHost,
+                    currentArchive,
+                    requireArchive: context.ExpectedArchive != null));
+
+            return (result, capturedOpenedHost);
+        }
+
+        // 1. Old editor closes and disposes synchronously during EditHeader (matches HostRemoved -> CloseAssetEditor): must reopen.
+        var (reopenedResult, reopenedAfterCloseAndDispose) = RunHeaderEdit((lifecycle, markDisposed) =>
+        {
+            lifecycle.CompleteClose(cancelled: false);
+            markDisposed();
+        });
+        Assert.True(reopenedResult);
+        Assert.Same(editedHost, reopenedAfterCloseAndDispose);
+
+        // 2. Cancelled/failed EditHeader returning null does not reopen even if old editor stayed open.
+        var (cancelledResult, cancelledOpen) = RunHeaderEdit(duringEdit: null, returnNullHost: true);
+        Assert.False(cancelledResult);
+        Assert.Null(cancelledOpen);
+
+        // 3. Pre-edit guard still rejects closed, disposed, or busy editors before invoking editHeader.
+        var (closedStartResult, closedStart) = RunHeaderEdit(duringEdit: null, startClosed: true);
+        Assert.False(closedStartResult);
+        Assert.Null(closedStart);
+        var (disposedStartResult, disposedStart) = RunHeaderEdit(duringEdit: null, startDisposed: true);
+        Assert.False(disposedStartResult);
+        Assert.Null(disposedStart);
+        var (busyStartResult, busyStart) = RunHeaderEdit(duringEdit: null, startBusy: true);
+        Assert.False(busyStartResult);
+        Assert.Null(busyStart);
+
+        // 4. Archive swap, archive editor disposal, busy/closing archive editor, old editor busy, and host rebind all block reopening.
+        void AssertBlockedAfterEdit(
+            Action<Action, Action, Action, Action, Action> mutateDuringEdit)
+        {
+            var lifecycle = new EditorLifecycleHelper();
+            bool isEditorBusy = false;
+            bool isArchiveEditorDisposed = false;
+            bool isArchiveEditorBusyOrClosing = false;
+            long generation = 1;
+            AssetHost currentHost = originalHost;
+            Archive currentArchive = archive1;
+            AssetHost opened = null;
+
+            var context = new EditorModalContext(generation, currentHost, currentArchive);
+            bool result = InternalEditorActionHelper.TryEditHeader(
+                context.ExpectedHost,
+                _ =>
+                {
+                    lifecycle.CompleteClose(cancelled: false);
+                    mutateDuringEdit(
+                        () => currentArchive = archive2,
+                        () => isArchiveEditorDisposed = true,
+                        () => isArchiveEditorBusyOrClosing = true,
+                        () => isEditorBusy = true,
+                        () => { generation++; currentHost = reboundHost; });
+                    return editedHost;
+                },
+                h => opened = h,
+                canOpenEditor: () => InternalEditorActionHelper.CanOpenEditorAfterHeaderEdit(
+                    context,
+                    isEditorBusy,
+                    isArchiveEditorDisposed,
+                    isArchiveEditorBusyOrClosing,
+                    generation,
+                    currentHost,
+                    currentArchive,
+                    requireArchive: context.ExpectedArchive != null));
+
+            Assert.False(result);
+            Assert.Null(opened);
+        }
+
+        AssertBlockedAfterEdit((swapArchive, _, _, _, _) => swapArchive());
+        AssertBlockedAfterEdit((_, disposeArchiveEditor, _, _, _) => disposeArchiveEditor());
+        AssertBlockedAfterEdit((_, _, markArchiveBusyOrClosing, _, _) => markArchiveBusyOrClosing());
+        AssertBlockedAfterEdit((_, _, _, markEditorBusy, _) => markEditorBusy());
+        AssertBlockedAfterEdit((_, _, _, _, rebindHost) => rebindHost());
+    }
+
+    [Fact]
     public void SimulatedConfirmedRemoval_AbortsWhenReboundOrBusyDuringConfirm_AndRemovesCapturedAssetIdWhenCurrent()
     {
         var lifecycle = new EditorLifecycleHelper();
