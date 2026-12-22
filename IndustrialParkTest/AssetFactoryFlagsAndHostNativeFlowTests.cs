@@ -716,3 +716,76 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         }
     }
 }
+
+[Collection("Template naming")]
+public class AssetFactoryTemplateFormattingAndCursorTests : IDisposable
+{
+    private readonly TemplateNameCase originalTemplateCase = AssetFactory.TemplateCase;
+
+    public void Dispose() => AssetFactory.TemplateCase = originalTemplateCase;
+
+    [Theory]
+    [InlineData(TemplateNameCase.ScreamingSnake, "SHINY_RED_01", "CHECKPOINT_TRIG_01")]
+    [InlineData(TemplateNameCase.Snake, "shiny_red_01", "checkpoint_trig_01")]
+    [InlineData(TemplateNameCase.Camel, "shinyRed01", "checkpointTrig01")]
+    [InlineData(TemplateNameCase.Pascal, "ShinyRed01", "CheckpointTrig01")]
+    [InlineData(TemplateNameCase.TitleSnake, "Shiny_Red_01", "Checkpoint_Trig_01")]
+    public void GenerateTemplateHosts_RepeatedCallsAcrossAllTemplateCases_ProduceConsistentMemoizedNamesAndIds(
+        TemplateNameCase templateCase,
+        string expectedShinyRedName,
+        string expectedCheckpointTrigName)
+    {
+        AssetFactory.TemplateCase = templateCase;
+
+        for (int i = 0; i < 5; i++)
+        {
+            AssetHost shinyRed = Assert.Single(AssetFactory.GenerateTemplateHosts(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                _ => false,
+                AssetTemplate.Shiny_Red));
+            Assert.Equal(expectedShinyRedName, shinyRed.AssetName);
+            Assert.Equal((uint)new AssetID(expectedShinyRedName), shinyRed.AssetID);
+
+            List<AssetHost> checkpointHosts = AssetFactory.GenerateTemplateHosts(
+                GameVersion.BFBB,
+                Platform.GameCube,
+                _ => false,
+                AssetTemplate.Checkpoint_Set);
+            AssetHost primaryTrigger = Assert.Single(checkpointHosts, h => h.AssetType == AssetType.Trigger);
+            Assert.Equal(expectedCheckpointTrigName, primaryTrigger.AssetName);
+            Assert.Equal((uint)new AssetID(expectedCheckpointTrigName), primaryTrigger.AssetID);
+        }
+    }
+
+    [Fact]
+    public void GenerateTemplateHosts_TssmCheckpointSetBatch_UsesLinearProbingForPrimaryAndChildHosts()
+    {
+        AssetFactory.TemplateCase = TemplateNameCase.Pascal;
+        const int count = 100;
+        var positions = Enumerable.Range(0, count).Select(i => new Vector3(i * 4f, 0f, 0f)).ToList();
+
+        int existsCalls = 0;
+        var coordinator = new AssetClipboardAndTemplateCoordinator(() => string.Empty, _ => { });
+        TemplateHostPlacementResult result = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Checkpoint_Set,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.TSSM,
+            Platform.GameCube,
+            _ =>
+            {
+                existsCalls++;
+                return false;
+            });
+
+        Assert.True(result.Succeeded);
+        // Each TSSM Checkpoint_Set creates: 1 shared CHECKPOINT_DISP (first call only) + 5 hosts per placement
+        // (trigger, pointer, script, sfx, simp). All IDs must be unique and probes must stay linear in K.
+        Assert.Equal(1 + count * 5, result.Hosts.Count);
+        Assert.Equal(result.Hosts.Count, result.Hosts.Select(h => h.AssetID).Distinct().Count());
+        // With cursor threading, probes per placement are O(1) (~15 per placement) instead of O(K^2) (~15,000+).
+        Assert.True(existsCalls <= 20 * count, $"Expected linear exists probes (<= {20 * count}) for K={count}, got {existsCalls}.");
+    }
+}
