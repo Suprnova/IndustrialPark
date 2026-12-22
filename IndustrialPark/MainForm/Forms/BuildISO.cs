@@ -20,13 +20,10 @@ namespace IndustrialPark
         private readonly BuildIsoWatcherController watcherController;
         private readonly FileExtensionIconCache extensionIconCache = new();
         private readonly BuildIsoCoordinator buildCoordinator;
+        private readonly BuildIsoRefreshCoordinator refreshCoordinator;
         private HashSet<string> lastCheckedNodes = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, long> cachedFileLengths = new(StringComparer.OrdinalIgnoreCase);
         private DirectoryInfo currentDirectory;
-        private CancellationTokenSource treeScanCts;
-        private int treeScanRequestVersion;
-        private CancellationTokenSource sizeRefreshCts;
-        private int sizeRefreshRequestVersion;
         private bool closeAfterBuildCompletes;
         private bool isUpdatingGameDirItems;
 
@@ -49,7 +46,7 @@ namespace IndustrialPark
                 onInitializeError: (path, ex) => HandleWatcherError(
                     $"Failed to watch directory \"{path}\" for filesystem changes: {ex.Message}",
                     MessageBoxIcon.Warning),
-                onWatcherError: msg => HandleWatcherError(msg, MessageBoxIcon.Error),
+                onWatcherError: msg => UiThreadMarshaler.PostDeferred(this, () => HandleWatcherError(msg, MessageBoxIcon.Error)),
                 onWatchingEnabled: OnWatcherEnabled,
                 synchronizingObject: this);
 
@@ -57,6 +54,7 @@ namespace IndustrialPark
                 host: new WinFormsProgressHost(this, SetBuildControlsEnabled),
                 dialogFactory: new WinFormsProgressDialogFactory(this));
             buildCoordinator = new BuildIsoCoordinator(progressCoordinator, ownsProgressCoordinator: true);
+            refreshCoordinator = new BuildIsoRefreshCoordinator(() => buildCoordinator.IsBuilding);
 
             pcsx2PathTextBox.Text = PCSX2Path;
             if (recentGameDirPaths != null)
@@ -125,30 +123,10 @@ namespace IndustrialPark
 
         private void DisposeBackgroundOperations()
         {
-            CancelAndDisposeCts(ref treeScanCts);
-            CancelAndDisposeCts(ref sizeRefreshCts);
+            refreshCoordinator?.Dispose();
             watcherController?.Dispose();
             fileSystemWatcher = null;
             buildCoordinator?.Dispose();
-        }
-
-        private static CancellationToken ResetOperationCts(ref CancellationTokenSource cts, ref int versionCounter, out int requestVersion)
-        {
-            requestVersion = ++versionCounter;
-            CancelAndDisposeCts(ref cts);
-            cts = new CancellationTokenSource();
-            return cts.Token;
-        }
-
-        private static void CancelAndDisposeCts(ref CancellationTokenSource cts)
-        {
-            var existing = cts;
-            cts = null;
-            if (existing == null)
-                return;
-
-            try { existing.Cancel(); } catch (ObjectDisposedException) { }
-            existing.Dispose();
         }
 
         private void UpdateGameDirComboBoxItems(string[] paths, bool preserveText)
@@ -160,13 +138,13 @@ namespace IndustrialPark
 
         internal void CreateDirectoryNodeTree(string path)
         {
-            if (IsDisposed || Disposing)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanApplyMutation)
                 return;
 
             if (!BuildIsoRequestBuilder.TryNormalizePath(path, out string normalizedPath, out string pathError) || !Directory.Exists(normalizedPath))
             {
                 string message = !string.IsNullOrEmpty(pathError) ? $"Not a valid directory path! {pathError}" : "Not a valid directory path!";
-                MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -193,29 +171,28 @@ namespace IndustrialPark
             }
             currentDirectory = new DirectoryInfo(normalizedPath);
 
-            CancelAndDisposeCts(ref sizeRefreshCts);
-            CancellationToken scanToken = ResetOperationCts(ref treeScanCts, ref treeScanRequestVersion, out int requestVersion);
-            _ = LoadDirectoryNodeTreeAsync(normalizedPath, requestVersion, scanToken);
+            if (refreshCoordinator.TryBeginTreeScan(out TreeScanLease lease))
+                _ = LoadDirectoryNodeTreeAsync(normalizedPath, lease);
         }
 
-        private async Task LoadDirectoryNodeTreeAsync(string normalizedPath, int requestVersion, CancellationToken cancellationToken)
+        private async Task LoadDirectoryNodeTreeAsync(string normalizedPath, TreeScanLease lease)
         {
             BuildIsoScanResult scanResult;
             try
             {
                 scanResult = await Task.Run(
-                    () => BuildIsoDirectoryScanner.ScanDirectoryTree(normalizedPath, cancellationToken),
-                    cancellationToken);
+                    () => BuildIsoDirectoryScanner.ScanDirectoryTree(normalizedPath, lease.CancellationToken),
+                    lease.CancellationToken);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { return; }
             catch (Exception ex)
             {
-                if (requestVersion == treeScanRequestVersion)
+                if (!IsDisposed && !Disposing && refreshCoordinator.CanCommitTreeScan(lease))
                     ShowError($"Failed to scan directory \"{normalizedPath}\": {ex.Message}");
                 return;
             }
 
-            if (IsDisposed || Disposing || cancellationToken.IsCancellationRequested || requestVersion != treeScanRequestVersion)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanCommitTreeScan(lease))
                 return;
 
             cachedFileLengths = scanResult.FileLengths;
@@ -243,7 +220,7 @@ namespace IndustrialPark
 
         private async Task RefreshCachedSizesAsync(FileSystemRefreshBatch batch)
         {
-            if (IsDisposed || Disposing || batch == null)
+            if (IsDisposed || Disposing || batch == null || !refreshCoordinator.CanApplyMutation)
                 return;
 
             string rootDirectory = currentDirectory?.FullName ?? gameDirBox.Text;
@@ -258,28 +235,26 @@ namespace IndustrialPark
             if (!fullRefresh && (fileRelativeKeys == null || fileRelativeKeys.Count == 0))
                 return;
 
-            int scanVersion = treeScanRequestVersion;
-            CancellationToken cancellationToken = ResetOperationCts(ref sizeRefreshCts, ref sizeRefreshRequestVersion, out int requestVersion);
+            if (!refreshCoordinator.TryBeginSizeRefresh(out SizeRefreshLease lease))
+                return;
 
             Dictionary<string, long> refreshedSizes;
             try
             {
                 refreshedSizes = await Task.Run(
-                    () => BuildIsoDirectoryScanner.RefreshCachedFileSizes(rootDirectory, fileRelativeKeys, cancellationToken),
-                    cancellationToken);
+                    () => BuildIsoDirectoryScanner.RefreshCachedFileSizes(rootDirectory, fileRelativeKeys, lease.CancellationToken),
+                    lease.CancellationToken);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { return; }
             catch (Exception ex)
             {
                 Debug.WriteLine($"BuildISO cached file size refresh failed: {ex}");
-                if (!IsDisposed && !Disposing && !cancellationToken.IsCancellationRequested &&
-                    requestVersion == sizeRefreshRequestVersion && scanVersion == treeScanRequestVersion)
+                if (!IsDisposed && !Disposing && refreshCoordinator.CanCommitSizeRefresh(lease))
                     ShowTransientStatus("Failed to refresh cached file sizes.");
                 return;
             }
 
-            if (IsDisposed || Disposing || cancellationToken.IsCancellationRequested ||
-                requestVersion != sizeRefreshRequestVersion || scanVersion != treeScanRequestVersion)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanCommitSizeRefresh(lease))
                 return;
 
             if (fullRefresh)
@@ -308,8 +283,17 @@ namespace IndustrialPark
 
         private void SetBuildControlsEnabled(bool enabled)
         {
+            if (!enabled)
+            {
+                watcherController.SuspendForBuild();
+                refreshCoordinator.CancelActiveRefreshes();
+            }
+
             foreach (Control control in new Control[] { buildButton, buildRunButton, button2, button3, button4, gameDirBox, outputIsoPath, treeView1 })
                 control.Enabled = enabled;
+
+            if (enabled && !IsDisposed && !Disposing && !closeAfterBuildCompletes)
+                watcherController.ResumeAfterBuild();
         }
 
         private void ShowTransientStatus(string text)
@@ -322,7 +306,7 @@ namespace IndustrialPark
         private void ShowError(string message, string title = "Error")
         {
             if (!IsDisposed && !Disposing)
-                MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private async Task<bool> BuildPS2ISOAsync(string outputDir)
@@ -426,7 +410,7 @@ namespace IndustrialPark
 
         private void ApplyFileSystemRefresh(FileSystemRefreshBatch batch)
         {
-            if (IsDisposed || Disposing || batch == null || batch.Kind == FileSystemRefreshKind.None)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanApplyMutation || batch == null || batch.Kind == FileSystemRefreshKind.None)
                 return;
 
             if (batch.Kind == FileSystemRefreshKind.FullRebuild)
@@ -443,7 +427,7 @@ namespace IndustrialPark
 
         private bool TryHandleFileRenamed(string oldName, string newName)
         {
-            if (IsDisposed || Disposing)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanApplyMutation)
                 return true;
 
             if (!BuildIsoTreeNodeHelper.TryRenameNodeByRelativePath(treeView1.Nodes, oldName, newName))
@@ -455,7 +439,7 @@ namespace IndustrialPark
 
         private bool TryHandleFileDeleted(string relativeName)
         {
-            if (IsDisposed || Disposing)
+            if (IsDisposed || Disposing || !refreshCoordinator.CanApplyMutation)
                 return true;
 
             if (!BuildIsoTreeNodeHelper.TryDeleteNodeByRelativePath(treeView1.Nodes, relativeName))
@@ -478,12 +462,12 @@ namespace IndustrialPark
         private void HandleWatcherError(string message, MessageBoxIcon icon)
         {
             fileSystemWatcher = null;
-            if (IsDisposed || Disposing)
+            if (IsDisposed || Disposing || buildCoordinator.IsBuilding)
                 return;
 
             statusClearTimer.Stop();
             toolStripStatusLabel1.Text = BuildIsoWatcherController.FileWatchingDisabledStatus;
-            MessageBox.Show(message, "FileSystemWatcher Error", MessageBoxButtons.OK, icon);
+            MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "FileSystemWatcher Error", MessageBoxButtons.OK, icon);
         }
 
         internal void OnFileSystemError(object sender, ErrorEventArgs e)

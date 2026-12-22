@@ -474,6 +474,223 @@ public class BuildIsoExtractedComponentsTests
         }
     }
 
+    [Fact]
+    public async Task BuildIsoWatcherController_SuspendForBuild_SuppressesPendingAndLiveEvents_ThenCoalescesOnResume()
+    {
+        var batches = new List<FileSystemRefreshBatch>();
+        int renameCalls = 0;
+        int deleteCalls = 0;
+
+        using var controller = new BuildIsoWatcherController(
+            onRefreshDebounced: batch =>
+            {
+                lock (batches)
+                    batches.Add(batch);
+            },
+            tryHandleRename: (_, _) =>
+            {
+                renameCalls++;
+                return true;
+            },
+            tryHandleDelete: _ =>
+            {
+                deleteCalls++;
+                return true;
+            },
+            debounceDelay: TimeSpan.FromMilliseconds(25));
+
+        // Schedule a debounced refresh, then immediately suspend before it can flush.
+        controller.ScheduleRefresh(FileSystemRefreshKind.SizeOnly, "pre_build.hip");
+        controller.SuspendForBuild();
+        Assert.True(controller.IsSuspendedForBuild);
+
+        await Task.Delay(70, TestContext.Current.CancellationToken);
+        lock (batches)
+            Assert.Empty(batches);
+
+        // Fire rename, delete, changed, and created events while suspended.
+        controller.HandleRenamed(null, new RenamedEventArgs(WatcherChangeTypes.Renamed, "root", "new.hip", "old.hip"));
+        controller.HandleDeleted(null, new FileSystemEventArgs(WatcherChangeTypes.Deleted, "root", "deleted.hip"));
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "sub/a.hip"));
+        controller.HandleCreated(null, new FileSystemEventArgs(WatcherChangeTypes.Created, "root", "out.iso"));
+
+        Assert.Equal(0, renameCalls);
+        Assert.Equal(0, deleteCalls);
+        await Task.Delay(70, TestContext.Current.CancellationToken);
+        lock (batches)
+            Assert.Empty(batches);
+
+        // Resume emits exactly one coalesced FullRebuild batch.
+        controller.ResumeAfterBuild();
+        Assert.False(controller.IsSuspendedForBuild);
+        lock (batches)
+        {
+            Assert.Single(batches);
+            Assert.Equal(FileSystemRefreshKind.FullRebuild, batches[0].Kind);
+            Assert.Empty(batches[0].DirtyRelativePaths);
+            Assert.False(batches[0].RequiresAllKeys);
+        }
+    }
+
+    [Fact]
+    public void BuildIsoWatcherController_SuspendForBuild_CoalescesSizeOnlyPathsAndEscalatesOnDirtyCap()
+    {
+        var batches = new List<FileSystemRefreshBatch>();
+
+        using var controller = new BuildIsoWatcherController(
+            onRefreshDebounced: batch => batches.Add(batch),
+            tryHandleRename: (_, _) => true,
+            tryHandleDelete: _ => true,
+            debounceDelay: TimeSpan.FromMilliseconds(30),
+            maxDirtyRelativePaths: 2);
+
+        // Within cap: deduplicated SizeOnly batch on resume.
+        controller.SuspendForBuild();
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "sub/a.hip"));
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", Path.Combine("SUB", "A.HIP")));
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "sub/b.hip"));
+        Assert.Empty(batches);
+
+        controller.ResumeAfterBuild();
+        Assert.Single(batches);
+        Assert.Equal(FileSystemRefreshKind.SizeOnly, batches[0].Kind);
+        Assert.False(batches[0].RequiresAllKeys);
+        Assert.Equal(2, batches[0].DirtyRelativePaths.Count);
+
+        // Exceeding cap: escalates to RequiresAllKeys.
+        controller.SuspendForBuild();
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "a.hip"));
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "b.hip"));
+        controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, "root", "c.hip"));
+        controller.ResumeAfterBuild();
+
+        Assert.Equal(2, batches.Count);
+        Assert.Equal(FileSystemRefreshKind.SizeOnly, batches[1].Kind);
+        Assert.True(batches[1].RequiresAllKeys);
+        Assert.Empty(batches[1].DirtyRelativePaths);
+    }
+
+    [Fact]
+    public void BuildIsoWatcherController_SuspendForBuild_DefersWatcherErrorUntilResume()
+    {
+        string tempRoot = CreateTempDirectory();
+        try
+        {
+            var batches = new List<FileSystemRefreshBatch>();
+            var errors = new List<string>();
+
+            using var controller = new BuildIsoWatcherController(
+                onRefreshDebounced: batch => batches.Add(batch),
+                tryHandleRename: (_, _) => true,
+                tryHandleDelete: _ => true,
+                onWatcherError: msg => errors.Add(msg),
+                debounceDelay: TimeSpan.FromMilliseconds(30));
+
+            Assert.True(controller.Initialize(tempRoot));
+            FileSystemWatcher activeWatcher = controller.ActiveWatcher;
+
+            controller.SuspendForBuild();
+            controller.HandleChanged(null, new FileSystemEventArgs(WatcherChangeTypes.Changed, tempRoot, "a.hip"));
+            controller.HandleError(activeWatcher, new ErrorEventArgs(new InternalBufferOverflowException("buffer full")));
+
+            // Watcher is torn down immediately, but callback is deferred until resume.
+            Assert.False(controller.HasActiveWatcher);
+            Assert.Empty(errors);
+            Assert.Empty(batches);
+
+            controller.ResumeAfterBuild();
+            Assert.Single(errors);
+            Assert.Contains("buffer full", errors[0], StringComparison.Ordinal);
+            Assert.Empty(batches);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    [Fact]
+    public void BuildIsoWatcherController_ResumeAfterBuild_WhenClean_IsNoOp()
+    {
+        int refreshCount = 0;
+        int errorCount = 0;
+
+        using var controller = new BuildIsoWatcherController(
+            onRefreshDebounced: _ => Interlocked.Increment(ref refreshCount),
+            tryHandleRename: (_, _) => true,
+            tryHandleDelete: _ => true,
+            onWatcherError: _ => Interlocked.Increment(ref errorCount),
+            debounceDelay: TimeSpan.FromMilliseconds(30));
+
+        controller.SuspendForBuild();
+        controller.ResumeAfterBuild();
+        controller.ResumeAfterBuild(); // idempotent when not suspended
+
+        Assert.False(controller.IsSuspendedForBuild);
+        Assert.Equal(0, Volatile.Read(ref refreshCount));
+        Assert.Equal(0, Volatile.Read(ref errorCount));
+    }
+
+    #endregion
+
+    #region BuildIsoRefreshCoordinator
+
+    [Fact]
+    public void BuildIsoRefreshCoordinator_GatesLeasesOnIsBuildingCancellationAndDisposal()
+    {
+        Assert.Throws<ArgumentNullException>((Action)(() => _ = new BuildIsoRefreshCoordinator(null)));
+
+        bool isBuilding = false;
+        using var coordinator = new BuildIsoRefreshCoordinator(() => isBuilding);
+
+        Assert.True(coordinator.CanApplyMutation);
+        Assert.True(coordinator.TryBeginTreeScan(out TreeScanLease scanLease));
+        Assert.True(coordinator.CanCommitTreeScan(scanLease));
+
+        Assert.True(coordinator.TryBeginSizeRefresh(out SizeRefreshLease sizeLease));
+        Assert.True(coordinator.CanCommitSizeRefresh(sizeLease));
+
+        // Flipping IsBuilding immediately blocks commits and new leases even before cancellation.
+        isBuilding = true;
+        Assert.False(coordinator.CanApplyMutation);
+        Assert.False(coordinator.CanCommitTreeScan(scanLease));
+        Assert.False(coordinator.CanCommitSizeRefresh(sizeLease));
+        Assert.False(coordinator.TryBeginTreeScan(out _));
+        Assert.False(coordinator.TryBeginSizeRefresh(out _));
+
+        // CancelActiveRefreshes cancels both active tokens and invalidates prior leases permanently.
+        coordinator.CancelActiveRefreshes();
+        Assert.True(scanLease.CancellationToken.IsCancellationRequested);
+        Assert.True(sizeLease.CancellationToken.IsCancellationRequested);
+
+        isBuilding = false;
+        Assert.True(coordinator.CanApplyMutation);
+        Assert.False(coordinator.CanCommitTreeScan(scanLease));
+        Assert.False(coordinator.CanCommitSizeRefresh(sizeLease));
+
+        // Starting a new tree scan cancels any in-flight size refresh and invalidates its lease.
+        Assert.True(coordinator.TryBeginTreeScan(out TreeScanLease scanLease2));
+        Assert.True(coordinator.TryBeginSizeRefresh(out SizeRefreshLease sizeLease2));
+        Assert.True(coordinator.CanCommitSizeRefresh(sizeLease2));
+
+        Assert.True(coordinator.TryBeginTreeScan(out TreeScanLease scanLease3));
+        Assert.True(scanLease2.CancellationToken.IsCancellationRequested);
+        Assert.True(sizeLease2.CancellationToken.IsCancellationRequested);
+        Assert.False(coordinator.CanCommitTreeScan(scanLease2));
+        Assert.False(coordinator.CanCommitSizeRefresh(sizeLease2));
+        Assert.True(coordinator.CanCommitTreeScan(scanLease3));
+
+        // Dispose cancels active leases and permanently prevents new work or commits.
+        coordinator.Dispose();
+        coordinator.Dispose(); // idempotent
+        Assert.True(coordinator.IsDisposed);
+        Assert.True(scanLease3.CancellationToken.IsCancellationRequested);
+        Assert.False(coordinator.CanApplyMutation);
+        Assert.False(coordinator.CanCommitTreeScan(scanLease3));
+        Assert.False(coordinator.TryBeginTreeScan(out _));
+        Assert.False(coordinator.TryBeginSizeRefresh(out _));
+    }
+
     #endregion
 
     #region Pcsx2LaunchHelper
