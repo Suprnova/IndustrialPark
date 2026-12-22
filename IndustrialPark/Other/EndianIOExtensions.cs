@@ -1,8 +1,8 @@
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using System;
+using System.Buffers;
 using System.IO;
-using System.Linq;
 using System.Text;
 
 namespace IndustrialPark;
@@ -45,6 +45,7 @@ public static class EndianIO
 
 public static class EndianIOExtensions
 {
+    private const int StackAllocByteLimit = 256;
     private static readonly Encoding Encoding1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
 
     public static EvilHop.Primitives.Endianness ToEvilHopEndianness(this Endianness endianness) =>
@@ -123,8 +124,50 @@ public static class EndianIOExtensions
         return reader.ReadBytes(length);
     }
 
-    public static string ReadString(this EndianReader reader, int length) =>
-        Encoding1252.GetString(reader.ReadBytes(length));
+    public static string ReadString(this EndianReader reader, int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        if (length == 0)
+            return string.Empty;
+
+        if (length <= StackAllocByteLimit)
+        {
+            Span<byte> buffer = stackalloc byte[length];
+            return ReadStringIntoSpan(reader, buffer);
+        }
+
+        return ReadStringPooled(reader, length);
+    }
+
+    private static string ReadStringPooled(EndianReader reader, int length)
+    {
+        byte[] rented = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            return ReadStringIntoSpan(reader, rented.AsSpan(0, length));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static string ReadStringIntoSpan(EndianReader reader, Span<byte> buffer)
+    {
+        Stream stream = reader.BaseStream;
+        int totalRead = stream.Read(buffer);
+        while (totalRead < buffer.Length)
+        {
+            int bytesRead = stream.Read(buffer.Slice(totalRead));
+            if (bytesRead == 0)
+                break;
+            totalRead += bytesRead;
+        }
+
+        return totalRead == 0
+            ? string.Empty
+            : Encoding1252.GetString(buffer.Slice(0, totalRead));
+    }
 
     public static AssetColor ReadColor(this EndianReader reader) =>
         new(reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
@@ -143,8 +186,34 @@ public static class EndianIOExtensions
 
     public static void WriteRawString(this EndianWriter writer, string value)
     {
-        byte[] bytes = Encoding1252.GetBytes(value);
-        writer.BaseStream.Write(bytes);
+        ArgumentNullException.ThrowIfNull(value);
+        if (value.Length == 0)
+            return;
+
+        int maxByteCount = Encoding1252.GetMaxByteCount(value.Length);
+        if (maxByteCount <= StackAllocByteLimit)
+        {
+            Span<byte> buffer = stackalloc byte[maxByteCount];
+            int bytesWritten = Encoding1252.GetBytes(value.AsSpan(), buffer);
+            writer.BaseStream.Write(buffer.Slice(0, bytesWritten));
+            return;
+        }
+
+        WriteRawStringPooled(writer, value, maxByteCount);
+    }
+
+    private static void WriteRawStringPooled(EndianWriter writer, string value, int maxByteCount)
+    {
+        byte[] rented = ArrayPool<byte>.Shared.Rent(maxByteCount);
+        try
+        {
+            int bytesWritten = Encoding1252.GetBytes(value.AsSpan(), rented.AsSpan(0, maxByteCount));
+            writer.BaseStream.Write(rented.AsSpan(0, bytesWritten));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     public static void WriteColor(this EndianWriter writer, AssetColor color)
@@ -157,17 +226,94 @@ public static class EndianIOExtensions
 
     public static void WriteMagic(this EndianWriter writer, string magic)
     {
-        if (magic.Length != 4)
+        if (magic == null || magic.Length != 4)
             throw new ArgumentException("Magic word must have 4 characters");
 
-        var chars = magic.ToCharArray();
-        writer.Write(writer.Endianness == EvilHop.Primitives.Endianness.Little ? chars : chars.Reverse().ToArray());
+        char c0 = magic[0];
+        char c1 = magic[1];
+        char c2 = magic[2];
+        char c3 = magic[3];
+        bool isLittleEndian = writer.Endianness == EvilHop.Primitives.Endianness.Little;
+
+        if ((c0 | c1 | c2 | c3) <= 0x7F)
+        {
+            Span<byte> bytes = stackalloc byte[4];
+            if (isLittleEndian)
+            {
+                bytes[0] = (byte)c0;
+                bytes[1] = (byte)c1;
+                bytes[2] = (byte)c2;
+                bytes[3] = (byte)c3;
+            }
+            else
+            {
+                bytes[0] = (byte)c3;
+                bytes[1] = (byte)c2;
+                bytes[2] = (byte)c1;
+                bytes[3] = (byte)c0;
+            }
+
+            writer.BaseStream.Write(bytes);
+            return;
+        }
+
+        Span<char> chars = stackalloc char[4];
+        if (isLittleEndian)
+        {
+            chars[0] = c0;
+            chars[1] = c1;
+            chars[2] = c2;
+            chars[3] = c3;
+        }
+        else
+        {
+            chars[0] = c3;
+            chars[1] = c2;
+            chars[2] = c1;
+            chars[3] = c0;
+        }
+
+        writer.Write((ReadOnlySpan<char>)chars);
     }
 
     public static void WritePaddedString(this EndianWriter writer, string text, int count)
     {
-        for (int i = 0; i < count; i++)
-            writer.Write((byte)(i < text.Length ? text[i] : 0));
+        if (count <= 0)
+            return;
+
+        if (count <= StackAllocByteLimit)
+        {
+            Span<byte> buffer = stackalloc byte[count];
+            WritePaddedStringIntoSpan(writer, text, buffer);
+            return;
+        }
+
+        WritePaddedStringPooled(writer, text, count);
+    }
+
+    private static void WritePaddedStringPooled(EndianWriter writer, string text, int count)
+    {
+        byte[] rented = ArrayPool<byte>.Shared.Rent(count);
+        try
+        {
+            WritePaddedStringIntoSpan(writer, text, rented.AsSpan(0, count));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static void WritePaddedStringIntoSpan(EndianWriter writer, string text, Span<byte> buffer)
+    {
+        int copyLength = Math.Min(text.Length, buffer.Length);
+        for (int i = 0; i < copyLength; i++)
+            buffer[i] = (byte)text[i];
+
+        if (copyLength < buffer.Length)
+            buffer.Slice(copyLength).Clear();
+
+        writer.BaseStream.Write(buffer);
     }
 
     public static void WritePadding(this EndianWriter writer, long start, int count, byte[] original)

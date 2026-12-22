@@ -1,11 +1,13 @@
-using System.Collections.Generic;
+using System;
+using System.Buffers;
 using System.IO;
-using System.Linq;
 
 namespace IndustrialPark
 {
     public static class Extensions
     {
+        private const int StackAllocCharLimit = 128;
+
         public static Endianness Endianness(this Platform platform) =>
             platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
 
@@ -14,16 +16,63 @@ namespace IndustrialPark
 
         public static string ReadNullTerminatedString(BinaryReader reader)
         {
-            List<char> charList = new List<char>();
-            do
-                charList.Add((char)reader.ReadByte());
-            while (charList.Last() != '\0');
-            charList.Remove('\0');
+            Span<char> stackBuffer = stackalloc char[StackAllocCharLimit];
+            int count = 0;
 
-            if (charList.Count % 2 == 0)
+            while (true)
+            {
+                byte b = reader.ReadByte();
+                if (b == 0)
+                    break;
+
+                if (count == StackAllocCharLimit)
+                    return ReadNullTerminatedStringPooled(reader, stackBuffer, (char)b);
+
+                stackBuffer[count++] = (char)b;
+            }
+
+            if (count % 2 == 0)
                 reader.BaseStream.Position += 1;
 
-            return new string(charList.ToArray());
+            return count == 0 ? string.Empty : new string(stackBuffer.Slice(0, count));
+        }
+
+        private static string ReadNullTerminatedStringPooled(BinaryReader reader, ReadOnlySpan<char> prefix, char nextChar)
+        {
+            char[] rented = ArrayPool<char>.Shared.Rent(StackAllocCharLimit * 2);
+            int count = prefix.Length;
+
+            try
+            {
+                prefix.CopyTo(rented);
+                rented[count++] = nextChar;
+
+                while (true)
+                {
+                    byte b = reader.ReadByte();
+                    if (b == 0)
+                        break;
+
+                    if (count == rented.Length)
+                    {
+                        char[] grown = ArrayPool<char>.Shared.Rent(rented.Length * 2);
+                        rented.AsSpan(0, count).CopyTo(grown);
+                        ArrayPool<char>.Shared.Return(rented);
+                        rented = grown;
+                    }
+
+                    rented[count++] = (char)b;
+                }
+
+                if (count % 2 == 0)
+                    reader.BaseStream.Position += 1;
+
+                return new string(rented, 0, count);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
         }
 
         public static System.Drawing.Color ToColor(this SharpDX.Vector4 color) =>
