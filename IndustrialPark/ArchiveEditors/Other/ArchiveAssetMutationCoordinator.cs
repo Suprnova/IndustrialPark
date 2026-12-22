@@ -52,17 +52,13 @@ public static class ArchiveAssetMutationCoordinator
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        Asset groupTemplate = AssetFactory.GenerateTemplate(
+        AssetHost groupHost = AssetFactory.GenerateTemplateHosts(
             archive.Game,
             archive.Platform,
             archive.ContainsAsset,
             AssetTemplate.Group,
-            position: new Vector3())[0];
-        AssetHost groupHost = Archive.CreateAssetHostForStorage(
-            groupTemplate,
-            archive.Game,
-            archive.Platform,
-            archive.FormatProfile);
+            position: new Vector3(),
+            formatProfile: archive.FormatProfile)[0];
         EvilHopAddSelectedAdapter.AddItems(groupHost, selectedAssetIds);
         return archive.AddNewAssetHost(groupHost, layerIndex);
     }

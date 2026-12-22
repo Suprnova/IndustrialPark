@@ -657,7 +657,7 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
         AssetTemplate template,
         Type expectedEvilHopType)
     {
-        var generated = AssetFactory.GenerateTemplate(
+        var generatedHosts = AssetFactory.GenerateTemplateHosts(
             GameVersion.Ratatouille,
             Platform.GameCube,
             _ => false,
@@ -665,29 +665,24 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
             $"TEST_{template}",
             new Vector3(1f, 2f, 3f));
 
-        var legacySwarm = Assert.IsAssignableFrom<DynaEnemyRATSSwarm>(Assert.Single(generated));
-        Assert.Equal(1u, legacySwarm.Flags.FlagValueInt);
-        Assert.Equal(0u, legacySwarm.Flags_Swarm.FlagValueInt);
-
-        AssetHost hostedDefault = Archive.CreateDefaultAssetHost(legacySwarm, GameVersion.Ratatouille, Platform.GameCube);
+        AssetHost hostedDefault = Assert.Single(generatedHosts);
         Assert.True(hostedDefault.IsEvilHopBacked);
         var defaultSwarm = Assert.IsAssignableFrom<EnemyRATSSwarmDynamicAsset>(hostedDefault.EvilHopAsset);
         Assert.IsType(expectedEvilHopType, defaultSwarm);
         Assert.Equal(1u, defaultSwarm.Physical.NPCFlags);
         Assert.Equal(0u, defaultSwarm.Physical.SwarmFlags);
+        Assert.Equal(45, defaultSwarm.Physical.MemberCount);
+        Assert.Equal(10f, defaultSwarm.Physical.SpawnRadius);
+        Assert.Equal(1f, defaultSwarm.Physical.OneShotSoundMaxTime);
 
-        // Non-zero Flags_Swarm must survive legacy serialization into EvilHop host and back to legacy
-        legacySwarm.Flags_Swarm.FlagValueInt = 0x5Au;
-        AssetHost hostedWithFlags = Archive.CreateDefaultAssetHost(legacySwarm, GameVersion.Ratatouille, Platform.GameCube);
-        Assert.True(hostedWithFlags.IsEvilHopBacked);
-        var flaggedSwarm = Assert.IsAssignableFrom<EnemyRATSSwarmDynamicAsset>(hostedWithFlags.EvilHopAsset);
-        Assert.Equal(1u, flaggedSwarm.Physical.NPCFlags);
-        Assert.Equal(0x5Au, flaggedSwarm.Physical.SwarmFlags);
-
-        AssetRecord serializedRecord = AssetHost.FromLegacy(legacySwarm, Platform.GameCube, legacySwarm.alignment).ToAssetRecord(GameVersion.Ratatouille, Platform.GameCube);
-        var legacyRoundTrip = Assert.IsAssignableFrom<DynaEnemyRATSSwarm>(
-            AssetService.ConvertRecordToAsset(serializedRecord, testBuild: false, out _, GameVersion.Ratatouille));
-        Assert.Equal(1u, legacyRoundTrip.Flags.FlagValueInt);
-        Assert.Equal(0x5Au, legacyRoundTrip.Flags_Swarm.FlagValueInt);
+        // Non-zero SwarmFlags must survive EvilHop host serialization and reload
+        defaultSwarm.Physical.SwarmFlags = 0x5Au;
+        AssetRecord serializedRecord = hostedDefault.ToAssetRecord(GameVersion.Ratatouille, Platform.GameCube);
+        AssetHost roundTrippedHost = AssetHost.FromRecord(serializedRecord, preferEvilHop: true);
+        Assert.True(roundTrippedHost.IsEvilHopBacked);
+        var roundTrippedSwarm = Assert.IsAssignableFrom<EnemyRATSSwarmDynamicAsset>(roundTrippedHost.EvilHopAsset);
+        Assert.IsType(expectedEvilHopType, roundTrippedSwarm);
+        Assert.Equal(1u, roundTrippedSwarm.Physical.NPCFlags);
+        Assert.Equal(0x5Au, roundTrippedSwarm.Physical.SwarmFlags);
     }
 }

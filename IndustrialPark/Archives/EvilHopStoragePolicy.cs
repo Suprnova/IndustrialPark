@@ -446,7 +446,7 @@ public static class EvilHopStoragePolicy
         return true;
     }
 
-    private static bool TryGetDefaultTypedDynamicVersion(DynamicKind dynamicKind, GameVersion game, out short version)
+    internal static bool TryGetDefaultTypedDynamicVersion(DynamicKind dynamicKind, GameVersion game, out short version)
     {
         for (short candidate = 0; candidate <= MaxDynamicVersionScan; candidate++)
         {
@@ -461,7 +461,7 @@ public static class EvilHopStoragePolicy
         return false;
     }
 
-    private static EvilAsset CreateDefaultAsset(AssetType assetType) => assetType switch
+    internal static EvilAsset CreateDefaultAsset(AssetType assetType) => assetType switch
     {
         AssetType.MorphTarget => new MorphTargetAsset(),
         AssetType.SceneSettings => new SceneSettingsAsset(),
@@ -570,7 +570,7 @@ public static class EvilHopStoragePolicy
         return fly;
     }
 
-    private static DynamicAsset CreateDefaultDynamicAsset(DynamicKind dynamicKind) => dynamicKind switch
+    internal static DynamicAsset CreateDefaultDynamicAsset(DynamicKind dynamicKind) => dynamicKind switch
     {
         DynamicKind.BusStop => new BusStopDynamicAsset(),
         DynamicKind.Flythrough => new FlythroughDynamicAsset(),
