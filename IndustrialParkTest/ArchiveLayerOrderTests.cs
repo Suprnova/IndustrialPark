@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Blocks;
 using EvilHop.Primitives;
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
@@ -111,6 +112,27 @@ public sealed class ArchiveLayerOrderTests : IDisposable
         var saved = SaveAndReadLayer(archive, path, useSnapshot: true);
 
         Assert.Equal([0x100, 0x200, 0x050, 0x300, 0x400], saved);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_WhenAnEmptyAssetIsListedAtZero_KeepsItThere(bool useSnapshot)
+    {
+        string path = WriteFile(GameVersion.BFBB, Platform.GameCube, LayerType.SRAM,
+            MakeRecord(0x100, AssetType.Sound, GameVersion.BFBB, Platform.GameCube),
+            MakeRecord(0x200, AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []));
+        var shipped = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).EvilHopArchive;
+        shipped.Roots.OfType<Dictionary>().Single().AssetTable.Headers.Single(header => header.Size == 0).Offset = 0;
+        using (var stream = File.Create(path))
+            shipped.Save(stream);
+        using var archive = Open(path, GameVersion.BFBB, Platform.GameCube);
+
+        SaveAndReadLayer(archive, path, useSnapshot);
+
+        var saved = ArchiveContainerAdapter.Default.Load(path, GameVersion.BFBB).Assets;
+        Assert.Equal(0, saved.Single(record => record.AssetID == 0x200).FileOffset);
+        Assert.NotEqual(0, saved.Single(record => record.AssetID == 0x100).FileOffset);
     }
 
     [Theory]

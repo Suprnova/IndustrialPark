@@ -16,6 +16,15 @@ public class ArchiveContainer
     public IReadOnlyList<ArchiveDiagnostic> Diagnostics { get; set; } = [];
     public EvilHop.Archive EvilHopArchive { get; set; }
     public FormatProfile FormatProfile { get; set; }
+
+    /// <summary>
+    /// The offset the opened archive lists for each asset without data, or <see langword="null"/> to place them like any
+    /// other asset.
+    /// </summary>
+    /// <remarks>
+    /// Shipped archives often list these at 0. A save that starts from <see cref="EvilHopArchive"/> keeps them by itself.
+    /// </remarks>
+    internal IReadOnlyDictionary<uint, uint> EmptyAssetOffsets { get; set; }
     internal EvilHop.Assets.AssetSession AssetSession { get; set; }
     internal IReadOnlyList<AssetHost> AssetHosts { get; set; }
 

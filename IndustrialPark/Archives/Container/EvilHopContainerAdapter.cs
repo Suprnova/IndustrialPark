@@ -286,6 +286,15 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         if (dictBlock.LayerTable.Inf != null)
             dictBlock.LayerTable.Inf.Value = unchecked((uint)container.LayerTableInf);
 
+        if (container.EmptyAssetOffsets is { } emptyOffsets)
+        {
+            foreach (var header in dictBlock.AssetTable.Headers)
+            {
+                if (header.Size == 0 && emptyOffsets.TryGetValue(header.Id, out uint offset))
+                    header.Offset = offset;
+            }
+        }
+
         if (hasDuplicateListings)
             RestoreDuplicateLayerListings(evilArchive, packageBlock, dictBlock, container.Layers, platform);
 

@@ -16,6 +16,7 @@ public class Archive : IDisposable
     protected readonly AssetRepository assetRepository;
     protected readonly LayerRepository layerRepository;
     private EvilHop.Archive evilArchive;
+    private readonly IReadOnlyDictionary<uint, uint> emptyAssetOffsets;
     internal bool IsDisposed => disposed;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
     internal EvilHop.Archive EvilHopArchive => evilArchive;
@@ -211,6 +212,12 @@ public class Archive : IDisposable
         layerRepository = new LayerRepository(container.Layers, i => container.Hipb?.GetLayerName(i));
         assetRepository = new AssetRepository(platform);
 
+        if (container.EvilHopArchive != null)
+            emptyAssetOffsets = container.Assets
+                .Where(record => record.Data is { Length: 0 })
+                .DistinctBy(record => record.AssetID)
+                .ToDictionary(record => record.AssetID, record => unchecked((uint)record.FileOffset));
+
         bool startsInAutoLayers = (container.Hipb?.HasNoLayers ?? 0) != 0;
         InitializeLiveEvilHopArchive(
             retainedArchive: container.EvilHopArchive,
@@ -392,6 +399,7 @@ public class Archive : IDisposable
 
         container.AssetHosts = null;
         container.AssetSession = null;
+        container.EmptyAssetOffsets = emptyAssetOffsets;
         container.Package = ClonePackageMetadata(container.Package);
         if (container.Hipb != null)
         {
