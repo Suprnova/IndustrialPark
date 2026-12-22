@@ -2330,5 +2330,55 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.Equal(100, sndi.Sounds.Count);
     }
 
+    [Fact]
+    public void JawDataTable_ApplyJawDataDefaultsFrameCountAndRoundTripsMismatchedFrameCount()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var sound = new AssetSound("jaw_framecount_snd", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, [0x11, 0x22, 0x33, 0x44]);
+        archive.AddNewAsset(sound, sram);
+
+        SoundEditorCoordinator.ApplyJawData(archive.TableManager, sound, [10, 20, 30, 40]);
+
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: false);
+        Assert.NotNull(jawHost);
+        var evilJaw = Assert.IsType<JawDataTableAsset>(jawHost.EvilHopAsset);
+        JawDataTableAsset.Entry entry = Assert.Single(evilJaw.Entries);
+        Assert.Equal(4, entry.FrameCount);
+        Assert.Equal([10, 20, 30, 40], entry.JawData.ToArray());
+
+        // EvilHop 0.11.0 stores FrameCount separately when it disagrees with JawData.Count.
+        entry.FrameCount = 2;
+        jawHost.NotifyAssetChanged(false);
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"ip_jaw_framecount_{Guid.NewGuid():N}.hip");
+        try
+        {
+            archive.Save(tempPath);
+
+            var openResult = Archive.Open(tempPath, new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            });
+            Assert.Empty(openResult.Errors);
+            Archive reloaded = openResult.Archive;
+            AssetHost reloadedJawHost = reloaded.TableManager.GetJAWHost(create: false);
+            Assert.NotNull(reloadedJawHost);
+            var reloadedJaw = Assert.IsType<JawDataTableAsset>(reloadedJawHost.EvilHopAsset);
+            JawDataTableAsset.Entry reloadedEntry = Assert.Single(reloadedJaw.Entries);
+            Assert.Equal(sound.assetID, reloadedEntry.SoundId.Value);
+            Assert.Equal(2, reloadedEntry.FrameCount);
+            Assert.Equal([10, 20, 30, 40], reloadedEntry.JawData.ToArray());
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
     #endregion
 }
