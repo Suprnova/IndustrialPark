@@ -466,24 +466,52 @@ public class RenderAdapterParityAndHelpersTests
         };
 
         // First assignment populates UV and sets alpha = 255 in-place
-        ushort first = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.25f, 0.75f);
-        Assert.Equal((ushort)0, first);
+        int first = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.25f, 0.75f);
+        Assert.Equal(0, first);
         Assert.Single(verts);
         Assert.Equal(new Vector2(0.25f, 0.75f), verts[0].TextureCoordinate);
         Assert.Equal(255, verts[0].Color.A);
 
         // Matching UV reuses existing vertex
-        ushort reused = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.25f, 0.75f);
-        Assert.Equal((ushort)0, reused);
+        int reused = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.25f, 0.75f);
+        Assert.Equal(0, reused);
         Assert.Single(verts);
 
         // Differing UV splits into a new vertex preserving position
-        ushort split = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.5f, 1.0f);
-        Assert.Equal((ushort)1, split);
+        int split = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.5f, 1.0f);
+        Assert.Equal(1, split);
         Assert.Equal(2, verts.Count);
         Assert.Equal((Vector3)verts[0].Position, (Vector3)verts[1].Position);
         Assert.Equal(new Vector2(0.5f, 1.0f), verts[1].TextureCoordinate);
         Assert.Equal(255, verts[1].Color.A);
+    }
+
+    [Fact]
+    public void MeshRenderAdapterHelpers_ResolveDtrkCornerVertex_Preserves32BitIndicesPast65535()
+    {
+        const int initialCount = ushort.MaxValue + 1; // 65,536
+        var verts = new List<VertexColoredTextured>(initialCount + 2);
+        for (int i = 0; i < initialCount; i++)
+            verts.Add(new VertexColoredTextured(new Vector3(i, 2f, 3f), Vector2.Zero, new Color(255, 255, 255, 0)));
+
+        // First assignment on vertex 0 populates UV in-place
+        int first = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.1f, 0.2f);
+        Assert.Equal(0, first);
+        Assert.Equal(initialCount, verts.Count);
+
+        // Seam split past 65,535 must return 65,536 and 65,537 without wrapping modulo 65,536
+        int split1 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.3f, 0.4f);
+        int split2 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verts, 0, 0.5f, 0.6f);
+
+        Assert.Equal(65536, split1);
+        Assert.Equal(65537, split2);
+        Assert.Equal(initialCount + 2, verts.Count);
+        Assert.Equal((Vector3)verts[0].Position, (Vector3)verts[split1].Position);
+        Assert.Equal(new Vector2(0.3f, 0.4f), verts[split1].TextureCoordinate);
+        Assert.Equal(255, verts[split1].Color.A);
+        Assert.Equal((Vector3)verts[0].Position, (Vector3)verts[split2].Position);
+        Assert.Equal(new Vector2(0.5f, 0.6f), verts[split2].TextureCoordinate);
+        Assert.Equal(255, verts[split2].Color.A);
     }
 
     [Fact]

@@ -140,13 +140,15 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(7, vertices.Count); // 4 original + 3 seam splits
         Assert.Equal(2, triangles.Count);
 
-        Assert.Equal((ushort)0, triangles[0].vertex1);
-        Assert.Equal((ushort)1, triangles[0].vertex2);
-        Assert.Equal((ushort)2, triangles[0].vertex3);
+        Assert.Equal(0, triangles[0].MaterialIndex);
+        Assert.Equal(0, triangles[0].Vertex1);
+        Assert.Equal(1, triangles[0].Vertex2);
+        Assert.Equal(2, triangles[0].Vertex3);
 
-        Assert.Equal((ushort)4, triangles[1].vertex1);
-        Assert.Equal((ushort)5, triangles[1].vertex2);
-        Assert.Equal((ushort)6, triangles[1].vertex3);
+        Assert.Equal(0, triangles[1].MaterialIndex);
+        Assert.Equal(4, triangles[1].Vertex1);
+        Assert.Equal(5, triangles[1].Vertex2);
+        Assert.Equal(6, triangles[1].Vertex3);
 
         Assert.Equal(new Vector2(1.0f, 0.0f), vertices[4].TextureCoordinate);
         Assert.Equal((Vector3)vertices[1].Position, (Vector3)vertices[4].Position);
@@ -209,10 +211,92 @@ public class EvilHopRenderAdapterGeometryTests
 
         Assert.Equal(5, vertices.Count); // 4 original + 1 seam split on vertex 0
         Assert.Equal(3, triangles.Count); // 4th triangle skipped
-        Assert.Equal((ushort)1, triangles[1].vertex1);
-        Assert.Equal((ushort)3, triangles[1].vertex2);
-        Assert.Equal((ushort)2, triangles[1].vertex3);
-        Assert.Equal((ushort)4, triangles[2].vertex1);
+        Assert.Equal(0, triangles[1].MaterialIndex);
+        Assert.Equal(1, triangles[1].Vertex1);
+        Assert.Equal(3, triangles[1].Vertex2);
+        Assert.Equal(2, triangles[1].Vertex3);
+        Assert.Equal(0, triangles[2].MaterialIndex);
+        Assert.Equal(4, triangles[2].Vertex1);
+    }
+
+    [Fact]
+    public void EvilHopDtrkRenderAdapter_BuildGeometry_AndRaycastPicking_Preserve32BitIndicesPast65535()
+    {
+        const int sourceVertexCount = ushort.MaxValue + 1; // 65,536 (valid ushort indices 0..65,535)
+        var sourceVertices = new List<System.Numerics.Vector3>(sourceVertexCount);
+        // Place vertices 0, 1, 2 near the origin so wrapped indices (0, 1, 2) would be at a completely different location
+        sourceVertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        sourceVertices.Add(new System.Numerics.Vector3(1f, 0f, 0f));
+        sourceVertices.Add(new System.Numerics.Vector3(0f, 1f, 0f));
+        for (int i = 3; i < sourceVertexCount - 3; i++)
+            sourceVertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+
+        // High-index triangle vertices placed far from the origin at X in [100, 104], Y in [200, 204], Z = 10
+        const ushort highA = ushort.MaxValue - 2; // 65,533
+        const ushort highB = ushort.MaxValue - 1; // 65,534
+        const ushort highC = ushort.MaxValue;     // 65,535
+        sourceVertices.Add(new System.Numerics.Vector3(100f, 200f, 10f));
+        sourceVertices.Add(new System.Numerics.Vector3(104f, 200f, 10f));
+        sourceVertices.Add(new System.Numerics.Vector3(100f, 204f, 10f));
+
+        var sourceTriangles = new List<DashTrackAsset.Triangle>
+        {
+            // Prime highA, highB, highC with degenerate zero-area triangles so only the split triangle can be hit by a ray
+            new() { VertexA = highA, VertexB = highA, VertexC = highA, U = System.Numerics.Vector3.Zero, V = System.Numerics.Vector3.Zero },
+            new() { VertexA = highB, VertexB = highB, VertexC = highB, U = System.Numerics.Vector3.Zero, V = System.Numerics.Vector3.Zero },
+            new() { VertexA = highC, VertexB = highC, VertexC = highC, U = System.Numerics.Vector3.Zero, V = System.Numerics.Vector3.Zero },
+            // Split all 3 corners -> indices 65,536, 65,537, 65,538 (all strictly > 65,535)
+            new()
+            {
+                VertexA = highA, VertexB = highB, VertexC = highC,
+                U = new System.Numerics.Vector3(0.25f, 0.75f, 0.25f),
+                V = new System.Numerics.Vector3(0.25f, 0.25f, 0.75f)
+            }
+        };
+
+        var (vertices, triangles, bbox) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
+
+        Assert.Equal(sourceVertexCount + 3, vertices.Count); // 65,539
+        Assert.Equal(4, triangles.Count);
+
+        Assert.Equal(new PickingTriangle(0, 65536, 65537, 65538), triangles[3]);
+        Assert.Equal(new Vector3(100f, 200f, 10f), (Vector3)vertices[65536].Position);
+        Assert.Equal(new Vector3(104f, 200f, 10f), (Vector3)vertices[65537].Position);
+        Assert.Equal(new Vector3(100f, 204f, 10f), (Vector3)vertices[65538].Position);
+        Assert.Equal(new Vector2(0.25f, 0.25f), vertices[65536].TextureCoordinate);
+        Assert.Equal(new Vector2(0.75f, 0.25f), vertices[65537].TextureCoordinate);
+        Assert.Equal(new Vector2(0.25f, 0.75f), vertices[65538].TextureCoordinate);
+        Assert.Equal(new Vector3(104f, 204f, 10f), bbox.Maximum);
+
+        // Verify EvilHopDtrkRenderAdapter builds and raycast-picks the split triangle above index 65,535
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+        var dtrk = new DashTrackAsset
+        {
+            Id = new AssetId(0x91000057u),
+            Name = "DTRK_32BIT_SEAM_SPLIT"
+        };
+        foreach (var v in sourceVertices)
+            dtrk.Vertices.Add(v);
+        foreach (var t in sourceTriangles)
+            dtrk.Triangles.Add(t);
+
+        var host = AssetHost.FromEvilHop(dtrk, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopDtrkRenderAdapter(host, dtrk, registry);
+        adapter.CalculateTransformation(null);
+
+        Assert.Equal(sourceVertexCount + 3, adapter.BuiltVertices.Count);
+        Assert.Equal(4, adapter.BuiltTriangles.Count);
+        Assert.Equal(new PickingTriangle(0, 65536, 65537, 65538), adapter.BuiltTriangles[3]);
+
+        // Ray aimed at the split triangle at (101, 201, 10) hits via adapter.GetIntersectionPosition
+        float? splitHit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(101f, 201f, 0f), Vector3.UnitZ));
+        Assert.NotNull(splitHit);
+        Assert.Equal(10f, splitHit.Value, precision: 4);
+
+        // Ray aimed at the origin triangle (0, 1, 2) must miss (confirming indices did not wrap modulo 65,536)
+        float? wrappedOriginHit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0.25f, 0.25f, -5f), Vector3.UnitZ));
+        Assert.Null(wrappedOriginHit);
     }
 
     // 2. EvilHopPointerDynaRenderAdapter & model-less EvilHopPlayerEntityRenderAdapter pyramid bounds & picking
@@ -1050,7 +1134,7 @@ public class EvilHopRenderAdapterGeometryTests
         };
         adapter.CalculateTransformation(null);
         Assert.Equal(3, adapter.BuildCount);
-        Assert.Equal((ushort)3, adapter.BuiltTriangles[0].vertex2);
+        Assert.Equal(3, adapter.BuiltTriangles[0].Vertex2);
 
         // Mutating a U coordinate invalidates signature
         dtrk.Triangles[0] = new DashTrackAsset.Triangle

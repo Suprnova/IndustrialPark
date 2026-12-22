@@ -1,6 +1,5 @@
 using EvilHop.Assets;
 using IndustrialPark.Archives;
-using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -13,7 +12,7 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
 {
     private readonly DashTrackAsset dtrk;
     private List<Vector3> vertices;
-    private List<Triangle> triangles;
+    private List<PickingTriangle> triangles;
     private int buildCount;
 
     public EvilHopDtrkRenderAdapter(AssetHost host, DashTrackAsset dtrk, GpuResourceRegistry gpuResources = null)
@@ -24,7 +23,7 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
 
     internal int BuildCount => buildCount;
     internal IReadOnlyList<Vector3> BuiltVertices => vertices;
-    internal IReadOnlyList<Triangle> BuiltTriangles => triangles;
+    internal IReadOnlyList<PickingTriangle> BuiltTriangles => triangles;
 
     private static GeometrySignature ComputeGeometrySignature(
         IReadOnlyList<System.Numerics.Vector3> sourceVertices,
@@ -100,7 +99,7 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
         return new GeometrySignature(vertexCount, triangleCount, 0, hasher.Hash1, hasher.Hash2);
     }
 
-    internal static (List<VertexColoredTextured> Vertices, List<Triangle> Triangles, BoundingBox BoundingBox) BuildGeometry(
+    internal static (List<VertexColoredTextured> Vertices, List<PickingTriangle> Triangles, BoundingBox BoundingBox) BuildGeometry(
         IReadOnlyList<System.Numerics.Vector3> sourceVertices,
         IReadOnlyList<DashTrackAsset.Triangle> sourceTriangles)
     {
@@ -132,7 +131,7 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
         }
 
         int initialVertexCount = verticesCT.Count;
-        var builtTriangles = new List<Triangle>(sourceTriangles?.Count ?? 0);
+        var builtTriangles = new List<PickingTriangle>(sourceTriangles?.Count ?? 0);
         if (sourceTriangles != null)
         {
             int sourceTriangleCount = sourceTriangles.Count;
@@ -142,12 +141,11 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
                 if (!MeshRenderAdapterHelpers.IsTriangleInRange(tri.VertexA, tri.VertexB, tri.VertexC, initialVertexCount))
                     continue;
 
-                var t = new Triangle
-                {
-                    vertex1 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexA, tri.U.X, tri.V.X),
-                    vertex2 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y),
-                    vertex3 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z)
-                };
+                var t = new PickingTriangle(
+                    0,
+                    MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexA, tri.U.X, tri.V.X),
+                    MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y),
+                    MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z));
 
                 builtTriangles.Add(t);
             }
@@ -176,7 +174,7 @@ public sealed class EvilHopDtrkRenderAdapter : EvilHopMeshRenderAdapterBase
         {
             boundingBox = new BoundingBox();
             vertices = new List<Vector3>(0);
-            triangles = new List<Triangle>(0);
+            triangles = new List<PickingTriangle>(0);
             MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
             RecordBuiltGeometry(in signature, hasDevice);
             return;

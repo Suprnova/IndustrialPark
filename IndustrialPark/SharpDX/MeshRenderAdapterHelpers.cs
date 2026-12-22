@@ -39,7 +39,7 @@ internal static class MeshRenderAdapterHelpers
         return true;
     }
 
-    public static ushort ResolveDtrkCornerVertex(
+    public static int ResolveDtrkCornerVertex(
         List<VertexColoredTextured> verticesCT,
         ushort vertexIndex,
         float u,
@@ -59,7 +59,7 @@ internal static class MeshRenderAdapterHelpers
         {
             v.TextureCoordinate.X = u;
             v.TextureCoordinate.Y = vCoord;
-            ushort splitIndex = (ushort)verticesCT.Count;
+            int splitIndex = verticesCT.Count;
             verticesCT.Add(v);
             return splitIndex;
         }
@@ -162,6 +162,79 @@ internal static class MeshRenderAdapterHelpers
         else
         {
             ReleaseOwnedMesh(gpuResources, ref registeredMesh, assetId);
+        }
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        List<VertexColoredTextured> vertices,
+        List<PickingTriangle> triangles,
+        ShaderResourceView texture)
+    {
+        UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ref registeredMesh,
+            assetId,
+            vertices != null ? CollectionsMarshal.AsSpan(vertices) : ReadOnlySpan<VertexColoredTextured>.Empty,
+            triangles != null ? CollectionsMarshal.AsSpan(triangles) : ReadOnlySpan<PickingTriangle>.Empty,
+            texture);
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        ReadOnlySpan<VertexColoredTextured> vertices,
+        ReadOnlySpan<PickingTriangle> triangles,
+        ShaderResourceView texture)
+    {
+        if (renderer?.device == null)
+            return;
+
+        if (!triangles.IsEmpty && !vertices.IsEmpty)
+        {
+            int indexCount = checked(triangles.Length * 3);
+            int[] indices = ArrayPool<int>.Shared.Rent(indexCount);
+            try
+            {
+                int writeIndex = 0;
+                for (int i = 0; i < triangles.Length; i++)
+                {
+                    var t = triangles[i];
+                    indices[writeIndex++] = t.Vertex1;
+                    indices[writeIndex++] = t.Vertex2;
+                    indices[writeIndex++] = t.Vertex3;
+                }
+
+                UploadOrReleaseTriangleListMesh(
+                    renderer,
+                    ref gpuResources,
+                    ref registeredMesh,
+                    assetId,
+                    vertices,
+                    indices.AsSpan(0, indexCount),
+                    texture);
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(indices);
+            }
+        }
+        else
+        {
+            UploadOrReleaseTriangleListMesh(
+                renderer,
+                ref gpuResources,
+                ref registeredMesh,
+                assetId,
+                vertices,
+                ReadOnlySpan<int>.Empty,
+                texture);
         }
     }
 
