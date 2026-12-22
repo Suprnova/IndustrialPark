@@ -87,14 +87,7 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
             gpuResources?.ReleaseModelIfMatches(jsp.assetID, ownedModel);
     }
 
-    public void ReleaseGpuResources()
-    {
-        cachedModel = null;
-        cachedModelRegistry = null;
-        cachedModelVersion = -1;
-        Volatile.Write(ref registeredModel, null);
-        gpuResources?.ReleaseModel(jsp.assetID);
-    }
+    public void ReleaseGpuResources() => ReleaseOwnedGpuResources();
 
     internal RenderWareModelFile ResolveModel(GpuResourceRegistry registry)
     {

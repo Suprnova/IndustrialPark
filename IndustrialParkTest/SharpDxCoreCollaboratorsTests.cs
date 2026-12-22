@@ -215,6 +215,97 @@ public class SharpDxCoreCollaboratorsTests
     }
 
     [Fact]
+    public void JspRenderAdapter_ReleaseGpuResources_OnSupersededAdapter_PreservesReplacementModel()
+    {
+        const uint assetId = 0x1010u;
+        using var gpuResources = new GpuResourceRegistry();
+
+        var originalModel = CreateDisposableModel();
+        var replacementModel = CreateDisposableModel();
+        var originalAdapter = new JspRenderAdapter(CreateStubJsp(assetId), gpuResources);
+        var replacementAdapter = new JspRenderAdapter(CreateStubJsp(assetId), gpuResources);
+
+        gpuResources.SetModel(assetId, originalModel);
+        originalAdapter.TrackCurrentModelIfUnset(gpuResources);
+        Assert.Same(originalModel, originalAdapter.ResolveModel(gpuResources));
+
+        // Supersede the registry entry with a replacement model owned by a newer adapter.
+        gpuResources.SetModel(assetId, replacementModel);
+        replacementAdapter.TrackCurrentModelIfUnset(gpuResources);
+        Assert.Empty(originalModel.meshList);
+        Assert.Same(replacementModel, gpuResources.PeekModel(assetId));
+        Assert.Single(replacementModel.meshList);
+
+        // Releasing the stale adapter through IGpuResourceOwner must not evict or dispose the replacement model.
+        int lookupsBeforeRelease = gpuResources.ModelLookupCount;
+        ((IGpuResourceOwner)originalAdapter).ReleaseGpuResources();
+
+        Assert.Same(replacementModel, gpuResources.PeekModel(assetId));
+        Assert.Single(replacementModel.meshList);
+
+        // Cached model slot on the released adapter was cleared.
+        Assert.Same(replacementModel, originalAdapter.ResolveModel(gpuResources));
+        Assert.Equal(lookupsBeforeRelease + 1, gpuResources.ModelLookupCount);
+    }
+
+    [Fact]
+    public void JspRenderAdapter_ReleaseGpuResources_WhenUnowned_ClearsCacheWithoutEvictingRegistryModel()
+    {
+        const uint assetId = 0x1011u;
+        using var gpuResources = new GpuResourceRegistry();
+
+        var unownedModel = CreateDisposableModel();
+        gpuResources.SetModel(assetId, unownedModel);
+
+        // Adapter has registeredModel == null because it never tracked or created the model.
+        var adapter = new JspRenderAdapter(CreateStubJsp(assetId), gpuResources);
+        Assert.Same(unownedModel, adapter.ResolveModel(gpuResources));
+        int lookupsBeforeRelease = gpuResources.ModelLookupCount;
+
+        ((IGpuResourceOwner)adapter).ReleaseGpuResources();
+
+        // Unowned model remains intact in the registry.
+        Assert.Same(unownedModel, gpuResources.PeekModel(assetId));
+        Assert.Single(unownedModel.meshList);
+
+        // Adapter's cached model slot was cleared so the next ResolveModel queries the registry again.
+        Assert.Same(unownedModel, adapter.ResolveModel(gpuResources));
+        Assert.Equal(lookupsBeforeRelease + 1, gpuResources.ModelLookupCount);
+    }
+
+    [Fact]
+    public void JspRenderAdapter_ReleaseGpuResources_OnOwningAdapter_DisposesClearsCacheAndIsIdempotent()
+    {
+        const uint assetId = 0x1012u;
+        using var gpuResources = new GpuResourceRegistry();
+
+        var ownedModel = CreateDisposableModel();
+        gpuResources.SetModel(assetId, ownedModel);
+
+        var adapter = new JspRenderAdapter(CreateStubJsp(assetId), gpuResources);
+        adapter.TrackCurrentModelIfUnset(gpuResources);
+        Assert.Same(ownedModel, adapter.ResolveModel(gpuResources));
+        int lookupsBeforeRelease = gpuResources.ModelLookupCount;
+
+        // First release disposes the owned model, removes it from the registry, and clears the cached slot.
+        ((IGpuResourceOwner)adapter).ReleaseGpuResources();
+
+        Assert.Empty(ownedModel.meshList);
+        Assert.Null(gpuResources.PeekModel(assetId));
+        Assert.Null(adapter.ResolveModel(gpuResources));
+        Assert.Equal(lookupsBeforeRelease + 1, gpuResources.ModelLookupCount);
+
+        // Registering a subsequent model and calling ReleaseGpuResources again must be idempotent and leave it intact.
+        var subsequentModel = CreateDisposableModel();
+        gpuResources.SetModel(assetId, subsequentModel);
+
+        ((IGpuResourceOwner)adapter).ReleaseGpuResources();
+
+        Assert.Same(subsequentModel, gpuResources.PeekModel(assetId));
+        Assert.Single(subsequentModel.meshList);
+    }
+
+    [Fact]
     public void CameraProjectionCache_TracksDirtyInvalidationAndBitExactOverrides()
     {
         var cache = new CameraProjectionCache();
