@@ -36,7 +36,7 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
         }
     }
 
-    private Archive SaveAndReload(Archive archive, string fileName, bool allowUnsupportedRawImage = false)
+    private Archive SaveAndReload(Archive archive, string fileName)
     {
         string path = Path.Combine(tempRoot, fileName);
         archive.Save(path, createBackup: false);
@@ -47,14 +47,7 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
             ResolveUnknownGame = archive.Game == GameVersion.Incredibles ? _ => GameVersion.Incredibles : null
         });
         Assert.NotNull(result.Archive);
-        if (allowUnsupportedRawImage)
-            Assert.All(result.Errors, e =>
-            {
-                Assert.Equal(ErrorReason.NotImplemented, e.reason);
-                Assert.Equal(AssetType.RawImage, e.assetType.AssetType);
-            });
-        else
-            Assert.Empty(result.Errors);
+        Assert.Empty(result.Errors);
         return result.Archive;
     }
 
@@ -361,7 +354,7 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
         Assert.True(rawHost.TrySetPayloadBytes(mutatedRaw));
         Assert.True(binkHost.TrySetPayloadBytes(mutatedBink));
 
-        var reloaded = SaveAndReload(archive, "payload_roundtrip.hip", allowUnsupportedRawImage: true);
+        var reloaded = SaveAndReload(archive, "payload_roundtrip.hip");
 
         Assert.True(reloaded.TryGetHost(rawHost.AssetID, out var reloadedRaw));
         Assert.True(reloadedRaw.HasBackingPayloadAsset);

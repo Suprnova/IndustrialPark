@@ -83,7 +83,8 @@ public static class AssetService
             }
         }
 
-        if ((newAsset is AssetGeneric or DynaGeneric) && error.reason == ErrorReason.NoError)
+        if (newAsset is DynaGeneric or AssetGeneric and not IPayloadBackedAsset { BackingPayloadAsset: not null } &&
+            error.reason == ErrorReason.NoError)
             error.reason = ErrorReason.NotImplemented;
 
         return newAsset;
