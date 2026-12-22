@@ -170,16 +170,16 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < crdtCount; i++)
         {
-            var pipt = new AssetPIPT($"PIPT_{i:D4}")
+            var sgrp = new AssetSGRP($"SGRP_{i:D4}")
             {
                 Entries =
                 [
-                    new PipeInfoBFBB(GameVersion.BFBB) { Model = sharedRefA },
-                    new PipeInfoBFBB(GameVersion.BFBB) { Model = 0x30000000u + (uint)i },
-                    new PipeInfoBFBB(GameVersion.BFBB) { Model = sharedRefB },
+                    new SoundGroupInfo(sharedRefA),
+                    new SoundGroupInfo(0x30000000u + (uint)i),
+                    new SoundGroupInfo(sharedRefB),
                 ],
             };
-            assets[idx++] = pipt;
+            assets[idx++] = sgrp;
         }
 
         return assets;
@@ -277,33 +277,33 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.False(jsp.HasReference(oldId));
         Assert.True(jsp.HasReference(newId));
 
-        // AssetPIPT (nested GenericAssetDataContainer array)
-        var pipt = new AssetPIPT("PIPT_TEST")
+        // AssetSGRP (nested GenericAssetDataContainer array)
+        var sgrp = new AssetSGRP("SGRP_TEST")
         {
             Entries =
             [
-                new PipeInfoBFBB(GameVersion.BFBB) { Model = oldId },
-                new PipeInfoBFBB(GameVersion.BFBB) { Model = otherId },
+                new SoundGroupInfo(oldId),
+                new SoundGroupInfo(otherId),
             ],
         };
 
-        pipt.SetGame(GameVersion.Incredibles);
-        Assert.Equal(GameVersion.Incredibles, pipt.game);
-        Assert.Equal(GameVersion.Incredibles, pipt.Entries[0].game);
+        sgrp.SetGame(GameVersion.Incredibles);
+        Assert.Equal(GameVersion.Incredibles, sgrp.game);
+        Assert.Equal(GameVersion.Incredibles, sgrp.Entries[0].game);
 
-        Assert.True(pipt.HasReference(oldId));
-        Assert.True(pipt.HasReference(otherId));
-        Assert.False(pipt.HasReference(missingId));
+        Assert.True(sgrp.HasReference(oldId));
+        Assert.True(sgrp.HasReference(otherId));
+        Assert.False(sgrp.HasReference(missingId));
 
-        List<uint> piptHierarchy = pipt.GetHierarchy();
-        Assert.Contains(oldId, piptHierarchy);
-        Assert.Contains(otherId, piptHierarchy);
-        Assert.Equal(piptHierarchy.Count, new HashSet<uint>(piptHierarchy).Count);
+        List<uint> sgrpHierarchy = sgrp.GetHierarchy();
+        Assert.Contains(oldId, sgrpHierarchy);
+        Assert.Contains(otherId, sgrpHierarchy);
+        Assert.Equal(sgrpHierarchy.Count, new HashSet<uint>(sgrpHierarchy).Count);
 
-        Assert.True(pipt.ReplaceReferences(oldId, newId));
-        Assert.Equal(newId, (uint)pipt.Entries[0].Model);
-        Assert.False(pipt.HasReference(oldId));
-        Assert.True(pipt.HasReference(newId));
+        Assert.True(sgrp.ReplaceReferences(oldId, newId));
+        Assert.Equal(newId, (uint)sgrp.Entries[0].Sound);
+        Assert.False(sgrp.HasReference(oldId));
+        Assert.True(sgrp.HasReference(newId));
     }
 
     [Fact]

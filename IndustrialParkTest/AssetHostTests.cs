@@ -103,7 +103,7 @@ public sealed class AssetHostTests
             platform,
             _ => false,
             AssetTemplate.Fogger_GoofyGoober,
-            "TEST_FOGGER")[0];
+            "TEST_FOGGER").Single(h => h.AssetType == AssetType.Dynamic);
         var tssmRecord = templateHost.ToAssetRecord(GameVersion.TSSM, platform);
 
         var tssmHost = AssetHost.FromRecord(

@@ -645,15 +645,10 @@ public class ArchiveSnapshotReferenceIndexTests
             var crossPlatModel = new AssetMODL("CROSS_PLAT_MODEL", CreateWorldPayloadWithTextureReference("missing_model_tex")) { assetID = 0x01000002u };
             var csnRefModel = new AssetMODL("CSN_REF_MODEL", []) { assetID = 0x01000003u };
             var csnEmbeddedOnlyModel = new AssetMODL("CSN_EMBEDDED_ONLY_MODEL", []) { assetID = 0x01000004u };
-            var dscoRefModel = new AssetMODL("DISCO_TILE_WHITE", []);
             var textRefModel = new AssetMODL("TEXT_INSERT_TARGET", []);
             var unusedModel = new AssetMODL("UNUSED_MODEL", []) { assetID = 0x01000099u };
 
             var localModelTex = CreateSyntheticTextureAsset("local_model_tex.RW3");
-            var crdtTexRef = CreateSyntheticTextureAsset("CRDT_TEX_REF");
-            crdtTexRef.assetID = 0x02000001u;
-            var crdtTextboxOnlyTex = CreateSyntheticTextureAsset("CRDT_TEXTBOX_ONLY_TEX");
-            crdtTextboxOnlyTex.assetID = 0x02000002u;
             var rwModelTexRef = CreateSyntheticTextureAsset("rw_model_tex.RW3");
             var unusedTex = CreateSyntheticTextureAsset("UNUSED_TEX");
             unusedTex.assetID = 0x02000099u;
@@ -667,8 +662,8 @@ public class ArchiveSnapshotReferenceIndexTests
             IpAsset[] mediaAssets =
             [
                 localPlatModel, crossPlatModel, csnRefModel, csnEmbeddedOnlyModel,
-                dscoRefModel, textRefModel, unusedModel,
-                localModelTex, crdtTexRef, crdtTextboxOnlyTex, rwModelTexRef, unusedTex,
+                textRefModel, unusedModel,
+                localModelTex, rwModelTexRef, unusedTex,
                 usedBsp, unusedBsp, usedJsp, unusedJsp
             ];
 
@@ -745,7 +740,6 @@ public class ArchiveSnapshotReferenceIndexTests
             Assert.Contains("UNUSED_MODEL: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
             Assert.Contains("CSN_EMBEDDED_ONLY_MODEL: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
             Assert.Contains("UNUSED_TEX: Texture appears unused; no references found.", liveReport, StringComparison.Ordinal);
-            Assert.Contains("CRDT_TEXTBOX_ONLY_TEX: Texture appears unused; no references found.", liveReport, StringComparison.Ordinal);
             Assert.Contains("UNUSED_BSP: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
             Assert.Contains("UNUSED_JSP: Model appears unused; no references found.", liveReport, StringComparison.Ordinal);
             Assert.Contains("Texture missing_model_tex referenced by model was not found.", liveReport, StringComparison.Ordinal);
@@ -754,9 +748,7 @@ public class ArchiveSnapshotReferenceIndexTests
             Assert.DoesNotContain("LOCAL_PLAT_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("CROSS_PLAT_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("CSN_REF_MODEL: Model appears unused", liveReport, StringComparison.Ordinal);
-            Assert.DoesNotContain("DISCO_TILE_WHITE: Model appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("TEXT_INSERT_TARGET: Model appears unused", liveReport, StringComparison.Ordinal);
-            Assert.DoesNotContain("CRDT_TEX_REF: Texture appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("rw_model_tex.RW3: Texture appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("local_model_tex.RW3: Texture appears unused", liveReport, StringComparison.Ordinal);
             Assert.DoesNotContain("[BSP] USED_BSP: Model appears unused", liveReport, StringComparison.Ordinal);

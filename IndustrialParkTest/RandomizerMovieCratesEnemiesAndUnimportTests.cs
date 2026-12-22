@@ -36,7 +36,8 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, $"{game}_crates.hip");
         var outputPath = Path.Combine(tempRoot, $"{game}_crates_out.hip");
 
-        var crateHost = AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Wood_Crate, "TEST_WOOD_CRATE")[0];
+        var crateHost = AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Wood_Crate, "TEST_WOOD_CRATE")
+            .Single(h => h.AssetType == AssetType.Dynamic);
         var crate = CreateRawAssetFromHost(crateHost, game, Platform.GameCube);
         // Pre-populate MINF so ImportCrateType(..., unimport: false) does not require external EditorFiles.
         var hoverMinf = new AssetMINF($"{EnemySupplyCrateType.crate_hover_bind}.MINF");
@@ -70,7 +71,8 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         // Case 1: Flinger_Desert >= 0 includes flinger_v1_bind in chooseFrom and randomizes it to spinner_v1_bind.
         var includePath = Path.Combine(tempRoot, $"{game}_flinger_include.hip");
         var flinger1 = CreateRawAssetFromHost(
-            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_INC")[0],
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_INC")
+                .Single(h => h.AssetType == AssetType.Dynamic),
             game,
             Platform.GameCube);
         var spinnerMinf = new AssetMINF($"{EnemyStandardType.spinner_v1_bind}.MINF");
@@ -87,7 +89,8 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         // Case 2: Flinger_Desert < 0 excludes flinger_v1_bind from chooseFrom, leaving it untouched.
         var excludePath = Path.Combine(tempRoot, $"{game}_flinger_exclude.hip");
         var flinger2 = CreateRawAssetFromHost(
-            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_EXC")[0],
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Flinger_Desert, "TEST_FLINGER_EXC")
+                .Single(h => h.AssetType == AssetType.Dynamic),
             game,
             Platform.GameCube);
         WriteSyntheticHip(excludePath, game, Platform.GameCube, [flinger2, spinnerMinf]);
@@ -103,7 +106,8 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         // Case 3: Flinger_Desert > 0 as sole target weight selects flinger_v1_bind for eligible enemies.
         var targetPath = Path.Combine(tempRoot, $"{game}_flinger_target.hip");
         var fogger = CreateRawAssetFromHost(
-            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Fogger_GoofyGoober, "TEST_FOGGER")[0],
+            AssetFactory.GenerateTemplateHosts(game, Platform.GameCube, _ => false, AssetTemplate.Fogger_GoofyGoober, "TEST_FOGGER")
+                .Single(h => h.AssetType == AssetType.Dynamic),
             game,
             Platform.GameCube);
         var flingerMinf = new AssetMINF($"{EnemyStandardType.flinger_v1_bind}.MINF");
