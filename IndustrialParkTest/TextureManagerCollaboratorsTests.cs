@@ -430,26 +430,118 @@ public class TextureManagerCollaboratorsTests
         Assert.Same(dualTex, sub.DualTextureMap);
         Assert.Same(jspDualTex, sub.JspDualTextureMap);
 
-        // ClearPending clears pending names and removal flag without touching updateDepth.
-        batcher.MarkPendingRemoval();
+        // ClearPending clears pending replacements and removals without touching updateDepth.
+        batcher.RecordRemoval("removed_tex", initialTex);
         Assert.True(batcher.HasPendingRemovals);
+        Assert.True(batcher.HasPendingChanges);
         batcher.ClearPending();
         Assert.False(batcher.HasPendingNames);
         Assert.False(batcher.HasPendingRemovals);
+        Assert.False(batcher.HasPendingChanges);
         Assert.Equal(1, batcher.UpdateDepth);
 
-        // ConsumePendingRemovals resets flag once, and Reset clears updateDepth as well.
-        batcher.MarkPendingRemoval();
-        Assert.True(batcher.ConsumePendingRemovals());
-        Assert.False(batcher.ConsumePendingRemovals());
-
+        // Reset clears pending replacements, removals, and updateDepth.
         batcher.Begin();
         batcher.RecordReplacement("base_diff", initialTex);
-        batcher.MarkPendingRemoval();
+        batcher.RecordRemoval("removed_tex", initialTex);
         batcher.Reset();
         Assert.False(batcher.IsBatching);
         Assert.Equal(0, batcher.UpdateDepth);
         Assert.False(batcher.HasPendingNames);
         Assert.False(batcher.HasPendingRemovals);
+        Assert.False(batcher.HasPendingChanges);
+    }
+
+    [Fact]
+    public void TextureUpdateBatcher_ReconcilesSameNameTransitions_AndEnumeratesWithoutBoxing()
+    {
+        var batcher = new TextureUpdateBatcher();
+        using var tex1 = new FakeShaderResourceView(4100);
+        using var tex2 = new FakeShaderResourceView(4101);
+        using var tex3 = new FakeShaderResourceView(4102);
+
+        // Replace then remove: pending replacement cleared, pending removal recorded.
+        batcher.RecordReplacement("same_a", tex1);
+        Assert.True(batcher.HasPendingNames);
+        Assert.False(batcher.HasPendingRemovals);
+
+        batcher.RecordRemoval("same_a", tex1);
+        Assert.False(batcher.HasPendingNames);
+        Assert.True(batcher.HasPendingRemovals);
+        Assert.False(batcher.ContainsPendingName("same_a"));
+
+        // Remove then replace: pending removal cleared, pending replacement recorded.
+        batcher.RecordReplacement("same_a", tex2);
+        Assert.True(batcher.HasPendingNames);
+        Assert.False(batcher.HasPendingRemovals);
+        Assert.True(batcher.ContainsPendingName("same_a"));
+
+        // Distinct names coexist in both dictionaries.
+        batcher.RecordRemoval("removed_b", tex3);
+        Assert.True(batcher.HasPendingNames);
+        Assert.True(batcher.HasPendingRemovals);
+
+        int replaceCount = 0;
+        using (var replacements = batcher.GetPendingReplacementsEnumerator())
+        {
+            while (replacements.MoveNext())
+            {
+                Assert.Equal("same_a", replacements.Current.Key);
+                Assert.Same(tex2, replacements.Current.Value);
+                replaceCount++;
+            }
+        }
+        Assert.Equal(1, replaceCount);
+
+        int removalCount = 0;
+        using (var removals = batcher.GetPendingRemovalsEnumerator())
+        {
+            while (removals.MoveNext())
+            {
+                Assert.Equal("removed_b", removals.Current.Key);
+                Assert.Same(tex3, removals.Current.Value);
+                removalCount++;
+            }
+        }
+        Assert.Equal(1, removalCount);
+    }
+
+    [Fact]
+    public void TextureSubsetIndex_TryApplyBatch_DispatchesRemovalsAndReplacementsOnceAndRejectsNonRegistry()
+    {
+        var index = new TextureSubsetIndex();
+        var catalog = new TextureCatalog();
+        var retirementTracker = new TextureRetirementTracker();
+        var batcher = new TextureUpdateBatcher();
+
+        using var whiteDefault = new FakeShaderResourceView(4200);
+        using var oldTex = new FakeShaderResourceView(4201);
+        using var newTex = new FakeShaderResourceView(4202);
+        using var removedTex = new FakeShaderResourceView(4203);
+
+        var subReplace = new SharpSubSet(0, 3, oldTex, Vector4.One, "batch_replace");
+        var subRemove = new SharpSubSet(0, 3, removedTex, Vector4.One, "batch_remove");
+        var subUnrelated = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "batch_unrelated");
+
+        var registry = new ModelMeshRegistry();
+        registry.Track(CreateMesh(subReplace, subRemove, subUnrelated));
+
+        catalog.Set("batch_replace", newTex, out _);
+        retirementTracker.TrackAssignment(hadOld: false, oldTexture: null, newTexture: newTex, defaultWhiteTexture: whiteDefault);
+        batcher.RecordReplacement("batch_replace", newTex);
+        batcher.RecordRemoval("batch_remove", removedTex);
+
+        // Non-ModelMeshRegistry returns false so caller can run fallback.
+        var plainSet = new HashSet<SharpMesh> { CreateMesh(new SharpSubSet(0, 3, whiteDefault, Vector4.One, "batch_replace")) };
+        Assert.False(index.TryApplyBatch(plainSet, batcher, catalog, retirementTracker, whiteDefault));
+        Assert.Equal(0, index.RebuildCount);
+
+        // ModelMeshRegistry builds index once and updates only affected subsets.
+        Assert.True(index.TryApplyBatch(registry, batcher, catalog, retirementTracker, whiteDefault));
+        Assert.Equal(1, index.RebuildCount);
+        Assert.Equal(2, index.SubsetsTouchedCount);
+        Assert.Same(newTex, subReplace.DiffuseMap);
+        Assert.Same(whiteDefault, subRemove.DiffuseMap);
+        Assert.Same(whiteDefault, subUnrelated.DiffuseMap);
     }
 }

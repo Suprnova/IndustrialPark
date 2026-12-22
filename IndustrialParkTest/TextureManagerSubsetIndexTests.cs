@@ -640,4 +640,393 @@ public class TextureManagerSubsetIndexTests
         for (int i = ops; i < textureCount; i++)
             initialViews[i].Dispose();
     }
+
+    private sealed class PlainSetRenderContext : IRenderContext
+    {
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+        public HashSet<SharpMesh> Meshes { get; } = [];
+        public ISet<SharpMesh> TrackedMeshes => Meshes;
+        public AssetFOG Fog { get; set; }
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+        public void CalculateTransformation(IRenderableAsset asset) { }
+        public void CalculateTransformation(IAssetRenderAdapter adapter) { }
+        public void SetupAsset(ISetupableAsset asset) { }
+        public void SetupAsset(Action<SharpRenderer> setupAction) { }
+    }
+
+    [Fact]
+    public void BatchedReplaceAndDispose_UsesSubsetIndexAcrossAllFourSlots_WithoutReapplyOrExtraRebuild()
+    {
+        using var whiteDefault = new FakeShaderResourceView(8000);
+        using var diff1 = new FakeShaderResourceView(8001);
+        using var lm1 = new FakeShaderResourceView(8002);
+        using var lm2 = new FakeShaderResourceView(8003);
+        using var dual1 = new FakeShaderResourceView(8004);
+        using var dual2 = new FakeShaderResourceView(8005);
+        using var jspDual1 = new FakeShaderResourceView(8006);
+        using var jspDual2 = new FakeShaderResourceView(8007);
+        using var unrelatedTex = new FakeShaderResourceView(8008);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var targetSub = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "b_diff")
+        {
+            LightmapName = "b_lm",
+            DualTextureEffect = CreateDualEffect("b_dual"),
+            JspDualTextureEffect = CreateDualEffect("b_jsp_dual")
+        };
+
+        bool reboundBeforeDispose = false;
+        using var diff2 = new FakeShaderResourceView(8009, () =>
+        {
+            reboundBeforeDispose = ReferenceEquals(targetSub.DiffuseMap, whiteDefault);
+        });
+
+        ctx.Registry.Track(CreateMesh(targetSub));
+        for (int i = 0; i < 40; i++)
+            ctx.Registry.Track(CreateMesh(new SharpSubSet(0, 3, unrelatedTex, Vector4.One, $"b_unrelated_{i}")));
+
+        // Warm up the index once.
+        manager.ReplaceTexture("b_unrelated_0", unrelatedTex);
+        int rebuildsBefore = manager.SubsetIndexRebuildCount;
+        int reapplyBefore = manager.ReapplyTexturesCallCount;
+        int touchedBefore = manager.IndexedSubsetsTouchedCount;
+
+        // Batched initial bind across all four slots.
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("b_diff", diff1);
+        manager.ReplaceTexture("b_lm", lm1);
+        manager.ReplaceTexture("b_dual", dual1);
+        manager.ReplaceTexture("b_jsp_dual", jspDual1);
+        Assert.Same(whiteDefault, targetSub.DiffuseMap);
+        manager.EndTextureUpdates();
+
+        Assert.Same(diff1, targetSub.DiffuseMap);
+        Assert.Same(lm1, targetSub.Lightmap);
+        Assert.Same(dual1, targetSub.DualTextureMap);
+        Assert.Same(jspDual1, targetSub.JspDualTextureMap);
+        Assert.Equal(rebuildsBefore, manager.SubsetIndexRebuildCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+        Assert.Equal(touchedBefore + 4, manager.IndexedSubsetsTouchedCount);
+
+        // Batched replacement disposes old views after rebinding.
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("b_diff", diff2);
+        manager.ReplaceTexture("b_lm", lm2);
+        manager.ReplaceTexture("b_dual", dual2);
+        manager.ReplaceTexture("b_jsp_dual", jspDual2);
+        Assert.False(diff1.IsDisposed);
+        manager.EndTextureUpdates();
+
+        Assert.Same(diff2, targetSub.DiffuseMap);
+        Assert.Same(lm2, targetSub.Lightmap);
+        Assert.Same(dual2, targetSub.DualTextureMap);
+        Assert.Same(jspDual2, targetSub.JspDualTextureMap);
+        Assert.True(diff1.IsDisposed);
+        Assert.True(lm1.IsDisposed);
+        Assert.True(dual1.IsDisposed);
+        Assert.True(jspDual1.IsDisposed);
+        Assert.Equal(rebuildsBefore, manager.SubsetIndexRebuildCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+        Assert.Equal(touchedBefore + 8, manager.IndexedSubsetsTouchedCount);
+
+        // Batched disposal rebinds all four slots before disposing GPU views, with zero ReapplyTextures calls.
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("b_diff");
+        manager.DisposeTexture("b_lm");
+        manager.DisposeTexture("b_dual");
+        manager.DisposeTexture("b_jsp_dual");
+        Assert.False(diff2.IsDisposed);
+        manager.EndTextureUpdates();
+
+        Assert.True(reboundBeforeDispose);
+        Assert.Same(whiteDefault, targetSub.DiffuseMap);
+        Assert.Same(whiteDefault, targetSub.Lightmap);
+        Assert.Null(targetSub.DualTextureMap);
+        Assert.Null(targetSub.JspDualTextureMap);
+        Assert.True(diff2.IsDisposed);
+        Assert.True(lm2.IsDisposed);
+        Assert.True(dual2.IsDisposed);
+        Assert.True(jspDual2.IsDisposed);
+        Assert.False(whiteDefault.IsDisposed);
+        Assert.Equal(rebuildsBefore, manager.SubsetIndexRebuildCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+        Assert.Equal(touchedBefore + 12, manager.IndexedSubsetsTouchedCount);
+    }
+
+    [Fact]
+    public void BatchedMixedSameNameTransitions_ReconcileReplaceThenDisposeAndDisposeThenReplace()
+    {
+        using var whiteDefault = new FakeShaderResourceView(8100);
+        using var initialA = new FakeShaderResourceView(8101);
+        using var tempA = new FakeShaderResourceView(8102);
+        using var initialB = new FakeShaderResourceView(8103);
+        using var finalB = new FakeShaderResourceView(8104);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "mix_a");
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "mix_b");
+        ctx.Registry.Track(CreateMesh(subA, subB));
+
+        manager.ReplaceTexture("mix_a", initialA);
+        manager.ReplaceTexture("mix_b", initialB);
+        int reapplyBefore = manager.ReapplyTexturesCallCount;
+
+        // Nested batch: mix_a is replaced then disposed; mix_b is disposed then replaced.
+        manager.BeginTextureUpdates();
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("mix_a", tempA);
+        manager.DisposeTexture("mix_a");
+        manager.DisposeTexture("mix_b");
+        manager.ReplaceTexture("mix_b", finalB);
+        manager.EndTextureUpdates();
+
+        // Inner EndTextureUpdates must not flush yet.
+        Assert.Same(initialA, subA.DiffuseMap);
+        Assert.Same(initialB, subB.DiffuseMap);
+        Assert.False(initialA.IsDisposed);
+        Assert.False(tempA.IsDisposed);
+        Assert.False(initialB.IsDisposed);
+
+        manager.EndTextureUpdates();
+
+        Assert.Same(whiteDefault, subA.DiffuseMap);
+        Assert.True(initialA.IsDisposed);
+        Assert.True(tempA.IsDisposed);
+        Assert.Same(finalB, subB.DiffuseMap);
+        Assert.True(initialB.IsDisposed);
+        Assert.False(finalB.IsDisposed);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+    }
+
+    [Fact]
+    public void BatchedRemovals_SharedShaderResourceView_EvaluatesRefCountAtFlushTime()
+    {
+        using var whiteDefault = new FakeShaderResourceView(8200);
+        using var sharedSrv = new FakeShaderResourceView(8201);
+        using var sharedSrv2 = new FakeShaderResourceView(8202);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "bshared_a");
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "bshared_b");
+        var subC = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "bshared_c");
+        var subD = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "bshared_d");
+        ctx.Registry.Track(CreateMesh(subA, subB, subC, subD));
+
+        manager.ReplaceTexture("bshared_a", sharedSrv);
+        manager.ReplaceTexture("bshared_b", sharedSrv);
+        manager.ReplaceTexture("bshared_c", sharedSrv2);
+        manager.ReplaceTexture("bshared_d", sharedSrv2);
+
+        // Removing only one of two names sharing sharedSrv keeps sharedSrv alive and subB bound.
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("bshared_a");
+        manager.EndTextureUpdates();
+
+        Assert.Same(whiteDefault, subA.DiffuseMap);
+        Assert.Same(sharedSrv, subB.DiffuseMap);
+        Assert.False(sharedSrv.IsDisposed);
+
+        // Removing both names sharing sharedSrv2 in the same batch drops refcount to 0 at flush time.
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("bshared_c");
+        manager.DisposeTexture("bshared_d");
+        manager.EndTextureUpdates();
+
+        Assert.Same(whiteDefault, subC.DiffuseMap);
+        Assert.Same(whiteDefault, subD.DiffuseMap);
+        Assert.True(sharedSrv2.IsDisposed);
+
+        // Removing final name for sharedSrv disposes it.
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("bshared_b");
+        manager.EndTextureUpdates();
+
+        Assert.Same(whiteDefault, subB.DiffuseMap);
+        Assert.True(sharedSrv.IsDisposed);
+    }
+
+    [Fact]
+    public void BatchedRemovals_PreservesUnrelatedAnimatedSubsets_AndClearsRemovedAnimatedFrame()
+    {
+        using var whiteDefault = new FakeShaderResourceView(8300);
+        using var baseKeep = new FakeShaderResourceView(8301);
+        using var frameKeep = new FakeShaderResourceView(8302);
+        using var baseReset = new FakeShaderResourceView(8303);
+        using var frameRemove = new FakeShaderResourceView(8304);
+        using var unrelatedRemove = new FakeShaderResourceView(8305);
+
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var keepAnimSub = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "keep_base");
+        var resetAnimSub = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "reset_base");
+        var otherSub = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "other_remove");
+        ctx.Registry.Track(CreateMesh(keepAnimSub, resetAnimSub, otherSub));
+
+        manager.ReplaceTexture("keep_base", baseKeep);
+        manager.ReplaceTexture("keep_frame", frameKeep);
+        manager.ReplaceTexture("reset_base", baseReset);
+        manager.ReplaceTexture("remove_frame", frameRemove);
+        manager.ReplaceTexture("other_remove", unrelatedRemove);
+
+        manager.SetTextureForAnimation("keep_base", "keep_frame");
+        manager.SetTextureForAnimation("reset_base", "remove_frame");
+
+        int rebuildsBefore = manager.SubsetIndexRebuildCount;
+        int reapplyBefore = manager.ReapplyTexturesCallCount;
+
+        manager.BeginTextureUpdates();
+        manager.DisposeTexture("other_remove");
+        manager.DisposeTexture("remove_frame");
+        manager.EndTextureUpdates();
+
+        // Unrelated animated subset must stay animated and bound to frameKeep.
+        Assert.Equal("keep_frame", keepAnimSub.AnimatedTextureName);
+        Assert.Same(frameKeep, keepAnimSub.DiffuseMap);
+
+        // Subset animated to removed frame clears AnimatedTextureName and restores baseReset.
+        Assert.Null(resetAnimSub.AnimatedTextureName);
+        Assert.Same(baseReset, resetAnimSub.DiffuseMap);
+        Assert.True(frameRemove.IsDisposed);
+
+        Assert.Same(whiteDefault, otherSub.DiffuseMap);
+        Assert.True(unrelatedRemove.IsDisposed);
+        Assert.Equal(rebuildsBefore, manager.SubsetIndexRebuildCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+    }
+
+    [Fact]
+    public void BatchedUpdates_NonModelMeshRegistryFallback_UsesApplyPendingMeshesForReplacementsAndReapplyForRemovals()
+    {
+        using var whiteDefault = new FakeShaderResourceView(8400);
+        using var texA1 = new FakeShaderResourceView(8401);
+        using var texA2 = new FakeShaderResourceView(8402);
+        using var texB1 = new FakeShaderResourceView(8403);
+
+        var ctx = new PlainSetRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var subA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "fb_a");
+        var subB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "fb_b");
+        ctx.Meshes.Add(CreateMesh(subA, subB));
+
+        // Replacements-only batch uses ApplyPendingMeshes without calling ReapplyTextures.
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("fb_a", texA1);
+        manager.ReplaceTexture("fb_b", texB1);
+        manager.EndTextureUpdates();
+
+        Assert.Same(texA1, subA.DiffuseMap);
+        Assert.Same(texB1, subB.DiffuseMap);
+        Assert.Equal(0, manager.ReapplyTexturesCallCount);
+
+        // Mixed batch with a removal falls back to ReapplyTextures on non-ModelMeshRegistry.
+        manager.BeginTextureUpdates();
+        manager.ReplaceTexture("fb_a", texA2);
+        manager.DisposeTexture("fb_b");
+        manager.EndTextureUpdates();
+
+        Assert.Same(texA2, subA.DiffuseMap);
+        Assert.Same(whiteDefault, subB.DiffuseMap);
+        Assert.True(texA1.IsDisposed);
+        Assert.True(texB1.IsDisposed);
+        Assert.Equal(1, manager.ReapplyTexturesCallCount);
+    }
+
+    [Fact]
+    public void BatchedIndexedOperations_AllocateZeroBytesAfterWarmup()
+    {
+        const int meshCount = 200;
+        const int subsetsPerMesh = 4;
+        const int textureCount = 100;
+        const int batchSize = 20;
+
+        using var whiteDefault = new FakeShaderResourceView(9000);
+        var ctx = new RegistryRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(ctx, () => []);
+
+        var names = new string[textureCount];
+        var initialViews = new FakeShaderResourceView[textureCount];
+        var warmupReplaceViews = new FakeShaderResourceView[batchSize];
+        var timedReplaceViews = new FakeShaderResourceView[batchSize];
+
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < textureCount; i++)
+        {
+            names[i] = $"batch_alloc_tex_{i:D3}";
+            initialViews[i] = new FakeShaderResourceView(9100 + i);
+            manager.ReplaceTexture(names[i], initialViews[i]);
+        }
+        manager.EndTextureUpdates();
+
+        for (int i = 0; i < batchSize; i++)
+        {
+            warmupReplaceViews[i] = new FakeShaderResourceView(9300 + i);
+            timedReplaceViews[i] = new FakeShaderResourceView(9400 + i);
+        }
+
+        for (int m = 0; m < meshCount; m++)
+        {
+            var subs = new SharpSubSet[subsetsPerMesh];
+            for (int s = 0; s < subsetsPerMesh; s++)
+            {
+                int ti = (m * subsetsPerMesh + s) % textureCount;
+                subs[s] = new SharpSubSet(0, 3, initialViews[ti], Vector4.One, names[ti]);
+            }
+            ctx.Registry.Track(CreateMesh(subs));
+        }
+
+        // Warmup subset index, pending replacement/removal dictionaries, and retiredScratch capacity.
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < batchSize; i++)
+            manager.ReplaceTexture(names[i], warmupReplaceViews[i]);
+        manager.EndTextureUpdates();
+
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < batchSize; i++)
+            manager.DisposeTexture(names[textureCount - 1 - i]);
+        manager.EndTextureUpdates();
+
+        // 1. Batched replace must allocate 0 bytes.
+        long replaceBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < batchSize; i++)
+            manager.ReplaceTexture(names[i], timedReplaceViews[i]);
+        manager.EndTextureUpdates();
+        long replaceAllocated = GC.GetAllocatedBytesForCurrentThread() - replaceBefore;
+        Assert.Equal(0, replaceAllocated);
+
+        // 2. Batched dispose must allocate 0 bytes.
+        long disposeBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < batchSize; i++)
+            manager.DisposeTexture(names[i]);
+        manager.EndTextureUpdates();
+        long disposeAllocated = GC.GetAllocatedBytesForCurrentThread() - disposeBefore;
+        Assert.Equal(0, disposeAllocated);
+
+        Assert.Equal(0, manager.ReapplyTexturesCallCount);
+
+        for (int i = batchSize; i < textureCount - batchSize; i++)
+            initialViews[i].Dispose();
+    }
 }

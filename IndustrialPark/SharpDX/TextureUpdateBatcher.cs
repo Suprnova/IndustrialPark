@@ -7,13 +7,14 @@ namespace IndustrialPark;
 internal sealed class TextureUpdateBatcher
 {
     private readonly TextureReplacementBatch<ShaderResourceView> pendingBatch = new();
-    private bool hasPendingRemovals;
+    private readonly Dictionary<string, ShaderResourceView> pendingRemovals = new();
     private int updateDepth;
 
     public bool IsBatching => updateDepth != 0;
     public int UpdateDepth => updateDepth;
     public bool HasPendingNames => pendingBatch.HasPendingNames;
-    public bool HasPendingRemovals => hasPendingRemovals;
+    public bool HasPendingRemovals => pendingRemovals.Count > 0;
+    public bool HasPendingChanges => pendingBatch.HasPendingNames || pendingRemovals.Count > 0;
 
     public void Begin() => updateDepth++;
 
@@ -25,19 +26,29 @@ internal sealed class TextureUpdateBatcher
         return --updateDepth == 0;
     }
 
-    public void RecordReplacement(string textureName, ShaderResourceView texture) =>
-        pendingBatch.Record(textureName, texture);
-
-    public void MarkPendingRemoval() => hasPendingRemovals = true;
-
-    public bool ConsumePendingRemovals()
+    public void RecordReplacement(string textureName, ShaderResourceView texture)
     {
-        if (!hasPendingRemovals)
-            return false;
+        if (textureName == null)
+            return;
 
-        hasPendingRemovals = false;
-        return true;
+        pendingRemovals.Remove(textureName);
+        pendingBatch.Record(textureName, texture);
     }
+
+    public void RecordRemoval(string textureName, ShaderResourceView removedTexture)
+    {
+        if (textureName == null)
+            return;
+
+        pendingBatch.Remove(textureName);
+        pendingRemovals[textureName] = removedTexture;
+    }
+
+    public Dictionary<string, ShaderResourceView>.Enumerator GetPendingReplacementsEnumerator() =>
+        pendingBatch.GetEnumerator();
+
+    public Dictionary<string, ShaderResourceView>.Enumerator GetPendingRemovalsEnumerator() =>
+        pendingRemovals.GetEnumerator();
 
     public bool ContainsPendingName(string textureName) =>
         pendingBatch.ContainsPendingName(textureName);
@@ -77,13 +88,13 @@ internal sealed class TextureUpdateBatcher
     public void ClearPending()
     {
         pendingBatch.Clear();
-        hasPendingRemovals = false;
+        pendingRemovals.Clear();
     }
 
     public void Reset()
     {
         pendingBatch.Clear();
-        hasPendingRemovals = false;
+        pendingRemovals.Clear();
         updateDepth = 0;
     }
 

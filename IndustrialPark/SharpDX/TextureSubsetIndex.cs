@@ -46,12 +46,7 @@ internal sealed class TextureSubsetIndex
     {
         if (TryEnsureIndex(meshes))
         {
-            if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
-                for (int i = 0; i < subsets.Count; i++)
-                {
-                    SubsetsTouchedCount++;
-                    UpdateSubsetForReplace(subsets[i], textureName, texture, whiteDefault);
-                }
+            ApplyReplaceIndexed(textureName, texture, whiteDefault);
             return;
         }
 
@@ -103,7 +98,57 @@ internal sealed class TextureSubsetIndex
         if (!TryEnsureIndex(meshes))
             return false;
 
-        if (subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
+        ApplyDisposeIndexed(textureName, oldTexture, oldTextureHasZeroRefs, catalog, whiteDefault);
+        return true;
+    }
+
+    public bool TryApplyBatch(
+        IEnumerable<SharpMesh> meshes,
+        TextureUpdateBatcher batcher,
+        TextureCatalog catalog,
+        TextureRetirementTracker retirementTracker,
+        ShaderResourceView whiteDefault)
+    {
+        if (!TryEnsureIndex(meshes))
+            return false;
+
+        using (Dictionary<string, ShaderResourceView>.Enumerator removals = batcher.GetPendingRemovalsEnumerator())
+        {
+            while (removals.MoveNext())
+            {
+                KeyValuePair<string, ShaderResourceView> entry = removals.Current;
+                ShaderResourceView oldTexture = entry.Value;
+                bool oldTextureHasZeroRefs = oldTexture != null && !retirementTracker.HasActiveReferences(oldTexture);
+                ApplyDisposeIndexed(entry.Key, oldTexture, oldTextureHasZeroRefs, catalog, whiteDefault);
+            }
+        }
+
+        using (Dictionary<string, ShaderResourceView>.Enumerator replacements = batcher.GetPendingReplacementsEnumerator())
+        {
+            while (replacements.MoveNext())
+            {
+                KeyValuePair<string, ShaderResourceView> entry = replacements.Current;
+                ApplyReplaceIndexed(entry.Key, entry.Value, whiteDefault);
+            }
+        }
+
+        return true;
+    }
+
+    private void ApplyReplaceIndexed(string textureName, ShaderResourceView texture, ShaderResourceView whiteDefault)
+    {
+        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
+            for (int i = 0; i < subsets.Count; i++)
+            {
+                SubsetsTouchedCount++;
+                UpdateSubsetForReplace(subsets[i], textureName, texture, whiteDefault);
+            }
+    }
+
+    private void ApplyDisposeIndexed(string textureName, ShaderResourceView oldTexture,
+        bool oldTextureHasZeroRefs, TextureCatalog catalog, ShaderResourceView whiteDefault)
+    {
+        if (textureName != null && subsetsByTextureName.TryGetValue(textureName, out List<SharpSubSet> subsets))
             for (int i = subsets.Count - 1; i >= 0; i--)
             {
                 SharpSubSet sub = subsets[i];
@@ -112,7 +157,6 @@ internal sealed class TextureSubsetIndex
                     && !SubsetReferencesTextureName(sub, textureName))
                     subsets.RemoveAt(i);
             }
-        return true;
     }
 
     private bool TryEnsureIndex(IEnumerable<SharpMesh> meshes)

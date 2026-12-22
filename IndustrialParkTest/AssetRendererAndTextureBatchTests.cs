@@ -1604,7 +1604,7 @@ public class AssetRendererAndTextureBatchTests
         // Without snapshot caching, 50 calls over 1,000 meshes allocate >400 KB; with caching, only ~1.6 KB.
         Assert.True(animAllocated < 8000, $"Expected cached mesh snapshot reuse during SetTextureForAnimation (<8,000 B), but allocated {animAllocated:N0} B.");
 
-        // Batched removal of 100 textures must coalesce into a single ReapplyTextures pass and dispose all 100 textures.
+        // Batched removal of 100 textures dispatches through TextureSubsetIndex without a full ReapplyTextures pass and disposes all 100 textures.
         int reapplyBefore = manager.ReapplyTexturesCallCount;
         manager.BeginTextureUpdates();
         for (int k = 0; k < removeCount; k++)
@@ -1616,7 +1616,7 @@ public class AssetRendererAndTextureBatchTests
 
         manager.EndTextureUpdates();
 
-        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
         for (int k = 0; k < removeCount; k++)
             Assert.True(textures[k].IsDisposed);
         for (int k = removeCount; k < textureCount; k++)
@@ -1672,8 +1672,8 @@ public class AssetRendererAndTextureBatchTests
             }
         }));
 
-        // The finally block must have flushed the pending removal and restored updateDepth to 0.
-        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+        // The finally block must have flushed the pending removal through TextureSubsetIndex and restored updateDepth to 0.
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
         Assert.Same(whiteDefault, subset1.DiffuseMap);
         Assert.True(tex1.IsDisposed);
         Assert.False(tex2.IsDisposed);
@@ -1682,7 +1682,7 @@ public class AssetRendererAndTextureBatchTests
         // via the indexed subset path (without invoking a full ReapplyTextures scan).
         Assert.Throws<InvalidOperationException>((Action)(() => manager.EndTextureUpdates()));
         manager.DisposeTexture("err_tex_2");
-        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+        Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
         Assert.Same(whiteDefault, subset2.DiffuseMap);
         Assert.True(tex2.IsDisposed);
     }
