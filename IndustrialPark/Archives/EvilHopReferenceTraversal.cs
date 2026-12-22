@@ -1,10 +1,15 @@
+using EvilHop.Assets;
+using EvilHop.Common;
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialPark.Archives;
@@ -395,4 +400,1795 @@ internal static class EvilHopReferenceTraversal
 
     private static bool IsDefaultImmutableArrayCore<T>(object value) =>
         ((ImmutableArray<T>)value).IsDefault;
+
+    internal enum TraversalStepKind : byte
+    {
+        UInt32Reference = 0,
+        NullableUInt32Reference = 1,
+        AssetIdImmutableArray = 2,
+        AssetIdArray = 3,
+        AssetIdList = 4,
+        AssetIdIList = 5,
+        AssetIdIReadOnlyList = 6,
+        TypedCollection = 7,
+        GeneralEnumerable = 8,
+        NestedObject = 9,
+    }
+
+    internal sealed class TypedCollectionHandler(
+        Func<object, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> hasReference,
+        Action<object, List<uint>, HashSet<uint>, HashSet<VisitKey>, PlanCacheSnapshot> collectHierarchy,
+        Func<object, uint, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> replaceReferences)
+    {
+        public Func<object, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> HasReference { get; } = hasReference;
+        public Action<object, List<uint>, HashSet<uint>, HashSet<VisitKey>, PlanCacheSnapshot> CollectHierarchy { get; } = collectHierarchy;
+        public Func<object, uint, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> ReplaceReferences { get; } = replaceReferences;
+    }
+
+    internal readonly struct TraversalStep(
+        TraversalStepKind kind,
+        Type nestedViewType,
+        bool canBeDefaultImmutableArray,
+        bool canBeEnumerableAtRuntime,
+        Delegate getter,
+        Delegate setter,
+        TypedCollectionHandler collectionHandler)
+    {
+        public TraversalStepKind Kind { get; } = kind;
+        public Type NestedViewType { get; } = nestedViewType;
+        public bool CanBeDefaultImmutableArray { get; } = canBeDefaultImmutableArray;
+        public bool CanBeEnumerableAtRuntime { get; } = canBeEnumerableAtRuntime;
+        public Delegate Getter { get; } = getter;
+        public Delegate Setter { get; } = setter;
+        public TypedCollectionHandler CollectionHandler { get; } = collectionHandler;
+    }
+
+    internal sealed class TypeTraversalPlan(
+        bool isSkippedType,
+        bool isValueType,
+        bool checkModel,
+        bool checkSurface,
+        bool checkAnimList,
+        TraversalStep[] steps)
+    {
+        public bool IsSkippedType { get; } = isSkippedType;
+        public bool IsValueType { get; } = isValueType;
+        public bool CheckModel { get; } = checkModel;
+        public bool CheckSurface { get; } = checkSurface;
+        public bool CheckAnimList { get; } = checkAnimList;
+        public bool HasRootInterfaceChecks { get; } = checkModel || checkSurface || checkAnimList;
+        public TraversalStep[] Steps { get; } = steps;
+        public bool IsNoOp => IsSkippedType || (!HasRootInterfaceChecks && Steps.Length == 0);
+    }
+
+    internal sealed class PlanCacheSnapshot(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<(Type InstanceType, Type ViewType), TypeTraversalPlan> Plans { get; } = new();
+    }
+
+    private const int MaxRetainedSetCapacity = 1024;
+
+    [ThreadStatic]
+    private static HashSet<VisitKey> reusableVisited;
+
+    [ThreadStatic]
+    private static HashSet<uint> reusableSeenIds;
+
+    private static PlanCacheSnapshot currentSnapshot;
+
+    // Compiled accessors depend only on PropertyInfo / Type (never on metadata overrides),
+    // so they survive AssetMetadataRegistry.Default.Version invalidations without recompilation.
+    private static readonly ConcurrentDictionary<Type, Type> EnumerableElementTypeCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Func<object, uint>> UInt32GetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Func<object, uint?>> NullableUInt32GetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Action<object, uint>> UInt32SetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Func<object, object>> ObjectGetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Action<object, object>> ObjectSetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Delegate> TypedGetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, Delegate> TypedSetterCache = new();
+    private static readonly ConcurrentDictionary<PropertyInfo, TypedCollectionHandler> TypedCollectionHandlerCache = new();
+
+    private static readonly MethodInfo CreateImmutableArrayHandlerMethod =
+        typeof(EvilHopReferenceTraversal).GetMethod(nameof(CreateImmutableArrayHandler), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo CreateListHandlerMethod =
+        typeof(EvilHopReferenceTraversal).GetMethod(nameof(CreateListHandler), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo CreateArrayHandlerMethod =
+        typeof(EvilHopReferenceTraversal).GetMethod(nameof(CreateArrayHandler), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo CreateIListHandlerMethod =
+        typeof(EvilHopReferenceTraversal).GetMethod(nameof(CreateIListHandler), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo CreateIReadOnlyListHandlerMethod =
+        typeof(EvilHopReferenceTraversal).GetMethod(nameof(CreateIReadOnlyListHandler), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static readonly ConstructorInfo AssetIdCtor =
+        typeof(AssetId).GetConstructor([typeof(uint)])!;
+
+    internal static HashSet<VisitKey> RentVisitedSet()
+    {
+        HashSet<VisitKey> visited = reusableVisited;
+        if (visited != null)
+        {
+            reusableVisited = null;
+            return visited;
+        }
+
+        return new HashSet<VisitKey>(VisitKeyComparer.Instance);
+    }
+
+    internal static void ReturnVisitedSet(HashSet<VisitKey> visited)
+    {
+        visited.Clear();
+        if (visited.Capacity <= MaxRetainedSetCapacity)
+            reusableVisited = visited;
+    }
+
+    internal static HashSet<uint> RentSeenIdsSet()
+    {
+        HashSet<uint> seenIds = reusableSeenIds;
+        if (seenIds != null)
+        {
+            reusableSeenIds = null;
+            return seenIds;
+        }
+
+        return new HashSet<uint>();
+    }
+
+    internal static void ReturnSeenIdsSet(HashSet<uint> seenIds)
+    {
+        seenIds.Clear();
+        if (seenIds.Capacity <= MaxRetainedSetCapacity)
+            reusableSeenIds = seenIds;
+    }
+
+    internal static TypeTraversalPlan GetTraversalPlan(Type instanceType, Type viewType) =>
+        GetTraversalPlan(instanceType, viewType, GetCurrentSnapshot());
+
+    private static TypeTraversalPlan GetTraversalPlan(Type instanceType, Type viewType, PlanCacheSnapshot snapshot)
+    {
+        var key = (instanceType, viewType);
+        if (snapshot.Plans.TryGetValue(key, out TypeTraversalPlan plan))
+            return plan;
+
+        return snapshot.Plans.GetOrAdd(
+            key,
+            static (k, snap) => BuildTypeTraversalPlan(k.InstanceType, k.ViewType, snap, inProgressValueTypes: null),
+            snapshot);
+    }
+
+    private static PlanCacheSnapshot GetCurrentSnapshot()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        PlanCacheSnapshot snapshot = Volatile.Read(ref currentSnapshot);
+        if (snapshot != null && snapshot.Version == currentVersion)
+            return snapshot;
+
+        var updated = new PlanCacheSnapshot(currentVersion);
+        PlanCacheSnapshot previous = Interlocked.CompareExchange(ref currentSnapshot, updated, snapshot);
+        if (previous == snapshot)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    internal static bool HasReference(object instance, uint targetAssetId, HashSet<VisitKey> visited, Type viewType = null) =>
+        HasReferenceCore(instance, targetAssetId, visited, GetCurrentSnapshot(), viewType);
+
+    private static bool HasReferenceCore(object instance, uint targetAssetId, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot, Type viewType = null)
+    {
+        if (instance == null)
+            return false;
+
+        if (instance is AssetId directId)
+            return directId.Value == targetAssetId;
+
+        TypeTraversalPlan typePlan = GetTraversalPlan(instance.GetType(), viewType, snapshot);
+        if (typePlan.IsNoOp)
+            return false;
+
+        if (!typePlan.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
+            return false;
+
+        if (typePlan.HasRootInterfaceChecks)
+        {
+            if (typePlan.CheckModel && ((IHasModel)instance).ModelId.Value == targetAssetId)
+                return true;
+            if (typePlan.CheckSurface && ((IHasSurface)instance).SurfaceId.Value == targetAssetId)
+                return true;
+            if (typePlan.CheckAnimList && ((IHasAnimList)instance).AnimListId.Value == targetAssetId)
+                return true;
+        }
+
+        TraversalStep[] steps = typePlan.Steps;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            ref readonly TraversalStep step = ref steps[i];
+            switch (step.Kind)
+            {
+                case TraversalStepKind.UInt32Reference:
+                    if (((Func<object, uint>)step.Getter)(instance) == targetAssetId)
+                        return true;
+                    break;
+
+                case TraversalStepKind.NullableUInt32Reference:
+                {
+                    uint? value = ((Func<object, uint?>)step.Getter)(instance);
+                    if (value.HasValue && value.Value == targetAssetId)
+                        return true;
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdImmutableArray:
+                {
+                    ImmutableArray<AssetId> array = ((Func<object, ImmutableArray<AssetId>>)step.Getter)(instance);
+                    if (!array.IsDefault)
+                    {
+                        for (int j = 0; j < array.Length; j++)
+                        {
+                            if (array[j].Value == targetAssetId)
+                                return true;
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdArray:
+                {
+                    AssetId[] array = ((Func<object, AssetId[]>)step.Getter)(instance);
+                    if (array != null)
+                    {
+                        for (int j = 0; j < array.Length; j++)
+                        {
+                            if (array[j].Value == targetAssetId)
+                                return true;
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdList:
+                {
+                    List<AssetId> list = ((Func<object, List<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        for (int j = 0; j < list.Count; j++)
+                        {
+                            if (list[j].Value == targetAssetId)
+                                return true;
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIList:
+                {
+                    IList<AssetId> list = ((Func<object, IList<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            if (list[j].Value == targetAssetId)
+                                return true;
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIReadOnlyList:
+                {
+                    IReadOnlyList<AssetId> list = ((Func<object, IReadOnlyList<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            if (list[j].Value == targetAssetId)
+                                return true;
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.TypedCollection:
+                    if (step.CollectionHandler.HasReference(instance, targetAssetId, visited, snapshot))
+                        return true;
+                    break;
+
+                case TraversalStepKind.GeneralEnumerable:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+                    if (step.CanBeDefaultImmutableArray && IsDefaultImmutableArray(propValue))
+                        break;
+                    if (propValue is IEnumerable enumerable && HasReferenceInEnumerable(enumerable, targetAssetId, visited, snapshot))
+                        return true;
+                    break;
+                }
+
+                case TraversalStepKind.NestedObject:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+
+                    if (step.CanBeEnumerableAtRuntime)
+                    {
+                        if (propValue is AssetId assetId)
+                        {
+                            if (assetId.Value == targetAssetId)
+                                return true;
+                            break;
+                        }
+                        if (IsDefaultImmutableArray(propValue))
+                            break;
+                        if (propValue is IEnumerable enumerable)
+                        {
+                            if (IsSkippedByteCollectionType(propValue.GetType()))
+                                break;
+                            if (HasReferenceInEnumerable(enumerable, targetAssetId, visited, snapshot))
+                                return true;
+                            break;
+                        }
+                    }
+
+                    if (HasReferenceCore(propValue, targetAssetId, visited, snapshot, step.NestedViewType))
+                        return true;
+                    break;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasReferenceInEnumerable(IEnumerable enumerable, uint targetAssetId, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot)
+    {
+        if (enumerable is IList list)
+        {
+            int count = list.Count;
+            for (int i = 0; i < count; i++)
+            {
+                object item = list[i];
+                if (item == null)
+                    continue;
+                if (item is AssetId itemId)
+                {
+                    if (itemId.Value == targetAssetId)
+                        return true;
+                }
+                else if (HasReferenceCore(item, targetAssetId, visited, snapshot))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        foreach (object item in enumerable)
+        {
+            if (item == null)
+                continue;
+            if (item is AssetId itemId)
+            {
+                if (itemId.Value == targetAssetId)
+                    return true;
+            }
+            else if (HasReferenceCore(item, targetAssetId, visited, snapshot))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static void CollectHierarchy(
+        object instance,
+        List<uint> hierarchy,
+        HashSet<uint> seenIds,
+        HashSet<VisitKey> visited,
+        Type viewType = null) =>
+        CollectHierarchyCore(instance, hierarchy, seenIds, visited, GetCurrentSnapshot(), viewType);
+
+    private static void CollectHierarchyCore(
+        object instance,
+        List<uint> hierarchy,
+        HashSet<uint> seenIds,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot,
+        Type viewType = null)
+    {
+        if (instance == null)
+            return;
+
+        if (instance is AssetId directId)
+        {
+            if (seenIds.Add(directId.Value) && hierarchy != null)
+                hierarchy.Add(directId.Value);
+            return;
+        }
+
+        TypeTraversalPlan typePlan = GetTraversalPlan(instance.GetType(), viewType, snapshot);
+        if (typePlan.IsNoOp)
+            return;
+
+        if (!typePlan.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
+            return;
+
+        if (typePlan.HasRootInterfaceChecks)
+        {
+            if (typePlan.CheckModel)
+            {
+                uint id = ((IHasModel)instance).ModelId.Value;
+                if (seenIds.Add(id) && hierarchy != null)
+                    hierarchy.Add(id);
+            }
+            if (typePlan.CheckSurface)
+            {
+                uint id = ((IHasSurface)instance).SurfaceId.Value;
+                if (seenIds.Add(id) && hierarchy != null)
+                    hierarchy.Add(id);
+            }
+            if (typePlan.CheckAnimList)
+            {
+                uint id = ((IHasAnimList)instance).AnimListId.Value;
+                if (seenIds.Add(id) && hierarchy != null)
+                    hierarchy.Add(id);
+            }
+        }
+
+        TraversalStep[] steps = typePlan.Steps;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            ref readonly TraversalStep step = ref steps[i];
+            switch (step.Kind)
+            {
+                case TraversalStepKind.UInt32Reference:
+                {
+                    uint id = ((Func<object, uint>)step.Getter)(instance);
+                    if (seenIds.Add(id) && hierarchy != null)
+                        hierarchy.Add(id);
+                    break;
+                }
+
+                case TraversalStepKind.NullableUInt32Reference:
+                {
+                    uint? value = ((Func<object, uint?>)step.Getter)(instance);
+                    if (value.HasValue && seenIds.Add(value.Value) && hierarchy != null)
+                        hierarchy.Add(value.Value);
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdImmutableArray:
+                {
+                    ImmutableArray<AssetId> array = ((Func<object, ImmutableArray<AssetId>>)step.Getter)(instance);
+                    if (!array.IsDefault)
+                    {
+                        for (int j = 0; j < array.Length; j++)
+                        {
+                            uint id = array[j].Value;
+                            if (seenIds.Add(id) && hierarchy != null)
+                                hierarchy.Add(id);
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdArray:
+                {
+                    AssetId[] array = ((Func<object, AssetId[]>)step.Getter)(instance);
+                    if (array != null)
+                    {
+                        for (int j = 0; j < array.Length; j++)
+                        {
+                            uint id = array[j].Value;
+                            if (seenIds.Add(id) && hierarchy != null)
+                                hierarchy.Add(id);
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdList:
+                {
+                    List<AssetId> list = ((Func<object, List<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        for (int j = 0; j < list.Count; j++)
+                        {
+                            uint id = list[j].Value;
+                            if (seenIds.Add(id) && hierarchy != null)
+                                hierarchy.Add(id);
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIList:
+                {
+                    IList<AssetId> list = ((Func<object, IList<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            uint id = list[j].Value;
+                            if (seenIds.Add(id) && hierarchy != null)
+                                hierarchy.Add(id);
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIReadOnlyList:
+                {
+                    IReadOnlyList<AssetId> list = ((Func<object, IReadOnlyList<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            uint id = list[j].Value;
+                            if (seenIds.Add(id) && hierarchy != null)
+                                hierarchy.Add(id);
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.TypedCollection:
+                    step.CollectionHandler.CollectHierarchy(instance, hierarchy, seenIds, visited, snapshot);
+                    break;
+
+                case TraversalStepKind.GeneralEnumerable:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+                    if (step.CanBeDefaultImmutableArray && IsDefaultImmutableArray(propValue))
+                        break;
+                    if (propValue is IEnumerable enumerable)
+                        CollectHierarchyFromEnumerable(enumerable, hierarchy, seenIds, visited, snapshot);
+                    break;
+                }
+
+                case TraversalStepKind.NestedObject:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+
+                    if (step.CanBeEnumerableAtRuntime)
+                    {
+                        if (propValue is AssetId assetId)
+                        {
+                            if (seenIds.Add(assetId.Value) && hierarchy != null)
+                                hierarchy.Add(assetId.Value);
+                            break;
+                        }
+                        if (IsDefaultImmutableArray(propValue))
+                            break;
+                        if (propValue is IEnumerable enumerable)
+                        {
+                            if (!IsSkippedByteCollectionType(propValue.GetType()))
+                                CollectHierarchyFromEnumerable(enumerable, hierarchy, seenIds, visited, snapshot);
+                            break;
+                        }
+                    }
+
+                    CollectHierarchyCore(propValue, hierarchy, seenIds, visited, snapshot, step.NestedViewType);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void CollectHierarchyFromEnumerable(
+        IEnumerable enumerable,
+        List<uint> hierarchy,
+        HashSet<uint> seenIds,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+    {
+        if (enumerable is IList list)
+        {
+            int count = list.Count;
+            for (int i = 0; i < count; i++)
+            {
+                object item = list[i];
+                if (item == null)
+                    continue;
+                if (item is AssetId itemId)
+                {
+                    if (seenIds.Add(itemId.Value) && hierarchy != null)
+                        hierarchy.Add(itemId.Value);
+                }
+                else
+                {
+                    CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            }
+            return;
+        }
+
+        foreach (object item in enumerable)
+        {
+            if (item == null)
+                continue;
+            if (item is AssetId itemId)
+            {
+                if (seenIds.Add(itemId.Value) && hierarchy != null)
+                    hierarchy.Add(itemId.Value);
+            }
+            else
+            {
+                CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+            }
+        }
+    }
+
+    internal static bool ReplaceReferences(
+        object instance,
+        uint oldAssetId,
+        uint newAssetId,
+        HashSet<VisitKey> visited,
+        Type viewType = null) =>
+        ReplaceReferencesCore(instance, oldAssetId, newAssetId, visited, GetCurrentSnapshot(), viewType);
+
+    private static bool ReplaceReferencesCore(
+        object instance,
+        uint oldAssetId,
+        uint newAssetId,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot,
+        Type viewType = null)
+    {
+        if (instance == null)
+            return false;
+
+        TypeTraversalPlan typePlan = GetTraversalPlan(instance.GetType(), viewType, snapshot);
+        if (typePlan.IsNoOp)
+            return false;
+
+        if (!typePlan.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
+            return false;
+
+        bool replaced = false;
+
+        if (typePlan.HasRootInterfaceChecks)
+        {
+            if (typePlan.CheckModel)
+            {
+                var hasModel = (IHasModel)instance;
+                if (hasModel.ModelId.Value == oldAssetId)
+                {
+                    hasModel.ModelId = new AssetId(newAssetId);
+                    replaced = true;
+                }
+            }
+            if (typePlan.CheckSurface)
+            {
+                var hasSurface = (IHasSurface)instance;
+                if (hasSurface.SurfaceId.Value == oldAssetId)
+                {
+                    hasSurface.SurfaceId = new AssetId(newAssetId);
+                    replaced = true;
+                }
+            }
+            if (typePlan.CheckAnimList)
+            {
+                var hasAnimList = (IHasAnimList)instance;
+                if (hasAnimList.AnimListId.Value == oldAssetId)
+                {
+                    hasAnimList.AnimListId = new AssetId(newAssetId);
+                    replaced = true;
+                }
+            }
+        }
+
+        TraversalStep[] steps = typePlan.Steps;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            ref readonly TraversalStep step = ref steps[i];
+            switch (step.Kind)
+            {
+                case TraversalStepKind.UInt32Reference:
+                    if (step.Setter != null && ((Func<object, uint>)step.Getter)(instance) == oldAssetId)
+                    {
+                        ((Action<object, uint>)step.Setter)(instance, newAssetId);
+                        replaced = true;
+                    }
+                    break;
+
+                case TraversalStepKind.NullableUInt32Reference:
+                    if (step.Setter != null)
+                    {
+                        uint? value = ((Func<object, uint?>)step.Getter)(instance);
+                        if (value.HasValue && value.Value == oldAssetId)
+                        {
+                            ((Action<object, uint>)step.Setter)(instance, newAssetId);
+                            replaced = true;
+                        }
+                    }
+                    break;
+
+                case TraversalStepKind.AssetIdImmutableArray:
+                    if (step.Setter != null)
+                    {
+                        ImmutableArray<AssetId> array = ((Func<object, ImmutableArray<AssetId>>)step.Getter)(instance);
+                        if (!array.IsDefault && TryReplaceAssetIdImmutableArray(array, oldAssetId, newAssetId, out ImmutableArray<AssetId> updated))
+                        {
+                            ((Action<object, ImmutableArray<AssetId>>)step.Setter)(instance, updated);
+                            replaced = true;
+                        }
+                    }
+                    break;
+
+                case TraversalStepKind.AssetIdArray:
+                {
+                    AssetId[] array = ((Func<object, AssetId[]>)step.Getter)(instance);
+                    if (array != null)
+                    {
+                        for (int j = 0; j < array.Length; j++)
+                        {
+                            if (array[j].Value == oldAssetId)
+                            {
+                                array[j] = new AssetId(newAssetId);
+                                replaced = true;
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdList:
+                {
+                    List<AssetId> list = ((Func<object, List<AssetId>>)step.Getter)(instance);
+                    if (list != null)
+                    {
+                        for (int j = 0; j < list.Count; j++)
+                        {
+                            if (list[j].Value == oldAssetId)
+                            {
+                                list[j] = new AssetId(newAssetId);
+                                replaced = true;
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIList:
+                {
+                    IList<AssetId> list = ((Func<object, IList<AssetId>>)step.Getter)(instance);
+                    if (list != null && !list.IsReadOnly)
+                    {
+                        int count = list.Count;
+                        for (int j = 0; j < count; j++)
+                        {
+                            if (list[j].Value == oldAssetId)
+                            {
+                                list[j] = new AssetId(newAssetId);
+                                replaced = true;
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case TraversalStepKind.AssetIdIReadOnlyList:
+                    break;
+
+                case TraversalStepKind.TypedCollection:
+                    if (step.CollectionHandler.ReplaceReferences(instance, oldAssetId, newAssetId, visited, snapshot))
+                        replaced = true;
+                    break;
+
+                case TraversalStepKind.GeneralEnumerable:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+                    if (step.CanBeDefaultImmutableArray && IsDefaultImmutableArray(propValue))
+                        break;
+                    if (ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, oldAssetId, newAssetId, visited, snapshot))
+                        replaced = true;
+                    break;
+                }
+
+                case TraversalStepKind.NestedObject:
+                {
+                    object propValue = ((Func<object, object>)step.Getter)(instance);
+                    if (propValue == null)
+                        break;
+
+                    if (step.CanBeEnumerableAtRuntime)
+                    {
+                        if (propValue is AssetId assetId)
+                        {
+                            if (assetId.Value == oldAssetId && step.Setter != null)
+                            {
+                                ((Action<object, object>)step.Setter)(instance, new AssetId(newAssetId));
+                                replaced = true;
+                            }
+                            break;
+                        }
+                        if (IsDefaultImmutableArray(propValue))
+                            break;
+                        if (propValue is IEnumerable)
+                        {
+                            if (!IsSkippedByteCollectionType(propValue.GetType())
+                                && ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, oldAssetId, newAssetId, visited, snapshot))
+                            {
+                                replaced = true;
+                            }
+                            break;
+                        }
+                    }
+
+                    if (ReplaceReferencesCore(propValue, oldAssetId, newAssetId, visited, snapshot, step.NestedViewType))
+                    {
+                        replaced = true;
+                        if (propValue.GetType().IsValueType && step.Setter != null)
+                            ((Action<object, object>)step.Setter)(instance, propValue);
+                    }
+                    break;
+                }
+            }
+        }
+
+        return replaced;
+    }
+
+    private static bool TryReplaceAssetIdImmutableArray(
+        ImmutableArray<AssetId> array,
+        uint oldAssetId,
+        uint newAssetId,
+        out ImmutableArray<AssetId> updated)
+    {
+        int firstMatch = -1;
+        for (int i = 0; i < array.Length; i++)
+        {
+            if (array[i].Value == oldAssetId)
+            {
+                firstMatch = i;
+                break;
+            }
+        }
+
+        if (firstMatch < 0)
+        {
+            updated = default;
+            return false;
+        }
+
+        var buffer = new AssetId[array.Length];
+        for (int i = 0; i < firstMatch; i++)
+            buffer[i] = array[i];
+
+        var replacement = new AssetId(newAssetId);
+        for (int i = firstMatch; i < array.Length; i++)
+            buffer[i] = array[i].Value == oldAssetId ? replacement : array[i];
+
+        updated = ImmutableCollectionsMarshal.AsImmutableArray(buffer);
+        return true;
+    }
+
+    private static bool ReplaceReferencesInDynamicCollection(
+        object parent,
+        object propValue,
+        Delegate objectSetter,
+        uint oldAssetId,
+        uint newAssetId,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+    {
+        if (propValue is ImmutableArray<AssetId> immutableAssetIds)
+        {
+            if (objectSetter != null && TryReplaceAssetIdImmutableArray(immutableAssetIds, oldAssetId, newAssetId, out ImmutableArray<AssetId> updated))
+            {
+                ((Action<object, object>)objectSetter)(parent, updated);
+                return true;
+            }
+            return false;
+        }
+
+        if (propValue is IList list)
+        {
+            bool replaced = false;
+            bool isReadOnly = list.IsReadOnly;
+            for (int i = 0; i < list.Count; i++)
+            {
+                object item = list[i];
+                if (item == null)
+                    continue;
+
+                if (item is AssetId itemId)
+                {
+                    if (itemId.Value == oldAssetId && !isReadOnly)
+                    {
+                        list[i] = new AssetId(newAssetId);
+                        replaced = true;
+                    }
+                }
+                else if (ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                {
+                    replaced = true;
+                    if (item.GetType().IsValueType && !isReadOnly)
+                        list[i] = item;
+                }
+            }
+            return replaced;
+        }
+
+        if (propValue is IEnumerable enumerable)
+        {
+            bool replaced = false;
+            foreach (object item in enumerable)
+            {
+                if (item != null && item is not AssetId)
+                    replaced |= ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot);
+            }
+            return replaced;
+        }
+
+        return false;
+    }
+
+    private static TypeTraversalPlan BuildTypeTraversalPlan(
+        Type instanceType,
+        Type viewType,
+        PlanCacheSnapshot snapshot,
+        HashSet<Type> inProgressValueTypes)
+    {
+        if (IsSkippedReferenceTraversalType(instanceType))
+        {
+            return new TypeTraversalPlan(
+                isSkippedType: true,
+                isValueType: instanceType.IsValueType,
+                checkModel: false,
+                checkSurface: false,
+                checkAnimList: false,
+                steps: Array.Empty<TraversalStep>());
+        }
+
+        bool checkModel = viewType == null && typeof(IHasModel).IsAssignableFrom(instanceType);
+        bool checkSurface = viewType == null && typeof(IHasSurface).IsAssignableFrom(instanceType);
+        bool checkAnimList = viewType == null && typeof(IHasAnimList).IsAssignableFrom(instanceType);
+
+        bool isEvilAsset = typeof(EvilAsset).IsAssignableFrom(instanceType);
+        bool isPhysicalAsset = typeof(EvilHop.Assets.Physical.IAsset).IsAssignableFrom(instanceType);
+        bool isCutsceneHeader = typeof(EvilHop.Assets.Physical.ICutsceneHeader).IsAssignableFrom(instanceType);
+        bool isShrapnelAsset = typeof(EvilHop.Assets.Physical.IShrapnelAsset).IsAssignableFrom(instanceType);
+
+        PropertyPlan[] rawPlans = GetPropertyPlansForView(viewType ?? instanceType);
+        var steps = new List<TraversalStep>(rawPlans.Length);
+
+        for (int i = 0; i < rawPlans.Length; i++)
+        {
+            ref readonly PropertyPlan plan = ref rawPlans[i];
+            if (ShouldSkipForInstanceType(plan.SkipFlags, isEvilAsset, isPhysicalAsset, isCutsceneHeader, isShrapnelAsset))
+                continue;
+
+            PropertyInfo prop = plan.Property;
+            Type propType = plan.PropertyType;
+            Type unwrappedType = plan.UnwrappedPropertyType;
+
+            if (plan.IsUInt32)
+            {
+                if (AssetReferenceMetadataResolver.IsAssetReference(instanceType, viewType, prop))
+                {
+                    bool isNullable = propType != unwrappedType;
+                    steps.Add(new TraversalStep(
+                        isNullable ? TraversalStepKind.NullableUInt32Reference : TraversalStepKind.UInt32Reference,
+                        nestedViewType: null,
+                        canBeDefaultImmutableArray: false,
+                        canBeEnumerableAtRuntime: false,
+                        getter: isNullable ? GetOrCompileNullableUInt32Getter(prop) : GetOrCompileUInt32Getter(prop),
+                        setter: plan.CanWrite ? GetOrCompileUInt32Setter(prop) : null,
+                        collectionHandler: null));
+                }
+                continue;
+            }
+
+            if (plan.IsSkippedReferenceTraversalProperty)
+                continue;
+
+            if (plan.IsAssetId)
+            {
+                bool isNullable = propType != unwrappedType;
+                steps.Add(new TraversalStep(
+                    isNullable ? TraversalStepKind.NullableUInt32Reference : TraversalStepKind.UInt32Reference,
+                    nestedViewType: null,
+                    canBeDefaultImmutableArray: false,
+                    canBeEnumerableAtRuntime: false,
+                    getter: isNullable ? GetOrCompileNullableUInt32Getter(prop) : GetOrCompileUInt32Getter(prop),
+                    setter: plan.CanWrite ? GetOrCompileUInt32Setter(prop) : null,
+                    collectionHandler: null));
+                continue;
+            }
+
+            if (plan.IsImmutableArray)
+            {
+                Type elementType = plan.ImmutableArrayElementType;
+                if (elementType == typeof(AssetId))
+                {
+                    steps.Add(new TraversalStep(
+                        TraversalStepKind.AssetIdImmutableArray,
+                        nestedViewType: null,
+                        canBeDefaultImmutableArray: false,
+                        canBeEnumerableAtRuntime: false,
+                        getter: GetOrCompileTypedGetter<ImmutableArray<AssetId>>(prop),
+                        setter: plan.CanWrite ? GetOrCompileTypedSetter<ImmutableArray<AssetId>>(prop) : null,
+                        collectionHandler: null));
+                    continue;
+                }
+
+                if (IsSkippedReferenceTraversalType(elementType))
+                    continue;
+
+                if (elementType.IsValueType && IsNoOpValueType(elementType, snapshot, inProgressValueTypes))
+                    continue;
+
+                TypedCollectionHandler immutableHandler = GetOrCompileTypedCollectionHandler(prop, propType, elementType);
+                steps.Add(new TraversalStep(
+                    TraversalStepKind.TypedCollection,
+                    nestedViewType: null,
+                    canBeDefaultImmutableArray: false,
+                    canBeEnumerableAtRuntime: false,
+                    getter: null,
+                    setter: null,
+                    collectionHandler: immutableHandler));
+                continue;
+            }
+
+            if (TryGetEnumerableElementType(propType, out Type enumerableElementType))
+            {
+                if (enumerableElementType == typeof(AssetId))
+                {
+                    if (propType == typeof(AssetId[]))
+                    {
+                        steps.Add(new TraversalStep(
+                            TraversalStepKind.AssetIdArray,
+                            nestedViewType: null,
+                            canBeDefaultImmutableArray: false,
+                            canBeEnumerableAtRuntime: false,
+                            getter: GetOrCompileTypedGetter<AssetId[]>(prop),
+                            setter: null,
+                            collectionHandler: null));
+                        continue;
+                    }
+
+                    if (propType == typeof(List<AssetId>))
+                    {
+                        steps.Add(new TraversalStep(
+                            TraversalStepKind.AssetIdList,
+                            nestedViewType: null,
+                            canBeDefaultImmutableArray: false,
+                            canBeEnumerableAtRuntime: false,
+                            getter: GetOrCompileTypedGetter<List<AssetId>>(prop),
+                            setter: null,
+                            collectionHandler: null));
+                        continue;
+                    }
+
+                    if (typeof(IList<AssetId>).IsAssignableFrom(propType))
+                    {
+                        steps.Add(new TraversalStep(
+                            TraversalStepKind.AssetIdIList,
+                            nestedViewType: null,
+                            canBeDefaultImmutableArray: false,
+                            canBeEnumerableAtRuntime: false,
+                            getter: GetOrCompileTypedGetter<IList<AssetId>>(prop),
+                            setter: null,
+                            collectionHandler: null));
+                        continue;
+                    }
+
+                    if (typeof(IReadOnlyList<AssetId>).IsAssignableFrom(propType))
+                    {
+                        steps.Add(new TraversalStep(
+                            TraversalStepKind.AssetIdIReadOnlyList,
+                            nestedViewType: null,
+                            canBeDefaultImmutableArray: false,
+                            canBeEnumerableAtRuntime: false,
+                            getter: GetOrCompileTypedGetter<IReadOnlyList<AssetId>>(prop),
+                            setter: null,
+                            collectionHandler: null));
+                        continue;
+                    }
+                }
+
+                if (enumerableElementType != typeof(object))
+                {
+                    if (IsSkippedReferenceTraversalType(enumerableElementType))
+                        continue;
+
+                    if (enumerableElementType.IsValueType && IsNoOpValueType(enumerableElementType, snapshot, inProgressValueTypes))
+                        continue;
+                }
+
+                TypedCollectionHandler typedHandler = GetOrCompileTypedCollectionHandler(prop, propType, enumerableElementType);
+                if (typedHandler != null)
+                {
+                    steps.Add(new TraversalStep(
+                        TraversalStepKind.TypedCollection,
+                        nestedViewType: null,
+                        canBeDefaultImmutableArray: false,
+                        canBeEnumerableAtRuntime: false,
+                        getter: null,
+                        setter: null,
+                        collectionHandler: typedHandler));
+                }
+                else
+                {
+                    bool canWriteDynamic = plan.CanWrite && (propType.IsInterface || propType == typeof(object));
+                    steps.Add(new TraversalStep(
+                        TraversalStepKind.GeneralEnumerable,
+                        nestedViewType: null,
+                        canBeDefaultImmutableArray: propType.IsInterface || propType == typeof(object) || propType.IsValueType,
+                        canBeEnumerableAtRuntime: false,
+                        getter: GetOrCompileObjectGetter(prop),
+                        setter: canWriteDynamic ? GetOrCompileObjectSetter(prop) : null,
+                        collectionHandler: null));
+                }
+                continue;
+            }
+
+            if (plan.IsEnumerable)
+            {
+                bool canWriteDynamic = plan.CanWrite && (propType.IsInterface || propType == typeof(object));
+                steps.Add(new TraversalStep(
+                    TraversalStepKind.GeneralEnumerable,
+                    nestedViewType: null,
+                    canBeDefaultImmutableArray: propType.IsInterface || propType == typeof(object) || propType.IsValueType,
+                    canBeEnumerableAtRuntime: false,
+                    getter: GetOrCompileObjectGetter(prop),
+                    setter: canWriteDynamic ? GetOrCompileObjectSetter(prop) : null,
+                    collectionHandler: null));
+                continue;
+            }
+
+            if (unwrappedType.IsValueType && plan.NestedViewType == null && IsNoOpValueType(unwrappedType, snapshot, inProgressValueTypes))
+                continue;
+
+            bool canBeEnumerableAtRuntime = propType == typeof(object) || propType.IsInterface;
+            bool needsWriteBackSetter = plan.CanWrite && (propType.IsValueType || canBeEnumerableAtRuntime);
+
+            steps.Add(new TraversalStep(
+                TraversalStepKind.NestedObject,
+                nestedViewType: plan.NestedViewType,
+                canBeDefaultImmutableArray: canBeEnumerableAtRuntime,
+                canBeEnumerableAtRuntime: canBeEnumerableAtRuntime,
+                getter: GetOrCompileObjectGetter(prop),
+                setter: needsWriteBackSetter ? GetOrCompileObjectSetter(prop) : null,
+                collectionHandler: null));
+        }
+
+        return new TypeTraversalPlan(
+            isSkippedType: false,
+            isValueType: instanceType.IsValueType,
+            checkModel: checkModel,
+            checkSurface: checkSurface,
+            checkAnimList: checkAnimList,
+            steps: steps.Count == 0 ? Array.Empty<TraversalStep>() : steps.ToArray());
+    }
+
+    private static bool IsNoOpValueType(Type valueType, PlanCacheSnapshot snapshot, HashSet<Type> inProgressValueTypes)
+    {
+        if (valueType == typeof(AssetId))
+            return false;
+
+        if (IsSkippedReferenceTraversalType(valueType))
+            return true;
+
+        if (snapshot.Plans.TryGetValue((valueType, null), out TypeTraversalPlan existing))
+            return existing.IsNoOp;
+
+        inProgressValueTypes ??= new HashSet<Type>();
+        if (!inProgressValueTypes.Add(valueType))
+            return false;
+
+        try
+        {
+            TypeTraversalPlan built = BuildTypeTraversalPlan(valueType, null, snapshot, inProgressValueTypes);
+            TypeTraversalPlan stored = snapshot.Plans.GetOrAdd((valueType, null), built);
+            return stored.IsNoOp;
+        }
+        finally
+        {
+            inProgressValueTypes.Remove(valueType);
+        }
+    }
+
+    private static bool ShouldSkipForInstanceType(
+        PropertySkipFlags flags,
+        bool isEvilAsset,
+        bool isPhysicalAsset,
+        bool isCutsceneHeader,
+        bool isShrapnelAsset)
+    {
+        if (flags == PropertySkipFlags.None)
+            return false;
+
+        if ((flags & PropertySkipFlags.SkipIfEvilAsset) != 0 && isEvilAsset)
+            return true;
+        if ((flags & PropertySkipFlags.SkipIfPhysicalAsset) != 0 && isPhysicalAsset)
+            return true;
+        if ((flags & PropertySkipFlags.SkipIfCutsceneHeader) != 0 && isCutsceneHeader)
+            return true;
+        if ((flags & PropertySkipFlags.SkipIfShrapnelAsset) != 0 && isShrapnelAsset)
+            return true;
+
+        return false;
+    }
+
+    private static MethodInfo ResolveSetMethod(PropertyInfo prop)
+    {
+        MethodInfo setMethod = prop.GetSetMethod(nonPublic: true);
+        if (setMethod != null)
+            return setMethod;
+
+        Type baseType = prop.DeclaringType?.BaseType;
+        while (baseType != null)
+        {
+            PropertyInfo baseProp = baseType.GetProperty(prop.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            setMethod = baseProp?.GetSetMethod(nonPublic: true);
+            if (setMethod != null)
+                return setMethod;
+            baseType = baseType.BaseType;
+        }
+
+        return null;
+    }
+
+    private static Expression CreateSetterTargetExpression(ParameterExpression instanceParam, Type declaringType) =>
+        declaringType.IsValueType
+            ? Expression.Unbox(instanceParam, declaringType)
+            : Expression.Convert(instanceParam, declaringType);
+
+    private static Func<object, uint> GetOrCompileUInt32Getter(PropertyInfo prop) =>
+        UInt32GetterCache.GetOrAdd(prop, static p =>
+        {
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            Expression typedInstance = Expression.Convert(instanceParam, p.DeclaringType!);
+            Expression propAccess = Expression.Property(typedInstance, p);
+
+            Expression uintExpr;
+            if (p.PropertyType == typeof(uint))
+                uintExpr = propAccess;
+            else if (p.PropertyType == typeof(AssetId))
+                uintExpr = Expression.Property(propAccess, nameof(AssetId.Value));
+            else
+                throw new InvalidOperationException($"Unsupported non-nullable UInt32 reference property type: {p.PropertyType}");
+
+            return Expression.Lambda<Func<object, uint>>(uintExpr, instanceParam).Compile();
+        });
+
+    private static Func<object, uint?> GetOrCompileNullableUInt32Getter(PropertyInfo prop) =>
+        NullableUInt32GetterCache.GetOrAdd(prop, static p =>
+        {
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            Expression typedInstance = Expression.Convert(instanceParam, p.DeclaringType!);
+            Expression propAccess = Expression.Property(typedInstance, p);
+
+            Expression body;
+            if (p.PropertyType == typeof(uint?))
+            {
+                body = propAccess;
+            }
+            else if (p.PropertyType == typeof(AssetId?))
+            {
+                ParameterExpression temp = Expression.Variable(typeof(AssetId?), "v");
+                Expression assign = Expression.Assign(temp, propAccess);
+                Expression hasValue = Expression.Property(temp, nameof(Nullable<AssetId>.HasValue));
+                Expression value = Expression.Property(Expression.Property(temp, nameof(Nullable<AssetId>.Value)), nameof(AssetId.Value));
+                Expression condition = Expression.Condition(
+                    hasValue,
+                    Expression.Convert(value, typeof(uint?)),
+                    Expression.Constant(null, typeof(uint?)));
+                body = Expression.Block([temp], assign, condition);
+            }
+            else
+            {
+                throw new InvalidOperationException($"Unsupported nullable UInt32 reference property type: {p.PropertyType}");
+            }
+
+            return Expression.Lambda<Func<object, uint?>>(body, instanceParam).Compile();
+        });
+
+    private static Action<object, uint> GetOrCompileUInt32Setter(PropertyInfo prop) =>
+        UInt32SetterCache.GetOrAdd(prop, static p =>
+        {
+            MethodInfo setMethod = ResolveSetMethod(p);
+            if (setMethod == null)
+                return null;
+
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            ParameterExpression valueParam = Expression.Parameter(typeof(uint), "value");
+            Expression target = CreateSetterTargetExpression(instanceParam, setMethod.DeclaringType!);
+
+            Expression convertedValue;
+            if (p.PropertyType == typeof(uint))
+                convertedValue = valueParam;
+            else if (p.PropertyType == typeof(uint?))
+                convertedValue = Expression.Convert(valueParam, typeof(uint?));
+            else if (p.PropertyType == typeof(AssetId))
+                convertedValue = Expression.New(AssetIdCtor, valueParam);
+            else if (p.PropertyType == typeof(AssetId?))
+                convertedValue = Expression.Convert(Expression.New(AssetIdCtor, valueParam), typeof(AssetId?));
+            else
+                throw new InvalidOperationException($"Unsupported UInt32 reference setter property type: {p.PropertyType}");
+
+            Expression call = Expression.Call(target, setMethod, convertedValue);
+            return Expression.Lambda<Action<object, uint>>(call, instanceParam, valueParam).Compile();
+        });
+
+    private static Func<object, object> GetOrCompileObjectGetter(PropertyInfo prop) =>
+        ObjectGetterCache.GetOrAdd(prop, static p =>
+        {
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            Expression typedInstance = Expression.Convert(instanceParam, p.DeclaringType!);
+            Expression propAccess = Expression.Property(typedInstance, p);
+            Expression converted = p.PropertyType == typeof(object)
+                ? propAccess
+                : Expression.Convert(propAccess, typeof(object));
+            return Expression.Lambda<Func<object, object>>(converted, instanceParam).Compile();
+        });
+
+    private static Action<object, object> GetOrCompileObjectSetter(PropertyInfo prop) =>
+        ObjectSetterCache.GetOrAdd(prop, static p =>
+        {
+            MethodInfo setMethod = ResolveSetMethod(p);
+            if (setMethod == null)
+                return null;
+
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            ParameterExpression valueParam = Expression.Parameter(typeof(object), "value");
+            Expression target = CreateSetterTargetExpression(instanceParam, setMethod.DeclaringType!);
+            Expression convertedValue = p.PropertyType == typeof(object)
+                ? valueParam
+                : Expression.Convert(valueParam, p.PropertyType);
+            Expression call = Expression.Call(target, setMethod, convertedValue);
+            return Expression.Lambda<Action<object, object>>(call, instanceParam, valueParam).Compile();
+        });
+
+    private static Func<object, T> GetOrCompileTypedGetter<T>(PropertyInfo prop) =>
+        (Func<object, T>)TypedGetterCache.GetOrAdd(prop, static p =>
+        {
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            Expression typedInstance = Expression.Convert(instanceParam, p.DeclaringType!);
+            Expression propAccess = Expression.Property(typedInstance, p);
+            Expression converted = p.PropertyType == typeof(T)
+                ? propAccess
+                : Expression.Convert(propAccess, typeof(T));
+            return Expression.Lambda<Func<object, T>>(converted, instanceParam).Compile();
+        });
+
+    private static Action<object, T> GetOrCompileTypedSetter<T>(PropertyInfo prop) =>
+        (Action<object, T>)TypedSetterCache.GetOrAdd(prop, static p =>
+        {
+            MethodInfo setMethod = ResolveSetMethod(p);
+            if (setMethod == null)
+                return null;
+
+            ParameterExpression instanceParam = Expression.Parameter(typeof(object), "instance");
+            ParameterExpression valueParam = Expression.Parameter(typeof(T), "value");
+            Expression target = CreateSetterTargetExpression(instanceParam, setMethod.DeclaringType!);
+            Expression convertedValue = p.PropertyType == typeof(T)
+                ? valueParam
+                : Expression.Convert(valueParam, p.PropertyType);
+            Expression call = Expression.Call(target, setMethod, convertedValue);
+            return Expression.Lambda<Action<object, T>>(call, instanceParam, valueParam).Compile();
+        });
+
+    private static TypedCollectionHandler GetOrCompileTypedCollectionHandler(
+        PropertyInfo prop,
+        Type propType,
+        Type elementType)
+    {
+        if (propType.IsGenericType)
+        {
+            Type genericDef = propType.GetGenericTypeDefinition();
+            if (genericDef == typeof(ImmutableArray<>))
+            {
+                return TypedCollectionHandlerCache.GetOrAdd(prop, p =>
+                    (TypedCollectionHandler)CreateImmutableArrayHandlerMethod.MakeGenericMethod(elementType).Invoke(null, [p])!);
+            }
+
+            if (genericDef == typeof(List<>))
+            {
+                return TypedCollectionHandlerCache.GetOrAdd(prop, p =>
+                    (TypedCollectionHandler)CreateListHandlerMethod.MakeGenericMethod(elementType).Invoke(null, [p])!);
+            }
+        }
+
+        if (propType.IsArray && propType.GetArrayRank() == 1)
+        {
+            return TypedCollectionHandlerCache.GetOrAdd(prop, p =>
+                (TypedCollectionHandler)CreateArrayHandlerMethod.MakeGenericMethod(elementType).Invoke(null, [p])!);
+        }
+
+        if (typeof(IList<>).MakeGenericType(elementType).IsAssignableFrom(propType))
+        {
+            return TypedCollectionHandlerCache.GetOrAdd(prop, p =>
+                (TypedCollectionHandler)CreateIListHandlerMethod.MakeGenericMethod(elementType).Invoke(null, [p])!);
+        }
+
+        if (typeof(IReadOnlyList<>).MakeGenericType(elementType).IsAssignableFrom(propType))
+        {
+            return TypedCollectionHandlerCache.GetOrAdd(prop, p =>
+                (TypedCollectionHandler)CreateIReadOnlyListHandlerMethod.MakeGenericMethod(elementType).Invoke(null, [p])!);
+        }
+
+        return null;
+    }
+
+    private static TypedCollectionHandler CreateImmutableArrayHandler<T>(PropertyInfo prop)
+    {
+        Func<object, ImmutableArray<T>> getter = GetOrCompileTypedGetter<ImmutableArray<T>>(prop);
+        Action<object, ImmutableArray<T>> setter = prop.CanWrite ? GetOrCompileTypedSetter<ImmutableArray<T>>(prop) : null;
+        bool isValueType = typeof(T).IsValueType;
+
+        return new TypedCollectionHandler(
+            hasReference: (instance, targetAssetId, visited, snapshot) =>
+            {
+                ImmutableArray<T> array = getter(instance);
+                if (array.IsDefault)
+                    return false;
+
+                for (int i = 0; i < array.Length; i++)
+                {
+                    T item = array[i];
+                    if (item != null && HasReferenceCore(item, targetAssetId, visited, snapshot))
+                        return true;
+                }
+                return false;
+            },
+            collectHierarchy: (instance, hierarchy, seenIds, visited, snapshot) =>
+            {
+                ImmutableArray<T> array = getter(instance);
+                if (array.IsDefault)
+                    return;
+
+                for (int i = 0; i < array.Length; i++)
+                {
+                    T item = array[i];
+                    if (item != null)
+                        CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            },
+            replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
+            {
+                ImmutableArray<T> array = getter(instance);
+                if (array.IsDefault || array.Length == 0)
+                    return false;
+
+                if (!isValueType)
+                {
+                    bool anyChanged = false;
+                    for (int i = 0; i < array.Length; i++)
+                    {
+                        T item = array[i];
+                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                            anyChanged = true;
+                    }
+                    return anyChanged;
+                }
+
+                bool changed = false;
+                T[] updated = null;
+                for (int i = 0; i < array.Length; i++)
+                {
+                    object boxed = array[i];
+                    if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
+                    {
+                        changed = true;
+                        if (setter != null)
+                        {
+                            if (updated == null)
+                            {
+                                updated = new T[array.Length];
+                                for (int j = 0; j < i; j++)
+                                    updated[j] = array[j];
+                            }
+                            updated[i] = (T)boxed;
+                        }
+                    }
+                    else if (updated != null)
+                    {
+                        updated[i] = array[i];
+                    }
+                }
+
+                if (changed && updated != null && setter != null)
+                    setter(instance, ImmutableCollectionsMarshal.AsImmutableArray(updated));
+
+                return changed;
+            });
+    }
+
+    private static TypedCollectionHandler CreateListHandler<T>(PropertyInfo prop)
+    {
+        Func<object, List<T>> getter = GetOrCompileTypedGetter<List<T>>(prop);
+        bool isValueType = typeof(T).IsValueType;
+
+        return new TypedCollectionHandler(
+            hasReference: (instance, targetAssetId, visited, snapshot) =>
+            {
+                List<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    T item = list[i];
+                    if (item != null && HasReferenceCore(item, targetAssetId, visited, snapshot))
+                        return true;
+                }
+                return false;
+            },
+            collectHierarchy: (instance, hierarchy, seenIds, visited, snapshot) =>
+            {
+                List<T> list = getter(instance);
+                if (list == null)
+                    return;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    T item = list[i];
+                    if (item != null)
+                        CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            },
+            replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
+            {
+                List<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                bool replaced = false;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (!isValueType)
+                    {
+                        T item = list[i];
+                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                            replaced = true;
+                    }
+                    else
+                    {
+                        object boxed = list[i];
+                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
+                        {
+                            list[i] = (T)boxed;
+                            replaced = true;
+                        }
+                    }
+                }
+                return replaced;
+            });
+    }
+
+    private static TypedCollectionHandler CreateArrayHandler<T>(PropertyInfo prop)
+    {
+        Func<object, T[]> getter = GetOrCompileTypedGetter<T[]>(prop);
+        bool isValueType = typeof(T).IsValueType;
+
+        return new TypedCollectionHandler(
+            hasReference: (instance, targetAssetId, visited, snapshot) =>
+            {
+                T[] array = getter(instance);
+                if (array == null)
+                    return false;
+
+                for (int i = 0; i < array.Length; i++)
+                {
+                    T item = array[i];
+                    if (item != null && HasReferenceCore(item, targetAssetId, visited, snapshot))
+                        return true;
+                }
+                return false;
+            },
+            collectHierarchy: (instance, hierarchy, seenIds, visited, snapshot) =>
+            {
+                T[] array = getter(instance);
+                if (array == null)
+                    return;
+
+                for (int i = 0; i < array.Length; i++)
+                {
+                    T item = array[i];
+                    if (item != null)
+                        CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            },
+            replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
+            {
+                T[] array = getter(instance);
+                if (array == null)
+                    return false;
+
+                bool replaced = false;
+                for (int i = 0; i < array.Length; i++)
+                {
+                    if (!isValueType)
+                    {
+                        T item = array[i];
+                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                            replaced = true;
+                    }
+                    else
+                    {
+                        object boxed = array[i];
+                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
+                        {
+                            array[i] = (T)boxed;
+                            replaced = true;
+                        }
+                    }
+                }
+                return replaced;
+            });
+    }
+
+    private static TypedCollectionHandler CreateIListHandler<T>(PropertyInfo prop)
+    {
+        Func<object, IList<T>> getter = GetOrCompileTypedGetter<IList<T>>(prop);
+        bool isValueType = typeof(T).IsValueType;
+
+        return new TypedCollectionHandler(
+            hasReference: (instance, targetAssetId, visited, snapshot) =>
+            {
+                IList<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = list[i];
+                    if (item != null && HasReferenceCore(item, targetAssetId, visited, snapshot))
+                        return true;
+                }
+                return false;
+            },
+            collectHierarchy: (instance, hierarchy, seenIds, visited, snapshot) =>
+            {
+                IList<T> list = getter(instance);
+                if (list == null)
+                    return;
+
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = list[i];
+                    if (item != null)
+                        CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            },
+            replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
+            {
+                IList<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                bool replaced = false;
+                bool isReadOnly = list.IsReadOnly;
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!isValueType)
+                    {
+                        T item = list[i];
+                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                            replaced = true;
+                    }
+                    else
+                    {
+                        object boxed = list[i];
+                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
+                        {
+                            if (!isReadOnly)
+                                list[i] = (T)boxed;
+                            replaced = true;
+                        }
+                    }
+                }
+                return replaced;
+            });
+    }
+
+    private static TypedCollectionHandler CreateIReadOnlyListHandler<T>(PropertyInfo prop)
+    {
+        Func<object, IReadOnlyList<T>> getter = GetOrCompileTypedGetter<IReadOnlyList<T>>(prop);
+        bool isValueType = typeof(T).IsValueType;
+
+        return new TypedCollectionHandler(
+            hasReference: (instance, targetAssetId, visited, snapshot) =>
+            {
+                IReadOnlyList<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = list[i];
+                    if (item != null && HasReferenceCore(item, targetAssetId, visited, snapshot))
+                        return true;
+                }
+                return false;
+            },
+            collectHierarchy: (instance, hierarchy, seenIds, visited, snapshot) =>
+            {
+                IReadOnlyList<T> list = getter(instance);
+                if (list == null)
+                    return;
+
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = list[i];
+                    if (item != null)
+                        CollectHierarchyCore(item, hierarchy, seenIds, visited, snapshot);
+                }
+            },
+            replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
+            {
+                IReadOnlyList<T> list = getter(instance);
+                if (list == null)
+                    return false;
+
+                bool replaced = false;
+                int count = list.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!isValueType)
+                    {
+                        T item = list[i];
+                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                            replaced = true;
+                    }
+                    else
+                    {
+                        object boxed = list[i];
+                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
+                            replaced = true;
+                    }
+                }
+                return replaced;
+            });
+    }
+
+    private static bool TryGetEnumerableElementType(Type type, out Type elementType)
+    {
+        if (type == null)
+        {
+            elementType = null;
+            return false;
+        }
+
+        elementType = EnumerableElementTypeCache.GetOrAdd(type, ComputeEnumerableElementType);
+        return elementType != null;
+    }
+
+    private static Type ComputeEnumerableElementType(Type type)
+    {
+        if (type.IsArray)
+            return type.GetElementType();
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            return type.GenericTypeArguments[0];
+
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                return iface.GenericTypeArguments[0];
+        }
+
+        return null;
+    }
 }

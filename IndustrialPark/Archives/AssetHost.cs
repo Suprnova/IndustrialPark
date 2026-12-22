@@ -777,8 +777,16 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (EvilHopAsset == null)
             return false;
 
-        var visited = new HashSet<EvilHopReferenceTraversal.VisitKey>(EvilHopReferenceTraversal.VisitKeyComparer.Instance);
-        return HasReferenceInObject(EvilHopAsset, assetID, visited);
+        AssetMetadataRegistration.EnsureRegistered();
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            return EvilHopReferenceTraversal.HasReference(EvilHopAsset, assetID, visited);
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+        }
     }
 
     public List<uint> GetHierarchy()
@@ -790,10 +798,47 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (EvilHopAsset == null)
             return hierarchy;
 
-        var seenIds = new HashSet<uint>();
-        var visited = new HashSet<EvilHopReferenceTraversal.VisitKey>(EvilHopReferenceTraversal.VisitKeyComparer.Instance);
-        CollectHierarchyFromObject(EvilHopAsset, hierarchy, seenIds, visited);
+        AssetMetadataRegistration.EnsureRegistered();
+        HashSet<uint> seenIds = EvilHopReferenceTraversal.RentSeenIdsSet();
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            EvilHopReferenceTraversal.CollectHierarchy(EvilHopAsset, hierarchy, seenIds, visited);
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+            EvilHopReferenceTraversal.ReturnSeenIdsSet(seenIds);
+        }
         return hierarchy;
+    }
+
+    internal void CollectHierarchy(HashSet<uint> target)
+    {
+        if (target == null)
+            return;
+
+        if (LegacyAsset != null)
+        {
+            List<uint> legacyHierarchy = LegacyAsset.GetHierarchy();
+            for (int i = 0; i < legacyHierarchy.Count; i++)
+                target.Add(legacyHierarchy[i]);
+            return;
+        }
+
+        if (EvilHopAsset == null)
+            return;
+
+        AssetMetadataRegistration.EnsureRegistered();
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            EvilHopReferenceTraversal.CollectHierarchy(EvilHopAsset, hierarchy: null, seenIds: target, visited);
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+        }
     }
 
     public bool ReplaceReferences(uint oldAssetId, uint newAssetId)
@@ -804,410 +849,19 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (EvilHopAsset == null || oldAssetId == 0 || oldAssetId == newAssetId)
             return false;
 
-        var visited = new HashSet<EvilHopReferenceTraversal.VisitKey>(EvilHopReferenceTraversal.VisitKeyComparer.Instance);
-        return ReplaceReferencesInObject(EvilHopAsset, oldAssetId, newAssetId, visited);
+        AssetMetadataRegistration.EnsureRegistered();
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            return EvilHopReferenceTraversal.ReplaceReferences(EvilHopAsset, oldAssetId, newAssetId, visited);
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+        }
     }
 
     public override string ToString() => $"{AssetName} [{AssetID:X8}]";
-
-    private static bool HasReferenceInObject(object instance, uint targetAssetId, HashSet<EvilHopReferenceTraversal.VisitKey> visited, Type viewType = null)
-    {
-        AssetMetadataRegistration.EnsureRegistered();
-
-        if (instance == null)
-            return false;
-
-        if (instance is AssetId directId)
-            return directId.Value == targetAssetId;
-
-        Type runtimeType = instance.GetType();
-        if (IsSkippedReferenceTraversalType(runtimeType))
-            return false;
-
-        if (!runtimeType.IsValueType && !visited.Add(new EvilHopReferenceTraversal.VisitKey(instance, viewType)))
-            return false;
-
-        if (viewType == null)
-        {
-            if (instance is IHasModel hasModel && hasModel.ModelId.Value == targetAssetId)
-                return true;
-            if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == targetAssetId)
-                return true;
-            if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == targetAssetId)
-                return true;
-        }
-
-        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
-        {
-            if (plan.ShouldSkip(instance))
-                continue;
-
-            if (plan.IsUInt32)
-            {
-                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
-                {
-                    object rawUInt = plan.Property.GetValue(instance);
-                    if (rawUInt is uint assetIdValue && assetIdValue == targetAssetId)
-                        return true;
-                }
-                continue;
-            }
-
-            if (plan.IsSkippedReferenceTraversalProperty)
-                continue;
-
-            object propValue = plan.Property.GetValue(instance);
-            if (propValue == null)
-                continue;
-
-            if (propValue is AssetId assetId)
-            {
-                if (assetId.Value == targetAssetId)
-                    return true;
-                continue;
-            }
-
-            if (EvilHopReferenceTraversal.IsDefaultImmutableArray(propValue))
-                continue;
-
-            if (propValue is IEnumerable enumerable)
-            {
-                if (plan.IsSkippedByteCollection)
-                    continue;
-
-                foreach (object item in enumerable)
-                {
-                    if (item == null)
-                        continue;
-                    if (item is AssetId itemId)
-                    {
-                        if (itemId.Value == targetAssetId)
-                            return true;
-                    }
-                    else if (HasReferenceInObject(item, targetAssetId, visited))
-                    {
-                        return true;
-                    }
-                }
-                continue;
-            }
-
-            if (HasReferenceInObject(propValue, targetAssetId, visited, plan.NestedViewType))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static void CollectHierarchyFromObject(
-        object instance,
-        List<uint> hierarchy,
-        HashSet<uint> seenIds,
-        HashSet<EvilHopReferenceTraversal.VisitKey> visited,
-        Type viewType = null)
-    {
-        AssetMetadataRegistration.EnsureRegistered();
-
-        if (instance == null)
-            return;
-
-        if (instance is AssetId directId)
-        {
-            if (seenIds.Add(directId.Value))
-                hierarchy.Add(directId.Value);
-            return;
-        }
-
-        Type runtimeType = instance.GetType();
-        if (IsSkippedReferenceTraversalType(runtimeType))
-            return;
-
-        if (!runtimeType.IsValueType && !visited.Add(new EvilHopReferenceTraversal.VisitKey(instance, viewType)))
-            return;
-
-        if (viewType == null)
-        {
-            if (instance is IHasModel hasModel && seenIds.Add(hasModel.ModelId.Value))
-                hierarchy.Add(hasModel.ModelId.Value);
-            if (instance is IHasSurface hasSurface && seenIds.Add(hasSurface.SurfaceId.Value))
-                hierarchy.Add(hasSurface.SurfaceId.Value);
-            if (instance is IHasAnimList hasAnimList && seenIds.Add(hasAnimList.AnimListId.Value))
-                hierarchy.Add(hasAnimList.AnimListId.Value);
-        }
-
-        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
-        {
-            if (plan.ShouldSkip(instance))
-                continue;
-
-            if (plan.IsUInt32)
-            {
-                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
-                {
-                    object rawUInt = plan.Property.GetValue(instance);
-                    if (rawUInt is uint assetIdValue && seenIds.Add(assetIdValue))
-                        hierarchy.Add(assetIdValue);
-                }
-                continue;
-            }
-
-            if (plan.IsSkippedReferenceTraversalProperty)
-                continue;
-
-            object propValue = plan.Property.GetValue(instance);
-            if (propValue == null)
-                continue;
-
-            if (propValue is AssetId assetId)
-            {
-                if (seenIds.Add(assetId.Value))
-                    hierarchy.Add(assetId.Value);
-                continue;
-            }
-
-            if (EvilHopReferenceTraversal.IsDefaultImmutableArray(propValue))
-                continue;
-
-            if (propValue is IEnumerable enumerable)
-            {
-                if (plan.IsSkippedByteCollection)
-                    continue;
-
-                foreach (object item in enumerable)
-                {
-                    if (item == null)
-                        continue;
-                    if (item is AssetId itemId)
-                    {
-                        if (seenIds.Add(itemId.Value))
-                            hierarchy.Add(itemId.Value);
-                    }
-                    else
-                    {
-                        CollectHierarchyFromObject(item, hierarchy, seenIds, visited);
-                    }
-                }
-                continue;
-            }
-
-            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited, plan.NestedViewType);
-        }
-    }
-
-    private static bool ReplaceReferencesInObject(
-        object instance,
-        uint oldAssetId,
-        uint newAssetId,
-        HashSet<EvilHopReferenceTraversal.VisitKey> visited,
-        Type viewType = null)
-    {
-        AssetMetadataRegistration.EnsureRegistered();
-
-        if (instance == null)
-            return false;
-
-        Type runtimeType = instance.GetType();
-        if (IsSkippedReferenceTraversalType(runtimeType))
-            return false;
-
-        if (!runtimeType.IsValueType && !visited.Add(new EvilHopReferenceTraversal.VisitKey(instance, viewType)))
-            return false;
-
-        bool replaced = false;
-
-        if (viewType == null)
-        {
-            if (instance is IHasModel hasModel && hasModel.ModelId.Value == oldAssetId)
-            {
-                hasModel.ModelId = new AssetId(newAssetId);
-                replaced = true;
-            }
-            if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == oldAssetId)
-            {
-                hasSurface.SurfaceId = new AssetId(newAssetId);
-                replaced = true;
-            }
-            if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == oldAssetId)
-            {
-                hasAnimList.AnimListId = new AssetId(newAssetId);
-                replaced = true;
-            }
-        }
-
-        foreach (EvilHopReferenceTraversal.PropertyPlan plan in EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? runtimeType))
-        {
-            if (plan.ShouldSkip(instance))
-                continue;
-
-            if (plan.IsUInt32)
-            {
-                if (AssetReferenceMetadataResolver.IsAssetReference(runtimeType, viewType, plan.Property))
-                {
-                    object rawUInt = plan.Property.GetValue(instance);
-                    if (rawUInt is uint assetIdValue && assetIdValue == oldAssetId && plan.CanWrite)
-                    {
-                        plan.Property.SetValue(instance, newAssetId);
-                        replaced = true;
-                    }
-                }
-                continue;
-            }
-
-            if (plan.IsSkippedReferenceTraversalProperty)
-                continue;
-
-            PropertyInfo prop = plan.Property;
-            object propValue = prop.GetValue(instance);
-            if (propValue == null)
-                continue;
-
-            if (plan.IsAssetId)
-            {
-                if (propValue is AssetId assetId && assetId.Value == oldAssetId && plan.CanWrite)
-                {
-                    prop.SetValue(instance, new AssetId(newAssetId));
-                    replaced = true;
-                }
-                continue;
-            }
-
-            if (EvilHopReferenceTraversal.IsDefaultImmutableArray(propValue))
-                continue;
-
-            if (propValue is ImmutableArray<AssetId> immutableAssetIds)
-            {
-                bool arrayChanged = false;
-                var builder = ImmutableArray.CreateBuilder<AssetId>(immutableAssetIds.Length);
-                for (int i = 0; i < immutableAssetIds.Length; i++)
-                {
-                    if (immutableAssetIds[i].Value == oldAssetId)
-                    {
-                        builder.Add(new AssetId(newAssetId));
-                        arrayChanged = true;
-                    }
-                    else
-                    {
-                        builder.Add(immutableAssetIds[i]);
-                    }
-                }
-
-                if (arrayChanged && plan.CanWrite)
-                {
-                    prop.SetValue(instance, builder.MoveToImmutable());
-                    replaced = true;
-                }
-                continue;
-            }
-
-            if (plan.IsImmutableArray)
-            {
-                Type immutableElementType = plan.ImmutableArrayElementType;
-                if (IsSkippedReferenceTraversalType(immutableElementType))
-                    continue;
-
-                if (ReplaceReferencesInImmutableArray(prop, instance, propValue, immutableElementType, oldAssetId, newAssetId, visited))
-                    replaced = true;
-                continue;
-            }
-
-            if (propValue is IList list)
-            {
-                if (plan.IsSkippedByteCollection)
-                    continue;
-
-                for (int i = 0; i < list.Count; i++)
-                {
-                    object item = list[i];
-                    if (item == null)
-                        continue;
-
-                    if (item is AssetId itemId)
-                    {
-                        if (itemId.Value == oldAssetId && !list.IsReadOnly)
-                        {
-                            list[i] = new AssetId(newAssetId);
-                            replaced = true;
-                        }
-                    }
-                    else if (ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited))
-                    {
-                        replaced = true;
-                        if (item.GetType().IsValueType && !list.IsReadOnly)
-                            list[i] = item;
-                    }
-                }
-                continue;
-            }
-
-            if (propValue is IEnumerable enumerable)
-            {
-                if (plan.IsSkippedByteCollection)
-                    continue;
-
-                foreach (object item in enumerable)
-                {
-                    if (item != null && item is not AssetId)
-                        replaced |= ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited);
-                }
-                continue;
-            }
-
-            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited, plan.NestedViewType))
-            {
-                replaced = true;
-                if (propValue.GetType().IsValueType && plan.CanWrite)
-                    prop.SetValue(instance, propValue);
-            }
-        }
-
-        return replaced;
-    }
-
-    private static bool ReplaceReferencesInImmutableArray(
-        PropertyInfo prop,
-        object parent,
-        object immutableArrayObj,
-        Type elementType,
-        uint oldAssetId,
-        uint newAssetId,
-        HashSet<EvilHopReferenceTraversal.VisitKey> visited)
-    {
-        if (immutableArrayObj is not IEnumerable enumerable)
-            return false;
-
-        var items = new List<object>();
-        bool anyChanged = false;
-        foreach (object item in enumerable)
-        {
-            if (item != null && ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited))
-                anyChanged = true;
-            items.Add(item);
-        }
-
-        if (anyChanged && elementType.IsValueType && prop.CanWrite)
-        {
-            Array typedArray = Array.CreateInstance(elementType, items.Count);
-            for (int i = 0; i < items.Count; i++)
-                typedArray.SetValue(items[i], i);
-
-            MethodInfo createRange = typeof(ImmutableArray)
-                .GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .First(m => m.Name == nameof(ImmutableArray.CreateRange)
-                    && m.IsGenericMethodDefinition
-                    && m.GetParameters().Length == 1
-                    && m.GetParameters()[0].ParameterType.IsGenericType
-                    && m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-                .MakeGenericMethod(elementType);
-
-            object rebuilt = createRange.Invoke(null, [typedArray]);
-            prop.SetValue(parent, rebuilt);
-        }
-
-        return anyChanged;
-    }
-
-    private static bool IsSkippedReferenceTraversalType(Type type) =>
-        EvilHopReferenceTraversal.IsSkippedReferenceTraversalType(type);
 
     private static FormatProfile ResolveProfile(FormatProfile formatProfile, GameVersion game, Platform platform) =>
         formatProfile != null && formatProfile.Game == game

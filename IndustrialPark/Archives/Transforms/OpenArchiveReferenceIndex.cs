@@ -42,8 +42,7 @@ public sealed class OpenArchiveReferenceIndex
                         continue;
                     }
 
-                    foreach (uint referencedId in openHost.GetHierarchy())
-                        referencedIds.Add(referencedId);
+                    openHost.CollectHierarchy(referencedIds);
                 }
             }
         }
