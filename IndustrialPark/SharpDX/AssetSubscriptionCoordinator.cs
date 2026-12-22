@@ -36,6 +36,8 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
     private readonly object _subscriptionLock = new();
     private readonly Dictionary<Archive, ArchiveSubscriptionHandlers> _archiveSubscriptions =
         new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Archive, HashSet<HostSubscriptionKey>> _keysByArchive =
+        new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> _sceneDescriptors = new();
     private readonly Dictionary<HostSubscriptionKey, Action> _propertyUnsubscribers = new();
     private readonly Dictionary<HostSubscriptionKey, uint> _activeSubscriptionAssetIds = new();
@@ -81,34 +83,13 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
         {
             _archiveSubscriptions.Remove(archive, out handlers);
 
-            List<HostSubscriptionKey> matchingKeys = null;
-            foreach (var key in _propertyUnsubscribers.Keys)
+            if (_keysByArchive.Remove(archive, out var archiveKeys))
             {
-                if (ReferenceEquals(key.Archive, archive))
+                foreach (var key in archiveKeys)
                 {
-                    matchingKeys ??= new List<HostSubscriptionKey>();
-                    matchingKeys.Add(key);
-                }
-            }
-
-            foreach (var key in _sceneDescriptors.Keys)
-            {
-                if (ReferenceEquals(key.Archive, archive))
-                {
-                    matchingKeys ??= new List<HostSubscriptionKey>();
-                    if (!matchingKeys.Contains(key))
-                        matchingKeys.Add(key);
-                }
-            }
-
-            if (matchingKeys != null)
-            {
-                for (int i = 0; i < matchingKeys.Count; i++)
-                {
-                    var key = matchingKeys[i];
                     if (_propertyUnsubscribers.Remove(key, out var unsubscribe))
                     {
-                        unsubscribersToInvoke ??= new List<Action>();
+                        unsubscribersToInvoke ??= new List<Action>(archiveKeys.Count);
                         unsubscribersToInvoke.Add(unsubscribe);
                     }
 
@@ -183,6 +164,7 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
                 _sceneDescriptors.Clear();
             }
 
+            _keysByArchive.Clear();
             _activeSubscriptionAssetIds.Clear();
             _activeSubscriptionCountsByAssetId.Clear();
         }
@@ -362,6 +344,13 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
             {
                 _activeSubscriptionAssetIds[key] = currentAssetId;
                 IncrementActiveSubscriptionCountLocked(currentAssetId);
+
+                if (!_keysByArchive.TryGetValue(key.Archive, out var archiveKeys))
+                {
+                    archiveKeys = new HashSet<HostSubscriptionKey>();
+                    _keysByArchive[key.Archive] = archiveKeys;
+                }
+                archiveKeys.Add(key);
             }
             else if (trackedAssetId != currentAssetId)
             {
@@ -374,6 +363,13 @@ internal sealed class AssetSubscriptionCoordinator : IDisposable
         {
             _activeSubscriptionAssetIds.Remove(key);
             DecrementActiveSubscriptionCountLocked(trackedAssetId);
+
+            if (_keysByArchive.TryGetValue(key.Archive, out var archiveKeys))
+            {
+                archiveKeys.Remove(key);
+                if (archiveKeys.Count == 0)
+                    _keysByArchive.Remove(key.Archive);
+            }
         }
     }
 

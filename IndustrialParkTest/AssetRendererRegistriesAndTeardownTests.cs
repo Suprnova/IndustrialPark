@@ -573,4 +573,234 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             archive.Dispose();
         }
     }
+
+    [Fact]
+    public void UnregisterSubscriptions_LeavesSiblingArchivesAndSharedAssetIdCountsIntact()
+    {
+        var renderContext = new RecordingRenderContext();
+        var descriptorsByHost = new Dictionary<AssetHost, RecordingSceneDescriptor>(ReferenceEqualityComparer.Instance);
+        var factory = new DescriptorInjectingAdapterFactory(host =>
+        {
+            var descriptor = new RecordingSceneDescriptor(host.AssetID);
+            descriptorsByHost[host] = descriptor;
+            return descriptor;
+        });
+
+        using var renderer = new AssetRenderer(renderContext, findWhoTargets: null, adapterFactory: factory);
+        var archiveA = CreateHeadlessArchive();
+        var archiveB = CreateHeadlessArchive();
+        try
+        {
+            renderer.RegisterSubscriptions(archiveA);
+            renderer.RegisterSubscriptions(archiveB);
+
+            var uniqueHostA = CreateEvilHopSimpleHost("SIBLING_UNIQUE_A", 0x66000001u);
+            var uniqueHostB = CreateEvilHopSimpleHost("SIBLING_UNIQUE_B", 0x66000002u);
+            var sharedHostA = CreateEvilHopSimpleHost("SIBLING_SHARED", 0x66000003u);
+            var sharedHostB = CreateEvilHopSimpleHost("SIBLING_SHARED", 0x66000003u);
+
+            archiveA.AddNewAssetHost(uniqueHostA, 0);
+            archiveA.AddNewAssetHost(sharedHostA, 0);
+            archiveB.AddNewAssetHost(uniqueHostB, 0);
+            archiveB.AddNewAssetHost(sharedHostB, 0);
+
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(uniqueHostA.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(uniqueHostB.AssetID));
+            Assert.Equal(2, renderer.GetActiveSubscriptionCount(sharedHostA.AssetID));
+
+            renderer.UnregisterSubscriptions(archiveA);
+
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(uniqueHostA.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(uniqueHostB.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedHostB.AssetID));
+
+            Assert.Equal(1, descriptorsByHost[uniqueHostA].RemovedCount);
+            Assert.Equal(1, descriptorsByHost[sharedHostA].RemovedCount);
+            Assert.Equal(0, descriptorsByHost[uniqueHostB].RemovedCount);
+            Assert.Equal(0, descriptorsByHost[sharedHostB].RemovedCount);
+
+            renderContext.CalculatedAdapters.Clear();
+            uniqueHostA.NotifyAssetChanged();
+            sharedHostA.NotifyAssetChanged();
+            Assert.Empty(renderContext.CalculatedAdapters);
+
+            uniqueHostB.NotifyAssetChanged();
+            sharedHostB.NotifyAssetChanged();
+            Assert.Equal(2, renderContext.CalculatedAdapters.Count);
+
+            var newHostB = CreateEvilHopSimpleHost("SIBLING_AFTER_B", 0x66000004u);
+            archiveB.AddNewAssetHost(newHostB, 0);
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(newHostB.AssetID));
+
+            // Repeat UnregisterSubscriptions on archiveA is idempotent and leaves archiveB untouched.
+            renderer.UnregisterSubscriptions(archiveA);
+            Assert.Equal(1, descriptorsByHost[uniqueHostA].RemovedCount);
+            Assert.Equal(0, descriptorsByHost[uniqueHostB].RemovedCount);
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(uniqueHostB.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedHostB.AssetID));
+        }
+        finally
+        {
+            archiveA.Dispose();
+            archiveB.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UnregisterSubscriptions_HandlesHostOnlyDescriptorOnlyCombinedKeysReentrancyAndIdempotency()
+    {
+        var renderContext = new RecordingRenderContext();
+        Archive archive = CreateHeadlessArchive();
+        RecordingSceneDescriptor descriptorOnlyRecord = null;
+        RecordingSceneDescriptor combinedRecord = null;
+        int reentrantCallbacksCompleted = 0;
+
+        var hostOnly = CreateEvilHopSimpleHost("KEY_HOST_ONLY_SIMP", 0x67000001u);
+        var fogAsset = new AssetFOG("KEY_DESCRIPTOR_ONLY_FOG");
+        fogAsset.SetGame(GameVersion.BFBB);
+        var descriptorOnly = AssetHost.FromLegacy(fogAsset, Platform.GameCube);
+        var combined = CreateEvilHopSimpleHost("KEY_COMBINED_SIMP", 0x67000002u);
+
+        var factory = new DescriptorInjectingAdapterFactory(host =>
+        {
+            if (ReferenceEquals(host, hostOnly))
+                return null;
+
+            if (ReferenceEquals(host, descriptorOnly))
+            {
+                descriptorOnlyRecord = new RecordingSceneDescriptor(host.AssetID, (r, _) =>
+                {
+                    r.UnregisterSubscriptions(archive);
+                    var probe = Task.Run(() => r.GetActiveSubscriptionCount(host.AssetID));
+                    Assert.True(probe.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.Equal(0, probe.Result);
+                    Interlocked.Increment(ref reentrantCallbacksCompleted);
+                });
+                return descriptorOnlyRecord;
+            }
+
+            if (ReferenceEquals(host, combined))
+            {
+                combinedRecord = new RecordingSceneDescriptor(host.AssetID, (r, _) =>
+                {
+                    r.UnregisterSubscriptions(archive);
+                    var probe = Task.Run(() => r.GetActiveSubscriptionCount(host.AssetID));
+                    Assert.True(probe.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.Equal(0, probe.Result);
+                    Interlocked.Increment(ref reentrantCallbacksCompleted);
+                });
+                return combinedRecord;
+            }
+
+            return null;
+        });
+
+        using var renderer = new AssetRenderer(renderContext, findWhoTargets: null, adapterFactory: factory);
+        try
+        {
+            renderer.RegisterSubscriptions(archive);
+
+            archive.AddNewAssetHost(hostOnly, 0);
+            archive.AddNewAssetHost(descriptorOnly, 0);
+            archive.AddNewAssetHost(combined, 0);
+
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(hostOnly.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(descriptorOnly.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(combined.AssetID));
+
+            renderer.UnregisterSubscriptions(archive);
+
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(hostOnly.AssetID));
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(descriptorOnly.AssetID));
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(combined.AssetID));
+
+            Assert.NotNull(descriptorOnlyRecord);
+            Assert.NotNull(combinedRecord);
+            Assert.Equal(1, descriptorOnlyRecord.RemovedCount);
+            Assert.Equal([true], descriptorOnlyRecord.RemovedIsDisposingFlags);
+            Assert.Equal(1, combinedRecord.RemovedCount);
+            Assert.Equal([true], combinedRecord.RemovedIsDisposingFlags);
+            Assert.Equal(2, reentrantCallbacksCompleted);
+
+            renderContext.CalculatedAdapters.Clear();
+            hostOnly.NotifyAssetChanged();
+            combined.NotifyAssetChanged();
+            Assert.Empty(renderContext.CalculatedAdapters);
+
+            // Repeat UnregisterSubscriptions is a safe no-op.
+            renderer.UnregisterSubscriptions(archive);
+            Assert.Equal(1, descriptorOnlyRecord.RemovedCount);
+            Assert.Equal(1, combinedRecord.RemovedCount);
+            Assert.Equal(2, reentrantCallbacksCompleted);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UnregisterSubscriptions_AllocationScalesWithTargetArchiveNotUnrelatedOpenArchives()
+    {
+        static Archive PopulateArchive(AssetRenderer renderer, string prefix, int simpCount, int fogCount)
+        {
+            var archive = CreateHeadlessArchive();
+            renderer.RegisterSubscriptions(archive);
+            for (int i = 0; i < simpCount; i++)
+            {
+                var (host, _) = CreateLegacySimpleHost($"{prefix}_SIMP_{i}", 0x68000001u);
+                archive.AddNewAssetHost(host, 0);
+            }
+            for (int i = 0; i < fogCount; i++)
+            {
+                var fog = new AssetFOG($"{prefix}_FOG_{i}");
+                fog.SetGame(GameVersion.BFBB);
+                archive.AddNewAssetHost(AssetHost.FromLegacy(fog, Platform.GameCube), 0);
+            }
+            return archive;
+        }
+
+        static long MeasureUnregisterBytes(int targetSimpCount, int targetFogCount, int siblingArchiveCount, int siblingSimpCount, int siblingFogCount)
+        {
+            using var renderer = new AssetRenderer();
+            var target = PopulateArchive(renderer, "TARGET", targetSimpCount, targetFogCount);
+            var siblings = new Archive[siblingArchiveCount];
+            try
+            {
+                for (int s = 0; s < siblingArchiveCount; s++)
+                    siblings[s] = PopulateArchive(renderer, $"SIB_{s}", siblingSimpCount, siblingFogCount);
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                renderer.UnregisterSubscriptions(target);
+                long after = GC.GetAllocatedBytesForCurrentThread();
+                return after - before;
+            }
+            finally
+            {
+                target.Dispose();
+                for (int s = 0; s < siblingArchiveCount; s++)
+                    siblings[s]?.Dispose();
+            }
+        }
+
+        // Warm up JIT/type initialization before measuring allocations.
+        _ = MeasureUnregisterBytes(10, 2, 1, 10, 2);
+
+        const int targetSimps = 500;
+        const int targetFogs = 50;
+        long bytesWithoutSiblings = MeasureUnregisterBytes(targetSimps, targetFogs, siblingArchiveCount: 0, siblingSimpCount: 0, siblingFogCount: 0);
+        long bytesWithLargeSiblings = MeasureUnregisterBytes(targetSimps, targetFogs, siblingArchiveCount: 2, siblingSimpCount: 1500, siblingFogCount: 150);
+        long bytesForEmptyTargetWithLargeSiblings = MeasureUnregisterBytes(0, 0, siblingArchiveCount: 2, siblingSimpCount: 1500, siblingFogCount: 150);
+
+        // With per-archive HashSet indexing, allocation is bounded by the target archive's key count
+        // (~550 keys => ~5.6 KB) and does not grow with the 3,300 unrelated sibling hosts.
+        Assert.InRange(bytesWithoutSiblings, 1, 16_384);
+        Assert.InRange(bytesWithLargeSiblings, 1, 16_384);
+        Assert.True(
+            Math.Abs(bytesWithLargeSiblings - bytesWithoutSiblings) <= 2_048,
+            $"Expected UnregisterSubscriptions allocation to stay independent of sibling archives, but got {bytesWithoutSiblings} B without siblings vs {bytesWithLargeSiblings} B with large siblings.");
+        Assert.True(
+            bytesForEmptyTargetWithLargeSiblings <= 512,
+            $"Expected unregistering an empty archive alongside large siblings to avoid scanning/allocating, but allocated {bytesForEmptyTargetWithLargeSiblings} B.");
+    }
 }
