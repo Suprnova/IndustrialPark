@@ -569,19 +569,20 @@ public class ArchiveSnapshotReferenceIndexTests
             ArchiveVerificationEntry capturedTexEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacyTex.assetID);
             ArchiveVerificationEntry capturedSoundEntry = snapshot.OrderedEntries.Single(e => e.AssetID == legacySound.assetID);
 
-            Assert.Equal(VerificationEntryKind.Record, capturedEvilEntry.Kind);
+            Assert.Equal(VerificationEntryKind.EvilHop, capturedEvilEntry.Kind);
             Assert.Equal(VerificationEntryKind.Record, capturedGenericEntry.Kind);
             Assert.Equal(VerificationEntryKind.RenderWareModel, capturedModlEntry.Kind);
             Assert.Equal(VerificationEntryKind.Texture, capturedTexEntry.Kind);
             Assert.Equal(VerificationEntryKind.NoOpPayload, capturedSoundEntry.Kind);
 
+            Assert.Null(capturedEvilEntry.Record);
             Assert.Null(capturedModlEntry.Record);
             Assert.Null(capturedTexEntry.Record);
             Assert.Null(capturedSoundEntry.Record);
             Assert.True(capturedModlEntry.HasValidSections);
             Assert.Equal(["ISOLATION_TEX"], capturedModlEntry.ModelTextures);
 
-            byte[] evilBytesBeforeMutation = (byte[])capturedEvilEntry.Record.Data.Clone();
+            string[] evilDiagnosticsBeforeMutation = capturedEvilEntry.Diagnostics.ToArray();
             byte[] genericBytesBeforeMutation = (byte[])capturedGenericEntry.Record.Data.Clone();
 
             // Mutate live assets after capture
@@ -599,7 +600,7 @@ public class ArchiveSnapshotReferenceIndexTests
             legacySound.assetName = "MUTATED_SND";
             legacyGeneric.Data = [0x99, 0x88, 0x77, 0x66];
 
-            Assert.Equal(evilBytesBeforeMutation, capturedEvilEntry.Record.Data);
+            Assert.Equal(evilDiagnosticsBeforeMutation, capturedEvilEntry.Diagnostics);
             Assert.Equal(genericBytesBeforeMutation, capturedGenericEntry.Record.Data);
             Assert.True(capturedModlEntry.HasValidSections);
             Assert.Equal(["ISOLATION_TEX"], capturedModlEntry.ModelTextures);

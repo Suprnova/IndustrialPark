@@ -62,7 +62,8 @@ public enum VerificationEntryKind
     Record,
     Texture,
     RenderWareModel,
-    NoOpPayload
+    NoOpPayload,
+    EvilHop
 }
 
 public sealed class ArchiveVerificationEntry
@@ -74,6 +75,8 @@ public sealed class ArchiveVerificationEntry
     public AssetRecord Record { get; init; }
     public bool HasValidSections { get; init; }
     public IReadOnlyList<string> ModelTextures { get; init; }
+    public IReadOnlyList<string> Diagnostics { get; init; }
+    public string FailureMessage { get; init; }
 }
 
 public sealed class ArchiveVerificationSnapshot
