@@ -418,7 +418,7 @@ public sealed class MovieEnemyDynaPassOptimizationTests
             $"Expected ShuffleEnemyDynaTypes(5000 hosts, veryRandom={veryRandom}) to allocate < 260,000 bytes, got {minAllocated:N0} bytes.");
     }
 
-    [Fact]
+    [Fact(Skip = "Opt-in headless microbenchmark; remove Skip to run locally when profiling.")]
     public void Benchmark_ShuffleEnemyDynaTypes_5000Hosts()
     {
         const int hostCount = 5000;
