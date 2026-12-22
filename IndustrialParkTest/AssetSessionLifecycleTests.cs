@@ -728,9 +728,9 @@ public class AssetSessionLifecycleTests : IDisposable
         Assert.Equal(expectedLegacyBytes, deferredLegacy.Data);
 
         // ArchiveAssetOrdering.GetCompareValue reads EvilHop PlatformType from host without record.Data
-        Assert.Equal(270, ArchiveAssetOrdering.GetCompareValue(deferredPaddle, GameVersion.BFBB, paddleHost));
-        Assert.Equal(220, ArchiveAssetOrdering.GetCompareValue(deferredConveyor, GameVersion.BFBB, conveyorHost));
-        Assert.Equal(150, ArchiveAssetOrdering.GetCompareValue(deferredExtend, GameVersion.BFBB, extendHost));
+        Assert.Equal(270, ArchiveAssetOrdering.GetCompareValue(deferredPaddle, session.FormatProfile, paddleHost));
+        Assert.Equal(220, ArchiveAssetOrdering.GetCompareValue(deferredConveyor, session.FormatProfile, conveyorHost));
+        Assert.Equal(150, ArchiveAssetOrdering.GetCompareValue(deferredExtend, session.FormatProfile, extendHost));
 
         // 3. End-to-end Archive.Save sorts platforms correctly and round-trips exact bytes
         var archive = new Archive(

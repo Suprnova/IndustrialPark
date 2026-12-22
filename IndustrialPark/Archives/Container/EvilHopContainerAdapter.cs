@@ -209,7 +209,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             var sorted = layer.AssetIds
                 .OrderBy(u => ArchiveAssetOrdering.GetCompareValue(
                     assetDictionary[u],
-                    gameVersion,
+                    saveProfile,
                     hostById != null && hostById.TryGetValue(u, out var host) ? host : null))
                 .ToList();
 

@@ -133,7 +133,7 @@ public static class ArchiveService
             }
 
             var list = archive.GetLayerAssetIDs(i);
-            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => ArchiveAssetOrdering.GetCompareValue(records[u], archive.Game)).ToList();
+            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => ArchiveAssetOrdering.GetCompareValue(records[u], archive.FormatProfile)).ToList();
             if (!Enumerable.SequenceEqual(list, sortedList))
             {
                 diff = true;

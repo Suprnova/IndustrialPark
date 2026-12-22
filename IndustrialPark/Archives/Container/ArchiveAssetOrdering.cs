@@ -1,3 +1,5 @@
+using EvilHop.Serialization;
+
 namespace IndustrialPark.Archives.Container;
 
 internal static class ArchiveAssetOrdering
@@ -20,7 +22,7 @@ internal static class ArchiveAssetOrdering
         FullyManipulable = 0x0D
     }
 
-    public static int GetCompareValue(AssetRecord record, GameVersion game, AssetHost host = null)
+    public static int GetCompareValue(AssetRecord record, FormatProfile profile, AssetHost host = null)
     {
         var kind = record.AssetKind;
 
@@ -63,7 +65,7 @@ internal static class ArchiveAssetOrdering
             AssetType.Pendulum => 206,
             AssetType.SoundFX => 210,
             AssetType.SoundEffect => 215,
-            AssetType.Platform => GetPlatformCompareValue(record.Data, game, host),
+            AssetType.Platform => GetPlatformCompareValue(record.Data, profile, host),
             EvilHopExtensions.AssetTypeTrack => 298,
             AssetType.SimpleObject => 299,
             AssetType.Button => 300,
@@ -131,7 +133,7 @@ internal static class ArchiveAssetOrdering
         };
     }
 
-    private static int GetPlatformCompareValue(byte[] data, GameVersion game, AssetHost host = null)
+    private static int GetPlatformCompareValue(byte[] data, FormatProfile profile, AssetHost host = null)
     {
         if (host?.EvilHopAsset is EvilHop.Assets.PlatformAsset evilPlat)
             return GetPlatformCompareValue((PlatType)(byte)evilPlat.Physical.PlatformType);
@@ -139,7 +141,7 @@ internal static class ArchiveAssetOrdering
         if (data == null)
             return 0;
 
-        int offset = game == GameVersion.BFBB ? 0x54 : 0x50;
+        int offset = (profile.EntityHasExtendedFields ? 0x50 : 0x34) + (profile.EntityHasPadding ? 4 : 0);
         if (data.Length <= offset)
             return 0;
 
