@@ -124,12 +124,21 @@ internal static class WinFormsAssetServicesInitializer
         AssetMetadataRegistration.EnsureRegistered();
     }
 
-    internal static void ShowWarning(string message)
+    internal static void ShowWarning(string message) =>
+        ShowWarning(message, Program.MainForm);
+
+    internal static void ShowWarning(
+        string message,
+        IWin32Window preferredOwner,
+        Func<IWin32Window, IWin32Window> ownerResolver = null)
     {
-        var mainForm = Program.MainForm;
-        if (mainForm != null)
-            UiThreadMarshaler.Invoke(mainForm, () => MessageBox.Show(message));
+        IWin32Window ResolveOwner() => ownerResolver != null
+            ? ownerResolver(preferredOwner)
+            : ModalOwnerResolver.Resolve(preferredOwner);
+
+        if (preferredOwner is Form mainForm)
+            UiThreadMarshaler.Invoke(mainForm, () => MessageBox.Show(ResolveOwner(), message));
         else
-            MessageBox.Show(message);
+            MessageBox.Show(ResolveOwner(), message);
     }
 }

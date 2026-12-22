@@ -146,7 +146,7 @@ namespace IndustrialPark.ArchiveEditors
             if (!CanShowPostAwaitUi(owner, cancellationToken, canShowUi))
                 return (null, false);
 
-            showError ??= message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            showError ??= message => MessageBox.Show(ModalOwnerResolver.Resolve(owner), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             AsyncProgressResult<List<AssetRecord>> outcome = await coordinator.RunAsync(
                 "Importing Textures",
@@ -205,7 +205,7 @@ namespace IndustrialPark.ArchiveEditors
 
             string warning = ImportTexturesCoordinator.FormatSkippedTexturesWarning(partition.Skipped);
             if (warning != null)
-                MessageBox.Show(warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), warning);
         }
     }
 }

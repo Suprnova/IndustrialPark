@@ -362,6 +362,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     RawAssetFileLoadError error = loadResult.Errors[0];
                     MessageBox.Show(
+                        ModalOwnerResolver.Resolve(this),
                         $"Unable to read \"{Path.GetFileName(error.FilePath)}\": {error.Error.Message}",
                         "Error reading raw asset file",
                         MessageBoxButtons.OK,
@@ -374,7 +375,7 @@ namespace IndustrialPark.ArchiveEditors
             catch (Exception ex)
             {
                 if (!IsDisposed && !Disposing)
-                    MessageBox.Show($"Error reading raw asset file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error reading raw asset file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -435,13 +436,13 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (!HasValidAssetTypeSelection(hasSelectedAssetType, assetKind, isCustomType))
             {
-                MessageBox.Show("Select a valid asset type before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Select a valid asset type before confirming.", "Asset type required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
                 return;
             }
             if (isCustomType && !IsValidCustomTypeCode(customTypeText.Text, originalCustomCode))
             {
-                MessageBox.Show("Enter an unrecognized asset type code of 1 to 4 printable single-byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Enter an unrecognized asset type code of 1 to 4 printable single-byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
                 return;
             }

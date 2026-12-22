@@ -46,8 +46,8 @@ public partial class ArchiveEditor
                 },
                 confirmAssetTypes: ConfirmAssetTypes,
                 getOverwrite: () => overwriteAssetsOnImportToolStripMenuItem.Checked,
-                showInvalidFile: message => MessageBox.Show(message),
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showInvalidFile: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 onEditorUpdate: () => OnEditorUpdate(),
                 resolveAmbiguousGame: candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates, this))),
             requireArchive: true);
@@ -64,7 +64,7 @@ public partial class ArchiveEditor
                         ? (true, openFile.SelectedPath)
                         : (false, (string)null);
                 },
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)),
             requireArchive: true);
     }
 
@@ -92,7 +92,7 @@ public partial class ArchiveEditor
                 promptRecords: targetArchive => ArchiveEditors.AddMultipleAssets.GetAssets(targetArchive.Game, targetArchive.Platform, this),
                 confirmAssetTypes: ConfirmAssetTypes,
                 getSelectedLayerIndex: () => SelectedLayerIndex,
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 onEditorUpdate: OnEditorUpdate,
                 setSelectedHosts: hosts => SetSelectedHosts(hosts),
                 setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip),
@@ -104,9 +104,10 @@ public partial class ArchiveEditor
         await RunGuardedAsyncHandlerAsync("Generate Report", () =>
             importExportCoordinator.GenerateReportAsync(
                 getUnsavedChanges: () => UnsavedChanges,
-                showNoFileOpen: message => MessageBox.Show(message),
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showNoFileOpen: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
                 confirmOpenGeneratedReport: reportPath => MessageBox.Show(
+                    ModalOwnerResolver.Resolve(this),
                     $"Report \"{Path.GetFileName(reportPath)}\" generated. Open file?",
                     "Report generated",
                     MessageBoxButtons.YesNo,
@@ -128,7 +129,7 @@ public partial class ArchiveEditor
                     verifyResult = new ScrollableMessageBox("Verify results on " + Text, report);
                     verifyResult.Show(Program.MainForm);
                 },
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error)),
             requireArchive: true);
     }
 
@@ -171,7 +172,7 @@ public partial class ArchiveEditor
                 onCompleted: prepared => collectedMessages = prepared.Messages);
 
             if (outcome.Succeeded && collectedMessages.Count > 0 && CanContinueAsyncOperation())
-                MessageBox.Show(string.Join("\n", collectedMessages));
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", collectedMessages));
         }, requireArchive: true);
     }
 
@@ -208,9 +209,9 @@ public partial class ArchiveEditor
             importExportCoordinator.BuildCollisionTreesAsync(
                 parseVersion: () => (TryParseCollTreeVersion(sender, out CollTreeVersion ver), ver),
                 logError: message => Program.Logger?.Log(this, message, true),
-                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                showNotSupported: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
-                showSkippedModels: skipped => MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
+                showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                showNotSupported: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
+                showSkippedModels: skipped => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation),
                 commitAppliedModels: appliedModels => CommitAssetPropertyChanges(appliedModels, hard: false)),
             requireArchive: true);
     }

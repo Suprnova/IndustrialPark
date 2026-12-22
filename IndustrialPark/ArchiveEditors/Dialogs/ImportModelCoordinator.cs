@@ -155,13 +155,8 @@ public static class ImportModelCoordinator
         return true;
     }
 
-    private static void ShowImportError(IWin32Window owner, string message)
-    {
-        if (owner != null)
-            MessageBox.Show(owner, message, "Error Importing Model", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else
-            MessageBox.Show(message, "Error Importing Model", MessageBoxButtons.OK, MessageBoxIcon.Error);
-    }
+    internal static void ShowImportError(IWin32Window owner, string message) =>
+        MessageBox.Show(ModalOwnerResolver.Resolve(owner), message, "Error Importing Model", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
     internal static async Task<ImportModelResult> RunBatchModelImportAsync(
         AsyncProgressCoordinator coordinator,

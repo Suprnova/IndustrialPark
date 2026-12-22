@@ -23,19 +23,28 @@ public sealed class WinFormsArchiveHost : IArchiveHost
     public IUndoTransactionHost Undo { get; } = new WinFormsUndoTransactionHost();
     public IResourcePathProvider Resources { get; } = new WinFormsResourcePathProvider();
 
-    private sealed class WinFormsArchivePromptService : IArchivePromptService
+    internal sealed class WinFormsArchivePromptService(
+        Func<IWin32Window> preferredOwnerProvider = null,
+        Func<IWin32Window, IWin32Window> ownerResolver = null) : IArchivePromptService
     {
+        private IWin32Window ResolveOwner(IWin32Window preferredOwner) =>
+            ownerResolver != null
+                ? ownerResolver(preferredOwner)
+                : ModalOwnerResolver.Resolve(preferredOwner);
+
         public void ShowMessage(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.None)
         {
+            var mainForm = preferredOwnerProvider != null ? null : Program.MainForm;
+            var preferredOwner = preferredOwnerProvider != null ? preferredOwnerProvider() : mainForm;
             void Show()
             {
+                var resolvedOwner = ResolveOwner(preferredOwner);
                 if (title == null && icon == ArchivePromptIcon.None)
-                    MessageBox.Show(message);
+                    MessageBox.Show(resolvedOwner, message);
                 else
-                    MessageBox.Show(message, title ?? string.Empty, MessageBoxButtons.OK, ToMessageBoxIcon(icon));
+                    MessageBox.Show(resolvedOwner, message, title ?? string.Empty, MessageBoxButtons.OK, ToMessageBoxIcon(icon));
             }
 
-            var mainForm = Program.MainForm;
             if (mainForm != null)
                 UiThreadMarshaler.Invoke(mainForm, Show);
             else
@@ -44,13 +53,15 @@ public sealed class WinFormsArchiveHost : IArchiveHost
 
         public bool Confirm(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.Question)
         {
+            var mainForm = preferredOwnerProvider != null ? null : Program.MainForm;
+            var preferredOwner = preferredOwnerProvider != null ? preferredOwnerProvider() : mainForm;
             bool Show() => MessageBox.Show(
+                ResolveOwner(preferredOwner),
                 message,
                 title ?? string.Empty,
                 MessageBoxButtons.YesNo,
                 ToMessageBoxIcon(icon)) == DialogResult.Yes;
 
-            var mainForm = Program.MainForm;
             return mainForm != null
                 ? UiThreadMarshaler.InvokeOrDefault(mainForm, Show)
                 : Show();

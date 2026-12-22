@@ -26,7 +26,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"There was an error setting up the asset type icons: {ex.Message}");
+            MessageBox.Show(ModalOwnerResolver.Resolve(Program.MainForm), $"There was an error setting up the asset type icons: {ex.Message}");
         }
     }
 
@@ -144,7 +144,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         if (!ArchiveWorkspaceMutationCoordinator.TryWriteClipboardPayload(clipboard, out string errorMessage))
         {
             Program.Logger?.Log($"Unable to copy selected assets: {errorMessage}");
-            MessageBox.Show("Unable to copy selected assets: " + errorMessage);
+            MessageBox.Show(ModalOwnerResolver.Resolve(Program.MainForm), "Unable to copy selected assets: " + errorMessage);
         }
     }
 
@@ -173,7 +173,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         ArchiveWorkspaceMutationCoordinator.PasteToTargetEditor(
             GetTargetArchiveEditor,
             ae => ae.PasteAssets(),
-            () => MessageBox.Show("Nothing was pasted because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
+            () => MessageBox.Show(ModalOwnerResolver.Resolve(Program.MainForm), "Nothing was pasted because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
             ae => ae.IsBusyOrClosing);
     }
 
@@ -242,7 +242,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         }
         catch (Exception ex)
         {
-            MessageBox.Show("An error occurred while dropping the selected assets: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ModalOwnerResolver.Resolve(Program.MainForm), "An error occurred while dropping the selected assets: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -320,7 +320,7 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
             template,
             positions,
             GetTargetArchiveEditor,
-            () => MessageBox.Show("The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
+            () => MessageBox.Show(ModalOwnerResolver.Resolve(Program.MainForm), "The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
             (ae, tmpl, pos) => ae.PlaceTemplateHostsAt(tmpl, pos),
             ae => ae.HasArchive,
             ae => ae.SetSelectedHosts([], clearIfEmpty: true),

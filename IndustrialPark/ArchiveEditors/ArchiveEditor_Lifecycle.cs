@@ -149,7 +149,7 @@ public partial class ArchiveEditor
         string message = string.IsNullOrWhiteSpace(operationName)
             ? $"Operation failed: {error.Message}"
             : $"Error during {operationName}: {error.Message}";
-        MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private Task<bool> RunGuardedAsyncHandlerAsync(
