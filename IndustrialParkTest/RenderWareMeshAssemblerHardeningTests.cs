@@ -3,6 +3,7 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -343,5 +344,288 @@ public class RenderWareMeshAssemblerHardeningTests
         RenderWareBinMeshPlanner.EstimateGroupedTriangleCapacities(null, 3, out totalTris, out nonEmptyMats);
         Assert.Equal(0, totalTris);
         Assert.Equal(0, nonEmptyMats);
+    }
+
+    private sealed class RecordingTextureProvider : ITextureProvider
+    {
+        public List<Material_0007> RequestedMaterials { get; } = [];
+
+        public ShaderResourceView GetTextureFromDictionary(Material_0007 material)
+        {
+            RequestedMaterials.Add(material);
+            return null;
+        }
+
+        public ShaderResourceView GetTextureFromDictionary(string name) => null;
+        public ShaderResourceView GetTextureFromDictionary(uint assetID) => null;
+        public bool TryGetTexture(string name, out ShaderResourceView texture) { texture = null; return false; }
+        public bool TryGetTexture(uint assetID, out ShaderResourceView texture) { texture = null; return false; }
+        public bool IsSelected(string texture) => false;
+        public void DisposeTextures() { }
+        public void ClearTextures() { }
+    }
+
+    private static Material_0007 CreateTexturedMaterial(string diffuseTextureName)
+    {
+        var texture = new Texture_0006
+        {
+            textureStruct = new TextureStruct_0001(),
+            diffuseTextureName = new String_0002(diffuseTextureName),
+            alphaTextureName = new String_0002(string.Empty),
+            textureExtension = new Extension_0003(Array.Empty<RWSection>())
+        };
+        return new Material_0007(new MaterialStruct_0001(), texture, new Extension_0003(Array.Empty<RWSection>()));
+    }
+
+    private static World_000B CreateWorld(
+        Material_0007[] materials,
+        Triangle[] triangles,
+        Vertex3[] vertices = null,
+        WorldStruct_0001 worldStruct = null,
+        bool includeMaterialListSection = true)
+    {
+        var atomicStruct = (AtomicSectorStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSectorStruct_0001));
+        atomicStruct.vertexArray = vertices ?? Array.Empty<Vertex3>();
+        atomicStruct.triangleArray = triangles ?? Array.Empty<Triangle>();
+
+        var atomicSector = (AtomicSector_0009)RuntimeHelpers.GetUninitializedObject(typeof(AtomicSector_0009));
+        atomicSector.atomicSectorStruct = atomicStruct;
+
+        MaterialList_0008 worldMaterialList = null;
+        if (includeMaterialListSection)
+        {
+            worldMaterialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+            worldMaterialList.materialList = materials;
+        }
+
+        return new World_000B
+        {
+            worldStruct = worldStruct,
+            materialList = worldMaterialList,
+            firstWorldChunk = atomicSector
+        };
+    }
+
+    private static Clump_0010 CreateClump(
+        Material_0007[] materials,
+        Triangle[] triangles,
+        int numVertices,
+        int numTriangles,
+        Vertex3[] vertices = null)
+    {
+        var geoStruct = (GeometryStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(GeometryStruct_0001));
+        geoStruct.numVertices = numVertices;
+        geoStruct.numTriangles = numTriangles;
+        geoStruct.geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS;
+        geoStruct.morphTargets =
+        [
+            new MorphTarget
+            {
+                hasVertices = 1,
+                vertices = vertices ?? Array.Empty<Vertex3>()
+            }
+        ];
+        geoStruct.triangles = triangles ?? Array.Empty<Triangle>();
+
+        var geoMaterialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        geoMaterialList.materialList = materials;
+
+        var geometry = new Geometry_000F(geoMaterialList, geoStruct, new Extension_0003(Array.Empty<RWSection>()));
+        var geoList = (GeometryList_001A)RuntimeHelpers.GetUninitializedObject(typeof(GeometryList_001A));
+        geoList.geometryList = [geometry];
+        return new Clump_0010(null, geoList, Array.Empty<Atomic_0014>(), new Extension_0003(Array.Empty<RWSection>()));
+    }
+
+    [Fact]
+    public void Build_MultipleWorlds_ScopesMaterialsPerWorldAndIsolatesOutOfRangeIndices()
+    {
+        Material_0007 world1Mat0 = CreateTexturedMaterial("world1_mat0");
+        Material_0007 world1Mat1 = CreateTexturedMaterial("world1_mat1");
+        Material_0007 world2Mat0 = CreateTexturedMaterial("world2_mat0");
+
+        World_000B world1 = CreateWorld(
+            [world1Mat0, world1Mat1],
+            [new Triangle(0, 0, 1, 2), new Triangle(1, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 6, numTriangles = 2 });
+
+        // World 2 has only 1 material (index 0); index 1 is out of range for World 2 and must not bind World 1's material 1.
+        World_000B world2 = CreateWorld(
+            [world2Mat0],
+            [new Triangle(0, 0, 1, 2), new Triangle(1, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 4, numTriangles = 2 });
+
+        var textureProvider = new RecordingTextureProvider();
+        using (var gpuModel = new RenderWareModelFile(CreateStubDevice(), [world1, world2], textureProvider))
+        {
+            Assert.Equal(3, textureProvider.RequestedMaterials.Count);
+            Assert.Same(world1Mat0, textureProvider.RequestedMaterials[0]);
+            Assert.Same(world1Mat1, textureProvider.RequestedMaterials[1]);
+            Assert.Same(world2Mat0, textureProvider.RequestedMaterials[2]);
+            Assert.Equal("world1_mat0", textureProvider.RequestedMaterials[0].texture.DiffuseTextureName);
+            Assert.Equal("world1_mat1", textureProvider.RequestedMaterials[1].texture.DiffuseTextureName);
+            Assert.Equal("world2_mat0", textureProvider.RequestedMaterials[2].texture.DiffuseTextureName);
+
+            // Out-of-range triangle (materialIndex 1) in world2 must be ignored.
+            Assert.Equal(3, gpuModel.triangleList.Count);
+            Assert.Equal(2, gpuModel.meshList.Count);
+        }
+
+        // Verify headless path also isolates out-of-range material indices in World 2.
+        World_000B headlessWorld1 = CreateWorld(
+            [world1Mat0, world1Mat1],
+            [new Triangle(0, 0, 1, 2), new Triangle(1, 0, 1, 2)],
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 2 });
+
+        World_000B headlessWorld2 = CreateWorld(
+            [world2Mat0],
+            [new Triangle(0, 0, 1, 2), new Triangle(1, 0, 1, 2)],
+            vertices: [new Vertex3(2f, 0f, 0f), new Vertex3(3f, 0f, 0f), new Vertex3(2f, 1f, 0f)],
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 2 });
+
+        using (var headlessModel = new RenderWareModelFile(device: null, [headlessWorld1, headlessWorld2]))
+        {
+            Assert.Equal(6, headlessModel.vertexListG.Count);
+            Assert.Equal(3, headlessModel.triangleList.Count);
+            Assert.Equal(new PickingTriangle(0, 0, 1, 2), headlessModel.triangleList[0]);
+            Assert.Equal(new PickingTriangle(1, 0, 1, 2), headlessModel.triangleList[1]);
+            Assert.Equal(new PickingTriangle(0, 3, 4, 5), headlessModel.triangleList[2]);
+        }
+    }
+
+    [Fact]
+    public void Build_WorldWithNullMaterialListAfterPopulatedWorld_DoesNotReusePreviousMaterials()
+    {
+        Material_0007 world1Mat0 = CreateTexturedMaterial("populated_world_tex");
+
+        World_000B populatedWorld = CreateWorld(
+            [world1Mat0],
+            [new Triangle(0, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 1 });
+
+        World_000B nullMaterialListWorld = CreateWorld(
+            materials: null,
+            [new Triangle(0, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 1 },
+            includeMaterialListSection: false);
+
+        World_000B nullInnerArrayWorld = CreateWorld(
+            materials: null,
+            [new Triangle(0, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 1 },
+            includeMaterialListSection: true);
+
+        var textureProvider = new RecordingTextureProvider();
+        using (var gpuModel = new RenderWareModelFile(
+            CreateStubDevice(),
+            [populatedWorld, nullMaterialListWorld, nullInnerArrayWorld],
+            textureProvider))
+        {
+            Assert.Single(textureProvider.RequestedMaterials);
+            Assert.Same(world1Mat0, textureProvider.RequestedMaterials[0]);
+            Assert.Single(gpuModel.triangleList);
+            Assert.Equal(3, gpuModel.meshList.Count);
+        }
+
+        // Verify headless path also emits 0 triangles for the null-material worlds.
+        World_000B headlessPopulated = CreateWorld(
+            [world1Mat0],
+            [new Triangle(0, 0, 1, 2)],
+            vertices: [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 1 });
+
+        World_000B headlessNullMat = CreateWorld(
+            materials: null,
+            [new Triangle(0, 0, 1, 2)],
+            vertices: [new Vertex3(2f, 0f, 0f), new Vertex3(3f, 0f, 0f), new Vertex3(2f, 1f, 0f)],
+            worldStruct: new WorldStruct_0001 { numVertices = 3, numTriangles = 1 },
+            includeMaterialListSection: false);
+
+        using (var headlessModel = new RenderWareModelFile(device: null, [headlessPopulated, headlessNullMat]))
+        {
+            Assert.Equal(6, headlessModel.vertexListG.Count);
+            Assert.Single(headlessModel.triangleList);
+            Assert.Equal(new PickingTriangle(0, 0, 1, 2), headlessModel.triangleList[0]);
+            Assert.Equal(2, headlessModel.meshList.Count);
+        }
+    }
+
+    [Fact]
+    public void Build_MultipleWorlds_AccumulatesVertexAndTriangleCountsAndPreservesTotalsOnNullWorldStruct()
+    {
+        World_000B world1 = CreateWorld(
+            [CreateTexturedMaterial("w1")],
+            Array.Empty<Triangle>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 12, numTriangles = 7 });
+
+        World_000B nullStructMiddle = CreateWorld(
+            [CreateTexturedMaterial("w2")],
+            Array.Empty<Triangle>(),
+            worldStruct: null);
+
+        World_000B world3 = CreateWorld(
+            [CreateTexturedMaterial("w3")],
+            Array.Empty<Triangle>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 25, numTriangles = 18 });
+
+        World_000B nullStructEnd = CreateWorld(
+            [CreateTexturedMaterial("w4")],
+            Array.Empty<Triangle>(),
+            worldStruct: null);
+
+        using var model = new RenderWareModelFile(
+            device: null,
+            [world1, nullStructMiddle, world3, nullStructEnd]);
+
+        Assert.Equal(37u, model.vertexAmount);
+        Assert.Equal(25u, model.triangleAmount);
+    }
+
+    [Fact]
+    public void Build_MixedClumpAndWorldSections_AccumulatesCountsAndScopesMaterials()
+    {
+        Material_0007 world1Mat = CreateTexturedMaterial("mixed_world1");
+        Material_0007 clumpMat = CreateTexturedMaterial("mixed_clump");
+        Material_0007 world2Mat = CreateTexturedMaterial("mixed_world2");
+
+        World_000B world1 = CreateWorld(
+            [world1Mat],
+            [new Triangle(0, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 10, numTriangles = 4 });
+
+        Clump_0010 clump = CreateClump(
+            [clumpMat],
+            [new Triangle(0, 0, 1, 2)],
+            numVertices: 6,
+            numTriangles: 2,
+            vertices: Array.Empty<Vertex3>());
+
+        // World 2 has 1 material; triangle with materialIndex 1 is out of range and must not bind world1Mat.
+        World_000B world2 = CreateWorld(
+            [world2Mat],
+            [new Triangle(0, 0, 1, 2), new Triangle(1, 0, 1, 2)],
+            vertices: Array.Empty<Vertex3>(),
+            worldStruct: new WorldStruct_0001 { numVertices = 9, numTriangles = 5 });
+
+        var textureProvider = new RecordingTextureProvider();
+        using var model = new RenderWareModelFile(
+            CreateStubDevice(),
+            [world1, clump, world2],
+            textureProvider);
+
+        Assert.Equal(25u, model.vertexAmount);
+        Assert.Equal(11u, model.triangleAmount);
+
+        Assert.Equal(3, textureProvider.RequestedMaterials.Count);
+        Assert.Same(world1Mat, textureProvider.RequestedMaterials[0]);
+        Assert.Same(clumpMat, textureProvider.RequestedMaterials[1]);
+        Assert.Same(world2Mat, textureProvider.RequestedMaterials[2]);
+        Assert.Equal(3, model.meshList.Count);
     }
 }
