@@ -8,6 +8,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class AssetReferenceStateCacheTests
 {
     private sealed class SampleTarget
