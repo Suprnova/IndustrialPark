@@ -88,6 +88,18 @@ public class UserTemplateManagerPerformanceTests
         Assert.Equal(expected, actual);
     }
 
+    [Fact]
+    public void TryExtractTemplateFileNameFromJson_HandlesCommentsTrailingCommasAndCaseInsensitiveAhdr()
+    {
+        const string json = "/* header */ [{\"ahdr\":{\"assetType\":\"SIMP\",\"assetName\":\"BOX_01\",\"data\":\"AQID\",}},{\"\\u0041HDR\":{\"assetType\":\"TRIG\",\"assetName\":\"TRIG_02\"}}] // footer";
+
+        bool ok = UserTemplateManager.TryExtractTemplateFileNameFromJson(json, out string actual, out string error);
+
+        Assert.True(ok, error);
+        Assert.Null(error);
+        Assert.Equal("[SimpleObject][BOX_01][Trigger][TRIG_02]", actual);
+    }
+
     [Theory]
     [InlineData(null, "clipboard does not contain any valid assets")]
     [InlineData("", "clipboard does not contain any valid assets")]
