@@ -1493,10 +1493,11 @@ public class AssetRendererAndTextureBatchTests
         Assert.True(tex1.IsDisposed);
         Assert.False(tex2.IsDisposed);
 
-        // Verify updateDepth is back to 0: extra EndTextureUpdates throws and subsequent unbatched DisposeTexture runs immediately.
+        // Verify updateDepth is back to 0: extra EndTextureUpdates throws and subsequent unbatched DisposeTexture runs immediately
+        // via the indexed subset path (without invoking a full ReapplyTextures scan).
         Assert.Throws<InvalidOperationException>((Action)(() => manager.EndTextureUpdates()));
         manager.DisposeTexture("err_tex_2");
-        Assert.Equal(reapplyBefore + 2, manager.ReapplyTexturesCallCount);
+        Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
         Assert.Same(whiteDefault, subset2.DiffuseMap);
         Assert.True(tex2.IsDisposed);
     }

@@ -473,4 +473,100 @@ public class ModelMeshRegistryTests
         foreach (SharpMesh mesh in pool)
             mesh.Dispose();
     }
+
+    [Fact]
+    public void ModelMeshRegistry_Version_IncrementsOnAllMutationsAndStaysStableOnNoOps()
+    {
+        using var registry = new ModelMeshRegistry();
+        var (m1, _) = CreateTrackedTestMesh(60001);
+        var (m2, _) = CreateTrackedTestMesh(60002);
+        var (m3, _) = CreateTrackedTestMesh(60003);
+        var (m4, _) = CreateTrackedTestMesh(60004);
+
+        long v = registry.Version;
+        Assert.Equal(0, v);
+
+        // No-op Clear / DisposeAll / Untrack on empty registry do not increment Version.
+        registry.Clear();
+        registry.DisposeAll();
+        Assert.False(registry.Untrack(m1));
+        Assert.Equal(v, registry.Version);
+
+        // Track increments Version; duplicate Track does not.
+        Assert.True(registry.Track(m1));
+        Assert.Equal(++v, registry.Version);
+        Assert.False(registry.Track(m1));
+        Assert.Equal(v, registry.Version);
+
+        // Untrack increments Version; missing Untrack does not.
+        Assert.True(registry.Untrack(m1));
+        Assert.Equal(++v, registry.Version);
+        Assert.False(registry.Untrack(m1));
+        Assert.Equal(v, registry.Version);
+
+        // UnionWith increments Version only when elements are added.
+        registry.UnionWith([m1, m2]);
+        Assert.Equal(++v, registry.Version);
+        registry.UnionWith([m1, m2]);
+        Assert.Equal(v, registry.Version);
+
+        // ExceptWith increments Version only when elements are removed.
+        registry.ExceptWith([m3]);
+        Assert.Equal(v, registry.Version);
+        registry.ExceptWith([m2]);
+        Assert.Equal(++v, registry.Version);
+
+        // IntersectWith increments Version only when elements are removed.
+        registry.UnionWith([m2, m3]);
+        Assert.Equal(++v, registry.Version);
+        registry.IntersectWith([m1, m2, m3, m4]);
+        Assert.Equal(v, registry.Version);
+        registry.IntersectWith([m1, m2]);
+        Assert.Equal(++v, registry.Version);
+
+        // SymmetricExceptWith increments Version even on same-count swap.
+        registry.SymmetricExceptWith([m2, m3]);
+        Assert.Equal(++v, registry.Version);
+
+        // Clear increments Version when non-empty, not when already empty.
+        registry.Clear();
+        Assert.Equal(++v, registry.Version);
+        registry.Clear();
+        Assert.Equal(v, registry.Version);
+
+        // DisposeAll increments Version when non-empty.
+        registry.Track(m4);
+        Assert.Equal(++v, registry.Version);
+        registry.DisposeAll();
+        Assert.Equal(++v, registry.Version);
+
+        m1.Dispose();
+        m2.Dispose();
+        m3.Dispose();
+    }
+
+    [Fact]
+    public void ModelMeshRegistry_GetSnapshot_ReusesCachedArrayWithZeroAllocation()
+    {
+        using var registry = new ModelMeshRegistry();
+        var (m1, _) = CreateTrackedTestMesh(61001);
+        var (m2, _) = CreateTrackedTestMesh(61002);
+        registry.Track(m1);
+        registry.Track(m2);
+
+        // Prime cached snapshot.
+        SharpMesh[] first = registry.GetSnapshot();
+        Assert.Equal(2, first.Length);
+
+        long bytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        SharpMesh[] second = registry.GetSnapshot();
+        SharpMesh[] third = registry.GetSnapshot();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - bytesBefore;
+
+        Assert.Same(first, second);
+        Assert.Same(first, third);
+        Assert.Equal(0, allocated);
+
+        registry.DisposeAll();
+    }
 }
