@@ -57,7 +57,6 @@ public static class ArchiveService
         IEnumerable<AssetHost> hosts,
         LayerRepository layerManager,
         EvilHop.Archive evilHopArchive = null,
-        EvilHop.Assets.AssetSession assetSession = null,
         bool deferEvilHopSerialization = false)
     {
         var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
@@ -113,7 +112,6 @@ public static class ArchiveService
             evilHopArchive: evilHopArchive,
             formatProfile: session.FormatProfile)
         {
-            AssetSession = layerManager.AutoLayers ? null : assetSession,
             AssetHosts = hostList as IReadOnlyList<AssetHost> ?? hostList.ToList()
         };
     }

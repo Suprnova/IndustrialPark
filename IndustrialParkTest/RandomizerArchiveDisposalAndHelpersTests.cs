@@ -49,7 +49,6 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
 
         Assert.IsAssignableFrom<IDisposable>(archive);
         Assert.False(archive.IsDisposed);
-        Assert.Null(archive.LiveAssetSession);
         Assert.NotNull(archive.EvilHopArchive);
 
         int layerIndex = archive.AddLayer(LayerType.Default);
@@ -58,17 +57,14 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         using (archive)
         {
             Assert.False(archive.IsDisposed);
-            Assert.Null(archive.LiveAssetSession);
         }
 
         Assert.True(archive.IsDisposed);
-        Assert.Null(archive.LiveAssetSession);
 
         // Calling Dispose() a second time must be a safe no-op.
         var ex = Record.Exception(() => archive.Dispose());
         Assert.Null(ex);
         Assert.True(archive.IsDisposed);
-        Assert.Null(archive.LiveAssetSession);
     }
 
     [Theory]
@@ -121,7 +117,6 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.All(openedArchives, archive =>
         {
             Assert.True(archive.IsDisposed, $"Archive '{archive.CurrentFilePath}' was not disposed.");
-            Assert.Null(archive.LiveAssetSession);
         });
     }
 
@@ -539,11 +534,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
             Assert.Contains(AssetType.Portal, open.AssetTypes);
         });
 
-        Assert.All(opens, open =>
-        {
-            Assert.True(open.Archive.IsDisposed);
-            Assert.Null(open.Archive.LiveAssetSession);
-        });
+        Assert.All(opens, open => Assert.True(open.Archive.IsDisposed));
 
         // Verify warps_log.txt contains the exact same warp destinations as unfiltered extraction.
         string warpsLog = File.ReadAllText(Path.Combine(destDir, "warps_log.txt"));
@@ -650,11 +641,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
 
         // Pass 2 opens must remain unfiltered (5 assets: 1 portal + timer + counter + model + texture).
         Assert.All(pass2Opens, open => Assert.Equal(5, open.HostCount));
-        Assert.All(opens, open =>
-        {
-            Assert.True(open.Archive.IsDisposed);
-            Assert.Null(open.Archive.LiveAssetSession);
-        });
+        Assert.All(opens, open => Assert.True(open.Archive.IsDisposed));
     }
 
     [Theory]
@@ -703,11 +690,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
 
         // Pass 2 opens must remain completely unfiltered (5 assets each).
         Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
-        Assert.All(opens, open =>
-        {
-            Assert.True(open.Archive.IsDisposed);
-            Assert.Null(open.Archive.LiveAssetSession);
-        });
+        Assert.All(opens, open => Assert.True(open.Archive.IsDisposed));
     }
 
     [Fact]
@@ -747,11 +730,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
             Assert.Equal(0, opens[0].HostCount);
             Assert.Empty(opens[0].AssetTypes);
             Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
-            Assert.All(opens, open =>
-            {
-                Assert.True(open.Archive.IsDisposed);
-                Assert.Null(open.Archive.LiveAssetSession);
-            });
+            Assert.All(opens, open => Assert.True(open.Archive.IsDisposed));
         }
 
         // Case 2: Non-Scooby (BFBB) with Include_MonsterTokens=true, Warps=false.
@@ -782,11 +761,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
             Assert.Equal(2, opens[0].HostCount);
             Assert.Equal([AssetType.Model, AssetType.Texture], opens[0].AssetTypes.OrderBy(t => t.ToString()).ToArray());
             Assert.All(opens.Skip(1), open => Assert.Equal(5, open.HostCount));
-            Assert.All(opens, open =>
-            {
-                Assert.True(open.Archive.IsDisposed);
-                Assert.Null(open.Archive.LiveAssetSession);
-            });
+            Assert.All(opens, open => Assert.True(open.Archive.IsDisposed));
         }
     }
 

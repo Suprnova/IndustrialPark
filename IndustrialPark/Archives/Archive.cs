@@ -20,7 +20,6 @@ public class Archive : IDisposable
     internal bool IsDisposed => disposed;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
     internal EvilHop.Archive EvilHopArchive => evilArchive;
-    internal EvilHop.Assets.AssetSession LiveAssetSession => layerRepository.AssetSession;
     public FormatProfile FormatProfile => session.FormatProfile;
 
     private List<(AssetJSP_INFO JspInfo, AssetJSP[] JspAssets)> pendingJspInfos;
@@ -312,7 +311,6 @@ public class Archive : IDisposable
     {
         disposed = true;
         pendingJspInfos = null;
-        layerRepository.DisposeSession();
         assetRepository.Dispose();
     }
 
@@ -387,11 +385,9 @@ public class Archive : IDisposable
             assetRepository.Hosts,
             layerRepository,
             evilHopArchive: null,
-            assetSession: null,
             deferEvilHopSerialization: false);
 
         container.AssetHosts = null;
-        container.AssetSession = null;
         container.EmptyAssetOffsets = emptyAssetOffsets;
         container.Package = ClonePackageMetadata(container.Package);
         if (container.Hipb != null)
@@ -447,7 +443,6 @@ public class Archive : IDisposable
             assetRepository.Hosts,
             layerRepository,
             evilArchive,
-            assetSession: null,
             deferEvilHopSerialization: ArchiveContainerAdapter.Default is EvilHopContainerAdapter);
         container.EmptyAssetOffsets = emptyAssetOffsets;
 
@@ -482,7 +477,6 @@ public class Archive : IDisposable
     {
         session.ArchiveHeaderSet += (platform, game, _, _) =>
         {
-            layerRepository.DisposeSession();
             InitializeEvilHopArchive(
                 retainedArchive: null,
                 hipbMetadata: new ArchiveHipbMetadata
