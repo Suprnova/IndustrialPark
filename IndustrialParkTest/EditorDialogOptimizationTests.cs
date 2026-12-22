@@ -16,9 +16,9 @@ public class EditorDialogOptimizationTests
     [Fact]
     public void CollectionEditor_CreateDefaultItem_And_WrapItemIfNeeded_HandleNonContainerAndValueTypes()
     {
-        var wireVector = CollectionEditor.CreateDefaultItem(typeof(WireVector), GameVersion.BFBB);
+        var wireVector = CollectionEditorCoordinator.CreateDefaultItem(typeof(WireVector), GameVersion.BFBB);
         Assert.IsType<WireVector>(wireVector);
-        var wrappedWireVector = CollectionEditor.WrapItemIfNeeded(wireVector, isGenericAssetData: false);
+        var wrappedWireVector = CollectionEditorCoordinator.WrapItemIfNeeded(wireVector, isGenericAssetData: false);
         Assert.Same(wireVector, wrappedWireVector);
         Assert.IsNotType<DynamicTypeDescriptor>(wrappedWireVector);
 
@@ -26,20 +26,20 @@ public class EditorDialogOptimizationTests
         wireArray.SetValue(wrappedWireVector, 0);
         Assert.Same(wireVector, wireArray.GetValue(0));
 
-        var assetSingle = CollectionEditor.CreateDefaultItem(typeof(AssetSingle), GameVersion.BFBB);
+        var assetSingle = CollectionEditorCoordinator.CreateDefaultItem(typeof(AssetSingle), GameVersion.BFBB);
         Assert.IsType<AssetSingle>(assetSingle);
         Assert.Equal(0f, (float)(AssetSingle)assetSingle);
-        var wrappedSingle = CollectionEditor.WrapItemIfNeeded(assetSingle, isGenericAssetData: false);
+        var wrappedSingle = CollectionEditorCoordinator.WrapItemIfNeeded(assetSingle, isGenericAssetData: false);
         Assert.IsType<AssetSingle>(wrappedSingle);
 
         var singleArray = Array.CreateInstance(typeof(AssetSingle), 1);
         singleArray.SetValue(wrappedSingle, 0);
         Assert.Equal((AssetSingle)0f, (AssetSingle)singleArray.GetValue(0));
 
-        var tileState = CollectionEditor.CreateDefaultItem(typeof(PiptCullMode), GameVersion.BFBB);
+        var tileState = CollectionEditorCoordinator.CreateDefaultItem(typeof(PiptCullMode), GameVersion.BFBB);
         Assert.IsType<PiptCullMode>(tileState);
         Assert.Equal(PiptCullMode.Unknown, (PiptCullMode)tileState);
-        var wrappedTileState = CollectionEditor.WrapItemIfNeeded(tileState, isGenericAssetData: false);
+        var wrappedTileState = CollectionEditorCoordinator.WrapItemIfNeeded(tileState, isGenericAssetData: false);
         Assert.IsType<PiptCullMode>(wrappedTileState);
 
         var tileArray = Array.CreateInstance(typeof(PiptCullMode), 1);
@@ -50,19 +50,19 @@ public class EditorDialogOptimizationTests
     [Fact]
     public void CollectionEditor_CreateDefaultItem_And_WrapItemIfNeeded_HandleGenericAssetDataTypes()
     {
-        var assetIdWrapper = CollectionEditor.CreateDefaultItem(typeof(AssetIdWrapper), GameVersion.BFBB);
+        var assetIdWrapper = CollectionEditorCoordinator.CreateDefaultItem(typeof(AssetIdWrapper), GameVersion.BFBB);
         Assert.IsType<AssetIdWrapper>(assetIdWrapper);
-        var wrappedAssetId = CollectionEditor.WrapItemIfNeeded(assetIdWrapper, isGenericAssetData: true);
+        var wrappedAssetId = CollectionEditorCoordinator.WrapItemIfNeeded(assetIdWrapper, isGenericAssetData: true);
         var assetIdDescriptor = Assert.IsType<DynamicTypeDescriptor>(wrappedAssetId);
         Assert.Same(assetIdWrapper, assetIdDescriptor.Component);
 
-        var pipeInfoBfbb = CollectionEditor.CreateDefaultItem(typeof(PipeInfo), GameVersion.BFBB);
+        var pipeInfoBfbb = CollectionEditorCoordinator.CreateDefaultItem(typeof(PipeInfo), GameVersion.BFBB);
         Assert.IsAssignableFrom<PipeInfo>(pipeInfoBfbb);
-        var wrappedPipeBfbb = CollectionEditor.WrapItemIfNeeded(pipeInfoBfbb, isGenericAssetData: true);
+        var wrappedPipeBfbb = CollectionEditorCoordinator.WrapItemIfNeeded(pipeInfoBfbb, isGenericAssetData: true);
         var pipeDescriptor = Assert.IsType<DynamicTypeDescriptor>(wrappedPipeBfbb);
         Assert.Same(pipeInfoBfbb, pipeDescriptor.Component);
 
-        var pipeInfoIncredibles = CollectionEditor.CreateDefaultItem(typeof(PipeInfo), GameVersion.Incredibles);
+        var pipeInfoIncredibles = CollectionEditorCoordinator.CreateDefaultItem(typeof(PipeInfo), GameVersion.Incredibles);
         Assert.IsAssignableFrom<PipeInfo>(pipeInfoIncredibles);
     }
 
@@ -74,21 +74,21 @@ public class EditorDialogOptimizationTests
         var third = new WireVector(1, 2, 3);
         var items = new List<object> { first, second, third };
 
-        var all = CollectionEditor.FilterItems(items, "   ");
+        var all = CollectionEditorCoordinator.FilterItems(items, "   ");
         Assert.Equal(3, all.Count);
         Assert.Same(first, all[0]);
         Assert.Same(second, all[1]);
         Assert.Same(third, all[2]);
 
-        var matched = CollectionEditor.FilterItems(items, " 20 ");
+        var matched = CollectionEditorCoordinator.FilterItems(items, " 20 ");
         Assert.Single(matched);
         Assert.Same(second, matched[0]);
 
-        var none = CollectionEditor.FilterItems(items, "999");
+        var none = CollectionEditorCoordinator.FilterItems(items, "999");
         Assert.Empty(none);
 
         var namedItems = new List<object> { PiptCullMode.Unknown, PiptCullMode.None, PiptCullMode.BackThenFront };
-        var caseInsensitive = CollectionEditor.FilterItems(namedItems, "front");
+        var caseInsensitive = CollectionEditorCoordinator.FilterItems(namedItems, "front");
         Assert.Single(caseInsensitive);
         Assert.Equal(PiptCullMode.BackThenFront, caseInsensitive[0]);
     }

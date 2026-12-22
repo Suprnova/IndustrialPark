@@ -107,7 +107,7 @@ public sealed class CollectionEditorCollaboratorTests
         Assert.Null(nullEvilHopJson);
 
         // GenericAssetDataContainer type
-        Assert.False(CollectionEditor.TrySerializeItemsForClipboard(
+        Assert.False(CollectionEditorCoordinator.TrySerializeItemsForClipboard(
             typeof(PipeInfo), Array.Empty<object>(), out string emptyGenericJson));
         Assert.Null(emptyGenericJson);
 
@@ -194,7 +194,7 @@ public sealed class CollectionEditorCollaboratorTests
         Assert.Equal([a, b, c], all);
         Assert.Equal([a, c], visible);
 
-        CollectionEditor.ReorderResult reorder = CollectionEditorListOperations.ReorderItems(all, visible, [1], moveUp: true);
+        CollectionEditorCoordinator.ReorderResult reorder = CollectionEditorListOperations.ReorderItems(all, visible, [1], moveUp: true);
         Assert.True(reorder.Changed);
         Assert.Equal([0], reorder.NewSelectedIndices);
         Assert.Equal([c, a], visible);

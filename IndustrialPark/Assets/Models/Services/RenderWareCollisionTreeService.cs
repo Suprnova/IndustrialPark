@@ -14,7 +14,7 @@ public static class RenderWareCollisionTreeService
         byte[] data,
         CancellationToken cancellationToken = default)
     {
-        var (sections, renderWareVersion) = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, cancellationToken);
+        var (sections, renderWareVersion) = RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, treatStuffAsByteArray: true, cancellationToken);
 
         foreach (RWSection rws in sections)
         {
@@ -32,7 +32,7 @@ public static class RenderWareCollisionTreeService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: false), renderWareVersion);
+        return (RenderWareModelSectionUtility.ExportSections(sections, renderWareVersion, treatStuffAsByteArray: true), renderWareVersion);
     }
 
     public static (byte[] Data, RWVersion RenderWareVersion) BuildCollisionTreeData(

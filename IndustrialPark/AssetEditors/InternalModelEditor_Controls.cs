@@ -43,6 +43,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonEditAtomics_Click(object sender, EventArgs e)
         {
+            if (!CanStartEditorAction(requireArchive: false))
+                return;
+
             atomicsEditorOpen = true;
             buttonEditAtomics.Visible = false;
             SetupAtomicsBox();

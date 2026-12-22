@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -14,6 +16,8 @@ namespace IndustrialPark
     /// </summary>
     internal sealed class AtomicArchiveInstaller
     {
+        private const int CopyBufferSize = 81920;
+
         private static readonly StringComparer PathComparer =
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -153,34 +157,51 @@ namespace IndustrialPark
             Directory.CreateDirectory(stagingDir);
             string fullStagingRootTrimmed = NormalizeDirectoryPath(stagingDir);
             string fullStagingRootWithSep = fullStagingRootTrimmed + Path.DirectorySeparatorChar;
+            var createdDirs = new HashSet<string>(PathComparer) { fullStagingRootTrimmed };
 
             using ZipArchive archive = ZipFile.OpenRead(zipPath);
-            int entryIndex = 0;
-            foreach (ZipArchiveEntry entry in archive.Entries)
+            byte[] copyBuffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                onBeforeExtractEntry?.Invoke(entry, entryIndex++);
-
-                string destinationPath = ResolveSafeEntryPath(entry.FullName, fullStagingRootTrimmed, fullStagingRootWithSep);
-
-                bool isDirectoryEntry =
-                    string.IsNullOrEmpty(entry.Name) ||
-                    entry.FullName.EndsWith('/') ||
-                    entry.FullName.EndsWith('\\');
-
-                if (isDirectoryEntry)
+                int entryIndex = 0;
+                foreach (ZipArchiveEntry entry in archive.Entries)
                 {
-                    Directory.CreateDirectory(destinationPath);
-                    continue;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    onBeforeExtractEntry?.Invoke(entry, entryIndex++);
+
+                    string destinationPath = ResolveSafeEntryPath(entry.FullName, fullStagingRootTrimmed, fullStagingRootWithSep);
+
+                    bool isDirectoryEntry =
+                        string.IsNullOrEmpty(entry.Name) ||
+                        entry.FullName.EndsWith('/') ||
+                        entry.FullName.EndsWith('\\');
+
+                    if (isDirectoryEntry)
+                    {
+                        string normalizedDir = destinationPath.TrimEnd('/', '\\');
+                        if (!string.IsNullOrEmpty(normalizedDir) && createdDirs.Add(normalizedDir))
+                            Directory.CreateDirectory(normalizedDir);
+                        continue;
+                    }
+
+                    string entryDirectory = Path.GetDirectoryName(destinationPath)?.TrimEnd('/', '\\');
+                    if (!string.IsNullOrEmpty(entryDirectory) && createdDirs.Add(entryDirectory))
+                        Directory.CreateDirectory(entryDirectory);
+
+                    using Stream source = entry.Open();
+                    using FileStream destination = new(
+                        destinationPath,
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        bufferSize: 0,
+                        FileOptions.SequentialScan);
+                    CopyStreamWithCancellation(source, destination, copyBuffer, cancellationToken);
                 }
-
-                string entryDirectory = Path.GetDirectoryName(destinationPath);
-                if (!string.IsNullOrEmpty(entryDirectory))
-                    Directory.CreateDirectory(entryDirectory);
-
-                using Stream source = entry.Open();
-                using FileStream destination = new(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                CopyStreamWithCancellation(source, destination, cancellationToken);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(copyBuffer);
             }
         }
 
@@ -217,9 +238,8 @@ namespace IndustrialPark
             return combined;
         }
 
-        private static void CopyStreamWithCancellation(Stream source, Stream destination, CancellationToken cancellationToken)
+        private static void CopyStreamWithCancellation(Stream source, Stream destination, byte[] buffer, CancellationToken cancellationToken)
         {
-            byte[] buffer = new byte[81920];
             int bytesRead;
             while ((bytesRead = source.Read(buffer, 0, buffer.Length)) > 0)
             {

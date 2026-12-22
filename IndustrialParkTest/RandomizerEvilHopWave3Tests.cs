@@ -55,9 +55,9 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
 
         var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 2026);
 
-        // Verify Texture and JSP are EvilHop Payload-backed.
-        Assert.Equal(SupportState.Payload, archive.GetAssetHost(texA.assetID).SupportState);
-        Assert.Equal(SupportState.Payload, archive.GetAssetHost(jspAsset.assetID).SupportState);
+        // Verify Texture and JSP stay legacy payload-backed (no read-time PayloadAsset promotion).
+        Assert.False(archive.GetAssetHost(texA.assetID).IsEvilHopBacked);
+        Assert.False(archive.GetAssetHost(jspAsset.assetID).IsEvilHopBacked);
 
         var settings = new RandomizerSettings();
         settings.SetAllFalse();
@@ -134,7 +134,7 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
         var bfbb = OpenRandomizable(bfbbPath, GameVersion.BFBB, Platform.GameCube, 77);
 
         Assert.Equal(SupportState.Typed, bfbb.GetAssetHost(sndi.assetID).SupportState);
-        Assert.Equal(SupportState.Payload, bfbb.GetAssetHost(snd1.assetID).SupportState);
+        Assert.False(bfbb.GetAssetHost(snd1.assetID).IsEvilHopBacked);
         Assert.True(bfbb.RandomizeSounds(mixTypes: false));
         bfbb.Save(bfbbOut);
 
@@ -174,10 +174,9 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
         Assert.True(scooby.RandomizeSounds(mixTypes: false, scoobyBoot: true));
 
         var theraHost = scooby.GetAssetHost(thera.assetID);
-        Assert.True(theraHost.TryGetEvilHopAsset<EvilHop.Assets.PayloadAsset>(out var theraPayload));
-        using var theraMs = new MemoryStream();
-        theraPayload.SaveTo(theraMs);
-        Assert.Equal(theraData, theraMs.ToArray());
+        Assert.False(theraHost.IsEvilHopBacked);
+        Assert.True(theraHost.TryGetPayloadBytes(out var theraPayload));
+        Assert.Equal(theraData, theraPayload);
     }
 
     private static byte[] CreateGcnHeader(uint sampleRate)

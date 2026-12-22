@@ -1,10 +1,8 @@
-using EvilHop.Serialization;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -16,6 +14,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
     {
         public long Version { get; } = version;
         public ConcurrentDictionary<(Type InterfaceType, Type OwnerComponentType, AttributeFilterKey Filter), PropertyDescriptorCollection> Properties { get; } = new();
+        public ConcurrentDictionary<(PropertyDescriptorCollection BaseProperties, Type InterfaceType, uint HiddenRuleMask), PropertyDescriptorCollection> FilteredProperties { get; } = new();
     }
 
     private static ConverterCache cache = new(AssetMetadataRegistry.Default.Version);
@@ -64,29 +63,73 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, key.OwnerComponentType, attrs),
             attributes);
 
-        return HideMissingFields(baseProperties, interfaceType, context?.Instance);
+        return HideMissingFields(currentCache, baseProperties, interfaceType, context?.Instance);
     }
 
     /// <summary>
     /// Leaves out the fields that the layout of any selected asset lacks.
     /// </summary>
     private static PropertyDescriptorCollection HideMissingFields(
-        PropertyDescriptorCollection properties,
+        ConverterCache currentCache,
+        PropertyDescriptorCollection baseProperties,
         Type interfaceType,
         object instance)
     {
-        object[] selected = instance as object[] ?? [instance];
-        FormatProfile[] profiles = [.. selected
-            .OfType<DynamicTypeDescriptor>()
-            .Select(descriptor => descriptor.FormatProfile)
-            .Where(profile => FormatProfileFieldPolicy.HidesAnyProperty(interfaceType, profile))];
-        if (profiles.Length == 0)
-            return properties;
+        uint hiddenRuleMask = GetHiddenRuleMask(interfaceType, instance);
+        if (hiddenRuleMask == 0)
+            return baseProperties;
 
-        return new PropertyDescriptorCollection(
-            [.. properties.Cast<PropertyDescriptor>()
-                .Where(property => !profiles.Any(profile => FormatProfileFieldPolicy.IsHidden(interfaceType, property.Name, profile)))],
-            readOnly: true);
+        return currentCache.FilteredProperties.GetOrAdd(
+            (baseProperties, interfaceType, hiddenRuleMask),
+            static key => FilterProperties(key.BaseProperties, key.InterfaceType, key.HiddenRuleMask));
+    }
+
+    private static uint GetHiddenRuleMask(Type interfaceType, object instance)
+    {
+        if (instance is DynamicTypeDescriptor singleDescriptor)
+            return FormatProfileFieldPolicy.GetHiddenRuleMask(interfaceType, singleDescriptor.FormatProfile);
+
+        if (instance is object[] selected)
+        {
+            uint mask = 0;
+            for (int i = 0; i < selected.Length; i++)
+            {
+                if (selected[i] is DynamicTypeDescriptor descriptor)
+                    mask |= FormatProfileFieldPolicy.GetHiddenRuleMask(interfaceType, descriptor.FormatProfile);
+            }
+
+            return mask;
+        }
+
+        return 0;
+    }
+
+    private static PropertyDescriptorCollection FilterProperties(
+        PropertyDescriptorCollection baseProperties,
+        Type interfaceType,
+        uint hiddenRuleMask)
+    {
+        int count = baseProperties.Count;
+        int keptCount = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (!FormatProfileFieldPolicy.IsHiddenByMask(interfaceType, baseProperties[i].Name, hiddenRuleMask))
+                keptCount++;
+        }
+
+        if (keptCount == count)
+            return baseProperties;
+
+        var filtered = new PropertyDescriptor[keptCount];
+        int index = 0;
+        for (int i = 0; i < count; i++)
+        {
+            PropertyDescriptor property = baseProperties[i];
+            if (!FormatProfileFieldPolicy.IsHiddenByMask(interfaceType, property.Name, hiddenRuleMask))
+                filtered[index++] = property;
+        }
+
+        return new PropertyDescriptorCollection(filtered, readOnly: true);
     }
 
     private static Type ResolveOwnerComponentType(ITypeDescriptorContext context, object value)

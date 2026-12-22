@@ -60,13 +60,15 @@ namespace IndustrialPark.ArchiveEditors
 
         public readonly record struct RemoveResult(bool Changed, int NewSelectedIndex);
 
+        public readonly record struct ReorderResult(bool Changed, IReadOnlyList<int> NewSelectedIndices);
+
         public static RemoveResult RemoveItems(
             IList<object> allItems,
             IList<object> visibleItems,
             IEnumerable<int> selectedVisibleIndices) =>
             CollectionEditorListOperations.RemoveItems(allItems, visibleItems, selectedVisibleIndices);
 
-        internal static CollectionEditor.ReorderResult ReorderItems(
+        public static ReorderResult ReorderItems(
             IList<object> allItems,
             IList<object> visibleItems,
             IEnumerable<int> selectedVisibleIndices,
@@ -137,5 +139,21 @@ namespace IndustrialPark.ArchiveEditors
 
         public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText, FormatProfile formatProfile) =>
             CollectionEditorClipboardCodec.DeserializeItemsFromClipboard(type, game, clipboardText, formatProfile);
+
+        internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier(
+            Action refreshSelectedItems,
+            Action refreshGrid) =>
+            new CollectionItemPropertyChangeNotifier(refreshSelectedItems, refreshGrid);
+
+        private sealed class CollectionItemPropertyChangeNotifier(
+            Action refreshSelectedItems,
+            Action refreshGrid) : IAssetPropertyChangeNotifier
+        {
+            public void NotifyPropertyChanged()
+            {
+                refreshSelectedItems?.Invoke();
+                refreshGrid?.Invoke();
+            }
+        }
     }
 }

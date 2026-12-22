@@ -904,4 +904,222 @@ public class ArchiveComparerCoordinatorTests
             destination.Dispose();
         }
     }
+
+    [Fact]
+    public async Task ArchiveComparerSession_RunCompareAsync_SkipsCacheAndOnSuccessWhenCanCommitResultReturnsFalse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            bool onSuccessCalled = false;
+            var result = await session.RunCompareAsync(
+                coordinator,
+                source,
+                destination,
+                canCommitResult: () => false,
+                onSuccess: _ => onSuccessCalled = true,
+                cancellationToken: ct);
+
+            Assert.True(result.Succeeded);
+            Assert.False(onSuccessCalled);
+            Assert.False(session.HasCachedComparison);
+            Assert.False(session.TryGetCachedComparison(source, destination, out _, out _));
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_RunSaveDeltaAsync_InvokesOnSuccessWithoutCachingWhenCanCommitCacheReturnsFalse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            bool onSuccessCalled = false;
+            List<CapturedDeltaEntry> savedEntries = null;
+
+            var result = await session.RunSaveDeltaAsync(
+                coordinator,
+                source,
+                destination,
+                (delta, _) => savedEntries = CaptureDeltaEntries(delta),
+                canCommitCache: () => false,
+                onSuccess: _ => onSuccessCalled = true,
+                cancellationToken: ct);
+
+            Assert.True(result.Succeeded);
+            Assert.False(result.Value.UsedCachedComparison);
+            Assert.NotNull(savedEntries);
+            Assert.True(onSuccessCalled);
+            Assert.False(session.HasCachedComparison);
+            Assert.False(session.TryGetCachedComparison(source, destination, out _, out _));
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveComparerSession_DisposingTrackedArchiveWithMultipleHosts_ClearsTrackingAndDetachesSurvivingArchive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+        using var session = new ArchiveComparerSession();
+
+        try
+        {
+            Assert.True(destination.Hosts.Count() > 1);
+
+            var compareResult = await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
+            Assert.True(compareResult.Succeeded);
+            Assert.True(session.HasCachedComparison);
+
+            var trackedBefore = session.GetTrackedArchives();
+            Assert.Same(source, trackedBefore.Source);
+            Assert.Same(destination, trackedBefore.Destination);
+
+            var disposeException = Record.Exception(() => destination.Dispose());
+            Assert.Null(disposeException);
+
+            Assert.False(session.HasCachedComparison);
+            var trackedAfter = session.GetTrackedArchives();
+            Assert.Null(trackedAfter.Source);
+            Assert.Null(trackedAfter.Destination);
+
+            long versionAfterDisposal = session.Version;
+            var survivingMutation = new AssetTIMR("SURVIVING_MUTATION") { assetID = 0x66000001u, Time = 2.0f };
+            survivingMutation.SetGame(GameVersion.BFBB);
+            source.AddNewAsset(survivingMutation, 0);
+            source.RemoveAsset(0x66000001u);
+
+            Assert.Equal(versionAfterDisposal, session.Version);
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AssetRepository_Dispose_DoesNotThrowWhenSubscribersUnsubscribeMidDisposal()
+    {
+        var repository = new AssetRepository(Platform.GameCube);
+        repository.Add(
+            new AssetGeneric("FIRST", AssetType.Texture, [1]) { assetID = 0x71000001u },
+            new AssetGeneric("SECOND", AssetType.Texture, [2]) { assetID = 0x71000002u });
+
+        int assetRemovedCount = 0;
+        int hostRemovedCount = 0;
+        AssetRepository.AssetRemovedHandler assetHandler = null;
+        AssetRepository.HostRemovedHandler hostHandler = null;
+
+        assetHandler = (_, _) =>
+        {
+            assetRemovedCount++;
+            repository.AssetRemoved -= assetHandler;
+        };
+        hostHandler = (_, _) =>
+        {
+            hostRemovedCount++;
+            repository.HostRemoved -= hostHandler;
+        };
+
+        repository.AssetRemoved += assetHandler;
+        repository.HostRemoved += hostHandler;
+
+        var ex = Record.Exception(() => repository.Dispose());
+        Assert.Null(ex);
+        Assert.Equal(1, assetRemovedCount);
+        Assert.Equal(1, hostRemovedCount);
+    }
+
+    [Fact]
+    public async Task ArchiveComparerExecutor_AndSession_SyncAndAsyncDeltaPathsMatchAndHonorCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (Archive source, Archive destination) = CreateComparisonArchivePair();
+
+        try
+        {
+            var srcInput = ArchiveComparisonSnapshot.CaptureInput(source);
+            var dstInput = ArchiveComparisonSnapshot.CaptureInput(destination);
+            var comparisonExec = ArchiveComparerExecutor.ExecuteComparison(srcInput, dstInput, ct);
+
+            List<CapturedDeltaEntry> execSyncUncached = null;
+            List<CapturedDeltaEntry> execAsyncUncached = null;
+            List<CapturedDeltaEntry> sessionSyncUncached = null;
+            List<CapturedDeltaEntry> sessionAsyncUncached = null;
+            List<CapturedDeltaEntry> execSyncCached = null;
+            List<CapturedDeltaEntry> execAsyncCached = null;
+
+            var r1 = ArchiveComparerExecutor.ExecuteSaveDelta(null, null, srcInput, dstInput, (d, _) => execSyncUncached = CaptureDeltaEntries(d), ct);
+            var r2 = await ArchiveComparerExecutor.ExecuteSaveDeltaAsync(null, null, srcInput, dstInput, (d, _) =>
+            {
+                execAsyncUncached = CaptureDeltaEntries(d);
+                return Task.CompletedTask;
+            }, ct);
+            var r3 = ArchiveComparerSession.ExecuteSaveDelta(null, null, srcInput, dstInput, (d, _) => sessionSyncUncached = CaptureDeltaEntries(d), ct);
+            var r4 = await ArchiveComparerSession.ExecuteSaveDeltaAsync(null, null, srcInput, dstInput, (d, _) =>
+            {
+                sessionAsyncUncached = CaptureDeltaEntries(d);
+                return Task.CompletedTask;
+            }, ct);
+            var r5 = ArchiveComparerExecutor.ExecuteSaveDelta(comparisonExec.DestinationSnapshot, comparisonExec.Comparison, null, null, (d, _) => execSyncCached = CaptureDeltaEntries(d), ct);
+            var r6 = await ArchiveComparerExecutor.ExecuteSaveDeltaAsync(comparisonExec.DestinationSnapshot, comparisonExec.Comparison, null, null, (d, _) =>
+            {
+                execAsyncCached = CaptureDeltaEntries(d);
+                return Task.CompletedTask;
+            }, ct);
+
+            Assert.False(r1.UsedCachedComparison);
+            Assert.False(r2.UsedCachedComparison);
+            Assert.False(r3.UsedCachedComparison);
+            Assert.False(r4.UsedCachedComparison);
+            Assert.True(r5.UsedCachedComparison);
+            Assert.True(r6.UsedCachedComparison);
+
+            AssertDeltaEntriesEqual(execSyncUncached, execAsyncUncached);
+            AssertDeltaEntriesEqual(execSyncUncached, sessionSyncUncached);
+            AssertDeltaEntriesEqual(execSyncUncached, sessionAsyncUncached);
+            AssertDeltaEntriesEqual(execSyncUncached, execSyncCached);
+            AssertDeltaEntriesEqual(execSyncUncached, execAsyncCached);
+
+            using var canceledCts = new CancellationTokenSource();
+            canceledCts.Cancel();
+
+            Assert.Throws<OperationCanceledException>((Action)(() =>
+                ArchiveComparerExecutor.ExecuteComparison(srcInput, dstInput, canceledCts.Token)));
+            Assert.Throws<OperationCanceledException>((Action)(() =>
+                ArchiveComparerExecutor.ExecuteSaveDelta(null, null, srcInput, dstInput, (_, _) => { }, canceledCts.Token)));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                ArchiveComparerExecutor.ExecuteSaveDeltaAsync(null, null, srcInput, dstInput, (_, _) => Task.CompletedTask, canceledCts.Token));
+            Assert.Throws<OperationCanceledException>((Action)(() =>
+                ArchiveComparerSession.ExecuteSaveDelta(null, null, srcInput, dstInput, (_, _) => { }, canceledCts.Token)));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                ArchiveComparerSession.ExecuteSaveDeltaAsync(null, null, srcInput, dstInput, (_, _) => Task.CompletedTask, canceledCts.Token));
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
 }

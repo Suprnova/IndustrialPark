@@ -120,13 +120,13 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
                 archive.CommitAssetHost(promoted);
         }
 
-        // Core placeables / JSP must be EvilHop-backed.
+        // Core placeables must be EvilHop-backed; non-opt-in JSP stays legacy-backed.
         Assert.True(archive.GetHost(simp.assetID).IsEvilHopBacked);
         Assert.True(archive.GetHost(pkup.assetID).IsEvilHopBacked);
         Assert.True(archive.GetHost(boul.assetID).IsEvilHopBacked);
         Assert.True(archive.GetHost(mvpt.assetID).IsEvilHopBacked);
         Assert.True(archive.GetHost(cam.assetID).IsEvilHopBacked);
-        Assert.True(archive.GetHost(jsp.assetID).IsEvilHopBacked);
+        Assert.False(archive.GetHost(jsp.assetID).IsEvilHopBacked);
 
         // Verify legacy archive.Assets no longer contains promoted EvilHop hosts.
         Assert.DoesNotContain(archive.Assets, a => a.assetID == simp.assetID);
@@ -256,7 +256,9 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var evilSimp = Assert.IsType<SimpleObjectAsset>(archive.GetHost(simp.assetID).EvilHopAsset);
         Assert.NotEqual(modl.assetID, evilSimp.Physical.ModelId.Value);
         Assert.True(archive.TryGetHost(evilSimp.Physical.ModelId.Value, out var bakedModlHost));
-        Assert.True(bakedModlHost.IsEvilHopBacked);
+        Assert.False(bakedModlHost.IsEvilHopBacked);
+        Assert.True(bakedModlHost.TryGetPayloadBytes(out var bakedModlBytes));
+        Assert.NotEmpty(bakedModlBytes);
 
         var evilVil = Assert.IsType<VillainAsset>(archive.GetHost(vil.assetID).EvilHopAsset);
         Assert.NotEqual(minf.assetID, evilVil.Physical.ModelId.Value);
@@ -688,14 +690,16 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             Assert.Contains(savedDsco.States.SelectMany(s => s.Tiles), t => t != DiscoFloorAsset.TileState.Off);
         }
 
-        // 2. ShuffleLevelModelColors (VertexColors = true) on EvilHop JSP PayloadAsset
+        // 2. ShuffleLevelModelColors (VertexColors = true) on non-promoted legacy JSP payload host
         var jspPath = Path.Combine(tempRoot, "vcolor.hip");
         var jspOut = Path.Combine(tempRoot, "vcolor_out.hip");
         var jsp = new AssetJSP("JSP_VCOLOR", AssetType.JSP, BuildSyntheticClumpWithVerticesAndColors());
         WriteSyntheticHip(jspPath, GameVersion.BFBB, Platform.GameCube, [jsp]);
         var jspArchive = OpenRandomizable(jspPath, GameVersion.BFBB, Platform.GameCube, 77);
-        jspArchive.CommitAssetHost(jspArchive.GetAssetHost(jsp.assetID));
-        Assert.DoesNotContain(jspArchive.Assets, a => a.assetID == jsp.assetID);
+        var jspHost = jspArchive.GetAssetHost(jsp.assetID);
+        Assert.False(jspHost.IsEvilHopBacked);
+        jspArchive.CommitAssetHost(jspHost);
+        Assert.Contains(jspArchive.Assets, a => a.assetID == jsp.assetID);
 
         var vcSettings = new RandomizerSettings();
         vcSettings.SetAllFalse();
@@ -732,8 +736,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         tokenArchive.GetMonsterTokens(tokens);
         Assert.True(tokens.ContainsKey(tokenModl.assetID));
         Assert.Equal(2, tokens[tokenModl.assetID].Count);
-        Assert.Contains(tokens[tokenModl.assetID], h => h.AssetID == tokenModl.assetID && h.IsEvilHopBacked);
-        Assert.Contains(tokens[tokenModl.assetID], h => h.AssetID == tokenTex.assetID && h.IsEvilHopBacked);
+        Assert.Contains(tokens[tokenModl.assetID], h => ReferenceEquals(h, tokenArchive.GetHost(tokenModl.assetID)) && !h.IsEvilHopBacked);
+        Assert.Contains(tokens[tokenModl.assetID], h => ReferenceEquals(h, tokenArchive.GetHost(tokenTex.assetID)) && !h.IsEvilHopBacked);
 
         // 4. VerifyPickupsBFBB gl03 clearing links on EvilHop host 0x0B48E8AC
         var gl03Path = Path.Combine(tempRoot, "gl03.hip");

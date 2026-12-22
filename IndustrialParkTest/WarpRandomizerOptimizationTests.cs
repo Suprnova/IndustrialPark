@@ -543,6 +543,150 @@ public sealed class WarpRandomizerOptimizationTests
         }
     }
 
+    [Fact]
+    public void WarpSkipRules_IsWarpToSameLevel_ParityAndEdgeCases()
+    {
+        static bool ReferenceIsWarpToSameLevel(string levelName, string warpName) =>
+            levelName.ToLower().Equals(warpName.ToLower()) ||
+            new string(warpName.Reverse().ToArray()).ToLower().Equals(levelName.ToLower());
+
+        (string Level, string Warp, bool Expected)[] cases =
+        [
+            // Forward matches (same and mixed case)
+            ("bb01", "bb01", true),
+            ("bb01", "BB01", true),
+            ("Bb01", "bB01", true),
+            // Reversed matches (same and mixed case)
+            ("bb01", "10bb", true),
+            ("bb01", "10BB", true),
+            ("HB01", "10bh", true),
+            // Palindrome and single-char
+            ("abba", "ABBA", true),
+            ("a", "A", true),
+            ("a", "b", false),
+            // Empty strings
+            ("", "", true),
+            ("", "a", false),
+            ("a", "", false),
+            // Non-matching same-length and different-length
+            ("bb01", "bb02", false),
+            ("bb01", "jf01", false),
+            ("bb01", "bb012", false),
+            ("bb01", "bb0", false),
+            ("bb01", "10bb0", false),
+        ];
+
+        foreach (var (level, warp, expected) in cases)
+        {
+            Assert.Equal(expected, ReferenceIsWarpToSameLevel(level, warp));
+            Assert.Equal(expected, WarpSkipRules.IsWarpToSameLevel(level, warp));
+        }
+
+        // Preserve existing NullReferenceException behavior on null arguments.
+        Assert.Throws<NullReferenceException>((Action)(() => WarpSkipRules.IsWarpToSameLevel(null, "bb01")));
+        Assert.Throws<NullReferenceException>((Action)(() => WarpSkipRules.IsWarpToSameLevel("bb01", null)));
+        Assert.Throws<NullReferenceException>((Action)(() => WarpSkipRules.IsWarpToSameLevel(null, null)));
+    }
+
+    [Fact]
+    public void WarpSkipRules_PortInToSkip_ParityAndEdgeCases()
+    {
+        // BFBB rules (case-insensitive destination checks and exact portAssetName checks)
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bb01", "TOHB01", "gl01", null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bb01", "OTHER", "BB03", []));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bb01", "tohb01", "bb02", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bc01", "PORT", "HB01", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bc02", "PORT", "Bc04", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "hb01", "PORT", "TL01", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "jf02", "PORT", "JF04", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "jf04", "PORT", "Jf02", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "jf04", "PORT", "JF80", []));
+
+        // Scooby (N100F) rules including i001 pattern match and h002 negated check
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "TOS005", "g001", null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "TOE001", "g001", null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "T0F001", "g001", null));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "tos005", "g001", null));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "OTHER", "g001", null));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", null, "g001", null));
+
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h002", "PORT", "H001", null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h002", "PORT", "g001", null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h002", "PORT", null, null));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h002", "PORT", "", null));
+
+        foreach (string h001Dest in new[] { "B001", "C001", "G001", "L011", "MNU5", "O001", "P001", "R001", "S001", "W020" })
+            Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h001", "PORT", h001Dest, []));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.N100F, "h001", "PORT", "F001", []));
+
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "g001", "PORT", "H001", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i020", "PORT", "I003", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i005", "PORT", "R001", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i006", "PORT", "I004", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "i006", "TOR001A", "f001", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "o006", "PORT", "H001", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "p001", "PORT", "UNTI", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "r020", "PORT", "R003", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "r021", "PORT", "R001", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "w027", "PORT", "W024", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "w028", "PORT", "w024", []));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.N100F, "s005", "PORT", null, null));
+
+        // Null / empty destinationLevel and null / empty toSkip entries
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", null, [null, "", "hb00"]));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "", [null, "", "hb00"]));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "jf01", null));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "jf01", []));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "jf01", [null, ""]));
+
+        // Substring and reversed substring matching in toSkip
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "prefix_HB00_suffix", ["hb00"]));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "prefix_00BH_suffix", ["HB00"]));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", "prefix_jf01_suffix", ["hb00", "rb01"]));
+
+        // Stackalloc boundary (64 chars) and heap-fallback (>64 chars) destination strings
+        string exact64 = new string('a', 30) + "00BH" + new string('z', 30);
+        Assert.Equal(64, exact64.Length);
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", exact64, ["hb00"]));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", exact64, ["jf99"]));
+
+        string longForward = new string('x', 40) + "HB00" + new string('y', 40);
+        string longReversed = new string('x', 40) + "00bH" + new string('y', 40);
+        Assert.True(longForward.Length > 64);
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", longForward, [null, "", "hb00"]));
+        Assert.True(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", longReversed, [null, "", "HB00"]));
+        Assert.False(WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT", longForward, [null, "", "jf99"]));
+    }
+
+    [Fact]
+    public void WarpSkipRules_HotPaths_AllocateZeroBytes()
+    {
+        var toSkip = new List<string> { null, "", "hb00", "mnu3", "b001" };
+        bool sink = false;
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            for (int i = 0; i < 200; i++)
+            {
+                sink ^= WarpSkipRules.IsWarpToSameLevel("bb01", "BB01");
+                sink ^= WarpSkipRules.IsWarpToSameLevel("bb01", "10BB");
+                sink ^= WarpSkipRules.IsWarpToSameLevel("bb01", "jf01");
+                sink ^= WarpSkipRules.IsWarpToSameLevel("bb01", "jf012");
+
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.BFBB, "bb01", "PORT_A", "bb02", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.BFBB, "gl01", "PORT_B", "00BH", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "TOS005", "g001", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.N100F, "i001", "OTHER", "g001", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.N100F, "h001", "PORT_C", "f001", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.N100F, "h002", "PORT_D", "H001", toSkip);
+                sink ^= WarpSkipRules.PortInToSkip(GameVersion.TSSM, "jk02", "OTHER", "jk01", toSkip);
+            }
+        });
+
+        // Prevent dead-code elimination of the loop result.
+        Assert.True(sink || !sink);
+    }
+
     private static (
         List<(uint Id, string Name, string SceneId, float Angle, uint MarkerId)> PortalSpecs,
         List<string> InitialWarpNames,

@@ -32,10 +32,10 @@ public class RenderWareMetadataCachingTests
 
         public CountingAssetMODL(string assetName, byte[] data) : base(assetName, data) { }
 
-        protected override RWSection[] ReadModelSections()
+        protected override RWSection[] ReadModelSections(bool treatStuffAsByteArray)
         {
             ParseCount++;
-            return base.ReadModelSections();
+            return base.ReadModelSections(treatStuffAsByteArray);
         }
     }
 
@@ -45,10 +45,10 @@ public class RenderWareMetadataCachingTests
 
         public CountingAssetJSP(string assetName, byte[] data) : base(assetName, AssetType.JSP, data) { }
 
-        protected override RWSection[] ReadModelSections()
+        protected override RWSection[] ReadModelSections(bool treatStuffAsByteArray)
         {
             ParseCount++;
-            return base.ReadModelSections();
+            return base.ReadModelSections(treatStuffAsByteArray);
         }
     }
 

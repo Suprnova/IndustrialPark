@@ -30,6 +30,7 @@ namespace IndustrialPark.ArchiveEditors
         private bool modelImportInProgress;
         private CancellationTokenSource modelImportCts;
         private uint highlightedAssetId;
+        private bool suppressHighlightValueChanged;
 
         internal RWAnalyze CurrentRwAnalyzeWindow => rwAnalyzeController.CurrentForm;
 
@@ -120,10 +121,32 @@ namespace IndustrialPark.ArchiveEditors
             });
         }
 
+        private bool CanStartEditorAction(bool requireArchive = false) =>
+            ModelEditorWorkflowCoordinator.CanStartEditorAction(
+                Lifecycle.IsClosed,
+                IsDisposed,
+                Disposing,
+                progressCoordinator?.IsRunning ?? false,
+                assetHost,
+                archiveEditor?.archive,
+                requireArchive);
+
+        private static RenderWareModelFile ResolveRenderedModel(uint assetId) =>
+            Program.Renderer?.Assets?.GetModelFromRenderingDictionary(assetId);
+
         private static void ClearAtomicHighlight(uint assetId) =>
-            ModelEditorWorkflowCoordinator.ClearAtomicHighlight(
-                assetId,
-                id => Program.Renderer?.Assets?.GetModelFromRenderingDictionary(id));
+            ModelEditorWorkflowCoordinator.ClearAtomicHighlight(assetId, ResolveRenderedModel);
+
+        private void ResetNumericHighlightAtomicControl()
+        {
+            if (numericHighlightAtomic != null &&
+                !numericHighlightAtomic.IsDisposed &&
+                !numericHighlightAtomic.Disposing &&
+                numericHighlightAtomic.Value != -1)
+            {
+                numericHighlightAtomic.Value = -1;
+            }
+        }
 
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
@@ -138,8 +161,12 @@ namespace IndustrialPark.ArchiveEditors
         protected override void OnAssetReplaced()
         {
             CancelActiveModelImport();
-            ClearAtomicHighlight(highlightedAssetId);
-            highlightedAssetId = asset.assetID;
+            highlightedAssetId = ModelEditorWorkflowCoordinator.SyncAtomicHighlightOnAssetReplaced(
+                highlightedAssetId,
+                GetAssetID(),
+                ResolveRenderedModel,
+                suppressed => suppressHighlightValueChanged = suppressed,
+                ResetNumericHighlightAtomicControl);
             SetupTexturesBox();
             RefreshAtomicsBoxIfOpen();
             if (asset.assetType == AssetType.Model)
@@ -296,15 +323,45 @@ namespace IndustrialPark.ArchiveEditors
 
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)
         {
-            highlightedAssetId = asset.assetID;
-            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(highlightedAssetId);
-            if (model != null)
-                model.highlightAtomic = (int)numericHighlightAtomic.Value;
+            if (!ModelEditorWorkflowCoordinator.CanHandleHighlightChange(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    assetHost,
+                    suppressHighlightValueChanged))
+                return;
+
+            if (ModelEditorWorkflowCoordinator.TryApplyAtomicHighlight(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    assetHost,
+                    suppressHighlightValueChanged,
+                    GetAssetID(),
+                    (int)numericHighlightAtomic.Value,
+                    ResolveRenderedModel,
+                    out uint updatedAssetId))
+            {
+                highlightedAssetId = updatedAssetId;
+            }
         }
 
         private void numericHighlightMaterial_ValueChanged(object sender, EventArgs e)
         {
-            numericHighlightAtomic.Value = -1;
+            if (!ModelEditorWorkflowCoordinator.CanHandleHighlightChange(
+                    Lifecycle.IsClosed,
+                    IsDisposed,
+                    Disposing,
+                    assetHost,
+                    suppressHighlightValueChanged))
+                return;
+
+            highlightedAssetId = GetAssetID();
+            ModelEditorWorkflowCoordinator.ResetAtomicHighlight(
+                highlightedAssetId,
+                ResolveRenderedModel,
+                suppressed => suppressHighlightValueChanged = suppressed,
+                ResetNumericHighlightAtomicControl);
         }
 
         private void RefreshRwAnalyzeIfOpen() =>

@@ -43,6 +43,8 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 return;
 
             assetReferenceNotifier = value;
+            if (IsDisposed || Disposing)
+                return;
             if (gridWindow != null)
                 referenceRefreshCoordinator.Subscribe(ResolveReferenceNotifier());
         }
@@ -103,9 +105,19 @@ public class AssetReferencePropertyGrid : PropertyGrid
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (DesignMode)
+        if (DesignMode || IsDisposed || Disposing)
             return;
-        Control gridView = Controls.Cast<Control>().Single(control => control.AccessibilityObject.Role == AccessibleRole.Table);
+
+        DisposeGridWindow();
+
+        Control gridView = Controls.Cast<Control>()
+            .FirstOrDefault(control => control.AccessibilityObject.Role == AccessibleRole.Table);
+        if (gridView == null)
+        {
+            referenceRefreshCoordinator.Unsubscribe();
+            return;
+        }
+
         gridWindow = new ReferenceGridWindow(this, gridView);
         referenceRefreshCoordinator.Subscribe(ResolveReferenceNotifier());
     }
@@ -113,9 +125,25 @@ public class AssetReferencePropertyGrid : PropertyGrid
     protected override void OnHandleDestroyed(EventArgs e)
     {
         referenceRefreshCoordinator.Unsubscribe();
-        gridWindow?.Dispose();
-        gridWindow = null;
+        DisposeGridWindow();
         base.OnHandleDestroyed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            referenceRefreshCoordinator.Dispose();
+            DisposeGridWindow();
+        }
+        base.Dispose(disposing);
+    }
+
+    private void DisposeGridWindow()
+    {
+        ReferenceGridWindow existing = gridWindow;
+        gridWindow = null;
+        existing?.Dispose();
     }
 
     protected override void OnSelectedObjectsChanged(EventArgs e)

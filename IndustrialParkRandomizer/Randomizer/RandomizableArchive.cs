@@ -291,7 +291,6 @@ namespace IndustrialPark.Randomizer
         public void AddWarpGateToDontLookDown2() => scoobyProgressionPass.AddWarpGateToDontLookDown2();
 
         public bool RandomizeSounds(bool mixTypes, bool scoobyBoot = false, bool limited = false) => soundPass.RandomizeSounds(mixTypes, scoobyBoot, limited);
-        internal bool RandomizeSoundInfoLegacyFallback(AssetHost host, bool mixTypes, bool scoobyBoot, bool limited, List<AssetHost> modifiedHosts) => soundPass.RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited, modifiedHosts);
         internal bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors) => textureAndModelPass.ShuffleLevelModelMaterialColors(brightColors, strongColors);
         internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, out byte[] updatedData) => TextureAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, out updatedData);
         internal static bool TryApplyMaterialColorsToRwModel(byte[] data, Func<NumericsVector3> nextColorVector, Func<byte[], (RWSection[] Sections, int RenderWareVersion)> parseModel, out byte[] updatedData) => TextureAndModelRandomizerPass.TryApplyMaterialColorsToRwModel(data, nextColorVector, parseModel, out updatedData);

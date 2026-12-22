@@ -112,7 +112,9 @@ namespace IndustrialPark.Assets
             CancellationToken cancellationToken = default) =>
             RenderWareSectionMetadataService.ReadValidatedRenderWareSections(data, cancellationToken);
 
-        protected virtual RWSection[] ReadModelSections()
+        protected virtual RWSection[] ReadModelSections() => ReadModelSections(treatStuffAsByteArray: false);
+
+        protected virtual RWSection[] ReadModelSections(bool treatStuffAsByteArray)
         {
             byte[] data = Data;
             if (data == null || data.Length == 0)
@@ -120,7 +122,7 @@ namespace IndustrialPark.Assets
 
             try
             {
-                RWSection[] sections = RenderWareModelSectionUtility.ReadSections(data, out RWVersion rwVersion, treatStuffAsByteArray: false);
+                RWSection[] sections = RenderWareModelSectionUtility.ReadSections(data, out RWVersion rwVersion, treatStuffAsByteArray);
                 if (sections.Length > 0)
                     renderWareVersion = rwVersion;
                 return sections;
@@ -153,7 +155,7 @@ namespace IndustrialPark.Assets
         [Browsable(false)]
         public Material_0007[] Materials
         {
-            get => RenderWareMaterialService.ExtractMaterials(ModelAsRWSections);
+            get => RenderWareMaterialService.ExtractMaterials(ReadModelSections(treatStuffAsByteArray: true));
             set
             {
                 var (newData, newVersion) = ApplyMaterialsData(Data, value);
@@ -210,7 +212,7 @@ namespace IndustrialPark.Assets
 
             RWSection[] sections = currentData == null || currentData.Length == 0
                 ? Array.Empty<RWSection>()
-                : ReadModelSections();
+                : ReadModelSections(treatStuffAsByteArray: true);
 
             CachedRenderWareMetadata built = BuildCachedMetadata(currentData, sections);
             Volatile.Write(ref _cachedMetadata, built);

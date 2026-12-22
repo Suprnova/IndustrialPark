@@ -241,129 +241,14 @@ public sealed class SoundRandomizerOptimizationTests
 
     #endregion
 
-    #region Legacy SNDI fallback seed-equivalence tests
-
-    [Fact]
-    public void LegacySndiGcnV2_MatchesListRemoveAtOracleExactly()
-    {
-        const int seed = 7777;
-        var sndi2 = new AssetSNDI_GCN_V2("LEGACY_GCN_V2")
-        {
-            Entry_Sounds = new FSB3_File
-            {
-                SampleHeader = Enumerable.Range(0, 24)
-                    .Select(i => new FSB3_SampleHeader { Sound = (uint)(0x2000 + i) })
-                    .ToArray()
-            },
-            Entries_StreamingSounds =
-            [
-                new FSB3_File
-                {
-                    SampleHeader = Enumerable.Range(0, 10)
-                        .Select(i => new FSB3_SampleHeader { Sound = (uint)(0x3000 + i) })
-                        .ToArray()
-                },
-                new FSB3_File
-                {
-                    SampleHeader = Enumerable.Range(10, 7)
-                        .Select(i => new FSB3_SampleHeader { Sound = (uint)(0x3000 + i) })
-                        .ToArray()
-                }
-            ]
-        };
-
-        var oracleSounds = sndi2.Entry_Sounds.SampleHeader.Select(h => (uint)h.Sound).ToList();
-        var oracleStreams = sndi2.Entries_StreamingSounds.SelectMany(f => f.SampleHeader).Select(h => (uint)h.Sound).ToList();
-
-        var ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, Random = new Random(seed) };
-        ctx.AddHost(AssetHost.FromLegacy(sndi2, Platform.GameCube));
-
-        var pass = new SoundRandomizerPass(ctx);
-        Assert.True(pass.RandomizeSounds(mixTypes: false));
-
-        var oracleRng = new Random(seed);
-        var expectedSounds = DrainWithOracle(oracleSounds, oracleRng);
-        var expectedStreams = DrainWithOracle(oracleStreams, oracleRng);
-
-        Assert.Equal(expectedSounds, sndi2.Entry_Sounds.SampleHeader.Select(h => (uint)h.Sound).ToArray());
-        Assert.Equal(expectedStreams, sndi2.Entries_StreamingSounds.SelectMany(f => f.SampleHeader).Select(h => (uint)h.Sound).ToArray());
-    }
-
-    [Theory]
-    [InlineData(Platform.GameCube, false, false, false)]
-    [InlineData(Platform.GameCube, true, false, false)]
-    [InlineData(Platform.GameCube, false, true, false)]
-    [InlineData(Platform.GameCube, false, false, true)]
-    [InlineData(Platform.PlayStation2, false, false, false)]
-    [InlineData(Platform.PlayStation2, true, false, false)]
-    [InlineData(Platform.PlayStation2, false, true, false)]
-    [InlineData(Platform.PlayStation2, false, false, true)]
-    [InlineData(Platform.Xbox, false, false, false)]
-    [InlineData(Platform.Xbox, true, false, false)]
-    [InlineData(Platform.Xbox, false, true, false)]
-    [InlineData(Platform.Xbox, false, false, true)]
-    public void LegacySndiFallback_AllPlatformsAndModes_MatchListRemoveAtOracleExactly(
-        Platform platform,
-        bool mixTypes,
-        bool scoobyBoot,
-        bool limited)
-    {
-        const int seed = 31415;
-        string levelName = "spsb";
-        string[] limitedNames = RandomizerLookupTables.GetLimitedSoundRandomizerNamesBfbb(levelName);
-
-        var (ctx, sndiHost, initialEffects, initialStreams, readEffects, readStreams) = BuildLegacySoundContext(
-            platform,
-            levelName,
-            seed,
-            effectCount: 30,
-            streamCount: 20,
-            includeThera: true,
-            injectNames: limited ? limitedNames : null);
-
-        var pass = new SoundRandomizerPass(ctx);
-        Assert.True(pass.RandomizeSounds(mixTypes: mixTypes, scoobyBoot: scoobyBoot, limited: limited));
-
-        var oracleResult = RunOracleHeaders(
-            platform,
-            levelName,
-            seed,
-            mixTypes,
-            scoobyBoot,
-            limited,
-            initialEffects,
-            initialStreams);
-
-        var actualEffects = readEffects();
-        var actualStreams = readStreams();
-
-        Assert.Equal(oracleResult.EffectSampleRates, actualEffects.Select(e => e.SampleRate).ToArray());
-        Assert.Equal(oracleResult.StreamSampleRates, actualStreams.Select(e => e.SampleRate).ToArray());
-        Assert.Equal(oracleResult.EffectIds, actualEffects.Select(e => e.Id).ToArray());
-        Assert.Equal(oracleResult.StreamIds, actualStreams.Select(e => e.Id).ToArray());
-
-        foreach (var (id, expectedPayload) in oracleResult.Payloads)
-            Assert.Equal(expectedPayload, ctx.GetPayload(id));
-
-        if (platform == Platform.PlayStation2 && mixTypes)
-        {
-            var ps2 = Assert.IsType<AssetSNDI_PS2>(sndiHost.LegacyAsset);
-            foreach (var stream in ps2.Entries_SNDS)
-                foreach (var effect in ps2.Entries_SND)
-                    Assert.False(ReferenceEquals(stream, effect));
-        }
-    }
-
-    #endregion
-
-    #region Edge cases: empty/single pools, duplicate SoundAssetIds, unknown LevelName, modifiedHosts order
+    #region Edge cases: empty/single pools, duplicate SoundAssetIds, unknown LevelName
 
     [Theory]
     [InlineData(0, 0)]
     [InlineData(1, 0)]
     [InlineData(0, 1)]
     [InlineData(1, 1)]
-    public void EmptyAndSingleItemPools_TypedAndLegacy_SucceedSafely(int effectCount, int streamCount)
+    public void EmptyAndSingleItemPools_Typed_SucceedSafely(int effectCount, int streamCount)
     {
         foreach (Platform platform in new[] { Platform.GameCube, Platform.PlayStation2, Platform.Xbox })
         {
@@ -371,21 +256,8 @@ public sealed class SoundRandomizerOptimizationTests
             {
                 var (typedCtx, _, _, _) = BuildTypedSoundContext(platform, "spsb", 42, effectCount, streamCount, includeThera: false, injectNames: null);
                 Assert.True(new SoundRandomizerPass(typedCtx).RandomizeSounds(mix, boot, limited));
-
-                var (legacyCtx, _, _, _, _, _) = BuildLegacySoundContext(platform, "spsb", 42, effectCount, streamCount, includeThera: false, injectNames: null);
-                Assert.True(new SoundRandomizerPass(legacyCtx).RandomizeSounds(mix, boot, limited));
             }
         }
-
-        // Legacy GCN V2 with null Entry_Sounds and empty streaming sounds.
-        var emptyGcnV2 = new AssetSNDI_GCN_V2("EMPTY_V2")
-        {
-            Entry_Sounds = null,
-            Entries_StreamingSounds = []
-        };
-        var gcnV2Ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, Random = new Random(42) };
-        gcnV2Ctx.AddHost(AssetHost.FromLegacy(emptyGcnV2, Platform.GameCube));
-        Assert.True(new SoundRandomizerPass(gcnV2Ctx).RandomizeSounds(mixTypes: false));
     }
 
     [Fact]
@@ -397,55 +269,26 @@ public sealed class SoundRandomizerOptimizationTests
         uint fanfareId = new AssetID("fanfare");
 
         // Typed SoundInfoAsset with duplicate Check1 and fanfare entries.
-        {
-            var ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, LevelName = levelName, Random = new Random(seed) };
-            var sndi = new SoundInfoAsset { Id = new AssetId(1), Name = "SNDI_DUP" };
+        var ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, LevelName = levelName, Random = new Random(seed) };
+        var sndi = new SoundInfoAsset { Id = new AssetId(1), Name = "SNDI_DUP" };
 
-            sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, check1Id, 11111));   // index 0: first Check1 (should participate)
-            sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, fanfareId, 22222));  // index 1: first fanfare (should participate)
-            sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, check1Id, 33333));   // index 2: duplicate Check1 (MUST stay untouched)
-            sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, fanfareId, 44444));  // index 3: duplicate fanfare (MUST stay untouched)
+        sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, check1Id, 11111));   // index 0: first Check1 (should participate)
+        sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, fanfareId, 22222));  // index 1: first fanfare (should participate)
+        sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, check1Id, 33333));   // index 2: duplicate Check1 (MUST stay untouched)
+        sndi.Effects.Add(CreateTypedHeader(Platform.GameCube, fanfareId, 44444));  // index 3: duplicate fanfare (MUST stay untouched)
 
-            ctx.AddHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube));
-            ctx.AddSoundHost(check1Id, "Check1", [1, 1, 1, 1]);
-            ctx.AddSoundHost(fanfareId, "fanfare", [2, 2, 2, 2]);
+        ctx.AddHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube));
+        ctx.AddSoundHost(check1Id, "Check1", [1, 1, 1, 1]);
+        ctx.AddSoundHost(fanfareId, "fanfare", [2, 2, 2, 2]);
 
-            Assert.True(new SoundRandomizerPass(ctx).RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: true));
+        Assert.True(new SoundRandomizerPass(ctx).RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: true));
 
-            // Duplicate indices 2 and 3 must never be overwritten.
-            Assert.Equal(33333u, GetTypedSampleRate(sndi.Effects[2]));
-            Assert.Equal(44444u, GetTypedSampleRate(sndi.Effects[3]));
-            // First occurrences must only contain rates from {11111, 22222}.
-            var firstRates = new[] { GetTypedSampleRate(sndi.Effects[0]), GetTypedSampleRate(sndi.Effects[1]) };
-            Assert.Equal([11111u, 22222u], firstRates.OrderBy(x => x).ToArray());
-        }
-
-        // Legacy AssetSNDI_GCN_V1 with duplicate Check1 and fanfare entries.
-        {
-            var ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, LevelName = levelName, Random = new Random(seed) };
-            var sndi1 = new AssetSNDI_GCN_V1("SNDI_LEGACY_DUP")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_GCN_V1 { Sound = check1Id, SoundHeader = CreateGcnHeader(11111) },
-                    new EntrySoundInfo_GCN_V1 { Sound = fanfareId, SoundHeader = CreateGcnHeader(22222) },
-                    new EntrySoundInfo_GCN_V1 { Sound = check1Id, SoundHeader = CreateGcnHeader(33333) },
-                    new EntrySoundInfo_GCN_V1 { Sound = fanfareId, SoundHeader = CreateGcnHeader(44444) }
-                ],
-                Entries_SNDS = []
-            };
-
-            ctx.AddHost(AssetHost.FromLegacy(sndi1, Platform.GameCube));
-            ctx.AddSoundHost(check1Id, "Check1", [1, 1, 1, 1]);
-            ctx.AddSoundHost(fanfareId, "fanfare", [2, 2, 2, 2]);
-
-            Assert.True(new SoundRandomizerPass(ctx).RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: true));
-
-            Assert.Equal(33333u, ReadGcnSampleRate(sndi1.Entries_SND[2].SoundHeader));
-            Assert.Equal(44444u, ReadGcnSampleRate(sndi1.Entries_SND[3].SoundHeader));
-            var firstRates = new[] { ReadGcnSampleRate(sndi1.Entries_SND[0].SoundHeader), ReadGcnSampleRate(sndi1.Entries_SND[1].SoundHeader) };
-            Assert.Equal([11111u, 22222u], firstRates.OrderBy(x => x).ToArray());
-        }
+        // Duplicate indices 2 and 3 must never be overwritten.
+        Assert.Equal(33333u, GetTypedSampleRate(sndi.Effects[2]));
+        Assert.Equal(44444u, GetTypedSampleRate(sndi.Effects[3]));
+        // First occurrences must only contain rates from {11111, 22222}.
+        var firstRates = new[] { GetTypedSampleRate(sndi.Effects[0]), GetTypedSampleRate(sndi.Effects[1]) };
+        Assert.Equal([11111u, 22222u], firstRates.OrderBy(x => x).ToArray());
     }
 
     [Fact]
@@ -456,49 +299,6 @@ public sealed class SoundRandomizerOptimizationTests
         Assert.Equal(initialEffects.Select(e => e.SampleRate).ToArray(), sndi.Effects.Select(GetTypedSampleRate).ToArray());
         // Only the SNDI host itself is committed; no sound payload hosts were written.
         Assert.Single(typedCtx.CommittedHosts);
-
-        var (legacyCtx, _, legacyInitialEffects, _, readEffects, _) = BuildLegacySoundContext(Platform.GameCube, "not_a_real_level", 42, 10, 5, false, null);
-        Assert.True(new SoundRandomizerPass(legacyCtx).RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: true));
-        Assert.Equal(legacyInitialEffects.Select(e => e.SampleRate).ToArray(), readEffects().Select(e => e.SampleRate).ToArray());
-        Assert.Single(legacyCtx.CommittedHosts);
-    }
-
-    [Fact]
-    public void LegacyFallback_ModifiedHosts_PreservesExactDeduplicationOrder()
-    {
-        var ctx = new FakeSoundRandomizerContext { Platform = Platform.GameCube, Random = new Random(42) };
-        var preExistingHost = ctx.AddSoundHost(0x9001, "PRE_EXISTING", [0xFF]);
-        var sndA = ctx.AddSoundHost(0x9002, "SND_A", [0x01]);
-        var sndB = ctx.AddSoundHost(0x9003, "SND_B", [0x02]);
-        var sndC = ctx.AddSoundHost(0x9004, "SND_C", [0x03]);
-
-        // Deliberately include duplicate Sound IDs (preExistingHost and sndA appear twice) to exercise deduplication.
-        var sndi1 = new AssetSNDI_GCN_V1("LEGACY_DEDUP")
-        {
-            Entries_SND =
-            [
-                new EntrySoundInfo_GCN_V1 { Sound = preExistingHost.AssetID, SoundHeader = CreateGcnHeader(11025) },
-                new EntrySoundInfo_GCN_V1 { Sound = sndA.AssetID, SoundHeader = CreateGcnHeader(22050) },
-                new EntrySoundInfo_GCN_V1 { Sound = sndB.AssetID, SoundHeader = CreateGcnHeader(32000) },
-                new EntrySoundInfo_GCN_V1 { Sound = sndA.AssetID, SoundHeader = CreateGcnHeader(44100) },
-                new EntrySoundInfo_GCN_V1 { Sound = sndC.AssetID, SoundHeader = CreateGcnHeader(48000) }
-            ],
-            Entries_SNDS = []
-        };
-        var sndiHost = AssetHost.FromLegacy(sndi1, Platform.GameCube);
-        ctx.AddHost(sndiHost);
-
-        var modifiedHosts = new List<AssetHost> { preExistingHost };
-        Assert.True(SoundInfoLegacyFallbackHelper.RandomizeSoundInfoLegacyFallback(
-            ctx,
-            sndiHost,
-            mixTypes: false,
-            scoobyBoot: false,
-            limited: false,
-            modifiedHosts));
-
-        // Exact first-seen order without duplicates: preExistingHost was already at index 0, followed by sndA, sndB, sndC.
-        Assert.Equal([preExistingHost, sndA, sndB, sndC], modifiedHosts);
     }
 
     [Fact]
@@ -542,23 +342,7 @@ public sealed class SoundRandomizerOptimizationTests
         const int measuredTrials = 5;
         const int seed = 42;
 
-        // 1. Legacy AssetSNDI_GCN_V1 mixTypes=true (S = 200, 1000, 2000)
-        foreach (int s in new[] { 200, 1000, 2000 })
-        {
-            int half = s / 2;
-            var res = RunBench(
-                () =>
-                {
-                    var (ctx, _, _, _, _, _) = BuildLegacySoundContext(Platform.GameCube, "bb01", seed, half, s - half, false, null);
-                    return new SoundRandomizerPass(ctx);
-                },
-                pass => Assert.True(pass.RandomizeSounds(mixTypes: true)),
-                warmupTrials,
-                measuredTrials);
-            output.WriteLine($"Legacy AssetSNDI_GCN_V1 mixTypes=true S={s,4}: median={res.MedianMs:F4} ms, mean={res.MeanMs:F4} ms, alloc={res.MedianBytes:N0} B");
-        }
-
-        // 2. Typed SoundInfoAsset mixTypes=true (S = 200, 1000, 2000)
+        // 1. Typed SoundInfoAsset mixTypes=true (S = 200, 1000, 2000)
         foreach (int s in new[] { 200, 1000, 2000 })
         {
             int half = s / 2;
@@ -574,7 +358,7 @@ public sealed class SoundRandomizerOptimizationTests
             output.WriteLine($"Typed  SoundInfoAsset   mixTypes=true S={s,4}: median={res.MedianMs:F4} ms, mean={res.MeanMs:F4} ms, alloc={res.MedianBytes:N0} B");
         }
 
-        // 3. Limited mode (spsb, L=18, E = 500, 2000, 5000)
+        // 2. Limited mode (spsb, L=18, E = 500, 2000, 5000)
         string[] spsbNames = RandomizerLookupTables.GetLimitedSoundRandomizerNamesBfbb("spsb");
         foreach (int e in new[] { 500, 2000, 5000 })
         {
@@ -787,116 +571,6 @@ public sealed class SoundRandomizerOptimizationTests
         return (ctx, sndi, effectSpecs, streamSpecs);
     }
 
-    private static (
-        FakeSoundRandomizerContext Context,
-        AssetHost SndiHost,
-        List<SoundSpec> Effects,
-        List<SoundSpec> Streams,
-        Func<(uint Id, uint SampleRate)[]> ReadEffects,
-        Func<(uint Id, uint SampleRate)[]> ReadStreams) BuildLegacySoundContext(
-        Platform platform,
-        string levelName,
-        int seed,
-        int effectCount,
-        int streamCount,
-        bool includeThera,
-        string[] injectNames)
-    {
-        var ctx = new FakeSoundRandomizerContext
-        {
-            Platform = platform,
-            LevelName = levelName,
-            Random = new Random(seed)
-        };
-
-        var effectSpecs = BuildSoundSpecs("SFX", effectCount, 22050, false, injectNames);
-        var streamSpecs = BuildSoundSpecs("STRM", streamCount, 48000, includeThera, null);
-
-        foreach (var spec in effectSpecs)
-            ctx.AddSoundHost(spec.Id, spec.Name, spec.Payload);
-        foreach (var spec in streamSpecs)
-            ctx.AddSoundHost(spec.Id, spec.Name, spec.Payload);
-
-        AssetHost sndiHost;
-        Func<(uint Id, uint SampleRate)[]> readEffects;
-        Func<(uint Id, uint SampleRate)[]> readStreams;
-
-        switch (platform)
-        {
-            case Platform.GameCube:
-            {
-                var sndi1 = new AssetSNDI_GCN_V1("SNDI_LEGACY_GCN")
-                {
-                    Entries_SND = effectSpecs.Select(e => new EntrySoundInfo_GCN_V1
-                    {
-                        Sound = e.Id,
-                        SoundHeader = CreateGcnHeader(e.SampleRate)
-                    }).ToArray(),
-                    Entries_SNDS = streamSpecs.Select(s => new EntrySoundInfo_GCN_V1
-                    {
-                        Sound = s.Id,
-                        SoundHeader = CreateGcnHeader(s.SampleRate)
-                    }).ToArray()
-                };
-                sndiHost = AssetHost.FromLegacy(sndi1, Platform.GameCube);
-                readEffects = () => sndi1.Entries_SND.Select(e => ((uint)e.Sound, ReadGcnSampleRate(e.SoundHeader))).ToArray();
-                readStreams = () => sndi1.Entries_SNDS.Select(e => ((uint)e.Sound, ReadGcnSampleRate(e.SoundHeader))).ToArray();
-                break;
-            }
-            case Platform.PlayStation2:
-            {
-                var sndiPs2 = new AssetSNDI_PS2("SNDI_LEGACY_PS2")
-                {
-                    Entries_SND = effectSpecs.Select(e => new EntrySoundInfo_PS2
-                    {
-                        SoundAssetID = e.Id,
-                        SampleRate = e.SampleRate,
-                        DataSize = (uint)e.Payload.Length,
-                        TrackName = e.Name
-                    }).ToArray(),
-                    Entries_SNDS = streamSpecs.Select(s => new EntrySoundInfo_PS2
-                    {
-                        SoundAssetID = s.Id,
-                        SampleRate = s.SampleRate,
-                        DataSize = (uint)s.Payload.Length,
-                        TrackName = s.Name
-                    }).ToArray()
-                };
-                sndiHost = AssetHost.FromLegacy(sndiPs2, Platform.PlayStation2);
-                readEffects = () => sndiPs2.Entries_SND.Select(e => ((uint)e.SoundAssetID, e.SampleRate)).ToArray();
-                readStreams = () => sndiPs2.Entries_SNDS.Select(e => ((uint)e.SoundAssetID, e.SampleRate)).ToArray();
-                break;
-            }
-            case Platform.Xbox:
-            {
-                var sndiXbox = new AssetSNDI_XBOX("SNDI_LEGACY_XBOX")
-                {
-                    Entries_SND = effectSpecs.Select(e => new EntrySoundInfo_XBOX
-                    {
-                        Sound = e.Id,
-                        nSamplesPerSec = (int)e.SampleRate,
-                        dataSize = e.Payload.Length
-                    }).ToArray(),
-                    Entries_SNDS = streamSpecs.Select(s => new EntrySoundInfo_XBOX
-                    {
-                        Sound = s.Id,
-                        nSamplesPerSec = (int)s.SampleRate,
-                        dataSize = s.Payload.Length
-                    }).ToArray()
-                };
-                sndiHost = AssetHost.FromLegacy(sndiXbox, Platform.Xbox);
-                readEffects = () => sndiXbox.Entries_SND.Select(e => ((uint)e.Sound, (uint)e.nSamplesPerSec)).ToArray();
-                readStreams = () => sndiXbox.Entries_SNDS.Select(e => ((uint)e.Sound, (uint)e.nSamplesPerSec)).ToArray();
-                break;
-            }
-            default:
-                throw new ArgumentOutOfRangeException(nameof(platform));
-        }
-
-        ctx.AddHost(sndiHost);
-        return (ctx, sndiHost, effectSpecs, streamSpecs, readEffects, readStreams);
-    }
-
     private static List<SoundSpec> BuildSoundSpecs(
         string prefix,
         int count,
@@ -954,19 +628,6 @@ public sealed class SoundRandomizerOptimizationTests
         SoundInfoAsset.WaveHeader wave => wave.SampleRate,
         _ => throw new NotSupportedException(header.GetType().FullName)
     };
-
-    private static byte[] CreateGcnHeader(uint sampleRate)
-    {
-        var header = new byte[0x60];
-        header[8] = (byte)(sampleRate >> 24);
-        header[9] = (byte)(sampleRate >> 16);
-        header[10] = (byte)(sampleRate >> 8);
-        header[11] = (byte)(sampleRate & 0xFF);
-        return header;
-    }
-
-    private static uint ReadGcnSampleRate(byte[] header) =>
-        ((uint)header[8] << 24) | ((uint)header[9] << 16) | ((uint)header[10] << 8) | header[11];
 
     private static (double MedianMs, double MeanMs, long MedianBytes) RunBench<T>(
         Func<T> setup,

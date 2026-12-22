@@ -159,7 +159,7 @@ namespace IndustrialPark.ArchiveEditors
 
             using OpenFileDialog openFileDialog = new OpenFileDialog() { Multiselect = true };
 
-            if (openFileDialog.ShowDialog(this) != DialogResult.OK || openFileDialog.FileNames.Length == 0)
+            if (openFileDialog.ShowDialog(ModalOwnerResolver.Resolve(this)) != DialogResult.OK || openFileDialog.FileNames.Length == 0)
                 return;
 
             if (!CanStartRawDataImport(isLoadingFiles, IsDisposed, Disposing, loadCtsDisposed))

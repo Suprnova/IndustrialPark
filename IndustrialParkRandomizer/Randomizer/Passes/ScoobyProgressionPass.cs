@@ -9,7 +9,6 @@ using System.Numerics;
 using System.Threading;
 using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using static IndustrialPark.Randomizer.RandomizerHelper;
-using LegacyLink = IndustrialPark.Assets.Link;
 
 namespace IndustrialPark.Randomizer
 {
@@ -140,21 +139,13 @@ namespace IndustrialPark.Randomizer
                 byte shapeByte = BitConverter.GetBytes(selectedPickupId)[0];
                 float targetScale = selectedRef is PickupReference.Helmet or PickupReference.Knight_Helmet ? 2f : 1f;
 
-                context.MutateHost<PickupAsset, AssetPKUP>(
+                context.MutateHost<PickupAsset>(
                     pkupHost,
                     pkup =>
                     {
                         pkup.PickupHash = selectedPickupId;
                         pkup.Kind = (PickupAsset.PickupKind)shapeByte;
                         pkup.Scale = new Vector3(targetScale, targetScale, targetScale);
-                    },
-                    legacyPkup =>
-                    {
-                        legacyPkup.PickReferenceID = selectedPickupId;
-                        legacyPkup.Shape = shapeByte;
-                        legacyPkup.ScaleX = targetScale;
-                        legacyPkup.ScaleY = targetScale;
-                        legacyPkup.ScaleZ = targetScale;
                     });
 
                 uint modelAssetId = 0;
@@ -309,22 +300,12 @@ namespace IndustrialPark.Randomizer
                             plat.IsPersistent = true;
                         });
 
-                    context.MutateHost<PickupAsset, AssetPKUP>(
+                    context.MutateHost<PickupAsset>(
                         pkupHost,
                         pkup => pkup.Links.Add(CreateEvilLink(
                             N100FEvent.Pickup,
                             N100FEvent.Invisible,
-                            platHost.AssetID)),
-                        legacyPkup => legacyPkup.Links =
-                        [
-                            .. legacyPkup.Links,
-                            new LegacyLink(GameVersion.N100F)
-                            {
-                                EventReceiveScooby = N100FEvent.Pickup,
-                                EventSendScooby = N100FEvent.Invisible,
-                                TargetAsset = platHost.AssetID
-                            }
-                        ]);
+                            platHost.AssetID)));
                 }
             }
 
@@ -337,22 +318,12 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             var host = context.GetAssetHost(BKDRHash.Calculate("SHOVEL"));
-            context.MutateHost<PickupAsset, AssetPKUP>(
+            context.MutateHost<PickupAsset>(
                 host,
                 pkup => pkup.Links.Add(CreateEvilLink(
                     N100FEvent.SceneBegin,
                     N100FEvent.False,
-                    0x1F21DCB5u)),
-                legacyPkup => legacyPkup.Links =
-                [
-                    .. legacyPkup.Links,
-                    new LegacyLink(GameVersion.N100F)
-                    {
-                        EventReceiveScooby = N100FEvent.SceneBegin,
-                        EventSendScooby = N100FEvent.False,
-                        TargetAsset = 0x1F21DCB5u
-                    }
-                ]);
+                    0x1F21DCB5u)));
 
             return true;
         }

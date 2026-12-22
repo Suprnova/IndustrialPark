@@ -496,6 +496,72 @@ public class CollectionEditorSearchOptimizationTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public void CollectionEditor_OnFormClosing_ResetsIsClosingWhenCanceledAndKeepsClosedWhenNotCanceled()
+    {
+        MethodInfo onFormClosing = typeof(CollectionEditor).GetMethod(
+            "OnFormClosing",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo isClosingField = typeof(CollectionEditor).GetField(
+            "isClosing",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(onFormClosing);
+        Assert.NotNull(isClosingField);
+
+        var editor = (CollectionEditor)RuntimeHelpers.GetUninitializedObject(typeof(CollectionEditor));
+        var manualTimer = new ManualDebounceTimer();
+        int applyCalls = 0;
+        var debouncer = new CollectionEditorSearchDebouncer(manualTimer, () => applyCalls++, editor.CanApplySearchFilter);
+
+        SetInstanceField(editor, "allItems", new List<object>());
+        SetInstanceField(editor, "displayTextCache", new CollectionEditorDisplayTextCache());
+        SetInstanceField(editor, "searchDebouncer", debouncer);
+        SetInstanceField(editor, "textBoxSearch", (TextBox)RuntimeHelpers.GetUninitializedObject(typeof(TextBox)));
+        SetInstanceField(editor, "listBoxItems", (ListBox)RuntimeHelpers.GetUninitializedObject(typeof(ListBox)));
+        SetInstanceField(editor, "propertyGridItem", (PropertyGrid)RuntimeHelpers.GetUninitializedObject(typeof(PropertyGrid)));
+
+        Assert.True(editor.CanApplySearchFilter());
+        Assert.False((bool)isClosingField.GetValue(editor));
+
+        // 1. Canceled close (e.Cancel = true via FormClosing handler): stops pending debounce and restores search eligibility.
+        bool shouldCancel = true;
+        editor.FormClosing += (_, args) =>
+        {
+            if (shouldCancel)
+                args.Cancel = true;
+        };
+
+        debouncer.NotifySearchTextChanged("pending");
+        Assert.True(manualTimer.Enabled);
+
+        var canceledArgs = new FormClosingEventArgs(CloseReason.UserClosing, cancel: false);
+        onFormClosing.Invoke(editor, [canceledArgs]);
+
+        Assert.True(canceledArgs.Cancel);
+        Assert.False(manualTimer.Enabled);
+        Assert.False((bool)isClosingField.GetValue(editor));
+        Assert.True(editor.CanApplySearchFilter());
+
+        // Search debounce continues to work after a canceled close.
+        debouncer.NotifySearchTextChanged("after_cancel");
+        Assert.True(manualTimer.Enabled);
+        manualTimer.FireTick();
+        Assert.Equal(1, applyCalls);
+
+        // 2. Non-canceled close (e.Cancel = false): stops pending debounce and keeps isClosing = true.
+        shouldCancel = false;
+        debouncer.NotifySearchTextChanged("closing");
+        Assert.True(manualTimer.Enabled);
+
+        var closingArgs = new FormClosingEventArgs(CloseReason.UserClosing, cancel: false);
+        onFormClosing.Invoke(editor, [closingArgs]);
+
+        Assert.False(closingArgs.Cancel);
+        Assert.False(manualTimer.Enabled);
+        Assert.True((bool)isClosingField.GetValue(editor));
+        Assert.False(editor.CanApplySearchFilter());
+    }
+
     #endregion
 
     #region Allocation & Performance Regression
