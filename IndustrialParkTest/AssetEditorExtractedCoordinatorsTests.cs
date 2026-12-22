@@ -200,14 +200,14 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.Equal(AboutBox.WikiLink + "DYNA/game_object:Teleport", InternalEditorActionHelper.BuildWikiUrl(teleportHost));
 
         // Legacy DYNA precedence: host.LegacyAsset and explicit legacyAsset parameter take priority over lookup table
-        var legacyFlicker = new DynaEffectLightFlicker("LEGACY_FLICKER");
-        var legacyFlickerHost = AssetHost.FromLegacy(legacyFlicker, Platform.GameCube);
+        var legacySceneProperties = new DynaSceneProperties("LEGACY_SCENE_PROPERTIES");
+        var legacyScenePropertiesHost = AssetHost.FromLegacy(legacySceneProperties, Platform.GameCube);
         Assert.Equal(
-            AboutBox.WikiLink + "DYNA/effect:LightEffectFlicker",
-            InternalEditorActionHelper.BuildWikiUrl(legacyFlickerHost));
+            AboutBox.WikiLink + "DYNA/Scene Properties",
+            InternalEditorActionHelper.BuildWikiUrl(legacyScenePropertiesHost));
         Assert.Equal(
-            AboutBox.WikiLink + "DYNA/effect:LightEffectFlicker",
-            InternalEditorActionHelper.BuildWikiUrl(busStopHost, legacyFlicker));
+            AboutBox.WikiLink + "DYNA/Scene Properties",
+            InternalEditorActionHelper.BuildWikiUrl(busStopHost, legacySceneProperties));
 
         // Null DynamicKind on an AssetType.Dynamic host omits subtype suffix and returns base DYNA wiki URL
         var nullDynamicKindHost = AssetHost.FromRecord(
