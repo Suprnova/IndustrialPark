@@ -24,6 +24,97 @@ public static class ArchiveWorkspaceMutationCoordinator
         return ShellAndClipboardHelper.TrySetClipboardText(serialized, out errorMessage, clipboardSetter);
     }
 
+    private sealed class ClipboardArchiveBatch<TArchive>(TArchive archive, int initialCapacity = 0)
+        where TArchive : class
+    {
+        public TArchive Archive { get; } = archive;
+        public List<AssetHost> Hosts { get; } = initialCapacity > 0 ? new List<AssetHost>(initialCapacity) : [];
+        public List<int> Indices { get; set; }
+    }
+
+    private static ClipboardArchiveBatch<TArchive> GetOrAddBatchForArchive<TArchive>(
+        Dictionary<TArchive, ClipboardArchiveBatch<TArchive>> batches,
+        List<ClipboardArchiveBatch<TArchive>> archiveOrder,
+        ref TArchive previousArchive,
+        ref bool isContiguous,
+        TArchive archive,
+        int initialCapacity = 0)
+        where TArchive : class
+    {
+        if (!batches.TryGetValue(archive, out var batch))
+        {
+            batch = new ClipboardArchiveBatch<TArchive>(archive, initialCapacity);
+            if (!isContiguous)
+                batch.Indices = new List<int>(initialCapacity > 0 ? initialCapacity : 4);
+            batches[archive] = batch;
+            archiveOrder.Add(batch);
+        }
+        else if (isContiguous && !EqualityComparer<TArchive>.Default.Equals(archive, previousArchive))
+        {
+            isContiguous = false;
+            int offset = 0;
+            foreach (var existing in archiveOrder)
+            {
+                existing.Indices = new List<int>(existing.Hosts.Count);
+                for (int i = 0; i < existing.Hosts.Count; i++)
+                    existing.Indices.Add(offset++);
+            }
+        }
+
+        previousArchive = archive;
+        return batch;
+    }
+
+    private static List<AssetClipboard> BuildClipboardFromBatches<TArchive>(
+        List<ClipboardArchiveBatch<TArchive>> archiveOrder,
+        int totalResolved,
+        bool isContiguous,
+        Func<TArchive, Platform> getPlatform,
+        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
+        where TArchive : class
+    {
+        if (totalResolved == 0)
+            return [];
+
+        if (isContiguous)
+        {
+            if (archiveOrder.Count == 1)
+            {
+                var onlyBatch = archiveOrder[0];
+                return AssetService.AssetHostsToClipboard(
+                    onlyBatch.Hosts,
+                    getPlatform(onlyBatch.Archive),
+                    getSoundDataProvider(onlyBatch.Archive));
+            }
+
+            var clipboard = new List<AssetClipboard>(totalResolved);
+            foreach (var batch in archiveOrder)
+            {
+                clipboard.AddRange(AssetService.AssetHostsToClipboard(
+                    batch.Hosts,
+                    getPlatform(batch.Archive),
+                    getSoundDataProvider(batch.Archive)));
+            }
+
+            return clipboard;
+        }
+
+        var ordered = new AssetClipboard[totalResolved];
+        foreach (var batch in archiveOrder)
+        {
+            var batchClipboard = AssetService.AssetHostsToClipboard(
+                batch.Hosts,
+                getPlatform(batch.Archive),
+                getSoundDataProvider(batch.Archive));
+
+            int count = Math.Min(batchClipboard.Count, batch.Indices.Count);
+            for (int i = 0; i < count; i++)
+                ordered[batch.Indices[i]] = batchClipboard[i];
+        }
+
+        return [.. ordered];
+    }
+
     public static List<AssetClipboard> BuildClipboardForHosts<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
@@ -35,9 +126,14 @@ public static class ArchiveWorkspaceMutationCoordinator
         ArgumentNullException.ThrowIfNull(getPlatform);
         ArgumentNullException.ThrowIfNull(getSoundDataProvider);
 
-        var clipboard = new List<AssetClipboard>();
         if (hosts == null)
-            return clipboard;
+            return [];
+
+        var archiveOrder = new List<ClipboardArchiveBatch<TArchive>>();
+        var batches = new Dictionary<TArchive, ClipboardArchiveBatch<TArchive>>();
+        TArchive previousArchive = null;
+        bool isContiguous = true;
+        int totalResolved = 0;
 
         foreach (var host in hosts)
         {
@@ -48,10 +144,126 @@ public static class ArchiveWorkspaceMutationCoordinator
             if (archive == null)
                 continue;
 
-            clipboard.AddRange(AssetService.AssetHostsToClipboard([host], getPlatform(archive), getSoundDataProvider(archive)));
+            var batch = GetOrAddBatchForArchive(
+                batches,
+                archiveOrder,
+                ref previousArchive,
+                ref isContiguous,
+                archive);
+
+            batch.Hosts.Add(host);
+            if (!isContiguous)
+                batch.Indices.Add(totalResolved);
+            totalResolved++;
         }
 
-        return clipboard;
+        return BuildClipboardFromBatches(archiveOrder, totalResolved, isContiguous, getPlatform, getSoundDataProvider);
+    }
+
+    public static List<AssetClipboard> BuildClipboardForSelectedEditors<TEditor, TArchive>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, TArchive> getArchive,
+        Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
+        Func<TArchive, Platform> getPlatform,
+        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider,
+        Func<TEditor, bool> isBusyOrClosing = null,
+        Func<IReadOnlyList<AssetHost>, IEnumerable<AssetHost>> expandHierarchy = null,
+        Func<AssetHost, TArchive> resolveFallbackArchive = null)
+        where TEditor : class
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(getArchive);
+        ArgumentNullException.ThrowIfNull(getSelectedHosts);
+        ArgumentNullException.ThrowIfNull(getPlatform);
+        ArgumentNullException.ThrowIfNull(getSoundDataProvider);
+
+        if (editors == null)
+            return [];
+
+        if (expandHierarchy != null)
+        {
+            var selectedHosts = new List<AssetHost>();
+            var hostOwners = new Dictionary<AssetHost, TArchive>(ReferenceEqualityComparer.Instance);
+
+            foreach (var editor in editors)
+            {
+                if (editor == null || (isBusyOrClosing != null && isBusyOrClosing(editor)))
+                    continue;
+
+                var archive = getArchive(editor);
+                if (archive == null)
+                    continue;
+
+                var selected = getSelectedHosts(editor);
+                if (selected == null)
+                    continue;
+
+                foreach (var host in selected)
+                {
+                    if (host == null)
+                        continue;
+
+                    selectedHosts.Add(host);
+                    hostOwners.TryAdd(host, archive);
+                }
+            }
+
+            if (selectedHosts.Count == 0)
+                return [];
+
+            var expandedHosts = expandHierarchy(selectedHosts);
+            return BuildClipboardForHosts(
+                expandedHosts,
+                host => hostOwners.TryGetValue(host, out var owner) ? owner : resolveFallbackArchive?.Invoke(host),
+                getPlatform,
+                getSoundDataProvider);
+        }
+
+        var archiveOrder = new List<ClipboardArchiveBatch<TArchive>>();
+        var batches = new Dictionary<TArchive, ClipboardArchiveBatch<TArchive>>();
+        TArchive previousArchive = null;
+        bool isContiguous = true;
+        int totalResolved = 0;
+
+        foreach (var editor in editors)
+        {
+            if (editor == null || (isBusyOrClosing != null && isBusyOrClosing(editor)))
+                continue;
+
+            var archive = getArchive(editor);
+            if (archive == null)
+                continue;
+
+            var selected = getSelectedHosts(editor);
+            if (selected == null)
+                continue;
+
+            int initialCapacity = selected is ICollection<AssetHost> col ? col.Count
+                : selected is IReadOnlyCollection<AssetHost> readOnlyCol ? readOnlyCol.Count
+                : 0;
+
+            ClipboardArchiveBatch<TArchive> batch = null;
+            foreach (var host in selected)
+            {
+                if (host == null)
+                    continue;
+
+                batch ??= GetOrAddBatchForArchive(
+                    batches,
+                    archiveOrder,
+                    ref previousArchive,
+                    ref isContiguous,
+                    archive,
+                    initialCapacity);
+
+                batch.Hosts.Add(host);
+                if (!isContiguous)
+                    batch.Indices.Add(totalResolved);
+                totalResolved++;
+            }
+        }
+
+        return BuildClipboardFromBatches(archiveOrder, totalResolved, isContiguous, getPlatform, getSoundDataProvider);
     }
 
     public static bool PasteToTargetEditor<TEditor>(
