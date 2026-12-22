@@ -23,6 +23,22 @@ public static class ModelEditorWorkflowCoordinator
     public static bool CanStartEditorAction(bool isClosed, bool isDisposed, bool isBusy) =>
         !isClosed && !isDisposed && !isBusy;
 
+    public static bool CanStartEditorAction(
+        bool isClosed,
+        bool isDisposed,
+        bool isDisposing,
+        bool isBusy,
+        AssetHost currentHost,
+        Archive currentArchive = null,
+        bool requireArchive = false) =>
+        InternalEditorActionHelper.CanStartModalAction(
+            isClosed,
+            isDisposed || isDisposing,
+            isBusy,
+            currentHost,
+            currentArchive,
+            requireArchive);
+
     public static bool CanContinueModalAction(bool isAssetCurrent, bool isBusy) =>
         InternalEditorActionHelper.CanContinueModalAction(isAssetCurrent, isBusy);
 
