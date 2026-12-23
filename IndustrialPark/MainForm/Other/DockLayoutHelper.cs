@@ -80,8 +80,15 @@ internal static class DockLayoutHelper
             imaginaryDockingZone);
     }
 
+    internal static bool CanCollapseEmptyDockPanel(
+        bool formLive,
+        bool tabControlLive,
+        bool splitContainerLive,
+        int dockedEditorsCount) =>
+        formLive && tabControlLive && splitContainerLive && dockedEditorsCount == 0;
+
     internal static bool TryCaptureEmptyDockPanelBounds(
-        bool formHandleReady,
+        bool formLive,
         bool tabControlHandleReady,
         bool splitContainerLive,
         int dockedEditorsCount,
@@ -89,7 +96,7 @@ internal static class DockLayoutHelper
         out Rectangle capturedDockingZone)
     {
         capturedDockingZone = Rectangle.Empty;
-        if (!formHandleReady || !tabControlHandleReady || !splitContainerLive || dockedEditorsCount != 0)
+        if (!formLive || !tabControlHandleReady || !splitContainerLive || dockedEditorsCount != 0)
             return false;
 
         capturedDockingZone = getTabControlScreenBounds();

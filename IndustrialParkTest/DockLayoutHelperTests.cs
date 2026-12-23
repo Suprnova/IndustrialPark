@@ -154,35 +154,53 @@ public class DockLayoutHelperTests
         Assert.False(boundsRead);
     }
 
+    [Theory]
+    [InlineData(false, true, true, 0, false)]
+    [InlineData(true, false, true, 0, false)]
+    [InlineData(true, true, false, 0, false)]
+    [InlineData(true, true, true, 1, false)]
+    [InlineData(true, true, true, 0, true)]
+    public void CanCollapseEmptyDockPanel_RequiresLiveControlsAndZeroDockedEditors(
+        bool formLive,
+        bool tabControlLive,
+        bool splitContainerLive,
+        int dockedEditorsCount,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            DockLayoutHelper.CanCollapseEmptyDockPanel(formLive, tabControlLive, splitContainerLive, dockedEditorsCount));
+    }
+
     [Fact]
-    public void TryCaptureEmptyDockPanelBounds_RequiresHandleReadyControlsAndZeroDockedEditors()
+    public void TryCaptureEmptyDockPanelBounds_RequiresLiveFormAndSplitContainerHandleReadyTabControlAndZeroDockedEditors()
     {
         var expectedBounds = new Rectangle(400, 50, 320, 600);
         bool boundsRead = false;
 
         Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady: false,
+            formLive: false,
             tabControlHandleReady: true,
             splitContainerLive: true,
             dockedEditorsCount: 0,
             () => { boundsRead = true; return expectedBounds; },
             out _));
         Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady: true,
+            formLive: true,
             tabControlHandleReady: false,
             splitContainerLive: true,
             dockedEditorsCount: 0,
             () => { boundsRead = true; return expectedBounds; },
             out _));
         Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady: true,
+            formLive: true,
             tabControlHandleReady: true,
             splitContainerLive: false,
             dockedEditorsCount: 0,
             () => { boundsRead = true; return expectedBounds; },
             out _));
         Assert.False(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady: true,
+            formLive: true,
             tabControlHandleReady: true,
             splitContainerLive: true,
             dockedEditorsCount: 1,
@@ -191,7 +209,7 @@ public class DockLayoutHelperTests
         Assert.False(boundsRead);
 
         Assert.True(DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady: true,
+            formLive: true,
             tabControlHandleReady: true,
             splitContainerLive: true,
             dockedEditorsCount: 0,

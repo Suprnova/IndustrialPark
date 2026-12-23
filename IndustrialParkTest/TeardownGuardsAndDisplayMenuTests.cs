@@ -139,6 +139,18 @@ public class TeardownGuardsAndDisplayMenuTests
         Assert.Equal(expected, LiveFormGuard.IsHandleReadyState(hasInstance, isDisposed, disposing, isHandleCreated));
     }
 
+    [Fact]
+    public void LiveFormGuard_IsHandleReady_ReturnsFalseWithoutThrowingOnUninitializedControl()
+    {
+        var uninitializedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        var uninitializedControl = (Control)RuntimeHelpers.GetUninitializedObject(typeof(Control));
+
+        Assert.True(LiveFormGuard.IsLive(uninitializedMainForm));
+        Assert.True(LiveFormGuard.IsLive(uninitializedControl));
+        Assert.False(LiveFormGuard.IsHandleReady(uninitializedMainForm));
+        Assert.False(LiveFormGuard.IsHandleReady(uninitializedControl));
+    }
+
     #endregion
 
     #region ToolWindowPresenter

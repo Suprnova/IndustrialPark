@@ -384,23 +384,28 @@ public partial class MainForm
 
     public void CloseDockPanelIfEmpty()
     {
-        bool formHandleReady = LiveFormGuard.IsHandleReady(this);
-        bool tabControlHandleReady = LiveFormGuard.IsHandleReady(tabControlRight);
+        bool formLive = LiveFormGuard.IsLive(this);
+        bool tabControlLive = LiveFormGuard.IsLive(tabControlRight);
         bool splitContainerLive = LiveFormGuard.IsLive(splitContainer2);
-        if (!formHandleReady || !tabControlHandleReady || !splitContainerLive)
+        if (!formLive || !tabControlLive || !splitContainerLive)
+            return;
+
+        int count = dockedEditorsCount;
+        if (!DockLayoutHelper.CanCollapseEmptyDockPanel(formLive, tabControlLive, splitContainerLive, count))
             return;
 
         if (DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
-            formHandleReady,
-            tabControlHandleReady,
+            formLive,
+            LiveFormGuard.IsHandleReady(tabControlRight),
             splitContainerLive,
-            dockedEditorsCount,
+            count,
             () => tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle),
             out Rectangle capturedZone))
         {
             imaginaryDockingZone = capturedZone;
-            splitContainer2.Panel2Collapsed = true;
         }
+
+        splitContainer2.Panel2Collapsed = true;
     }
 
     public void editor_FormDropped(object sender, EventArgs e)
