@@ -55,6 +55,54 @@ internal static class DockLayoutHelper
             ? dockedTabBounds.Contains(pointerPosition)
             : imaginaryDockingZone.Contains(pointerPosition);
 
+    internal static bool CanQueryDockingZone(bool formHandleReady, bool tabControlHandleReady) =>
+        formHandleReady && tabControlHandleReady;
+
+    internal static bool TryEvaluatePointerInDockingZone(
+        bool formHandleReady,
+        bool tabControlHandleReady,
+        bool hasDockedEditors,
+        Func<Point> getCursorPosition,
+        Func<Rectangle> getDockedTabScreenBounds,
+        Rectangle imaginaryDockingZone)
+    {
+        if (!CanQueryDockingZone(formHandleReady, tabControlHandleReady))
+            return false;
+
+        Rectangle currentBounds = hasDockedEditors
+            ? getDockedTabScreenBounds()
+            : Rectangle.Empty;
+
+        return IsPointInDockingZone(
+            getCursorPosition(),
+            hasDockedEditors,
+            currentBounds,
+            imaginaryDockingZone);
+    }
+
+    internal static bool CanCollapseEmptyDockPanel(
+        bool formLive,
+        bool tabControlLive,
+        bool splitContainerLive,
+        int dockedEditorsCount) =>
+        formLive && tabControlLive && splitContainerLive && dockedEditorsCount == 0;
+
+    internal static bool TryCaptureEmptyDockPanelBounds(
+        bool formLive,
+        bool tabControlHandleReady,
+        bool splitContainerLive,
+        int dockedEditorsCount,
+        Func<Rectangle> getTabControlScreenBounds,
+        out Rectangle capturedDockingZone)
+    {
+        capturedDockingZone = Rectangle.Empty;
+        if (!formLive || !tabControlHandleReady || !splitContainerLive || dockedEditorsCount != 0)
+            return false;
+
+        capturedDockingZone = getTabControlScreenBounds();
+        return true;
+    }
+
     internal static Point ComputeUndockedWindowLocation(
         Point cursorPosition,
         int editorWidth,

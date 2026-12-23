@@ -265,28 +265,55 @@ public abstract class InternalEditor : OwnerFocusForm
     }
 
     public event EventHandler FormDropped;
-    private const int WM_MOVING = 0x0216;
-    private const int WM_EXITSIZEMOVE = 0x0232;
+    internal const int WM_MOVING = 0x0216;
+    internal const int WM_EXITSIZEMOVE = 0x0232;
     private bool isInDockingZone;
-    protected override void WndProc(ref Message m)
+
+    internal static bool ProcessDockingWindowMessage(
+        int msg,
+        bool isDocked,
+        bool isMainFormLive,
+        ref bool isInDockingZone,
+        Func<bool> queryPointerInDockingZone,
+        Action onFormDropped)
     {
-        base.WndProc(ref m);
-
-        if (IsDocked || this.Owner is not MainForm mainForm)
-            return;
-
-        if (m.Msg == WM_MOVING)
+        if (isDocked || !isMainFormLive)
         {
-            isInDockingZone = mainForm.IsPointerInDockingZone();
+            isInDockingZone = false;
+            return false;
         }
-        else if (m.Msg == WM_EXITSIZEMOVE)
+
+        if (msg == WM_MOVING)
+        {
+            isInDockingZone = queryPointerInDockingZone();
+            return true;
+        }
+
+        if (msg == WM_EXITSIZEMOVE)
         {
             if (isInDockingZone)
             {
                 isInDockingZone = false;
-                FormDropped?.Invoke(this, EventArgs.Empty);
+                onFormDropped?.Invoke();
+                return true;
             }
         }
+
+        return false;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+
+        MainForm mainForm = this.Owner as MainForm;
+        ProcessDockingWindowMessage(
+            m.Msg,
+            IsDocked,
+            LiveFormGuard.IsLive(mainForm),
+            ref isInDockingZone,
+            () => mainForm.IsPointerInDockingZone(),
+            () => FormDropped?.Invoke(this, EventArgs.Empty));
     }
 
     public static string[] GetPropertyPath(GridItem item) =>

@@ -1,3 +1,4 @@
+using System;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -9,6 +10,30 @@ internal static class LiveFormGuard
 
     internal static bool IsLive(Control control) =>
         control != null && IsLiveState(true, control.IsDisposed, control.Disposing);
+
+    internal static bool IsHandleReadyState(bool hasInstance, bool isDisposed, bool disposing, bool isHandleCreated) =>
+        IsLiveState(hasInstance, isDisposed, disposing) && isHandleCreated;
+
+    internal static bool IsHandleReady(Control control)
+    {
+        if (!IsLive(control))
+            return false;
+
+        try
+        {
+            return IsHandleReadyState(true, false, false, control.IsHandleCreated);
+        }
+        catch (NullReferenceException)
+        {
+            // Uninitialized Control stubs (e.g., RuntimeHelpers.GetUninitializedObject)
+            // lack an internal window wrapper in WinForms, causing IsHandleCreated to throw NRE.
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
 
     internal static bool TryGetLive<TControl>(TControl control, out TControl liveControl)
         where TControl : Control

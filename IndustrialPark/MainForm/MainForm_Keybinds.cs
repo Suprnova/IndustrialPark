@@ -22,17 +22,77 @@ public partial class MainForm
             set => Cursor.Position = value;
         }
 
-        public void SetCursorShape(ViewportCursorShape shape)
-        {
-            Cursor target = shape == ViewportCursorShape.Crosshair ? Cursors.Cross : Cursors.Default;
-            if (owner.Cursor != target)
-                owner.Cursor = target;
-        }
+        public void SetCursorShape(ViewportCursorShape shape) =>
+            TryApplyCursorShape(
+                LiveFormGuard.IsLive(owner),
+                shape,
+                () => Cursors.Default,
+                () => Cursors.Cross,
+                () => owner.Cursor,
+                cursor => owner.Cursor = cursor);
 
         public void HideCursor() => Cursor.Hide();
 
         public void ShowCursor() => Cursor.Show();
     }
+
+    internal static bool TryApplyCursorShape<TCursor>(
+        bool isOwnerLive,
+        ViewportCursorShape shape,
+        Func<TCursor> getDefaultCursor,
+        Func<TCursor> getCrosshairCursor,
+        Func<TCursor> getCurrentCursor,
+        Action<TCursor> setCursor)
+    {
+        if (!isOwnerLive)
+            return false;
+
+        TCursor target = shape == ViewportCursorShape.Crosshair ? getCrosshairCursor() : getDefaultCursor();
+        if (!EqualityComparer<TCursor>.Default.Equals(getCurrentCursor(), target))
+            setCursor(target);
+        return true;
+    }
+
+    internal static bool EvaluateRendererCameraReady(bool formDisposed, bool formDisposing, SharpRenderer renderer) =>
+        EvaluateRendererLive(formDisposed, formDisposing, renderer) && renderer.Camera != null;
+
+    internal static bool EvaluateRendererAssetsReady(bool formDisposed, bool formDisposing, SharpRenderer renderer) =>
+        EvaluateRendererLive(formDisposed, formDisposing, renderer) && renderer.Assets != null;
+
+    internal static bool EvaluateViewportInputReady(
+        bool formDisposed,
+        bool formDisposing,
+        bool renderPanelHandleReady,
+        SharpRenderer renderer,
+        GizmoManager gizmoManager) =>
+        renderPanelHandleReady && EvaluateRendererLive(formDisposed, formDisposing, renderer) && gizmoManager != null;
+
+    internal static void CompleteScreenUnclicked(
+        bool hasGizmoManager,
+        Func<bool> isMovingGizmo,
+        Action finishGizmoMovement,
+        bool isFlyMode,
+        bool canResumeFlyMode,
+        Action resumeFlyMode)
+    {
+        if (!hasGizmoManager)
+            return;
+
+        bool wasMovingGizmo = isMovingGizmo();
+        finishGizmoMovement();
+
+        if (wasMovingGizmo && isFlyMode && canResumeFlyMode)
+            resumeFlyMode();
+    }
+
+    private bool IsRenderPanelHandleReady => LiveFormGuard.IsHandleReady(renderPanel);
+
+    private bool IsRendererCameraReady => EvaluateRendererCameraReady(IsDisposed, Disposing, renderer);
+
+    private bool IsRendererAssetsReady => EvaluateRendererAssetsReady(IsDisposed, Disposing, renderer);
+
+    private bool IsViewportInputReady =>
+        EvaluateViewportInputReady(IsDisposed, Disposing, IsRenderPanelHandleReady, renderer, gizmoManager);
 
     private readonly ViewportInputController _viewportInput;
     private System.Drawing.Point MouseCenter;
@@ -40,6 +100,9 @@ public partial class MainForm
 
     private void renderPanel_MouseClick(object sender, MouseEventArgs e)
     {
+        if (!LiveFormGuard.IsLive(this) || !IsRenderPanelHandleReady)
+            return;
+
         _viewportInput.ReconcileModifiers(ModifierKeys);
 
         if (e.Button == MouseButtons.Left)
@@ -48,6 +111,9 @@ public partial class MainForm
         }
         else if (e.Button == MouseButtons.Right && PressedKeys.Contains(Keys.ShiftKey))
         {
+            if (!IsRendererAssetsReady)
+                return;
+
             Vector3 Position = GetScreenClickedPosition(ViewRectangle, e.X, e.Y);
 
             if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor && archiveEditor.HasArchive && !archiveEditor.IsBusyOrClosing)
@@ -80,6 +146,9 @@ public partial class MainForm
 
     private void renderPanel_MouseMove(object sender, MouseEventArgs e)
     {
+        if (!IsViewportInputReady)
+            return;
+
         if (renderer.isDrawingUI && renderPanel.ClientRectangle.Width > 0 && renderPanel.ClientRectangle.Height > 0)
         {
             uiCursorX = (e.X - renderPanel.ClientRectangle.X) * 640f / renderPanel.ClientRectangle.Width;
@@ -110,11 +179,17 @@ public partial class MainForm
 
     private void MainForm_MouseWheel(object sender, MouseEventArgs e)
     {
+        if (!IsRendererCameraReady)
+            return;
+
         _viewportInput.HandleMouseWheel(e.Delta, renderer.isDrawingUI, renderer.Camera);
     }
 
     private void renderPanel_MouseDown(object sender, MouseEventArgs e)
     {
+        if (!LiveFormGuard.IsLive(this) || !IsRenderPanelHandleReady)
+            return;
+
         _viewportInput.ReconcileModifiers(ModifierKeys);
         _viewportInput.SyncPointerPosition(e.X, e.Y);
 
@@ -124,6 +199,9 @@ public partial class MainForm
 
     private void renderPanel_MouseEnter(object sender, EventArgs e)
     {
+        if (!LiveFormGuard.IsLive(this) || !IsRenderPanelHandleReady)
+            return;
+
         var pointer = renderPanel.PointToClient(Cursor.Position);
         _viewportInput.SyncPointerPosition(pointer.X, pointer.Y);
     }
@@ -141,6 +219,12 @@ public partial class MainForm
 
     public void ScreenClicked(Rectangle viewRectangle, int X, int Y, bool isMouseDown)
     {
+        if (!IsRendererLive || gizmoManager == null)
+            return;
+
+        if (!isMouseDown && renderer.Assets == null)
+            return;
+
         if (gizmoManager.IsMovingGizmo)
             return;
 
@@ -179,42 +263,59 @@ public partial class MainForm
                 (ae, id) => ae.RemoveFromSelection(id),
                 (ae, host, add, toggle) => ae.SetSelectedHost(host, add, toggle));
 
-            if (dispatched && Program.EditorManager.AutoDockSelectedAssetEditors)
+            if (dispatched && Program.EditorManager.AutoDockSelectedAssetEditors && IsRenderPanelHandleReady)
                 renderPanel.Focus();
         }
     }
 
-    public Vector3 GetScreenClickedPosition(Rectangle viewRectangle, int X, int Y) =>
-        renderer.Assets.GetRayIntersectionPosition(renderer, Ray.GetPickRay(X, Y, new Viewport(viewRectangle), renderer.viewProjection));
+    public Vector3 GetScreenClickedPosition(Rectangle viewRectangle, int X, int Y)
+    {
+        if (!IsRendererAssetsReady)
+            return Vector3.Zero;
+
+        return renderer.Assets.GetRayIntersectionPosition(renderer, Ray.GetPickRay(X, Y, new Viewport(viewRectangle), renderer.viewProjection));
+    }
 
     public void ScreenUnclicked()
     {
-        bool wasMovingGizmo = gizmoManager.IsMovingGizmo;
-        gizmoManager.FinishGizmoMovement();
-
-        if (wasMovingGizmo && _viewportInput.IsFlyMode)
-            _viewportInput.ResumeFlyModeAfterGizmoDrag(
+        CompleteScreenUnclicked(
+            hasGizmoManager: gizmoManager != null,
+            isMovingGizmo: () => gizmoManager.IsMovingGizmo,
+            finishGizmoMovement: () => gizmoManager.FinishGizmoMovement(),
+            isFlyMode: _viewportInput?.IsFlyMode == true,
+            canResumeFlyMode: LiveFormGuard.IsLive(this) && IsRenderPanelHandleReady,
+            resumeFlyMode: () => _viewportInput.ResumeFlyModeAfterGizmoDrag(
                 MouseCenter,
-                renderPanel.PointToClient(MouseCenter));
+                renderPanel.PointToClient(MouseCenter)));
     }
 
     private void MouseModeToggle()
     {
-        if (gizmoManager.IsMovingGizmo)
+        if (gizmoManager != null && gizmoManager.IsMovingGizmo)
             gizmoManager.FinishGizmoMovement();
+
+        if (!IsRendererLive)
+            return;
 
         _viewportInput.ToggleFlyMode(renderer.isDrawingUI, MouseCenter);
     }
 
     private void ResetMouseCenter(object sender, EventArgs e)
     {
+        if (!LiveFormGuard.IsLive(this) || !IsRenderPanelHandleReady)
+            return;
+
         MouseCenter = renderPanel.PointToScreen(new System.Drawing.Point(renderPanel.Width / 2, renderPanel.Height / 2));
     }
 
     public void KeyboardController()
     {
+        if (!IsRenderPanelHandleReady || !IsRendererCameraReady)
+            return;
+
         _viewportInput.ReconcileModifiers(ModifierKeys);
-        gizmoManager.SkipGizmos = _viewportInput.SkipGizmos;
+        if (gizmoManager != null)
+            gizmoManager.SkipGizmos = _viewportInput.SkipGizmos;
 
         if (!renderPanel.Focused || renderer.isDrawingUI)
             return;
@@ -256,7 +357,7 @@ public partial class MainForm
                 return;
         }
 
-        if (!renderPanel.Focused)
+        if (!IsRenderPanelHandleReady || !renderPanel.Focused)
             return;
 
         if (_keybindRegistry.TryGetAction(e.KeyCode, e.Modifiers, out var action))
@@ -283,7 +384,7 @@ public partial class MainForm
 
     private void MainForm_Deactivate(object sender, EventArgs e)
     {
-        _viewportInput.OnDeactivate();
+        _viewportInput?.OnDeactivate();
         ScreenUnclicked();
     }
 
@@ -383,10 +484,12 @@ public partial class MainForm
                 Program.ArchiveManager.DeleteSelectedAssets();
                 return;
             case KeyboardAction.ResetCamera:
-                renderer.Camera.Reset();
+                if (IsRendererCameraReady)
+                    renderer.Camera.Reset();
                 return;
             case KeyboardAction.ResetRoll:
-                renderer.Camera.ResetRoll();
+                if (IsRendererCameraReady)
+                    renderer.Camera.ResetRoll();
                 return;
             case KeyboardAction.ToggleMouseMode:
                 MouseModeToggle();
@@ -458,16 +561,20 @@ public partial class MainForm
                 texturesToolStripMenuItem.PerformClick();
                 return;
             case KeyboardAction.IncreaseCameraSpeed:
-                renderer.Camera.IncreaseCameraSpeed(SharpCamera.DEFAULT_SPEED_INCREMENT);
+                if (IsRendererCameraReady)
+                    renderer.Camera.IncreaseCameraSpeed(SharpCamera.DEFAULT_SPEED_INCREMENT);
                 return;
             case KeyboardAction.DecreaseCameraSpeed:
-                renderer.Camera.IncreaseCameraSpeed(-SharpCamera.DEFAULT_SPEED_INCREMENT);
+                if (IsRendererCameraReady)
+                    renderer.Camera.IncreaseCameraSpeed(-SharpCamera.DEFAULT_SPEED_INCREMENT);
                 return;
             case KeyboardAction.IncreaseRotationSpeed:
-                renderer.Camera.IncreaseCameraRotationSpeed(SharpCamera.DEFAULT_SPEED_ROT_INCREMENT);
+                if (IsRendererCameraReady)
+                    renderer.Camera.IncreaseCameraRotationSpeed(SharpCamera.DEFAULT_SPEED_ROT_INCREMENT);
                 return;
             case KeyboardAction.DecreaseRotationSpeed:
-                renderer.Camera.IncreaseCameraRotationSpeed(-SharpCamera.DEFAULT_SPEED_ROT_INCREMENT);
+                if (IsRendererCameraReady)
+                    renderer.Camera.IncreaseCameraRotationSpeed(-SharpCamera.DEFAULT_SPEED_ROT_INCREMENT);
                 return;
             case KeyboardAction.ViewControls:
                 viewControlsToolStripMenuItem.PerformClick();

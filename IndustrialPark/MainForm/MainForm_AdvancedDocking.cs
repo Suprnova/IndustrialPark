@@ -64,7 +64,7 @@ public partial class MainForm
 
     private void UpdateInitialDockingArea()
     {
-        if (IsDisposed || !IsHandleCreated || splitContainer2.IsDisposed || !splitContainer2.IsHandleCreated)
+        if (!LiveFormGuard.IsHandleReady(this) || !LiveFormGuard.IsHandleReady(splitContainer2))
             return;
         Rectangle bounds = splitContainer2.RectangleToScreen(splitContainer2.ClientRectangle);
         imaginaryDockingZone = DockLayoutHelper.ComputeImaginaryDockingZone(bounds);
@@ -384,14 +384,28 @@ public partial class MainForm
 
     public void CloseDockPanelIfEmpty()
     {
-        if (tabControlRight == null || tabControlRight.IsDisposed || splitContainer2 == null || splitContainer2.IsDisposed)
+        bool formLive = LiveFormGuard.IsLive(this);
+        bool tabControlLive = LiveFormGuard.IsLive(tabControlRight);
+        bool splitContainerLive = LiveFormGuard.IsLive(splitContainer2);
+        if (!formLive || !tabControlLive || !splitContainerLive)
             return;
 
-        if (dockedEditorsCount == 0)
+        int count = dockedEditorsCount;
+        if (!DockLayoutHelper.CanCollapseEmptyDockPanel(formLive, tabControlLive, splitContainerLive, count))
+            return;
+
+        if (DockLayoutHelper.TryCaptureEmptyDockPanelBounds(
+            formLive,
+            LiveFormGuard.IsHandleReady(tabControlRight),
+            splitContainerLive,
+            count,
+            () => tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle),
+            out Rectangle capturedZone))
         {
-            imaginaryDockingZone = tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle);
-            splitContainer2.Panel2Collapsed = true;
+            imaginaryDockingZone = capturedZone;
         }
+
+        splitContainer2.Panel2Collapsed = true;
     }
 
     public void editor_FormDropped(object sender, EventArgs e)
@@ -409,14 +423,17 @@ public partial class MainForm
 
     public bool IsPointerInDockingZone()
     {
-        Rectangle currentBounds = dockedEditorsCount > 0
-            ? tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle)
-            : Rectangle.Empty;
+        bool formHandleReady = LiveFormGuard.IsHandleReady(this);
+        bool tabControlHandleReady = LiveFormGuard.IsHandleReady(tabControlRight);
+        if (!DockLayoutHelper.CanQueryDockingZone(formHandleReady, tabControlHandleReady))
+            return false;
 
-        return DockLayoutHelper.IsPointInDockingZone(
-            Cursor.Position,
+        return DockLayoutHelper.TryEvaluatePointerInDockingZone(
+            formHandleReady,
+            tabControlHandleReady,
             dockedEditorsCount > 0,
-            currentBounds,
+            () => Cursor.Position,
+            () => tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle),
             imaginaryDockingZone);
     }
 

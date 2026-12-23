@@ -3,6 +3,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -100,6 +101,7 @@ public class TeardownGuardsAndDisplayMenuTests
     public void LiveFormGuard_NullControlAndNullMainForm_ReturnFalseWithoutThrowing()
     {
         Assert.False(LiveFormGuard.IsLive(null));
+        Assert.False(LiveFormGuard.IsHandleReady(null));
         Assert.False(LiveFormGuard.TryGetLive<MainForm>(null, out var liveOut));
         Assert.Null(liveOut);
 
@@ -114,6 +116,39 @@ public class TeardownGuardsAndDisplayMenuTests
         {
             Program.MainForm = previousMainForm;
         }
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false, false)]
+    [InlineData(false, false, false, true, false)]
+    [InlineData(true, true, false, false, false)]
+    [InlineData(true, true, false, true, false)]
+    [InlineData(true, false, true, false, false)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(true, true, true, false, false)]
+    [InlineData(true, true, true, true, false)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(true, false, false, true, true)]
+    public void LiveFormGuard_IsHandleReadyState_EvaluatesPresenceDisposedDisposingAndHandle(
+        bool hasInstance,
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool expected)
+    {
+        Assert.Equal(expected, LiveFormGuard.IsHandleReadyState(hasInstance, isDisposed, disposing, isHandleCreated));
+    }
+
+    [Fact]
+    public void LiveFormGuard_IsHandleReady_ReturnsFalseWithoutThrowingOnUninitializedControl()
+    {
+        var uninitializedMainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        var uninitializedControl = (Control)RuntimeHelpers.GetUninitializedObject(typeof(Control));
+
+        Assert.True(LiveFormGuard.IsLive(uninitializedMainForm));
+        Assert.True(LiveFormGuard.IsLive(uninitializedControl));
+        Assert.False(LiveFormGuard.IsHandleReady(uninitializedMainForm));
+        Assert.False(LiveFormGuard.IsHandleReady(uninitializedControl));
     }
 
     #endregion
@@ -559,6 +594,157 @@ public class TeardownGuardsAndDisplayMenuTests
             apply: isChecked => renderer.SceneState.RenderBasedOnLodt = isChecked));
         Assert.True(manualChecked);
         Assert.True(renderer.SceneState.RenderBasedOnLodt);
+    }
+
+    #endregion
+
+    #region MainForm_Keybinds Lifecycle and Readiness Guards
+
+    [Fact]
+    public void MainForm_TryApplyCursorShape_SkipsCursorAccessWhenOwnerNotLiveAndAppliesWhenLive()
+    {
+        bool defaultQueried = false;
+        bool crosshairQueried = false;
+        bool currentQueried = false;
+        bool cursorSet = false;
+
+        // Disposing/disposed owner must never read or write owner.Cursor.
+        Assert.False(MainForm.TryApplyCursorShape(
+            isOwnerLive: false,
+            ViewportCursorShape.Crosshair,
+            getDefaultCursor: () => { defaultQueried = true; return "default"; },
+            getCrosshairCursor: () => { crosshairQueried = true; return "cross"; },
+            getCurrentCursor: () => { currentQueried = true; return "default"; },
+            setCursor: _ => cursorSet = true));
+        Assert.False(defaultQueried);
+        Assert.False(crosshairQueried);
+        Assert.False(currentQueried);
+        Assert.False(cursorSet);
+
+        // Live owner updates cursor only when shape differs from current cursor.
+        string current = "default";
+        int setCount = 0;
+
+        Assert.True(MainForm.TryApplyCursorShape(
+            isOwnerLive: true,
+            ViewportCursorShape.Crosshair,
+            () => "default",
+            () => "cross",
+            () => current,
+            c => { current = c; setCount++; }));
+        Assert.Equal("cross", current);
+        Assert.Equal(1, setCount);
+
+        // Setting the same shape again does not redundantly write owner.Cursor.
+        Assert.True(MainForm.TryApplyCursorShape(
+            isOwnerLive: true,
+            ViewportCursorShape.Crosshair,
+            () => "default",
+            () => "cross",
+            () => current,
+            c => { current = c; setCount++; }));
+        Assert.Equal(1, setCount);
+
+        // Restoring default cursor shape updates owner.Cursor back to default.
+        Assert.True(MainForm.TryApplyCursorShape(
+            isOwnerLive: true,
+            ViewportCursorShape.Default,
+            () => "default",
+            () => "cross",
+            () => current,
+            c => { current = c; setCount++; }));
+        Assert.Equal("default", current);
+        Assert.Equal(2, setCount);
+    }
+
+    [Fact]
+    public void MainForm_EvaluateViewportAndCameraReadiness_DistinguishesLifecycleStates()
+    {
+        var disposedRenderer = CreateRenderer(disposed: true, hasCamera: true, hasAssets: true);
+        var noCameraRenderer = CreateRenderer(disposed: false, hasCamera: false, hasAssets: true);
+        var noAssetsRenderer = CreateRenderer(disposed: false, hasCamera: true, hasAssets: false);
+        var readyRenderer = CreateRenderer(disposed: false, hasCamera: true, hasAssets: true);
+        var gizmoManager = (GizmoManager)RuntimeHelpers.GetUninitializedObject(typeof(GizmoManager));
+
+        // Camera readiness requires live form, live renderer, and non-null Camera.
+        Assert.False(MainForm.EvaluateRendererCameraReady(false, false, null));
+        Assert.False(MainForm.EvaluateRendererCameraReady(false, false, disposedRenderer));
+        Assert.False(MainForm.EvaluateRendererCameraReady(false, false, noCameraRenderer));
+        Assert.False(MainForm.EvaluateRendererCameraReady(true, false, readyRenderer));
+        Assert.False(MainForm.EvaluateRendererCameraReady(false, true, readyRenderer));
+        Assert.True(MainForm.EvaluateRendererCameraReady(false, false, readyRenderer));
+
+        // Assets readiness requires live form, live renderer, and non-null Assets.
+        Assert.False(MainForm.EvaluateRendererAssetsReady(false, false, null));
+        Assert.False(MainForm.EvaluateRendererAssetsReady(false, false, disposedRenderer));
+        Assert.False(MainForm.EvaluateRendererAssetsReady(false, false, noAssetsRenderer));
+        Assert.False(MainForm.EvaluateRendererAssetsReady(true, false, readyRenderer));
+        Assert.False(MainForm.EvaluateRendererAssetsReady(false, true, readyRenderer));
+        Assert.True(MainForm.EvaluateRendererAssetsReady(false, false, readyRenderer));
+
+        // Viewport input readiness requires handle-ready renderPanel, live form/renderer, and non-null GizmoManager.
+        Assert.False(MainForm.EvaluateViewportInputReady(false, false, renderPanelHandleReady: false, readyRenderer, gizmoManager));
+        Assert.False(MainForm.EvaluateViewportInputReady(true, false, renderPanelHandleReady: true, readyRenderer, gizmoManager));
+        Assert.False(MainForm.EvaluateViewportInputReady(false, true, renderPanelHandleReady: true, readyRenderer, gizmoManager));
+        Assert.False(MainForm.EvaluateViewportInputReady(false, false, renderPanelHandleReady: true, null, gizmoManager));
+        Assert.False(MainForm.EvaluateViewportInputReady(false, false, renderPanelHandleReady: true, disposedRenderer, gizmoManager));
+        Assert.False(MainForm.EvaluateViewportInputReady(false, false, renderPanelHandleReady: true, readyRenderer, null));
+        Assert.True(MainForm.EvaluateViewportInputReady(false, false, renderPanelHandleReady: true, readyRenderer, gizmoManager));
+    }
+
+    [Fact]
+    public void MainForm_CompleteScreenUnclicked_FinishesGizmoMovementEvenWithoutRenderPanelHandle()
+    {
+        // Null gizmoManager exits cleanly without calling any callbacks.
+        bool finished = false;
+        bool resumed = false;
+        MainForm.CompleteScreenUnclicked(
+            hasGizmoManager: false,
+            isMovingGizmo: () => true,
+            finishGizmoMovement: () => finished = true,
+            isFlyMode: true,
+            canResumeFlyMode: true,
+            resumeFlyMode: () => resumed = true);
+        Assert.False(finished);
+        Assert.False(resumed);
+
+        // Non-null gizmoManager still finishes gizmo movement even when renderPanel lacks a handle,
+        // while skipping renderPanel.PointToClient / fly-mode resume.
+        MainForm.CompleteScreenUnclicked(
+            hasGizmoManager: true,
+            isMovingGizmo: () => true,
+            finishGizmoMovement: () => finished = true,
+            isFlyMode: true,
+            canResumeFlyMode: false,
+            resumeFlyMode: () => resumed = true);
+        Assert.True(finished);
+        Assert.False(resumed);
+
+        // Live handle-ready renderPanel resumes fly mode after finishing gizmo drag.
+        finished = false;
+        resumed = false;
+        MainForm.CompleteScreenUnclicked(
+            hasGizmoManager: true,
+            isMovingGizmo: () => true,
+            finishGizmoMovement: () => finished = true,
+            isFlyMode: true,
+            canResumeFlyMode: true,
+            resumeFlyMode: () => resumed = true);
+        Assert.True(finished);
+        Assert.True(resumed);
+
+        // When not moving a gizmo, finish still runs and fly-mode resume is skipped.
+        finished = false;
+        resumed = false;
+        MainForm.CompleteScreenUnclicked(
+            hasGizmoManager: true,
+            isMovingGizmo: () => false,
+            finishGizmoMovement: () => finished = true,
+            isFlyMode: true,
+            canResumeFlyMode: true,
+            resumeFlyMode: () => resumed = true);
+        Assert.True(finished);
+        Assert.False(resumed);
     }
 
     #endregion
