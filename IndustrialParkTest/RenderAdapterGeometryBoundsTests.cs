@@ -556,12 +556,10 @@ public class RenderAdapterGeometryBoundsTests
         var primaryModel = CreateQuadModelFile(2f, 4f, -1f, 1f, 0f);
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(primaryModelId, primaryModel));
 
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = primaryModelId,
-            PulseModel = 0,
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, primaryModelId, 0u, 0f, 0f, 0f)]);
 
         try
         {
@@ -589,7 +587,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -604,12 +602,10 @@ public class RenderAdapterGeometryBoundsTests
         var pulseModel = CreateQuadModelFile(-5f, -3f, -2f, 2f, 1f);
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
 
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = unresolvedPrimaryId,
-            PulseModel = pulseModelId,
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, unresolvedPrimaryId, pulseModelId, 0f, 0f, 0f)]);
 
         try
         {
@@ -633,7 +629,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -653,12 +649,10 @@ public class RenderAdapterGeometryBoundsTests
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(primaryModelId, primaryModel));
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
 
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = primaryModelId,
-            PulseModel = pulseModelId,
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, primaryModelId, pulseModelId, 0f, 0f, 0f)]);
 
         try
         {
@@ -695,7 +689,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -705,12 +699,10 @@ public class RenderAdapterGeometryBoundsTests
         const uint tpikHash = 0x7A010031u;
 
         var renderer = CreateHeadlessRenderer();
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = 0x7A010032u,      // unresolved
-            PulseModel = 0x7A010033u, // unresolved
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, 0x7A010032u, 0x7A010033u, 0f, 0f, 0f)]);
 
         try
         {
@@ -735,7 +727,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -754,12 +746,10 @@ public class RenderAdapterGeometryBoundsTests
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(emptyPrimaryId, emptyModel));
         renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
 
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = emptyPrimaryId,
-            PulseModel = pulseModelId,
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, emptyPrimaryId, pulseModelId, 0f, 0f, 0f)]);
 
         try
         {
@@ -773,12 +763,9 @@ public class RenderAdapterGeometryBoundsTests
                 adapter.GetBoundingBox());
 
             // When only the empty-vertex model resolves, do not fall back to the 0.5x cube
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = emptyPrimaryId,
-                PulseModel = 0,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, emptyPrimaryId, 0u, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
             AssertBoundingBoxClose(new BoundingBox(), adapter.GetBoundingBox());
             var cubeCenterRay = new Ray(new Vector3(0f, 0f, 5f), new Vector3(0f, 0f, -1f));
@@ -786,7 +773,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -813,15 +800,13 @@ public class RenderAdapterGeometryBoundsTests
         var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_LOD", Vector3.Zero, typeHash: tpikHash);
         var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
 
+        var tpikSource = new object();
         try
         {
             // 1. Primary resolved (50f), PulseModel == 0 -> must NOT inflate to DefaultLODTDistance (500f)
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = primaryModelId,
-                PulseModel = 0,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, primaryModelId, 0u, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
 
             renderer.Camera.SetPosition(new Vector3(0f, 0f, 40f));
@@ -830,24 +815,18 @@ public class RenderAdapterGeometryBoundsTests
             Assert.False(adapter.ShouldDraw(renderer));
 
             // 2. Primary resolved (50f), PulseModel non-zero but unresolved -> must NOT inflate to DefaultLODTDistance
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = primaryModelId,
-                PulseModel = unresolvedPulseId,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, primaryModelId, unresolvedPulseId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
 
             renderer.Camera.SetPosition(new Vector3(0f, 0f, 60f));
             Assert.False(adapter.ShouldDraw(renderer));
 
             // 3. Both resolved (primary=50f, pulse=120f) -> max is 120f
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = primaryModelId,
-                PulseModel = pulseModelId,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, primaryModelId, pulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
 
             renderer.Camera.SetPosition(new Vector3(0f, 0f, 100f));
@@ -856,12 +835,9 @@ public class RenderAdapterGeometryBoundsTests
             Assert.False(adapter.ShouldDraw(renderer));
 
             // 4. Primary unresolved, Pulse resolved (120f) -> uses pulse distance (120f)
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = unresolvedPulseId,
-                PulseModel = pulseModelId,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, unresolvedPulseId, pulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
 
             renderer.Camera.SetPosition(new Vector3(0f, 0f, 110f));
@@ -870,12 +846,9 @@ public class RenderAdapterGeometryBoundsTests
             Assert.False(adapter.ShouldDraw(renderer));
 
             // 5. Neither resolved -> falls back to DefaultLODTDistance
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = unresolvedPulseId,
-                PulseModel = 0,
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, unresolvedPulseId, 0u, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
 
             renderer.Camera.SetPosition(new Vector3(0f, 0f, SharpRenderer.DefaultLODTDistance - 10f));
@@ -885,7 +858,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 

@@ -78,7 +78,6 @@ namespace IndustrialPark
             rotationGizmoLocalAxisToolStripMenuItem = new ToolStripMenuItem();
             templatesToolStripMenuItem = new ToolStripMenuItem();
             templatesPersistentShiniesToolStripMenuItem = new ToolStripMenuItem();
-            templatesChainPointMVPTsToolStripMenuItem = new ToolStripMenuItem();
             templateCaseToolStripMenuItem = new ToolStripMenuItem();
             manageUserTemplatesToolStripMenuItem = new ToolStripMenuItem();
             toolStripSeparator1 = new ToolStripSeparator();
@@ -548,7 +547,7 @@ namespace IndustrialPark
             // 
             // templatesToolStripMenuItem
             // 
-            templatesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { templatesPersistentShiniesToolStripMenuItem, templatesChainPointMVPTsToolStripMenuItem, templateCaseToolStripMenuItem, manageUserTemplatesToolStripMenuItem });
+            templatesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { templatesPersistentShiniesToolStripMenuItem, templateCaseToolStripMenuItem, manageUserTemplatesToolStripMenuItem });
             templatesToolStripMenuItem.Name = "templatesToolStripMenuItem";
             templatesToolStripMenuItem.Size = new System.Drawing.Size(222, 22);
             templatesToolStripMenuItem.Text = "Templates";
@@ -562,14 +561,6 @@ namespace IndustrialPark
             templatesPersistentShiniesToolStripMenuItem.Text = "&Persistent Shinies";
             templatesPersistentShiniesToolStripMenuItem.ToolTipText = "If enabled, Shiny Object, Manliness Point and Scooby Snack templates will have Persistent set to True.";
             templatesPersistentShiniesToolStripMenuItem.Click += templatesPersistentShiniesToolStripMenuItem_Click;
-            // 
-            // templatesChainPointMVPTsToolStripMenuItem
-            // 
-            templatesChainPointMVPTsToolStripMenuItem.Name = "templatesChainPointMVPTsToolStripMenuItem";
-            templatesChainPointMVPTsToolStripMenuItem.Size = new System.Drawing.Size(209, 22);
-            templatesChainPointMVPTsToolStripMenuItem.Text = "Chain Point &MovePoints";
-            templatesChainPointMVPTsToolStripMenuItem.ToolTipText = "If enabled, when placing Point Move Point templates, each newly placed template will be\r\nadded to the previous template's Next Move Points, starting with the second template.";
-            templatesChainPointMVPTsToolStripMenuItem.Click += templatesChainPointMVPTsToolStripMenuItem_Click;
             //
             // templateCaseToolStripMenuItem
             //
@@ -1740,7 +1731,6 @@ namespace IndustrialPark
         private ToolStripMenuItem hideInvisibleGeometryToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem downloadVgmstreamToolStripMenuItem;
         private ToolStripMenuItem stopSoundToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem templatesChainPointMVPTsToolStripMenuItem;
         private ToolStripMenuItem templateCaseToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem exportSceneToolStripMenuItem;
         private ToolStripMenuItem discordRichPresenceToolStripMenuItem;

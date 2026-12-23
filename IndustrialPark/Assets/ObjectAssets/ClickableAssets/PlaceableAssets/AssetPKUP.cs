@@ -40,7 +40,11 @@ namespace IndustrialPark.Assets
         [Category(categoryName), Description("In Scooby, this value is used as a warp point index or a snack gate value for the corresponding pickup types.")]
         public short PickupValue { get; set; }
 
-        public static bool persistentShinies = true;
+        public static bool persistentShinies
+        {
+            get => AssetFactory.PersistentShinies;
+            set => AssetFactory.PersistentShinies = value;
+        }
 
         public AssetPKUP(string assetName, GameVersion game, Vector3 position, AssetTemplate template) : base(assetName, AssetType.Pickup, BaseAssetType.Pickup, position)
         {

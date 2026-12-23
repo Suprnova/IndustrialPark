@@ -333,7 +333,7 @@ public partial class MainForm
             value => movementPreviewToolStripMenuItem.Checked = value,
             isChecked =>
             {
-                EntityAsset.movementPreview = isChecked;
+                EntityRenderAdapter.MovementPreview = isChecked;
                 archiveManager.ResetMovementPreview();
             });
     }
@@ -376,7 +376,7 @@ public partial class MainForm
             value => allMovePointsArePointsToolStripMenuItem.Checked = value,
             isChecked =>
             {
-                AssetMVPT.DrawAllAsPoints = isChecked;
+                SceneStateService.Default.DrawMovePointsAsPoints = isChecked;
                 renderer.Assets.RecalculateAllMatrices(renderer);
             });
     }

@@ -1,4 +1,5 @@
 using IndustrialPark.Assets.Colors;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -140,8 +141,22 @@ namespace IndustrialPark.Assets
         {
             tpikEntries.Clear();
 
-            foreach (EntryTPIK entry in Entries)
+            EntryTPIK[] entries = Entries ?? Array.Empty<EntryTPIK>();
+            var renderEntries = new PickupTypeRenderEntry[entries.Length];
+            for (int i = 0; i < entries.Length; i++)
+            {
+                EntryTPIK entry = entries[i];
                 tpikEntries[entry.PickupHash] = entry;
+                renderEntries[i] = new PickupTypeRenderEntry(
+                    entry.PickupHash,
+                    entry.Model,
+                    entry.PulseModel,
+                    entry.ColorRed,
+                    entry.ColorGreen,
+                    entry.ColorBlue);
+            }
+
+            SceneStateService.Default.RegisterPickupTypeEntries(this, renderEntries);
         }
 
         public void Dispose()
@@ -150,8 +165,13 @@ namespace IndustrialPark.Assets
                 return;
             _isRegistered = false;
 
-            foreach (EntryTPIK entry in Entries)
-                tpikEntries.Remove(entry.PickupHash);
+            if (Entries != null)
+            {
+                foreach (EntryTPIK entry in Entries)
+                    tpikEntries.Remove(entry.PickupHash);
+            }
+
+            SceneStateService.Default.UnregisterPickupTypeEntries(this);
         }
     }
 }

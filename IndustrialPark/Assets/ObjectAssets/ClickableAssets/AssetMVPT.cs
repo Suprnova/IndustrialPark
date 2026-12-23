@@ -83,10 +83,6 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public static bool chainPointMVPTs = false;
-
-        public static uint chainPointMVPTlast = 0;
-
         public AssetMVPT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -134,7 +130,11 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool DrawAllAsPoints = false;
+        public static bool DrawAllAsPoints
+        {
+            get => SceneStateService.Default.DrawMovePointsAsPoints;
+            set => SceneStateService.Default.DrawMovePointsAsPoints = value;
+        }
 
         [Browsable(false)]
         public bool DrawAsPoint => DrawAllAsPoints || ArenaRadius <= 0f;

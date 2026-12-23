@@ -18,7 +18,7 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
         this.mvpt = mvpt ?? throw new ArgumentNullException(nameof(mvpt));
     }
 
-    private bool DrawAsPoint => AssetMVPT.DrawAllAsPoints || mvpt.ArenaRadius <= 0f;
+    private bool DrawAsPoint => SceneStateService.Default.DrawMovePointsAsPoints || mvpt.ArenaRadius <= 0f;
 
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;

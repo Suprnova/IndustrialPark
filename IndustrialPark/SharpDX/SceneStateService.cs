@@ -57,6 +57,14 @@ public sealed record SceneLightKitState(uint AssetID, SceneLightEntry[] Lights)
 
 public readonly record struct PickupTableEntry(uint PickupHash, uint ModelAssetId);
 
+public readonly record struct PickupTypeRenderEntry(
+    uint PickupHash,
+    uint ModelAssetId,
+    uint PulseModelAssetId,
+    float ColorRed,
+    float ColorGreen,
+    float ColorBlue);
+
 public readonly record struct LodTableEntry(uint BaseModelAssetId, float MaxDistance);
 
 public readonly record struct PiptStateDiff(
@@ -75,6 +83,7 @@ public sealed class SceneStateService : IPickupTableLookup
     private readonly LightKitSceneStore lightKits = new();
     private readonly FogSceneStore fogs = new();
     private readonly PickupTableSceneStore pickupTables = new();
+    private readonly PickupTypesSceneStore pickupTypes = new();
     private readonly LodTableSceneStore lodTables = new();
     private readonly PiptDiffSceneStore piptDiffs = new();
     private readonly object ringModelLock = new();
@@ -110,6 +119,7 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public bool RenderBasedOnLodt { get; set; }
     public bool RenderBasedOnPipt { get; set; } = true;
+    public bool DrawMovePointsAsPoints { get; set; }
 
     public uint RingModelAssetId
     {
@@ -249,6 +259,29 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public bool ContainsPickupEntry(uint pickupHash) =>
         pickupTables.ContainsPickupEntry(pickupHash);
+
+    public void RegisterPickupTypeEntries(IEnumerable<PickupTypeRenderEntry> entries, bool clearExisting = true) =>
+        pickupTypes.RegisterPickupTypeEntries(entries, clearExisting);
+
+    public void RegisterPickupTypeEntries(object source, IEnumerable<PickupTypeRenderEntry> entries) =>
+        pickupTypes.RegisterPickupTypeEntries(source, entries);
+
+    public void UnregisterPickupTypeEntries(IEnumerable<PickupTypeRenderEntry> entries) =>
+        pickupTypes.UnregisterPickupTypeEntries(entries);
+
+    public void UnregisterPickupTypeEntries(object source) =>
+        pickupTypes.UnregisterPickupTypeEntries(source);
+
+    public void SetPickupTypeEntry(PickupTypeRenderEntry entry) =>
+        pickupTypes.SetPickupTypeEntry(entry);
+
+    public void ClearPickupTypeEntries() => pickupTypes.ClearPickupTypeEntries();
+
+    public bool TryGetPickupType(uint pickupHash, out PickupTypeRenderEntry entry) =>
+        pickupTypes.TryGetPickupType(pickupHash, out entry);
+
+    public bool ContainsPickupTypeEntry(uint pickupHash) =>
+        pickupTypes.ContainsPickupTypeEntry(pickupHash);
 
     public void RegisterLodEntries(IEnumerable<EntryLODT> entries) =>
         lodTables.RegisterLodEntries(entries);
