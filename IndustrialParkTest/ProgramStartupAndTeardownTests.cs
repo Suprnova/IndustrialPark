@@ -228,15 +228,21 @@ public class ProgramStartupAndTeardownTests
         });
     }
 
-    private static T CreateUninitialized<T>() where T : class =>
-        (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+    private static T CreateUninitialized<T>() where T : class
+    {
+        var instance = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+        GC.SuppressFinalize(instance);
+        return instance;
+    }
 
     private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         Exception captured = null;
         var thread = new Thread(() =>
         {
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+            var previousSyncContext = SynchronizationContext.Current;
+            using var winFormsSyncContext = new WindowsFormsSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(winFormsSyncContext);
             try
             {
                 action();
@@ -244,6 +250,10 @@ public class ProgramStartupAndTeardownTests
             catch (Exception ex)
             {
                 captured = ex;
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previousSyncContext);
             }
         })
         {
@@ -297,7 +307,12 @@ public class ProgramStartupAndTeardownTests
     {
         public int DisposeCalls;
 
-        protected override void Dispose(bool disposing) => DisposeCalls++;
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposing)
+                return;
+            DisposeCalls++;
+        }
     }
 
     private sealed class TrackingViewControls : ViewControls
@@ -307,6 +322,8 @@ public class ProgramStartupAndTeardownTests
 
         protected override void Dispose(bool disposing)
         {
+            if (!disposing)
+                return;
             DisposeCalls++;
             if (ExceptionToThrow != null)
                 throw ExceptionToThrow;
@@ -317,14 +334,24 @@ public class ProgramStartupAndTeardownTests
     {
         public int DisposeCalls;
 
-        protected override void Dispose(bool disposing) => DisposeCalls++;
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposing)
+                return;
+            DisposeCalls++;
+        }
     }
 
     private sealed class TrackingUserTemplateManager : UserTemplateManager
     {
         public int DisposeCalls;
 
-        protected override void Dispose(bool disposing) => DisposeCalls++;
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposing)
+                return;
+            DisposeCalls++;
+        }
     }
 
     private sealed class TrackingBuildISO : BuildISO
@@ -334,6 +361,8 @@ public class ProgramStartupAndTeardownTests
 
         protected override void Dispose(bool disposing)
         {
+            if (!disposing)
+                return;
             DisposeCalls++;
             if (ExceptionToThrow != null)
                 throw ExceptionToThrow;
@@ -344,6 +373,11 @@ public class ProgramStartupAndTeardownTests
     {
         public int DisposeCalls;
 
-        protected override void Dispose(bool disposing) => DisposeCalls++;
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposing)
+                return;
+            DisposeCalls++;
+        }
     }
 }
