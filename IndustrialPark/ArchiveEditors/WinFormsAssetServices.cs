@@ -74,12 +74,6 @@ public sealed class WinFormsAssetRenderInvalidator : IAssetRenderInvalidator
 {
     public static WinFormsAssetRenderInvalidator Instance { get; } = new();
 
-    public void NotifyFogBackgroundColorChanged(AssetFOG fog)
-    {
-        if (Program.Renderer != null && Program.Renderer.Fog == fog)
-            Program.Renderer.backgroundColor = new SharpDX.Color4(fog.BackgroundColor.ToVector4());
-    }
-
     public void SetupAsset(Asset asset)
     {
         if (Program.Renderer == null || asset == null)

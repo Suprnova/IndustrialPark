@@ -104,20 +104,20 @@ public class RenderLoopOptimizationTests
         var a1 = new DummyRenderableAsset(1);
         var a2 = new DummyRenderableAsset(2);
 
-        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+        Assert.Empty(renderer.GetRenderAdaptersSnapshot());
 
         renderer.AddToRenderableAssets(a1);
         renderer.AddToRenderableAssets(a2);
 
-        var snap1 = renderer.GetRenderableAssetsSnapshot();
-        var snap2 = renderer.GetRenderableAssetsSnapshot();
+        var snap1 = renderer.GetRenderAdaptersSnapshot();
+        var snap2 = renderer.GetRenderAdaptersSnapshot();
         Assert.Equal(2, snap1.Length);
         Assert.True(snap1.Equals(snap2));
 
         renderer.RemoveFromRenderableAssets(a1);
-        var snap3 = renderer.GetRenderableAssetsSnapshot();
+        var snap3 = renderer.GetRenderAdaptersSnapshot();
         Assert.Single(snap3);
-        Assert.Equal(2u, snap3[0].assetID);
+        Assert.Equal(2u, snap3[0].AssetID);
         Assert.Equal(2, snap1.Length);
     }
 

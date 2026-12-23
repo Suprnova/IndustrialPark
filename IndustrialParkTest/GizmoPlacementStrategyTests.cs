@@ -448,49 +448,55 @@ public class GizmoPlacementStrategyTests
         calculator.RefreshSelectedAssets([simp, cam, volu]);
 
         var assets1 = calculator.SelectedAssets;
-        var clickable1 = calculator.SelectedClickableAssets;
-        var rotatable1 = calculator.SelectedRotatableAssets;
-        var scalable1 = calculator.SelectedScalableAssets;
-        var cameras1 = calculator.SelectedCameras;
-        var volumes1 = calculator.SelectedVolumes;
+        var movable1 = calculator.SelectedMovableTargets;
+        var rotatable1 = calculator.SelectedRotatableTargets;
+        var scalable1 = calculator.SelectedScalableTargets;
+        var cameras1 = calculator.SelectedCameraTargets;
+        var boxBounds1 = calculator.SelectedBoxBoundTargets;
 
         // Repeated reads return exact same cached list instances (zero allocations)
         Assert.Same(assets1, calculator.SelectedAssets);
-        Assert.Same(clickable1, calculator.SelectedClickableAssets);
-        Assert.Same(rotatable1, calculator.SelectedRotatableAssets);
-        Assert.Same(scalable1, calculator.SelectedScalableAssets);
-        Assert.Same(cameras1, calculator.SelectedCameras);
-        Assert.Same(volumes1, calculator.SelectedVolumes);
+        Assert.Same(movable1, calculator.SelectedMovableTargets);
+        Assert.Same(rotatable1, calculator.SelectedRotatableTargets);
+        Assert.Same(scalable1, calculator.SelectedScalableTargets);
+        Assert.Same(cameras1, calculator.SelectedCameraTargets);
+        Assert.Same(boxBounds1, calculator.SelectedBoxBoundTargets);
 
         Assert.Equal(3, assets1.Count);
+        Assert.Equal(3, movable1.Count);
+        Assert.Single(rotatable1);
+        Assert.Single(scalable1);
         Assert.Single(cameras1);
-        Assert.Single(volumes1);
+        Assert.Single(boxBounds1);
 
-        // RefreshSelectedHosts rebuilds projections on next read
+        // RefreshSelectedHosts rebuilds SelectedAssets and updates target buckets in place
         calculator.RefreshSelectedAssets([simp]);
 
         var assets2 = calculator.SelectedAssets;
-        var clickable2 = calculator.SelectedClickableAssets;
-        var rotatable2 = calculator.SelectedRotatableAssets;
-        var scalable2 = calculator.SelectedScalableAssets;
-        var cameras2 = calculator.SelectedCameras;
-        var volumes2 = calculator.SelectedVolumes;
+        var movable2 = calculator.SelectedMovableTargets;
+        var rotatable2 = calculator.SelectedRotatableTargets;
+        var scalable2 = calculator.SelectedScalableTargets;
+        var cameras2 = calculator.SelectedCameraTargets;
+        var boxBounds2 = calculator.SelectedBoxBoundTargets;
 
         Assert.NotSame(assets1, assets2);
-        Assert.NotSame(clickable1, clickable2);
-        Assert.NotSame(rotatable1, rotatable2);
-        Assert.NotSame(scalable1, scalable2);
-        Assert.NotSame(cameras1, cameras2);
-        Assert.NotSame(volumes1, volumes2);
+        Assert.Same(movable1, movable2);
+        Assert.Same(rotatable1, rotatable2);
+        Assert.Same(scalable1, scalable2);
+        Assert.Same(cameras1, cameras2);
+        Assert.Same(boxBounds1, boxBounds2);
 
         Assert.Single(assets2);
+        Assert.Single(movable2);
+        Assert.Single(rotatable2);
+        Assert.Single(scalable2);
         Assert.Empty(cameras2);
-        Assert.Empty(volumes2);
+        Assert.Empty(boxBounds2);
 
         // Subsequent reads after refresh are cached again
         Assert.Same(assets2, calculator.SelectedAssets);
-        Assert.Same(cameras2, calculator.SelectedCameras);
-        Assert.Same(volumes2, calculator.SelectedVolumes);
+        Assert.Same(cameras2, calculator.SelectedCameraTargets);
+        Assert.Same(boxBounds2, calculator.SelectedBoxBoundTargets);
     }
 
     [Fact]
@@ -573,8 +579,6 @@ public class GizmoPlacementStrategyTests
         Assert.Empty(legacyCalculator.SelectedBoxBoundTargets);
 
         var cachedAssets = legacyCalculator.SelectedAssets;
-        var cachedClickable = legacyCalculator.SelectedClickableAssets;
-        var cachedVolumes = legacyCalculator.SelectedVolumes;
 
         // Mutate shape to Box in place without reselection or InvalidatePlacementCache
         legacyTrig.Shape = TriggerShape.Box;
@@ -619,12 +623,10 @@ public class GizmoPlacementStrategyTests
         Assert.True(engine.ApplyMouseMove(localSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
         Assert.Equal(maxBeforeLocal + 1f, (float)legacyTrig.MaximumX, 3);
 
-        // InvalidatePlacementCache refreshes capability buckets while keeping legacy projection caches intact
+        // InvalidatePlacementCache refreshes capability buckets while keeping SelectedAssets cache intact
         legacyCalculator.InvalidatePlacementCache();
         Assert.Single(legacyCalculator.SelectedBoxBoundTargets);
         Assert.Same(cachedAssets, legacyCalculator.SelectedAssets);
-        Assert.Same(cachedClickable, legacyCalculator.SelectedClickableAssets);
-        Assert.Same(cachedVolumes, legacyCalculator.SelectedVolumes);
 
         // 2. EvilHop TriggerAsset: Sphere -> Box in place
         var evilTrig = new TriggerAsset

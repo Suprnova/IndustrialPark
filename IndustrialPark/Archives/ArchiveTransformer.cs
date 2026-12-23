@@ -71,9 +71,6 @@ public class ArchiveTransformer
     public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps) =>
         hipImportService.MakeSimpHosts(models, visible, solid, ledgeGrabSimps);
 
-    public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps) =>
-        hipImportService.MakeSimps(models, visible, solid, ledgeGrabSimps);
-
     public void MakePiptVcolors(List<Asset> models) =>
         hipImportService.MakePiptVcolors(models);
 

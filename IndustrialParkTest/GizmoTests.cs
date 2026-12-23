@@ -802,12 +802,12 @@ public class GizmoTests
         manager.TrySelectGizmo(new Ray(gizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
         Assert.True(manager.IsMovingGizmo);
         Assert.Equal(1, collectCalls);
-        Assert.Equal(2, manager.DragDependentAssets.Count);
-        Assert.Contains(attachedSfx, manager.DragDependentAssets);
-        Assert.Contains(markerTeleport, manager.DragDependentAssets);
-        Assert.DoesNotContain(detachedSfx, manager.DragDependentAssets);
-        Assert.DoesNotContain(otherAttachedSfx, manager.DragDependentAssets);
-        Assert.DoesNotContain(nonMarkerTeleport, manager.DragDependentAssets);
+        Assert.Equal(2, manager.DragDependentHosts.Count);
+        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, attachedSfx));
+        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, markerTeleport));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, detachedSfx));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, otherAttachedSfx));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, nonMarkerTeleport));
 
         // Multiple mouse moves must not re-scan archive assets
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 5, deltaY: 0, grid: false);
@@ -817,7 +817,7 @@ public class GizmoTests
         // Finishing drag clears cached dependents without throwing even when Program.ArchiveManager is null
         manager.FinishGizmoMovement();
         Assert.False(manager.IsMovingGizmo);
-        Assert.Empty(manager.DragDependentAssets);
+        Assert.Empty(manager.DragDependentHosts);
     }
 
     [Fact]

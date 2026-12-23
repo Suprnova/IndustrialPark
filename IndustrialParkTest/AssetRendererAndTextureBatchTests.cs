@@ -225,23 +225,21 @@ public class AssetRendererAndTextureBatchTests
         }
 
         // Zero snapshot rebuilds should occur during bulk mutations.
-        Assert.Equal(0, renderer.RenderableAssetsSnapshotRebuilds);
         Assert.Equal(0, renderer.RenderableJSPsSnapshotRebuilds);
 
         // First read rebuilds each snapshot once.
-        var assetsSnapshot1 = renderer.GetRenderableAssetsSnapshot();
+        var adaptersSnapshot1 = renderer.GetRenderAdaptersSnapshot();
         var jspsSnapshot1 = renderer.GetRenderableJSPsSnapshot();
-        Assert.Equal(1000, assetsSnapshot1.Length);
+        Assert.Equal(1000, adaptersSnapshot1.Length);
         Assert.Equal(1000, jspsSnapshot1.Length);
-        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
         Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
 
         // Subsequent reads without intervening mutations reuse cached snapshots.
-        var assetsSnapshot2 = renderer.GetRenderableAssetsSnapshot();
+        var adaptersSnapshot2 = renderer.GetRenderAdaptersSnapshot();
         var jspsSnapshot2 = renderer.GetRenderableJSPsSnapshot();
-        Assert.Equal(1000, assetsSnapshot2.Length);
+        Assert.Equal(1000, adaptersSnapshot2.Length);
         Assert.Equal(1000, jspsSnapshot2.Length);
-        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.True(adaptersSnapshot1.Equals(adaptersSnapshot2));
         Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
 
         // Bulk removals also trigger zero rebuilds until read.
@@ -250,12 +248,10 @@ public class AssetRendererAndTextureBatchTests
             renderer.RemoveFromRenderableAssets(renderables[i]);
             renderer.RemoveFromRenderableAssets(jsps[i]);
         }
-        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
         Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
 
-        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+        Assert.Empty(renderer.GetRenderAdaptersSnapshot());
         Assert.Empty(renderer.GetRenderableJSPsSnapshot());
-        Assert.Equal(2, renderer.RenderableAssetsSnapshotRebuilds);
         Assert.Equal(2, renderer.RenderableJSPsSnapshotRebuilds);
     }
 
@@ -1192,7 +1188,7 @@ public class AssetRendererAndTextureBatchTests
         Assert.False(heldRenderAdaptersLock);
         Assert.False(heldPickAdaptersLock);
         Assert.False(renderer.TryGetRenderAdapter(renderable.assetID, out _));
-        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+        Assert.Empty(renderer.GetRenderAdaptersSnapshot());
     }
 
     [Fact]
@@ -1206,33 +1202,28 @@ public class AssetRendererAndTextureBatchTests
         var second = new FakeRenderableAsset { assetID = assetId };
 
         renderer.AddToRenderableAssets(first);
-        Assert.Same(first, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
-        Assert.Same(first, Assert.Single(renderer.GetRenderableAssets()));
+        Assert.Same(first, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
 
         renderer.AddToRenderableAssets(second);
-        Assert.Same(second, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
-        Assert.Same(second, Assert.Single(renderer.GetRenderableAssets()));
+        Assert.Same(second, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
 
         // 2. Replace via AddRenderAdapter
         var third = new FakeRenderableAsset { assetID = assetId };
         var adapter3 = new FakeGpuOwningRenderAdapter(assetId, third);
         renderer.AddRenderAdapter(adapter3);
-        Assert.Same(third, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
-        Assert.Same(third, Assert.Single(renderer.GetRenderableAssets()));
+        Assert.Same(adapter3, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
         var fourth = new FakeRenderableAsset { assetID = assetId };
         var adapter4 = new FakeGpuOwningRenderAdapter(assetId, fourth);
         renderer.AddRenderAdapter(adapter4);
         Assert.Equal(1, adapter3.ReleaseCount);
-        Assert.Same(fourth, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
-        Assert.Same(fourth, Assert.Single(renderer.GetRenderableAssets()));
+        Assert.Same(adapter4, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
         // 3. Replace with an adapter whose TargetAsset does not implement IRenderableAsset
         var nonRenderableAdapter = new FakeGpuOwningRenderAdapter(assetId, targetAsset: new object());
         renderer.AddRenderAdapter(nonRenderableAdapter);
         Assert.Equal(1, adapter4.ReleaseCount);
-        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
-        Assert.Empty(renderer.GetRenderableAssets());
+        Assert.Same(nonRenderableAdapter, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1240,8 +1231,8 @@ public class AssetRendererAndTextureBatchTests
     {
         var original = new FakeClickableRenderableAsset { assetID = assetId };
         renderer.AddToRenderableAssets(original);
-        // Populate canonical, pick, and derived snapshots before replacement.
-        Assert.Same(original, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        // Populate canonical and pick snapshots before replacement.
+        Assert.Same(original, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
         Assert.Single(renderer.GetPickAdaptersSnapshot());
 
         var weakRef = new WeakReference(original);
@@ -1256,7 +1247,7 @@ public class AssetRendererAndTextureBatchTests
         var original = new FakeRenderableAsset { assetID = assetId };
         var originalAdapter = new FakeGpuOwningRenderAdapter(assetId, original);
         renderer.AddRenderAdapter(originalAdapter);
-        Assert.Contains(original, renderer.GetRenderableAssetsSnapshot());
+        Assert.Contains(originalAdapter, renderer.GetRenderAdaptersSnapshot());
 
         var weakRef = new WeakReference(original);
         var replacement = new FakeRenderableAsset { assetID = assetId };
@@ -1283,10 +1274,10 @@ public class AssetRendererAndTextureBatchTests
         Assert.False(weakFromDirect.IsAlive);
         Assert.False(weakFromAdapter.IsAlive);
 
-        var remaining = renderer.GetRenderableAssetsSnapshot();
+        var remaining = renderer.GetRenderAdaptersSnapshot();
         Assert.Equal(2, remaining.Length);
-        Assert.Contains(remaining, a => a.assetID == 0x9201u);
-        Assert.Contains(remaining, a => a.assetID == 0x9202u);
+        Assert.Contains(remaining, a => a.AssetID == 0x9201u);
+        Assert.Contains(remaining, a => a.AssetID == 0x9202u);
         GC.KeepAlive(renderer);
     }
 

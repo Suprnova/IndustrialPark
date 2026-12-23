@@ -428,10 +428,4 @@ public partial class ArchiveEditor
         else if (!string.IsNullOrEmpty(errorMessage))
             MessageBox.Show(ModalOwnerResolver.Resolve(this), errorMessage);
     }
-
-    public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position) =>
-        PlaceTemplateHosts(template, position)?
-            .Where(h => h.LegacyAsset != null)
-            .Select(h => h.LegacyAsset)
-            .ToList();
 }

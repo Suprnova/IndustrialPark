@@ -33,13 +33,8 @@ public sealed class GizmoPlacementCalculator
     public IReadOnlyList<IAssetTransformAdapter> SelectedCameraTargets => selectionState.SelectedCameraTargets;
     public IReadOnlyList<IAssetTransformAdapter> SelectedBoxBoundTargets => selectionState.SelectedBoxBoundTargets;
 
-    // Legacy projection properties preserved for backward compatibility with existing callers/tests.
+    // Legacy projection property preserved for backward compatibility with existing callers/tests.
     public IReadOnlyList<Asset> SelectedAssets => selectionState.SelectedAssets;
-    public IReadOnlyList<IPositionableAsset> SelectedClickableAssets => selectionState.SelectedClickableAssets;
-    public IReadOnlyList<IRotatableAsset> SelectedRotatableAssets => selectionState.SelectedRotatableAssets;
-    public IReadOnlyList<IScalableAsset> SelectedScalableAssets => selectionState.SelectedScalableAssets;
-    public IReadOnlyList<AssetCAM> SelectedCameras => selectionState.SelectedCameras;
-    public IReadOnlyList<AssetVOLU> SelectedVolumes => selectionState.SelectedVolumes;
 
     public bool IsTriggerGizmo { get; private set; }
 

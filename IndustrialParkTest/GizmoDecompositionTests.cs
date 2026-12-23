@@ -205,7 +205,7 @@ public class GizmoDecompositionTests
         Assert.Empty(session.Commits);
         Assert.False(session.UnsavedChanges);
         Assert.Empty(renderContext.CalculatedTransformAssets);
-        Assert.Empty(manager.DragDependentAssets);
+        Assert.Empty(manager.DragDependentHosts);
     }
 
     [Theory]
@@ -581,11 +581,11 @@ public class GizmoDecompositionTests
         calculator.RefreshSelectedAssets([simp, cam, volu]);
 
         Assert.Equal(3, calculator.SelectedAssets.Count);
-        Assert.Contains(simp, calculator.SelectedClickableAssets);
-        Assert.Contains(simp, calculator.SelectedRotatableAssets);
-        Assert.Contains(simp, calculator.SelectedScalableAssets);
-        Assert.Single(calculator.SelectedCameras);
-        Assert.Single(calculator.SelectedVolumes);
+        Assert.Contains(calculator.SelectedMovableTargets, t => t.AssetID == simp.assetID);
+        Assert.Contains(calculator.SelectedRotatableTargets, t => t.AssetID == simp.assetID);
+        Assert.Contains(calculator.SelectedScalableTargets, t => t.AssetID == simp.assetID);
+        Assert.Single(calculator.SelectedCameraTargets);
+        Assert.Single(calculator.SelectedBoxBoundTargets);
 
         Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.None, Vector3.Zero, out _));
 
@@ -630,7 +630,7 @@ public class GizmoDecompositionTests
         Assert.False(dragSession.HasAppliedMovement);
         Assert.True(gizmos[0].isSelected);
         Assert.Equal(new Vector3(3f, 4f, 5f), dragSession.OriginalPositions[placement.SelectedHosts[0]]);
-        Assert.Single(dragSession.DragDependentAssets);
+        Assert.Single(dragSession.DragDependentHosts);
 
         // Finish without marking movement -> skips transaction and commit
         dragSession.Finish(renderContext, () => [archiveSession]);

@@ -123,10 +123,8 @@ public class SharpDxFixesTests
             uint checksum = (uint)readerIndex;
             for (int i = 0; i < 400; i++)
             {
-                foreach (var a in renderer.GetRenderableAssets())
-                    checksum ^= a.assetID;
-                foreach (var a in renderer.GetRenderableAssetsSnapshot())
-                    checksum ^= a.assetID;
+                foreach (var a in renderer.GetRenderAdaptersSnapshot())
+                    checksum ^= a.AssetID;
             }
             return checksum;
         }, ct));

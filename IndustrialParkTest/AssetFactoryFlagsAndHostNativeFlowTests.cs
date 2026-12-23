@@ -350,21 +350,20 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             AssetService.AssetFlagsFromAssetType(secondSimp.AssetKind, archive.Game, archive.Platform),
             secondSimp.Flags);
 
-        // MakeSimps skips already-created SIMPs, returns the created AssetSIMP template for EvilHop-backed hosts,
-        // and registers the corresponding EvilHop SimpleObjectAsset host in the archive.
+        // MakeSimpHosts skips already-created SIMPs, returns the created EvilHop SimpleObjectAsset host,
+        // and registers it in the archive.
         var model3 = new AssetMODL("third_prop.dff", []);
         var model3Host = Archive.CreateAssetHostForStorage(model3, archive.Game, archive.Platform);
         archive.AddNewAssetHost(model3Host, modelLayer);
 
-        var makeSimpsResult = archive.Transformer.MakeSimps([model, model2, model3], visible: false, solid: false, ledgeGrabSimps: true);
-        var returnedSimp = Assert.IsType<AssetSIMP>(Assert.Single(makeSimpsResult));
-        Assert.Equal("SIMP_THIRD_PROP", returnedSimp.assetName);
-        Assert.Equal(model3.assetID, (uint)returnedSimp.Model);
-        Assert.Equal((byte)0, returnedSimp.VisibilityFlags.FlagValueByte);
-        Assert.Equal((byte)0, returnedSimp.CollType.FlagValueByte);
-        Assert.Equal((byte)0x82, returnedSimp.SolidityFlags.FlagValueByte);
+        var makeSimpsResult = archive.Transformer.MakeSimpHosts([modelHost, model2Host, model3Host], visible: false, solid: false, ledgeGrabSimps: true);
+        var returnedSimpHost = Assert.Single(makeSimpsResult);
+        Assert.Equal("SIMP_THIRD_PROP", returnedSimpHost.AssetName);
+        Assert.True(returnedSimpHost.IsEvilHopBacked);
+        Assert.Null(returnedSimpHost.LegacyAsset);
 
-        Assert.True(archive.TryGetHost(returnedSimp.assetID, out var thirdSimpHost));
+        Assert.True(archive.TryGetHost(returnedSimpHost.AssetID, out var thirdSimpHost));
+        Assert.Same(returnedSimpHost, thirdSimpHost);
         Assert.True(thirdSimpHost.IsEvilHopBacked);
         Assert.Null(thirdSimpHost.LegacyAsset);
         Assert.Equal(

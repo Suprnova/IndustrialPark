@@ -117,7 +117,7 @@ public partial class MainForm
             Vector3 Position = GetScreenClickedPosition(ViewRectangle, e.X, e.Y);
 
             if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor && archiveEditor.HasArchive && !archiveEditor.IsBusyOrClosing)
-                archiveEditor.PlaceTemplate(CurrentAssetTemplate, Position);
+                archiveEditor.PlaceTemplateHosts(CurrentAssetTemplate, Position);
             else if (!ArchiveEditors.Any(ae => ae.Targeted && ae.HasArchive && ae.IsBusyOrClosing))
             {
                 _viewportInput.ClearTransientModifiers();

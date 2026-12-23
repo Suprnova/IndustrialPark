@@ -386,13 +386,13 @@ public sealed class AssetEditorHostMigrationTests
         });
         var scriptHost = AssetHost.FromEvilHop(script, GameVersion.BFBB, Platform.GameCube);
         Assert.True(AssetEditorActionCoordinator.CanSetupScrp(scriptHost));
-        var converted = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(scriptHost, Platform.GameCube, _ => false);
+        var converted = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(scriptHost, Platform.GameCube, _ => false);
         Assert.Equal(2, converted.Count);
-        var convertedGroup = Assert.IsType<AssetGRUP>(converted[0]);
-        var convertedTimer = Assert.IsType<AssetTIMR>(converted[1]);
-        Assert.Equal(1.5f, (float)convertedTimer.Time);
+        var convertedGroup = Assert.IsType<GroupAsset>(converted[0].EvilHopAsset);
+        var convertedTimer = Assert.IsType<TimerAsset>(converted[1].EvilHopAsset);
+        Assert.Equal(1.5f, convertedTimer.Seconds);
         Assert.Single(convertedGroup.Items);
-        Assert.Equal(convertedTimer.assetID, (uint)convertedGroup.Items[0]);
+        Assert.Equal(converted[1].AssetID, convertedGroup.Items[0].Value);
 
         var wire = new WireframeAsset { Id = new AssetId(0x75000005u), Name = "EVIL_WIRE" };
         wire.Vertices.Add(new NumVector3(1f, 2f, 3f));

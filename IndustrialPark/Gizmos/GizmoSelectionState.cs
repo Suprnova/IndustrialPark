@@ -19,11 +19,6 @@ internal sealed class GizmoSelectionState
     private int selectionVersion;
 
     private List<Asset> cachedSelectedAssets;
-    private List<IPositionableAsset> cachedSelectedClickableAssets;
-    private List<IRotatableAsset> cachedSelectedRotatableAssets;
-    private List<IScalableAsset> cachedSelectedScalableAssets;
-    private List<AssetCAM> cachedSelectedCameras;
-    private List<AssetVOLU> cachedSelectedVolumes;
 
     public GizmoSelectionState(IAssetTransformAdapterFactory transformAdapterFactory = null)
     {
@@ -42,21 +37,6 @@ internal sealed class GizmoSelectionState
 
     public IReadOnlyList<Asset> SelectedAssets =>
         cachedSelectedAssets ??= BuildLegacyAssets();
-
-    public IReadOnlyList<IPositionableAsset> SelectedClickableAssets =>
-        cachedSelectedClickableAssets ??= BuildLegacyProjection<IPositionableAsset>();
-
-    public IReadOnlyList<IRotatableAsset> SelectedRotatableAssets =>
-        cachedSelectedRotatableAssets ??= BuildLegacyProjection<IRotatableAsset>();
-
-    public IReadOnlyList<IScalableAsset> SelectedScalableAssets =>
-        cachedSelectedScalableAssets ??= BuildLegacyProjection<IScalableAsset>();
-
-    public IReadOnlyList<AssetCAM> SelectedCameras =>
-        cachedSelectedCameras ??= BuildLegacyProjection<AssetCAM>();
-
-    public IReadOnlyList<AssetVOLU> SelectedVolumes =>
-        cachedSelectedVolumes ??= BuildLegacyProjection<AssetVOLU>();
 
     public void RefreshSelectedHosts(IEnumerable<AssetHost> hosts)
     {
@@ -129,11 +109,6 @@ internal sealed class GizmoSelectionState
     private void ClearLegacyProjectionCaches()
     {
         cachedSelectedAssets = null;
-        cachedSelectedClickableAssets = null;
-        cachedSelectedRotatableAssets = null;
-        cachedSelectedScalableAssets = null;
-        cachedSelectedCameras = null;
-        cachedSelectedVolumes = null;
     }
 
     private List<Asset> BuildLegacyAssets()
@@ -144,17 +119,6 @@ internal sealed class GizmoSelectionState
             var legacy = selectedHosts[i].LegacyAsset;
             if (legacy != null)
                 result.Add(legacy);
-        }
-        return result;
-    }
-
-    private List<T> BuildLegacyProjection<T>() where T : class
-    {
-        var result = new List<T>();
-        for (int i = 0; i < selectedHosts.Count; i++)
-        {
-            if (selectedHosts[i].LegacyAsset is T typed)
-                result.Add(typed);
         }
         return result;
     }

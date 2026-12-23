@@ -348,34 +348,37 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         });
 
         var host = AssetHost.FromEvilHop(script, GameVersion.BFBB, Platform.GameCube);
-        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(host, Platform.GameCube, _ => false);
+        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(host, Platform.GameCube, _ => false);
 
         Assert.Equal(3, result.Count);
-        var group = Assert.IsType<AssetGRUP>(result[0]);
-        var timer1 = Assert.IsType<AssetTIMR>(result[1]);
-        var timer2 = Assert.IsType<AssetTIMR>(result[2]);
+        var groupHost = result[0];
+        var timer1Host = result[1];
+        var timer2Host = result[2];
+        var group = Assert.IsType<GroupAsset>(groupHost.EvilHopAsset);
+        var timer1 = Assert.IsType<TimerAsset>(timer1Host.EvilHopAsset);
+        var timer2 = Assert.IsType<TimerAsset>(timer2Host.EvilHopAsset);
 
-        Assert.Equal("BFBB_SCRIPT_GROUP", group.assetName);
-        Assert.Equal("BFBB_SCRIPT_TIMER_01", timer1.assetName);
-        Assert.Equal("BFBB_SCRIPT_TIMER_02", timer2.assetName);
+        Assert.Equal("BFBB_SCRIPT_GROUP", groupHost.AssetName);
+        Assert.Equal("BFBB_SCRIPT_TIMER_01", timer1Host.AssetName);
+        Assert.Equal("BFBB_SCRIPT_TIMER_02", timer2Host.AssetName);
 
-        Assert.Equal(0.5f, (float)timer1.Time);
+        Assert.Equal(0.5f, timer1.Seconds);
         Assert.Single(timer1.Links);
-        Assert.Equal((ushort)BFBBEvent.Expired, timer1.Links[0].EventReceiveID);
-        Assert.Equal((ushort)BFBBEvent.Enable, timer1.Links[0].EventSendID);
-        Assert.Equal(0x11110001u, (uint)timer1.Links[0].TargetAsset);
-        Assert.Equal(0x22220001u, (uint)timer1.Links[0].ArgumentAsset);
+        Assert.Equal((short)BFBBEvent.Expired, timer1.Links[0].SourceEvent);
+        Assert.Equal((short)BFBBEvent.Enable, timer1.Links[0].DestinationEvent);
+        Assert.Equal(0x11110001u, timer1.Links[0].DestinationAssetId.Value);
+        Assert.Equal(0x22220001u, timer1.Links[0].ParamWidgetAssetId.Value);
 
-        Assert.Equal(2.75f, (float)timer2.Time);
+        Assert.Equal(2.75f, timer2.Seconds);
         Assert.Single(timer2.Links);
-        Assert.Equal((ushort)BFBBEvent.Disable, timer2.Links[0].EventSendID);
-        Assert.Equal(0x11110002u, (uint)timer2.Links[0].TargetAsset);
+        Assert.Equal((short)BFBBEvent.Disable, timer2.Links[0].DestinationEvent);
+        Assert.Equal(0x11110002u, timer2.Links[0].DestinationAssetId.Value);
 
-        Assert.Equal([timer1.assetID, timer2.assetID], group.Items.Select(i => (uint)i).ToArray());
+        Assert.Equal([timer1Host.AssetID, timer2Host.AssetID], group.Items.Select(i => i.Value).ToArray());
         Assert.Single(group.Links);
-        Assert.Equal((ushort)BFBBEvent.SceneBegin, group.Links[0].EventReceiveID);
-        Assert.Equal((ushort)BFBBEvent.Run, group.Links[0].EventSendID);
-        Assert.Equal(0x33330001u, (uint)group.Links[0].TargetAsset);
+        Assert.Equal((short)BFBBEvent.SceneBegin, group.Links[0].SourceEvent);
+        Assert.Equal((short)BFBBEvent.Run, group.Links[0].DestinationEvent);
+        Assert.Equal(0x33330001u, group.Links[0].DestinationAssetId.Value);
     }
 
     [Fact]
@@ -409,19 +412,19 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         });
 
         var host = AssetHost.FromEvilHop(rotuScript, GameVersion.ROTU, Platform.GameCube);
-        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(host, Platform.GameCube, _ => false);
+        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(host, Platform.GameCube, _ => false);
 
         Assert.Equal(2, result.Count);
-        var group = Assert.IsType<AssetGRUP>(result[0]);
-        var timer = Assert.IsType<AssetTIMR>(result[1]);
-        Assert.Equal(3.25f, (float)timer.Time);
+        var group = Assert.IsType<GroupAsset>(result[0].EvilHopAsset);
+        var timer = Assert.IsType<TimerAsset>(result[1].EvilHopAsset);
+        Assert.Equal(3.25f, timer.Seconds);
         Assert.Single(timer.Links);
-        Assert.Equal((ushort)ROTUEvent.Enable, timer.Links[0].EventSendID);
-        Assert.Equal(0x55550001u, (uint)timer.Links[0].TargetAsset);
+        Assert.Equal((short)ROTUEvent.Enable, timer.Links[0].DestinationEvent);
+        Assert.Equal(0x55550001u, timer.Links[0].DestinationAssetId.Value);
         Assert.Single(group.Items);
-        Assert.Equal(timer.assetID, (uint)group.Items[0]);
+        Assert.Equal(result[1].AssetID, group.Items[0].Value);
         Assert.Single(group.Links);
-        Assert.Equal((ushort)ROTUEvent.Run, group.Links[0].EventSendID);
+        Assert.Equal((short)ROTUEvent.Run, group.Links[0].DestinationEvent);
     }
 
     [Fact]
@@ -450,19 +453,19 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         };
 
         var legacyHost = AssetHost.FromLegacy(legacyScript, Platform.GameCube);
-        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(legacyHost, Platform.GameCube, _ => false);
+        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(legacyHost, Platform.GameCube, _ => false);
 
         Assert.Equal(2, result.Count);
-        var group = Assert.IsType<AssetGRUP>(result[0]);
-        var timer = Assert.IsType<AssetTIMR>(result[1]);
-        Assert.Equal(1.25f, (float)timer.Time);
+        var group = Assert.IsType<GroupAsset>(result[0].EvilHopAsset);
+        var timer = Assert.IsType<TimerAsset>(result[1].EvilHopAsset);
+        Assert.Equal(1.25f, timer.Seconds);
         Assert.Single(group.Items);
-        Assert.Equal(timer.assetID, (uint)group.Items[0]);
+        Assert.Equal(result[1].AssetID, group.Items[0].Value);
         Assert.Single(group.Links);
 
-        Assert.Empty(ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(null, Platform.GameCube, _ => false));
+        Assert.Empty(ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(null, Platform.GameCube, _ => false));
         var nonScriptHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x82000099u), Name = "TIMR" }, GameVersion.BFBB, Platform.GameCube);
-        Assert.Empty(ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(nonScriptHost, Platform.GameCube, _ => false));
+        Assert.Empty(ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(nonScriptHost, Platform.GameCube, _ => false));
     }
 
     #endregion
