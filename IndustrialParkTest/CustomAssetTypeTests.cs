@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
@@ -12,23 +11,6 @@ namespace IndustrialParkTest;
 
 public class CustomAssetTypeTests
 {
-    private static Section_AHDR RoundTripHeader(Section_AHDR header, HipHopFile.Platform platform)
-    {
-        header.fileOffset = 256;
-        header.fileSize = header.data.Length;
-        using var writer = new BigEndianBinaryWriter();
-        header.Write(HipHopFile.Game.BFBB, platform, writer);
-        writer.BaseStream.Position = header.fileOffset;
-        writer.Write(header.data);
-        using var reader = new BigEndianBinaryReader(writer.ToArray());
-        var result = new Section_AHDR(reader, platform)
-        {
-            Game = HipHopFile.Game.BFBB,
-            Platform = platform
-        };
-        return result;
-    }
-
     [Theory]
     [InlineData("ABCD")]
     [InlineData("XYZ ")]
@@ -207,20 +189,40 @@ public class CustomAssetTypeTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("ABCDE")]
+    public void InvalidCustomCodesAreRejectedByEvilHopExtensions(string code)
+    {
+        Assert.False(EvilHopExtensions.TryAssetTypeFromCode(code, out _));
+        Assert.Throws<ArgumentException>(() => { _ = EvilHopExtensions.AssetTypeFromCode(code); });
+    }
+
+    [Theory]
+    [InlineData("ABCDE")]
     [InlineData("\u0100")]
     public void InvalidCustomCodesCannotBeSerialized(string code)
     {
-        var header = new Section_AHDR(
-            HipHopFile.Functions.BKDRHash("invalid"),
-            HipHopFile.AssetType.Custom,
-            0,
-            new Section_ADBG(0, "invalid", "", 0),
+        var record = new AssetRecord(
+            "invalid",
+            AssetType.RawImage,
+            AssetFlags.None,
             [1],
-            HipHopFile.Game.BFBB,
-            HipHopFile.Platform.PS2)
-        {
-            customAssetTypeCode = code
-        };
-        Assert.Throws<System.IO.InvalidDataException>(() => RoundTripHeader(header, HipHopFile.Platform.PS2));
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            customAssetTypeCode: code);
+        Assert.Throws<System.IO.InvalidDataException>(() => { _ = record.GetAssetTypeCode(); });
+
+        var package = ArchiveService.GeneratePackage(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [record],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [record.AssetID], DebugValue = -1 }]);
+        var adapter = new EvilHopContainerAdapter();
+        using var stream = new System.IO.MemoryStream();
+        Assert.Throws<System.IO.InvalidDataException>(() => adapter.Save(container, stream));
     }
 }
