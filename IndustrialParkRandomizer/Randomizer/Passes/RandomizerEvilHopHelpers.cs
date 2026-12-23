@@ -276,12 +276,6 @@ namespace IndustrialPark.Randomizer
                 return true;
             }
 
-            if (host.TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyEntity))
-            {
-                position = new Vector3(legacyEntity.PositionX, legacyEntity.PositionY, legacyEntity.PositionZ);
-                return true;
-            }
-
             position = default;
             return false;
         }
@@ -366,12 +360,6 @@ namespace IndustrialPark.Randomizer
                     position = entity.Position;
                     return true;
                 }
-            }
-
-            if (host.LegacyAsset is IPositionableAsset legacyPos)
-            {
-                position = new Vector3(legacyPos.PositionX, legacyPos.PositionY, legacyPos.PositionZ);
-                return true;
             }
 
             position = default;

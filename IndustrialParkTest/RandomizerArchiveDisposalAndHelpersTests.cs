@@ -765,6 +765,172 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         }
     }
 
+    [Fact]
+    public void RandomizerEvilHopHelpers_TryGetEntityPosition_HandlesEvilHopEntitiesAndRejectsLegacyAndNonEntityHosts()
+    {
+        var villainPos = new System.Numerics.Vector3(1.5f, 2.5f, 3.5f);
+        var villainHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.VillainAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_VIL_POS")),
+                Name = "EVIL_VIL_POS",
+                Position = villainPos
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetEntityPosition(villainHost, out var actualVillainPos));
+        Assert.Equal(villainPos, actualVillainPos);
+
+        var platformPos = new System.Numerics.Vector3(-4f, 5f, 6.25f);
+        var platformHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.PlatformAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_PLAT_POS")),
+                Name = "EVIL_PLAT_POS",
+                Position = platformPos
+            },
+            GameVersion.TSSM,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetEntityPosition(platformHost, out var actualPlatformPos));
+        Assert.Equal(platformPos, actualPlatformPos);
+
+        var markerHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.MarkerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_MRKR_NON_ENTITY")),
+                Name = "EVIL_MRKR_NON_ENTITY",
+                Position = new System.Numerics.Vector3(7f, 8f, 9f)
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(markerHost, out var nonEntityMarkerPos));
+        Assert.Equal(default, nonEntityMarkerPos);
+
+        var pointerHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.PointerDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_PTR_NON_ENTITY")),
+                Name = "EVIL_PTR_NON_ENTITY",
+                Position = new System.Numerics.Vector3(10f, 11f, 12f)
+            },
+            GameVersion.TSSM,
+            Platform.GameCube);
+
+        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(pointerHost, out var nonEntityPointerPos));
+        Assert.Equal(default, nonEntityPointerPos);
+
+        var legacyPlatHost = AssetHost.FromLegacy(
+            new AssetPLAT("LEGACY_PLAT_POS", new Vector3(1f, 2f, 3f), AssetTemplate.Null),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacyPlatHost, out var legacyPlatPos));
+        Assert.Equal(default, legacyPlatPos);
+
+        var legacyVilHost = AssetHost.FromLegacy(
+            new AssetVIL("LEGACY_VIL_POS", new Vector3(4f, 5f, 6f), 0u, 0u),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacyVilHost, out var legacyVilPos));
+        Assert.Equal(default, legacyVilPos);
+
+        var legacySimpHost = AssetHost.FromLegacy(
+            new AssetSIMP("LEGACY_SIMP_POS", new Vector3(7f, 8f, 9f), AssetTemplate.Null),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacySimpHost, out var legacySimpPos));
+        Assert.Equal(default, legacySimpPos);
+    }
+
+    [Fact]
+    public void RandomizerEvilHopHelpers_TryGetPositionableHostPosition_HandlesEvilHopHostsAndRejectsLegacyHosts()
+    {
+        var villainPos = new System.Numerics.Vector3(1f, 2f, 3f);
+        var villainHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.VillainAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_POS_VIL")),
+                Name = "EVIL_POS_VIL",
+                Position = villainPos
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(villainHost, out var actualVillainPos));
+        Assert.Equal(villainPos, actualVillainPos);
+
+        var markerPos = new System.Numerics.Vector3(4f, 5f, 6f);
+        var markerHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.MarkerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_POS_MRKR")),
+                Name = "EVIL_POS_MRKR",
+                Position = markerPos
+            },
+            GameVersion.N100F,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(markerHost, out var actualMarkerPos));
+        Assert.Equal(markerPos, actualMarkerPos);
+
+        var pointerPos = new System.Numerics.Vector3(7f, 8f, 9f);
+        var pointerHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.PointerDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_POS_PTR")),
+                Name = "EVIL_POS_PTR",
+                Position = pointerPos
+            },
+            GameVersion.TSSM,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(pointerHost, out var actualPointerPos));
+        Assert.Equal(pointerPos, actualPointerPos);
+
+        var entityPos = new System.Numerics.Vector3(10f, 11f, 12f);
+        var entityHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.PlatformAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_POS_PLAT")),
+                Name = "EVIL_POS_PLAT",
+                Position = entityPos
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.True(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(entityHost, out var actualEntityPos));
+        Assert.Equal(entityPos, actualEntityPos);
+
+        var timerHost = AssetHost.FromEvilHop(
+            new EvilHop.Assets.TimerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("EVIL_NON_POS_TIMR")),
+                Name = "EVIL_NON_POS_TIMR"
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(timerHost, out var timerPos));
+        Assert.Equal(default, timerPos);
+
+        var legacyMarkerHost = AssetHost.FromLegacy(
+            new AssetMRKR("LEGACY_POS_MRKR", new Vector3(13f, 14f, 15f)),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyMarkerHost, out var legacyMarkerPos));
+        Assert.Equal(default, legacyMarkerPos);
+
+        var legacyPlatHost = AssetHost.FromLegacy(
+            new AssetPLAT("LEGACY_POS_PLAT", new Vector3(16f, 17f, 18f), AssetTemplate.Null),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyPlatHost, out var legacyPlatPos));
+        Assert.Equal(default, legacyPlatPos);
+
+        var legacyVilHost = AssetHost.FromLegacy(
+            new AssetVIL("LEGACY_POS_VIL", new Vector3(19f, 20f, 21f), 0u, 0u),
+            Platform.GameCube);
+        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyVilHost, out var legacyVilPos));
+        Assert.Equal(default, legacyVilPos);
+    }
+
     private static OpenedArchiveSnapshot CaptureOpenSnapshot(RandomizableArchive archive) =>
         new(
             archive,

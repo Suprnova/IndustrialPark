@@ -160,20 +160,6 @@ namespace IndustrialPark.Randomizer
                 evil => { mutateEvil(evil); return true; },
                 mutateLegacy != null ? legacy => { mutateLegacy(legacy); return true; } : null);
 
-        public static bool MutateHostById<TEvil, TLegacy>(
-            this IRandomizerArchiveContext context,
-            uint assetId,
-            Action<TEvil> mutateEvil,
-            Action<TLegacy> mutateLegacy = null)
-            where TEvil : EvilAsset
-            where TLegacy : IndustrialPark.Assets.Asset
-        {
-            if (!context.TryGetHost(assetId, out var host))
-                return false;
-
-            return context.MutateHost(host, mutateEvil, mutateLegacy);
-        }
-
         public static bool MutateHosts<TEvil, TLegacy>(
             this IRandomizerArchiveContext context,
             IEnumerable<AssetHost> hosts,

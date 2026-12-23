@@ -205,14 +205,6 @@ namespace IndustrialPark.Randomizer
                     legacyEntity.ScaleY *= scale;
                     legacyEntity.ScaleZ *= scale;
 
-                    if (legacyEntity is AssetPLAT plat && plat.PlatformSpecific is PlatSpecific_Springboard springboard)
-                    {
-                        springboard.Height1 *= scale;
-                        springboard.Height2 *= scale;
-                        springboard.Height3 *= scale;
-                        springboard.HeightBubbleBounce *= scale;
-                    }
-
                     committed.Add(host);
                 }
             }
@@ -396,35 +388,11 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
-        {
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
-            {
-                position = evilEntity.Position;
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
-            {
-                position = new Vector3(legacyEntity.PositionX, legacyEntity.PositionY, legacyEntity.PositionZ);
-                return true;
-            }
-
-            position = default;
-            return false;
-        }
-
         private static void SetEntityPosition(AssetHost host, Vector3 position)
         {
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
             {
                 evilEntity.Position = position;
-            }
-            else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
-            {
-                legacyEntity.PositionX = position.X;
-                legacyEntity.PositionY = position.Y;
-                legacyEntity.PositionZ = position.Z;
             }
         }
     }
