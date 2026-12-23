@@ -128,7 +128,7 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void LayerMutationsSyncLiveAssetSessionAndReindexHipbLayerNames()
+    public void LayerMutationsReindexHipbLayerNamesAndPersistAcrossSaveReload()
     {
         var archive = new Archive(
             Platform.PlayStation2,
@@ -141,8 +141,6 @@ public class AssetSessionLifecycleTests : IDisposable
 
         try
         {
-            Assert.Null(archive.LiveAssetSession);
-
             int l0 = archive.AddLayer(LayerType.Default);
             int l1 = archive.AddLayer(LayerType.Model);
             int l2 = archive.AddLayer(LayerType.Texture);
@@ -184,7 +182,6 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.Equal("Zero", archive.GetLayerName(0));
             Assert.Equal("Two", archive.GetLayerName(1));
             Assert.Equal("One", archive.GetLayerName(2));
-            Assert.Null(archive.LiveAssetSession);
 
             // Add an asset and verify persistence across save and reload
             var record = new AssetRecord("layer_test_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
@@ -209,15 +206,14 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void LayerRepositorySwapAndSetLayerIndicesReindexAssetSessionAndHipb()
+    public void LayerRepositorySwapAndSetLayerIndicesPersistOrderAndHipbNamesAcrossSaveReload()
     {
-        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
-        var evilArchive = EvilHop.Archive.Create(serializer);
-        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
-        using var session = evilArchive.OpenAssets(Platform.GameCube);
-
+        var session = new ArchiveSession(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
         var repo = new LayerRepository(autoLayers: false);
-        repo.AttachSession(session, hipb);
 
         repo.Add(LayerType.Default);
         repo.Add(LayerType.Model);
@@ -228,27 +224,54 @@ public class AssetSessionLifecycleTests : IDisposable
         repo.RenameLayer(2, "C");
         repo.RenameLayer(3, "D");
 
+        var textA = new AssetRecord("swap_a", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+        var textD = new AssetRecord("swap_d", AssetType.Text, AssetFlags.SourceFile, [5, 6, 7, 8], GameVersion.BFBB, Platform.GameCube);
+        repo.AddAsset(0, textA.AssetID);
+        repo.AddAsset(3, textD.AssetID);
+
         // Non-adjacent swap: 0 ("A") <-> 3 ("D")
         Assert.True(repo.SwapLayers(0, 3));
-        Assert.Equal([LayerType.Animation, LayerType.Model, LayerType.Texture, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal("D", hipb.LayerNames[0]);
-        Assert.Equal("B", hipb.LayerNames[1]);
-        Assert.Equal("C", hipb.LayerNames[2]);
-        Assert.Equal("A", hipb.LayerNames[3]);
+        Assert.Equal([LayerType.Animation, LayerType.Model, LayerType.Texture, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        Assert.Equal("D", repo.GetLayerName(0));
+        Assert.Equal("B", repo.GetLayerName(1));
+        Assert.Equal("C", repo.GetLayerName(2));
+        Assert.Equal("A", repo.GetLayerName(3));
+        Assert.Equal(3, repo.GetLayerFromAssetID(textA.AssetID));
+        Assert.Equal(0, repo.GetLayerFromAssetID(textD.AssetID));
 
         // SetLayerIndices permutation: old 0->2, 1->0, 2->3, 3->1 => [B, A, D, C]
         repo.SetLayerIndices([2, 0, 3, 1]);
-        Assert.Equal([LayerType.Model, LayerType.Default, LayerType.Animation, LayerType.Texture], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal("B", hipb.LayerNames[0]);
-        Assert.Equal("A", hipb.LayerNames[1]);
-        Assert.Equal("D", hipb.LayerNames[2]);
-        Assert.Equal("C", hipb.LayerNames[3]);
+        Assert.Equal([LayerType.Model, LayerType.Default, LayerType.Animation, LayerType.Texture], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        var layerNames = repo.GetLayerNames();
+        Assert.Equal("B", layerNames[0]);
+        Assert.Equal("A", layerNames[1]);
+        Assert.Equal("D", layerNames[2]);
+        Assert.Equal("C", layerNames[3]);
+        Assert.Equal(1, repo.GetLayerFromAssetID(textA.AssetID));
+        Assert.Equal(2, repo.GetLayerFromAssetID(textD.AssetID));
 
-        repo.DisposeSession();
+        var hosts = new[]
+        {
+            AssetHost.FromLegacy(new AssetGeneric(textA), Platform.GameCube),
+            AssetHost.FromLegacy(new AssetGeneric(textD), Platform.GameCube)
+        };
+        var container = ArchiveService.BuildContainer(session, hosts, repo);
+        var adapter = new EvilHopContainerAdapter();
+        byte[] bytes = adapter.SaveToBytes(container, includeHipb: true);
+        using var ms = new MemoryStream(bytes);
+        var reloaded = adapter.Load(ms);
+
+        Assert.Equal([LayerType.Model, LayerType.Default, LayerType.Animation, LayerType.Texture], reloaded.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("B", reloaded.Hipb.GetLayerName(0));
+        Assert.Equal("A", reloaded.Hipb.GetLayerName(1));
+        Assert.Equal("D", reloaded.Hipb.GetLayerName(2));
+        Assert.Equal("C", reloaded.Hipb.GetLayerName(3));
+        Assert.Equal([textA.AssetID], reloaded.Layers[1].AssetIds.ToArray());
+        Assert.Equal([textD.AssetID], reloaded.Layers[2].AssetIds.ToArray());
     }
 
     [Fact]
-    public void ArchiveTransformerCreateJSPInfoAndBSPLayersInsertsThroughLiveAssetSession()
+    public void ArchiveTransformerCreateJSPInfoAndBSPLayersPersistsOrderAndNamesAcrossSaveReload()
     {
         var archive = new Archive(
             Platform.GameCube,
@@ -345,7 +368,6 @@ public class AssetSessionLifecycleTests : IDisposable
             var createdInfos = archive.Transformer.CreateJSPInfoAndBSPLayers([[jspRecord]], overwrite: true, archive.ContainsAsset);
 
             Assert.Single(createdInfos);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(6, archive.LayerCount);
             Assert.Equal(LayerType.Texture, archive.GetLayerTypeGeneric(0));
             Assert.Equal(LayerType.BSP, archive.GetLayerTypeGeneric(1));
@@ -471,9 +493,6 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.Null(loadedLegacy.Hipb.GetLayerName(0));
             Assert.Equal(expectedAsset1Bytes, Assert.Single(loadedLegacy.Assets).Data);
 
-            // Live AssetSession remains deferred after first save and further edits persist on subsequent saves
-            Assert.Null(archive.LiveAssetSession);
-
             // 2. Second save with LegacySave = false writes HIPB with new layer edits
             archive.LegacySave = false;
             int l1 = archive.AddLayer(LayerType.Model);
@@ -514,31 +533,28 @@ public class AssetSessionLifecycleTests : IDisposable
             seed.AddNewAsset(seedText, layer);
             seed.Save(seedPath);
 
-            // Switching to AutoLayers disposes live session
+            // Switching to AutoLayers clears layers
             seed.Transformer.SetAutoLayers(true);
             Assert.True(seed.AutoLayers);
-            Assert.Null(seed.LiveAssetSession);
 
-            // Switching back to manual layers keeps live session deferred until save
+            // Switching back to manual layers rebuilds layers
             seed.Transformer.SetAutoLayers(false);
             Assert.False(seed.AutoLayers);
-            Assert.Null(seed.LiveAssetSession);
 
-            // Disposing archive cleans up live session cleanly (including idempotent double dispose)
+            // Disposing archive cleans up cleanly (including idempotent double dispose)
             seed.Dispose();
-            Assert.Null(seed.LiveAssetSession);
+            Assert.True(seed.IsDisposed);
         }
         finally
         {
             seed.Dispose();
         }
 
-        // 2. RandomizableArchive opens with AutoLayers = true and saves cleanly via AssetSession.Commit()
+        // 2. RandomizableArchive opens with AutoLayers = true and saves cleanly via save-time AssetSession.Commit()
         var randomizable = RandomizableArchive.Open(seedPath, new ArchiveOpenOptions { Subscriptions = false });
         try
         {
             Assert.True(randomizable.AutoLayers);
-            Assert.Null(randomizable.LiveAssetSession);
 
             string randomizedPath = Path.Combine(directory, "randomized.hip");
             randomizable.Save(randomizedPath);
@@ -551,12 +567,12 @@ public class AssetSessionLifecycleTests : IDisposable
         finally
         {
             randomizable.Dispose();
-            Assert.Null(randomizable.LiveAssetSession);
+            Assert.True(randomizable.IsDisposed);
         }
     }
 
     [Fact]
-    public void ArchiveSaveDisposesAndReopensLiveAssetSessionAcrossNormalLegacyAndRepeatedSaves()
+    public void ArchiveSaveUpdatesRetainedArchiveAcrossNormalLegacyAndRepeatedSaves()
     {
         var archive = new Archive(
             Platform.PlayStation2,
@@ -570,6 +586,7 @@ public class AssetSessionLifecycleTests : IDisposable
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
+            archive.RenameLayer(layer, "LifecycleLayer");
             var evilPick = new PickupTableAsset
             {
                 Id = new AssetId(AssetRecord.BKDRHash("session_lifecycle_pick")),
@@ -579,39 +596,39 @@ public class AssetSessionLifecycleTests : IDisposable
             var host = AssetHost.FromEvilHop(evilPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
             archive.AddNewAssetHost(host, layer);
 
-            Assert.Null(archive.LiveAssetSession);
             var archiveBeforeFirstSave = archive.EvilHopArchive;
             Assert.NotNull(archiveBeforeFirstSave);
 
-            // 1. Normal save updates retained EvilHopArchive, keeps LiveAssetSession deferred, and detaches reused host asset
+            // 1. Normal save updates retained EvilHopArchive, detaches reused host asset, and persists HIPB layer name
             string firstPath = Path.Combine(directory, "save1.hip");
             archive.Save(firstPath);
             var archiveAfterFirstSave = archive.EvilHopArchive;
-            Assert.Null(archive.LiveAssetSession);
             Assert.NotNull(archiveAfterFirstSave);
             Assert.NotSame(archiveBeforeFirstSave, archiveAfterFirstSave);
             Assert.Null(evilPick.Layer);
+            var reloadedFirst = ArchiveContainerAdapter.Default.Load(firstPath);
+            Assert.Equal("LifecycleLayer", reloadedFirst.Hipb.GetLayerName(0));
 
-            // 2. LegacySave = true updates retained EvilHopArchive, keeps LiveAssetSession deferred, and omits HIPB
+            // 2. LegacySave = true updates retained EvilHopArchive, omits HIPB, and detaches reused host asset
             archive.LegacySave = true;
             string legacyPath = Path.Combine(directory, "save2_legacy.hip");
             archive.Save(legacyPath);
             var archiveAfterLegacySave = archive.EvilHopArchive;
-            Assert.Null(archive.LiveAssetSession);
             Assert.NotNull(archiveAfterLegacySave);
             Assert.NotSame(archiveAfterFirstSave, archiveAfterLegacySave);
             Assert.DoesNotContain("HIPB", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(legacyPath)));
             Assert.Null(evilPick.Layer);
 
-            // 3. Repeated normal save updates retained EvilHopArchive again and keeps LiveAssetSession deferred
+            // 3. Repeated normal save updates retained EvilHopArchive again and persists HIPB layer name
             archive.LegacySave = false;
             string thirdPath = Path.Combine(directory, "save3_repeat.hip");
             archive.Save(thirdPath);
             var archiveAfterThirdSave = archive.EvilHopArchive;
-            Assert.Null(archive.LiveAssetSession);
             Assert.NotNull(archiveAfterThirdSave);
             Assert.NotSame(archiveAfterLegacySave, archiveAfterThirdSave);
             Assert.Null(evilPick.Layer);
+            var reloadedThird = ArchiveContainerAdapter.Default.Load(thirdPath);
+            Assert.Equal("LifecycleLayer", reloadedThird.Hipb.GetLayerName(0));
         }
         finally
         {
@@ -620,13 +637,11 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void EvilHopContainerAdapterSaveCleansUpLiveSessionAndHostAssetsWhenSaveFails()
+    public void EvilHopContainerAdapterSaveCleansUpHostAssetsAndLeavesArchiveUntouchedWhenSaveFails()
     {
         var adapter = new EvilHopContainerAdapter();
         var serializer = Serializer.Create(GameVersion.BFBB, Platform.PlayStation2);
         var evilArchive = EvilHop.Archive.Create(serializer);
-        var liveSession = evilArchive.OpenAssets(Platform.PlayStation2);
-        liveSession.CreateLayer(LayerType.Default);
 
         var evilPick = new PickupTableAsset
         {
@@ -661,15 +676,13 @@ public class AssetSessionLifecycleTests : IDisposable
             [host],
             layerRepo,
             evilArchive,
-            liveSession,
             deferEvilHopSerialization: true);
         container.Assets.Add(badRecord);
 
-        Assert.Same(liveSession, container.AssetSession);
         Assert.Throws<InvalidDataException>(() => adapter.SaveToBytes(container));
 
-        // Even on failure, finally must detach reused host assets, restore checksum, and clear container.AssetSession
-        Assert.Null(container.AssetSession);
+        // Even on failure, finally must detach reused host assets, restore checksum, and leave container.EvilHopArchive untouched
+        Assert.Same(evilArchive, container.EvilHopArchive);
         Assert.Null(evilPick.Layer);
         Assert.Equal(unchecked((uint)originalChecksum), evilPick.Physical.Checksum);
     }
@@ -861,23 +874,16 @@ public class AssetSessionLifecycleTests : IDisposable
     [Fact]
     public void AutoLayersSetterUpdatesPropertyBeforeRaisingAutoLayersChanged()
     {
-        var serializer = Serializer.Create(GameVersion.BFBB, Platform.PlayStation2);
-        var evilArchive = EvilHop.Archive.Create(serializer);
-        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
-        var liveSession = evilArchive.OpenAssets(Platform.PlayStation2);
-
         var repo = new LayerRepository(autoLayers: false);
-        repo.AttachSession(liveSession, hipb);
 
-        var observed = new List<(bool EventArg, bool PropertyValue, bool SessionIsNull)>();
-        repo.AutoLayersChanged += newValue => observed.Add((newValue, repo.AutoLayers, repo.AssetSession == null));
+        var observed = new List<(bool EventArg, bool PropertyValue)>();
+        repo.AutoLayersChanged += newValue => observed.Add((newValue, repo.AutoLayers));
 
-        // Transition false -> true: property must already be true and session disposed inside handler
+        // Transition false -> true: property must already be true inside handler
         repo.AutoLayers = true;
         Assert.True(repo.AutoLayers);
-        Assert.Null(repo.AssetSession);
         Assert.Single(observed);
-        Assert.Equal((true, true, true), observed[0]);
+        Assert.Equal((true, true), observed[0]);
 
         // Setting true -> true again does not re-raise AutoLayersChanged
         repo.AutoLayers = true;
@@ -887,9 +893,9 @@ public class AssetSessionLifecycleTests : IDisposable
         repo.AutoLayers = false;
         Assert.False(repo.AutoLayers);
         Assert.Equal(2, observed.Count);
-        Assert.Equal((false, false, true), observed[1]);
+        Assert.Equal((false, false), observed[1]);
 
-        // Also verify Archive keeps LiveAssetSession deferred across AutoLayers toggles
+        // Also verify Archive toggles AutoLayers cleanly
         var archive = new Archive(
             Platform.PlayStation2,
             GameVersion.BFBB,
@@ -903,11 +909,9 @@ public class AssetSessionLifecycleTests : IDisposable
         {
             archive.Transformer.SetAutoLayers(true);
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
 
             archive.Transformer.SetAutoLayers(false);
             Assert.False(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
         }
         finally
         {
@@ -1062,15 +1066,14 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void LayerAddedAction_NonTailRemoveAndInsert_SyncsAttachedAssetSessionAndHipbLayerNames()
+    public void LayerAddedAction_NonTailRemoveAndInsert_PreservesLayerOrderNamesAndSaveReload()
     {
-        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
-        var evilArchive = EvilHop.Archive.Create(serializer);
-        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
-        using var session = evilArchive.OpenAssets(Platform.GameCube);
-
+        var session = new ArchiveSession(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
         var repo = new LayerRepository(autoLayers: false);
-        repo.AttachSession(session, hipb);
 
         repo.Add(LayerType.Texture); // 0 - named
         repo.Add(LayerType.Model);   // 1 - named
@@ -1091,22 +1094,23 @@ public class AssetSessionLifecycleTests : IDisposable
         repo.RemoveLayer(1);
         repo.LayerRemoved -= CaptureNamedRemove;
 
-        Assert.Equal([LayerType.Texture, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal("Textures", hipb.LayerNames[0]);
-        Assert.False(hipb.LayerNames.ContainsKey(1));
-        Assert.Equal("Objects", hipb.LayerNames[2]);
+        Assert.Equal([LayerType.Texture, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        var namesAfterRemove = repo.GetLayerNames();
+        Assert.Equal("Textures", namesAfterRemove[0]);
+        Assert.False(namesAfterRemove.ContainsKey(1));
+        Assert.Equal("Objects", namesAfterRemove[2]);
 
         removeNamed.Undo();
-        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal(unchecked((uint)-1), session.Layers[1].DebugValue);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
         Assert.Equal("Textures", repo.GetLayerName(0));
         Assert.Equal("Models", repo.GetLayerName(1));
         Assert.Null(repo.GetLayerName(2));
         Assert.Equal("Objects", repo.GetLayerName(3));
-        Assert.Equal("Textures", hipb.LayerNames[0]);
-        Assert.Equal("Models", hipb.LayerNames[1]);
-        Assert.False(hipb.LayerNames.ContainsKey(2));
-        Assert.Equal("Objects", hipb.LayerNames[3]);
+        var namesAfterUndo = repo.GetLayerNames();
+        Assert.Equal("Textures", namesAfterUndo[0]);
+        Assert.Equal("Models", namesAfterUndo[1]);
+        Assert.False(namesAfterUndo.ContainsKey(2));
+        Assert.Equal("Objects", namesAfterUndo[3]);
         Assert.Equal([1u, 2u, 3u, 4u], [repo.GetLayerAssetIDs(0)[0], repo.GetLayerAssetIDs(1)[0], repo.GetLayerAssetIDs(2)[0], repo.GetLayerAssetIDs(3)[0]]);
         Assert.Equal(1, repo.GetLayerFromAssetID(2u));
         Assert.Equal(3, repo.GetLayerFromAssetID(4u));
@@ -1118,19 +1122,20 @@ public class AssetSessionLifecycleTests : IDisposable
         repo.RemoveLayer(2);
         repo.LayerRemoved -= CaptureUnnamedRemove;
 
-        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal("Objects", hipb.LayerNames[2]);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        Assert.Equal("Objects", repo.GetLayerNames()[2]);
 
         removeUnnamed.Undo();
-        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
         Assert.Equal("Textures", repo.GetLayerName(0));
         Assert.Equal("Models", repo.GetLayerName(1));
         Assert.Null(repo.GetLayerName(2));
         Assert.Equal("Objects", repo.GetLayerName(3));
-        Assert.False(hipb.LayerNames.ContainsKey(2));
-        Assert.Equal("Objects", hipb.LayerNames[3]);
+        var namesAfterUnnamedUndo = repo.GetLayerNames();
+        Assert.False(namesAfterUnnamedUndo.ContainsKey(2));
+        Assert.Equal("Objects", namesAfterUnnamedUndo[3]);
 
-        // 3. Non-tail Add(LayerType.JSPInfo, 1) -> Undo -> Redo -> Undo
+        // 3. Non-tail Add(LayerType.JSPInfo, 1) -> Undo -> Redo -> Save/Reload -> Undo
         LayerAddedAction addNonTail = null;
         void CaptureAdd(int idx) => addNonTail = new LayerAddedAction(repo, idx, layerRemoved: false);
         repo.LayerAdded += CaptureAdd;
@@ -1138,32 +1143,41 @@ public class AssetSessionLifecycleTests : IDisposable
         repo.LayerAdded -= CaptureAdd;
 
         Assert.Equal(1, inserted);
-        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
 
         addNonTail.Undo();
-        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal("Models", hipb.LayerNames[1]);
-        Assert.Equal("Objects", hipb.LayerNames[3]);
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
+        Assert.Equal("Models", repo.GetLayerNames()[1]);
+        Assert.Equal("Objects", repo.GetLayerNames()[3]);
 
         addNonTail.Redo();
-        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
-        Assert.Equal(unchecked((uint)-1), session.Layers[1].DebugValue);
+        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
         Assert.Equal("Textures", repo.GetLayerName(0));
         Assert.Null(repo.GetLayerName(1));
         Assert.Equal("Models", repo.GetLayerName(2));
         Assert.Null(repo.GetLayerName(3));
         Assert.Equal("Objects", repo.GetLayerName(4));
-        Assert.False(hipb.LayerNames.ContainsKey(1));
-        Assert.Equal("Models", hipb.LayerNames[2]);
-        Assert.False(hipb.LayerNames.ContainsKey(3));
-        Assert.Equal("Objects", hipb.LayerNames[4]);
+
+        var hosts = Enumerable.Range(1, 4).Select(id =>
+            AssetHost.FromLegacy(
+                new AssetGeneric(new AssetRecord($"undo_asset_{id}", AssetType.Text, AssetFlags.SourceFile, [(byte)id, 2, 3, 4], GameVersion.BFBB, Platform.GameCube) { AssetID = (uint)id }),
+                Platform.GameCube)).ToArray();
+        var container = ArchiveService.BuildContainer(session, hosts, repo);
+        var adapter = new EvilHopContainerAdapter();
+        byte[] bytes = adapter.SaveToBytes(container, includeHipb: true);
+        using var ms = new MemoryStream(bytes);
+        var reloaded = adapter.Load(ms);
+        Assert.Equal([LayerType.Texture, LayerType.JSPInfo, LayerType.Model, LayerType.BSP, LayerType.Default], reloaded.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("Textures", reloaded.Hipb.GetLayerName(0));
+        Assert.Null(reloaded.Hipb.GetLayerName(1));
+        Assert.Equal("Models", reloaded.Hipb.GetLayerName(2));
+        Assert.Null(reloaded.Hipb.GetLayerName(3));
+        Assert.Equal("Objects", reloaded.Hipb.GetLayerName(4));
 
         addNonTail.Undo();
-        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.BSP, LayerType.Default], Enumerable.Range(0, repo.LayerCount).Select(repo.GetLayerType).ToArray());
         Assert.Equal("Models", repo.GetLayerName(1));
         Assert.Equal("Objects", repo.GetLayerName(3));
-
-        repo.DisposeSession();
     }
 
     [Fact]
@@ -1203,7 +1217,6 @@ public class AssetSessionLifecycleTests : IDisposable
             undoHost.EndTransaction(null);
 
             Assert.Equal(2, archive.LayerCount);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal([LayerType.Texture, LayerType.Default], Enumerable.Range(0, archive.LayerCount).Select(archive.GetLayerTypeGeneric).ToArray());
             Assert.Equal("Textures", archive.GetLayerName(0));
             Assert.Null(archive.GetLayerName(1));
@@ -1212,7 +1225,6 @@ public class AssetSessionLifecycleTests : IDisposable
             // Undo restores "Models" and its asset at index 1
             undoBuffer.Undo();
             Assert.Equal(3, archive.LayerCount);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], Enumerable.Range(0, archive.LayerCount).Select(archive.GetLayerTypeGeneric).ToArray());
             Assert.Equal("Textures", archive.GetLayerName(0));
             Assert.Equal("Models", archive.GetLayerName(1));
@@ -1290,33 +1302,39 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void ClearLayers_OnLiveSession_ClearsHipbLayerNames()
+    public void ClearLayers_ClearsLayerNamesAndSavesEmptyLayers()
     {
-        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
-        var evilArchive = EvilHop.Archive.Create(serializer);
-        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
-        using var session = evilArchive.OpenAssets(Platform.GameCube);
-
+        var session = new ArchiveSession(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
         var repo = new LayerRepository(autoLayers: false);
-        repo.AttachSession(session, hipb);
         repo.Add(LayerType.Texture);
         repo.Add(LayerType.Default);
         repo.RenameLayer(0, "Textures");
         repo.RenameLayer(1, "Objects");
+        repo.AddAsset(0, 1u);
 
-        Assert.Equal(2, hipb.LayerNames.Count);
+        Assert.Equal(2, repo.GetLayerNames().Count);
 
         repo.ClearLayers();
 
         Assert.Equal(0, repo.LayerCount);
-        Assert.Empty(session.Layers);
-        Assert.Empty(hipb.LayerNames);
+        Assert.Empty(repo.GetLayerNames());
+        Assert.Equal(-1, repo.GetLayerFromAssetID(1u));
 
-        repo.DisposeSession();
+        var container = ArchiveService.BuildContainer(session, Array.Empty<AssetHost>(), repo);
+        var adapter = new EvilHopContainerAdapter();
+        byte[] bytes = adapter.SaveToBytes(container, includeHipb: true);
+        using var ms = new MemoryStream(bytes);
+        var reloaded = adapter.Load(ms);
+        Assert.Empty(reloaded.Layers);
+        Assert.Empty(reloaded.Hipb.LayerNames);
     }
 
     [Fact]
-    public void ArchiveUndoRedo_AutoLayersEnableAndDisable_ReopensLiveSessionAndRoundTripsSavedMetadata()
+    public void ArchiveUndoRedo_AutoLayersEnableAndDisable_RoundTripsSavedMetadata()
     {
         var archive = new Archive(
             Platform.PlayStation2,
@@ -1343,19 +1361,17 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.AddNewAsset(textAssetA, l0);
             archive.AddNewAsset(textAssetB, l1);
 
-            // 1. Enable AutoLayers inside a transaction -> disposes LiveAssetSession and clears layers
+            // 1. Enable AutoLayers inside a transaction -> clears layers
             undoHost.BeginTransaction(null);
             Assert.True(archive.Transformer.SetAutoLayers(true));
             undoHost.EndTransaction(null);
 
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
 
-            // Undo restores exact layers, HIPB names, and asset assignments while keeping LiveAssetSession deferred
+            // Undo restores exact layers, HIPB names, and asset assignments
             undoBuffer.Undo();
             Assert.False(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(2, archive.LayerCount);
             Assert.Equal([LayerType.Texture, LayerType.Default], Enumerable.Range(0, archive.LayerCount).Select(archive.GetLayerTypeGeneric).ToArray());
             Assert.Equal("CustomTextures", archive.GetLayerName(0));
@@ -1376,7 +1392,6 @@ public class AssetSessionLifecycleTests : IDisposable
             // Redo re-enables AutoLayers
             undoBuffer.Redo();
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
 
             // 2. Disable AutoLayers inside a transaction (paired with LegacySaveChangedAction)
@@ -1388,24 +1403,21 @@ public class AssetSessionLifecycleTests : IDisposable
 
             Assert.False(archive.AutoLayers);
             Assert.True(archive.LegacySave);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(1, archive.LayerCount);
             Assert.Equal([LayerType.Default], Enumerable.Range(0, archive.LayerCount).Select(archive.GetLayerTypeGeneric).ToArray());
             Assert.Equal(0, archive.GetLayerFromAssetID(textAssetA.AssetID));
             Assert.Equal(0, archive.GetLayerFromAssetID(textAssetB.AssetID));
 
-            // Undo disabling AutoLayers + LegacySave must restore LegacySave = false, AutoLayers = true, 0 layers, null session
+            // Undo disabling AutoLayers + LegacySave must restore LegacySave = false, AutoLayers = true, 0 layers
             undoBuffer.Undo();
             Assert.False(archive.LegacySave);
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
 
-            // Redo disabling AutoLayers + LegacySave must restore rebuilt layers and LegacySave = true with deferred session
+            // Redo disabling AutoLayers + LegacySave must restore rebuilt layers and LegacySave = true
             undoBuffer.Redo();
             Assert.True(archive.LegacySave);
             Assert.False(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(1, archive.LayerCount);
             Assert.Equal([LayerType.Default], Enumerable.Range(0, archive.LayerCount).Select(archive.GetLayerTypeGeneric).ToArray());
             Assert.Equal(0, archive.GetLayerFromAssetID(textAssetA.AssetID));
@@ -1427,7 +1439,7 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void ArchiveUndoRedo_AutoLayersEnableOnZeroLayerArchive_ReopensLiveAssetSession()
+    public void ArchiveUndoRedo_AutoLayersEnableOnZeroLayerArchive_RestoresStateCleanly()
     {
         var archive = new Archive(
             Platform.PlayStation2,
@@ -1445,24 +1457,20 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.Subscriber.SetupUndoBuffer(owner: null, undoHost);
 
             Assert.Equal(0, archive.LayerCount);
-            Assert.Null(archive.LiveAssetSession);
 
             undoHost.BeginTransaction(null);
             Assert.True(archive.Transformer.SetAutoLayers(true));
             undoHost.EndTransaction(null);
 
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
 
             undoBuffer.Undo();
             Assert.False(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
 
             undoBuffer.Redo();
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
         }
         finally
         {
@@ -1471,7 +1479,7 @@ public class AssetSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void Archive_SetAutoLayersFalse_WhenBuildLayersFails_KeepsAutoLayersTrueAndLiveSessionNull()
+    public void Archive_SetAutoLayersFalse_WhenBuildLayersFails_KeepsAutoLayersTrue()
     {
         var archive = new Archive(
             Platform.PlayStation2,
@@ -1498,7 +1506,6 @@ public class AssetSessionLifecycleTests : IDisposable
             undoHost.EndTransaction(null);
 
             Assert.True(archive.AutoLayers);
-            Assert.Null(archive.LiveAssetSession);
             Assert.Equal(0, archive.LayerCount);
             Assert.Equal(0, undoBuffer.ActionCount);
             Assert.False(undoBuffer.CanUndo);
@@ -1551,23 +1558,20 @@ public class AssetSessionLifecycleTests : IDisposable
 
         using var opened = openResult.Archive;
         Assert.Empty(openResult.Errors);
-        Assert.Null(opened.LiveAssetSession);
         Assert.NotNull(opened.EvilHopArchive);
         Assert.Equal("Objects", opened.GetLayerName(0));
         Assert.True(opened.GetHost(evilPick.Id.Value).IsEvilHopBacked);
 
-        // Synchronous save keeps LiveAssetSession null (no post-save OpenAssets)
+        // Synchronous save updates retained EvilHopArchive and preserves layers/names
         string syncPath = Path.Combine(directory, "deferred_sync_saved.hip");
         opened.Save(syncPath);
-        Assert.Null(opened.LiveAssetSession);
         Assert.NotNull(opened.EvilHopArchive);
 
-        // Snapshot save + ApplySavedSnapshot also keeps LiveAssetSession null
+        // Snapshot save + ApplySavedSnapshot updates retained EvilHopArchive
         string asyncPath = Path.Combine(directory, "deferred_async_saved.hip");
         var snapshot = opened.CaptureSaveSnapshot(asyncPath);
         Archive.WriteSaveSnapshot(snapshot);
         opened.ApplySavedSnapshot(snapshot);
-        Assert.Null(opened.LiveAssetSession);
         Assert.Same(snapshot.Container.EvilHopArchive, opened.EvilHopArchive);
 
         var reloaded = ArchiveContainerAdapter.Default.Load(asyncPath);
@@ -1699,7 +1703,6 @@ public class AssetSessionLifecycleTests : IDisposable
             evilHopArchive: retained,
             formatProfile: loaded.FormatProfile);
 
-        Assert.Null(failingContainer.AssetSession);
         Assert.Throws<InvalidDataException>(() => adapter.SaveToBytes(failingContainer, includeHipb: true));
 
         // Retained archive reference and its blocks must remain untouched on failure.
@@ -1742,7 +1745,6 @@ public class AssetSessionLifecycleTests : IDisposable
             KnownPlatform = Platform.PlayStation2
         }).Archive;
 
-        Assert.Null(opened.LiveAssetSession);
         Assert.Equal("InitialTex", opened.GetLayerName(0));
         Assert.Equal("InitialObj", opened.GetLayerName(1));
 
@@ -1772,11 +1774,9 @@ public class AssetSessionLifecycleTests : IDisposable
         Assert.Equal("RenamedTex", opened.GetLayerName(0));
         Assert.Equal("InsertedMod", opened.GetLayerName(1));
         Assert.Equal("InitialObj", opened.GetLayerName(2));
-        Assert.Null(opened.LiveAssetSession);
 
         string syncPath = Path.Combine(directory, "opened_hipb_undo_sync.hip");
         opened.Save(syncPath);
-        Assert.Null(opened.LiveAssetSession);
 
         var reloadedSync = ArchiveContainerAdapter.Default.Load(syncPath);
         Assert.Equal([LayerType.Texture, LayerType.Model, LayerType.Default], reloadedSync.Layers.Select(l => l.Type).ToArray());

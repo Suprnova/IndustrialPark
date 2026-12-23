@@ -34,7 +34,6 @@ public class ArchiveContainer
     /// Shipped archives often list these at 0. A save that starts from <see cref="EvilHopArchive"/> keeps them by itself.
     /// </remarks>
     internal IReadOnlyDictionary<uint, uint> EmptyAssetOffsets { get; set; }
-    internal EvilHop.Assets.AssetSession AssetSession { get; set; }
     internal IReadOnlyList<AssetHost> AssetHosts { get; set; }
     internal Dictionary<uint, EvilHop.Assets.Asset> PreDecodedEvilHopAssets { get; private set; }
     internal FormatProfile PreDecodedEvilHopProfile { get; private set; }

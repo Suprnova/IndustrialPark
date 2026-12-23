@@ -225,22 +225,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             layer.AssetIds.AddRange(sorted);
         }
 
-        bool usingLiveSession = false;
         EvilHop.Archive evilArchive = container.EvilHopArchive;
         AssetSession assetSession;
 
         if (evilArchive != null && IsArchiveCompatible(evilArchive, gameVersion, platform, saveProfile))
         {
-            if (container.AssetSession != null)
-            {
-                assetSession = container.AssetSession;
-                usingLiveSession = true;
-            }
-            else
-            {
-                evilArchive = CreateSaveTimeArchive(evilArchive, serializer, container.Hipb);
-                assetSession = OpenAssets(evilArchive, platform);
-            }
+            evilArchive = CreateSaveTimeArchive(evilArchive, serializer, container.Hipb);
+            assetSession = OpenAssets(evilArchive, platform);
         }
         else
         {
@@ -257,11 +248,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var resolvedPlatform = platform ?? saveProfile.Platform ?? Platform.PlayStation2;
         var reusedHostAssets = new List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)>();
-        bool layersRecreated;
         bool hasDuplicateListings;
         try
         {
-            (layersRecreated, hasDuplicateListings) = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets, gameVersion, resolvedPlatform);
+            (_, hasDuplicateListings) = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets, gameVersion, resolvedPlatform);
             assetSession.Commit();
         }
         finally
@@ -272,15 +262,12 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 evilAsset.Layer?.Remove(evilAsset);
             }
 
-            if (usingLiveSession)
-                container.AssetSession = null;
-
             assetSession.Dispose();
         }
 
         var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
         if (hipbBlock != null && container.Hipb != null)
-            ApplyHipbMetadata(hipbBlock, container.Hipb, syncLayerNames: !usingLiveSession || layersRecreated);
+            ApplyHipbMetadata(hipbBlock, container.Hipb, syncLayerNames: true);
 
         var dictBlock = evilArchive.Roots.OfType<Dictionary>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a DICT block.");
