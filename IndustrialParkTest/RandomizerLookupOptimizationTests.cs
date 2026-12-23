@@ -14,6 +14,7 @@ using System.Linq;
 using System.Numerics;
 using Xunit;
 using EvilArchive = EvilHop.Archive;
+using EvilAsset = EvilHop.Assets.Asset;
 using Asset = IndustrialPark.Assets.Asset;
 using LegacyLink = IndustrialPark.Assets.Link;
 using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
@@ -238,6 +239,219 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         // Unrelated legacy host was never promoted.
         Assert.False(archive.GetHost(unrelatedLegacy.assetID).IsEvilHopBacked);
+    }
+
+    [Theory]
+    [InlineData("fb01")]
+    [InlineData("fb02")]
+    [InlineData("fb03")]
+    public void ShuffleFloatingBlocks_CompactsAndBatchesCommitsOnce_AndPreservesExclusionAndParityAcrossLevels(string levelName)
+    {
+        var sourcePath = Path.Combine(tempRoot, $"{levelName}.hip");
+        uint fbModelHash = BKDRHash.Calculate("fb_platform");
+
+        var plat0 = new AssetPLAT("BLOCK_0", new SharpVector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var plat1 = new AssetPLAT("BLOCK_1", new SharpVector3(50f, 10f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var plat2 = new AssetPLAT("BLOCK_2", new SharpVector3(90f, 20f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var plat3 = new AssetPLAT("BLOCK_3", new SharpVector3(130f, 30f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var springPlat = new AssetPLAT("SPRING_SPRING_06", new SharpVector3(170f, 40f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var springMechPlat = new AssetPLAT("SPRING_DRIVE_MECH_06", new SharpVector3(210f, 50f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+
+        var dizzyPlat = new AssetPLAT("DiZzY_BLOCK", new SharpVector3(500f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var fbPlat = new AssetPLAT("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), AssetTemplate.Platform) { Model = fbModelHash };
+        var drivenPlat = new AssetPLAT("DRIVEN_PLAT", new SharpVector3(700f, 0f, 0f), AssetTemplate.Platform)
+        {
+            Model = "block_model",
+            Links = [CreateDrivenByLink(plat0.assetID)]
+        };
+
+        var singleDriven = new AssetSIMP("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), AssetTemplate.Simple_Object)
+        {
+            Links = [CreateDrivenByLink(plat0.assetID)]
+        };
+        var dupDrivenEvil = new AssetSIMP("DUP_DRIVEN_EVIL", new SharpVector3(14f, 7f, 2f), AssetTemplate.Simple_Object)
+        {
+            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat0.assetID)]
+        };
+        var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
+        {
+            assetType = EvilHopExtensions.AssetTypeTrack,
+            Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
+        };
+        var multiDriverEntity = new AssetSIMP("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), AssetTemplate.Simple_Object)
+        {
+            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat1.assetID)]
+        };
+
+        WriteSyntheticHip(
+            sourcePath,
+            GameVersion.TSSM,
+            Platform.GameCube,
+            [
+                plat0,
+                dizzyPlat,
+                plat1,
+                fbPlat,
+                springPlat,
+                drivenPlat,
+                plat2,
+                springMechPlat,
+                plat3,
+                singleDriven,
+                dupDrivenEvil,
+                dupDrivenLegacy,
+                multiDriverEntity
+            ]);
+
+        const int seed = 4242;
+        var archive = OpenRandomizable(sourcePath, GameVersion.TSSM, Platform.GameCube, seed);
+        Assert.True(archive.GetHost(dupDrivenEvil.assetID).IsEvilHopBacked);
+        Assert.False(archive.GetHost(dupDrivenLegacy.assetID).IsEvilHopBacked);
+
+        var innerContext = new RandomizableArchiveContextAdapter(archive);
+        var countingContext = new CountingRandomizerArchiveContext(innerContext);
+        var pass = new EntityTransformPass(countingContext);
+
+        // Compute expected positions using the exact pre-compaction platform order and PRNG sequence.
+        bool isFb03 = levelName == "fb03";
+        var expectedMovablePlatforms = new List<(uint Id, Vector3 InitialPos)>();
+        foreach (var host in innerContext.GetHostsByType(AssetType.Platform))
+        {
+            bool exclude =
+                host.AssetName.Contains("dizzy", StringComparison.OrdinalIgnoreCase) ||
+                (isFb03 && (host.AssetName.Equals("SPRING_SPRING_06") || host.AssetName.Equals("SPRING_DRIVE_MECH_06")));
+
+            if (!exclude && host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
+            {
+                exclude = evilPlat.Physical.ModelId.Value == fbModelHash ||
+                          evilPlat.Links.Any(l => l.DestinationEvent == (short)TSSMEvent.Drivenby);
+            }
+
+            if (!exclude)
+            {
+                var platAsset = Assert.IsAssignableFrom<PlatformAsset>(host.EvilHopAsset);
+                expectedMovablePlatforms.Add((host.AssetID, platAsset.Position));
+            }
+        }
+
+        Assert.Equal(isFb03 ? 4 : 6, expectedMovablePlatforms.Count);
+
+        var expectedRng = new Random(seed);
+        var expectedPool = new List<Vector3>(expectedMovablePlatforms.Select(p => p.InitialPos));
+        var expectedPositions = new Dictionary<uint, Vector3>();
+        foreach (var (id, _) in expectedMovablePlatforms)
+        {
+            int idx = expectedRng.Next(0, expectedPool.Count);
+            expectedPositions[id] = expectedPool[idx];
+            expectedPool.RemoveAt(idx);
+        }
+
+        Assert.True(pass.ShuffleFloatingBlocks());
+
+        // Single batched CommitAssetHosts call and zero single-host commits.
+        Assert.Equal(1, countingContext.CommitAssetHostsCalls);
+        Assert.Equal(0, countingContext.CommitAssetHostCalls);
+
+        // Exact position parity for all movable platforms.
+        foreach (var (id, _) in expectedMovablePlatforms)
+        {
+            var actualPos = Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(id).EvilHopAsset).Position;
+            AssertVectorEqual(expectedPositions[id], actualPos);
+            Assert.Contains(id, countingContext.CommittedAssetIds);
+        }
+
+        // Excluded platforms remain untouched (except drivenPlat, which is driven by plat0).
+        AssertVectorEqual(
+            new Vector3(500f, 0f, 0f),
+            Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(dizzyPlat.assetID).EvilHopAsset).Position);
+        AssertVectorEqual(
+            new Vector3(600f, 0f, 0f),
+            Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(fbPlat.assetID).EvilHopAsset).Position);
+        Assert.DoesNotContain(dizzyPlat.assetID, countingContext.CommittedAssetIds);
+        Assert.DoesNotContain(fbPlat.assetID, countingContext.CommittedAssetIds);
+
+        if (isFb03)
+        {
+            AssertVectorEqual(
+                new Vector3(170f, 40f, 0f),
+                Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(springPlat.assetID).EvilHopAsset).Position);
+            AssertVectorEqual(
+                new Vector3(210f, 50f, 0f),
+                Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(springMechPlat.assetID).EvilHopAsset).Position);
+            Assert.DoesNotContain(springPlat.assetID, countingContext.CommittedAssetIds);
+            Assert.DoesNotContain(springMechPlat.assetID, countingContext.CommittedAssetIds);
+        }
+
+        var delta0 = expectedPositions[plat0.assetID] - new Vector3(10f, 0f, 0f);
+        var delta1 = expectedPositions[plat1.assetID] - new Vector3(50f, 10f, 0f);
+
+        // Driven platform was excluded from shuffle pool and moved by delta0 as a driven entity.
+        AssertVectorEqual(
+            new Vector3(700f, 0f, 0f) + delta0,
+            Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(drivenPlat.assetID).EvilHopAsset).Position);
+        Assert.Contains(drivenPlat.assetID, countingContext.CommittedAssetIds);
+
+        // EvilHop and legacy driven entities updated accurately and committed in the single batch.
+        AssertVectorEqual(
+            new Vector3(12f, 5f, 1f) + delta0,
+            Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(singleDriven.assetID).EvilHopAsset).Position);
+        AssertVectorEqual(
+            new Vector3(14f, 7f, 2f) + delta0,
+            Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(dupDrivenEvil.assetID).EvilHopAsset).Position);
+        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyDup));
+        AssertVectorEqual(
+            new Vector3(54f, 17f, 3f) + delta1,
+            new Vector3(legacyDup.PositionX, legacyDup.PositionY, legacyDup.PositionZ));
+        AssertVectorEqual(
+            new Vector3(25f, 15f, 4f) + delta0 + delta1,
+            Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(multiDriverEntity.assetID).EvilHopAsset).Position);
+
+        Assert.Contains(singleDriven.assetID, countingContext.CommittedAssetIds);
+        Assert.Contains(dupDrivenEvil.assetID, countingContext.CommittedAssetIds);
+        Assert.Contains(dupDrivenLegacy.assetID, countingContext.CommittedAssetIds);
+        Assert.Contains(multiDriverEntity.assetID, countingContext.CommittedAssetIds);
+    }
+
+    [Fact]
+    public void ShuffleFloatingBlocks_HandlesAllExcludedAndNonFloatingBlockLevels()
+    {
+        uint fbModelHash = BKDRHash.Calculate("fb_platform");
+
+        // All platforms excluded on fb03: returns true and still issues exactly one batched commit with 0 hosts.
+        var allExcludedPath = Path.Combine(tempRoot, "fb03.hip");
+        var dizzyOnly = new AssetPLAT("DIZZY_ONLY", new SharpVector3(10f, 20f, 30f), AssetTemplate.Platform) { Model = "block_model" };
+        var fbOnly = new AssetPLAT("FB_ONLY", new SharpVector3(40f, 50f, 60f), AssetTemplate.Platform) { Model = fbModelHash };
+        var springOnly = new AssetPLAT("SPRING_SPRING_06", new SharpVector3(70f, 80f, 90f), AssetTemplate.Platform) { Model = "block_model" };
+        var springMechOnly = new AssetPLAT("SPRING_DRIVE_MECH_06", new SharpVector3(100f, 110f, 120f), AssetTemplate.Platform) { Model = "block_model" };
+        WriteSyntheticHip(allExcludedPath, GameVersion.TSSM, Platform.GameCube, [dizzyOnly, fbOnly, springOnly, springMechOnly]);
+
+        var excludedArchive = OpenRandomizable(allExcludedPath, GameVersion.TSSM, Platform.GameCube, 1234);
+        var excludedContext = new CountingRandomizerArchiveContext(new RandomizableArchiveContextAdapter(excludedArchive));
+        Assert.True(new EntityTransformPass(excludedContext).ShuffleFloatingBlocks());
+        Assert.Equal(1, excludedContext.CommitAssetHostsCalls);
+        Assert.Equal(0, excludedContext.CommitAssetHostCalls);
+        Assert.Empty(excludedContext.CommittedAssetIds);
+        AssertVectorEqual(
+            new Vector3(10f, 20f, 30f),
+            Assert.IsAssignableFrom<PlatformAsset>(excludedArchive.GetAssetHost(dizzyOnly.assetID).EvilHopAsset).Position);
+
+        // Non-floating-block level (bb01): returns false and issues zero commits.
+        var nonFbPath = Path.Combine(tempRoot, "bb01.hip");
+        var normalPlat0 = new AssetPLAT("NORMAL_0", new SharpVector3(1f, 2f, 3f), AssetTemplate.Platform) { Model = "block_model" };
+        var normalPlat1 = new AssetPLAT("NORMAL_1", new SharpVector3(4f, 5f, 6f), AssetTemplate.Platform) { Model = "block_model" };
+        WriteSyntheticHip(nonFbPath, GameVersion.TSSM, Platform.GameCube, [normalPlat0, normalPlat1]);
+
+        var nonFbArchive = OpenRandomizable(nonFbPath, GameVersion.TSSM, Platform.GameCube, 1234);
+        var nonFbContext = new CountingRandomizerArchiveContext(new RandomizableArchiveContextAdapter(nonFbArchive));
+        Assert.False(new EntityTransformPass(nonFbContext).ShuffleFloatingBlocks());
+        Assert.Equal(0, nonFbContext.CommitAssetHostsCalls);
+        Assert.Equal(0, nonFbContext.CommitAssetHostCalls);
+        AssertVectorEqual(
+            new Vector3(1f, 2f, 3f),
+            Assert.IsAssignableFrom<PlatformAsset>(nonFbArchive.GetAssetHost(normalPlat0.assetID).EvilHopAsset).Position);
+        AssertVectorEqual(
+            new Vector3(4f, 5f, 6f),
+            Assert.IsAssignableFrom<PlatformAsset>(nonFbArchive.GetAssetHost(normalPlat1.assetID).EvilHopAsset).Position);
     }
 
     [Fact]
@@ -1260,5 +1474,80 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     {
         byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
         return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
+    }
+
+    private sealed class CountingRandomizerArchiveContext : IRandomizerArchiveContext
+    {
+        private readonly IRandomizerArchiveContext inner;
+
+        public CountingRandomizerArchiveContext(IRandomizerArchiveContext inner)
+        {
+            this.inner = inner;
+        }
+
+        public int CommitAssetHostCalls { get; private set; }
+        public int CommitAssetHostsCalls { get; private set; }
+        public List<uint> CommittedAssetIds { get; } = [];
+
+        public GameVersion Game => inner.Game;
+        public Platform Platform => inner.Platform;
+        public string LevelName => inner.LevelName;
+        public string CurrentFilePath => inner.CurrentFilePath;
+        public string EditorFilesFolder => inner.EditorFilesFolder;
+        public Random Random => inner.Random;
+
+        public bool TryGetRemovableAssetIds(string hipFileName, out uint[] assetIds) =>
+            inner.TryGetRemovableAssetIds(hipFileName, out assetIds);
+
+        public bool ContainsAsset(uint assetId) => inner.ContainsAsset(assetId);
+        public bool ContainsAssetWithType(AssetType assetType) => inner.ContainsAssetWithType(assetType);
+        public bool ContainsAssetWithType(AssetKind kind) => inner.ContainsAssetWithType(kind);
+        public AssetHost GetAssetHost(uint assetId) => inner.GetAssetHost(assetId);
+        public IReadOnlyList<AssetHost> GetAssetHosts() => inner.GetAssetHosts();
+        public IEnumerable<AssetHost> RawHosts => inner.RawHosts;
+        public IReadOnlyList<AssetHost> FindWhoTargetsHosts(uint assetId) => inner.FindWhoTargetsHosts(assetId);
+        public bool TryGetHost(uint assetId, out AssetHost host) => inner.TryGetHost(assetId, out host);
+        public bool TryGetEvilHopHost<T>(uint assetId, out AssetHost host, out T evilAsset) where T : EvilAsset =>
+            inner.TryGetEvilHopHost(assetId, out host, out evilAsset);
+        public List<AssetHost> GetHostsByType(AssetType assetType) => inner.GetHostsByType(assetType);
+        public List<AssetHost> GetHostsByKind(AssetKind kind) => inner.GetHostsByKind(kind);
+        public List<AssetHost> GetHostsByTypes(params AssetType[] assetTypes) => inner.GetHostsByTypes(assetTypes);
+        public List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate) => inner.GetHostsWhere(predicate);
+        public List<AssetHost> GetHostsByTypeWhere(AssetType assetType, Func<AssetHost, bool> predicate) =>
+            inner.GetHostsByTypeWhere(assetType, predicate);
+        public List<AssetHost> GetHostsByTypesWhere(AssetType[] assetTypes, Func<AssetHost, bool> predicate) =>
+            inner.GetHostsByTypesWhere(assetTypes, predicate);
+        public List<(AssetHost Host, T Asset)> GetEvilHopHostsByType<T>(AssetType assetType) where T : EvilAsset =>
+            inner.GetEvilHopHostsByType<T>(assetType);
+        public List<(AssetHost Host, T Asset)> GetEvilHopHostsByKind<T>(AssetKind kind) where T : EvilAsset =>
+            inner.GetEvilHopHostsByKind<T>(kind);
+
+        public void CommitAssetHost(AssetHost host)
+        {
+            CommitAssetHostCalls++;
+            CommittedAssetIds.Add(host.AssetID);
+            inner.CommitAssetHost(host);
+        }
+
+        public void CommitAssetHosts(IEnumerable<AssetHost> hosts)
+        {
+            CommitAssetHostsCalls++;
+            var batch = hosts as IList<AssetHost> ?? hosts.ToList();
+            foreach (var host in batch)
+                CommittedAssetIds.Add(host.AssetID);
+            inner.CommitAssetHosts(batch);
+        }
+
+        public void RemoveAsset(uint assetId) => inner.RemoveAsset(assetId);
+        public void RemoveIfContains(uint assetId) => inner.RemoveIfContains(assetId);
+        public AssetHost AddNewAssetHost(AssetHost host, int layerIndex = -1) => inner.AddNewAssetHost(host, layerIndex);
+        public int GetLayerFromAssetID(uint assetId) => inner.GetLayerFromAssetID(assetId);
+        public AssetHost PlaceTemplateHost(AssetTemplate template, string assetName = null, Vector3 position = default) =>
+            inner.PlaceTemplateHost(template, assetName, position);
+        public AssetHost DuplicateHost(AssetHost host) => inner.DuplicateHost(host);
+        public bool TryGetPayloadData(AssetHost host, out byte[] data) => inner.TryGetPayloadData(host, out data);
+        public bool SetPayloadData(AssetHost host, byte[] data) => inner.SetPayloadData(host, data);
+        public IEnumerable<uint> ImportHipFile(string hipFileName, bool overwrite = true) =>
+            inner.ImportHipFile(hipFileName, overwrite);
     }
 }
