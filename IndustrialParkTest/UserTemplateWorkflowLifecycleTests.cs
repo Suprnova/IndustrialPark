@@ -334,4 +334,144 @@ public class UserTemplateWorkflowLifecycleTests
     }
 
     #endregion
+
+    #region User template selection reconciliation across refreshes
+
+    [Fact]
+    public void ReconcileUserTemplateSelection_PreservesActiveUserTemplateAndRestoresMovedIndex()
+    {
+        string[] refreshedNames = ["Alpha", "AlphaInserted", "Beta", "Gamma"];
+
+        UserTemplateSelectionState reconciled = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            refreshedNames,
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(2, reconciled.SelectedIndex);
+        Assert.Equal(AssetTemplate.User_Template, reconciled.CurrentAssetTemplate);
+        Assert.Equal("Beta", reconciled.CurrentUserTemplate);
+        Assert.Equal("Template: Beta (User)", reconciled.StatusLabelText);
+    }
+
+    [Fact]
+    public void ReconcileUserTemplateSelection_ResetsStaleStateWhenActiveTemplateDeletedOrRenamed()
+    {
+        string[] afterDelete = ["Alpha", "Gamma"];
+        UserTemplateSelectionState deletedState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            afterDelete,
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(-1, deletedState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, deletedState.CurrentAssetTemplate);
+        Assert.Equal(string.Empty, deletedState.CurrentUserTemplate);
+        Assert.Equal("Template: None", deletedState.StatusLabelText);
+
+        string[] afterRename = ["Alpha", "BetaRenamed", "Gamma"];
+        UserTemplateSelectionState renamedState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            afterRename,
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(-1, renamedState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, renamedState.CurrentAssetTemplate);
+        Assert.Equal(string.Empty, renamedState.CurrentUserTemplate);
+        Assert.Equal("Template: None", renamedState.StatusLabelText);
+    }
+
+    [Fact]
+    public void ReconcileUserTemplateSelection_ResetsActiveUserTemplateWhenListIsNullOrEmpty()
+    {
+        UserTemplateSelectionState nullListState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            null,
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(-1, nullListState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, nullListState.CurrentAssetTemplate);
+        Assert.Equal(string.Empty, nullListState.CurrentUserTemplate);
+        Assert.Equal("Template: None", nullListState.StatusLabelText);
+
+        UserTemplateSelectionState emptyListState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            Array.Empty<string>(),
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(-1, emptyListState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, emptyListState.CurrentAssetTemplate);
+        Assert.Equal(string.Empty, emptyListState.CurrentUserTemplate);
+        Assert.Equal("Template: None", emptyListState.StatusLabelText);
+
+        UserTemplateSelectionState emptyActiveNameState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            ["Alpha", "Beta"],
+            AssetTemplate.User_Template,
+            string.Empty,
+            "Template:  (User)");
+
+        Assert.Equal(-1, emptyActiveNameState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, emptyActiveNameState.CurrentAssetTemplate);
+        Assert.Equal(string.Empty, emptyActiveNameState.CurrentUserTemplate);
+        Assert.Equal("Template: None", emptyActiveNameState.StatusLabelText);
+    }
+
+    [Fact]
+    public void ReconcileUserTemplateSelection_PreservesBuiltInAndNullTemplatesWithoutSelectingComboItem()
+    {
+        string[] refreshedNames = ["Alpha", "Beta"];
+
+        UserTemplateSelectionState builtInState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            refreshedNames,
+            AssetTemplate.Boulder,
+            "Alpha",
+            "Template: Boulder");
+
+        Assert.Equal(-1, builtInState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Boulder, builtInState.CurrentAssetTemplate);
+        Assert.Equal("Alpha", builtInState.CurrentUserTemplate);
+        Assert.Equal("Template: Boulder", builtInState.StatusLabelText);
+
+        UserTemplateSelectionState nullTemplateState = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            refreshedNames,
+            AssetTemplate.Null,
+            "Alpha",
+            "Template: None");
+
+        Assert.Equal(-1, nullTemplateState.SelectedIndex);
+        Assert.Equal(AssetTemplate.Null, nullTemplateState.CurrentAssetTemplate);
+        Assert.Equal("Alpha", nullTemplateState.CurrentUserTemplate);
+        Assert.Equal("Template: None", nullTemplateState.StatusLabelText);
+    }
+
+    [Fact]
+    public void ReconcileUserTemplateSelection_PreservesAdjacentTemplateCyclingAfterRefresh()
+    {
+        string[] refreshedNames = ["Alpha", "Alpha2", "Beta", "Gamma"];
+
+        UserTemplateSelectionState reconciled = MainFormWorkspaceCoordinator.ReconcileUserTemplateSelection(
+            refreshedNames,
+            AssetTemplate.User_Template,
+            "Beta",
+            "Template: Beta (User)");
+
+        Assert.Equal(2, reconciled.SelectedIndex);
+
+        int previousIndex = MainFormWorkspaceCoordinator.GetPreviousTemplateIndex(
+            reconciled.SelectedIndex,
+            refreshedNames.Length);
+        int nextIndex = MainFormWorkspaceCoordinator.GetNextTemplateIndex(
+            reconciled.SelectedIndex,
+            refreshedNames.Length);
+
+        Assert.Equal(1, previousIndex);
+        Assert.Equal("Alpha2", refreshedNames[previousIndex]);
+        Assert.Equal(3, nextIndex);
+        Assert.Equal("Gamma", refreshedNames[nextIndex]);
+    }
+
+    #endregion
 }

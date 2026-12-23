@@ -33,6 +33,12 @@ internal readonly record struct BulkAssetVisibilityPlan(
     IReadOnlyList<AssetVisibilityChange> Changes,
     bool ReopenDropDowns);
 
+internal readonly record struct UserTemplateSelectionState(
+    int SelectedIndex,
+    AssetTemplate CurrentAssetTemplate,
+    string CurrentUserTemplate,
+    string StatusLabelText);
+
 internal static class MainFormWorkspaceCoordinator
 {
     internal const int MaxRecentArchives = 15;
@@ -86,6 +92,11 @@ internal static class MainFormWorkspaceCoordinator
         _ => throw new ArgumentOutOfRangeException(nameof(templateCase)),
     };
 
+    internal const string NoTemplateStatusText = "Template: None";
+
+    internal static string FormatUserTemplateStatusText(string templateName) =>
+        $"Template: {templateName} (User)";
+
     internal static int GetPreviousTemplateIndex(int currentIndex, int count)
     {
         if (count <= 0)
@@ -98,6 +109,43 @@ internal static class MainFormWorkspaceCoordinator
         if (count <= 0)
             return -1;
         return currentIndex < 0 || currentIndex >= count - 1 ? 0 : currentIndex + 1;
+    }
+
+    internal static UserTemplateSelectionState ReconcileUserTemplateSelection(
+        IReadOnlyList<string> templateNames,
+        AssetTemplate currentAssetTemplate,
+        string currentUserTemplate,
+        string currentStatusLabelText)
+    {
+        if (currentAssetTemplate != AssetTemplate.User_Template)
+        {
+            return new UserTemplateSelectionState(
+                SelectedIndex: -1,
+                CurrentAssetTemplate: currentAssetTemplate,
+                CurrentUserTemplate: currentUserTemplate ?? string.Empty,
+                StatusLabelText: currentStatusLabelText);
+        }
+
+        if (templateNames != null && !string.IsNullOrEmpty(currentUserTemplate))
+        {
+            for (int i = 0; i < templateNames.Count; i++)
+            {
+                if (string.Equals(templateNames[i], currentUserTemplate, StringComparison.Ordinal))
+                {
+                    return new UserTemplateSelectionState(
+                        SelectedIndex: i,
+                        CurrentAssetTemplate: AssetTemplate.User_Template,
+                        CurrentUserTemplate: templateNames[i],
+                        StatusLabelText: FormatUserTemplateStatusText(templateNames[i]));
+                }
+            }
+        }
+
+        return new UserTemplateSelectionState(
+            SelectedIndex: -1,
+            CurrentAssetTemplate: AssetTemplate.Null,
+            CurrentUserTemplate: string.Empty,
+            StatusLabelText: NoTemplateStatusText);
     }
 
     internal static List<string> UpdateRecentArchivePaths(
