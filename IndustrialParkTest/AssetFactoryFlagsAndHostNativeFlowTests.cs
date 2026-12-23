@@ -598,6 +598,8 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         const uint modelA3 = 0x11110003u;
         const uint modelB1 = 0x22220001u;
 
+        AssetHost hostA = null;
+        AssetHost hostB = null;
         try
         {
             var archiveA = CreateArchive(GameVersion.Incredibles, Platform.GameCube, subscriptions: true);
@@ -614,7 +616,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             tpikA.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA1), ModelId = new AssetId(modelA1) });
             tpikA.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA2), ModelId = new AssetId(modelA2) });
 
-            var hostA = AssetHost.FromEvilHop(tpikA, GameVersion.Incredibles, Platform.GameCube);
+            hostA = AssetHost.FromEvilHop(tpikA, GameVersion.Incredibles, Platform.GameCube);
             archiveA.AddNewAssetHost(hostA, layerA);
 
             var tpikB = new PickupTypesAsset
@@ -624,48 +626,46 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             };
             tpikB.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashB1), ModelId = new AssetId(modelB1) });
 
-            var hostB = AssetHost.FromEvilHop(tpikB, GameVersion.Incredibles, Platform.GameCube);
+            hostB = AssetHost.FromEvilHop(tpikB, GameVersion.Incredibles, Platform.GameCube);
             archiveB.AddNewAssetHost(hostB, layerB);
 
             // Adding Archive B's TPIK must not clear Archive A's entries.
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA1, out EntryTPIK entryA1));
-            Assert.Equal(modelA1, (uint)entryA1.Model);
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA2, out EntryTPIK entryA2));
-            Assert.Equal(modelA2, (uint)entryA2.Model);
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out EntryTPIK entryB1));
-            Assert.Equal(modelB1, (uint)entryB1.Model);
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashA1, out PickupTypeRenderEntry entryA1));
+            Assert.Equal(modelA1, entryA1.ModelAssetId);
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashA2, out PickupTypeRenderEntry entryA2));
+            Assert.Equal(modelA2, entryA2.ModelAssetId);
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashB1, out PickupTypeRenderEntry entryB1));
+            Assert.Equal(modelB1, entryB1.ModelAssetId);
 
             // Mutating Archive A's TPIK removes stale hashA2, updates hashA1, adds hashA3, and preserves Archive B's hashB1.
             tpikA.Entries[0].ModelId = new AssetId(modelA1Updated);
             tpikA.Entries[1] = new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA3), ModelId = new AssetId(modelA3) };
             hostA.NotifyAssetChanged(false);
 
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA2));
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA1, out entryA1));
-            Assert.Equal(modelA1Updated, (uint)entryA1.Model);
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA3, out EntryTPIK entryA3));
-            Assert.Equal(modelA3, (uint)entryA3.Model);
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out entryB1));
-            Assert.Equal(modelB1, (uint)entryB1.Model);
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(hashA2));
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashA1, out entryA1));
+            Assert.Equal(modelA1Updated, entryA1.ModelAssetId);
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashA3, out PickupTypeRenderEntry entryA3));
+            Assert.Equal(modelA3, entryA3.ModelAssetId);
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashB1, out entryB1));
+            Assert.Equal(modelB1, entryB1.ModelAssetId);
 
             // Emptying Archive A's TPIK removes only Archive A's hashes and leaves Archive B's entries intact.
             tpikA.Entries.Clear();
             hostA.NotifyAssetChanged(false);
 
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA1));
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA3));
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out entryB1));
-            Assert.Equal(modelB1, (uint)entryB1.Model);
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(hashA1));
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(hashA3));
+            Assert.True(SceneStateService.Default.TryGetPickupType(hashB1, out entryB1));
+            Assert.Equal(modelB1, entryB1.ModelAssetId);
 
             archiveB.RemoveAsset(hostB.AssetID);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashB1));
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(hashB1));
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(hashA1);
-            AssetTPIK.tpikEntries.Remove(hashA2);
-            AssetTPIK.tpikEntries.Remove(hashA3);
-            AssetTPIK.tpikEntries.Remove(hashB1);
+            SceneStateService.Default.UnregisterPickupTypeEntries(hostA);
+            SceneStateService.Default.UnregisterPickupTypeEntries(hostB);
         }
     }
 
@@ -675,6 +675,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         const uint initialHash = 0x7A030001u;
         const uint leakedCheckHash = 0x7A030002u;
 
+        AssetHost tpikHost = null;
         try
         {
             var archive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
@@ -691,28 +692,27 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             };
             tpik.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(initialHash), ModelId = new AssetId(0x33330001u) });
 
-            var tpikHost = AssetHost.FromEvilHop(tpik, GameVersion.Incredibles, Platform.GameCube);
+            tpikHost = AssetHost.FromEvilHop(tpik, GameVersion.Incredibles, Platform.GameCube);
             assetRepository.AddHost(tpikHost);
-            Assert.True(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+            Assert.True(SceneStateService.Default.ContainsPickupTypeEntry(initialHash));
 
             // Fire HostAdded a second time for the same host without removing it first.
             assetRepository.ReplayExisting();
-            Assert.True(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+            Assert.True(SceneStateService.Default.ContainsPickupTypeEntry(initialHash));
 
             // Removing the host must unsubscribe the single active handler with no leaked previousHandler remaining.
             assetRepository.Remove(tpikHost.AssetID);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(initialHash));
 
             tpik.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(leakedCheckHash), ModelId = new AssetId(0x33330002u) });
             tpikHost.NotifyAssetChanged(false);
 
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(initialHash));
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(leakedCheckHash));
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(initialHash));
+            Assert.False(SceneStateService.Default.ContainsPickupTypeEntry(leakedCheckHash));
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(initialHash);
-            AssetTPIK.tpikEntries.Remove(leakedCheckHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikHost);
         }
     }
 }

@@ -680,15 +680,10 @@ public class RenderLoopOptimizationTests
         inPickup.Physical.TypeHash = tpikHash;
         var host = AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube);
 
-        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-        {
-            PickupHash = tpikHash,
-            Model = mainModelId,
-            PulseModel = pulseModelId,
-            ColorRed = 1f,
-            ColorGreen = 1f,
-            ColorBlue = 1f,
-        };
+        var tpikSource = new object();
+        SceneStateService.Default.RegisterPickupTypeEntries(
+            tpikSource,
+            [new PickupTypeRenderEntry(tpikHash, mainModelId, pulseModelId, 1f, 1f, 1f)]);
 
         try
         {
@@ -713,7 +708,7 @@ public class RenderLoopOptimizationTests
         }
         finally
         {
-            AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
