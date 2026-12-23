@@ -396,26 +396,20 @@ public sealed class EvilHopGameplayDynamicsTests
         var adapter = Assert.IsType<EvilHopInPickupDynaRenderAdapter>(
             DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, assetRenderer, null));
 
-        bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var previousEntry);
+        var tpikSource = new object();
         try
         {
             // Fallback 0.5f cube when TPIK entry is absent (unit cube [-0.5, 0.5] scaled by 0.5f => [-0.25, 0.25]).
-            AssetTPIK.tpikEntries.Remove(typeHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
             adapter.CalculateTransformation(renderer);
             BoundingBox fallbackBox = adapter.GetBoundingBox();
             Assert.Equal(-0.25f, fallbackBox.Minimum.X, 4);
             Assert.Equal(0.25f, fallbackBox.Maximum.X, 4);
 
             // Dual-model merged bounds, max LOD distance, and closest atomic raycast hit.
-            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
-            {
-                PickupHash = typeHash,
-                Model = primaryModelId,
-                PulseModel = pulseModelId,
-                ColorRed = 1f,
-                ColorGreen = 0.5f,
-                ColorBlue = 0.25f
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(typeHash, primaryModelId, pulseModelId, 1f, 0.5f, 0.25f)]);
 
             adapter.CalculateTransformation(renderer);
             BoundingBox mergedBox = adapter.GetBoundingBox();
@@ -437,10 +431,7 @@ public sealed class EvilHopGameplayDynamicsTests
         }
         finally
         {
-            if (hadPrevious)
-                AssetTPIK.tpikEntries[typeHash] = previousEntry;
-            else
-                AssetTPIK.tpikEntries.Remove(typeHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -479,27 +470,21 @@ public sealed class EvilHopGameplayDynamicsTests
         var adapter = Assert.IsType<EvilHopInPickupDynaRenderAdapter>(
             DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, assetRenderer, null));
 
-        bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var previousEntry);
+        var tpikSource = new object();
         try
         {
             // Non-null models with empty geometry do not fall back to the 0.5-scaled cube (matching Draw and GetIntersectionPosition).
-            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
-            {
-                PickupHash = typeHash,
-                Model = emptyPrimaryModelId,
-                PulseModel = emptyPulseModelId
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(typeHash, emptyPrimaryModelId, emptyPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
             Assert.Equal(default(BoundingBox), adapter.GetBoundingBox());
             Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(10f, 20f, 35f), new Vector3(0f, 0f, -1f))));
 
             // Null primary model paired with a valid pulse model uses the transformed pulse model bounds.
-            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
-            {
-                PickupHash = typeHash,
-                Model = 0u,
-                PulseModel = validPulseModelId
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(typeHash, 0u, validPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
             BoundingBox nullPrimaryPulseBox = adapter.GetBoundingBox();
             Assert.Equal(9f, nullPrimaryPulseBox.Minimum.X, 4);
@@ -510,12 +495,9 @@ public sealed class EvilHopGameplayDynamicsTests
             Assert.Equal(36f, nullPrimaryPulseBox.Maximum.Z, 4);
 
             // Non-null empty primary model paired with a valid pulse model also uses the transformed pulse model bounds.
-            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
-            {
-                PickupHash = typeHash,
-                Model = emptyPrimaryModelId,
-                PulseModel = validPulseModelId
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(typeHash, emptyPrimaryModelId, validPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
             BoundingBox emptyPrimaryPulseBox = adapter.GetBoundingBox();
             Assert.Equal(9f, emptyPrimaryPulseBox.Minimum.X, 4);
@@ -527,10 +509,7 @@ public sealed class EvilHopGameplayDynamicsTests
         }
         finally
         {
-            if (hadPrevious)
-                AssetTPIK.tpikEntries[typeHash] = previousEntry;
-            else
-                AssetTPIK.tpikEntries.Remove(typeHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -694,28 +673,22 @@ public sealed class EvilHopGameplayDynamicsTests
         Assert.Equal(string.Empty, AssetHostDisplayMetadata.FormatInfo(hosts[5].Host, FormatId));
         Assert.Equal("[0x20000007]", AssetHostDisplayMetadata.FormatInfo(hosts[6].Host, FormatId));
 
-        // INPickup: fallback to TypeHash when absent from AssetTPIK.tpikEntries, resolved Model when present.
+        // INPickup: fallback to TypeHash when absent from SceneStateService.Default, resolved Model when present.
         const uint typeHash = 0x20000004u;
         const uint resolvedModelId = 0x30000004u;
-        bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var previousEntry);
+        var tpikSource = new object();
         try
         {
-            AssetTPIK.tpikEntries.Remove(typeHash);
             Assert.Equal("game_object:IN_pickup [0x20000004]", AssetHostDisplayMetadata.FormatInfo(hosts[3].Host, FormatId));
 
-            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
-            {
-                PickupHash = typeHash,
-                Model = resolvedModelId
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(typeHash, resolvedModelId, 0u, 0f, 0f, 0f)]);
             Assert.Equal("game_object:IN_pickup [0x30000004]", AssetHostDisplayMetadata.FormatInfo(hosts[3].Host, FormatId));
         }
         finally
         {
-            if (hadPrevious)
-                AssetTPIK.tpikEntries[typeHash] = previousEntry;
-            else
-                AssetTPIK.tpikEntries.Remove(typeHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 }

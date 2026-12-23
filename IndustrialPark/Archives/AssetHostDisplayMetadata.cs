@@ -345,8 +345,8 @@ public static class AssetHostDisplayMetadata
     private static string FormatInPickupInfo(INPickupDynamicAsset inPickup, Func<uint, string> formatId)
     {
         uint typeHash = inPickup.Physical.TypeHash;
-        uint resolvedId = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var entry)
-            ? entry.Model
+        uint resolvedId = SceneStateService.Default.TryGetPickupType(typeHash, out var entry)
+            ? entry.ModelAssetId
             : typeHash;
         return $"game_object:IN_pickup {formatId(resolvedId)}";
     }

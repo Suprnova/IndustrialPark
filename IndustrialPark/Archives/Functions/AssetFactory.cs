@@ -26,6 +26,7 @@ internal sealed class TemplateBatchSuffixCursor
 public partial class AssetFactory
 {
     public static TemplateNameCase TemplateCase { get; set; } = TemplateNameCase.ScreamingSnake;
+    public static bool PersistentShinies { get; set; } = true;
 
     private static readonly ConcurrentDictionary<(TemplateNameCase Case, string Name), (string FormattedName, string Prefix, string FirstName)> FormattedTemplateNameCache = new();
 

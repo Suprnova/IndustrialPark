@@ -18,7 +18,7 @@ internal sealed class EvilHopMovePointTransformAdapter : EvilHopTransformAdapter
         this.movePoint = movePoint ?? throw new ArgumentNullException(nameof(movePoint));
     }
 
-    public override bool CanScale => movePoint.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints;
+    public override bool CanScale => movePoint.ArenaRadius > 0f && !SceneStateService.Default.DrawMovePointsAsPoints;
 
     public override Vector3 Position
     {
@@ -28,10 +28,10 @@ internal sealed class EvilHopMovePointTransformAdapter : EvilHopTransformAdapter
 
     public override Vector3 Scale
     {
-        get => new(movePoint.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints ? movePoint.ArenaRadius : 1f);
+        get => new(movePoint.ArenaRadius > 0f && !SceneStateService.Default.DrawMovePointsAsPoints ? movePoint.ArenaRadius : 1f);
         set
         {
-            if (movePoint.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints)
+            if (movePoint.ArenaRadius > 0f && !SceneStateService.Default.DrawMovePointsAsPoints)
                 movePoint.ArenaRadius = MathF.Max(MinMovePointArenaRadius, ResolveUniformScaleDelta(movePoint.ArenaRadius, value));
         }
     }

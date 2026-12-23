@@ -609,7 +609,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             archive.RemoveAsset(pickHost.AssetID);
             Assert.False(SceneStateService.Default.TryGetPickupModel(testPickHash, out _));
 
-            // 4. PickupTypes (Incredibles) -> EvilHop-backed, ArchiveSubscriber registers & unregisters AssetTPIK.tpikEntries.
+            // 4. PickupTypes (Incredibles) -> EvilHop-backed, ArchiveSubscriber registers & unregisters SceneStateService.Default pickup types.
             var incArchive = new Archive(
                 Platform.GameCube,
                 GameVersion.Incredibles,
@@ -638,11 +638,12 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
 
             Assert.True(tpikHost.IsEvilHopBacked);
             Assert.Null(tpikHost.LegacyAsset);
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(testTpikHash, out EntryTPIK registeredTpik));
-            Assert.Equal(testTpikModel, (uint)registeredTpik.Model);
+            Assert.True(SceneStateService.Default.TryGetPickupType(testTpikHash, out PickupTypeRenderEntry registeredTpik));
+            Assert.Equal(testTpikModel, registeredTpik.ModelAssetId);
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
 
             incArchive.RemoveAsset(tpikHost.AssetID);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
+            Assert.False(SceneStateService.Default.TryGetPickupType(testTpikHash, out _));
         }
         finally
         {

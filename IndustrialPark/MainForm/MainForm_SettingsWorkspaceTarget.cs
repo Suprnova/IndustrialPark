@@ -133,11 +133,11 @@ public partial class MainForm
 
         public bool DrawMvptsAsPoints
         {
-            get => AssetMVPT.DrawAllAsPoints;
+            get => SceneStateService.Default.DrawMovePointsAsPoints;
             set
             {
                 form.allMovePointsArePointsToolStripMenuItem.Checked = value;
-                AssetMVPT.DrawAllAsPoints = value;
+                SceneStateService.Default.DrawMovePointsAsPoints = value;
             }
         }
 
@@ -164,11 +164,11 @@ public partial class MainForm
 
         public bool PersistentShinies
         {
-            get => AssetPKUP.persistentShinies;
+            get => AssetFactory.PersistentShinies;
             set
             {
                 form.templatesPersistentShiniesToolStripMenuItem.Checked = value;
-                AssetPKUP.persistentShinies = value;
+                AssetFactory.PersistentShinies = value;
             }
         }
 

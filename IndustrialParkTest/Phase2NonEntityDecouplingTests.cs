@@ -649,22 +649,34 @@ public class Phase2NonEntityDecouplingTests
             Assert.True(ringAdapter.SpecialBlendMode(sharpRenderer));
 
             // 2. InPickup (both Model and PulseModel)
-            AssetTPIK.tpikEntries[pickupHashOpaque] = new EntryTPIK { PickupHash = pickupHashOpaque, Model = opaqueModelId, PulseModel = 0 };
-            AssetTPIK.tpikEntries[pickupHashTransparent] = new EntryTPIK { PickupHash = pickupHashTransparent, Model = opaqueModelId, PulseModel = transparentModelId };
-            AssetTPIK.tpikEntries[pickupHashMissing] = new EntryTPIK { PickupHash = pickupHashMissing, Model = missingModelId, PulseModel = 0 };
+            var tpikSource = new object();
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [
+                    new PickupTypeRenderEntry(pickupHashOpaque, opaqueModelId, 0u, 0f, 0f, 0f),
+                    new PickupTypeRenderEntry(pickupHashTransparent, opaqueModelId, transparentModelId, 0f, 0f, 0f),
+                    new PickupTypeRenderEntry(pickupHashMissing, missingModelId, 0u, 0f, 0f, 0f),
+                ]);
 
-            var inPickup = new EvilHop.Assets.INPickupDynamicAsset
+            try
             {
-                Id = new AssetId(0x6202u),
-                Name = "INPICKUP_BLEND"
-            };
-            var inPickupAdapter = new EvilHopInPickupDynaRenderAdapter(AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube), inPickup);
-            inPickup.Physical.TypeHash = pickupHashOpaque;
-            Assert.False(inPickupAdapter.SpecialBlendMode(sharpRenderer));
-            inPickup.Physical.TypeHash = pickupHashTransparent;
-            Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
-            inPickup.Physical.TypeHash = pickupHashMissing;
-            Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+                var inPickup = new EvilHop.Assets.INPickupDynamicAsset
+                {
+                    Id = new AssetId(0x6202u),
+                    Name = "INPICKUP_BLEND"
+                };
+                var inPickupAdapter = new EvilHopInPickupDynaRenderAdapter(AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube), inPickup);
+                inPickup.Physical.TypeHash = pickupHashOpaque;
+                Assert.False(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+                inPickup.Physical.TypeHash = pickupHashTransparent;
+                Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+                inPickup.Physical.TypeHash = pickupHashMissing;
+                Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+            }
+            finally
+            {
+                SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            }
 
             // 3. Teleport
             var teleport = new EvilHop.Assets.TeleportDynamicAsset
@@ -733,9 +745,6 @@ public class Phase2NonEntityDecouplingTests
         finally
         {
             SceneStateService.Default.RingModelAssetId = prevRingModelId;
-            AssetTPIK.tpikEntries.Remove(pickupHashOpaque);
-            AssetTPIK.tpikEntries.Remove(pickupHashTransparent);
-            AssetTPIK.tpikEntries.Remove(pickupHashMissing);
         }
     }
 

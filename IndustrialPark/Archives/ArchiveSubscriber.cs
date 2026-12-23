@@ -17,7 +17,6 @@ public class ArchiveSubscriber
     private readonly LayerRepository layerRepository;
     private readonly IArchiveHost host;
     private readonly Dictionary<uint, Action<bool>> globalTablePropertyHandlers = new();
-    private readonly Dictionary<uint, uint[]> registeredPickupTypeHashes = new();
     private bool preAssetsSubscriptionsRegistered;
     private HashSet<uint> suppressedRwtxAssetIdsDuringReplay;
 
@@ -200,8 +199,8 @@ public class ArchiveSubscriber
                 case PickupTableAsset:
                     SceneStateService.Default.UnregisterPickEntries(removedHost);
                     break;
-                case PickupTypesAsset tpik:
-                    UnregisterEvilHopTpikGlobalEntries(removedHost.AssetID, tpik);
+                case PickupTypesAsset:
+                    SceneStateService.Default.UnregisterPickupTypeEntries(removedHost);
                     break;
                 case LODTableAsset:
                     SceneStateService.Default.UnregisterLodEntries(removedHost);
@@ -232,71 +231,10 @@ public class ArchiveSubscriber
         if (globalTablePropertyHandlers.Remove(addedHost.AssetID, out Action<bool> previousHandler))
             addedHost.AssetPropertyChanged -= previousHandler;
 
-        ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
-        Action<bool> handler = _ => ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
+        SceneStateService.Default.RegisterPickupTypeEntries(addedHost, ToPickupTypeRenderEntries(tpik));
+        Action<bool> handler = _ => SceneStateService.Default.RegisterPickupTypeEntries(addedHost, ToPickupTypeRenderEntries(tpik));
         globalTablePropertyHandlers[addedHost.AssetID] = handler;
         addedHost.AssetPropertyChanged += handler;
-    }
-
-    private void ApplyEvilHopTpikEntries(uint hostAssetId, PickupTypesAsset tpik)
-    {
-        if (registeredPickupTypeHashes.TryGetValue(hostAssetId, out uint[] previousHashes))
-        {
-            foreach (uint previousHash in previousHashes)
-                AssetTPIK.tpikEntries.Remove(previousHash);
-        }
-
-        if (tpik?.Entries == null || tpik.Entries.Count == 0)
-        {
-            registeredPickupTypeHashes[hostAssetId] = Array.Empty<uint>();
-            return;
-        }
-
-        uint[] hashes = new uint[tpik.Entries.Count];
-        for (int i = 0; i < tpik.Entries.Count; i++)
-        {
-            PickupTypesAsset.Entry entry = tpik.Entries[i];
-            uint hash = entry.TypeHash.Value;
-            hashes[i] = hash;
-            AssetTPIK.tpikEntries[hash] = new EntryTPIK
-            {
-                PickupHash = hash,
-                Model = entry.ModelId.Value,
-                PulseModel = entry.PulseModelId.Value,
-                PulseTime = entry.PulseTime,
-                PulseAddScale = entry.PulseAddScale,
-                PulseMoveDown = entry.PulseMoveDown,
-                ColorRed = entry.ColorMultiplier.R,
-                ColorGreen = entry.ColorMultiplier.G,
-                ColorBlue = entry.ColorMultiplier.B,
-                Color = (uint)entry.Color,
-                FlyingSoundGroup = entry.FlyingSoundGroupId.Value,
-                PickupSoundGroup = entry.UsedSoundGroupId.Value,
-                DeniedSoundGroup = entry.CantUseSoundGroupId.Value,
-                HealthValue = entry.HealthGain,
-                PowerValue = entry.PowerGain,
-                SaveFlag = entry.SaveFlag,
-                BInitialized = (byte)entry.Initialized
-            };
-        }
-
-        registeredPickupTypeHashes[hostAssetId] = hashes;
-    }
-
-    private void UnregisterEvilHopTpikGlobalEntries(uint hostAssetId, PickupTypesAsset tpik)
-    {
-        if (registeredPickupTypeHashes.Remove(hostAssetId, out uint[] hashes))
-        {
-            foreach (uint hash in hashes)
-                AssetTPIK.tpikEntries.Remove(hash);
-            return;
-        }
-
-        if (tpik?.Entries == null)
-            return;
-
-        foreach (PickupTypesAsset.Entry entry in tpik.Entries)
-            AssetTPIK.tpikEntries.Remove(entry.TypeHash.Value);
     }
 
     private void RegisterEvilHopLodtGlobalEntries(AssetHost addedHost, LODTableAsset lodt)
@@ -325,6 +263,17 @@ public class ArchiveSubscriber
         pick?.Entries == null
             ? Array.Empty<PickupTableEntry>()
             : pick.Entries.Select(e => new PickupTableEntry(e.PickupHash, e.ModelId.Value));
+
+    internal static IEnumerable<PickupTypeRenderEntry> ToPickupTypeRenderEntries(PickupTypesAsset tpik) =>
+        tpik?.Entries == null
+            ? Array.Empty<PickupTypeRenderEntry>()
+            : tpik.Entries.Select(e => new PickupTypeRenderEntry(
+                e.TypeHash.Value,
+                e.ModelId.Value,
+                e.PulseModelId.Value,
+                e.ColorMultiplier.R,
+                e.ColorMultiplier.G,
+                e.ColorMultiplier.B));
 
     internal static IEnumerable<LodTableEntry> ToLodTableEntries(LODTableAsset lodt) =>
         lodt?.Entries == null

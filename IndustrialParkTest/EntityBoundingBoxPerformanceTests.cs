@@ -311,15 +311,12 @@ public class EntityBoundingBoxPerformanceTests
         var evilInPickupAdapter = new EvilHopInPickupDynaRenderAdapter(
             AssetHost.FromEvilHop(evilInPickup, GameVersion.Incredibles, Platform.GameCube), evilInPickup);
 
-        bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(tpikHash, out var previousEntry);
+        var tpikSource = new object();
         try
         {
-            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
-            {
-                PickupHash = tpikHash,
-                Model = pickupPrimaryModelId,
-                PulseModel = pickupPulseModelId
-            };
+            SceneStateService.Default.RegisterPickupTypeEntries(
+                tpikSource,
+                [new PickupTypeRenderEntry(tpikHash, pickupPrimaryModelId, pickupPulseModelId, 0f, 0f, 0f)]);
 
             for (int i = 0; i < 25; i++)
             {
@@ -358,10 +355,7 @@ public class EntityBoundingBoxPerformanceTests
         }
         finally
         {
-            if (hadPrevious)
-                AssetTPIK.tpikEntries[tpikHash] = previousEntry;
-            else
-                AssetTPIK.tpikEntries.Remove(tpikHash);
+            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 

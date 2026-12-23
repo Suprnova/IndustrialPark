@@ -155,10 +155,10 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 
     internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
     {
-        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
         {
-            AddReferencedModelId(modelIds, tpikEntry.Model);
-            AddReferencedModelId(modelIds, tpikEntry.PulseModel);
+            AddReferencedModelId(modelIds, tpikEntry.ModelAssetId);
+            AddReferencedModelId(modelIds, tpikEntry.PulseModelAssetId);
         }
     }
 
@@ -174,10 +174,10 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 
         RenderWareModelFile primaryModel = null;
         RenderWareModelFile pulseModel = null;
-        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
         {
-            primaryModel = ResolveModel(renderer, tpikEntry.Model);
-            pulseModel = ResolveModel(renderer, tpikEntry.PulseModel);
+            primaryModel = ResolveModel(renderer, tpikEntry.ModelAssetId);
+            pulseModel = ResolveModel(renderer, tpikEntry.PulseModelAssetId);
         }
 
         if (primaryModel == null && pulseModel == null)
@@ -215,20 +215,20 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
         if (renderer?.SceneState?.RenderBasedOnLodt ?? false)
         {
             float maxDistance = SharpRenderer.DefaultLODTDistance;
-            if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+            if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
             {
                 bool hasResolvedModel = false;
                 float resolvedMaxDistance = 0f;
 
-                if (ResolveModel(renderer, tpikEntry.Model) != null)
+                if (ResolveModel(renderer, tpikEntry.ModelAssetId) != null)
                 {
-                    resolvedMaxDistance = renderer.SceneState.GetMaxDistance(tpikEntry.Model);
+                    resolvedMaxDistance = renderer.SceneState.GetMaxDistance(tpikEntry.ModelAssetId);
                     hasResolvedModel = true;
                 }
 
-                if (ResolveModel(renderer, tpikEntry.PulseModel) != null)
+                if (ResolveModel(renderer, tpikEntry.PulseModelAssetId) != null)
                 {
-                    float pulseDistance = renderer.SceneState.GetMaxDistance(tpikEntry.PulseModel);
+                    float pulseDistance = renderer.SceneState.GetMaxDistance(tpikEntry.PulseModelAssetId);
                     resolvedMaxDistance = hasResolvedModel
                         ? MathF.Max(resolvedMaxDistance, pulseDistance)
                         : pulseDistance;
@@ -249,16 +249,16 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
     public override void Draw(SharpRenderer renderer)
     {
         bool drew = false;
-        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
         {
-            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.Model);
+            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.ModelAssetId);
             if (modelAdapter != null)
             {
                 modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, host.IsSelected);
                 drew = true;
             }
 
-            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel);
+            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModelAssetId);
             if (pulseAdapter != null)
             {
                 var color = new Vector4(tpikEntry.ColorRed, tpikEntry.ColorGreen, tpikEntry.ColorBlue, 1f);
@@ -272,17 +272,17 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
     }
 
     internal override ulong GetDrawPasses(SharpRenderer renderer) =>
-        AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry)
-            ? GetModelDrawPasses(renderer, tpikEntry.Model) |
-                (pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel)?.GetDrawPasses(renderer) ?? 0)
+        SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry)
+            ? GetModelDrawPasses(renderer, tpikEntry.ModelAssetId) |
+                (pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModelAssetId)?.GetDrawPasses(renderer) ?? 0)
             : 0;
 
     public override bool SpecialBlendMode(SharpRenderer renderer)
     {
-        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
         {
-            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.Model);
-            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel);
+            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.ModelAssetId);
+            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModelAssetId);
             if (modelAdapter != null || pulseAdapter != null)
             {
                 return (modelAdapter?.SpecialBlendMode(renderer) ?? false) ||
@@ -303,10 +303,10 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 
         RenderWareModelFile primaryModel = null;
         RenderWareModelFile pulseModel = null;
-        if (AssetTPIK.tpikEntries.TryGetValue(TypeHash, out var tpikEntry))
+        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
         {
-            primaryModel = ResolveModel(renderer, tpikEntry.Model);
-            pulseModel = ResolveModel(renderer, tpikEntry.PulseModel);
+            primaryModel = ResolveModel(renderer, tpikEntry.ModelAssetId);
+            pulseModel = ResolveModel(renderer, tpikEntry.PulseModelAssetId);
         }
 
         if (primaryModel == null && pulseModel == null)

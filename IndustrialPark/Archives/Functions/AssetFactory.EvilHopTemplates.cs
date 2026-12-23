@@ -2556,11 +2556,11 @@ public partial class AssetFactory
 
         switch (template)
         {
-            case AssetTemplate.Shiny_Red: pickupHash = 0x7C8AC53Eu; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Shiny_Yellow: pickupHash = 0xB3D6283Bu; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Shiny_Green: pickupHash = 0x079A0734u; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Shiny_Blue: pickupHash = 0x6D4A4181u; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Shiny_Purple: pickupHash = 0xFA607BCBu; persistent = AssetPKUP.persistentShinies; break;
+            case AssetTemplate.Shiny_Red: pickupHash = 0x7C8AC53Eu; persistent = PersistentShinies; break;
+            case AssetTemplate.Shiny_Yellow: pickupHash = 0xB3D6283Bu; persistent = PersistentShinies; break;
+            case AssetTemplate.Shiny_Green: pickupHash = 0x079A0734u; persistent = PersistentShinies; break;
+            case AssetTemplate.Shiny_Blue: pickupHash = 0x6D4A4181u; persistent = PersistentShinies; break;
+            case AssetTemplate.Shiny_Purple: pickupHash = 0xFA607BCBu; persistent = PersistentShinies; break;
             case AssetTemplate.Underwear: pickupHash = 0x28F55613u; break;
             case AssetTemplate.Spatula: pickupHash = 0x8BDFE8DDu; persistent = true; break;
             case AssetTemplate.Sock: pickupHash = 0x74B46F24u; persistent = true; break;
@@ -2570,17 +2570,17 @@ public partial class AssetFactory
             case AssetTemplate.Steering_Wheel: pickupHash = 0x4C67C832u; persistent = true; break;
             case AssetTemplate.Power_Crystal: pickupHash = 0xFE7A89BBu; persistent = true; break;
             case AssetTemplate.Smelly_Sundae: pickupHash = 0x6A779454u; break;
-            case AssetTemplate.Manliness_Red: pickupHash = 0x7C134517u; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Manliness_Yellow: pickupHash = 0xFA454C5Au; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Manliness_Green: pickupHash = 0xA869F4D9u; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Manliness_Blue: pickupHash = 0x7BB95F4Cu; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Manliness_Purple: pickupHash = 0x3C48E68Au; persistent = AssetPKUP.persistentShinies; break;
+            case AssetTemplate.Manliness_Red: pickupHash = 0x7C134517u; persistent = PersistentShinies; break;
+            case AssetTemplate.Manliness_Yellow: pickupHash = 0xFA454C5Au; persistent = PersistentShinies; break;
+            case AssetTemplate.Manliness_Green: pickupHash = 0xA869F4D9u; persistent = PersistentShinies; break;
+            case AssetTemplate.Manliness_Blue: pickupHash = 0x7BB95F4Cu; persistent = PersistentShinies; break;
+            case AssetTemplate.Manliness_Purple: pickupHash = 0x3C48E68Au; persistent = PersistentShinies; break;
             case AssetTemplate.Krabby_Patty: pickupHash = 0xACC4FBD1u; break;
             case AssetTemplate.Goofy_Goober_Token: pickupHash = 0x60F808B7u; persistent = true; break;
             case AssetTemplate.Treasure_Chest: pickupHash = 0xA613E48Au; persistent = true; break;
             case AssetTemplate.Nitro: pickupHash = 0x630BD71Au; flags = PickupAsset.Behavior.EnabledOnStart | PickupAsset.Behavior.ReappearAfterCollecting; break;
-            case AssetTemplate.Scooby_Snack: pickupHash = 0xA19FB2BCu; persistent = AssetPKUP.persistentShinies; break;
-            case AssetTemplate.Snack_Box: pickupHash = 0xBBE326ECu; persistent = AssetPKUP.persistentShinies; break;
+            case AssetTemplate.Scooby_Snack: pickupHash = 0xA19FB2BCu; persistent = PersistentShinies; break;
+            case AssetTemplate.Snack_Box: pickupHash = 0xBBE326ECu; persistent = PersistentShinies; break;
             case AssetTemplate.Save_Point: pickupHash = 0x3842735Cu; persistent = true; break;
             case AssetTemplate.Warp_Gate: pickupHash = 0xE16EE363u; persistent = true; pickupValue = 0; break;
             case AssetTemplate.Snack_Gate: pickupHash = 0x25E4C286u; persistent = true; pickupValue = 0; break;

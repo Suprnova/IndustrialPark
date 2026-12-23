@@ -117,13 +117,7 @@ public partial class MainForm
     private void templatesPersistentShiniesToolStripMenuItem_Click(object sender, EventArgs e)
     {
         templatesPersistentShiniesToolStripMenuItem.Checked = !templatesPersistentShiniesToolStripMenuItem.Checked;
-        AssetPKUP.persistentShinies = templatesPersistentShiniesToolStripMenuItem.Checked;
-    }
-
-    private void templatesChainPointMVPTsToolStripMenuItem_Click(object sender, EventArgs e)
-    {
-        templatesChainPointMVPTsToolStripMenuItem.Checked = !templatesChainPointMVPTsToolStripMenuItem.Checked;
-        AssetMVPT.chainPointMVPTs = templatesChainPointMVPTsToolStripMenuItem.Checked;
+        AssetFactory.PersistentShinies = templatesPersistentShiniesToolStripMenuItem.Checked;
     }
 
     private void manageUserTemplatesToolStripMenuItem_Click(object sender, EventArgs e)
