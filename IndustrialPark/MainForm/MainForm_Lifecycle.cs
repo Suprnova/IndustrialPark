@@ -278,6 +278,7 @@ public partial class MainForm
                     markerConnector = null;
                 }
             },
+            Program.DisposeSingletonForms,
             DisposeToolbarAssetTypeChooser,
             DiscordRPCController.CleanupResources
         ]);

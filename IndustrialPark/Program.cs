@@ -64,7 +64,7 @@ public static class Program
             return;
         }
 
-        Application.SetDefaultFont(new Font(new FontFamily("Microsoft Sans Serif"), 8.25f));
+        Application.SetDefaultFont(new Font("Microsoft Sans Serif", 8.25f));
 
         ArchiveHostDefaults.Current = WinFormsArchiveHost.Instance;
 
@@ -111,11 +111,33 @@ public static class Program
             return;
         }
 
-        ViewConfig = new ViewConfig();
-        ViewControls = new ViewControls();
-        AboutBox = new AboutBox();
-        UserTemplateManager = new UserTemplateManager();
-        Application.Run(MainForm);
+        try
+        {
+            ViewConfig = new ViewConfig();
+            ViewControls = new ViewControls();
+            AboutBox = new AboutBox();
+            UserTemplateManager = new UserTemplateManager();
+            Application.Run(MainForm);
+        }
+        finally
+        {
+            DisposeSingletonForms();
+        }
+    }
+
+    internal static IPSettings DeserializeSettingsOrDefault(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return new IPSettings();
+
+        try
+        {
+            return JsonConvert.DeserializeObject<IPSettings>(json) ?? new IPSettings();
+        }
+        catch (JsonException)
+        {
+            return new IPSettings();
+        }
     }
 
     private static IPSettings LoadSettingsFile()
@@ -124,7 +146,7 @@ public static class Program
         {
             try
             {
-                return JsonConvert.DeserializeObject<IPSettings>(File.ReadAllText(MainForm.PathToSettings));
+                return DeserializeSettingsOrDefault(File.ReadAllText(MainForm.PathToSettings));
             }
             catch
             {
@@ -133,9 +155,9 @@ public static class Program
         return new IPSettings();
     }
 
-    private static bool GetIsDarkMode(SystemColorMode ipLocalColorMode)
+    internal static bool ResolveIsDarkMode(SystemColorMode colorMode, Func<object> readAppsUseLightTheme)
     {
-        switch (ipLocalColorMode)
+        switch (colorMode)
         {
             case SystemColorMode.Dark:
                 return true;
@@ -143,12 +165,64 @@ public static class Program
                 return false;
         }
 
-        object value = Registry.GetValue(
-            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-            "AppsUseLightTheme",
-            1);
+        if (readAppsUseLightTheme == null)
+            return false;
 
-        return Convert.ToInt32(value) == 0;
+        object value;
+        try
+        {
+            value = readAppsUseLightTheme();
+        }
+        catch
+        {
+            return false;
+        }
+
+        return value switch
+        {
+            int intValue => intValue == 0,
+            uint uintValue => uintValue == 0,
+            long longValue => longValue == 0,
+            ulong ulongValue => ulongValue == 0,
+            short shortValue => shortValue == 0,
+            ushort ushortValue => ushortValue == 0,
+            byte byteValue => byteValue == 0,
+            sbyte sbyteValue => sbyteValue == 0,
+            _ => false
+        };
+    }
+
+    private static bool GetIsDarkMode(SystemColorMode ipLocalColorMode) =>
+        ResolveIsDarkMode(
+            ipLocalColorMode,
+            () => Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme",
+                1));
+
+    internal static void DisposeSingletonForms() =>
+        DisposeSingletonForms(onStepError: null);
+
+    internal static void DisposeSingletonForms(Action<Exception> onStepError)
+    {
+        MainFormStartupTeardownCoordinator.RunTeardown(
+        [
+            () => DisposeSingletonForm(ref ViewConfig),
+            () => DisposeSingletonForm(ref ViewControls),
+            () => DisposeSingletonForm(ref AboutBox),
+            () => DisposeSingletonForm(ref UserTemplateManager),
+            () => DisposeSingletonForm(ref BuildISO),
+            () => DisposeSingletonForm(ref AssetIDGenerator)
+        ],
+        onStepError: onStepError);
+    }
+
+    internal static void DisposeSingletonForm<T>(ref T form) where T : Form
+    {
+        T current = form;
+        form = null;
+        if (current != null && !current.IsDisposed)
+            current.Dispose();
     }
 
     public static string ResourcesFolder => Path.Combine(Application.StartupPath, "Resources");
