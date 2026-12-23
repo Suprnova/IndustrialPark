@@ -293,18 +293,6 @@ public sealed class ArchiveHipImportService
     public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps) =>
         MakeSimpHostsCore(models, visible, solid, ledgeGrabSimps);
 
-    public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
-    {
-        ArgumentNullException.ThrowIfNull(models);
-
-        var modelHosts = models.Select(m => assetRepository.TryGetHost(m.assetID, out var existing)
-            ? existing
-            : AssetHost.FromLegacy(m, session.Platform, m.alignment));
-        return MakeSimpHostsCore(modelHosts, visible, solid, ledgeGrabSimps)
-            .Select(host => host.LegacyAsset ?? AssetService.ConvertRecordToAsset(host.ToAssetRecord(session.Game, session.Platform), testBuild: false, out _, session.Game))
-            .ToList();
-    }
-
     public void MakePiptVcolors(List<Asset> models)
     {
         var piptHost = new TableAssetManager(session, assetRepository, layerRepository).GetPIPTHost(true);

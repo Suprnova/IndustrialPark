@@ -36,7 +36,6 @@ public sealed class GizmoDragSession
     public IReadOnlyList<IAssetTransformAdapter> CurrentlyMovingBoxes => snapshotStore.CurrentlyMovingBoxes;
     public IReadOnlyList<IAssetTransformAdapter> CurrentlyRotatingCameras => snapshotStore.CurrentlyRotatingCameras;
     public IReadOnlyList<AssetHost> DragDependentHosts => dependentHostTracker.DragDependentHosts;
-    public IReadOnlyList<Asset> DragDependentAssets => dependentHostTracker.DragDependentAssets;
 
     public IReadOnlyDictionary<AssetHost, Vector3> OriginalPositions => snapshotStore.OriginalPositions;
     public IReadOnlyDictionary<AssetHost, Vector3> OriginalRotationEulers => snapshotStore.OriginalRotationEulers;

@@ -105,12 +105,4 @@ public static class ScriptToTimerGroupConverter
         createdHosts.Insert(0, groupHost);
         return createdHosts;
     }
-
-    public static List<IndustrialPark.Assets.Asset> ConvertScriptHostToGroupOfTimers(AssetHost host, Platform platform, Func<uint, bool> exists)
-    {
-        var timerHosts = ConvertScriptHostToGroupOfTimerHosts(host, platform, exists);
-        return timerHosts
-            .Select(h => h.LegacyAsset ?? AssetService.ConvertRecordToAsset(h.ToAssetRecord(host.Game, platform), testBuild: false, out _, host.Game))
-            .ToList();
-    }
 }

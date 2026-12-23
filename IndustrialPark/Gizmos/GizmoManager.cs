@@ -49,7 +49,6 @@ public class GizmoManager
     public bool RotationGizmoLocalAxis { get; set; } = true;
     public bool IsMovingGizmo => dragSession.IsActive;
     public IReadOnlyList<AssetHost> DragDependentHosts => dragSession.DragDependentHosts;
-    public IReadOnlyList<Asset> DragDependentAssets => dragSession.DragDependentAssets;
 
     public Vector3 Grid
     {

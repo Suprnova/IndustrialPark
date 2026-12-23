@@ -25,7 +25,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     private readonly AssetSubscriptionCoordinator subscriptionCoordinator;
     private volatile IAssetRenderAdapter[] renderAdaptersSnapshot;
     private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
-    private volatile DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset> renderableAssetsCache;
     private int renderAdaptersVersion;
     private int jspNodeInfosVersion;
     private int renderAdapterLookupCount;
@@ -45,7 +44,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     internal int ModelAdapterLookupCount => modelRegistry.LookupCount;
     internal int JspNodeInfoLookupCount => Volatile.Read(ref jspNodeInfoLookupCount);
 
-    internal int RenderableAssetsSnapshotRebuilds { get; private set; }
     internal int RenderableJSPsSnapshotRebuilds => jspRegistry.RenderableJspsSnapshotRebuilds;
     internal int JspRenderAdaptersSnapshotRebuilds => jspRegistry.AdaptersSnapshotRebuilds;
 
@@ -97,9 +95,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         subscriptionCoordinator = new AssetSubscriptionCoordinator(this);
         renderAdaptersSnapshot = Array.Empty<IAssetRenderAdapter>();
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
-        renderableAssetsCache = new DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset>(
-            renderAdaptersSnapshot,
-            Array.Empty<IRenderableAsset>());
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
@@ -126,7 +121,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             renderAdapters[adapter.AssetID] = adapter;
             modelIndex.Update(adapter.AssetID, adapter, this);
             renderAdaptersSnapshot = null;
-            renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
         }
 
@@ -158,7 +152,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             {
                 modelIndex.Remove(assetID);
                 renderAdaptersSnapshot = null;
-                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }
@@ -192,7 +185,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 modelIndex.Remove(adapter.AssetID);
                 removed = current;
                 renderAdaptersSnapshot = null;
-                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }
@@ -352,7 +344,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             renderAdapters[bridge.AssetID] = bridge;
             modelIndex.Update(bridge.AssetID, bridge, this);
             renderAdaptersSnapshot = null;
-            renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
         }
 
@@ -390,7 +381,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             {
                 modelIndex.Remove(ra.assetID);
                 renderAdaptersSnapshot = null;
-                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }

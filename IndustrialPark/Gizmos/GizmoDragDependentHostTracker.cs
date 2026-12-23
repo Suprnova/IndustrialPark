@@ -23,11 +23,6 @@ internal sealed class GizmoDragDependentHostTracker
 
     public IReadOnlyList<AssetHost> DragDependentHosts => dragDependentHosts;
 
-    public IReadOnlyList<Asset> DragDependentAssets => dragDependentHosts
-        .Select(h => h.LegacyAsset)
-        .Where(a => a != null)
-        .ToList();
-
     public void Capture(
         GizmoDragSnapshotStore snapshots,
         Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<AssetHost>> collectDependentHosts,

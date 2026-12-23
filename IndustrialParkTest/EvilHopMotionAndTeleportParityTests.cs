@@ -138,7 +138,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         public List<LegacyAsset> RecalculatedAssets { get; } = [];
         public List<uint> RecalculatedAssetIds { get; } = [];
 
-        public void NotifyFogBackgroundColorChanged(AssetFOG fog) { }
         public void SetupAsset(LegacyAsset asset) { }
         public void RecalculateTransformation(LegacyAsset asset) => RecalculatedAssets.Add(asset);
         public void RecalculateTransformation(uint assetID) => RecalculatedAssetIds.Add(assetID);

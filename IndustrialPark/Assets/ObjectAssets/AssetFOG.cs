@@ -9,17 +9,8 @@ namespace IndustrialPark.Assets
 
         [Category(categoryName)]
         public AssetColor FogColor { get; set; }
-        private AssetColor _backgroundColor;
         [Category(categoryName)]
-        public AssetColor BackgroundColor
-        {
-            get => _backgroundColor;
-            set
-            {
-                _backgroundColor = value;
-                AssetServices.RenderInvalidator?.NotifyFogBackgroundColorChanged(this);
-            }
-        }
+        public AssetColor BackgroundColor { get; set; }
         [Category(categoryName)]
         public AssetSingle FogDensity { get; set; }
         [Category(categoryName)]
@@ -33,7 +24,7 @@ namespace IndustrialPark.Assets
 
         public AssetFOG(string assetName) : base(assetName, AssetType.Fog, BaseAssetType.Fog)
         {
-            _backgroundColor = new AssetColor();
+            BackgroundColor = new AssetColor();
             FogColor = new AssetColor();
             FogDensity = 1;
             StartDistance = 100;
@@ -42,7 +33,7 @@ namespace IndustrialPark.Assets
 
         public AssetFOG(AssetRecord record, EndianReader reader) : base(record, reader)
         {
-            _backgroundColor = reader.ReadColor();
+            BackgroundColor = reader.ReadColor();
             FogColor = reader.ReadColor();
             FogDensity = reader.ReadSingle();
             StartDistance = reader.ReadSingle();
@@ -55,7 +46,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
 
-            writer.WriteColor(_backgroundColor);
+            writer.WriteColor(BackgroundColor);
             writer.WriteColor(FogColor);
             writer.Write(FogDensity);
             writer.Write(StartDistance);
