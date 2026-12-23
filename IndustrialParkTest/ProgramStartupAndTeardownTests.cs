@@ -2,15 +2,14 @@ using IndustrialPark;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 
 namespace IndustrialParkTest;
 
-[CollectionDefinition("Program startup and teardown", DisableParallelization = true)]
-public class ProgramStartupAndTeardownCollection { }
-
-[Collection("Program startup and teardown")]
+[Collection("Asset reference display")]
 public class ProgramStartupAndTeardownTests
 {
     [Theory]
@@ -195,16 +194,19 @@ public class ProgramStartupAndTeardownTests
     [Fact]
     public void DisposeSingletonForm_SkipsAlreadyDisposedFormAndClearsField()
     {
-        var instance = new TrackingForm();
-        var form = instance;
-        form.Dispose();
-        Assert.True(form.IsDisposed);
-        Assert.Equal(1, instance.DisposeCalls);
+        RunOnSta(() =>
+        {
+            var instance = new TrackingForm();
+            var form = instance;
+            form.Dispose();
+            Assert.True(form.IsDisposed);
+            Assert.Equal(1, instance.DisposeCalls);
 
-        Program.DisposeSingletonForm(ref form);
+            Program.DisposeSingletonForm(ref form);
 
-        Assert.Null(form);
-        Assert.Equal(1, instance.DisposeCalls);
+            Assert.Null(form);
+            Assert.Equal(1, instance.DisposeCalls);
+        });
     }
 
     [Fact]
@@ -228,6 +230,32 @@ public class ProgramStartupAndTeardownTests
 
     private static T CreateUninitialized<T>() where T : class =>
         (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        Exception captured = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                captured = ex;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "Program startup/teardown STA test did not complete within timeout.");
+
+        if (captured != null)
+            ExceptionDispatchInfo.Capture(captured).Throw();
+    }
 
     private static void WithSavedSingletonForms(Action action)
     {
