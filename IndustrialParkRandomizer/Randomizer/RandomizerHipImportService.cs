@@ -1,3 +1,4 @@
+using EvilHop.Primitives;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -13,6 +14,8 @@ namespace IndustrialPark.Randomizer
     /// </summary>
     public sealed class RandomizerHipImportService
     {
+        private static readonly Dictionary<NpcType_BFBB, uint> BfbbNpcMinfHashes = BuildBfbbNpcMinfHashes();
+
         private readonly IRandomizerArchiveContext context;
 
         public RandomizerHipImportService(IRandomizerArchiveContext context)
@@ -22,11 +25,11 @@ namespace IndustrialPark.Randomizer
 
         public void ImportNpcFile(NpcType_BFBB npcType)
         {
-            if (context.ContainsAsset(new AssetID(npcType.ToString().Replace("sleepytime", "sleepy-time") + ".MINF")))
+            if (context.ContainsAsset(GetBfbbNpcMinfHash(npcType)))
                 return;
 
             string hipFileName = GetBfbbNpcHipFileName(npcType);
-            ProgImportHip(npcType.ToString().Contains("tiki") ? "Utility" : "Enemies", hipFileName);
+            ProgImportHip(IsBfbbTikiNpc(npcType) ? "Utility" : "Enemies", hipFileName);
         }
 
         public void ImportCrateType(EnemySupplyCrateType v, bool unimport)
@@ -208,7 +211,7 @@ namespace IndustrialPark.Randomizer
             foreach (NpcType_BFBB v in enemyVils)
             {
                 string hipFileName = GetBfbbNpcHipFileName(v);
-                string folderName = v.ToString().Contains("tiki") ? "Utility" : "Enemies";
+                string folderName = IsBfbbTikiNpc(v) ? "Utility" : "Enemies";
                 ProgUnimportHip(folderName, hipFileName);
             }
 
@@ -268,6 +271,37 @@ namespace IndustrialPark.Randomizer
                 context.RemoveIfContains(entry.AssetID);
             }
         }
+
+        internal static uint GetBfbbNpcMinfHash(NpcType_BFBB npcType)
+        {
+            if (BfbbNpcMinfHashes.TryGetValue(npcType, out uint hash))
+                return hash;
+
+            return BKDRHash.Calculate(npcType == NpcType_BFBB.robot_sleepytime_bind
+                ? "robot_sleepy-time_bind.MINF"
+                : npcType + ".MINF");
+        }
+
+        private static Dictionary<NpcType_BFBB, uint> BuildBfbbNpcMinfHashes()
+        {
+            var values = Enum.GetValues<NpcType_BFBB>();
+            var map = new Dictionary<NpcType_BFBB, uint>(values.Length);
+            foreach (var npcType in values)
+            {
+                string minfName = npcType == NpcType_BFBB.robot_sleepytime_bind
+                    ? "robot_sleepy-time_bind.MINF"
+                    : npcType + ".MINF";
+                map[npcType] = BKDRHash.Calculate(minfName);
+            }
+            return map;
+        }
+
+        private static bool IsBfbbTikiNpc(NpcType_BFBB npcType) => npcType is
+            NpcType_BFBB.tiki_wooden_bind or
+            NpcType_BFBB.tiki_lovey_dovey_bind or
+            NpcType_BFBB.tiki_thunder_bind or
+            NpcType_BFBB.tiki_stone_bind or
+            NpcType_BFBB.tiki_shhhh_bind;
 
         private static string GetBfbbNpcHipFileName(NpcType_BFBB npcType) => npcType switch
         {

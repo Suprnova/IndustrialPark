@@ -24,6 +24,7 @@ namespace IndustrialParkTest
             public List<AssetHost> CommittedHosts { get; } = new();
             public List<uint> RemovedAssetIds { get; } = new();
             public List<string> ImportedHipFiles { get; } = new();
+            public int ContainsAssetCallCount { get; private set; }
 
             public GameVersion Game { get; set; } = GameVersion.BFBB;
             public Platform Platform { get; set; } = Platform.GameCube;
@@ -39,7 +40,11 @@ namespace IndustrialParkTest
             public bool TryGetRemovableAssetIds(string hipFileName, out uint[] assetIds) =>
                 removableIdsByHip.TryGetValue(hipFileName, out assetIds);
 
-            public bool ContainsAsset(uint assetId) => hosts.ContainsKey(assetId);
+            public bool ContainsAsset(uint assetId)
+            {
+                ContainsAssetCallCount++;
+                return hosts.ContainsKey(assetId);
+            }
             public bool ContainsAssetWithType(AssetType assetType) => hosts.Values.Any(h => h.AssetType == assetType);
             public bool ContainsAssetWithType(AssetKind kind) => hosts.Values.Any(h => h.AssetKind == kind);
 
@@ -374,6 +379,153 @@ namespace IndustrialParkTest
             Assert.False(ctx.ContainsAsset(700u));
             Assert.True(ctx.ContainsAsset(701u));
             Assert.Equal([700u], ctx.RemovedAssetIds);
+        }
+
+        [Fact]
+        public void BfbbVillainPass_ShuffleVilTypes_KillKidsBeforeMutation_AndCreateKidsAfterMutation()
+        {
+            var ctx = new FakeRandomizerArchiveContext
+            {
+                Game = GameVersion.BFBB,
+                LevelName = "bc01",
+                Random = new Random(77)
+            };
+
+            uint tubeletMinf = BKDRHash.Calculate("tubelet_bind.MINF");
+            ctx.AddHost(MakeHost(new DispatcherAsset { Id = new AssetId(tubeletMinf), Name = "tubelet_bind.MINF" }));
+
+            var dog0 = new VillainAsset { Id = new AssetId(BKDRHash.Calculate("ARFDOG_NPC_01")), Name = "ARFDOG_NPC_01" };
+            var dog1 = new VillainAsset { Id = new AssetId(BKDRHash.Calculate("ARFDOG_NPC_010")), Name = "ARFDOG_NPC_010" };
+            var dog2 = new VillainAsset { Id = new AssetId(BKDRHash.Calculate("ARFDOG_NPC_011")), Name = "ARFDOG_NPC_011" };
+            ctx.AddHost(MakeHost(dog0));
+            ctx.AddHost(MakeHost(dog1));
+            ctx.AddHost(MakeHost(dog2));
+
+            var arfHostAsset = new VillainAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("ARF_NPC_01")),
+                Name = "ARF_NPC_01",
+                NpcModelId = new AssetId((uint)NpcType_BFBB.robot_arf_bind)
+            };
+            arfHostAsset.Links.Add(RandomizerEvilHopHelpers.CreateEvilLink(
+                BFBBEvent.SceneBegin,
+                BFBBEvent.ConnectToChild,
+                dog0.Id.Value));
+            var hamHostAsset = new VillainAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("HAM_NPC_01")),
+                Name = "HAM_NPC_01",
+                NpcModelId = new AssetId((uint)NpcType_BFBB.ham_bind)
+            };
+            ctx.AddHost(MakeHost(arfHostAsset));
+            ctx.AddHost(MakeHost(hamHostAsset));
+
+            var pass = new BfbbVillainPass(ctx, new RandomizerHipImportService(ctx));
+            bool changed = pass.ShuffleVilTypes(
+                [NpcType_BFBB.robot_arf_bind, NpcType_BFBB.ham_bind],
+                [NpcType_BFBB.tubelet_bind],
+                mixModels: false,
+                veryRandom: true,
+                enemies: true);
+
+            Assert.True(changed);
+            Assert.Contains(dog0.Id.Value, ctx.RemovedAssetIds);
+            Assert.Contains(dog1.Id.Value, ctx.RemovedAssetIds);
+            Assert.Contains(dog2.Id.Value, ctx.RemovedAssetIds);
+
+            Assert.Equal((uint)NpcType_BFBB.tubelet_bind, arfHostAsset.NpcModelId.Value);
+            Assert.Equal(tubeletMinf, arfHostAsset.Physical.ModelId.Value);
+            Assert.Equal((uint)NpcType_BFBB.tubelet_bind, hamHostAsset.NpcModelId.Value);
+            Assert.Equal(tubeletMinf, hamHostAsset.Physical.ModelId.Value);
+
+            // Both hosts received 2 newly created TubeletSlave children and 3 links per child (ConnectToChild, Off, On).
+            Assert.Equal(6, arfHostAsset.Links.Count);
+            Assert.Equal(6, hamHostAsset.Links.Count);
+            Assert.DoesNotContain(arfHostAsset.Links, l => l.DestinationAssetId.Value == dog0.Id.Value);
+            Assert.True(ctx.TryGetHost(BKDRHash.Calculate("ARF_NPC_01_SLAVE0"), out _));
+            Assert.True(ctx.TryGetHost(BKDRHash.Calculate("ARF_NPC_01_SLAVE1"), out _));
+            Assert.True(ctx.TryGetHost(BKDRHash.Calculate("HAM_NPC_01_SLAVE0"), out _));
+            Assert.True(ctx.TryGetHost(BKDRHash.Calculate("HAM_NPC_01_SLAVE1"), out _));
+
+            // ImportNpcFile should only check ContainsAsset once for the single distinct destination type.
+            Assert.Equal(1, ctx.ContainsAssetCallCount);
+        }
+
+        [Fact]
+        public void BfbbVillainPass_RandomizeEnemies_RespectsArfAndTubeletsAllowlists()
+        {
+            var settings = new RandomizerSettings
+            {
+                Enemy_Types = true,
+                Enemies_Allow_Any_Type = true
+            };
+            settings.EnemyProbabilities.Fodder = -1;
+            settings.EnemyProbabilities.Hammer = -1;
+            settings.EnemyProbabilities.Tartar = -1;
+            settings.EnemyProbabilities.GLove = -1;
+            settings.EnemyProbabilities.Chuck = -1;
+            settings.EnemyProbabilities.Monsoon = -1;
+            settings.EnemyProbabilities.Sleepytime = -1;
+            settings.EnemyProbabilities.Slick = -1;
+            settings.EnemyProbabilities.BombBot = -1;
+            settings.EnemyProbabilities.BzztBot = -1;
+            settings.EnemyProbabilities.ChompBot = -1;
+            settings.EnemyProbabilities.Arf = 1;
+            settings.EnemyProbabilities.Tubelets = -1;
+
+            var disallowedArfCtx = new FakeRandomizerArchiveContext { Game = GameVersion.BFBB, LevelName = "hb07" };
+            disallowedArfCtx.AddHost(MakeHost(new VillainAsset
+            {
+                Id = new AssetId(1001),
+                Name = "ARF_1",
+                NpcModelId = new AssetId((uint)NpcType_BFBB.robot_arf_bind)
+            }));
+            var disallowedArfPass = new BfbbVillainPass(disallowedArfCtx, new RandomizerHipImportService(disallowedArfCtx));
+            Assert.False(disallowedArfPass.RandomizeEnemies(settings));
+
+            settings.EnemyProbabilities.Arf = -1;
+            settings.EnemyProbabilities.Tubelets = 1;
+
+            var disallowedTubeletCtx = new FakeRandomizerArchiveContext { Game = GameVersion.BFBB, LevelName = "jf01" };
+            disallowedTubeletCtx.AddHost(MakeHost(new VillainAsset
+            {
+                Id = new AssetId(1002),
+                Name = "TUBE_1",
+                NpcModelId = new AssetId((uint)NpcType_BFBB.tubelet_bind)
+            }));
+            var disallowedTubeletPass = new BfbbVillainPass(disallowedTubeletCtx, new RandomizerHipImportService(disallowedTubeletCtx));
+            Assert.False(disallowedTubeletPass.RandomizeEnemies(settings));
+        }
+
+        [Fact]
+        public void RandomizerHipImportService_ImportNpcFile_UsesPrecomputedHashAndFolderRouting()
+        {
+            var ctx = new FakeRandomizerArchiveContext
+            {
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube
+            };
+            var service = new RandomizerHipImportService(ctx);
+
+            service.ImportNpcFile(NpcType_BFBB.robot_sleepytime_bind);
+            service.ImportNpcFile(NpcType_BFBB.tiki_wooden_bind);
+
+            Assert.Equal(2, ctx.ImportedHipFiles.Count);
+            Assert.EndsWith(System.IO.Path.Combine("Enemies", "sleepytime.HIP"), ctx.ImportedHipFiles[0]);
+            Assert.EndsWith(System.IO.Path.Combine("Utility", "tiki_wooden.HIP"), ctx.ImportedHipFiles[1]);
+
+            // When sleepy-time MINF exists, ImportNpcFile skips importing.
+            uint sleepyMinfId = BKDRHash.Calculate("robot_sleepy-time_bind.MINF");
+            ctx.AddHost(MakeHost(new DispatcherAsset { Id = new AssetId(sleepyMinfId), Name = "robot_sleepy-time_bind.MINF" }));
+            service.ImportNpcFile(NpcType_BFBB.robot_sleepytime_bind);
+            Assert.Equal(2, ctx.ImportedHipFiles.Count);
+
+            // Unmapped enum values fall back to BKDRHash.Calculate(npcType + ".MINF").
+            var unmapped = (NpcType_BFBB)0x12345678u;
+            uint unmappedMinfId = BKDRHash.Calculate(unmapped + ".MINF");
+            ctx.AddHost(MakeHost(new DispatcherAsset { Id = new AssetId(unmappedMinfId), Name = unmapped + ".MINF" }));
+            service.ImportNpcFile(unmapped);
+            Assert.Equal(2, ctx.ImportedHipFiles.Count);
         }
     }
 }
