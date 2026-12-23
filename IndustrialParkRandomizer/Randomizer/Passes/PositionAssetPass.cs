@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using static IndustrialPark.Randomizer.RandomizerHelper;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 
@@ -109,31 +110,6 @@ namespace IndustrialPark.Randomizer
             }
 
             markerId = 0;
-            return false;
-        }
-
-        private static bool TryGetPositionableHostPosition(AssetHost host, out Vector3 position)
-        {
-            if (host.IsEvilHopBacked)
-            {
-                if (host.TryGetEvilHopAsset(out MarkerAsset marker))
-                {
-                    position = marker.Position;
-                    return true;
-                }
-                if (host.TryGetEvilHopAsset(out PointerDynamicAsset pointer))
-                {
-                    position = pointer.Position;
-                    return true;
-                }
-                if (host.TryGetEvilHopAsset(out EvilEntityAsset entity))
-                {
-                    position = entity.Position;
-                    return true;
-                }
-            }
-
-            position = default;
             return false;
         }
 
