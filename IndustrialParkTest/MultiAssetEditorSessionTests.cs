@@ -356,19 +356,19 @@ public sealed class MultiAssetEditorSessionTests
 
         // Text input focused -> all shortcuts skipped.
         var textUndoArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-        Assert.False(AssetEditorManager.TryDispatchUndoRedoKeyDown(textUndoArgs, isTextInputFocused: true, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(textUndoArgs, isTextInputFocused: true, undoBuffer));
         Assert.False(textUndoArgs.Handled);
         Assert.False(textUndoArgs.SuppressKeyPress);
         Assert.Equal(0, action.UndoCount);
 
         var textRedoArgs = new KeyEventArgs(Keys.Control | Keys.Y);
-        Assert.False(AssetEditorManager.TryDispatchUndoRedoKeyDown(textRedoArgs, isTextInputFocused: true, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(textRedoArgs, isTextInputFocused: true, undoBuffer));
         Assert.False(textRedoArgs.Handled);
         Assert.Equal(0, action.RedoCount);
 
         // Ctrl+Z -> Undo (also works via HandleEditorKeyDown when editor is null).
         var undoArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-        AssetEditorManager.HandleEditorKeyDown(null, undoArgs, undoBuffer);
+        AssetEditorShortcutRouter.HandleEditorKeyDown(null, undoArgs, undoBuffer);
         Assert.True(undoArgs.Handled);
         Assert.True(undoArgs.SuppressKeyPress);
         Assert.Equal(1, action.UndoCount);
@@ -376,32 +376,32 @@ public sealed class MultiAssetEditorSessionTests
 
         // Ctrl+Y -> Redo.
         var redoYArgs = new KeyEventArgs(Keys.Control | Keys.Y);
-        Assert.True(AssetEditorManager.TryDispatchUndoRedoKeyDown(redoYArgs, isTextInputFocused: false, undoBuffer));
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(redoYArgs, isTextInputFocused: false, undoBuffer));
         Assert.True(redoYArgs.Handled);
         Assert.True(redoYArgs.SuppressKeyPress);
         Assert.Equal(1, action.RedoCount);
 
         // Undo again, then Ctrl+Shift+Z -> Redo.
-        Assert.True(AssetEditorManager.TryDispatchUndoRedoKeyDown(new KeyEventArgs(Keys.Control | Keys.Z), isTextInputFocused: false, undoBuffer));
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(new KeyEventArgs(Keys.Control | Keys.Z), isTextInputFocused: false, undoBuffer));
         Assert.Equal(2, action.UndoCount);
 
         var redoShiftZArgs = new KeyEventArgs(Keys.Control | Keys.Shift | Keys.Z);
-        Assert.True(AssetEditorManager.TryDispatchUndoRedoKeyDown(redoShiftZArgs, isTextInputFocused: false, undoBuffer));
+        Assert.True(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(redoShiftZArgs, isTextInputFocused: false, undoBuffer));
         Assert.True(redoShiftZArgs.Handled);
         Assert.True(redoShiftZArgs.SuppressKeyPress);
         Assert.Equal(2, action.RedoCount);
 
         // Already-handled, unrelated, and null-buffer cases are ignored.
         var handledArgs = new KeyEventArgs(Keys.Control | Keys.Z) { Handled = true };
-        Assert.False(AssetEditorManager.TryDispatchUndoRedoKeyDown(handledArgs, isTextInputFocused: false, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(handledArgs, isTextInputFocused: false, undoBuffer));
         Assert.Equal(2, action.UndoCount);
 
         var unrelatedArgs = new KeyEventArgs(Keys.Control | Keys.S);
-        Assert.False(AssetEditorManager.TryDispatchUndoRedoKeyDown(unrelatedArgs, isTextInputFocused: false, undoBuffer));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(unrelatedArgs, isTextInputFocused: false, undoBuffer));
         Assert.False(unrelatedArgs.Handled);
 
         var nullBufferArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-        Assert.False(AssetEditorManager.TryDispatchUndoRedoKeyDown(nullBufferArgs, isTextInputFocused: false, undoBuffer: null));
+        Assert.False(AssetEditorShortcutRouter.TryDispatchUndoRedoKeyDown(nullBufferArgs, isTextInputFocused: false, undoBuffer: null));
         Assert.False(nullBufferArgs.Handled);
     }
 

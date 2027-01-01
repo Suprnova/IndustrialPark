@@ -75,29 +75,29 @@ public sealed class AssetEditorHostMigrationTests
                 new TextAsset { Id = new AssetId(0x70000001u), Name = "EVIL_TEXT", Text = "Hello" },
                 GameVersion.BFBB,
                 Platform.GameCube);
-            using (var editor = AssetEditorManager.CreateAssetEditor(evilTextHost, null))
+            using (var editor = AssetEditorFactory.CreateAssetEditor(evilTextHost, null))
                 Assert.IsType<InternalTextEditor>(editor);
 
             var evilFlyHost = AssetHost.FromEvilHop(
                 new FlyAsset { Id = new AssetId(0x70000002u), Name = "EVIL_FLY" },
                 GameVersion.BFBB,
                 Platform.GameCube);
-            using (var editor = AssetEditorManager.CreateAssetEditor(evilFlyHost, null))
+            using (var editor = AssetEditorFactory.CreateAssetEditor(evilFlyHost, null))
                 Assert.IsType<InternalFlyEditor>(editor);
 
             var evilMarkerHost = AssetHost.FromEvilHop(
                 new MarkerAsset { Id = new AssetId(0x70000003u), Name = "EVIL_MRKR" },
                 GameVersion.BFBB,
                 Platform.GameCube);
-            using (var editor = AssetEditorManager.CreateAssetEditor(evilMarkerHost, null))
+            using (var editor = AssetEditorFactory.CreateAssetEditor(evilMarkerHost, null))
                 Assert.IsType<InternalAssetEditor>(editor);
 
             var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = "Legacy" };
-            using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube), null))
+            using (var editor = AssetEditorFactory.CreateAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube), null))
                 Assert.IsType<InternalTextEditor>(editor);
 
             var legacyFly = new AssetFLY("LEGACY_FLY");
-            using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyFly, Platform.GameCube), null))
+            using (var editor = AssetEditorFactory.CreateAssetEditor(AssetHost.FromLegacy(legacyFly, Platform.GameCube), null))
                 Assert.IsType<InternalFlyEditor>(editor);
         });
     }
