@@ -16,52 +16,131 @@ public static class ArchiveVerificationSnapshotCapturer
     public static ArchiveVerificationSnapshot Capture(
         Archive archive,
         IArchiveContext fallbackContext = null,
-        Func<uint, bool> hasReferencesTo = null)
+        Func<uint, bool> hasReferencesTo = null) =>
+        CaptureCore(archive, fallbackContext, hasReferencesTo, deferWorkerExecution: false);
+
+    /// <summary>
+    /// Captures a minimal UI-thread verification manifest without running EvilHop asset verification
+    /// or building <see cref="OpenArchiveReferenceIndex"/> synchronously.
+    /// </summary>
+    /// <remarks>
+    /// Concurrent-edit boundary: <c>AsyncProgressOperationHost</c> disables the active <c>ArchiveEditor</c>
+    /// while verification runs, whereas companion editor windows remain open. Flat <see cref="AssetHost"/>
+    /// arrays are captured on the UI thread so worker threads never enumerate <c>Program.ArchiveEditors</c>
+    /// or <c>Archive.Hosts</c>, and worker verification only reads captured state without mutating assets.
+    /// </remarks>
+    public static ArchiveVerificationSnapshot CaptureDeferred(
+        Archive archive,
+        IArchiveContext fallbackContext = null) =>
+        CaptureCore(archive, fallbackContext, hasReferencesTo: null, deferWorkerExecution: true);
+
+    private static ArchiveVerificationSnapshot CaptureCore(
+        Archive archive,
+        IArchiveContext fallbackContext,
+        Func<uint, bool> hasReferencesTo,
+        bool deferWorkerExecution)
     {
         ArgumentNullException.ThrowIfNull(archive);
 
         OpenArchiveReferenceIndex referenceIndex = null;
-        Func<uint, bool> effectiveHasReferences = hasReferencesTo ?? (id =>
+        Func<uint, bool> effectiveHasReferences = deferWorkerExecution
+            ? null
+            : hasReferencesTo ?? (id =>
+            {
+                referenceIndex ??= OpenArchiveReferenceIndex.Build(archive.Host?.Workspace);
+                return referenceIndex.HasReference(id);
+            });
+
+        AssetHost[] orderedHosts;
+        if (deferWorkerExecution)
         {
-            referenceIndex ??= OpenArchiveReferenceIndex.Build(archive.Host?.Workspace);
-            return referenceIndex.HasReference(id);
-        });
+            orderedHosts = CopyArchiveHosts(archive);
+        }
+        else
+        {
+            orderedHosts = archive.Hosts
+                .OrderBy(f => GetAssetTypeSortName(f.AssetType))
+                .ThenBy(f => f.AssetName)
+                .ToArray();
+        }
 
-        List<AssetHost> orderedHosts = archive.Hosts
-            .OrderBy(f => GetAssetTypeSortName(f.AssetType))
-            .ThenBy(f => f.AssetName)
-            .ToList();
+        var workspace = archive.Host?.Workspace;
+        List<Archive> openArchives = null;
+        int totalWorkspaceHostCount = 0;
+        if (workspace != null)
+        {
+            openArchives = new List<Archive>(4);
+            foreach (var openArchive in workspace.OpenArchives)
+            {
+                if (openArchive == null)
+                    continue;
+                openArchives.Add(openArchive);
+                totalWorkspaceHostCount += openArchive.AssetCount;
+            }
+        }
 
-        var orderedEntries = new List<ArchiveVerificationEntry>(orderedHosts.Count);
+        int knownCapacity = Math.Max(orderedHosts.Length, totalWorkspaceHostCount);
+        var orderedEntries = new List<ArchiveVerificationEntry>(orderedHosts.Length);
         var orderedRecords = new List<AssetRecord>();
-        var knownAssetIds = new HashSet<uint>(orderedHosts.Count);
-        var knownAssetNames = new Dictionary<uint, string>(orderedHosts.Count);
-        var referencedAssetIds = new HashSet<uint>();
+        var knownAssetIds = new HashSet<uint>(knownCapacity);
+        var knownAssetNames = new Dictionary<uint, string>(knownCapacity);
+        HashSet<uint> referencedAssetIds = deferWorkerExecution ? null : new HashSet<uint>();
+        bool needsReferenceIndex = false;
 
         foreach (AssetHost host in orderedHosts)
         {
             knownAssetIds.Add(host.AssetID);
             knownAssetNames[host.AssetID] = host.AssetName;
+            if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
+                needsReferenceIndex = true;
         }
 
-        // Capture known asset IDs from other open archives on the UI thread so worker verification
-        // never queries live Program.ArchiveEditors collections.
-        var workspace = archive.Host?.Workspace;
-        if (workspace != null)
+        // Capture known asset IDs (and flat workspace hosts when deferred) from open archives on the UI thread
+        // so worker verification never queries live Program.ArchiveEditors or Archive.Hosts collections.
+        AssetHost[] workspaceHosts = null;
+        if (openArchives != null)
         {
-            foreach (var openArchive in workspace.OpenArchives)
-            {
-                if (openArchive == null)
-                    continue;
+            AssetHost[] workspaceHostsBuffer = deferWorkerExecution && needsReferenceIndex && totalWorkspaceHostCount > 0
+                ? new AssetHost[totalWorkspaceHostCount]
+                : null;
+            int workspaceHostIndex = 0;
 
-                foreach (var openHost in openArchive.Hosts)
+            for (int a = 0; a < openArchives.Count; a++)
+            {
+                foreach (var openHost in openArchives[a].Hosts)
                 {
                     if (openHost == null)
                         continue;
                     knownAssetIds.Add(openHost.AssetID);
                     knownAssetNames.TryAdd(openHost.AssetID, openHost.AssetName);
+                    if (workspaceHostsBuffer != null)
+                    {
+                        if (workspaceHostIndex == workspaceHostsBuffer.Length)
+                            Array.Resize(ref workspaceHostsBuffer, workspaceHostsBuffer.Length * 2);
+                        workspaceHostsBuffer[workspaceHostIndex++] = openHost;
+                    }
                 }
             }
+
+            if (deferWorkerExecution)
+            {
+                if (workspaceHostsBuffer == null || workspaceHostIndex == 0)
+                {
+                    workspaceHosts = Array.Empty<AssetHost>();
+                }
+                else
+                {
+                    if (workspaceHostIndex != workspaceHostsBuffer.Length)
+                        Array.Resize(ref workspaceHostsBuffer, workspaceHostIndex);
+                    workspaceHosts = workspaceHostsBuffer;
+                }
+            }
+        }
+        else if (deferWorkerExecution)
+        {
+            workspaceHosts = needsReferenceIndex
+                ? OpenArchiveReferenceIndex.CaptureWorkspaceHosts(null)
+                : Array.Empty<AssetHost>();
         }
 
         // Also probe any referenced IDs via fallbackContext (for headless tests supplying a custom IArchiveContext).
@@ -89,35 +168,49 @@ public static class ArchiveVerificationSnapshotCapturer
         {
             if (host.IsEvilHopBacked && host.EvilHopAsset != null)
             {
-                evilHopVerificationService ??= new DefaultAssetVerificationService(
-                    new ArchiveVerificationService.SnapshotArchiveContext(knownAssetIds, knownAssetNames),
-                    static _ => false,
-                    archive.Game);
-                scratchDiagnostics ??= new List<string>();
-                scratchDiagnostics.Clear();
-
-                string[] capturedDiagnostics = null;
-                string failureMessage = null;
-                try
+                if (deferWorkerExecution)
                 {
-                    evilHopVerificationService.VerifyAsset(host.EvilHopAsset, scratchDiagnostics);
-                    if (scratchDiagnostics.Count > 0)
-                        capturedDiagnostics = scratchDiagnostics.ToArray();
+                    orderedEntries.Add(new ArchiveVerificationEntry
+                    {
+                        Kind = VerificationEntryKind.EvilHop,
+                        AssetID = host.AssetID,
+                        AssetType = host.AssetType,
+                        AssetName = host.AssetName,
+                        EvilHopAsset = host.EvilHopAsset
+                    });
                 }
-                catch (Exception e)
+                else
                 {
-                    failureMessage = e.Message;
-                }
+                    evilHopVerificationService ??= new DefaultAssetVerificationService(
+                        new ArchiveVerificationService.SnapshotArchiveContext(knownAssetIds, knownAssetNames),
+                        static _ => false,
+                        archive.Game);
+                    scratchDiagnostics ??= new List<string>();
+                    scratchDiagnostics.Clear();
 
-                orderedEntries.Add(new ArchiveVerificationEntry
-                {
-                    Kind = VerificationEntryKind.EvilHop,
-                    AssetID = host.AssetID,
-                    AssetType = host.AssetType,
-                    AssetName = host.AssetName,
-                    Diagnostics = capturedDiagnostics,
-                    FailureMessage = failureMessage
-                });
+                    string[] capturedDiagnostics = null;
+                    string failureMessage = null;
+                    try
+                    {
+                        evilHopVerificationService.VerifyAsset(host.EvilHopAsset, scratchDiagnostics);
+                        if (scratchDiagnostics.Count > 0)
+                            capturedDiagnostics = scratchDiagnostics.ToArray();
+                    }
+                    catch (Exception e)
+                    {
+                        failureMessage = e.Message;
+                    }
+
+                    orderedEntries.Add(new ArchiveVerificationEntry
+                    {
+                        Kind = VerificationEntryKind.EvilHop,
+                        AssetID = host.AssetID,
+                        AssetType = host.AssetType,
+                        AssetName = host.AssetName,
+                        Diagnostics = capturedDiagnostics,
+                        FailureMessage = failureMessage
+                    });
+                }
             }
             else if (!host.IsEvilHopBacked && host.LegacyAsset != null && TryCreateLightweightVerificationEntry(host, out ArchiveVerificationEntry lightweightEntry))
             {
@@ -137,7 +230,8 @@ public static class ArchiveVerificationSnapshotCapturer
                 });
             }
 
-            if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
+            if (!deferWorkerExecution &&
+                host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
             {
                 if (effectiveHasReferences(host.AssetID))
                     referencedAssetIds.Add(host.AssetID);
@@ -154,8 +248,35 @@ public static class ArchiveVerificationSnapshotCapturer
             KnownAssetIds = knownAssetIds,
             KnownAssetNames = knownAssetNames,
             ReferencedAssetIds = referencedAssetIds,
+            WorkspaceHosts = workspaceHosts,
+            EntriesRequireSorting = deferWorkerExecution,
             PreCapturedErrorsByRecordIndex = null
         };
+    }
+
+    private static AssetHost[] CopyArchiveHosts(Archive archive)
+    {
+        int count = archive.AssetCount;
+        if (count == 0)
+            return Array.Empty<AssetHost>();
+
+        var result = new AssetHost[count];
+        int index = 0;
+        foreach (AssetHost host in archive.Hosts)
+        {
+            if (host == null)
+                continue;
+
+            if (index == result.Length)
+                Array.Resize(ref result, result.Length * 2);
+            result[index++] = host;
+        }
+
+        if (index == 0)
+            return Array.Empty<AssetHost>();
+        if (index != result.Length)
+            Array.Resize(ref result, index);
+        return result;
     }
 
     private static bool TryCreateLightweightVerificationEntry(AssetHost host, out ArchiveVerificationEntry entry)

@@ -77,6 +77,9 @@ public class ArchiveTransformer
     public static ArchiveReportSnapshot CaptureReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null) =>
         ArchiveReportGenerator.CaptureReportSnapshot(archive, unsavedChanges, host);
 
+    public static ArchiveReportSnapshot CaptureDeferredReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null) =>
+        ArchiveReportGenerator.CaptureDeferredReportSnapshot(archive, unsavedChanges, host);
+
     public static string GenerateReportTxt(ArchiveReportSnapshot snapshot, CancellationToken cancellationToken = default) =>
         ArchiveReportGenerator.GenerateReportTxt(snapshot, cancellationToken);
 
@@ -91,6 +94,11 @@ public class ArchiveTransformer
         IArchiveContext fallbackContext = null,
         Func<uint, bool> hasReferencesTo = null) =>
         ArchiveVerificationService.CaptureVerificationSnapshot(archive, fallbackContext, hasReferencesTo);
+
+    public static ArchiveVerificationSnapshot CaptureDeferredVerificationSnapshot(
+        Archive archive,
+        IArchiveContext fallbackContext = null) =>
+        ArchiveVerificationService.CaptureDeferredVerificationSnapshot(archive, fallbackContext);
 
     public static string VerifyArchive(
         ArchiveVerificationSnapshot snapshot,
