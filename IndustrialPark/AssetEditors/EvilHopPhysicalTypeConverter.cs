@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -14,7 +15,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
     {
         public long Version { get; } = version;
         public ConcurrentDictionary<(Type InterfaceType, Type OwnerComponentType, AttributeFilterKey Filter), PropertyDescriptorCollection> Properties { get; } = new();
-        public ConcurrentDictionary<(PropertyDescriptorCollection BaseProperties, Type InterfaceType, uint HiddenRuleMask), PropertyDescriptorCollection> FilteredProperties { get; } = new();
+        public ConcurrentDictionary<(PropertyDescriptorCollection BaseProperties, FrozenSet<string> HiddenProperties), PropertyDescriptorCollection> FilteredProperties { get; } = new();
     }
 
     private static ConverterCache cache = new(AssetMetadataRegistry.Default.Version);
@@ -63,7 +64,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, key.OwnerComponentType, attrs),
             attributes);
 
-        return HideMissingFields(currentCache, baseProperties, interfaceType, context?.Instance);
+        return HideMissingFields(currentCache, baseProperties, ownerComponentType, context?.Instance);
     }
 
     /// <summary>
@@ -72,48 +73,54 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
     private static PropertyDescriptorCollection HideMissingFields(
         ConverterCache currentCache,
         PropertyDescriptorCollection baseProperties,
-        Type interfaceType,
+        Type ownerComponentType,
         object instance)
     {
-        uint hiddenRuleMask = GetHiddenRuleMask(interfaceType, instance);
-        if (hiddenRuleMask == 0)
+        FrozenSet<string> hiddenProperties = GetHiddenPhysicalProperties(ownerComponentType, instance);
+        if (hiddenProperties.Count == 0)
             return baseProperties;
 
         return currentCache.FilteredProperties.GetOrAdd(
-            (baseProperties, interfaceType, hiddenRuleMask),
-            static key => FilterProperties(key.BaseProperties, key.InterfaceType, key.HiddenRuleMask));
+            (baseProperties, hiddenProperties),
+            static key => FilterProperties(key.BaseProperties, key.HiddenProperties));
     }
 
-    private static uint GetHiddenRuleMask(Type interfaceType, object instance)
+    private static FrozenSet<string> GetHiddenPhysicalProperties(Type ownerComponentType, object instance)
     {
         if (instance is DynamicTypeDescriptor singleDescriptor)
-            return FormatProfileFieldPolicy.GetHiddenRuleMask(interfaceType, singleDescriptor.FormatProfile);
+        {
+            Type effectiveOwnerType = singleDescriptor.Component?.GetType() ?? ownerComponentType;
+            return FormatProfileFieldPolicy.GetHiddenPhysicalProperties(effectiveOwnerType, singleDescriptor.FormatProfile);
+        }
 
         if (instance is object[] selected)
         {
-            uint mask = 0;
+            FrozenSet<string> hidden = FrozenSet<string>.Empty;
             for (int i = 0; i < selected.Length; i++)
             {
                 if (selected[i] is DynamicTypeDescriptor descriptor)
-                    mask |= FormatProfileFieldPolicy.GetHiddenRuleMask(interfaceType, descriptor.FormatProfile);
+                {
+                    Type itemOwnerType = descriptor.Component?.GetType() ?? ownerComponentType;
+                    FrozenSet<string> itemHidden = FormatProfileFieldPolicy.GetHiddenPhysicalProperties(itemOwnerType, descriptor.FormatProfile);
+                    hidden = FormatProfileFieldPolicy.CombineHiddenProperties(hidden, itemHidden);
+                }
             }
 
-            return mask;
+            return hidden;
         }
 
-        return 0;
+        return FrozenSet<string>.Empty;
     }
 
     private static PropertyDescriptorCollection FilterProperties(
         PropertyDescriptorCollection baseProperties,
-        Type interfaceType,
-        uint hiddenRuleMask)
+        FrozenSet<string> hiddenProperties)
     {
         int count = baseProperties.Count;
         int keptCount = 0;
         for (int i = 0; i < count; i++)
         {
-            if (!FormatProfileFieldPolicy.IsHiddenByMask(interfaceType, baseProperties[i].Name, hiddenRuleMask))
+            if (!hiddenProperties.Contains(baseProperties[i].Name))
                 keptCount++;
         }
 
@@ -125,7 +132,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         for (int i = 0; i < count; i++)
         {
             PropertyDescriptor property = baseProperties[i];
-            if (!FormatProfileFieldPolicy.IsHiddenByMask(interfaceType, property.Name, hiddenRuleMask))
+            if (!hiddenProperties.Contains(property.Name))
                 filtered[index++] = property;
         }
 
@@ -183,7 +190,9 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
 
         foreach (Type iface in interfacesToScan)
         {
-            if (iface == typeof(EvilHop.Assets.Physical.IAsset) || iface == typeof(EvilHop.Assets.Physical.IBaseAsset))
+            if (iface == typeof(EvilHop.Assets.Physical.IAsset) ||
+                iface == typeof(EvilHop.Assets.Physical.IBaseAsset) ||
+                iface == typeof(EvilHop.Assets.Physical.IDynamicAsset))
                 continue;
 
             AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(iface);

@@ -30,8 +30,8 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (item is GenericAssetDataContainer gadc)
             gadc.SetDynamicProperties(dt);
 
-        uint hiddenRuleMask = IndustrialPark.FormatProfileFieldPolicy.GetHiddenRuleMask(itemType, profile);
-        if (hiddenRuleMask != 0)
+        System.Collections.Frozen.FrozenSet<string> hiddenProperties = IndustrialPark.FormatProfileFieldPolicy.GetHiddenProperties(itemType, profile);
+        if (hiddenProperties.Count > 0)
         {
             PropertyDescriptorCollection properties = dt.Properties;
             int count = properties.Count;
@@ -40,7 +40,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             for (int i = 0; i < count; i++)
             {
                 PropertyDescriptor property = properties[i];
-                if (!IndustrialPark.FormatProfileFieldPolicy.IsHiddenByMask(itemType, property.Name, hiddenRuleMask))
+                if (!hiddenProperties.Contains(property.Name))
                     filtered[keptCount++] = property;
             }
 

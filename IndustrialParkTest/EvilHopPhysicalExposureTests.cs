@@ -205,6 +205,83 @@ public sealed class EvilHopPhysicalExposureTests
     }
 
     [Fact]
+    public void ReflectionSweep_AllConcreteDynamicAssetTypes_AutoExposeTypedPhysicalUnderDynamicCategoryAndHideIDynamicAssetOnly()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        Type[] concreteDynamicTypes = typeof(DynamicAsset).Assembly
+            .GetTypes()
+            .Where(t => !t.IsAbstract && typeof(DynamicAsset).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(125, concreteDynamicTypes.Length);
+
+        var exposedTypes = new List<Type>();
+        var hiddenTypes = new List<Type>();
+
+        foreach (Type dynamicType in concreteDynamicTypes)
+        {
+            DynamicAsset instance = dynamicType == typeof(GenericDynamicAsset)
+                ? new GenericDynamicAsset(default)
+                : (DynamicAsset)Activator.CreateInstance(dynamicType);
+            Assert.NotNull(instance);
+
+            PropertyDescriptor typeLevelPhysical = TypeDescriptor.GetProperties(dynamicType)[nameof(EvilAsset.Physical)];
+            Assert.NotNull(typeLevelPhysical);
+
+            bool expectExposed = EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(
+                dynamicType,
+                typeLevelPhysical.PropertyType,
+                AssetMetadataRegistry.Default);
+
+            DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(instance);
+            PropertyDescriptor wrappedPhysical = TypeDescriptor.GetProperties(wrapped)[nameof(EvilAsset.Physical)];
+
+            if (expectExposed)
+            {
+                Assert.NotEqual(typeof(Physical.IDynamicAsset), typeLevelPhysical.PropertyType);
+                Assert.True(typeLevelPhysical.IsBrowsable, $"{dynamicType.Name}.Physical should be auto-exposed.");
+                Assert.Equal("Dynamic", typeLevelPhysical.Category);
+                Assert.IsType<EvilHopPhysicalTypeConverter>(typeLevelPhysical.Converter);
+
+                Assert.NotNull(wrappedPhysical);
+                Assert.True(wrappedPhysical.IsBrowsable);
+                Assert.Equal("Dynamic", wrappedPhysical.Category);
+                Assert.IsType<EvilHopPhysicalTypeConverter>(wrappedPhysical.Converter);
+
+                PropertyDescriptorCollection subProps = wrappedPhysical.Converter.GetProperties(
+                    new SimpleContext(wrapped, wrappedPhysical),
+                    wrappedPhysical.GetValue(instance),
+                    [BrowsableAttribute.Yes]);
+
+                Assert.NotEmpty(subProps);
+                Assert.Null(subProps[nameof(Physical.IDynamicAsset.Kind)]);
+                Assert.Null(subProps[nameof(Physical.IDynamicAsset.Version)]);
+                Assert.Null(subProps[nameof(Physical.IDynamicAsset.Handle)]);
+
+                foreach (PropertyDescriptor subProp in subProps)
+                {
+                    Assert.True(subProp.IsBrowsable, $"{dynamicType.Name}.Physical.{subProp.Name} should be browsable.");
+                    Assert.False(subProp.IsReadOnly, $"{dynamicType.Name}.Physical.{subProp.Name} should be writable.");
+                }
+
+                exposedTypes.Add(dynamicType);
+            }
+            else
+            {
+                Assert.Equal(typeof(Physical.IDynamicAsset), typeLevelPhysical.PropertyType);
+                Assert.False(typeLevelPhysical.IsBrowsable, $"{dynamicType.Name}.Physical should remain hidden.");
+                Assert.Null(wrappedPhysical);
+                hiddenTypes.Add(dynamicType);
+            }
+        }
+
+        Assert.Equal(114, exposedTypes.Count);
+        Assert.Equal(11, hiddenTypes.Count);
+    }
+
+    [Fact]
     public void RepresentativeNonEntityTypes_PhysicalPropertiesSupportGetValueAndSetValueRoundTrips()
     {
         AssetMetadataRegistration.EnsureRegistered();
@@ -549,8 +626,10 @@ public sealed class EvilHopPhysicalExposureTests
         Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(SurfaceAsset), AssetMetadataRegistry.Default));
         Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IAsset), AssetMetadataRegistry.Default));
         Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IBaseAsset), AssetMetadataRegistry.Default));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(GenericDynamicAsset), typeof(Physical.IDynamicAsset), AssetMetadataRegistry.Default));
         Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IAsset), null));
         Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.IBaseAsset), null));
+        Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(GenericDynamicAsset), typeof(Physical.IDynamicAsset), null));
 
         Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), AssetMetadataRegistry.Default));
         Assert.True(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(typeof(SurfaceAsset), typeof(Physical.ISurfaceAsset), AssetMetadataRegistry.Default));

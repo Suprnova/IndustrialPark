@@ -21,8 +21,14 @@ public sealed class FormatProfileFieldPolicyTests
     private static readonly FormatProfile BaseProfile =
         Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
 
+    private static readonly FormatProfile N100FProfile =
+        Serializer.Create(GameVersion.N100F, Platform.GameCube).Profile;
+
     private static readonly FormatProfile IncrediblesProfile =
         Serializer.Create(GameVersion.Incredibles, Platform.GameCube).Profile;
+
+    private static readonly FormatProfile ROTUProfile =
+        Serializer.Create(GameVersion.ROTU, Platform.GameCube).Profile;
 
     private sealed class TestTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor) : ITypeDescriptorContext
     {
@@ -34,14 +40,16 @@ public sealed class FormatProfileFieldPolicyTests
         public void OnComponentChanged() { }
     }
 
-    public static TheoryData<string, Func<FormatProfile, FormatProfile>, Func<FormatProfile, FormatProfile>, Func<object>, bool, string[]> PolicyTableRows()
+    public static TheoryData<string, Func<FormatProfile>, Func<FormatProfile, FormatProfile>, Func<FormatProfile, FormatProfile>, Func<object>, bool, string[]> PolicyTableRows()
     {
         string[] environmentHidden = typeof(EnvironmentAsset)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(p => p.Name)
             .Where(name => name != nameof(EnvironmentAsset.BspId) &&
                            name != nameof(EnvironmentAsset.StartCameraId) &&
-                           name != nameof(EnvironmentAsset.Physical))
+                           name != nameof(EnvironmentAsset.Physical) &&
+                           name != nameof(EnvironmentAsset.MinBounds) &&
+                           name != nameof(EnvironmentAsset.MaxBounds))
             .ToArray();
 
         string[] npcHidden = typeof(NPCAsset)
@@ -50,10 +58,11 @@ public sealed class FormatProfileFieldPolicyTests
             .Where(name => name != nameof(NPCAsset.Physical))
             .ToArray();
 
-        return new TheoryData<string, Func<FormatProfile, FormatProfile>, Func<FormatProfile, FormatProfile>, Func<object>, bool, string[]>
+        return new TheoryData<string, Func<FormatProfile>, Func<FormatProfile, FormatProfile>, Func<FormatProfile, FormatProfile>, Func<object>, bool, string[]>
         {
             {
                 nameof(FormatProfile.TimerHasRandomRange),
+                static () => BaseProfile,
                 static p => p with { TimerHasRandomRange = false },
                 static p => p with { TimerHasRandomRange = true },
                 static () => new TimerAsset(),
@@ -62,6 +71,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.SurfaceHasDamageFields),
+                static () => BaseProfile,
                 static p => p with { SurfaceHasDamageFields = false },
                 static p => p with { SurfaceHasDamageFields = true },
                 static () => new SurfaceAsset(),
@@ -70,6 +80,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.VillainHasTaskWidgetSecondId),
+                static () => BaseProfile,
                 static p => p with { VillainHasTaskWidgetSecondId = false },
                 static p => p with { VillainHasTaskWidgetSecondId = true },
                 static () => new VillainAsset(),
@@ -78,6 +89,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.DestructibleObjectHasSwapEffects),
+                static () => BaseProfile,
                 static p => p with { DestructibleObjectHasSwapEffects = false },
                 static p => p with { DestructibleObjectHasSwapEffects = true },
                 static () => new DestructibleObjectAsset(),
@@ -90,6 +102,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.BoulderHasSoundFalloff),
+                static () => BaseProfile,
                 static p => p with { BoulderHasSoundFalloff = false },
                 static p => p with { BoulderHasSoundFalloff = true },
                 static () => new BoulderAsset(),
@@ -102,6 +115,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 $"{nameof(FormatProfile.EntityHasExtendedFields)}.EntityAsset",
+                static () => BaseProfile,
                 static p => p with { EntityHasExtendedFields = false },
                 static p => p with { EntityHasExtendedFields = true },
                 static () => new SimpleObjectAsset(),
@@ -110,6 +124,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 $"{nameof(FormatProfile.EntityHasExtendedFields)}.Physical",
+                static () => BaseProfile,
                 static p => p with { EntityHasExtendedFields = false },
                 static p => p with { EntityHasExtendedFields = true },
                 static () => new SimpleObjectAsset(),
@@ -122,6 +137,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.TriggerHasDirectionAndFlags),
+                static () => BaseProfile,
                 static p => p with { TriggerHasDirectionAndFlags = false },
                 static p => p with { TriggerHasDirectionAndFlags = true },
                 static () => new TriggerAsset(),
@@ -130,6 +146,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.CameraHasExtendedFields),
+                static () => BaseProfile,
                 static p => p with { CameraHasExtendedFields = false },
                 static p => p with { CameraHasExtendedFields = true },
                 static () => new StaticCameraAsset(),
@@ -144,6 +161,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.EnvironmentHasExtendedFields),
+                static () => IncrediblesProfile,
                 static p => p with { EnvironmentHasExtendedFields = false },
                 static p => p with { EnvironmentHasExtendedFields = true },
                 static () => new EnvironmentAsset(),
@@ -152,6 +170,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.PickupTypesHasPulseFields),
+                static () => IncrediblesProfile,
                 static p => p with { PickupTypesHasPulseFields = false },
                 static p => p with { PickupTypesHasPulseFields = true },
                 static () => new PickupTypesAsset.Entry(),
@@ -166,6 +185,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 $"{nameof(FormatProfile.UIHasForceAlphaWrite)}.UIBox",
+                static () => IncrediblesProfile,
                 static p => p with { UIHasForceAlphaWrite = false },
                 static p => p with { UIHasForceAlphaWrite = true },
                 static () => new UIBoxDynamicAsset(),
@@ -174,6 +194,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 $"{nameof(FormatProfile.UIHasForceAlphaWrite)}.UIImage",
+                static () => IncrediblesProfile,
                 static p => p with { UIHasForceAlphaWrite = false },
                 static p => p with { UIHasForceAlphaWrite = true },
                 static () => new UIImageDynamicAsset(),
@@ -182,6 +203,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.FlameEmitterHasSound),
+                static () => IncrediblesProfile,
                 static p => p with { FlameEmitterHasSound = false },
                 static p => p with { FlameEmitterHasSound = true },
                 static () => new FlameEmitterDynamicAsset(),
@@ -190,6 +212,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.AnimationTableHasStateSpeed),
+                static () => BaseProfile,
                 static p => p with { AnimationTableHasStateSpeed = false },
                 static p => p with { AnimationTableHasStateSpeed = true },
                 static () => new AnimationTableAsset.State(),
@@ -198,6 +221,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 nameof(FormatProfile.NPCHasExtendedFields),
+                static () => N100FProfile,
                 static p => p with { NPCHasExtendedFields = false },
                 static p => p with { NPCHasExtendedFields = true },
                 static () => new NPCAsset(),
@@ -206,6 +230,7 @@ public sealed class FormatProfileFieldPolicyTests
             },
             {
                 $"{nameof(FormatProfile.NPCHasExtendedFields)}.Physical",
+                static () => N100FProfile,
                 static p => p with { NPCHasExtendedFields = false },
                 static p => p with { NPCHasExtendedFields = true },
                 static () => new NPCAsset(),
@@ -219,6 +244,7 @@ public sealed class FormatProfileFieldPolicyTests
     [MemberData(nameof(PolicyTableRows))]
     public void PolicyTable_FlagOffHidesAndFlagOnShows_EveryRow(
         string _,
+        Func<FormatProfile> getBaseProfile,
         Func<FormatProfile, FormatProfile> disableFlag,
         Func<FormatProfile, FormatProfile> enableFlag,
         Func<object> createTarget,
@@ -227,8 +253,9 @@ public sealed class FormatProfileFieldPolicyTests
     {
         // Arrange
         object target = createTarget();
-        FormatProfile offProfile = disableFlag(BaseProfile);
-        FormatProfile onProfile = enableFlag(BaseProfile);
+        FormatProfile baseProfile = getBaseProfile();
+        FormatProfile offProfile = disableFlag(baseProfile);
+        FormatProfile onProfile = enableFlag(baseProfile);
 
         // Act
         PropertyDescriptorCollection offProps = GetTargetProperties(target, offProfile, isPhysical);
@@ -639,8 +666,8 @@ public sealed class FormatProfileFieldPolicyTests
             PulseTime = 2.25f,
             PulseAddScale = 0.5f
         };
-        FormatProfile offProfile = BaseProfile with { PickupTypesHasPulseFields = false };
-        FormatProfile onProfile = BaseProfile with { PickupTypesHasPulseFields = true };
+        FormatProfile offProfile = IncrediblesProfile with { PickupTypesHasPulseFields = false };
+        FormatProfile onProfile = IncrediblesProfile with { PickupTypesHasPulseFields = true };
 
         // Act
         object wrappedOff = CollectionEditorCoordinator.WrapItemIfNeeded(entry, isGenericAssetData: false, offProfile);
@@ -674,48 +701,159 @@ public sealed class FormatProfileFieldPolicyTests
     }
 
     [Fact]
-    public void FormatProfileFieldPolicy_BitmaskHelpers_MatchPolicyAndHandleNullInputs()
+    public void FormatProfileFieldPolicy_FieldPathsLookups_MatchPolicyAndHandleEdgeCases()
     {
-        Assert.InRange(FormatProfileFieldPolicy.RuleCount, 1, FormatProfileFieldPolicy.MaxRulesForBitmask);
+        FormatProfile platformlessProfile = BaseProfile with { Platform = null };
 
+        // Null inputs, platform-less profiles, non-Asset types, and unsupported profiles hide nothing
         Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(null, BaseProfile));
         Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(SimpleObjectAsset), null));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(SimpleObjectAsset), platformlessProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(Physical.IEntity), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(string), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(PickupTypesAsset), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(PickupTypesAsset.Entry), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(UIBoxDynamicAsset), BaseProfile));
+
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(null, BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(SimpleObjectAsset), null));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(SimpleObjectAsset), platformlessProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(Physical.IEntity), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(PickupTypesAsset.Entry), IncrediblesProfile));
+        Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(UIBoxDynamicAsset), BaseProfile));
+
         Assert.False(FormatProfileFieldPolicy.IsHidden(null, nameof(EntityAsset.ColorMultiplier), BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(SimpleObjectAsset), null, BaseProfile));
         Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), null));
-        Assert.Equal(0u, FormatProfileFieldPolicy.GetHiddenRuleMask(null, BaseProfile));
-        Assert.Equal(0u, FormatProfileFieldPolicy.GetHiddenRuleMask(typeof(SimpleObjectAsset), null));
-        Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(null, nameof(EntityAsset.ColorMultiplier), 1u));
-        Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), 0u));
+        Assert.False(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(typeof(SimpleObjectAsset), null, BaseProfile));
+        Assert.False(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(typeof(SimpleObjectAsset), nameof(Physical.IEntity.SurfaceId), null));
 
         foreach (var row in PolicyTableRows())
         {
-            Func<FormatProfile, FormatProfile> disableFlag = row.Data.Item2;
-            Func<FormatProfile, FormatProfile> enableFlag = row.Data.Item3;
-            object target = row.Data.Item4();
-            bool isPhysical = row.Data.Item5;
-            string[] expectedProperties = row.Data.Item6;
+            FormatProfile baseProfile = row.Data.Item2();
+            Func<FormatProfile, FormatProfile> disableFlag = row.Data.Item3;
+            Func<FormatProfile, FormatProfile> enableFlag = row.Data.Item4;
+            object target = row.Data.Item5();
+            bool isPhysical = row.Data.Item6;
+            string[] expectedProperties = row.Data.Item7;
 
-            Type ownerType = isPhysical
-                ? TypeDescriptor.GetProperties(target.GetType())[nameof(EvilAsset.Physical)]!.PropertyType
-                : target.GetType();
-            FormatProfile offProfile = disableFlag(BaseProfile);
-            FormatProfile onProfile = enableFlag(BaseProfile);
+            Type ownerType = target.GetType();
+            FormatProfile offProfile = disableFlag(baseProfile);
+            FormatProfile onProfile = enableFlag(baseProfile);
 
-            uint offMask = FormatProfileFieldPolicy.GetHiddenRuleMask(ownerType, offProfile);
-            uint onMask = FormatProfileFieldPolicy.GetHiddenRuleMask(ownerType, onProfile);
-
-            Assert.NotEqual(0u, offMask);
-            Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(ownerType, offProfile));
-            Assert.Equal(FormatProfileFieldPolicy.HidesAnyProperty(ownerType, onProfile), onMask != 0u);
-
-            foreach (string propertyName in expectedProperties)
+            if (isPhysical)
             {
-                Assert.True(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, offProfile));
-                Assert.True(FormatProfileFieldPolicy.IsHiddenByMask(ownerType, propertyName, offMask));
-                Assert.False(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, onProfile));
-                Assert.False(FormatProfileFieldPolicy.IsHiddenByMask(ownerType, propertyName, onMask));
+                Assert.True(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(ownerType, offProfile));
+                foreach (string propertyName in expectedProperties)
+                {
+                    Assert.True(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(ownerType, propertyName, offProfile));
+                    Assert.False(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(ownerType, propertyName, onProfile));
+                }
+            }
+            else
+            {
+                Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(ownerType, offProfile));
+                foreach (string propertyName in expectedProperties)
+                {
+                    Assert.True(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, offProfile));
+                    Assert.False(FormatProfileFieldPolicy.IsHidden(ownerType, propertyName, onProfile));
+                }
             }
         }
+    }
+
+    [Fact]
+    public void FieldPaths_AdditionalProfileVaryingClasses_HideAbsentTopLevelPhysicalAndNestedFields()
+    {
+        // 1. BoulderAsset: BFBB lacks BoneIndex/InitialNonCollideTime/SoundRadius; Incredibles lacks InnerRadius/OuterRadius/StaticFriction/Volume
+        PropertyDescriptorCollection boulderBfbb = GetTargetProperties(new BoulderAsset(), BaseProfile, isPhysical: false);
+        PropertyDescriptorCollection boulderInc = GetTargetProperties(new BoulderAsset(), IncrediblesProfile, isPhysical: false);
+        PropertyDescriptorCollection boulderRotu = GetTargetProperties(new BoulderAsset(), ROTUProfile, isPhysical: false);
+
+        Assert.Null(boulderBfbb[nameof(BoulderAsset.BoneIndex)]);
+        Assert.Null(boulderBfbb[nameof(BoulderAsset.SoundRadius)]);
+        Assert.NotNull(boulderBfbb[nameof(BoulderAsset.StaticFriction)]);
+        Assert.NotNull(boulderBfbb[nameof(BoulderAsset.Volume)]);
+
+        Assert.NotNull(boulderInc[nameof(BoulderAsset.BoneIndex)]);
+        Assert.NotNull(boulderInc[nameof(BoulderAsset.SoundRadius)]);
+        Assert.Null(boulderInc[nameof(BoulderAsset.StaticFriction)]);
+        Assert.Null(boulderInc[nameof(BoulderAsset.Volume)]);
+        Assert.Null(boulderInc[nameof(BoulderAsset.InitialNonCollideTime)]);
+
+        Assert.NotNull(boulderRotu[nameof(BoulderAsset.InitialNonCollideTime)]);
+
+        // 2. DestructibleAsset: Incredibles lacks Experience/Health fields and Physical.ExcludedHitFilter; ROTU has all
+        PropertyDescriptorCollection destInc = GetTargetProperties(new DestructibleAsset(), IncrediblesProfile, isPhysical: false);
+        PropertyDescriptorCollection destRotu = GetTargetProperties(new DestructibleAsset(), ROTUProfile, isPhysical: false);
+        PropertyDescriptorCollection destIncPhys = GetTargetProperties(new DestructibleAsset(), IncrediblesProfile, isPhysical: true);
+        PropertyDescriptorCollection destRotuPhys = GetTargetProperties(new DestructibleAsset(), ROTUProfile, isPhysical: true);
+
+        Assert.Null(destInc[nameof(DestructibleAsset.ExperienceChance)]);
+        Assert.Null(destInc[nameof(DestructibleAsset.HealthPoints)]);
+        Assert.NotNull(destRotu[nameof(DestructibleAsset.ExperienceChance)]);
+        Assert.NotNull(destRotu[nameof(DestructibleAsset.HealthPoints)]);
+        Assert.Null(destIncPhys[nameof(Physical.IDestructibleAsset.ExcludedHitFilter)]);
+        Assert.NotNull(destRotuPhys[nameof(Physical.IDestructibleAsset.ExcludedHitFilter)]);
+
+        // 3. SurfaceAsset: N100F lacks OutOfBoundsDelay/OffSurfaceFootsteps/Physical.ImpactSound and UVEffect.MinMaxSpeed; BFBB has OutOfBoundsDelay/ImpactSound but lacks OffSurfaceFootsteps/DashAttach; Incredibles has all
+        PropertyDescriptorCollection surfN100F = GetTargetProperties(new SurfaceAsset(), N100FProfile, isPhysical: false);
+        PropertyDescriptorCollection surfBfbb = GetTargetProperties(new SurfaceAsset(), BaseProfile, isPhysical: false);
+        PropertyDescriptorCollection surfInc = GetTargetProperties(new SurfaceAsset(), IncrediblesProfile, isPhysical: false);
+        PropertyDescriptorCollection surfN100FPhys = GetTargetProperties(new SurfaceAsset(), N100FProfile, isPhysical: true);
+        PropertyDescriptorCollection surfBfbbPhys = GetTargetProperties(new SurfaceAsset(), BaseProfile, isPhysical: true);
+        PropertyDescriptorCollection surfIncPhys = GetTargetProperties(new SurfaceAsset(), IncrediblesProfile, isPhysical: true);
+        PropertyDescriptorCollection uvfxN100F = GetTargetProperties(new SurfaceAsset.UVEffect(), N100FProfile, isPhysical: false);
+        PropertyDescriptorCollection uvfxBfbb = GetTargetProperties(new SurfaceAsset.UVEffect(), BaseProfile, isPhysical: false);
+
+        Assert.Null(surfN100F[nameof(SurfaceAsset.OutOfBoundsDelay)]);
+        Assert.NotNull(surfBfbb[nameof(SurfaceAsset.OutOfBoundsDelay)]);
+        Assert.Null(uvfxN100F[nameof(SurfaceAsset.UVEffect.MinMaxSpeed)]);
+        Assert.NotNull(uvfxBfbb[nameof(SurfaceAsset.UVEffect.MinMaxSpeed)]);
+        Assert.Null(surfBfbb[nameof(SurfaceAsset.OffSurfaceFootsteps)]);
+        Assert.NotNull(surfInc[nameof(SurfaceAsset.OffSurfaceFootsteps)]);
+        Assert.Null(surfN100FPhys[nameof(Physical.ISurfaceAsset.ImpactSound)]);
+        Assert.Null(surfBfbbPhys[nameof(Physical.ISurfaceAsset.DashAttach)]);
+        Assert.NotNull(surfIncPhys[nameof(Physical.ISurfaceAsset.DashAttach)]);
+        Assert.NotNull(surfIncPhys[nameof(Physical.ISurfaceAsset.ImpactSound)]);
+
+        // 4. PipeInfoTableAsset.Entry via CollectionEditorCoordinator: BFBB hides AlphaDiscard & Layer; Incredibles shows both
+        var pipeEntry = new PipeInfoTableAsset.Entry();
+        object wrappedBfbb = CollectionEditorCoordinator.WrapItemIfNeeded(pipeEntry, isGenericAssetData: false, BaseProfile);
+        object unwrappedInc = CollectionEditorCoordinator.WrapItemIfNeeded(pipeEntry, isGenericAssetData: false, IncrediblesProfile);
+
+        var pipeBfbbDescriptor = Assert.IsType<DynamicTypeDescriptor>(wrappedBfbb);
+        PropertyDescriptorCollection pipeBfbbProps = ((ICustomTypeDescriptor)pipeBfbbDescriptor).GetProperties();
+        Assert.Null(pipeBfbbProps[nameof(PipeInfoTableAsset.Entry.AlphaDiscard)]);
+        Assert.Null(pipeBfbbProps[nameof(PipeInfoTableAsset.Entry.Layer)]);
+        Assert.NotNull(pipeBfbbProps[nameof(PipeInfoTableAsset.Entry.ModelId)]);
+        Assert.Same(pipeEntry, unwrappedInc);
+
+        // 5. RubbleGeneratorDynamicAsset: Incredibles and ROTU hide complementary Physical subsets; multi-select hides their union
+        PropertyDescriptorCollection rubbleIncPhys = GetTargetProperties(new RubbleGeneratorDynamicAsset(), IncrediblesProfile, isPhysical: true);
+        PropertyDescriptorCollection rubbleRotuPhys = GetTargetProperties(new RubbleGeneratorDynamicAsset(), ROTUProfile, isPhysical: true);
+
+        Assert.Null(rubbleIncPhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinLaunchAngle)]);
+        Assert.NotNull(rubbleIncPhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinVelocity)]);
+        Assert.NotNull(rubbleRotuPhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinLaunchAngle)]);
+        Assert.Null(rubbleRotuPhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinVelocity)]);
+
+        object[] mixedRubbleDescriptors =
+        [
+            DynamicTypeDescriptor.Create(new RubbleGeneratorDynamicAsset(), IncrediblesProfile),
+            DynamicTypeDescriptor.Create(new RubbleGeneratorDynamicAsset(), ROTUProfile)
+        ];
+        PropertyDescriptor rubblePhysProp = TypeDescriptor.GetProperties(typeof(RubbleGeneratorDynamicAsset))[nameof(EvilAsset.Physical)]!;
+        var converter = new EvilHopPhysicalTypeConverter();
+        PropertyDescriptorCollection mixedRubblePhys = converter.GetProperties(
+            new TestTypeDescriptorContext(mixedRubbleDescriptors, rubblePhysProp),
+            new RubbleGeneratorDynamicAsset().Physical,
+            [BrowsableAttribute.Yes]);
+
+        Assert.Null(mixedRubblePhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinLaunchAngle)]);
+        Assert.Null(mixedRubblePhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MinVelocity)]);
+        Assert.Null(mixedRubblePhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MaxRotationCount)]);
+        Assert.Null(mixedRubblePhys[nameof(Physical.IRubbleGeneratorDynamicAsset.MaxRotations)]);
     }
 
     [Fact]
@@ -804,14 +942,22 @@ public sealed class FormatProfileFieldPolicyTests
         // Act & Assert
         AllocationAssert.ZeroBytes(() =>
         {
-            Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(typeof(Physical.IEntity), legacyProfile));
-            Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(Physical.IEntity), fullProfile));
+            Assert.True(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(SimpleObjectAsset), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(SimpleObjectAsset), fullProfile));
         });
 
         AllocationAssert.ZeroBytes(() =>
         {
-            Assert.True(FormatProfileFieldPolicy.IsHidden(typeof(Physical.IEntity), nameof(Physical.IEntity.SurfaceId), legacyProfile));
-            Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(Physical.IEntity), nameof(Physical.IEntity.SurfaceId), fullProfile));
+            Assert.True(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(typeof(SimpleObjectAsset), nameof(Physical.IEntity.SurfaceId), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.IsPhysicalPropertyHidden(typeof(SimpleObjectAsset), nameof(Physical.IEntity.SurfaceId), fullProfile));
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            Assert.True(FormatProfileFieldPolicy.HidesAnyProperty(typeof(SimpleObjectAsset), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(SimpleObjectAsset), fullProfile));
+            Assert.True(FormatProfileFieldPolicy.IsHidden(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), legacyProfile));
+            Assert.False(FormatProfileFieldPolicy.IsHidden(typeof(SimpleObjectAsset), nameof(EntityAsset.ColorMultiplier), fullProfile));
         });
 
         AllocationAssert.ZeroBytes(() =>
