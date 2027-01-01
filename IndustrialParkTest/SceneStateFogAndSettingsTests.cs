@@ -147,7 +147,9 @@ public class SceneStateFogAndSettingsTests
     public void DrawOnlyFirstMinf_PropagatesThroughSceneStateService_ToMinfModelAdapterCache()
     {
         var sceneState = new SceneStateService();
+        var otherSceneState = new SceneStateService();
         Assert.False(sceneState.DrawOnlyFirstMinf);
+        Assert.False(otherSceneState.DrawOnlyFirstMinf);
 
         using var renderer = CreateIsolatedRenderer(sceneState);
         var modelA = new CountingPassModelAdapter(0x72000001u, 1UL << 1);
@@ -186,9 +188,9 @@ public class SceneStateFogAndSettingsTests
         Assert.Equal(2, modelB.DrawCalls);
         Assert.Equal((1UL << 1) | (1UL << 2), evilAdapter.GetDrawPasses(renderer));
 
-        // DrawOnlyFirstMinf == true: draws and resolves passes for only the first reference.
+        // DrawOnlyFirstMinf == true: draws and resolves passes for only the first reference without affecting other instances.
         sceneState.DrawOnlyFirstMinf = true;
-        Assert.False(SceneStateService.Default.DrawOnlyFirstMinf);
+        Assert.False(otherSceneState.DrawOnlyFirstMinf);
 
         legacyAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
         Assert.Equal(3, modelA.DrawCalls);
@@ -205,7 +207,9 @@ public class SceneStateFogAndSettingsTests
     public void CameraWidgetDrawMinDistance_PropagatesThroughSceneStateService_ToLegacyAndEvilHopCamAdapters()
     {
         var sceneState = new SceneStateService();
+        var otherSceneState = new SceneStateService();
         Assert.Equal(0.5f, sceneState.CameraWidgetDrawMinDistance);
+        Assert.Equal(0.5f, otherSceneState.CameraWidgetDrawMinDistance);
 
         using var renderer = CreateIsolatedRenderer(sceneState);
         renderer.Camera.SetPosition(new Vector3(0f, 0f, 2f));
@@ -233,9 +237,9 @@ public class SceneStateFogAndSettingsTests
         Assert.True(legacyAdapter.ShouldDraw(renderer));
         Assert.True(evilAdapter.ShouldDraw(renderer));
 
-        // Raising threshold above 2.0f culls both widgets without touching SceneStateService.Default.
+        // Raising threshold above 2.0f culls both widgets without affecting other SceneStateService instances.
         sceneState.CameraWidgetDrawMinDistance = 3.0f;
-        Assert.Equal(0.5f, SceneStateService.Default.CameraWidgetDrawMinDistance);
+        Assert.Equal(0.5f, otherSceneState.CameraWidgetDrawMinDistance);
         Assert.False(legacyAdapter.ShouldDraw(renderer));
         Assert.False(evilAdapter.ShouldDraw(renderer));
 
