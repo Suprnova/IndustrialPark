@@ -32,6 +32,33 @@ public sealed record SceneExportItem(
     public string[] TextureNames => Payload.TextureNames;
 }
 
+public sealed record SceneExportReferenceItem(
+    string AssetName,
+    string DisplayName,
+    AssetRenderWareModel ModelAsset,
+    bool IsJsp,
+    Matrix World);
+
+public sealed class SceneExportReferenceSnapshot
+{
+    public SceneExportReferenceSnapshot(
+        IReadOnlyList<SceneExportReferenceItem> items,
+        IReadOnlyList<string> failedAssets,
+        IReadOnlyList<string> skippedAssets,
+        IReadOnlyList<string> warnings)
+    {
+        Items = items ?? [];
+        FailedAssets = failedAssets ?? [];
+        SkippedAssets = skippedAssets ?? [];
+        Warnings = warnings ?? [];
+    }
+
+    public IReadOnlyList<SceneExportReferenceItem> Items { get; }
+    public IReadOnlyList<string> FailedAssets { get; }
+    public IReadOnlyList<string> SkippedAssets { get; }
+    public IReadOnlyList<string> Warnings { get; }
+}
+
 public sealed class SceneExportSnapshot
 {
     public SceneExportSnapshot(
@@ -98,6 +125,139 @@ internal static class SceneExportService
             Asset asset => !string.IsNullOrEmpty(asset.assetName) ? asset.assetName : asset.ToString(),
             _ => adapter != null ? adapter.AssetID.ToString("X8") : string.Empty
         };
+
+    public static SceneExportReferenceSnapshot CaptureSceneExportReferenceSnapshot(
+        AssetRenderer owner,
+        IReadOnlyModelAdapterRegistry modelLookup)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(modelLookup);
+
+        List<SceneExportReferenceItem> items = new List<SceneExportReferenceItem>();
+        List<string> failedAssets = new List<string>();
+        List<string> skippedAssets = new List<string>();
+        List<string> warnings = new List<string>();
+        Dictionary<uint, AssetMODL> uniqueModels = new Dictionary<uint, AssetMODL>();
+
+        bool previousTreatStuffAsByteArray = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            var jspAdapters = owner.GetJspRenderAdaptersSnapshot();
+            var adapters = owner.GetRenderAdaptersSnapshot();
+
+            foreach (var jspAdapter in jspAdapters)
+            {
+                var v = jspAdapter?.JspAsset;
+                if (v == null)
+                    continue;
+
+                items.Add(new SceneExportReferenceItem(v.assetName, v.ToString(), v, IsJsp: true, Matrix.Identity));
+            }
+
+            foreach (var adapter in adapters)
+            {
+                string displayName = GetAdapterDisplayName(adapter);
+                try
+                {
+                    if (!TryResolveExportableModel(owner, modelLookup, adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
+                    {
+                        if (skippedAssetName != null)
+                            skippedAssets.Add(skippedAssetName);
+                        continue;
+                    }
+
+                    if (!uniqueModels.TryGetValue(modl.assetID, out AssetMODL canonicalModl))
+                    {
+                        canonicalModl = modl;
+                        uniqueModels[modl.assetID] = canonicalModl;
+                    }
+
+                    items.Add(new SceneExportReferenceItem(assetName, displayName, canonicalModl, IsJsp: false, world));
+                }
+                catch (Exception e)
+                {
+                    failedAssets.Add(displayName);
+                    warnings.Add($"Unable to export asset {displayName}: {e.Message}");
+                }
+            }
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previousTreatStuffAsByteArray;
+        }
+
+        return new SceneExportReferenceSnapshot(items, failedAssets, skippedAssets, warnings);
+    }
+
+    public static SceneExportSnapshot CaptureSceneExportSnapshot(
+        SceneExportReferenceSnapshot referenceSnapshot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(referenceSnapshot);
+
+        List<SceneExportItem> items = new List<SceneExportItem>(referenceSnapshot.Items.Count);
+        List<string> failedAssets = new List<string>(referenceSnapshot.FailedAssets);
+        List<string> skippedAssets = new List<string>(referenceSnapshot.SkippedAssets);
+        List<string> warnings = new List<string>(referenceSnapshot.Warnings);
+        Dictionary<uint, SceneExportModelPayload> modelPayloads = new Dictionary<uint, SceneExportModelPayload>();
+
+        bool previousTreatStuffAsByteArray = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            foreach (var refItem in referenceSnapshot.Items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
+                {
+                    if (refItem.IsJsp)
+                    {
+                        var v = refItem.ModelAsset;
+                        string[] jspTextures = v?.Textures;
+                        string[] textures = jspTextures != null ? jspTextures.ToArray() : [];
+                        byte[] dataCopy = v?.Data != null
+                            ? v.Data.ToArray()
+                            : throw new InvalidDataException("JSP asset data is null.");
+                        items.Add(new SceneExportItem(refItem.AssetName, refItem.DisplayName, new SceneExportModelPayload(dataCopy, textures), refItem.World));
+                    }
+                    else
+                    {
+                        var modl = refItem.ModelAsset;
+                        if (modl == null)
+                            throw new InvalidDataException("Model asset data is null.");
+
+                        if (!modelPayloads.TryGetValue(modl.assetID, out SceneExportModelPayload payload))
+                        {
+                            string[] modlTextures = modl.Textures;
+                            string[] textures = modlTextures != null ? modlTextures.ToArray() : [];
+                            byte[] dataCopy = modl.Data != null
+                                ? modl.Data.ToArray()
+                                : throw new InvalidDataException("Model asset data is null.");
+                            payload = new SceneExportModelPayload(dataCopy, textures);
+                            modelPayloads[modl.assetID] = payload;
+                        }
+
+                        items.Add(new SceneExportItem(refItem.AssetName, refItem.DisplayName, payload, refItem.World));
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    failedAssets.Add(refItem.DisplayName);
+                    warnings.Add($"Unable to export asset {refItem.DisplayName}: {e.Message}");
+                }
+            }
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previousTreatStuffAsByteArray;
+        }
+
+        return new SceneExportSnapshot(items, failedAssets, skippedAssets, warnings);
+    }
 
     public static SceneExportSnapshot CaptureSceneExportSnapshot(
         AssetRenderer owner,
@@ -192,6 +352,20 @@ internal static class SceneExportService
     {
         SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(owner, modelLookup);
         return ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
+    }
+
+    public static SceneExportResult ExportScene(
+        SceneExportReferenceSnapshot referenceSnapshot,
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        CancellationToken cancellationToken,
+        Action<string, RWSection[], Matrix> exportModel = null,
+        Func<byte[], RWSection[]> readRenderWareFile = null)
+    {
+        SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(referenceSnapshot, cancellationToken);
+        return ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken, exportModel, readRenderWareFile);
     }
 
     public static SceneExportResult ExportScene(

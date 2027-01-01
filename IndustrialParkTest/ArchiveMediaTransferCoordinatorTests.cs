@@ -796,6 +796,183 @@ public class ArchiveMediaTransferCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task ExportAllTexturesAsync_DefaultReferencePath_SurfacesWarningsAndSuppressesOnCancel()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            IReadOnlyList<string> warnings = null;
+            string error = null;
+            bool ok = await coordinator.ExportAllTexturesAsync(
+                selectOutputFolder: _ => (true, "/tmp/tex_ref"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                captureReferenceSnapshot: _ => TextureConverter.CapturePngReferenceSnapshot([]),
+                exportReferencePngs: (_, _, _, _) => ["Unable to export texture broken: corrupt"]);
+
+            Assert.True(ok);
+            Assert.Null(error);
+            Assert.Equal(["Unable to export texture broken: corrupt"], warnings);
+
+            warnings = null;
+            error = null;
+            bool canceled = await coordinator.ExportAllTexturesAsync(
+                selectOutputFolder: _ => (true, "/tmp/tex_ref_cancel"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                captureReferenceSnapshot: _ => TextureConverter.CapturePngReferenceSnapshot([]),
+                exportReferencePngs: (_, _, _, ct) =>
+                {
+                    host.Cancel();
+                    ct.ThrowIfCancellationRequested();
+                    return ["should not show"];
+                });
+
+            Assert.False(canceled);
+            Assert.Null(error);
+            Assert.Null(warnings);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ExportTxdAsync_DefaultReferencePath_ExportsAndRespectsCancellation()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            IReadOnlyList<string> warnings = null;
+            string error = null;
+            bool ok = await coordinator.ExportTxdAsync(
+                selectOutputFile: _ => (true, "/tmp/ref_out.txd"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                captureReferenceSnapshot: _ => TextureConverter.CaptureTxdReferenceSnapshot([]),
+                exportReferenceTxd: (_, _, prompt, _) => prompt.ShowMessage("Unable to add broken to TXD archive: corrupt"));
+
+            Assert.True(ok);
+            Assert.Null(error);
+            Assert.Equal(["Unable to add broken to TXD archive: corrupt"], warnings);
+
+            warnings = null;
+            error = null;
+            bool canceled = await coordinator.ExportTxdAsync(
+                selectOutputFile: _ => (true, "/tmp/ref_cancel.txd"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                captureReferenceSnapshot: _ => TextureConverter.CaptureTxdReferenceSnapshot([]),
+                exportReferenceTxd: (_, _, prompt, ct) =>
+                {
+                    prompt.ShowMessage("warning before cancel");
+                    host.Cancel();
+                    ct.ThrowIfCancellationRequested();
+                });
+
+            Assert.False(canceled);
+            Assert.Null(error);
+            Assert.Null(warnings);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ExportRawAssetsAsync_BulkStreaming_MatchesEagerParity_AndRespectsMidExportCancellation()
+    {
+        var archive = CreateArchive();
+        try
+        {
+            AssetHost h1 = AddTestHost(archive, "dup_raw");
+            AssetHost h2 = AddTestHost(archive, "dup_raw");
+            AssetHost h3 = AddTestHost(archive, "third_raw");
+            AssetHost[] selected = [h1, h2, h3];
+
+            // Verify exact byte and filename parity with eager CaptureRawAssetExportSnapshot + ExportRawAssetSnapshot
+            var eagerWritten = new Dictionary<string, byte[]>();
+            var eagerSnapshot = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(selected, archive.Game, archive.Platform);
+            var eagerErrors = ArchiveMediaTransferCoordinator.ExportRawAssetSnapshot(
+                eagerSnapshot,
+                "/tmp/raw_parity",
+                cancellationToken: TestContext.Current.CancellationToken,
+                writeBytes: (path, data) => eagerWritten[path] = data);
+
+            var streamWritten = new Dictionary<string, byte[]>();
+            var refItems = ArchiveMediaTransferCoordinator.CaptureRawAssetExportReferences(selected);
+            var streamErrors = ArchiveMediaTransferCoordinator.ExportRawAssetReferences(
+                refItems,
+                archive.Game,
+                archive.Platform,
+                "/tmp/raw_parity",
+                cancellationToken: TestContext.Current.CancellationToken,
+                writeBytes: (path, data) => streamWritten[path] = data);
+
+            Assert.Empty(eagerErrors);
+            Assert.Empty(streamErrors);
+            Assert.Equal(eagerWritten.Count, streamWritten.Count);
+            foreach (var (path, expectedBytes) in eagerWritten)
+            {
+                Assert.True(streamWritten.TryGetValue(path, out byte[] actualBytes));
+                Assert.Equal(expectedBytes, actualBytes);
+            }
+
+            // Pre-canceled token prevents serializing or writing any host
+            using (var preCanceled = new CancellationTokenSource())
+            {
+                preCanceled.Cancel();
+                int calls = 0;
+                Assert.Throws<OperationCanceledException>((Action)(() =>
+                    ArchiveMediaTransferCoordinator.ExportRawAssetReferences(
+                        refItems,
+                        archive.Game,
+                        archive.Platform,
+                        "/tmp/raw_cancel",
+                        cancellationToken: preCanceled.Token,
+                        writeBytes: (_, _) => calls++)));
+                Assert.Equal(0, calls);
+            }
+
+            // Mid-export cancellation via coordinator stops after first item with no error/warning dialogs
+            using var host = new AsyncProgressOperationHost();
+            var coordinator = CreateCoordinator(host, () => archive);
+
+            int writeCount = 0;
+            string error = null;
+            IReadOnlyList<string> warnings = null;
+            bool result = await coordinator.ExportRawAssetsAsync(
+                selectedHosts: selected,
+                selectSingleSaveFile: (_, _) => (false, null),
+                selectOutputFolder: _ => (true, "/tmp/raw_cancel_mid"),
+                showError: msg => error = msg,
+                showWarnings: w => warnings = w,
+                writeBytes: (_, _) =>
+                {
+                    writeCount++;
+                    host.Cancel();
+                });
+
+            Assert.False(result);
+            Assert.Null(error);
+            Assert.Null(warnings);
+            Assert.Equal(1, writeCount);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
     private sealed class NoopScope : IDisposable
     {
         public void Dispose() { }

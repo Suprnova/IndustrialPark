@@ -39,6 +39,71 @@ public sealed partial class ArchiveMediaTransferCoordinator
         this.beginTransactionScope = beginTransactionScope;
     }
 
+    internal readonly record struct RawAssetExportReferenceItem(AssetHost Host, string FileName);
+
+    internal static List<RawAssetExportReferenceItem> CaptureRawAssetExportReferences(
+        IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+            return [];
+
+        var items = hosts.TryGetNonEnumeratedCount(out int count)
+            ? new List<RawAssetExportReferenceItem>(count)
+            : new List<RawAssetExportReferenceItem>();
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            string fileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
+            items.Add(new RawAssetExportReferenceItem(host, fileName));
+        }
+
+        return items;
+    }
+
+    internal static List<string> ExportRawAssetReferences(
+        IReadOnlyList<RawAssetExportReferenceItem> exportItems,
+        GameVersion game,
+        Platform platform,
+        string outputFolder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default,
+        Action<string, byte[]> writeBytes = null)
+    {
+        writeBytes ??= File.WriteAllBytes;
+        var errors = new List<string>();
+        var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < exportItems.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = exportItems[i];
+            progress?.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
+
+            try
+            {
+                // Stream one serialized AssetHost payload at a time instead of retaining all byte arrays in memory.
+                byte[] detached = item.Host.ToAssetRecord(game, platform).Data ?? [];
+                string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
+                writeBytes(destinationPath, detached);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Unable to export {item.FileName}: {ex.Message}");
+            }
+
+            progress?.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
+        }
+
+        return errors;
+    }
+
     internal static List<ArchiveEditor.RawAssetExportItem> CaptureRawAssetExportSnapshot(
         IEnumerable<AssetHost> hosts,
         GameVersion game,
@@ -197,27 +262,57 @@ public sealed partial class ArchiveMediaTransferCoordinator
         Action<string> showError,
         Action<IReadOnlyList<string>> showWarnings,
         Func<Archive, TexturePngExportSnapshot> captureSnapshot = null,
-        Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportPngs = null)
+        Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportPngs = null,
+        Func<Archive, TexturePngReferenceSnapshot> captureReferenceSnapshot = null,
+        Func<TexturePngReferenceSnapshot, string, IProgress<OperationProgress>, CancellationToken, IReadOnlyList<string>> exportReferencePngs = null)
     {
         ArgumentNullException.ThrowIfNull(selectOutputFolder);
 
         if (!TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
             return false;
 
-        captureSnapshot ??= arch => TextureConverter.CapturePngExportSnapshot(arch.Assets.OfType<AssetRWTX>());
-        exportPngs ??= TextureConverter.ExportTexturesAsPng;
+        if (captureSnapshot != null || exportPngs != null)
+        {
+            captureSnapshot ??= arch => TextureConverter.CapturePngExportSnapshot(arch.Assets.OfType<AssetRWTX>());
+            exportPngs ??= TextureConverter.ExportTexturesAsPng;
 
-        TexturePngExportSnapshot textureSnapshot = captureSnapshot(targetArchive);
+            TexturePngExportSnapshot textureSnapshot = captureSnapshot(targetArchive);
 
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
-            "Export All Textures",
-            (progress, ct) =>
+            AsyncOperationOutcome<bool> legacyOutcome = await asyncOperationHost.RunWithProgressAsync(
+                "Export All Textures",
+                (progress, ct) =>
+                {
+                    exportPngs(textureSnapshot, outputFolder, progress, ct);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, textureSnapshot.Count, "Exporting textures..."));
+
+            if (!CanContinue(targetArchive))
+                return false;
+
+            if (legacyOutcome.Error != null)
             {
-                exportPngs(textureSnapshot, outputFolder, progress, ct);
-                return Task.CompletedTask;
-            },
+                showError?.Invoke($"Error exporting textures: {legacyOutcome.Error.Message}");
+                return false;
+            }
+
+            if (legacyOutcome.Succeeded && textureSnapshot.Warnings.Count > 0)
+                showWarnings?.Invoke(textureSnapshot.Warnings);
+
+            return legacyOutcome.Succeeded;
+        }
+
+        captureReferenceSnapshot ??= arch => TextureConverter.CapturePngReferenceSnapshot(arch.Assets.OfType<AssetRWTX>());
+        exportReferencePngs ??= TextureConverter.ExportTexturesAsPng;
+
+        TexturePngReferenceSnapshot referenceSnapshot = captureReferenceSnapshot(targetArchive);
+
+        AsyncOperationOutcome<IReadOnlyList<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All Textures",
+            (progress, ct) => Task.FromResult(exportReferencePngs(referenceSnapshot, outputFolder, progress, ct)),
             cancellable: true,
-            initialProgress: OperationProgress.Create(0, textureSnapshot.Count, "Exporting textures..."));
+            initialProgress: OperationProgress.Create(0, referenceSnapshot.Count, "Exporting textures..."));
 
         if (!CanContinue(targetArchive))
             return false;
@@ -228,8 +323,8 @@ public sealed partial class ArchiveMediaTransferCoordinator
             return false;
         }
 
-        if (outcome.Succeeded && textureSnapshot.Warnings.Count > 0)
-            showWarnings?.Invoke(textureSnapshot.Warnings);
+        if (outcome.Succeeded && outcome.Result is { Count: > 0 })
+            showWarnings?.Invoke(outcome.Result);
 
         return outcome.Succeeded;
     }
@@ -320,28 +415,52 @@ public sealed partial class ArchiveMediaTransferCoordinator
         Action<string> showError,
         Action<IReadOnlyList<string>> showWarnings,
         Func<Archive, TextureTxdExportSnapshot> captureSnapshot = null,
-        Action<TextureTxdExportSnapshot, string, IArchivePromptService> exportTxd = null)
+        Action<TextureTxdExportSnapshot, string, IArchivePromptService> exportTxd = null,
+        Func<Archive, TextureTxdReferenceSnapshot> captureReferenceSnapshot = null,
+        Action<TextureTxdReferenceSnapshot, string, IArchivePromptService, CancellationToken> exportReferenceTxd = null)
     {
         ArgumentNullException.ThrowIfNull(selectOutputFile);
 
         if (!TryPromptWithGuard(selectOutputFile, out Archive targetArchive, out string fileName))
             return false;
 
-        captureSnapshot ??= arch => TextureConverter.CaptureTxdExportSnapshot(arch.Assets.OfType<AssetRWTX>());
-        exportTxd ??= TextureConverter.ExportTXD;
-
-        TextureTxdExportSnapshot txdSnapshot = captureSnapshot(targetArchive);
         var promptCollector = new CollectingPromptService();
+        AsyncOperationOutcome<bool> outcome;
 
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
-            "Export TXD",
-            (_, _) =>
-            {
-                exportTxd(txdSnapshot, fileName, promptCollector);
-                return Task.CompletedTask;
-            },
-            cancellable: false,
-            initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+        if (captureSnapshot != null || exportTxd != null)
+        {
+            captureSnapshot ??= arch => TextureConverter.CaptureTxdExportSnapshot(arch.Assets.OfType<AssetRWTX>());
+            exportTxd ??= TextureConverter.ExportTXD;
+
+            TextureTxdExportSnapshot txdSnapshot = captureSnapshot(targetArchive);
+
+            outcome = await asyncOperationHost.RunWithProgressAsync(
+                "Export TXD",
+                (_, _) =>
+                {
+                    exportTxd(txdSnapshot, fileName, promptCollector);
+                    return Task.CompletedTask;
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+        }
+        else
+        {
+            captureReferenceSnapshot ??= arch => TextureConverter.CaptureTxdReferenceSnapshot(arch.Assets.OfType<AssetRWTX>());
+            exportReferenceTxd ??= TextureConverter.ExportTXD;
+
+            TextureTxdReferenceSnapshot referenceSnapshot = captureReferenceSnapshot(targetArchive);
+
+            outcome = await asyncOperationHost.RunWithProgressAsync(
+                "Export TXD",
+                (_, ct) =>
+                {
+                    exportReferenceTxd(referenceSnapshot, fileName, promptCollector, ct);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+        }
 
         if (!CanContinue(targetArchive))
             return false;
@@ -418,12 +537,13 @@ public sealed partial class ArchiveMediaTransferCoordinator
             if (!TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
                 return false;
 
-            List<ArchiveEditor.RawAssetExportItem> exportItems =
-                CaptureRawAssetExportSnapshot(selectedHosts, targetArchive.Game, targetArchive.Platform);
+            GameVersion game = targetArchive.Game;
+            Platform platform = targetArchive.Platform;
+            List<RawAssetExportReferenceItem> exportItems = CaptureRawAssetExportReferences(selectedHosts);
 
             AsyncOperationOutcome<List<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
                 "Export Raw Assets",
-                (progress, ct) => Task.FromResult(ExportRawAssetSnapshot(exportItems, outputFolder, progress, ct, writeBytes)),
+                (progress, ct) => Task.FromResult(ExportRawAssetReferences(exportItems, game, platform, outputFolder, progress, ct, writeBytes)),
                 cancellable: true,
                 initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
 

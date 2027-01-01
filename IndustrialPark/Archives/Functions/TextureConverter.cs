@@ -44,11 +44,26 @@ public static class TextureConverter
         IArchivePromptService promptService = null) =>
         TextureDisplayService.Default.EnableTextureForDisplay(RWTX, displaySink, promptService);
 
+    public static TextureTxdReferenceSnapshot CaptureTxdReferenceSnapshot(IEnumerable<AssetRWTX> assets) =>
+        TextureTxdArchiveService.Default.CaptureTxdReferenceSnapshot(assets);
+
+    public static TextureTxdExportSnapshot CaptureTxdExportSnapshot(
+        TextureTxdReferenceSnapshot referenceSnapshot,
+        CancellationToken cancellationToken = default) =>
+        TextureTxdArchiveService.Default.CaptureTxdExportSnapshot(referenceSnapshot, cancellationToken);
+
     public static TextureTxdExportSnapshot CaptureTxdExportSnapshot(IEnumerable<AssetRWTX> assets) =>
         TextureTxdArchiveService.Default.CaptureTxdExportSnapshot(assets);
 
     public static void ExportTXD(IEnumerable<AssetRWTX> assets, string fileName, IArchivePromptService promptService = null) =>
         TextureTxdArchiveService.Default.ExportTxd(assets, fileName, promptService);
+
+    public static void ExportTXD(
+        TextureTxdReferenceSnapshot referenceSnapshot,
+        string fileName,
+        IArchivePromptService promptService = null,
+        CancellationToken cancellationToken = default) =>
+        TextureTxdArchiveService.Default.ExportTxd(referenceSnapshot, fileName, promptService, cancellationToken);
 
     public static void ExportTXD(TextureTxdExportSnapshot snapshot, string fileName, IArchivePromptService promptService = null) =>
         TextureTxdArchiveService.Default.ExportTxd(snapshot, fileName, promptService);
@@ -71,6 +86,14 @@ public static class TextureConverter
     public static Dictionary<string, Bitmap> GetTexturesAsBitmaps(Archive archive, string[] textureNames) =>
         TextureBitmapDecoder.Default.GetTexturesAsBitmaps(archive, textureNames);
 
+    public static TexturePngReferenceSnapshot CapturePngReferenceSnapshot(IEnumerable<AssetRWTX> assets) =>
+        TexturePngBatchExporter.Default.CapturePngReferenceSnapshot(assets);
+
+    public static TexturePngExportSnapshot CapturePngExportSnapshot(
+        TexturePngReferenceSnapshot referenceSnapshot,
+        CancellationToken cancellationToken = default) =>
+        TexturePngBatchExporter.Default.CapturePngExportSnapshot(referenceSnapshot, cancellationToken);
+
     public static TexturePngExportSnapshot CapturePngExportSnapshot(IEnumerable<AssetRWTX> assets) =>
         TexturePngBatchExporter.Default.CapturePngExportSnapshot(assets);
 
@@ -87,6 +110,13 @@ public static class TextureConverter
         IEnumerable<string> textureNames,
         CancellationToken cancellationToken = default) =>
         TexturePngBatchExporter.Default.CapturePngExportSnapshot(archiveTextures, textureNames, cancellationToken);
+
+    public static IReadOnlyList<string> ExportTexturesAsPng(
+        TexturePngReferenceSnapshot referenceSnapshot,
+        string folder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        TexturePngBatchExporter.Default.ExportTexturesAsPng(referenceSnapshot, folder, progress, cancellationToken);
 
     public static void ExportTexturesAsPng(
         TexturePngExportSnapshot snapshot,

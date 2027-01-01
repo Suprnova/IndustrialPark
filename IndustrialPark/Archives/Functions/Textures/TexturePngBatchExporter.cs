@@ -106,9 +106,68 @@ public sealed class TexturePngBatchExporter
         return new TexturePngExportSnapshot(entries, warnings);
     }
 
+    public TexturePngReferenceSnapshot CapturePngReferenceSnapshot(IEnumerable<AssetRWTX> assets)
+    {
+        var entries = new List<TexturePngReferenceEntry>();
+
+        if (assets != null)
+        {
+            foreach (var asset in assets)
+            {
+                if (asset == null)
+                    continue;
+
+                try
+                {
+                    entries.Add(new TexturePngReferenceEntry(asset.assetName, asset.Native));
+                }
+                catch (Exception ex)
+                {
+                    entries.Add(new TexturePngReferenceEntry(asset.assetName, null, ex.Message));
+                }
+            }
+        }
+
+        return new TexturePngReferenceSnapshot(entries);
+    }
+
+    public TexturePngExportSnapshot CapturePngExportSnapshot(
+        TexturePngReferenceSnapshot referenceSnapshot,
+        CancellationToken cancellationToken = default)
+    {
+        var entries = new List<TexturePngExportEntry>();
+        var warnings = new List<string>();
+
+        if (referenceSnapshot == null || referenceSnapshot.Count == 0)
+            return new TexturePngExportSnapshot(entries, warnings);
+
+        foreach (var entry in referenceSnapshot.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (entry.CaptureError != null)
+            {
+                warnings.Add($"Unable to export texture {entry.AssetName}: {entry.CaptureError}");
+                continue;
+            }
+
+            try
+            {
+                var cloned = TextureNativeCloner.Clone(entry.Native, baseMipOnly: true);
+                entries.Add(new TexturePngExportEntry(entry.AssetName, cloned));
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"Unable to export texture {entry.AssetName}: {ex.Message}");
+            }
+        }
+
+        return new TexturePngExportSnapshot(entries, warnings);
+    }
+
     public TextureArchiveReferenceSnapshot CaptureArchiveTextureReferences(IEnumerable<Archive> archives)
     {
-        var archiveMaps = new List<IReadOnlyDictionary<uint, TextureNative_0015>>();
+        var archiveMaps = new List<IReadOnlyDictionary<uint, TextureArchiveReferenceEntry>>();
 
         if (archives != null)
         {
@@ -117,11 +176,20 @@ public sealed class TexturePngBatchExporter
                 if (archive == null)
                     continue;
 
-                var map = new Dictionary<uint, TextureNative_0015>();
+                var map = new Dictionary<uint, TextureArchiveReferenceEntry>();
                 foreach (var asset in archive.Assets)
                 {
-                    if (asset is AssetRWTX rwtx && rwtx.Native != null)
-                        map.TryAdd(rwtx.assetID, rwtx.Native);
+                    if (asset is AssetRWTX rwtx)
+                    {
+                        try
+                        {
+                            map.TryAdd(rwtx.assetID, new TextureArchiveReferenceEntry(rwtx.Native));
+                        }
+                        catch (Exception ex)
+                        {
+                            map.TryAdd(rwtx.assetID, new TextureArchiveReferenceEntry(null, ex.Message));
+                        }
+                    }
                 }
 
                 if (map.Count > 0)
@@ -162,13 +230,19 @@ public sealed class TexturePngBatchExporter
                 cancellationToken.ThrowIfCancellationRequested();
 
                 TextureLookupKey key = keys[i];
-                if (!archiveMap.TryGetValue(key.Rw3Id, out TextureNative_0015 native) &&
-                    !archiveMap.TryGetValue(key.PlainId, out native))
+                if (!archiveMap.TryGetValue(key.Rw3Id, out TextureArchiveReferenceEntry entry) &&
+                    !archiveMap.TryGetValue(key.PlainId, out entry))
                     continue;
+
+                if (entry.CaptureError != null)
+                {
+                    warnings.Add($"Unable to export texture {key.Name}: {entry.CaptureError}");
+                    continue;
+                }
 
                 try
                 {
-                    var cloned = TextureNativeCloner.Clone(native, baseMipOnly: true);
+                    var cloned = TextureNativeCloner.Clone(entry.Native, baseMipOnly: true);
                     entries.Add(new TexturePngExportEntry(key.Name, cloned));
                     resolved[i] = true;
                     if (--remaining == 0)
@@ -185,6 +259,18 @@ public sealed class TexturePngBatchExporter
         }
 
         return new TexturePngExportSnapshot(entries, warnings);
+    }
+
+    public IReadOnlyList<string> ExportTexturesAsPng(
+        TexturePngReferenceSnapshot referenceSnapshot,
+        string folder,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(referenceSnapshot);
+        TexturePngExportSnapshot snapshot = CapturePngExportSnapshot(referenceSnapshot, cancellationToken);
+        ExportTexturesAsPng(snapshot, folder, progress, cancellationToken);
+        return snapshot.Warnings;
     }
 
     public void ExportTexturesAsPng(
