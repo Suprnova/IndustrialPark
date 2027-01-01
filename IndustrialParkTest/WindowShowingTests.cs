@@ -49,9 +49,8 @@ public class WindowShowingTests
     public void ShowDrawn_WhenFormDisposesDuringShow_ExitsCleanlyWithoutThrowing() => RunOnSta(() =>
     {
         using var owner = new OffscreenForm();
-        using var form = new OffscreenForm();
+        using var form = new OffscreenForm(f => f.Dispose());
         owner.Show();
-        form.Shown += (_, _) => form.Dispose();
 
         var exception = Record.Exception((Action)(() => form.ShowDrawn(owner)));
 
@@ -64,13 +63,12 @@ public class WindowShowingTests
     public void ShowDrawn_WhenShowThrowsAfterDisposingForm_PropagatesOriginalException() => RunOnSta(() =>
     {
         using var owner = new OffscreenForm();
-        using var form = new OffscreenForm();
-        owner.Show();
-        form.Shown += (_, _) =>
+        using var form = new OffscreenForm(f =>
         {
-            form.Dispose();
+            f.Dispose();
             throw new InvalidOperationException("Simulated show failure");
-        };
+        });
+        owner.Show();
 
         var exception = Assert.Throws<InvalidOperationException>((Action)(() => form.ShowDrawn(owner)));
 
@@ -179,14 +177,24 @@ public class WindowShowingTests
 
     private sealed class OffscreenForm : OwnerFocusForm
     {
-        public OffscreenForm()
+        private readonly Action<OffscreenForm> afterSetVisibleCore;
+
+        public OffscreenForm(Action<OffscreenForm> afterSetVisibleCore = null)
         {
+            this.afterSetVisibleCore = afterSetVisibleCore;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-20_000, -20_000);
             ShowInTaskbar = false;
         }
 
         protected override bool ShowWithoutActivation => true;
+
+        protected override void SetVisibleCore(bool value)
+        {
+            base.SetVisibleCore(value);
+            if (value)
+                afterSetVisibleCore?.Invoke(this);
+        }
     }
 
     private static void RunOnSta(Action test)
