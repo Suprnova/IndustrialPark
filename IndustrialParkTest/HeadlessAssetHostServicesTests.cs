@@ -866,4 +866,121 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
 
         Assert.Contains(state.Assets, a => a.AssetID == legacyTimer.assetID);
     }
+
+    [Fact]
+    public void DuplicateAndClipboardBatchRemapping_UpdatesLinkedEvilHopAndMixedLegacyHosts()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube, autoLayers: false);
+        int layer = archive.AddLayer();
+
+        uint simpId = BKDRHash.Calculate("BATCH_SIMP_01");
+        uint platId = BKDRHash.Calculate("BATCH_PLAT_01");
+        uint timrId = BKDRHash.Calculate("BATCH_TIMR_01");
+        uint grupId = BKDRHash.Calculate("BATCH_GRUP_01");
+        uint externalModelId = BKDRHash.Calculate("EXTERNAL_MODL_01");
+
+        var simp = new SimpleObjectAsset { Id = new AssetId(simpId), Name = "BATCH_SIMP_01" };
+        ((IHasModel)simp).ModelId = new AssetId(externalModelId);
+        simp.Links.Add(new EvilLink { DestinationAssetId = new AssetId(platId) });
+
+        var plat = new PlatformAsset { Id = new AssetId(platId), Name = "BATCH_PLAT_01" };
+        plat.Physical.ModelId = new AssetId(externalModelId);
+        plat.Links.Add(new EvilLink { DestinationAssetId = new AssetId(timrId) });
+
+        var timr = new TimerAsset { Id = new AssetId(timrId), Name = "BATCH_TIMR_01", Seconds = 3.0f };
+        timr.Links.Add(new EvilLink { DestinationAssetId = new AssetId(grupId) });
+
+        var grup = new GroupAsset { Id = new AssetId(grupId), Name = "BATCH_GRUP_01" };
+        grup.Items.Add(new AssetId(simpId));
+        grup.Items.Add(new AssetId(platId));
+        grup.Items.Add(new AssetId(timrId));
+        grup.Links.Add(new EvilLink { DestinationAssetId = new AssetId(simpId) });
+
+        var legacyGrup = new AssetGRUP("BATCH_LEGACY_GRUP_01") { Items = [simpId, platId, timrId, grupId] };
+        legacyGrup.SetGame(GameVersion.BFBB);
+
+        AssetHost[] sourceHosts =
+        [
+            AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(timr, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(grup, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromLegacy(legacyGrup, Platform.GameCube),
+        ];
+
+        foreach (AssetHost h in sourceHosts)
+            archive.AddNewAssetHost(h, layer);
+
+        // Guard null/empty dictionaries in ReplaceReferencesOn without mutating hosts.
+        AssetService.ReplaceReferencesOn(sourceHosts[0], null);
+        AssetService.ReplaceReferencesOn(sourceHosts[0], new Dictionary<uint, uint>());
+        Assert.Equal(platId, simp.Links[0].DestinationAssetId.Value);
+
+        // 1. DuplicateAssetHosts remaps internal references across both EvilHop and legacy hosts while preserving external IDs.
+        var duplicated = AssetService.DuplicateAssetHosts(
+            sourceHosts,
+            _ => layer,
+            archive.ContainsAsset,
+            updateReferences: true).ToList();
+
+        Assert.Equal(sourceHosts.Length, duplicated.Count);
+        var dupByPrefix = duplicated.Select(d => d.host).ToList();
+        var dupSimpHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_SIMP", StringComparison.Ordinal));
+        var dupPlatHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_PLAT", StringComparison.Ordinal));
+        var dupTimrHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_TIMR", StringComparison.Ordinal));
+        var dupGrupHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_GRUP", StringComparison.Ordinal));
+        var dupLegacyHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_LEGACY_GRUP", StringComparison.Ordinal));
+
+        var dupSimp = Assert.IsType<SimpleObjectAsset>(dupSimpHost.EvilHopAsset);
+        var dupPlat = Assert.IsType<PlatformAsset>(dupPlatHost.EvilHopAsset);
+        var dupTimr = Assert.IsType<TimerAsset>(dupTimrHost.EvilHopAsset);
+        var dupGrup = Assert.IsType<GroupAsset>(dupGrupHost.EvilHopAsset);
+        var dupLegacy = Assert.IsType<AssetGRUP>(dupLegacyHost.LegacyAsset);
+
+        Assert.NotEqual(simpId, dupSimpHost.AssetID);
+        Assert.Equal(externalModelId, ((IHasModel)dupSimp).ModelId.Value);
+        Assert.Equal(dupPlatHost.AssetID, dupSimp.Links[0].DestinationAssetId.Value);
+        Assert.Equal(dupTimrHost.AssetID, dupPlat.Links[0].DestinationAssetId.Value);
+        Assert.Equal(dupGrupHost.AssetID, dupTimr.Links[0].DestinationAssetId.Value);
+        Assert.Equal([dupSimpHost.AssetID, dupPlatHost.AssetID, dupTimrHost.AssetID], dupGrup.Items.Select(i => i.Value));
+        Assert.Equal(dupSimpHost.AssetID, dupGrup.Links[0].DestinationAssetId.Value);
+        Assert.Equal(
+            [dupSimpHost.AssetID, dupPlatHost.AssetID, dupTimrHost.AssetID, dupGrupHost.AssetID],
+            dupLegacy.Items.Select(i => (uint)i));
+
+        // 2. ClipboardToAssetHosts with colliding IDs remaps internal references across all pasted hosts.
+        List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard(
+            sourceHosts,
+            Platform.GameCube,
+            (_, data) => data,
+            HeadlessArchiveHost.Instance.Prompts);
+
+        List<AssetHost> pasted = AssetService.ClipboardToAssetHosts(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            updateRefs: true,
+            replaceExisting: false,
+            archive.ContainsAsset,
+            isTemplate: false,
+            clipboard,
+            HeadlessArchiveHost.Instance.Prompts);
+
+        Assert.Equal(sourceHosts.Length, pasted.Count);
+        var pasteSimpHost = Assert.Single(pasted, h => h.AssetName.StartsWith("BATCH_SIMP", StringComparison.Ordinal));
+        var pastePlatHost = Assert.Single(pasted, h => h.AssetName.StartsWith("BATCH_PLAT", StringComparison.Ordinal));
+        var pasteTimrHost = Assert.Single(pasted, h => h.AssetName.StartsWith("BATCH_TIMR", StringComparison.Ordinal));
+        var pasteGrupHost = Assert.Single(pasted, h => h.AssetName.StartsWith("BATCH_GRUP", StringComparison.Ordinal));
+
+        var pasteSimp = Assert.IsType<SimpleObjectAsset>(pasteSimpHost.EvilHopAsset);
+        var pastePlat = Assert.IsType<PlatformAsset>(pastePlatHost.EvilHopAsset);
+        var pasteTimr = Assert.IsType<TimerAsset>(pasteTimrHost.EvilHopAsset);
+        var pasteGrup = Assert.IsType<GroupAsset>(pasteGrupHost.EvilHopAsset);
+
+        Assert.Equal(externalModelId, ((IHasModel)pasteSimp).ModelId.Value);
+        Assert.Equal(pastePlatHost.AssetID, pasteSimp.Links[0].DestinationAssetId.Value);
+        Assert.Equal(pasteTimrHost.AssetID, pastePlat.Links[0].DestinationAssetId.Value);
+        Assert.Equal(pasteGrupHost.AssetID, pasteTimr.Links[0].DestinationAssetId.Value);
+        Assert.Equal([pasteSimpHost.AssetID, pastePlatHost.AssetID, pasteTimrHost.AssetID], pasteGrup.Items.Select(i => i.Value));
+        Assert.Equal(pasteSimpHost.AssetID, pasteGrup.Links[0].DestinationAssetId.Value);
+    }
 }

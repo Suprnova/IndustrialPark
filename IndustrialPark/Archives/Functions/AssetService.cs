@@ -211,8 +211,10 @@ public static class AssetService
     public static void ReplaceReferencesOn(AssetHost host, Dictionary<uint, uint> references)
     {
         ArgumentNullException.ThrowIfNull(host);
-        foreach ((uint oldAssetId, uint newAssetId) in references)
-            host.ReplaceReferences(oldAssetId, newAssetId);
+        if (references == null || references.Count == 0)
+            return;
+
+        host.ReplaceReferences(references);
     }
 
     public static string GetUniqueAssetName(string assetName, uint assetID, bool forceNumber, bool ignoreNumber, Func<uint, bool> exists)
