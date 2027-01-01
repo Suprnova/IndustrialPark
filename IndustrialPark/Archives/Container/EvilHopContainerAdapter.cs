@@ -1743,7 +1743,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private sealed class NonClosingStream(Stream inner) : Stream
+    internal sealed class NonClosingStream(Stream inner) : Stream
     {
         public override bool CanRead => inner.CanRead;
         public override bool CanSeek => inner.CanSeek;
@@ -1753,10 +1753,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         public override void Flush() => inner.Flush();
         public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
         public override int Read(Span<byte> buffer) => inner.Read(buffer);
+        public override int ReadByte() => inner.ReadByte();
         public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
         public override void SetLength(long value) => inner.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
         public override void Write(ReadOnlySpan<byte> buffer) => inner.Write(buffer);
+        public override void WriteByte(byte value) => inner.WriteByte(value);
+        public override void CopyTo(Stream destination, int bufferSize) => inner.CopyTo(destination, bufferSize);
         protected override void Dispose(bool disposing) { }
     }
 }
