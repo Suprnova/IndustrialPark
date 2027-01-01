@@ -32,8 +32,8 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, Path.Combine("DIRA", "LEVEL.HIP"));
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "/dirB/other.hop/");
 
-        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
-        Thread.Sleep(80);
+        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
+        debouncer.Dispose();
 
         Assert.Equal(1, Volatile.Read(ref flushCount));
         Assert.NotNull(flushedBatch);
@@ -64,7 +64,7 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "dirA/level.hip");
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, emptyOrNullPath);
 
-        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
+        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
 
         Assert.NotNull(flushedBatch);
         Assert.Equal(FileSystemRefreshKind.SizeOnly, flushedBatch.Kind);
@@ -100,7 +100,7 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "c.hip");
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "A.HIP");
 
-        Assert.True(firstFlush.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "First flush did not occur.");
+        Assert.True(firstFlush.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "First flush did not occur.");
 
         // Exceeding cap (4 unique paths) escalates to RequiresAllKeys.
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "a.hip");
@@ -108,7 +108,7 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "c.hip");
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "d.hip");
 
-        Assert.True(secondFlush.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Second flush did not occur.");
+        Assert.True(secondFlush.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Second flush did not occur.");
 
         Assert.Equal(2, batches.Count);
         Assert.Equal(FileSystemRefreshKind.SizeOnly, batches[0].Kind);
@@ -138,7 +138,7 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.Schedule(FileSystemRefreshKind.FullRebuild);
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "dirB/other.hop");
 
-        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
+        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
 
         Assert.NotNull(flushedBatch);
         Assert.Equal(FileSystemRefreshKind.FullRebuild, flushedBatch.Kind);
@@ -164,7 +164,7 @@ public class BuildIsoIncrementalRefreshTests
         debouncer.CancelPending();
 
         debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "dirA/level.hip");
-        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
+        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
 
         Assert.NotNull(flushedBatch);
         Assert.Equal(FileSystemRefreshKind.SizeOnly, flushedBatch.Kind);

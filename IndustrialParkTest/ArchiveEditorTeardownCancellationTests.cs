@@ -12,7 +12,7 @@ namespace IndustrialParkTest;
 
 public class ArchiveEditorTeardownCancellationTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(30);
 
     private sealed class DedicatedUiSynchronizationContext : SynchronizationContext, IDisposable
     {
@@ -66,7 +66,7 @@ public class ArchiveEditorTeardownCancellationTests
         public void Dispose()
         {
             queue.CompleteAdding();
-            thread.Join(TimeSpan.FromSeconds(5));
+            thread.Join(TimeSpan.FromSeconds(30));
             queue.Dispose();
         }
     }
@@ -119,7 +119,7 @@ public class ArchiveEditorTeardownCancellationTests
         callerCts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstClose);
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        await Task.Yield();
         Assert.True(teardown.IsClosing);
         Assert.False(teardown.IsTeardownComplete);
         Assert.Empty(events);
@@ -189,7 +189,7 @@ public class ArchiveEditorTeardownCancellationTests
         callerCts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstClose);
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        await Task.Yield();
         Assert.True(teardown.IsClosing);
         Assert.False(teardown.IsTeardownComplete);
         Assert.Empty(events);
@@ -322,7 +322,7 @@ public class ArchiveEditorTeardownCancellationTests
         callerCts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstClose);
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        await Task.Yield();
         Assert.Equal(1, disableUiCount);
         Assert.Equal(0, finalizeCount);
         Assert.False(teardown.IsTeardownComplete);

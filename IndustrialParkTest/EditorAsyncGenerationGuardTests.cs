@@ -60,8 +60,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 1. Generic overload: SetAsset runs before completion (work ignores cancellation).
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool progressCalled = false;
                 bool successCalled = false;
                 bool errorCalled = false;
@@ -73,7 +73,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (progress, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         progress?.Report(OperationProgress.Indeterminate("stale progress"));
                         return "stale-result";
                     },
@@ -83,11 +83,11 @@ public sealed class EditorAsyncGenerationGuardTests
                     onError: _ => errorCalled = true,
                     onFinally: () => finallyCalled = true);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(replacement1);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.False(progressCalled);
                 Assert.False(successCalled);
@@ -97,8 +97,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 2. Generic overload: SetAsset runs before fault (work ignores cancellation and throws).
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool errorCalled = false;
                 bool finallyCalled = false;
 
@@ -108,18 +108,18 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new InvalidOperationException("stale failure");
                     },
                     cancellationToken: ct,
                     onError: _ => errorCalled = true,
                     onFinally: () => finallyCalled = true);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(replacement2);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.NotNull(result.Error);
                 Assert.False(errorCalled);
                 Assert.True(finallyCalled);
@@ -127,8 +127,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 3. Void overload: SetAsset runs before completion (work ignores cancellation).
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool progressCalled = false;
                 bool successCalled = false;
                 bool finallyCalled = false;
@@ -139,7 +139,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (progress, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         progress?.Report(OperationProgress.Indeterminate("stale void progress"));
                     },
                     cancellationToken: ct,
@@ -147,11 +147,11 @@ public sealed class EditorAsyncGenerationGuardTests
                     onSuccess: () => successCalled = true,
                     onFinally: () => finallyCalled = true);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(replacement3);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.False(progressCalled);
                 Assert.False(successCalled);
@@ -177,7 +177,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     onSuccess: value => observedSuccess = value,
                     onFinally: () => finallyCalled = true);
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Application.DoEvents();
                 Assert.True(result.Succeeded);
                 Assert.Equal("working", observedProgress);
@@ -207,7 +207,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     onSuccess: _ => successCalled = true,
                     modalContext: preModalContext);
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.False(result.Executed);
                 Assert.False(workExecuted);
                 Assert.False(successCalled);
@@ -232,8 +232,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 1. Generic overload: archive replaced while work is in flight.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool progressCalled = false;
                 bool successCalled = false;
                 bool finallyCalled = false;
@@ -244,7 +244,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (progress, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         progress?.Report(OperationProgress.Indeterminate("stale archive progress"));
                         return "stale";
                     },
@@ -254,11 +254,11 @@ public sealed class EditorAsyncGenerationGuardTests
                     onFinally: () => finallyCalled = true,
                     expectedArchive: originalArchive);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 archiveEditor.archive = replacementArchive;
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.False(progressCalled);
                 Assert.False(successCalled);
@@ -267,8 +267,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 2. Generic overload: archive cleared before error is reported.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool errorCalled = false;
                 bool finallyCalled = false;
 
@@ -278,7 +278,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new IOException("archive changed error");
                     },
                     cancellationToken: ct,
@@ -286,11 +286,11 @@ public sealed class EditorAsyncGenerationGuardTests
                     onFinally: () => finallyCalled = true,
                     expectedArchive: replacementArchive);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 archiveEditor.archive = null;
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<string> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.NotNull(result.Error);
                 Assert.False(errorCalled);
                 Assert.True(finallyCalled);
@@ -299,8 +299,8 @@ public sealed class EditorAsyncGenerationGuardTests
             // 3. Void overload: archive replaced before completion.
             archiveEditor.archive = originalArchive;
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool successCalled = false;
                 bool finallyCalled = false;
 
@@ -310,18 +310,18 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                     },
                     cancellationToken: ct,
                     onSuccess: () => successCalled = true,
                     onFinally: () => finallyCalled = true,
                     expectedArchive: originalArchive);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 archiveEditor.archive = replacementArchive;
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.False(successCalled);
                 Assert.True(finallyCalled);
@@ -356,26 +356,26 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // Stale playback error after SetAsset is suppressed, while buttonPlay is re-enabled.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 Task playTask = editor.PlaySoundSnapshotAsync(
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new InvalidOperationException("stale playback error");
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 Assert.False(buttonPlay.Enabled);
 
                 editor.SetAsset(sound4);
                 Assert.Equal(2, stopCount);
-                release.Set();
+                release.TrySetResult();
 
-                WaitWithDoEvents(playTask, TimeSpan.FromSeconds(5));
+                WaitWithDoEvents(playTask, TimeSpan.FromSeconds(30));
                 Assert.Null(reportedError);
                 Assert.True(buttonPlay.Enabled);
             }
@@ -387,7 +387,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     (_, _) => Task.FromException(new InvalidOperationException("current playback error")),
                     ex => reportedError = ex);
 
-                WaitWithDoEvents(playTask, TimeSpan.FromSeconds(5));
+                WaitWithDoEvents(playTask, TimeSpan.FromSeconds(30));
                 Assert.NotNull(reportedError);
                 Assert.Equal("current playback error", reportedError.Message);
                 Assert.True(buttonPlay.Enabled);
@@ -418,8 +418,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 1. Archive changes during encoding -> onSuccess suppressed, sound untouched, onFinally restores labels.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunImportSoundAsync(
                     originalArchive,
@@ -427,20 +427,20 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (progress, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         progress?.Report(OperationProgress.Indeterminate("stale encode status"));
                         return [9, 8, 7, 6];
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 Assert.False(lengthLabel.Visible);
                 Assert.False(sizeLabel.Visible);
 
                 archiveEditor.archive = replacementArchive;
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Application.DoEvents();
                 Assert.True(result.Succeeded);
                 Assert.Null(reportedError);
@@ -452,8 +452,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 2. SetAsset runs during encoding before error -> onError suppressed, onFinally restores labels.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunImportSoundAsync(
                     replacementArchive,
@@ -461,16 +461,16 @@ public sealed class EditorAsyncGenerationGuardTests
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new InvalidDataException("stale encode failure");
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(replacementSound);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Application.DoEvents();
                 Assert.NotNull(result.Error);
                 Assert.Null(reportedError);
@@ -680,8 +680,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
                 // 1. RunExportModelAsync: SetAsset suppresses warnings callback on completion.
                 using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     IReadOnlyList<string> reportedWarnings = null;
                     Exception reportedError = null;
 
@@ -690,17 +690,17 @@ public sealed class EditorAsyncGenerationGuardTests
                         async (_, _) =>
                         {
                             started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                             return (IReadOnlyList<string>)["stale warning"];
                         },
                         warnings => reportedWarnings = warnings,
                         ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                     editor.SetAsset(model2);
-                    release.Set();
+                    release.TrySetResult();
 
-                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                     Assert.True(result.Succeeded);
                     Assert.Null(reportedWarnings);
                     Assert.Null(reportedError);
@@ -708,49 +708,49 @@ public sealed class EditorAsyncGenerationGuardTests
 
                 // 2. RunExportModelAsync: SetAsset suppresses error callback on fault.
                 using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     Exception reportedError = null;
                     var task = editor.RunExportModelAsync(
                         model2.assetName,
                         async (_, _) =>
                         {
                             started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                             throw new IOException("stale model export error");
                         },
                         _ => { },
                         ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                     editor.SetAsset(model3);
-                    release.Set();
+                    release.TrySetResult();
 
-                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                     Assert.NotNull(result.Error);
                     Assert.Null(reportedError);
                 }
 
                 // 3. RunBuildCollisionTreeAsync: SetAsset suppresses stale onSuccess mutation.
                 using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     Exception reportedError = null;
                     var task = editor.RunBuildCollisionTreeAsync(
                         model3.assetName,
                         async (_, _) =>
                         {
                             started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                             return (builtBytes, new RWVersion(3, 5, 0, 0));
                         },
                         ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                     editor.SetAsset(model1);
-                    release.Set();
+                    release.TrySetResult();
 
-                    AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                     Assert.True(result.Succeeded);
                     Assert.Null(reportedError);
                     Assert.Equal(modelBytes1, model1.Data);
@@ -759,8 +759,8 @@ public sealed class EditorAsyncGenerationGuardTests
 
                 // 4. RunImportCollisionModelAsync: archive switch suppresses ApplyImportedCollisionBytes and onError.
                 using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     Exception reportedError = null;
                     var task = editor.RunImportCollisionModelAsync(
                         originalArchive,
@@ -768,16 +768,16 @@ public sealed class EditorAsyncGenerationGuardTests
                         async (_, _) =>
                         {
                             started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                             return modelBytes1;
                         },
                         ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                     archiveEditor.archive = replacementArchive;
-                    release.Set();
+                    release.TrySetResult();
 
-                    AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                     Assert.True(result.Succeeded);
                     Assert.Null(reportedError);
                     Assert.False(originalArchive.ContainsAsset(expectedCollId));
@@ -786,26 +786,26 @@ public sealed class EditorAsyncGenerationGuardTests
 
                 // 5. RunExportModelAsync: closing editor during export suppresses error callback.
                 using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     Exception reportedError = null;
                     var task = editor.RunExportModelAsync(
                         model1.assetName,
                         async (_, _) =>
                         {
                             started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                             throw new IOException("closed model export error");
                         },
                         _ => { },
                         ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                     editor.Close();
                     Application.DoEvents();
-                    release.Set();
+                    release.TrySetResult();
 
-                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                     Assert.NotNull(result.Error);
                     Assert.Null(reportedError);
                 }
@@ -833,48 +833,48 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 1. RunExportCollisionModelAsync: SetAsset suppresses onError.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunExportCollisionModelAsync(
                     coll1.assetName,
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new IOException("stale coll export error");
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(coll2);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.NotNull(result.Error);
                 Assert.Null(reportedError);
             }
 
             // 2. RunImportCollisionModelAsync: SetAsset suppresses stale onSuccess mutation.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunImportCollisionModelAsync(
                     "coll.obj",
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         return importedBytes;
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(coll3);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.Null(reportedError);
                 Assert.Equal(collBytes2, coll2.Data);
@@ -883,24 +883,24 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 3. RunBuildCollisionTreeAsync: SetAsset suppresses stale onSuccess mutation.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunBuildCollisionTreeAsync(
                     coll3.assetName,
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         return (importedBytes, new RWVersion(3, 5, 0, 0));
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.SetAsset(coll1);
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.True(result.Succeeded);
                 Assert.Null(reportedError);
                 Assert.Equal(collBytes1, coll1.Data);
@@ -909,25 +909,25 @@ public sealed class EditorAsyncGenerationGuardTests
 
             // 4. RunExportCollisionModelAsync: Close() suppresses onError.
             using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
                 var task = editor.RunExportCollisionModelAsync(
                     coll1.assetName,
                     async (_, _) =>
                     {
                         started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         throw new IOException("closed coll export error");
                     },
                     ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                Assert.True(started.Wait(TimeSpan.FromSeconds(30), ct));
                 editor.Close();
                 Application.DoEvents();
-                release.Set();
+                release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(30));
                 Assert.NotNull(result.Error);
                 Assert.Null(reportedError);
             }

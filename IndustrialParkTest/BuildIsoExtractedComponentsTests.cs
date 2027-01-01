@@ -31,51 +31,6 @@ public class BuildIsoExtractedComponentsTests
     }
 
     [Fact]
-    public void FileSystemEventDebouncer_CoalescesAndEscalatesOnDirtyCap()
-    {
-        var batches = new List<FileSystemRefreshBatch>();
-        using var firstFlushed = new ManualResetEventSlim(false);
-        using var secondFlushed = new ManualResetEventSlim(false);
-
-        using var debouncer = new FileSystemEventDebouncer(
-            TimeSpan.FromMilliseconds(35),
-            (FileSystemRefreshBatch batch) =>
-            {
-                lock (batches)
-                {
-                    batches.Add(batch);
-                    if (batches.Count == 1)
-                        firstFlushed.Set();
-                    else if (batches.Count == 2)
-                        secondFlushed.Set();
-                }
-            },
-            maxDirtyRelativePaths: 2);
-
-        debouncer.Schedule(FileSystemRefreshKind.None, "ignored.hip");
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "a.hip");
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "A.HIP");
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "b.hip");
-
-        Assert.True(firstFlushed.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
-
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "a.hip");
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "b.hip");
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly, "c.hip");
-
-        Assert.True(secondFlushed.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
-
-        Assert.Equal(2, batches.Count);
-        Assert.Equal(FileSystemRefreshKind.SizeOnly, batches[0].Kind);
-        Assert.False(batches[0].RequiresAllKeys);
-        Assert.Equal(2, batches[0].DirtyRelativePaths.Count);
-
-        Assert.Equal(FileSystemRefreshKind.SizeOnly, batches[1].Kind);
-        Assert.True(batches[1].RequiresAllKeys);
-        Assert.Empty(batches[1].DirtyRelativePaths);
-    }
-
-    [Fact]
     public async Task FileSystemEventDebouncer_CancelAndDispose_SuppressPendingAndPostDisposeFlushes()
     {
         int flushCount = 0;
