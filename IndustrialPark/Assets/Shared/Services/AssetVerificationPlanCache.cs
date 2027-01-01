@@ -86,6 +86,7 @@ internal static class AssetVerificationPlanCache
             bool isValueType,
             EventValidationKind eventValidationKind,
             bool isAnimationAsset,
+            bool isParticleSystemAsset,
             bool isTextAsset,
             bool isCameraAsset,
             bool isVillainAsset,
@@ -102,6 +103,7 @@ internal static class AssetVerificationPlanCache
             IsValueType = isValueType;
             EventValidationKind = eventValidationKind;
             IsAnimationAsset = isAnimationAsset;
+            IsParticleSystemAsset = isParticleSystemAsset;
             IsTextAsset = isTextAsset;
             IsCameraAsset = isCameraAsset;
             IsVillainAsset = isVillainAsset;
@@ -113,6 +115,7 @@ internal static class AssetVerificationPlanCache
             AnimListRequired = animListRequired;
             HasRootChecks = eventValidationKind != EventValidationKind.None
                 || isAnimationAsset
+                || isParticleSystemAsset
                 || isTextAsset
                 || isCameraAsset
                 || isVillainAsset
@@ -127,6 +130,7 @@ internal static class AssetVerificationPlanCache
         public bool IsValueType { get; }
         public EventValidationKind EventValidationKind { get; }
         public bool IsAnimationAsset { get; }
+        public bool IsParticleSystemAsset { get; }
         public bool IsTextAsset { get; }
         public bool IsCameraAsset { get; }
         public bool IsVillainAsset { get; }
@@ -201,6 +205,7 @@ internal static class AssetVerificationPlanCache
                 isValueType: instanceType.IsValueType,
                 eventValidationKind: EventValidationKind.None,
                 isAnimationAsset: false,
+                isParticleSystemAsset: false,
                 isTextAsset: false,
                 isCameraAsset: false,
                 isVillainAsset: false,
@@ -220,6 +225,7 @@ internal static class AssetVerificationPlanCache
 
         EventValidationKind eventKind = EventValidationKind.None;
         bool isAnimationAsset = false;
+        bool isParticleSystemAsset = false;
         bool isTextAsset = false;
         bool isCameraAsset = false;
         bool isVillainAsset = false;
@@ -240,6 +246,7 @@ internal static class AssetVerificationPlanCache
                 eventKind = EventValidationKind.ProgressEvent;
 
             isAnimationAsset = typeof(EvilHop.Assets.AnimationAsset).IsAssignableFrom(instanceType);
+            isParticleSystemAsset = typeof(EvilHop.Assets.ParticleSystemAsset).IsAssignableFrom(instanceType);
             isTextAsset = typeof(EvilHop.Assets.TextAsset).IsAssignableFrom(instanceType);
             isCameraAsset = typeof(EvilHop.Assets.CameraAsset).IsAssignableFrom(instanceType);
             isVillainAsset = typeof(EvilHop.Assets.VillainAsset).IsAssignableFrom(instanceType);
@@ -516,6 +523,7 @@ internal static class AssetVerificationPlanCache
             isValueType: instanceType.IsValueType,
             eventValidationKind: eventKind,
             isAnimationAsset: isAnimationAsset,
+            isParticleSystemAsset: isParticleSystemAsset,
             isTextAsset: isTextAsset,
             isCameraAsset: isCameraAsset,
             isVillainAsset: isVillainAsset,
