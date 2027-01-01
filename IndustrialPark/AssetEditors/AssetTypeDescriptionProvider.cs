@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilDynamicAsset = EvilHop.Assets.DynamicAsset;
 using EvilPayloadAsset = EvilHop.Assets.PayloadAsset;
 
 namespace IndustrialPark;
@@ -26,6 +27,13 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 
     private static readonly PropertyMetadataOverride ConventionEvilHopPhysicalOverride = new()
     {
+        IsBrowsable = true,
+        TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
+    };
+
+    private static readonly PropertyMetadataOverride ConventionEvilHopDynamicPhysicalOverride = new()
+    {
+        Category = "Dynamic",
         IsBrowsable = true,
         TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
     };
@@ -279,10 +287,14 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 prop.PropertyType.IsInterface &&
                 hasPropOverride &&
                 propOverride.IsBrowsable == false &&
-                (declaringOverrideType == typeof(EvilAsset) || declaringOverrideType == typeof(EvilBaseAsset)) &&
+                (declaringOverrideType == typeof(EvilAsset) ||
+                 declaringOverrideType == typeof(EvilBaseAsset) ||
+                 declaringOverrideType == typeof(EvilDynamicAsset)) &&
                 EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(targetType, prop.PropertyType, registry))
             {
-                propOverride = ConventionEvilHopPhysicalOverride;
+                propOverride = declaringOverrideType == typeof(EvilDynamicAsset)
+                    ? ConventionEvilHopDynamicPhysicalOverride
+                    : ConventionEvilHopPhysicalOverride;
                 hasPropOverride = true;
             }
 

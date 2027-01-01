@@ -89,7 +89,8 @@ internal static class EvilHopPhysicalPropertyPolicy
             return false;
 
         if (physicalInterfaceType == typeof(EvilHop.Assets.Physical.IAsset) ||
-            physicalInterfaceType == typeof(EvilHop.Assets.Physical.IBaseAsset))
+            physicalInterfaceType == typeof(EvilHop.Assets.Physical.IBaseAsset) ||
+            physicalInterfaceType == typeof(EvilHop.Assets.Physical.IDynamicAsset))
         {
             return false;
         }
@@ -121,7 +122,8 @@ internal static class EvilHopPhysicalPropertyPolicy
         foreach (Type iface in interfacesToScan)
         {
             if (iface == typeof(EvilHop.Assets.Physical.IAsset) ||
-                iface == typeof(EvilHop.Assets.Physical.IBaseAsset))
+                iface == typeof(EvilHop.Assets.Physical.IBaseAsset) ||
+                iface == typeof(EvilHop.Assets.Physical.IDynamicAsset))
             {
                 continue;
             }
