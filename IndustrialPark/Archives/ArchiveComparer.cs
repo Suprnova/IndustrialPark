@@ -204,20 +204,10 @@ public class ArchiveComparer
         var identical = new List<ArchiveAssetComparison>();
         var modified = new List<ArchiveAssetComparison>();
 
-        foreach (var key in sourceHosts.Keys.Concat(destinationHosts.Keys).Distinct())
+        foreach (var (key, sourceHost) in sourceHosts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            sourceHosts.TryGetValue(key, out var sourceHost);
-            destinationHosts.TryGetValue(key, out var destinationHost);
-
-            if (sourceHost == null)
-            {
-                destinationOnly.Add(new ArchiveAssetComparison(null, destinationHost, null,
-                    destinationHost.ToAssetRecord(destination.Game, destination.Platform).Data));
-                continue;
-            }
-
-            if (destinationHost == null)
+            if (!destinationHosts.TryGetValue(key, out var destinationHost))
             {
                 sourceOnly.Add(new ArchiveAssetComparison(sourceHost, null,
                     sourceHost.ToAssetRecord(source.Game, source.Platform).Data, null));
@@ -228,10 +218,20 @@ public class ArchiveComparer
             var destinationData = destinationHost.ToAssetRecord(destination.Game, destination.Platform).Data;
             var comparison = new ArchiveAssetComparison(sourceHost, destinationHost, sourceData, destinationData);
 
-            if (sourceData.SequenceEqual(destinationData))
+            if (sourceData.AsSpan().SequenceEqual(destinationData))
                 identical.Add(comparison);
             else
                 modified.Add(comparison);
+        }
+
+        foreach (var (key, destinationHost) in destinationHosts)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!sourceHosts.ContainsKey(key))
+            {
+                destinationOnly.Add(new ArchiveAssetComparison(null, destinationHost, null,
+                    destinationHost.ToAssetRecord(destination.Game, destination.Platform).Data));
+            }
         }
 
         return new ArchiveComparisonResult(sourceOnly, destinationOnly, identical, modified);
@@ -252,19 +252,10 @@ public class ArchiveComparer
         var identical = new List<ArchiveAssetComparison>();
         var modified = new List<ArchiveAssetComparison>();
 
-        foreach (var key in sourceRecords.Keys.Concat(destinationRecords.Keys).Distinct())
+        foreach (var (key, sourceRecord) in sourceRecords)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            sourceRecords.TryGetValue(key, out var sourceRecord);
-            destinationRecords.TryGetValue(key, out var destinationRecord);
-
-            if (sourceRecord == null)
-            {
-                destinationOnly.Add(new ArchiveAssetComparison(null, destinationRecord, null, destinationRecord.Data ?? []));
-                continue;
-            }
-
-            if (destinationRecord == null)
+            if (!destinationRecords.TryGetValue(key, out var destinationRecord))
             {
                 sourceOnly.Add(new ArchiveAssetComparison(sourceRecord, null, sourceRecord.Data ?? [], null));
                 continue;
@@ -274,10 +265,19 @@ public class ArchiveComparer
             byte[] destinationData = destinationRecord.Data ?? [];
             var comparison = new ArchiveAssetComparison(sourceRecord, destinationRecord, sourceData, destinationData);
 
-            if (sourceData.SequenceEqual(destinationData))
+            if (sourceData.AsSpan().SequenceEqual(destinationData))
                 identical.Add(comparison);
             else
                 modified.Add(comparison);
+        }
+
+        foreach (var (key, destinationRecord) in destinationRecords)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!sourceRecords.ContainsKey(key))
+            {
+                destinationOnly.Add(new ArchiveAssetComparison(null, destinationRecord, null, destinationRecord.Data ?? []));
+            }
         }
 
         return new ArchiveComparisonResult(sourceOnly, destinationOnly, identical, modified);

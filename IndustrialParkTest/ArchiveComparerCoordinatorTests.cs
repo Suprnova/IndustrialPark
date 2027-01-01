@@ -1122,4 +1122,428 @@ public class ArchiveComparerCoordinatorTests
             destination.Dispose();
         }
     }
+
+    private sealed class CancelAfterEnumerationList<T> : IReadOnlyList<T>
+    {
+        private readonly IReadOnlyList<T> inner;
+        private readonly Action onEnumerationComplete;
+
+        public CancelAfterEnumerationList(IReadOnlyList<T> inner, Action onEnumerationComplete)
+        {
+            this.inner = inner;
+            this.onEnumerationComplete = onEnumerationComplete;
+        }
+
+        public T this[int index] => inner[index];
+        public int Count => inner.Count;
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            for (int i = 0; i < inner.Count; i++)
+                yield return inner[i];
+            onEnumerationComplete?.Invoke();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class CancelingAsset : AssetGeneric
+    {
+        private readonly Action onSerialize;
+
+        public CancelingAsset(string assetName, AssetType assetType, byte[] data, Action onSerialize)
+            : base(assetName, assetType, data)
+        {
+            this.onSerialize = onSerialize;
+        }
+
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer)
+        {
+            onSerialize?.Invoke();
+            base.Serialize(writer);
+        }
+    }
+
+    [Fact]
+    public void ArchiveComparer_CompareArchivesAndCompareSnapshots_PreserveExactInsertionOrderingAndBuildReportParity()
+    {
+        var source = CreateTestArchive();
+        var destination = CreateTestArchive();
+
+        try
+        {
+            // Intentionally non-sorted, interleaved IDs across all four comparison buckets.
+            source.AddNewAsset(new AssetGeneric("SRC_ONLY_B", AssetType.Texture, [1, 2]) { assetID = 0x90000005u }, 0);
+            source.AddNewAsset(new AssetGeneric("MOD_B", AssetType.Model, [10, 20]) { assetID = 0x90000009u }, 0);
+            source.AddNewAsset(new AssetGeneric("SAME_B", AssetType.SimpleObject, [30, 40]) { assetID = 0x90000007u }, 0);
+            source.AddNewAsset(new AssetGeneric("SRC_ONLY_A", AssetType.Trigger, [3, 4]) { assetID = 0x90000001u }, 0);
+            source.AddNewAsset(new AssetGeneric("SAME_C", AssetType.Texture, [50]) { assetID = 0x9000000Au }, 0);
+            source.AddNewAsset(new AssetGeneric("MOD_C", AssetType.Model, [60]) { assetID = 0x9000000Bu }, 0);
+            source.AddNewAsset(new AssetGeneric("MOD_A", AssetType.RawImage, [70, 71]) { assetID = 0x90000002u }, 0);
+            source.AddNewAsset(new AssetGeneric("SAME_A", AssetType.RawImage, [80, 81]) { assetID = 0x90000003u }, 0);
+
+            destination.AddNewAsset(new AssetGeneric("DST_ONLY_B", AssetType.Texture, [9, 8]) { assetID = 0x90000008u }, 0);
+            destination.AddNewAsset(new AssetGeneric("SAME_A", AssetType.RawImage, [80, 81]) { assetID = 0x90000003u }, 0);
+            destination.AddNewAsset(new AssetGeneric("MOD_A", AssetType.RawImage, [70, 99]) { assetID = 0x90000002u }, 0);
+            destination.AddNewAsset(new AssetGeneric("DST_ONLY_A", AssetType.Model, [7, 6]) { assetID = 0x90000004u }, 0);
+            destination.AddNewAsset(new AssetGeneric("MOD_C", AssetType.Model, [61]) { assetID = 0x9000000Bu }, 0);
+            destination.AddNewAsset(new AssetGeneric("SAME_C", AssetType.Texture, [50]) { assetID = 0x9000000Au }, 0);
+            destination.AddNewAsset(new AssetGeneric("SAME_B", AssetType.SimpleObject, [30, 40]) { assetID = 0x90000007u }, 0);
+            destination.AddNewAsset(new AssetGeneric("MOD_B", AssetType.Model, [10, 21]) { assetID = 0x90000009u }, 0);
+            destination.AddNewAsset(new AssetGeneric("DST_ONLY_C", AssetType.Trigger, [5]) { assetID = 0x90000006u }, 0);
+
+            ArchiveComparisonSnapshot srcSnapshot = ArchiveComparisonSnapshot.Capture(source);
+            ArchiveComparisonSnapshot dstSnapshot = ArchiveComparisonSnapshot.Capture(destination);
+
+            ArchiveComparisonResult archiveResult = ArchiveComparer.CompareArchives(source, destination);
+            ArchiveComparisonResult snapshotResult = ArchiveComparer.CompareSnapshots(srcSnapshot, dstSnapshot);
+
+            static ArchiveAssetKey[] HostKeys(IReadOnlyList<ArchiveAssetComparison> list, bool useDest) =>
+                list.Select(c =>
+                {
+                    var host = useDest ? c.DestinationHost : c.SourceHost;
+                    return new ArchiveAssetKey(host.AssetID, host.AssetType);
+                }).ToArray();
+
+            static ArchiveAssetKey[] RecordKeys(IReadOnlyList<ArchiveAssetComparison> list, bool useDest) =>
+                list.Select(c =>
+                {
+                    var record = useDest ? c.DestinationRecord : c.SourceRecord;
+                    return new ArchiveAssetKey(record.AssetID, record.AssetType);
+                }).ToArray();
+
+            ArchiveAssetKey[] expectedSourceOnly =
+            [
+                new(0x90000005u, AssetType.Texture),
+                new(0x90000001u, AssetType.Trigger),
+            ];
+            ArchiveAssetKey[] expectedDestOnly =
+            [
+                new(0x90000008u, AssetType.Texture),
+                new(0x90000004u, AssetType.Model),
+                new(0x90000006u, AssetType.Trigger),
+            ];
+            ArchiveAssetKey[] expectedIdentical =
+            [
+                new(0x90000007u, AssetType.SimpleObject),
+                new(0x9000000Au, AssetType.Texture),
+                new(0x90000003u, AssetType.RawImage),
+            ];
+            ArchiveAssetKey[] expectedModified =
+            [
+                new(0x90000009u, AssetType.Model),
+                new(0x9000000Bu, AssetType.Model),
+                new(0x90000002u, AssetType.RawImage),
+            ];
+
+            Assert.Equal(expectedSourceOnly, HostKeys(archiveResult.AssetsOnlyInSource, useDest: false));
+            Assert.Equal(expectedDestOnly, HostKeys(archiveResult.AssetsOnlyInDestination, useDest: true));
+            Assert.Equal(expectedIdentical, HostKeys(archiveResult.IdenticalAssets, useDest: false));
+            Assert.Equal(expectedModified, HostKeys(archiveResult.ModifiedAssets, useDest: false));
+
+            Assert.Equal(expectedSourceOnly, RecordKeys(snapshotResult.AssetsOnlyInSource, useDest: false));
+            Assert.Equal(expectedDestOnly, RecordKeys(snapshotResult.AssetsOnlyInDestination, useDest: true));
+            Assert.Equal(expectedIdentical, RecordKeys(snapshotResult.IdenticalAssets, useDest: false));
+            Assert.Equal(expectedModified, RecordKeys(snapshotResult.ModifiedAssets, useDest: false));
+
+            string archiveReport = ArchiveComparerCoordinator.BuildReport(archiveResult);
+            string snapshotReport = ArchiveComparerCoordinator.BuildReport(snapshotResult);
+            Assert.Equal(archiveReport, snapshotReport);
+
+            string nl = Environment.NewLine;
+            string expectedReport =
+                $"Assets present in source but not destination (2){nl}" +
+                $"------------------------------------------------{nl}" +
+                $"90000005 [Texture] SRC_ONLY_B{nl}" +
+                $"90000001 [Trigger] SRC_ONLY_A{nl}" +
+                $"{nl}" +
+                $"Assets present in destination but not source (3){nl}" +
+                $"------------------------------------------------{nl}" +
+                $"90000008 [Texture] DST_ONLY_B{nl}" +
+                $"90000004 [Model] DST_ONLY_A{nl}" +
+                $"90000006 [Trigger] DST_ONLY_C{nl}" +
+                $"{nl}" +
+                $"Assets present in both with modified data (3){nl}" +
+                $"---------------------------------------------{nl}" +
+                $"90000009 [Model] MOD_B{nl}" +
+                $"9000000B [Model] MOD_C{nl}" +
+                $"90000002 [RawImage] MOD_A{nl}" +
+                $"{nl}" +
+                $"Assets present in both with identical data (3){nl}" +
+                $"----------------------------------------------{nl}" +
+                $"90000007 [SimpleObject] SAME_B{nl}" +
+                $"9000000A [Texture] SAME_C{nl}" +
+                $"90000003 [RawImage] SAME_A{nl}" +
+                $"{nl}";
+
+            Assert.Equal(expectedReport, archiveReport);
+        }
+        finally
+        {
+            source.Dispose();
+            destination.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ArchiveComparer_HonorsCancellationBeforeAndDuringPass1AndPass2()
+    {
+        // 1. Pre-canceled token on both CompareArchives and CompareSnapshots.
+        (Archive preSource, Archive preDestination) = CreateComparisonArchivePair();
+        try
+        {
+            using var preCanceled = new CancellationTokenSource();
+            preCanceled.Cancel();
+
+            Assert.Throws<OperationCanceledException>(() =>
+                new ArchiveComparer(preSource, preDestination).CompareCancellable(preCanceled.Token));
+
+            var srcSnap = ArchiveComparisonSnapshot.Capture(preSource);
+            var dstSnap = ArchiveComparisonSnapshot.Capture(preDestination);
+            Assert.Throws<OperationCanceledException>(() =>
+                ArchiveComparer.CompareSnapshotsCancellable(srcSnap, dstSnap, preCanceled.Token));
+        }
+        finally
+        {
+            preSource.Dispose();
+            preDestination.Dispose();
+        }
+
+        // 2. Snapshot pass 1 cancellation (canceled right after ToDictionary completes, before pass 1 loop).
+        using (var pass1Cts = new CancellationTokenSource())
+        {
+            var srcRecords = new[]
+            {
+                new AssetRecord { AssetID = 0x81000001u, AssetType = AssetType.RawImage, AssetName = "S1", Data = [1] },
+            };
+            var dstRecords = new CancelAfterEnumerationList<AssetRecord>(
+                [new AssetRecord { AssetID = 0x81000002u, AssetType = AssetType.RawImage, AssetName = "D1", Data = [2] }],
+                () => pass1Cts.Cancel());
+
+            var srcSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, srcRecords);
+            var dstSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, dstRecords);
+
+            Assert.Throws<OperationCanceledException>(() =>
+                ArchiveComparer.CompareSnapshotsCancellable(srcSnap, dstSnap, pass1Cts.Token));
+        }
+
+        // 3. Snapshot pass 2 cancellation (source empty so pass 1 executes 0 iterations; pass 2 throws).
+        using (var pass2Cts = new CancellationTokenSource())
+        {
+            var dstRecords = new CancelAfterEnumerationList<AssetRecord>(
+                [new AssetRecord { AssetID = 0x82000001u, AssetType = AssetType.RawImage, AssetName = "D1", Data = [2] }],
+                () => pass2Cts.Cancel());
+
+            var srcSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, []);
+            var dstSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, dstRecords);
+
+            Assert.Throws<OperationCanceledException>(() =>
+                ArchiveComparer.CompareSnapshotsCancellable(srcSnap, dstSnap, pass2Cts.Token));
+        }
+
+        // 4. Live Archive pass 1 cancellation (first source host cancels during serialization; second host is never serialized).
+        using (var archivePass1Cts = new CancellationTokenSource())
+        {
+            var src = CreateTestArchive();
+            var dst = CreateTestArchive();
+            int secondAssetSerializeCalls = 0;
+            try
+            {
+                src.AddNewAsset(new CancelingAsset("A1", AssetType.Texture, [1], () => archivePass1Cts.Cancel()) { assetID = 0x83000001u }, 0);
+                src.AddNewAsset(new CancelingAsset("A2", AssetType.Texture, [2], () => secondAssetSerializeCalls++) { assetID = 0x83000002u }, 0);
+
+                Assert.Throws<OperationCanceledException>(() =>
+                    new ArchiveComparer(src, dst).CompareCancellable(archivePass1Cts.Token));
+                Assert.Equal(0, secondAssetSerializeCalls);
+            }
+            finally
+            {
+                src.Dispose();
+                dst.Dispose();
+            }
+        }
+
+        // 5. Live Archive pass 2 cancellation (single source host cancels during pass 1; pass 2 throws before serializing destination-only host).
+        using (var archivePass2Cts = new CancellationTokenSource())
+        {
+            var src = CreateTestArchive();
+            var dst = CreateTestArchive();
+            int dstOnlySerializeCalls = 0;
+            try
+            {
+                src.AddNewAsset(new CancelingAsset("S1", AssetType.Texture, [1], () => archivePass2Cts.Cancel()) { assetID = 0x84000001u }, 0);
+                dst.AddNewAsset(new CancelingAsset("D1", AssetType.Texture, [2], () => dstOnlySerializeCalls++) { assetID = 0x84000002u }, 0);
+
+                Assert.Throws<OperationCanceledException>(() =>
+                    new ArchiveComparer(src, dst).CompareCancellable(archivePass2Cts.Token));
+                Assert.Equal(0, dstOnlySerializeCalls);
+            }
+            finally
+            {
+                src.Dispose();
+                dst.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public void ArchiveComparer_CompareSnapshots_CoalescesNullDataToEmptyArrays()
+    {
+        var srcRecords = new[]
+        {
+            new AssetRecord { AssetID = 0x85000001u, AssetType = AssetType.RawImage, AssetName = "SRC_NULL_ONLY", Data = null },
+            new AssetRecord { AssetID = 0x85000003u, AssetType = AssetType.RawImage, AssetName = "BOTH_NULL", Data = null },
+            new AssetRecord { AssetID = 0x85000004u, AssetType = AssetType.RawImage, AssetName = "SRC_NULL_DST_EMPTY", Data = null },
+            new AssetRecord { AssetID = 0x85000005u, AssetType = AssetType.RawImage, AssetName = "SRC_EMPTY_DST_NULL", Data = [] },
+            new AssetRecord { AssetID = 0x85000006u, AssetType = AssetType.RawImage, AssetName = "SRC_NULL_DST_DATA", Data = null },
+            new AssetRecord { AssetID = 0x85000007u, AssetType = AssetType.RawImage, AssetName = "SRC_DATA_DST_NULL", Data = [42] },
+        };
+
+        var dstRecords = new[]
+        {
+            new AssetRecord { AssetID = 0x85000002u, AssetType = AssetType.RawImage, AssetName = "DST_NULL_ONLY", Data = null },
+            new AssetRecord { AssetID = 0x85000003u, AssetType = AssetType.RawImage, AssetName = "BOTH_NULL", Data = null },
+            new AssetRecord { AssetID = 0x85000004u, AssetType = AssetType.RawImage, AssetName = "SRC_NULL_DST_EMPTY", Data = [] },
+            new AssetRecord { AssetID = 0x85000005u, AssetType = AssetType.RawImage, AssetName = "SRC_EMPTY_DST_NULL", Data = null },
+            new AssetRecord { AssetID = 0x85000006u, AssetType = AssetType.RawImage, AssetName = "SRC_NULL_DST_DATA", Data = [99] },
+            new AssetRecord { AssetID = 0x85000007u, AssetType = AssetType.RawImage, AssetName = "SRC_DATA_DST_NULL", Data = null },
+        };
+
+        var srcSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, srcRecords);
+        var dstSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, dstRecords);
+
+        ArchiveComparisonResult result = ArchiveComparer.CompareSnapshots(srcSnap, dstSnap);
+
+        var srcOnly = Assert.Single(result.AssetsOnlyInSource);
+        Assert.Equal(0x85000001u, srcOnly.SourceRecord.AssetID);
+        Assert.NotNull(srcOnly.SourceData);
+        Assert.Empty(srcOnly.SourceData);
+        Assert.Null(srcOnly.DestinationData);
+
+        var dstOnly = Assert.Single(result.AssetsOnlyInDestination);
+        Assert.Equal(0x85000002u, dstOnly.DestinationRecord.AssetID);
+        Assert.Null(dstOnly.SourceData);
+        Assert.NotNull(dstOnly.DestinationData);
+        Assert.Empty(dstOnly.DestinationData);
+
+        Assert.Equal(
+            [0x85000003u, 0x85000004u, 0x85000005u],
+            result.IdenticalAssets.Select(c => c.SourceRecord.AssetID).ToArray());
+        foreach (var entry in result.IdenticalAssets)
+        {
+            Assert.NotNull(entry.SourceData);
+            Assert.Empty(entry.SourceData);
+            Assert.NotNull(entry.DestinationData);
+            Assert.Empty(entry.DestinationData);
+        }
+
+        Assert.Equal(
+            [0x85000006u, 0x85000007u],
+            result.ModifiedAssets.Select(c => c.SourceRecord.AssetID).ToArray());
+        Assert.NotNull(result.ModifiedAssets[0].SourceData);
+        Assert.Empty(result.ModifiedAssets[0].SourceData);
+        Assert.Equal([99], result.ModifiedAssets[0].DestinationData);
+        Assert.Equal([42], result.ModifiedAssets[1].SourceData);
+        Assert.NotNull(result.ModifiedAssets[1].DestinationData);
+        Assert.Empty(result.ModifiedAssets[1].DestinationData);
+    }
+
+    [Fact]
+    public void ArchiveComparer_CompareSnapshots_ThrowsArgumentExceptionOnDuplicateKeys()
+    {
+        var duplicateRecords = new[]
+        {
+            new AssetRecord { AssetID = 0x86000001u, AssetType = AssetType.Texture, AssetName = "DUP_1", Data = [1] },
+            new AssetRecord { AssetID = 0x86000001u, AssetType = AssetType.Texture, AssetName = "DUP_2", Data = [2] },
+        };
+        var validRecords = new[]
+        {
+            new AssetRecord { AssetID = 0x86000001u, AssetType = AssetType.Texture, AssetName = "OK_TEX", Data = [1] },
+            new AssetRecord { AssetID = 0x86000001u, AssetType = AssetType.Model, AssetName = "OK_MOD", Data = [1] },
+        };
+
+        var dupSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, duplicateRecords);
+        var validSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, validRecords);
+
+        Assert.Throws<ArgumentException>(() => ArchiveComparer.CompareSnapshots(dupSnap, validSnap));
+        Assert.Throws<ArgumentException>(() => ArchiveComparer.CompareSnapshots(validSnap, dupSnap));
+
+        // Same AssetID with distinct AssetTypes is valid and compares cleanly.
+        ArchiveComparisonResult validResult = ArchiveComparer.CompareSnapshots(validSnap, validSnap);
+        Assert.Equal(2, validResult.IdenticalAssets.Count);
+        Assert.Empty(validResult.ModifiedAssets);
+        Assert.Empty(validResult.AssetsOnlyInSource);
+        Assert.Empty(validResult.AssetsOnlyInDestination);
+    }
+
+    [Fact]
+    public void ArchiveComparer_CompareSnapshots_AvoidsKeyUnionDeduplicationAllocations()
+    {
+        const int identicalCount = 800;
+        const int modifiedCount = 100;
+        const int sourceOnlyCount = 50;
+        const int destOnlyCount = 50;
+        const int payloadSize = 64;
+
+        var srcRecords = new List<AssetRecord>(identicalCount + modifiedCount + sourceOnlyCount);
+        var dstRecords = new List<AssetRecord>(identicalCount + modifiedCount + destOnlyCount);
+        uint nextId = 0x87000000u;
+
+        for (int i = 0; i < identicalCount; i++)
+        {
+            uint id = nextId++;
+            byte[] payload = new byte[payloadSize];
+            payload[0] = (byte)(i & 0xFF);
+            payload[^1] = (byte)((i >> 8) & 0xFF);
+            srcRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"SAME_{i}", Data = payload });
+            dstRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"SAME_{i}", Data = (byte[])payload.Clone() });
+        }
+
+        for (int i = 0; i < modifiedCount; i++)
+        {
+            uint id = nextId++;
+            byte[] srcData = new byte[payloadSize];
+            byte[] dstData = new byte[payloadSize];
+            srcData[0] = (byte)i;
+            dstData[0] = (byte)i;
+            dstData[^1] = 0xFF;
+            srcRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"MOD_{i}", Data = srcData });
+            dstRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"MOD_{i}", Data = dstData });
+        }
+
+        for (int i = 0; i < sourceOnlyCount; i++)
+        {
+            uint id = nextId++;
+            srcRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"SRC_{i}", Data = new byte[payloadSize] });
+        }
+
+        for (int i = 0; i < destOnlyCount; i++)
+        {
+            uint id = nextId++;
+            dstRecords.Add(new AssetRecord { AssetID = id, AssetType = AssetType.RawImage, AssetName = $"DST_{i}", Data = new byte[payloadSize] });
+        }
+
+        var srcSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, srcRecords);
+        var dstSnap = new ArchiveComparisonSnapshot(GameVersion.BFBB, Platform.GameCube, DateTime.UnixEpoch, "", null, dstRecords);
+
+        // Warm up JIT/caches so only steady-state comparison allocations are measured.
+        for (int i = 0; i < 3; i++)
+            _ = ArchiveComparer.CompareSnapshots(srcSnap, dstSnap);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        ArchiveComparisonResult result = ArchiveComparer.CompareSnapshots(srcSnap, dstSnap);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(identicalCount, result.IdenticalAssets.Count);
+        Assert.Equal(modifiedCount, result.ModifiedAssets.Count);
+        Assert.Equal(sourceOnlyCount, result.AssetsOnlyInSource.Count);
+        Assert.Equal(destOnlyCount, result.AssetsOnlyInDestination.Count);
+
+        // Previous Concat().Distinct() implementation allocated ~236,504 B on this 1,000-asset dataset
+        // (including ~73 KiB for the temporary deduplication Set<ArchiveAssetKey> and LINQ iterators).
+        // Two-pass dictionary iteration allocates ~163,216 B.
+        Assert.True(
+            allocated < 200_000,
+            $"Expected two-pass CompareSnapshots to allocate < 200,000 B without Concat().Distinct() set overhead, but allocated {allocated:N0} B.");
+    }
 }
