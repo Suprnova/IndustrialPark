@@ -2686,6 +2686,262 @@ public class EvilHopContainerAdapterTests : IDisposable
         }
     }
 
+    [Fact]
+    public void NonClosingStream_DelegatesReadByteWriteByteAndCopyTo_AndLeavesInnerStreamOpen()
+    {
+        using var backing = new MemoryStream();
+        using var counting = new CountingStream(backing);
+
+        byte[] payload = [0x10, 0x20, 0x7F, 0x80, 0xFF];
+
+        using (var wrapper = new EvilHopContainerAdapter.NonClosingStream(counting))
+        {
+            foreach (byte b in payload)
+                wrapper.WriteByte(b);
+
+            Assert.Equal(payload.Length, counting.WriteByteCalls);
+            Assert.Equal(0, counting.WriteArrayCalls);
+            Assert.Equal(0, counting.WriteSpanCalls);
+
+            wrapper.Position = 0;
+            for (int i = 0; i < payload.Length; i++)
+                Assert.Equal(payload[i], wrapper.ReadByte());
+
+            Assert.Equal(-1, wrapper.ReadByte());
+            Assert.Equal(payload.Length + 1, counting.ReadByteCalls);
+            Assert.Equal(0, counting.ReadArrayCalls);
+            Assert.Equal(0, counting.ReadSpanCalls);
+
+            wrapper.Position = 0;
+            using var defaultCopyDest = new MemoryStream();
+            wrapper.CopyTo(defaultCopyDest);
+            Assert.Equal(payload, defaultCopyDest.ToArray());
+            Assert.Equal(1, counting.CopyToCalls);
+
+            wrapper.Position = 0;
+            using var sizedCopyDest = new MemoryStream();
+            wrapper.CopyTo(sizedCopyDest, 64);
+            Assert.Equal(payload, sizedCopyDest.ToArray());
+            Assert.Equal(2, counting.CopyToCalls);
+            Assert.Equal(64, counting.LastCopyToBufferSize);
+            Assert.Equal(0, counting.ReadArrayCalls);
+            Assert.Equal(0, counting.ReadSpanCalls);
+        }
+
+        Assert.Equal(0, counting.DisposeCalls);
+        Assert.True(counting.CanRead);
+        Assert.True(counting.CanWrite);
+        Assert.True(counting.CanSeek);
+
+        counting.Position = 0;
+        Assert.Equal(payload[0], counting.ReadByte());
+    }
+
+    [Fact]
+    public void NonClosingStream_ReadByteWriteByteAndCopyTo_AllocateZeroBytesOnMemoryStream()
+    {
+        byte[] payload = new byte[256];
+        for (int i = 0; i < payload.Length; i++)
+            payload[i] = (byte)i;
+
+        using var readSource = new MemoryStream(payload, writable: false);
+        using var readWrapper = new EvilHopContainerAdapter.NonClosingStream(readSource);
+
+        int checksum = 0;
+        AllocationAssert.ZeroBytes(
+            action: () =>
+            {
+                int sum = 0;
+                int value;
+                while ((value = readWrapper.ReadByte()) != -1)
+                    sum += value;
+                checksum = sum;
+            },
+            beforeEach: () => readWrapper.Position = 0);
+        Assert.Equal(payload.Length * (payload.Length - 1) / 2, checksum);
+
+        using var writeTarget = new MemoryStream(payload.Length);
+        using var writeWrapper = new EvilHopContainerAdapter.NonClosingStream(writeTarget);
+
+        AllocationAssert.ZeroBytes(
+            action: () =>
+            {
+                for (int i = 0; i < payload.Length; i++)
+                    writeWrapper.WriteByte(payload[i]);
+            },
+            beforeEach: () => writeWrapper.Position = 0);
+        Assert.Equal(payload, writeTarget.ToArray());
+
+        using var copySource = new MemoryStream(payload, writable: false);
+        using var copyWrapper = new EvilHopContainerAdapter.NonClosingStream(copySource);
+        using var copyDest = new MemoryStream(payload.Length);
+
+        AllocationAssert.ZeroBytes(
+            action: () => copyWrapper.CopyTo(copyDest, 128),
+            beforeEach: () =>
+            {
+                copyWrapper.Position = 0;
+                copyDest.Position = 0;
+            });
+        Assert.Equal(payload, copyDest.ToArray());
+    }
+
+    [Fact]
+    public void NonClosingStream_PreservesExceptionsFromInnerStream()
+    {
+        using var backing = new MemoryStream([0x01, 0x02, 0x03], writable: true);
+        using var nonReadable = new CountingStream(backing, canRead: false, canWrite: true);
+        using var nonReadableWrapper = new EvilHopContainerAdapter.NonClosingStream(nonReadable);
+        using var dest = new MemoryStream();
+
+        Assert.Throws<NotSupportedException>(() => { _ = nonReadableWrapper.ReadByte(); });
+        Assert.Throws<NotSupportedException>(() => nonReadableWrapper.CopyTo(dest, 64));
+
+        using var nonWritable = new CountingStream(backing, canRead: true, canWrite: false);
+        using var nonWritableWrapper = new EvilHopContainerAdapter.NonClosingStream(nonWritable);
+
+        Assert.Throws<NotSupportedException>(() => nonWritableWrapper.WriteByte(0x42));
+        Assert.Throws<ArgumentNullException>(() => nonWritableWrapper.CopyTo(null!, 64));
+        Assert.Throws<ArgumentOutOfRangeException>(() => nonWritableWrapper.CopyTo(dest, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => nonWritableWrapper.CopyTo(dest, -16));
+    }
+
+    [Fact]
+    public void AdapterLoadAndSave_DelegateReadByte_RoundTripIdentically_AndLeaveCallerStreamOpen()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        const GameVersion game = GameVersion.BFBB;
+        const Platform platform = Platform.GameCube;
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "stream_test");
+
+        var records = new List<AssetRecord>();
+        var assetIds = new List<uint>();
+        for (int i = 0; i < 16; i++)
+        {
+            byte[] data = Enumerable.Range(0, 24 + i).Select(b => (byte)((i * 13 + b) & 0xFF)).ToArray();
+            var record = new AssetRecord($"stream_asset_{i:D2}", AssetType.Text, AssetFlags.SourceFile, data, game, platform);
+            records.Add(record);
+            assetIds.Add(record.AssetID);
+        }
+
+        var container = new ArchiveContainer(
+            game,
+            platform,
+            package,
+            records,
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = assetIds, DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        using var backing = new MemoryStream();
+        using var counting = new CountingStream(backing);
+
+        adapter.Save(container, counting, includeHipb: true);
+        Assert.Equal(0, counting.DisposeCalls);
+        Assert.True(counting.CanSeek);
+        Assert.True(counting.Length > 0);
+        byte[] savedBytes = backing.ToArray();
+
+        counting.Position = 0;
+        var loaded = adapter.Load(counting);
+        Assert.Equal(0, counting.DisposeCalls);
+        Assert.True(counting.CanRead);
+        Assert.True(counting.ReadByteCalls > 0);
+        Assert.Equal(records.Count, loaded.Assets.Count);
+
+        byte[] roundTrippedBytes = adapter.SaveToBytes(loaded, includeHipb: true);
+        Assert.Equal(savedBytes, roundTrippedBytes);
+    }
+
+    private sealed class CountingStream(Stream inner, bool canRead = true, bool canWrite = true) : Stream
+    {
+        public int ReadByteCalls { get; private set; }
+        public int WriteByteCalls { get; private set; }
+        public int CopyToCalls { get; private set; }
+        public int LastCopyToBufferSize { get; private set; }
+        public int ReadArrayCalls { get; private set; }
+        public int ReadSpanCalls { get; private set; }
+        public int WriteArrayCalls { get; private set; }
+        public int WriteSpanCalls { get; private set; }
+        public int DisposeCalls { get; private set; }
+
+        public override bool CanRead => canRead && inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => canWrite && inner.CanWrite;
+        public override long Length => inner.Length;
+        public override long Position { get => inner.Position; set => inner.Position = value; }
+
+        public override void Flush() => inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (!CanRead)
+                throw new NotSupportedException();
+            ReadArrayCalls++;
+            return inner.Read(buffer, offset, count);
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (!CanRead)
+                throw new NotSupportedException();
+            ReadSpanCalls++;
+            return inner.Read(buffer);
+        }
+
+        public override int ReadByte()
+        {
+            if (!CanRead)
+                throw new NotSupportedException();
+            ReadByteCalls++;
+            return inner.ReadByte();
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+
+        public override void SetLength(long value) => inner.SetLength(value);
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (!CanWrite)
+                throw new NotSupportedException();
+            WriteArrayCalls++;
+            inner.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (!CanWrite)
+                throw new NotSupportedException();
+            WriteSpanCalls++;
+            inner.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            if (!CanWrite)
+                throw new NotSupportedException();
+            WriteByteCalls++;
+            inner.WriteByte(value);
+        }
+
+        public override void CopyTo(Stream destination, int bufferSize)
+        {
+            ArgumentNullException.ThrowIfNull(destination);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSize);
+            if (!CanRead)
+                throw new NotSupportedException();
+            CopyToCalls++;
+            LastCopyToBufferSize = bufferSize;
+            inner.CopyTo(destination, bufferSize);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            DisposeCalls++;
+            base.Dispose(disposing);
+        }
+    }
+
     private static HipHopFile.Game ToHipGame(GameVersion game) => game switch
     {
         GameVersion.N100F => HipHopFile.Game.Scooby,
