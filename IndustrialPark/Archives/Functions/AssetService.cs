@@ -304,8 +304,6 @@ public static class AssetService
         return result;
     }
 
-    public delegate bool TryGetAsset(uint u, out Asset asset);
-
     public static IEnumerable<AssetHost> GetAssetHostsAndHierarchy(IEnumerable<AssetHost> hosts, IArchiveWorkspaceHost workspace = null)
     {
         workspace ??= ArchiveHostDefaults.Current.Workspace;
@@ -497,9 +495,6 @@ public static class AssetService
             return EvilHop.Assets.AssetDefaults.FlagsOf(AssetType.JSP, game, platform);
         return EvilHop.Assets.AssetDefaults.FlagsOf(assetKind.AssetType, game, platform);
     }
-
-    public static List<Asset> FindWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>
-        [.. (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.SelectMany(a => a?.FindWhoTargets(assetID) ?? [])];
 
     public static List<AssetHost> FindWhoTargetsHosts(uint assetID, IArchiveWorkspaceHost workspace = null) =>
         [.. (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.SelectMany(a => a?.FindWhoTargetsHosts(assetID) ?? [])];

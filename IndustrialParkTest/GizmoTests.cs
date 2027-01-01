@@ -153,7 +153,7 @@ public class GizmoTests
         var asset1 = new AssetSIMP("simp_pos_1", new Vector3(0f, 0f, 0f), AssetTemplate.Null);
         var asset2 = new AssetSIMP("simp_pos_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null);
         var asset3 = new AssetSIMP("simp_pos_3", new Vector3(20f, 0f, 0f), AssetTemplate.Null);
-        var selected = new List<Asset> { asset1, asset2, asset3 };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(asset1, Platform.GameCube), AssetHost.FromLegacy(asset2, Platform.GameCube), AssetHost.FromLegacy(asset3, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -190,7 +190,7 @@ public class GizmoTests
             MinimumX = 9f, MinimumY = -1f, MinimumZ = -1f,
             MaximumX = 11f, MaximumY = 1f, MaximumZ = 1f
         };
-        var selected = new List<Asset> { trig1 };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig1, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -202,7 +202,7 @@ public class GizmoTests
         Assert.Equal(6, gizmos.Length);
 
         // Add second box so SaveOriginalPositionsBoxes captures both boxes
-        selected.Add(trig2);
+        selected.Add(AssetHost.FromLegacy(trig2, Platform.GameCube));
         manager.RefreshSelectedAssets();
 
         var xMaxGizmo = gizmos[0];
@@ -222,7 +222,7 @@ public class GizmoTests
         var asset1 = new AssetSIMP("simp_rot_1", Vector3.Zero, AssetTemplate.Null) { Yaw = 0f, Pitch = 0f, Roll = 0f };
         var asset2 = new AssetSIMP("simp_rot_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null) { Yaw = 30f, Pitch = 0f, Roll = 0f };
         var asset3 = new AssetSIMP("simp_rot_3", new Vector3(10f, 0f, 0f), AssetTemplate.Null) { Yaw = 60f, Pitch = 0f, Roll = 0f };
-        var selected = new List<Asset> { asset1, asset2, asset3 };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(asset1, Platform.GameCube), AssetHost.FromLegacy(asset2, Platform.GameCube), AssetHost.FromLegacy(asset3, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -262,7 +262,7 @@ public class GizmoTests
         vbox.MinimumX = -4f; vbox.MinimumY = -4f; vbox.MinimumZ = -4f;
         vbox.MaximumX = 4f; vbox.MaximumY = 4f; vbox.MaximumZ = 4f;
 
-        var selected = new List<Asset> { trig, volu };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -327,7 +327,7 @@ public class GizmoTests
         var boxVolu = new AssetVOLU("volu_box_to_sphere", new Vector3(10f, 0f, 0f), AssetTemplate.Volume_Box);
         boxVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(5f, -5f, -5f), new Vector3(15f, 5f, 5f));
 
-        var selected = new List<Asset> { boxVolu };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(boxVolu, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -351,7 +351,7 @@ public class GizmoTests
 
         // Case 2: Initially selected as Sphere -> changed to Box without calling RefreshSelectedAssets
         var sphereVolu = new AssetVOLU("volu_sphere_to_box", new Vector3(40f, 0f, 0f), AssetTemplate.Volume_Sphere);
-        var selectedSphere = new List<Asset> { sphereVolu };
+        var selectedSphere = new List<AssetHost> { AssetHost.FromLegacy(sphereVolu, Platform.GameCube) };
         var sphereManager = new GizmoManager(() => selectedSphere, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -377,7 +377,7 @@ public class GizmoTests
         {
             ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
         };
-        var selected = new List<Asset> { simp };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -434,7 +434,7 @@ public class GizmoTests
         {
             ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
         };
-        var selected = new List<Asset> { simp };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -471,7 +471,7 @@ public class GizmoTests
         {
             Yaw = 45f, Pitch = 0f, Roll = 0f
         };
-        var selected = new List<Asset> { simp };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
@@ -512,7 +512,7 @@ public class GizmoTests
         {
             Yaw = 0f, Pitch = 0f, Roll = 0f
         };
-        var selected = new List<Asset> { simp };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
@@ -547,7 +547,7 @@ public class GizmoTests
             NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
             NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
         };
-        var selected = new List<Asset> { cam };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(cam, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
@@ -591,7 +591,7 @@ public class GizmoTests
             NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
             NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
         };
-        var selected = new List<Asset> { simp, cam };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(cam, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
@@ -638,7 +638,7 @@ public class GizmoTests
         vbox.MinimumX = -4f; vbox.MinimumY = -4f; vbox.MinimumZ = -4f;
         vbox.MaximumX = 4f; vbox.MaximumY = 4f; vbox.MaximumZ = 4f;
 
-        var selected = new List<Asset> { simp, trig, volu };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -671,11 +671,11 @@ public class GizmoTests
         var uiFree = new AssetUI("ui_y_free", new Vector3(10f, 100f, 0f));
         var uiSnapped = new AssetUI("ui_y_snapped", new Vector3(10f, 100f, 0f));
 
-        var freeManager = new GizmoManager(() => [uiFree], Vector3.One)
+        var freeManager = new GizmoManager(() => [AssetHost.FromLegacy(uiFree, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
-        var snappedManager = new GizmoManager(() => [uiSnapped], Vector3.One)
+        var snappedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiSnapped, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -781,16 +781,19 @@ public class GizmoTests
         };
 
         int collectCalls = 0;
-        var selected = new List<Asset> { simp, marker };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(marker, Platform.GameCube) };
         var manager = new GizmoManager(
             () => selected,
             Vector3.One,
             (movedIDs, movedMarkerIDs, destination) =>
             {
                 collectCalls++;
+                var legacyDest = new List<Asset>();
                 // Also verify null archive asset sequence is safely ignored
-                GizmoTransformMath.CollectReferencedTransformAssets(null, movedIDs, movedMarkerIDs, destination);
-                GizmoTransformMath.CollectReferencedTransformAssets(archiveAssets, movedIDs, movedMarkerIDs, destination);
+                GizmoTransformMath.CollectReferencedTransformAssets(null, movedIDs, movedMarkerIDs, legacyDest);
+                GizmoTransformMath.CollectReferencedTransformAssets(archiveAssets, movedIDs, movedMarkerIDs, legacyDest);
+                foreach (var dep in legacyDest)
+                    destination.Add(AssetHost.FromLegacy(dep, Platform.GameCube, dep.alignment));
             })
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -829,7 +832,7 @@ public class GizmoTests
             MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
         };
         var simp = new AssetSIMP("simp_vis_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
-        var selected = new List<Asset> { trig };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -843,7 +846,7 @@ public class GizmoTests
         var staleRay = new Ray(localGizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ);
 
         // Multi-select PositionLocal returns null and clears selectable gizmos so stale gizmo cannot be picked
-        selected.Add(simp);
+        selected.Add(AssetHost.FromLegacy(simp, Platform.GameCube));
         manager.RefreshSelectedAssets();
         Assert.Null(manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _));
         Assert.Empty(manager.GetSelectableGizmos());
@@ -876,7 +879,7 @@ public class GizmoTests
     public void DistantGizmoPicking_BeyondTenThousandUnits_HitsAndStartsDrag()
     {
         var distantSimp = new AssetSIMP("simp_distant", new Vector3(0f, 0f, 25000f), AssetTemplate.Null);
-        var manager = new GizmoManager(() => [distantSimp], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(distantSimp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -908,7 +911,7 @@ public class GizmoTests
             MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
         };
 
-        var manager = new GizmoManager(() => [simp, trig], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
         };
@@ -1100,7 +1103,7 @@ public class GizmoTests
         const float trigOffsetMidpointDelta = 0.2f; // midpoint (0.5) - position (0.3)
         const float voluThinWidth = 0.4f;
 
-        var selected = new List<Asset> { trigThin, trigOffset, voluThin };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(trigThin, Platform.GameCube), AssetHost.FromLegacy(trigOffset, Platform.GameCube), AssetHost.FromLegacy(voluThin, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, new Vector3(2f, 2f, 2f))
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -1204,11 +1207,11 @@ public class GizmoTests
         var uiFree = new AssetUI("ui_local_y_free", new Vector3(10f, 100f, 0f));
         var uiSnapped = new AssetUI("ui_local_y_snapped", new Vector3(10f, 100f, 0f));
 
-        var freeManager = new GizmoManager(() => [uiFree], Vector3.One)
+        var freeManager = new GizmoManager(() => [AssetHost.FromLegacy(uiFree, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
-        var snappedManager = new GizmoManager(() => [uiSnapped], Vector3.One)
+        var snappedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiSnapped, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -1248,7 +1251,7 @@ public class GizmoTests
         {
             Roll = 45f
         };
-        var rotatedManager = new GizmoManager(() => [uiRotated], Vector3.One)
+        var rotatedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiRotated, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };

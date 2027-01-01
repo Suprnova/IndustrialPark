@@ -62,7 +62,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public GameVersion Game => archive?.Game ?? default;
     public Platform Platform => archive?.Platform ?? default;
     public bool AutoLayers => archive?.AutoLayers ?? false;
-    public IEnumerable<Asset> Assets => archive?.Assets ?? Enumerable.Empty<Asset>();
     public IEnumerable<AssetHost> Hosts => archive?.Hosts ?? Enumerable.Empty<AssetHost>();
     IEnumerable<AssetType> IArchiveSession.AssetTypes => archive?.AssetTypes ?? Enumerable.Empty<AssetType>();
 
@@ -70,10 +69,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public bool ContainsAsset(Asset asset) => archive?.ContainsAsset(asset) ?? false;
     public bool IsSameArchive(Archive other) => ReferenceEquals(archive, other);
     IDisposable IArchiveSession.BeginTransactionScope() => BeginTransactionScope();
-    void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) => CommitAssetPropertyChanges(assets, hard);
     void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) => CommitAssetPropertyChanges(hosts, hard);
-    void IArchiveSession.CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) =>
-        CollectReferencedTransformAssets(movedAssetIDs, movedMarkerIDs, destination);
     void IArchiveSession.CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) =>
         CollectReferencedTransformHosts(movedAssetIDs, movedMarkerIDs, destination);
 

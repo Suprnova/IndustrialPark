@@ -32,26 +32,27 @@ public class UiBatchingOptimizationTests
     {
         var manager = new AssetSelectionManager();
         var assets = CreateTestAssets(200);
+        var hosts = assets.Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)).ToList();
         int notifications = 0;
         manager.SelectionChanged += () => notifications++;
 
-        manager.SetSelected(assets);
+        manager.SetSelected(hosts);
 
         Assert.Equal(1, notifications);
         Assert.Equal(200, manager.SelectedAssetCount);
         Assert.All(assets, a => Assert.True(a.isSelected));
 
         // Selecting the exact same set again should be a no-op
-        manager.SetSelected(assets);
+        manager.SetSelected(hosts);
         Assert.Equal(1, notifications);
         Assert.Equal(200, manager.SelectedAssetCount);
 
         // Replacing selection with a different subset should fire once
-        var subset = assets.Take(50).ToList();
+        var subset = hosts.Take(50).ToList();
         manager.SetSelected(subset);
         Assert.Equal(2, notifications);
         Assert.Equal(50, manager.SelectedAssetCount);
-        Assert.All(subset, a => Assert.True(a.isSelected));
+        Assert.All(assets.Take(50), a => Assert.True(a.isSelected));
         Assert.All(assets.Skip(50), a => Assert.False(a.isSelected));
     }
 
@@ -60,17 +61,18 @@ public class UiBatchingOptimizationTests
     {
         var manager = new AssetSelectionManager();
         var assets = CreateTestAssets(100);
-        manager.SetSelected(assets);
+        var hosts = assets.Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)).ToList();
+        manager.SetSelected(hosts);
 
         int notifications = 0;
         manager.SelectionChanged += () => notifications++;
 
-        manager.Unselect(assets.Take(40));
+        manager.Unselect(hosts.Take(40));
         Assert.Equal(1, notifications);
         Assert.Equal(60, manager.SelectedAssetCount);
 
         // Unselecting already-unselected assets should not fire
-        manager.Unselect(assets.Take(40));
+        manager.Unselect(hosts.Take(40));
         Assert.Equal(1, notifications);
 
         manager.UnselectAll();

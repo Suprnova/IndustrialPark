@@ -73,9 +73,8 @@ public class GizmoDecompositionTests
         public bool Targeted { get; set; }
         public bool HasSelectedAssets => SelectedAssetList.Count > 0 || SelectedHostList.Count > 0;
         public int SelectedLayerIndex { get; set; }
-        public IEnumerable<Asset> Assets => SelectedAssetList;
+        public IEnumerable<AssetHost> Hosts => SelectedHosts;
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => SelectedAssetList;
         public IEnumerable<AssetHost> SelectedHosts => SelectedHostList.Count > 0
             ? SelectedHostList
             : SelectedAssetList.Where(a => a != null).Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
@@ -119,14 +118,14 @@ public class GizmoDecompositionTests
                 UnsavedChanges = true;
         }
 
-        public void CollectReferencedTransformAssets(
+        public void CollectReferencedTransformHosts(
             IReadOnlySet<uint> movedAssetIDs,
             IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<Asset> destination)
+            ICollection<AssetHost> destination)
         {
             CollectReferencedTransformCount++;
             foreach (var dep in DependentAssetsToReturn)
-                destination.Add(dep);
+                destination.Add(AssetHost.FromLegacy(dep, Platform, dep.alignment));
         }
 
         public void HideAssets(IEnumerable<uint> assetIDs) { }
@@ -183,7 +182,7 @@ public class GizmoDecompositionTests
         session.DependentAssetsToReturn.Add(dependentSfx);
 
         var manager = new GizmoManager(
-            getSelectedAssets: () => session.SelectedAssets,
+            getSelectedHosts: () => session.SelectedHosts,
             grid: Vector3.One,
             renderContext: renderContext,
             getArchiveSessions: () => [session])
@@ -220,7 +219,7 @@ public class GizmoDecompositionTests
         session.RegisterAssetId(simp.assetID);
 
         var manager = new GizmoManager(
-            getSelectedAssets: () => session.SelectedAssets,
+            getSelectedHosts: () => session.SelectedHosts,
             grid: Vector3.One,
             renderContext: renderContext,
             getArchiveSessions: () => [session])
@@ -268,7 +267,7 @@ public class GizmoDecompositionTests
             Roll = 35f
         };
 
-        var selected = new List<Asset> { volu, rotatedSimp };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(volu, Platform.GameCube), AssetHost.FromLegacy(rotatedSimp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -296,7 +295,7 @@ public class GizmoDecompositionTests
         var volu = new AssetVOLU("volu_secondary", new Vector3(20f, 5f, -10f), AssetTemplate.Volume_Box);
         volu.VolumeShape.boundingBox = new BoundingBox(new Vector3(18f, 3f, -12f), new Vector3(22f, 7f, -8f));
 
-        var selected = new List<Asset> { rotatedSimp, volu };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(rotatedSimp, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -323,7 +322,7 @@ public class GizmoDecompositionTests
             MinimumX = 0f, MinimumY = -1f, MinimumZ = -1f,
             MaximumX = 4f, MaximumY = 1f, MaximumZ = 1f
         };
-        var manager = new GizmoManager(() => [trig], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(trig, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -361,7 +360,7 @@ public class GizmoDecompositionTests
         vbox.SetPositions(-2f, -1f, -1f, 2f, 1f, 1f);
         vbox.boundingBox = new BoundingBox(new Vector3(-2f, -1f, -1f), new Vector3(2f, 1f, 1f));
 
-        var manager = new GizmoManager(() => [volu], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(volu, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -414,11 +413,11 @@ public class GizmoDecompositionTests
         vboxRef.SetPositions(-0.8f, -1f, -1f, 1.2f, 1f, 1f);
         vboxRef.CenterX = 0.2f;
 
-        var toggleManager = new GizmoManager(() => [simpToggle, trigToggle, voluToggle], Vector3.One)
+        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(simpToggle, Platform.GameCube), AssetHost.FromLegacy(trigToggle, Platform.GameCube), AssetHost.FromLegacy(voluToggle, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
-        var refManager = new GizmoManager(() => [simpRef, trigRef, voluRef], Vector3.One)
+        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(simpRef, Platform.GameCube), AssetHost.FromLegacy(trigRef, Platform.GameCube), AssetHost.FromLegacy(voluRef, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -461,8 +460,8 @@ public class GizmoDecompositionTests
             MaximumX = 1.2f, MaximumY = 1f, MaximumZ = 1f
         };
 
-        var toggleManager = new GizmoManager(() => [trigToggle], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
-        var refManager = new GizmoManager(() => [trigRef], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
+        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(trigToggle, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
+        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(trigRef, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
 
         var toggleGizmos = toggleManager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
         var refGizmos = refManager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
@@ -493,12 +492,12 @@ public class GizmoDecompositionTests
         var simpToggle = new AssetSIMP("simp_rot_toggle", Vector3.Zero, AssetTemplate.Null) { Yaw = 5f };
         var simpRef = new AssetSIMP("simp_rot_ref", Vector3.Zero, AssetTemplate.Null) { Yaw = 5f };
 
-        var toggleManager = new GizmoManager(() => [simpToggle], Vector3.One)
+        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(simpToggle, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
             RotationGizmoLocalAxis = false
         };
-        var refManager = new GizmoManager(() => [simpRef], Vector3.One)
+        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(simpRef, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
             RotationGizmoLocalAxis = false
@@ -539,8 +538,8 @@ public class GizmoDecompositionTests
             MaximumX = 2.2f, MaximumY = 2f, MaximumZ = 2f
         };
 
-        var toggleManager = new GizmoManager(() => [trigToggle], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
-        var refManager = new GizmoManager(() => [trigRef], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
+        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(trigToggle, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
+        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(trigRef, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
 
         var toggleGizmos = toggleManager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
         var refGizmos = refManager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
@@ -757,7 +756,7 @@ public class GizmoDecompositionTests
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
         var manager = new GizmoManager(
-            getSelectedAssets: () => archiveSession.SelectedAssets,
+            getSelectedHosts: () => archiveSession.SelectedHosts,
             grid: Vector3.One,
             renderContext: renderContext,
             getArchiveSessions: () => [archiveSession])
@@ -944,7 +943,7 @@ public class GizmoDecompositionTests
     public void PositionMode_ExternalPositionEdit_InvalidatesCacheAndUpdatesRayPicking()
     {
         var simp = new AssetSIMP("ext_pos_simp", new Vector3(0f, 0f, 0f), AssetTemplate.Null);
-        var manager = new GizmoManager(() => [simp], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -980,7 +979,7 @@ public class GizmoDecompositionTests
             Pitch = 0f,
             Roll = 0f
         };
-        var manager = new GizmoManager(() => [simp], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation
         };
@@ -1009,7 +1008,7 @@ public class GizmoDecompositionTests
 
         // Camera target external position and orientation edits
         var camAsset = new AssetCAM("ext_rot_cam", new Vector3(0f, 5f, 0f), AssetTemplate.Null);
-        var camManager = new GizmoManager(() => [camAsset], Vector3.One)
+        var camManager = new GizmoManager(() => [AssetHost.FromLegacy(camAsset, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation
         };
@@ -1035,7 +1034,7 @@ public class GizmoDecompositionTests
     {
         // 1. Single entity external position & rotation edit
         var simp = new AssetSIMP("ext_local_simp", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { Yaw = 0f };
-        var entityManager = new GizmoManager(() => [simp], Vector3.One)
+        var entityManager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -1099,7 +1098,7 @@ public class GizmoDecompositionTests
         {
             PlayIn3D = true
         };
-        var canMoveManager = new GizmoManager(() => [sfx, simp], Vector3.One)
+        var canMoveManager = new GizmoManager(() => [AssetHost.FromLegacy(sfx, Platform.GameCube), AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -1122,7 +1121,7 @@ public class GizmoDecompositionTests
             ScaleY = 1f,
             ScaleZ = 1f
         };
-        var manager = new GizmoManager(() => [simp], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
         };
@@ -1184,7 +1183,7 @@ public class GizmoDecompositionTests
         };
         var simp = new AssetSIMP("prec_simp", new Vector3(30f, 0f, 0f), AssetTemplate.Null);
 
-        var manager = new GizmoManager(() => [sfx, simp], Vector3.One)
+        var manager = new GizmoManager(() => [AssetHost.FromLegacy(sfx, Platform.GameCube), AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
         };
@@ -1326,33 +1325,25 @@ public class GizmoDecompositionTests
         public bool Targeted => true;
         public bool HasSelectedAssets { get; set; } = true;
         public int SelectedLayerIndex { get; set; }
-        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetHost> Hosts => [];
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
         public List<AssetHost> DependentHostsToReturn { get; } = [];
         public List<IEnumerable<AssetHost>> RetainedHostCommits { get; } = [];
 
         public bool ContainsAsset(uint assetID) => false;
-        public bool ContainsAsset(Asset asset) => false;
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => new NoOpDisposable();
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
 
         public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
         {
             RetainedHostCommits.Add(hosts);
             UnsavedChanges = true;
         }
-
-        public void CollectReferencedTransformAssets(
-            IReadOnlySet<uint> movedAssetIDs,
-            IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<Asset> destination)
-        { }
 
         public void CollectReferencedTransformHosts(
             IReadOnlySet<uint> movedAssetIDs,

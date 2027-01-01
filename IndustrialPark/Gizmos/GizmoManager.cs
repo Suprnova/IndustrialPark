@@ -87,35 +87,6 @@ public class GizmoManager
         Grid = grid ?? Vector3.One;
     }
 
-    public GizmoManager(
-        Func<IEnumerable<Asset>> getSelectedAssets,
-        Vector3? grid = null,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
-        IRenderContext renderContext = null,
-        Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
-        : this(
-            getSelectedHosts: getSelectedAssets == null
-                ? null
-                : () => getSelectedAssets()?.Where(a => a != null).Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)),
-            grid: grid,
-            collectDependentHosts: collectDependentAssets == null
-                ? null
-                : (movedIds, markerIds, hostDest) =>
-                {
-                    var legacyDest = new List<Asset>();
-                    collectDependentAssets(movedIds, markerIds, legacyDest);
-                    for (int i = 0; i < legacyDest.Count; i++)
-                    {
-                        var asset = legacyDest[i];
-                        if (asset != null)
-                            hostDest.Add(AssetHost.FromLegacy(asset, Platform.GameCube, asset.alignment));
-                    }
-                },
-            renderContext: renderContext,
-            getArchiveSessions: getArchiveSessions)
-    {
-    }
-
     public void RefreshSelectedAssets()
     {
         placementCalculator.RefreshSelectedHosts(getSelectedHosts?.Invoke());

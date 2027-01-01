@@ -114,9 +114,9 @@ public class SettingsAndProjectCoordinatorTests
         public int SelectedLayerIndex { get; set; }
 
         public List<Asset> AssetList { get; } = [];
-        public IEnumerable<Asset> Assets => AssetList;
+        public IEnumerable<AssetHost> Hosts => AssetList.Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
         public bool Closed { get; private set; }
@@ -124,13 +124,12 @@ public class SettingsAndProjectCoordinatorTests
         public List<uint[]> HideAssetsCalls { get; } = [];
 
         public bool ContainsAsset(uint assetID) => false;
-        public bool ContainsAsset(Asset asset) => false;
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) => HideAssetsCalls.Add([.. assetIDs]);
         public void CloseArchiveEditor()
         {
@@ -704,9 +703,9 @@ public class SettingsAndProjectCoordinatorTests
         public bool HasSelectedAssets { get; set; }
         public int SelectedLayerIndex { get; set; }
 
-        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetHost> Hosts => [];
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
         public Func<CancellationToken, Task> OnCloseAsync { get; set; }
@@ -715,13 +714,12 @@ public class SettingsAndProjectCoordinatorTests
         public CancellationToken LastCloseToken { get; private set; }
 
         public bool ContainsAsset(uint assetID) => false;
-        public bool ContainsAsset(Asset asset) => false;
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() => SyncCloseCalls++;
 

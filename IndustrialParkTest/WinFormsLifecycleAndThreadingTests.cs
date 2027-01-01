@@ -104,7 +104,7 @@ public class WinFormsLifecycleAndThreadingTests
             Assert.NotNull(selectionManager);
 
             var asset = new AssetTRIG("trig_unsub_test", Vector3.Zero, AssetTemplate.Box_Trigger);
-            selectionManager.SetSelected([asset]);
+            selectionManager.SetSelected([AssetHost.FromLegacy(asset, Platform.GameCube, asset.alignment)]);
 
             Assert.Equal(0, calls);
         });

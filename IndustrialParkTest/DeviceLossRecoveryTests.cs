@@ -8,6 +8,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -111,19 +112,18 @@ public class DeviceLossRecoveryTests
         public bool HasSelectedAssets => false;
         public int SelectedLayerIndex { get; set; }
         public List<Asset> AssetList { get; } = [];
-        public IEnumerable<Asset> Assets => AssetList;
+        public IEnumerable<AssetHost> Hosts => AssetList.Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
         public bool ContainsAsset(uint assetID) => AssetList.Exists(a => a.assetID == assetID);
-        public bool ContainsAsset(Asset asset) => asset != null && AssetList.Contains(asset);
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }

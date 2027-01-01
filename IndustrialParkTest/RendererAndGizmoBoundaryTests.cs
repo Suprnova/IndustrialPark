@@ -65,10 +65,10 @@ public class RendererAndGizmoBoundaryTests
     private sealed class FakeArchiveSession : IArchiveSession
     {
         private readonly HashSet<uint> assetIds = [];
-        public List<Asset> SelectedAssetList { get; } = [];
+        public List<AssetHost> SelectedHostList { get; } = [];
         public int BeginTransactionCount { get; private set; }
         public int EndTransactionCount { get; private set; }
-        public List<(IReadOnlyList<Asset> Assets, bool Hard)> Commits { get; } = [];
+        public List<(IReadOnlyList<AssetHost> Hosts, bool Hard)> Commits { get; } = [];
         public int CollectReferencedTransformCount { get; private set; }
 
         public bool HasArchive { get; set; } = true;
@@ -79,34 +79,33 @@ public class RendererAndGizmoBoundaryTests
         public bool AutoLayers { get; set; }
         public bool UnsavedChanges { get; set; }
         public bool Targeted { get; set; }
-        public bool HasSelectedAssets => SelectedAssetList.Count > 0;
+        public bool HasSelectedAssets => SelectedHostList.Count > 0;
         public int SelectedLayerIndex { get; set; }
-        public IEnumerable<Asset> Assets => SelectedAssetList;
+        public IEnumerable<AssetHost> Hosts => SelectedHostList;
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => SelectedAssetList;
-        public IEnumerable<uint> SelectedAssetIDs => SelectedAssetList.Select(a => a.assetID);
+        public IEnumerable<AssetHost> SelectedHosts => SelectedHostList;
+        public IEnumerable<uint> SelectedAssetIDs => SelectedHostList.Select(h => h.AssetID);
 
         public Archive OwnedArchive { get; set; }
 
         public void RegisterAssetId(uint assetId) => assetIds.Add(assetId);
 
         public bool ContainsAsset(uint assetID) => assetIds.Contains(assetID);
-        public bool ContainsAsset(Asset asset) => asset != null && assetIds.Contains(asset.assetID);
         public bool IsSameArchive(Archive other) => OwnedArchive != null && ReferenceEquals(OwnedArchive, other);
 
         public void BeginTransaction() => BeginTransactionCount++;
         public void EndTransaction() => EndTransactionCount++;
         public IDisposable BeginTransactionScope() => new DummyDisposable();
 
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard)
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
         {
-            Commits.Add((assets.ToList(), hard));
+            Commits.Add((hosts.ToList(), hard));
         }
 
-        public void CollectReferencedTransformAssets(
+        public void CollectReferencedTransformHosts(
             IReadOnlySet<uint> movedAssetIDs,
             IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<Asset> destination)
+            ICollection<AssetHost> destination)
         {
             CollectReferencedTransformCount++;
         }
@@ -126,11 +125,12 @@ public class RendererAndGizmoBoundaryTests
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
         var trigger = new AssetTRIG("gizmo_boundary_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
-        session.SelectedAssetList.Add(trigger);
+        var triggerHost = AssetHost.FromLegacy(trigger, session.Platform, trigger.alignment);
+        session.SelectedHostList.Add(triggerHost);
         session.RegisterAssetId(trigger.assetID);
 
         var gizmoManager = new GizmoManager(
-            getSelectedAssets: () => session.SelectedAssets,
+            getSelectedHosts: () => session.SelectedHosts,
             grid: Vector3.One,
             renderContext: renderContext,
             getArchiveSessions: () => [session]);
@@ -155,7 +155,7 @@ public class RendererAndGizmoBoundaryTests
         Assert.Equal(1, session.BeginTransactionCount);
         Assert.Equal(1, session.EndTransactionCount);
         Assert.Single(session.Commits);
-        Assert.Contains(trigger, session.Commits[0].Assets);
+        Assert.Contains(triggerHost, session.Commits[0].Hosts);
     }
 
     [Fact]

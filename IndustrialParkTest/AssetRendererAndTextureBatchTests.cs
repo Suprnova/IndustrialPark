@@ -97,21 +97,20 @@ public class AssetRendererAndTextureBatchTests
         public bool Targeted { get; set; }
         public bool HasSelectedAssets => false;
         public int SelectedLayerIndex { get; set; }
-        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetHost> Hosts => [];
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
         public Archive OwnedArchive { get; set; }
 
         public void RegisterAssetId(uint assetId) => assetIds.Add(assetId);
         public bool ContainsAsset(uint assetID) => assetIds.Contains(assetID);
-        public bool ContainsAsset(Asset asset) => asset != null && assetIds.Contains(asset.assetID);
         public bool IsSameArchive(Archive other) => OwnedArchive != null && ReferenceEquals(OwnedArchive, other);
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }

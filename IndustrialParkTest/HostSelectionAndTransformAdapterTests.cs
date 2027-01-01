@@ -81,34 +81,23 @@ public class HostSelectionAndTransformAdapterTests
         public bool Targeted { get; set; }
         public bool HasSelectedAssets => SelectedHostList.Count > 0;
         public int SelectedLayerIndex { get; set; }
-        public IEnumerable<Asset> Assets => SelectedHostList.Select(h => h.LegacyAsset).Where(a => a != null);
+        public IEnumerable<AssetHost> Hosts => SelectedHostList;
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<Asset> SelectedAssets => SelectedHostList.Select(h => h.LegacyAsset).Where(a => a != null);
         public IEnumerable<AssetHost> SelectedHosts => SelectedHostList;
         public IEnumerable<uint> SelectedAssetIDs => SelectedHostList.Select(h => h.AssetID);
 
         public void RegisterHost(AssetHost host) => assetIds.Add(host.AssetID);
         public bool ContainsAsset(uint assetID) => assetIds.Contains(assetID);
-        public bool ContainsAsset(Asset asset) => asset != null && assetIds.Contains(asset.assetID);
         public bool IsSameArchive(Archive other) => false;
 
         public void BeginTransaction() => BeginTransactionCount++;
         public void EndTransaction() => EndTransactionCount++;
         public IDisposable BeginTransactionScope() => new DummyDisposable();
 
-        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-
         public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
         {
             HostCommits.Add((hosts.ToList(), hard));
             UnsavedChanges = true;
-        }
-
-        public void CollectReferencedTransformAssets(
-            IReadOnlySet<uint> movedAssetIDs,
-            IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<Asset> destination)
-        {
         }
 
         public void CollectReferencedTransformHosts(

@@ -239,15 +239,6 @@ public partial class ArchiveEditor
             UpdateListView,
             () => NotifyArchiveStateChanged());
 
-    internal void CollectReferencedTransformAssets(
-        IReadOnlySet<uint> movedAssetIDs,
-        IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<Asset> destination)
-    {
-        if (archive != null)
-            GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, destination);
-    }
-
     internal void CollectReferencedTransformHosts(
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
@@ -282,18 +273,6 @@ public partial class ArchiveEditor
             referencedTransformIndex,
             host.AssetID,
             adapter.IsMarker,
-            RecalculateRendererTransformation);
-    }
-
-    internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
-    {
-        if (archive == null || Program.Renderer == null || asset == null)
-            return;
-
-        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(
-            referencedTransformIndex,
-            asset.assetID,
-            asset is AssetMRKR,
             RecalculateRendererTransformation);
     }
 
