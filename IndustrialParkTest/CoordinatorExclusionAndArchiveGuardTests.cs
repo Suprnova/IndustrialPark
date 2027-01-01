@@ -4,6 +4,9 @@ using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -1409,5 +1412,704 @@ public class CoordinatorExclusionAndArchiveGuardTests
         Assert.True(confirmStepCalled);
         Assert.Null(capturedArchive);
         Assert.Null(capturedFolder);
+    }
+
+    [Fact]
+    public async Task ArchiveEditorAsyncGuard_RunGuardedHandlerAsync_AllowsNestedRunGuardedAsyncWithoutSelfBlockingAndCatchesEscapingExceptions()
+    {
+        var uiTransitions = new List<bool>();
+        var reportedErrors = new List<Exception>();
+        var (runner, _, host) = CreateSingleHostCoordinators(
+            setHostUiEnabled: enabled => uiTransitions.Add(enabled));
+
+        using (runner)
+        using (host)
+        {
+            bool preGuardedUiWasUntouched = false;
+            bool insideNestedGuardedWasBusy = false;
+            int nestedResult = 0;
+
+            bool completed = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+                isBusy: () => host.IsRunning,
+                canContinue: () => true,
+                action: async () =>
+                {
+                    // Outer guard must not acquire the host gate or disable UI before the coordinator runs.
+                    preGuardedUiWasUntouched = !host.HasActiveGuardedOperation && !host.IsRunning && uiTransitions.Count == 0;
+
+                    AsyncOperationOutcome<int> outcome = await host.RunGuardedAsync(
+                        async _ =>
+                        {
+                            insideNestedGuardedWasBusy = host.HasActiveGuardedOperation && host.IsRunning;
+                            await Task.Yield();
+                            return 42;
+                        },
+                        operationName: "Nested Guarded Stage",
+                        reportError: false);
+
+                    Assert.True(outcome.Succeeded);
+                    nestedResult = outcome.Result;
+                },
+                onError: reportedErrors.Add,
+                isClosingOrDisposed: () => false);
+
+            Assert.True(completed);
+            Assert.True(preGuardedUiWasUntouched);
+            Assert.True(insideNestedGuardedWasBusy);
+            Assert.Equal(42, nestedResult);
+            Assert.Equal([false, true], uiTransitions);
+            Assert.False(host.IsRunning);
+            Assert.Empty(reportedErrors);
+
+            // Escaping exception after nested RunGuardedAsync is caught and routed to onError when alive.
+            uiTransitions.Clear();
+            var expectedFailure = new InvalidOperationException("Unhandled post-coordinator failure");
+            bool isClosingOrDisposed = false;
+            bool failedResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+                isBusy: () => host.IsRunning,
+                canContinue: () => true,
+                action: async () =>
+                {
+                    AsyncOperationOutcome<bool> outcome = await host.RunGuardedAsync(
+                        async () => await Task.Yield(),
+                        operationName: "Nested Guarded Before Throw",
+                        reportError: false);
+                    Assert.True(outcome.Succeeded);
+                    throw expectedFailure;
+                },
+                onError: reportedErrors.Add,
+                isClosingOrDisposed: () => isClosingOrDisposed);
+
+            Assert.False(failedResult);
+            Assert.Same(expectedFailure, Assert.Single(reportedErrors));
+            Assert.Equal([false, true], uiTransitions);
+            Assert.False(host.IsRunning);
+            reportedErrors.Clear();
+
+            // Escaping exception during editor teardown is suppressed without invoking onError.
+            uiTransitions.Clear();
+            bool teardownFailureResult = await ArchiveEditorAsyncGuard.RunGuardedHandlerAsync(
+                isBusy: () => host.IsRunning,
+                canContinue: () => true,
+                action: async () =>
+                {
+                    AsyncOperationOutcome<bool> outcome = await host.RunGuardedAsync(
+                        async () => await Task.Yield(),
+                        operationName: "Nested Guarded During Teardown",
+                        reportError: false);
+                    Assert.True(outcome.Succeeded);
+                    isClosingOrDisposed = true;
+                    throw new InvalidOperationException("Teardown race");
+                },
+                onError: reportedErrors.Add,
+                isClosingOrDisposed: () => isClosingOrDisposed);
+
+            Assert.False(teardownFailureResult);
+            Assert.Empty(reportedErrors);
+            Assert.Equal([false, true], uiTransitions);
+            Assert.False(host.IsRunning);
+        }
+    }
+
+    [Fact]
+    public void ArchiveEditorImportExportHandlers_AllAsyncVoidHandlersUseRunGuardedAsyncHandlerAsync()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string[] targetRelativePaths =
+        [
+            "IndustrialPark/ArchiveEditors/ArchiveEditor_ImportExport.cs",
+            "IndustrialPark/ArchiveEditors/ArchiveEditor_MediaImportExport.cs"
+        ];
+
+        var violations = new List<string>();
+        int totalHandlers = 0;
+
+        foreach (string relativePath in targetRelativePaths)
+        {
+            string fullPath = Path.Combine(repoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"Expected source file to exist: {fullPath}");
+
+            string strippedSource = StripCSharpComments(File.ReadAllText(fullPath));
+            var (handlerCount, fileViolations) = FindUnguardedAsyncVoidHandlers(strippedSource, relativePath);
+            Assert.True(handlerCount > 0, $"Expected at least one async void handler in {relativePath}.");
+            totalHandlers += handlerCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(totalHandlers >= 21, $"Expected at least 21 async void handlers across import/export files, found {totalHandlers}.");
+        Assert.True(
+            violations.Count == 0,
+            "Unguarded async void handlers found (wrap with RunGuardedAsyncHandlerAsync):\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void ArchiveEditorImportExportHandlers_AvoidRawMessageBoxShowThisCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string[] targetRelativePaths =
+        [
+            "IndustrialPark/ArchiveEditors/ArchiveEditor_ImportExport.cs",
+            "IndustrialPark/ArchiveEditors/ArchiveEditor_MediaImportExport.cs"
+        ];
+
+        var violations = new List<string>();
+        int totalMessageBoxCalls = 0;
+
+        foreach (string relativePath in targetRelativePaths)
+        {
+            string fullPath = Path.Combine(repoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"Expected source file to exist: {fullPath}");
+
+            string strippedSource = StripCSharpComments(File.ReadAllText(fullPath));
+            var (callCount, fileViolations) = FindRawMessageBoxShowThisViolations(strippedSource, relativePath);
+            totalMessageBoxCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(totalMessageBoxCalls > 0, "Expected MessageBox.Show calls in import/export handler files.");
+        Assert.True(
+            violations.Count == 0,
+            "Raw MessageBox.Show(this, ...) calls found (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void ArchiveEditorImportExportPolicyScanners_FlagUnguardedHandlersAndRawMessageBoxThisCalls()
+    {
+        string sample = StripCSharpComments("""
+            // private async void commentedOut_Click(object sender, EventArgs e) { await DoWorkAsync(); }
+            private async void guardedBlock_Click(object sender, EventArgs e)
+            {
+                await RunGuardedAsyncHandlerAsync("Guarded Block", () => DoWorkAsync(), requireArchive: true);
+            }
+
+            private async void guardedExpr_Click(object sender, EventArgs e) =>
+                await RunGuardedAsyncHandlerAsync("Guarded Expr", DoWorkAsync, requireArchive: true);
+
+            private async void unguardedBlock_Click(object sender, EventArgs e)
+            {
+                await DoWorkAsync();
+                MessageBox.Show(this, "bad");
+            }
+
+            private async void unguardedExpr_Click(object sender, EventArgs e) =>
+                await DoWorkAsync();
+
+            private void compliantDialog()
+            {
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "good");
+                MessageBox.Show(
+                    this,
+                    "bad multiline");
+            }
+            """);
+
+        var (handlerCount, handlerViolations) = FindUnguardedAsyncVoidHandlers(sample, "Sample.cs");
+        Assert.Equal(4, handlerCount);
+        Assert.Equal(2, handlerViolations.Count);
+        Assert.Contains(handlerViolations, v => v.Contains("unguardedBlock_Click", StringComparison.Ordinal));
+        Assert.Contains(handlerViolations, v => v.Contains("unguardedExpr_Click", StringComparison.Ordinal));
+
+        var (callCount, messageBoxViolations) = FindRawMessageBoxShowThisViolations(sample, "Sample.cs");
+        Assert.Equal(3, callCount);
+        Assert.Equal(2, messageBoxViolations.Count);
+    }
+
+    private static readonly Regex AsyncVoidHandlerRegex = new(
+        @"\basync\s+void\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MessageBoxShowCallRegex = new(
+        @"\bMessageBox\s*\.\s*Show\s*\(",
+        RegexOptions.Compiled);
+
+    private static (int HandlerCount, List<string> Violations) FindUnguardedAsyncVoidHandlers(
+        string strippedSource,
+        string relativePath)
+    {
+        var violations = new List<string>();
+        int handlerCount = 0;
+
+        foreach (Match match in AsyncVoidHandlerRegex.Matches(strippedSource))
+        {
+            handlerCount++;
+            string handlerName = match.Groups["name"].Value;
+            int lineNumber = CountLineNumber(strippedSource, match.Index);
+            int openParenIndex = match.Index + match.Length - 1;
+            int closeParenIndex = FindMatchingDelimiter(strippedSource, openParenIndex, '(', ')');
+            if (closeParenIndex < 0)
+            {
+                violations.Add($"{relativePath}:{lineNumber}: could not parse parameter list for '{handlerName}'");
+                continue;
+            }
+
+            string body = ExtractMethodBody(strippedSource, closeParenIndex + 1);
+            if (string.IsNullOrEmpty(body) || !body.Contains("RunGuardedAsyncHandlerAsync(", StringComparison.Ordinal))
+            {
+                violations.Add($"{relativePath}:{lineNumber}: async void handler '{handlerName}' does not call RunGuardedAsyncHandlerAsync");
+            }
+        }
+
+        return (handlerCount, violations);
+    }
+
+    private static (int CallCount, List<string> Violations) FindRawMessageBoxShowThisViolations(
+        string strippedSource,
+        string relativePath)
+    {
+        var violations = new List<string>();
+        int callCount = 0;
+
+        foreach (Match match in MessageBoxShowCallRegex.Matches(strippedSource))
+        {
+            callCount++;
+            int openParenIndex = match.Index + match.Length - 1;
+            int lineNumber = CountLineNumber(strippedSource, match.Index);
+            List<string> args = ParseTopLevelCallArguments(strippedSource, openParenIndex);
+            if (args.Count > 0 && string.Equals(args[0].Trim(), "this", StringComparison.Ordinal))
+            {
+                violations.Add($"{relativePath}:{lineNumber}: raw MessageBox.Show(this, ...) call without ModalOwnerResolver.Resolve");
+            }
+        }
+
+        return (callCount, violations);
+    }
+
+    private static string ExtractMethodBody(string source, int startIndex)
+    {
+        int i = startIndex;
+        while (i < source.Length && char.IsWhiteSpace(source[i]))
+            i++;
+
+        if (i >= source.Length)
+            return string.Empty;
+
+        if (source[i] == '{')
+        {
+            int closeBrace = FindMatchingDelimiter(source, i, '{', '}');
+            return closeBrace > i ? source.Substring(i, closeBrace - i + 1) : string.Empty;
+        }
+
+        if (i + 1 < source.Length && source[i] == '=' && source[i + 1] == '>')
+        {
+            int bodyStart = i + 2;
+            int parenDepth = 0;
+            int braceDepth = 0;
+            int bracketDepth = 0;
+            bool inString = false;
+            bool inVerbatimString = false;
+            bool inChar = false;
+
+            for (int j = bodyStart; j < source.Length; j++)
+            {
+                char c = source[j];
+                if (inString)
+                {
+                    if (c == '\\' && j + 1 < source.Length)
+                        j++;
+                    else if (c == '"')
+                        inString = false;
+                    continue;
+                }
+
+                if (inVerbatimString)
+                {
+                    if (c == '"')
+                    {
+                        if (j + 1 < source.Length && source[j + 1] == '"')
+                            j++;
+                        else
+                            inVerbatimString = false;
+                    }
+                    continue;
+                }
+
+                if (inChar)
+                {
+                    if (c == '\\' && j + 1 < source.Length)
+                        j++;
+                    else if (c == '\'')
+                        inChar = false;
+                    continue;
+                }
+
+                if (c == '@' && j + 1 < source.Length && source[j + 1] == '"')
+                {
+                    inVerbatimString = true;
+                    j++;
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    inString = true;
+                    continue;
+                }
+
+                if (c == '\'')
+                {
+                    inChar = true;
+                    continue;
+                }
+
+                switch (c)
+                {
+                    case '(':
+                        parenDepth++;
+                        break;
+                    case ')':
+                        parenDepth--;
+                        break;
+                    case '{':
+                        braceDepth++;
+                        break;
+                    case '}':
+                        braceDepth--;
+                        break;
+                    case '[':
+                        bracketDepth++;
+                        break;
+                    case ']':
+                        bracketDepth--;
+                        break;
+                    case ';' when parenDepth == 0 && braceDepth == 0 && bracketDepth == 0:
+                        return source.Substring(bodyStart, j - bodyStart);
+                }
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static int FindMatchingDelimiter(string source, int openIndex, char openChar, char closeChar)
+    {
+        int depth = 0;
+        bool inString = false;
+        bool inVerbatimString = false;
+        bool inChar = false;
+
+        for (int i = openIndex; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (inString)
+            {
+                if (c == '\\' && i + 1 < source.Length)
+                    i++;
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                if (c == '"')
+                {
+                    if (i + 1 < source.Length && source[i + 1] == '"')
+                        i++;
+                    else
+                        inVerbatimString = false;
+                }
+                continue;
+            }
+
+            if (inChar)
+            {
+                if (c == '\\' && i + 1 < source.Length)
+                    i++;
+                else if (c == '\'')
+                    inChar = false;
+                continue;
+            }
+
+            if (c == '@' && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                inVerbatimString = true;
+                i++;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                continue;
+            }
+
+            if (c == openChar)
+            {
+                depth++;
+            }
+            else if (c == closeChar)
+            {
+                depth--;
+                if (depth == 0)
+                    return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static List<string> ParseTopLevelCallArguments(string source, int openParenIndex)
+    {
+        var args = new List<string>();
+        var current = new StringBuilder();
+        int parenDepth = 0;
+        int braceDepth = 0;
+        int bracketDepth = 0;
+        bool inString = false;
+        bool inVerbatimString = false;
+        bool inChar = false;
+
+        for (int i = openParenIndex + 1; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (inString)
+            {
+                current.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                    current.Append(source[++i]);
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                current.Append(c);
+                if (c == '"')
+                {
+                    if (i + 1 < source.Length && source[i + 1] == '"')
+                        current.Append(source[++i]);
+                    else
+                        inVerbatimString = false;
+                }
+                continue;
+            }
+
+            if (inChar)
+            {
+                current.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                    current.Append(source[++i]);
+                else if (c == '\'')
+                    inChar = false;
+                continue;
+            }
+
+            if (c == '@' && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                inVerbatimString = true;
+                current.Append(c);
+                current.Append(source[++i]);
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                current.Append(c);
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                current.Append(c);
+                continue;
+            }
+
+            if (c == '(')
+            {
+                parenDepth++;
+                current.Append(c);
+            }
+            else if (c == ')')
+            {
+                if (parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
+                {
+                    string finalArg = current.ToString();
+                    if (args.Count > 0 || !string.IsNullOrWhiteSpace(finalArg))
+                        args.Add(finalArg);
+                    break;
+                }
+
+                parenDepth--;
+                current.Append(c);
+            }
+            else if (c == '{')
+            {
+                braceDepth++;
+                current.Append(c);
+            }
+            else if (c == '}')
+            {
+                braceDepth--;
+                current.Append(c);
+            }
+            else if (c == '[')
+            {
+                bracketDepth++;
+                current.Append(c);
+            }
+            else if (c == ']')
+            {
+                bracketDepth--;
+                current.Append(c);
+            }
+            else if (c == ',' && parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
+            {
+                args.Add(current.ToString());
+                current.Clear();
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+
+        return args;
+    }
+
+    private static int CountLineNumber(string text, int index)
+    {
+        int lineNumber = 1;
+        for (int i = 0; i < index && i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+                lineNumber++;
+        }
+
+        return lineNumber;
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "IndustrialPark.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException($"Could not locate IndustrialPark.sln above '{AppContext.BaseDirectory}'.");
+    }
+
+    private static string StripCSharpComments(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        bool inLineComment = false;
+        bool inBlockComment = false;
+        bool inString = false;
+        bool inVerbatimString = false;
+        bool inChar = false;
+
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            char next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+            if (inLineComment)
+            {
+                if (c == '\n')
+                {
+                    inLineComment = false;
+                    sb.Append(c);
+                }
+                continue;
+            }
+
+            if (inBlockComment)
+            {
+                if (c == '*' && next == '/')
+                {
+                    inBlockComment = false;
+                    i++;
+                }
+                else if (c == '\n')
+                {
+                    sb.Append(c);
+                }
+                continue;
+            }
+
+            if (inString)
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                    sb.Append(source[++i]);
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                sb.Append(c);
+                if (c == '"')
+                {
+                    if (next == '"')
+                        sb.Append(source[++i]);
+                    else
+                        inVerbatimString = false;
+                }
+                continue;
+            }
+
+            if (inChar)
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < source.Length)
+                    sb.Append(source[++i]);
+                else if (c == '\'')
+                    inChar = false;
+                continue;
+            }
+
+            if (c == '/' && next == '/')
+            {
+                inLineComment = true;
+                i++;
+                continue;
+            }
+
+            if (c == '/' && next == '*')
+            {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+
+            if (c == '@' && next == '"')
+            {
+                inVerbatimString = true;
+                sb.Append(c);
+                sb.Append(source[++i]);
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                sb.Append(c);
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                sb.Append(c);
+                continue;
+            }
+
+            sb.Append(c);
+        }
+
+        return sb.ToString();
     }
 }

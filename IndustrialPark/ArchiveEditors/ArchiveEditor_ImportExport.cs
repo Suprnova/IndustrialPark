@@ -14,23 +14,25 @@ public partial class ArchiveEditor
 {
     private async void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await bulkTransformCoordinator.ConvertArchiveAsync(
-            promptArchiveHeader: targetArchive => targetArchive.Transformer.PromptEditArchiveHeader(),
-            captureSnapshot: (targetArchive, headerEdit) => targetArchive.Transformer.CaptureEditPackSnapshot(headerEdit),
-            prepareConversion: ArchiveTransformer.PrepareEditPack,
-            applyPreparedConversion: (targetArchive, prepared) => targetArchive.Transformer.ApplyPreparedEditPack(prepared),
-            onConverted: (targetArchive, unconvertable) =>
-            {
-                Program.UndoBuffer?.RemoveActionsOfArchive(this);
-                historyManager?.RefreshFromArchive();
-                OnEditorUpdate();
-
-                if (unconvertable.Count > 0)
+        await RunGuardedAsyncHandlerAsync("Convert Archive", () =>
+            bulkTransformCoordinator.ConvertArchiveAsync(
+                promptArchiveHeader: targetArchive => targetArchive.Transformer.PromptEditArchiveHeader(),
+                captureSnapshot: (targetArchive, headerEdit) => targetArchive.Transformer.CaptureEditPackSnapshot(headerEdit),
+                prepareConversion: ArchiveTransformer.PrepareEditPack,
+                applyPreparedConversion: (targetArchive, prepared) => targetArchive.Transformer.ApplyPreparedEditPack(prepared),
+                onConverted: (targetArchive, unconvertable) =>
                 {
-                    var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
-                    ShowReportDialog(ref convertResult, $"[{Path.GetFileName(targetArchive.CurrentFilePath)}] Unconvertable assets", text);
-                }
-            });
+                    Program.UndoBuffer?.RemoveActionsOfArchive(this);
+                    historyManager?.RefreshFromArchive();
+                    OnEditorUpdate();
+
+                    if (unconvertable.Count > 0)
+                    {
+                        var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
+                        ShowReportDialog(ref convertResult, $"[{Path.GetFileName(targetArchive.CurrentFilePath)}] Unconvertable assets", text);
+                    }
+                }),
+            requireArchive: true);
     }
 
     private void ShowReportDialog(ref ScrollableMessageBox dialogSlot, string title, string text)
@@ -156,19 +158,21 @@ public partial class ArchiveEditor
 
     private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await importExportCoordinator.ImportModelsAsync(
-            getImportDataAsync: (targetArchive, ct) => ImportModel.GetImportDataAsync(
-                targetArchive.Game,
-                targetArchive.Platform,
-                this,
-                ct,
-                canShowUi: () => CanContinueAsyncOperation(targetArchive)),
-            getSelectedLayerIndex: () => SelectedLayerIndex,
-            removeAssets: RemoveAssets,
-            showLayerWarning: message => MessageBox.Show(this, message),
-            setSelectedHosts: hosts => SetSelectedHosts(hosts),
-            setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
-            onEditorUpdate: OnEditorUpdate);
+        await RunGuardedAsyncHandlerAsync("Import Models", () =>
+            importExportCoordinator.ImportModelsAsync(
+                getImportDataAsync: (targetArchive, ct) => ImportModel.GetImportDataAsync(
+                    targetArchive.Game,
+                    targetArchive.Platform,
+                    this,
+                    ct,
+                    canShowUi: () => CanContinueAsyncOperation(targetArchive)),
+                getSelectedLayerIndex: () => SelectedLayerIndex,
+                removeAssets: RemoveAssets,
+                showLayerWarning: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message),
+                setSelectedHosts: hosts => SetSelectedHosts(hosts),
+                setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
+                onEditorUpdate: OnEditorUpdate),
+            requireArchive: true);
     }
 
     private async void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -256,10 +260,12 @@ public partial class ArchiveEditor
 
     private async void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await bulkTransformCoordinator.MergeSimilarAssetsAsync(
-            captureSnapshot: targetArchive => targetArchive.TableManager.CaptureMergeTableAssetsSnapshot(),
-            prepareMerge: TableAssetManager.PrepareMergeTableAssets,
-            applyPreparedMerge: (targetArchive, prepared) => targetArchive.TableManager.ApplyPreparedMergeTableAssets(prepared));
+        await RunGuardedAsyncHandlerAsync("Merge Similar Assets", () =>
+            bulkTransformCoordinator.MergeSimilarAssetsAsync(
+                captureSnapshot: targetArchive => targetArchive.TableManager.CaptureMergeTableAssetsSnapshot(),
+                prepareMerge: TableAssetManager.PrepareMergeTableAssets,
+                applyPreparedMerge: (targetArchive, prepared) => targetArchive.TableManager.ApplyPreparedMergeTableAssets(prepared)),
+            requireArchive: true);
     }
 
     internal static List<AssetMODL> ApplyBuiltCollisionTrees(
