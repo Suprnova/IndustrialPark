@@ -22,6 +22,7 @@ public class UndoBuffer
     private readonly Func<MultiAction, bool> isTargetBusyOrClosing;
     private int currentIndex = -1;
     private long currentSerializedBytes = 0;
+    private bool isExecutingUndoRedo;
 
     public int MaxActionCount { get; }
     public long MaxSerializedBytes { get; }
@@ -70,29 +71,47 @@ public class UndoBuffer
 
     public void Undo()
     {
-        if (CanUndo)
+        if (isExecutingUndoRedo || !CanUndo)
+            return;
+
+        isExecutingUndoRedo = true;
+        try
         {
-            var action = entries[currentIndex--].Action;
+            var action = entries[currentIndex].Action;
             using (action.archiveEditor?.BeginMutationBatch())
             {
                 action.Undo();
             }
+            currentIndex--;
             Changed?.Invoke();
             ActionUndone?.Invoke(action);
+        }
+        finally
+        {
+            isExecutingUndoRedo = false;
         }
     }
 
     public void Redo()
     {
-        if (CanRedo)
+        if (isExecutingUndoRedo || !CanRedo)
+            return;
+
+        isExecutingUndoRedo = true;
+        try
         {
-            var action = entries[++currentIndex].Action;
+            var action = entries[currentIndex + 1].Action;
             using (action.archiveEditor?.BeginMutationBatch())
             {
                 action.Redo();
             }
+            currentIndex++;
             Changed?.Invoke();
             ActionRedone?.Invoke(action);
+        }
+        finally
+        {
+            isExecutingUndoRedo = false;
         }
     }
 
