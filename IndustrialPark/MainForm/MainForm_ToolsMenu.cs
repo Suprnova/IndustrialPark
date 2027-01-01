@@ -69,7 +69,7 @@ public partial class MainForm
 
     private void scriptEditorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        new ScriptEditorForm().Show(this);
+        ToolWindowPresenter.TryShowNewOwned(this, () => new ScriptEditorForm());
     }
 
     private void stopSoundToolStripMenuItem_Click(object sender, EventArgs e)
