@@ -1026,7 +1026,7 @@ public sealed class AssetEditorHostMigrationTests
         var shrapnelProp = GetProp(new ShrapnelAsset(), nameof(ShrapnelAsset.Frags));
         Assert.IsType<AssetPropertyCollectionEditor>(shrapnelProp.GetEditor(typeof(UITypeEditor)));
         var shrapnelOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(shrapnelProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
-        Assert.False(shrapnelOpts.AllowCopy);
+        Assert.True(shrapnelOpts.AllowCopy);
 
         // UIMotionAsset.Commands
         var uimProp = GetProp(new UIMotionAsset(), nameof(UIMotionAsset.Commands));
@@ -1199,9 +1199,12 @@ public sealed class AssetEditorHostMigrationTests
     public void CollectionEditorCoordinator_CreateItemFactory_DispatchesEvilHopAndLegacyElementTypes()
     {
         // EvilHop ShrapnelAsset.Fragment valid kinds by game version
-        Assert.Equal(4, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.BFBB).Count);
-        Assert.Equal(8, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.Incredibles).Count);
-        Assert.Equal(11, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.ROTU).Count);
+        Assert.Empty(CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.N100F));
+        Assert.Equal(6, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.BFBB).Count);
+        Assert.Equal(9, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.Incredibles).Count);
+        Assert.Equal(9, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.TSSM).Count);
+        Assert.Equal(12, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.ROTU).Count);
+        Assert.Equal(12, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.Ratatouille).Count);
 
         var shrapnelFactory = CollectionEditorCoordinator.CreateItemFactory(
             typeof(ShrapnelAsset.Fragment),
@@ -1215,6 +1218,12 @@ public sealed class AssetEditorHostMigrationTests
         var frag = Assert.IsType<ShrapnelAsset.Fragment>(shrapnelFactory());
         Assert.Equal(ShrapnelAsset.FragmentKind.Explosion, frag.Kind);
         Assert.NotNull(frag.Data);
+        Assert.Equal(48, frag.Data.Length);
+
+        Assert.Throws<ArgumentException>(() =>
+            CollectionEditorCoordinator.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Explosion, GameVersion.BFBB));
+        Assert.Throws<ArgumentException>(() =>
+            CollectionEditorCoordinator.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Inactive, GameVersion.Incredibles));
 
         var canceledShrapnelFactory = CollectionEditorCoordinator.CreateItemFactory(
             typeof(ShrapnelAsset.Fragment),
@@ -1330,6 +1339,74 @@ public sealed class AssetEditorHostMigrationTests
     {
         public IpLink[] EditLinks(GameVersion game, IpLink[] links, LinkType linkType, uint ownerAssetID) =>
             handler(game, links, linkType, ownerAssetID);
+    }
+
+    [Fact]
+    public void ShrapnelFragment_KindProperty_IsReadOnlyInPropertyGridMetadata()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var directKindProp = TypeDescriptor.GetProperties(typeof(ShrapnelAsset.Fragment))[nameof(ShrapnelAsset.Fragment.Kind)];
+        Assert.NotNull(directKindProp);
+        Assert.True(directKindProp.IsReadOnly);
+
+        var frag = CollectionEditorCoordinator.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.BFBB);
+        var wrappedKindProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(frag))[nameof(ShrapnelAsset.Fragment.Kind)];
+        Assert.NotNull(wrappedKindProp);
+        Assert.True(wrappedKindProp.IsReadOnly);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, 6)]
+    [InlineData(GameVersion.Incredibles, 9)]
+    [InlineData(GameVersion.TSSM, 9)]
+    [InlineData(GameVersion.ROTU, 12)]
+    [InlineData(GameVersion.Ratatouille, 12)]
+    public void ShrapnelFragment_FactoryCreatedFragments_RoundTripTypedAcrossAllFiveGames(GameVersion game, int expectedKindCount)
+    {
+        var validKinds = CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(game);
+        Assert.Equal(expectedKindCount, validKinds.Count);
+
+        var shrp = new ShrapnelAsset
+        {
+            Id = new AssetId(0x64001000u + (uint)game),
+            Name = $"SHRP_FACTORY_{game}"
+        };
+
+        var expectedSizes = new Dictionary<ShrapnelAsset.FragmentKind, int>();
+        foreach (ShrapnelAsset.FragmentKind kind in validKinds)
+        {
+            var frag = CollectionEditorCoordinator.CreateEvilHopShrapnelFragment(kind, game);
+            Assert.Equal(kind, frag.Kind);
+            Assert.NotEmpty(frag.Data);
+            frag.Id = new AssetId(0x64002000u + (uint)kind);
+            frag.Data[0] = (byte)((int)kind + 1);
+            frag.Data[^1] = (byte)(0xF0 - (int)kind);
+            expectedSizes[kind] = frag.Data.Length;
+            shrp.Frags.Add(frag);
+        }
+
+        AssetRecord record = AssetHost.FromEvilHop(shrp, game, Platform.GameCube).ToAssetRecord(game, Platform.GameCube);
+        AssetHost reloadedHost = AssetHost.FromRecord(record, preferEvilHop: true);
+
+        Assert.Null(reloadedHost.LoadDiagnostic);
+        Assert.True(reloadedHost.IsEvilHopBacked);
+        var reloaded = Assert.IsType<ShrapnelAsset>(reloadedHost.EvilHopAsset);
+        Assert.Equal(SupportState.Typed, reloaded.Support);
+        Assert.Equal(expectedKindCount, reloaded.Frags.Count);
+
+        for (int i = 0; i < validKinds.Count; i++)
+        {
+            ShrapnelAsset.FragmentKind kind = validKinds[i];
+            ShrapnelAsset.Fragment reloadedFrag = reloaded.Frags[i];
+            Assert.Equal(kind, reloadedFrag.Kind);
+            Assert.Equal(new AssetId(0x64002000u + (uint)kind), reloadedFrag.Id);
+            Assert.Equal(expectedSizes[kind], reloadedFrag.Data.Length);
+            Assert.Equal((byte)((int)kind + 1), reloadedFrag.Data[0]);
+            Assert.Equal((byte)(0xF0 - (int)kind), reloadedFrag.Data[^1]);
+        }
+
+        Assert.Equal(record.Data, reloadedHost.ToAssetRecord(game, Platform.GameCube).Data);
     }
 
     private sealed class RecordingCollectionEditorService(Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> handler) : ICollectionEditorService

@@ -436,7 +436,7 @@ public sealed class EvilHopCollectionEditorSyncTests
         PropertyDescriptor shrapnelFrags = TypeDescriptor.GetProperties(typeof(ShrapnelAsset))[nameof(ShrapnelAsset.Frags)];
         Assert.Equal("Shrapnel", shrapnelFrags.Category);
         var shrapnelOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(shrapnelFrags.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
-        Assert.False(shrapnelOpts.AllowCopy);
+        Assert.True(shrapnelOpts.AllowCopy);
 
         PropertyDescriptor pipeEntries = TypeDescriptor.GetProperties(typeof(PipeInfoTableAsset))[nameof(PipeInfoTableAsset.Entries)];
         Assert.Equal("Pipe Info Table", pipeEntries.Category);

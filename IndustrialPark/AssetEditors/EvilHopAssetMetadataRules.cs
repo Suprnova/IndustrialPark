@@ -352,5 +352,12 @@ internal static class EvilHopAssetMetadataRules
             typeof(EvilHop.Assets.Physical.ILaserBeamDynamicAsset),
             nameof(EvilHop.Assets.Physical.ILaserBeamDynamicAsset.ColorAnimType),
             explicitPhysicalHidden);
+
+        // Shrapnel fragment payload byte length is fixed per (GameVersion, FragmentKind);
+        // lock Kind in the PropertyGrid so users cannot desync Data length after creation.
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ShrapnelAsset.Fragment),
+            nameof(EvilHop.Assets.ShrapnelAsset.Fragment.Kind),
+            new PropertyMetadataOverride { IsReadOnly = true });
     }
 }

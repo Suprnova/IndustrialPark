@@ -37,7 +37,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (enumChooser == null)
                         return null;
                     var (selected, ok) = enumChooser(typeof(ShrapnelAsset.FragmentKind), GetValidEvilHopShrapnelKinds(game));
-                    return ok ? CreateEvilHopShrapnelFragment((ShrapnelAsset.FragmentKind)selected) : null;
+                    return ok ? CreateEvilHopShrapnelFragment((ShrapnelAsset.FragmentKind)selected, game) : null;
                 };
             }
 
@@ -110,44 +110,80 @@ namespace IndustrialPark.ArchiveEditors
 
         public static List<ShrapnelAsset.FragmentKind> GetValidEvilHopShrapnelKinds(GameVersion game)
         {
-            List<ShrapnelAsset.FragmentKind> result =
-            [
-                ShrapnelAsset.FragmentKind.Particle,
-                ShrapnelAsset.FragmentKind.Projectile,
-                ShrapnelAsset.FragmentKind.Lightning,
-                ShrapnelAsset.FragmentKind.Sound,
-            ];
-
-            if (game >= GameVersion.Incredibles)
+            List<ShrapnelAsset.FragmentKind> result = [];
+            foreach (ShrapnelAsset.FragmentKind kind in Enum.GetValues<ShrapnelAsset.FragmentKind>())
             {
-                result.AddRange(
-                [
-                    ShrapnelAsset.FragmentKind.Shockwave,
-                    ShrapnelAsset.FragmentKind.Explosion,
-                    ShrapnelAsset.FragmentKind.Distortion,
-                    ShrapnelAsset.FragmentKind.Fire,
-                ]);
-            }
-
-            if (game >= GameVersion.ROTU)
-            {
-                result.AddRange(
-                [
-                    ShrapnelAsset.FragmentKind.Light,
-                    ShrapnelAsset.FragmentKind.Smoke,
-                    ShrapnelAsset.FragmentKind.Goo,
-                ]);
+                if (TryGetEvilHopShrapnelFragmentPayloadSize(game, kind, out _))
+                    result.Add(kind);
             }
 
             return result;
         }
 
-        public static ShrapnelAsset.Fragment CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind kind) =>
-            new()
+        public static ShrapnelAsset.Fragment CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind kind, GameVersion game)
+        {
+            if (!TryGetEvilHopShrapnelFragmentPayloadSize(game, kind, out int payloadSize))
+                throw new ArgumentException($"Unsupported Shrapnel fragment kind '{kind}' for game '{game}'.", nameof(kind));
+
+            return new()
             {
                 Kind = kind,
-                Data = []
+                Data = new byte[payloadSize]
             };
+        }
+
+        private static bool TryGetEvilHopShrapnelFragmentPayloadSize(
+            GameVersion game,
+            ShrapnelAsset.FragmentKind kind,
+            out int payloadSize)
+        {
+            payloadSize = (game, kind) switch
+            {
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Shrapnel) => 8,
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Particle) => 444,
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Projectile) => 120,
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Lightning) => 80,
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Sound) => 52,
+                (GameVersion.BFBB, ShrapnelAsset.FragmentKind.Shockwave) => 60,
+
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Shrapnel) => 8,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Particle) => 476,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Projectile) => 248,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Lightning) => 88,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Sound) => 44,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Shockwave) => 60,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Explosion) => 48,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Distortion) => 68,
+                (GameVersion.Incredibles, ShrapnelAsset.FragmentKind.Fire) => 68,
+
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Shrapnel) => 8,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Particle) => 480,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Projectile) => 248,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Lightning) => 88,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Sound) => 44,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Shockwave) => 60,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Explosion) => 48,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Distortion) => 68,
+                (GameVersion.TSSM, ShrapnelAsset.FragmentKind.Fire) => 68,
+
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Shrapnel) => 8,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Particle) => 476,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Projectile) => 320,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Lightning) => 88,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Sound) => 44,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Shockwave) => 60,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Explosion) => 48,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Distortion) => 68,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Fire) => 156,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Light) => 72,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Smoke) => 56,
+                (GameVersion.ROTU or GameVersion.Ratatouille, ShrapnelAsset.FragmentKind.Goo) => 112,
+
+                _ => -1
+            };
+
+            return payloadSize >= 0;
+        }
 
         public static UIMotionCommand CreateEvilHopUIMotionCommand(UIMotionCommand.Command commandType) =>
             commandType switch

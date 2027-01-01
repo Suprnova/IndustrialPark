@@ -207,13 +207,56 @@ public sealed class CollectionEditorCollaboratorTests
         Assert.Equal([b, a], all);
 
         // CollectionEditorItemFactory direct calls
-        Assert.Equal(4, CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.BFBB).Count);
-        Assert.Equal(8, CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.Incredibles).Count);
-        Assert.Equal(11, CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.ROTU).Count);
+        Assert.Empty(CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.N100F));
+        Assert.Empty(CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds((GameVersion)99));
+        var bfbbKinds = CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.BFBB);
+        var incrediblesKinds = CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.Incredibles);
+        var tssmKinds = CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.TSSM);
+        var rotuKinds = CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.ROTU);
+        var ratatouilleKinds = CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(GameVersion.Ratatouille);
 
-        var frag = CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle);
-        Assert.Equal(ShrapnelAsset.FragmentKind.Particle, frag.Kind);
-        Assert.Empty(frag.Data);
+        Assert.Equal(6, bfbbKinds.Count);
+        Assert.Contains(ShrapnelAsset.FragmentKind.Shrapnel, bfbbKinds);
+        Assert.Contains(ShrapnelAsset.FragmentKind.Shockwave, bfbbKinds);
+        Assert.DoesNotContain(ShrapnelAsset.FragmentKind.Inactive, bfbbKinds);
+        Assert.DoesNotContain(ShrapnelAsset.FragmentKind.Group, bfbbKinds);
+        Assert.Equal(9, incrediblesKinds.Count);
+        Assert.Equal(9, tssmKinds.Count);
+        Assert.Equal(12, rotuKinds.Count);
+        Assert.Equal(12, ratatouilleKinds.Count);
+
+        var bfbbParticle = CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.BFBB);
+        Assert.Equal(ShrapnelAsset.FragmentKind.Particle, bfbbParticle.Kind);
+        Assert.Equal(444, bfbbParticle.Data.Length);
+        Assert.All(bfbbParticle.Data, b => Assert.Equal((byte)0, b));
+
+        Assert.Equal(476, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.Incredibles).Data.Length);
+        Assert.Equal(480, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.TSSM).Data.Length);
+        Assert.Equal(476, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.ROTU).Data.Length);
+        Assert.Equal(476, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.Ratatouille).Data.Length);
+        Assert.Equal(60, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Shockwave, GameVersion.BFBB).Data.Length);
+        Assert.Equal(8, CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Shrapnel, GameVersion.BFBB).Data.Length);
+
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, GameVersion.N100F));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Particle, (GameVersion)99));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Inactive, GameVersion.BFBB));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Group, GameVersion.BFBB));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Explosion, GameVersion.BFBB));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Light, GameVersion.Incredibles));
+        Assert.Throws<ArgumentException>(() => CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Light, GameVersion.TSSM));
+
+        // ShrapnelAsset.Fragment clipboard round-trip preserves Kind, Id, and exact Data bytes
+        var copiedFrag = CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind.Shockwave, GameVersion.BFBB);
+        copiedFrag.Id = new AssetId(0x64000077u);
+        copiedFrag.Data[0] = 0x5A;
+        copiedFrag.Data[^1] = 0xC3;
+        Assert.True(CollectionEditorClipboardCodec.TrySerializeItemsForClipboard(typeof(ShrapnelAsset.Fragment), [copiedFrag], out string fragJson));
+        var pastedFrags = CollectionEditorClipboardCodec.DeserializeItemsFromClipboard(typeof(ShrapnelAsset.Fragment), GameVersion.BFBB, fragJson);
+        var pastedFrag = Assert.IsType<ShrapnelAsset.Fragment>(CollectionEditorCoordinator.UnwrapItemIfNeeded(Assert.Single(pastedFrags)));
+        Assert.NotSame(copiedFrag, pastedFrag);
+        Assert.Equal(ShrapnelAsset.FragmentKind.Shockwave, pastedFrag.Kind);
+        Assert.Equal(new AssetId(0x64000077u), pastedFrag.Id);
+        Assert.Equal(copiedFrag.Data, pastedFrag.Data);
 
         Assert.IsType<UIMotionCommand.Scale>(CollectionEditorItemFactory.CreateEvilHopUIMotionCommand(UIMotionCommand.Command.Scale));
         Assert.IsType<SoundInfoAsset.DspHeader>(CollectionEditorItemFactory.CreateEvilHopSoundHeader(Platform.GameCube));
