@@ -86,6 +86,9 @@ internal static class AssetVerificationPlanCache
             bool isValueType,
             EventValidationKind eventValidationKind,
             bool isAnimationAsset,
+            bool isTextAsset,
+            bool isCameraAsset,
+            bool isVillainAsset,
             bool verifyModel,
             bool modelRequired,
             bool verifySurface,
@@ -99,6 +102,9 @@ internal static class AssetVerificationPlanCache
             IsValueType = isValueType;
             EventValidationKind = eventValidationKind;
             IsAnimationAsset = isAnimationAsset;
+            IsTextAsset = isTextAsset;
+            IsCameraAsset = isCameraAsset;
+            IsVillainAsset = isVillainAsset;
             VerifyModel = verifyModel;
             ModelRequired = modelRequired;
             VerifySurface = verifySurface;
@@ -107,6 +113,9 @@ internal static class AssetVerificationPlanCache
             AnimListRequired = animListRequired;
             HasRootChecks = eventValidationKind != EventValidationKind.None
                 || isAnimationAsset
+                || isTextAsset
+                || isCameraAsset
+                || isVillainAsset
                 || verifyModel
                 || verifySurface
                 || verifyAnimList;
@@ -118,6 +127,9 @@ internal static class AssetVerificationPlanCache
         public bool IsValueType { get; }
         public EventValidationKind EventValidationKind { get; }
         public bool IsAnimationAsset { get; }
+        public bool IsTextAsset { get; }
+        public bool IsCameraAsset { get; }
+        public bool IsVillainAsset { get; }
         public bool VerifyModel { get; }
         public bool ModelRequired { get; }
         public bool VerifySurface { get; }
@@ -189,6 +201,9 @@ internal static class AssetVerificationPlanCache
                 isValueType: instanceType.IsValueType,
                 eventValidationKind: EventValidationKind.None,
                 isAnimationAsset: false,
+                isTextAsset: false,
+                isCameraAsset: false,
+                isVillainAsset: false,
                 verifyModel: false,
                 modelRequired: false,
                 verifySurface: false,
@@ -205,6 +220,9 @@ internal static class AssetVerificationPlanCache
 
         EventValidationKind eventKind = EventValidationKind.None;
         bool isAnimationAsset = false;
+        bool isTextAsset = false;
+        bool isCameraAsset = false;
+        bool isVillainAsset = false;
         bool verifyModel = false;
         bool modelRequired = false;
         bool verifySurface = false;
@@ -222,6 +240,9 @@ internal static class AssetVerificationPlanCache
                 eventKind = EventValidationKind.ProgressEvent;
 
             isAnimationAsset = typeof(EvilHop.Assets.AnimationAsset).IsAssignableFrom(instanceType);
+            isTextAsset = typeof(EvilHop.Assets.TextAsset).IsAssignableFrom(instanceType);
+            isCameraAsset = typeof(EvilHop.Assets.CameraAsset).IsAssignableFrom(instanceType);
+            isVillainAsset = typeof(EvilHop.Assets.VillainAsset).IsAssignableFrom(instanceType);
 
             if (isHasModel)
             {
@@ -495,6 +516,9 @@ internal static class AssetVerificationPlanCache
             isValueType: instanceType.IsValueType,
             eventValidationKind: eventKind,
             isAnimationAsset: isAnimationAsset,
+            isTextAsset: isTextAsset,
+            isCameraAsset: isCameraAsset,
+            isVillainAsset: isVillainAsset,
             verifyModel: verifyModel,
             modelRequired: modelRequired,
             verifySurface: verifySurface,

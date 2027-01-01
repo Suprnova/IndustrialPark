@@ -449,6 +449,7 @@ internal static class EvilHopReferenceTraversal
         bool checkModel,
         bool checkSurface,
         bool checkAnimList,
+        bool isTextAsset,
         TraversalStep[] steps)
     {
         public bool IsSkippedType { get; } = isSkippedType;
@@ -456,9 +457,10 @@ internal static class EvilHopReferenceTraversal
         public bool CheckModel { get; } = checkModel;
         public bool CheckSurface { get; } = checkSurface;
         public bool CheckAnimList { get; } = checkAnimList;
+        public bool IsTextAsset { get; } = isTextAsset;
         public bool HasRootInterfaceChecks { get; } = checkModel || checkSurface || checkAnimList;
         public TraversalStep[] Steps { get; } = steps;
-        public bool IsNoOp => IsSkippedType || (!HasRootInterfaceChecks && Steps.Length == 0);
+        public bool IsNoOp => IsSkippedType || (!HasRootInterfaceChecks && !IsTextAsset && Steps.Length == 0);
     }
 
     internal sealed class PlanCacheSnapshot(long version)
@@ -588,6 +590,22 @@ internal static class EvilHopReferenceTraversal
 
         if (!typePlan.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
             return false;
+
+        if (typePlan.IsTextAsset)
+        {
+            string text = ((TextAsset)instance).Text;
+            if (!string.IsNullOrEmpty(text))
+            {
+                IReadOnlyList<string> assetNames = Assets.TextMarkupReferenceParser.ExtractAssetNames(text);
+                for (int i = 0; i < assetNames.Count; i++)
+                {
+                    string name = assetNames[i];
+                    if (BKDRHash.Calculate(name) == targetAssetId
+                        || BKDRHash.Calculate(name + ".RW3") == targetAssetId)
+                        return true;
+                }
+            }
+        }
 
         if (typePlan.HasRootInterfaceChecks)
         {
@@ -816,6 +834,26 @@ internal static class EvilHopReferenceTraversal
 
         if (!typePlan.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
             return;
+
+        if (typePlan.IsTextAsset)
+        {
+            string text = ((TextAsset)instance).Text;
+            if (!string.IsNullOrEmpty(text))
+            {
+                IReadOnlyList<string> assetNames = Assets.TextMarkupReferenceParser.ExtractAssetNames(text);
+                for (int i = 0; i < assetNames.Count; i++)
+                {
+                    string name = assetNames[i];
+                    uint rw3Hash = BKDRHash.Calculate(name + ".RW3");
+                    if (seenIds.Add(rw3Hash) && hierarchy != null)
+                        hierarchy.Add(rw3Hash);
+
+                    uint rawHash = BKDRHash.Calculate(name);
+                    if (seenIds.Add(rawHash) && hierarchy != null)
+                        hierarchy.Add(rawHash);
+                }
+            }
+        }
 
         if (typePlan.HasRootInterfaceChecks)
         {
@@ -1351,12 +1389,14 @@ internal static class EvilHopReferenceTraversal
                 checkModel: false,
                 checkSurface: false,
                 checkAnimList: false,
+                isTextAsset: false,
                 steps: Array.Empty<TraversalStep>());
         }
 
         bool checkModel = viewType == null && typeof(IHasModel).IsAssignableFrom(instanceType);
         bool checkSurface = viewType == null && typeof(IHasSurface).IsAssignableFrom(instanceType);
         bool checkAnimList = viewType == null && typeof(IHasAnimList).IsAssignableFrom(instanceType);
+        bool isTextAsset = viewType == null && typeof(TextAsset).IsAssignableFrom(instanceType);
 
         bool isEvilAsset = typeof(EvilAsset).IsAssignableFrom(instanceType);
         bool isPhysicalAsset = typeof(EvilHop.Assets.Physical.IAsset).IsAssignableFrom(instanceType);
@@ -1573,6 +1613,7 @@ internal static class EvilHopReferenceTraversal
             checkModel: checkModel,
             checkSurface: checkSurface,
             checkAnimList: checkAnimList,
+            isTextAsset: isTextAsset,
             steps: steps.Count == 0 ? Array.Empty<TraversalStep>() : steps.ToArray());
     }
 

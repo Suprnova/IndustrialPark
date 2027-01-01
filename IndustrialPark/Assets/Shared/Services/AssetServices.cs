@@ -241,6 +241,39 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
                 if (typePlan.IsAnimationAsset)
                     AnimationAssetWriteValidator.Validate((EvilHop.Assets.AnimationAsset)instance, game.Value, result);
+
+                if (typePlan.IsVillainAsset && game.Value == GameVersion.BFBB)
+                {
+                    uint npcModelId = ((EvilHop.Assets.VillainAsset)instance).NpcModelId.Value;
+                    if (!Enum.IsDefined((NpcType_BFBB)npcModelId))
+                        result.Add("Unknown NpcType 0x" + npcModelId.ToString("X8"));
+                }
+            }
+
+            if (typePlan.IsTextAsset)
+            {
+                string text = ((EvilHop.Assets.TextAsset)instance).Text;
+                if (!string.IsNullOrEmpty(text))
+                {
+                    IReadOnlyList<string> assetNames = TextMarkupReferenceParser.ExtractAssetNames(text);
+                    for (int i = 0; i < assetNames.Count; i++)
+                    {
+                        string name = assetNames[i];
+                        if (!(AssetExists(BKDRHash.Calculate(name)) || AssetExists(BKDRHash.Calculate(name + ".RW3"))))
+                            result.Add("No open archive contains asset " + name + ", which is referenced in this asset.");
+                    }
+                }
+            }
+
+            if (typePlan.IsCameraAsset)
+            {
+                var cam = (EvilHop.Assets.CameraAsset)instance;
+                if (!SharpDX.MathUtil.IsOne(cam.Forward.Length()))
+                    result.Add("Forward vector seems to not be normalized.");
+                if (!SharpDX.MathUtil.IsOne(cam.Up.Length()))
+                    result.Add("Up vector seems to not be normalized.");
+                if (!SharpDX.MathUtil.IsOne(cam.Left.Length()))
+                    result.Add("Left vector seems to not be normalized.");
             }
 
             if (typePlan.VerifyModel)
