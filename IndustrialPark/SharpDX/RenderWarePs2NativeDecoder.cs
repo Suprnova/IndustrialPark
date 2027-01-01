@@ -15,17 +15,17 @@ internal static class RenderWarePs2NativeDecoder
     private readonly struct Ps2VertexCounts
     {
         public readonly int V4Count;
-        public readonly int V4RestartCount;
+        public readonly int V4OutputCount;
         public readonly int V3Count;
 
-        public Ps2VertexCounts(int v4Count, int v4RestartCount, int v3Count)
+        public Ps2VertexCounts(int v4Count, int v4OutputCount, int v3Count)
         {
             V4Count = v4Count;
-            V4RestartCount = v4RestartCount;
+            V4OutputCount = v4OutputCount;
             V3Count = v3Count;
         }
 
-        public int OutputVertexCount => V4Count > 0 ? V4Count + (V4RestartCount * 2) : V3Count;
+        public int OutputVertexCount => V4Count > 0 ? V4OutputCount : V3Count;
     }
 
     private struct ClusterCursor<T>
@@ -105,7 +105,8 @@ internal static class RenderWarePs2NativeDecoder
             return default;
 
         int v4Count = 0;
-        int v4RestartCount = 0;
+        int v4OutputCount = 0;
+        bool previousWasRestartStart = false;
         int v3Count = 0;
 
         for (int b = 0; b < batches.Count; b++)
@@ -121,9 +122,13 @@ internal static class RenderWarePs2NativeDecoder
                 {
                     for (int i = 0; i < v4Entries.Count; i++)
                     {
-                        if ((v4Entries[i].W & 0xffff) == 0x8000 && v4Count != 0)
-                            v4RestartCount++;
+                        bool isRestartFlag = (v4Entries[i].W & 0xffff) == 0x8000;
+                        bool startsNewStrip = isRestartFlag && !previousWasRestartStart;
+                        if (startsNewStrip && v4OutputCount != 0)
+                            v4OutputCount += (v4OutputCount & 1) != 0 ? 3 : 2;
+                        v4OutputCount++;
                         v4Count++;
+                        previousWasRestartStart = startsNewStrip;
                     }
                 }
                 else if (cluster is Cluster<Vertex3> v3Cluster &&
@@ -135,7 +140,7 @@ internal static class RenderWarePs2NativeDecoder
             }
         }
 
-        return new Ps2VertexCounts(v4Count, v4RestartCount, v3Count);
+        return new Ps2VertexCounts(v4Count, v4OutputCount, v3Count);
     }
 
     internal static List<VertexColoredTexturedNormalized> DecodePS2NativeGeometry(
@@ -228,6 +233,7 @@ internal static class RenderWarePs2NativeDecoder
         else
         {
             Vector3 lastPosition = default;
+            bool previousWasRestartStart = false;
 
             for (int b = 0; b < batches.Count; b++)
             {
@@ -254,18 +260,29 @@ internal static class RenderWarePs2NativeDecoder
                                 ? RenderWareTriangleHelpers.TransformNormal(new Vector3(rawNormal.X, rawNormal.Y, rawNormal.Z), transformMatrix)
                                 : Vector3.Zero;
 
-                            if ((v.W & 0xffff) == 0x8000 && outIndex != 0)
+                            var current = new VertexColoredTexturedNormalized(position, texcoord, color, normal, texcoord);
+                            bool isRestartFlag = (v.W & 0xffff) == 0x8000;
+                            bool startsNewStrip = isRestartFlag && !previousWasRestartStart;
+
+                            if (startsNewStrip && outIndex != 0)
                             {
+                                bool isOddLocalCount = (outIndex & 1) != 0;
                                 VertexColoredTexturedNormalized last = destination[outIndex - 1];
                                 destination[outIndex++] = last;
-                                destination[outIndex++] = last;
                                 vertexListG.Add(lastPosition);
-                                vertexListG.Add(lastPosition);
+                                if (isOddLocalCount)
+                                {
+                                    destination[outIndex++] = last;
+                                    vertexListG.Add(lastPosition);
+                                }
+                                destination[outIndex++] = current;
+                                vertexListG.Add(position);
                             }
 
-                            destination[outIndex++] = new VertexColoredTexturedNormalized(position, texcoord, color, normal, texcoord);
+                            destination[outIndex++] = current;
                             vertexListG.Add(position);
                             lastPosition = position;
+                            previousWasRestartStart = startsNewStrip;
                         }
                     }
                 }
@@ -330,7 +347,7 @@ internal static class RenderWarePs2NativeDecoder
         else
         {
             Vector3 lastPosition = default;
-            bool hasVertex = false;
+            bool previousWasRestartStart = false;
 
             for (int b = 0; b < batches.Count; b++)
             {
@@ -347,15 +364,21 @@ internal static class RenderWarePs2NativeDecoder
                         {
                             Vertex4 v = entries[i];
                             Vector3 position = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
-                            if ((v.W & 0xffff) == 0x8000 && hasVertex)
+                            bool isRestartFlag = (v.W & 0xffff) == 0x8000;
+                            bool startsNewStrip = isRestartFlag && !previousWasRestartStart;
+                            int localCount = vertexListG.Count - vertexStart;
+
+                            if (startsNewStrip && localCount != 0)
                             {
                                 vertexListG.Add(lastPosition);
-                                vertexListG.Add(lastPosition);
+                                if ((localCount & 1) != 0)
+                                    vertexListG.Add(lastPosition);
+                                vertexListG.Add(position);
                             }
 
                             vertexListG.Add(position);
                             lastPosition = position;
-                            hasVertex = true;
+                            previousWasRestartStart = startsNewStrip;
                         }
                     }
                 }
