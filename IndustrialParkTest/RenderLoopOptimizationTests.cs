@@ -681,7 +681,7 @@ public class RenderLoopOptimizationTests
         var host = AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube);
 
         var tpikSource = new object();
-        SceneStateService.Default.RegisterPickupTypeEntries(
+        assetRenderer.SceneState.RegisterPickupTypeEntries(
             tpikSource,
             [new PickupTypeRenderEntry(tpikHash, mainModelId, pulseModelId, 1f, 1f, 1f)]);
 
@@ -708,7 +708,7 @@ public class RenderLoopOptimizationTests
         }
         finally
         {
-            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            assetRenderer.SceneState.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
