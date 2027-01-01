@@ -15,26 +15,28 @@ public partial class ArchiveEditor
 {
     private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await mediaTransferCoordinator.ImportTexturesAsync(
-            getAssetsAsync: (targetArchive, ct) => ImportTextures.GetAssetsAsync(
-                targetArchive.Game,
-                targetArchive.Platform,
-                this,
-                ct,
-                canShowUi: () => CanContinueAsyncOperation(targetArchive)),
-            getSelectedLayerIndex: () => SelectedLayerIndex,
-            populateLayerComboBox: PopulateLayerComboBox,
-            getLayerComboItemCount: () => comboBoxLayers.Items.Count,
-            updateLayerLabel: (layerIndex, label) => comboBoxLayers.Items[layerIndex] = label,
-            setRequestedAndSelectedLayerIndex: safeLayerIndex =>
-            {
-                refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
-                SelectedLayerIndex = safeLayerIndex;
-            },
-            onEditorUpdate: OnEditorUpdate,
-            setSelectedHosts: hosts => SetSelectedHosts(hosts),
-            setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
-            showNewLayerCreatedNotice: () => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        await RunGuardedAsyncHandlerAsync("Import Textures", () =>
+            mediaTransferCoordinator.ImportTexturesAsync(
+                getAssetsAsync: (targetArchive, ct) => ImportTextures.GetAssetsAsync(
+                    targetArchive.Game,
+                    targetArchive.Platform,
+                    this,
+                    ct,
+                    canShowUi: () => CanContinueAsyncOperation(targetArchive)),
+                getSelectedLayerIndex: () => SelectedLayerIndex,
+                populateLayerComboBox: PopulateLayerComboBox,
+                getLayerComboItemCount: () => comboBoxLayers.Items.Count,
+                updateLayerLabel: (layerIndex, label) => comboBoxLayers.Items[layerIndex] = label,
+                setRequestedAndSelectedLayerIndex: safeLayerIndex =>
+                {
+                    refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
+                    SelectedLayerIndex = safeLayerIndex;
+                },
+                onEditorUpdate: OnEditorUpdate,
+                setSelectedHosts: hosts => SetSelectedHosts(hosts),
+                setSkipNextSelectionRefresh: skip => refreshCoordinator.SkipNextSelectionRefresh = skip,
+                showNewLayerCreatedNotice: () => MessageBox.Show(ModalOwnerResolver.Resolve(this), "Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information)),
+            requireArchive: true);
     }
 
     private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
