@@ -418,11 +418,83 @@ internal static class EvilHopReferenceTraversal
     internal sealed class TypedCollectionHandler(
         Func<object, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> hasReference,
         Action<object, List<uint>, HashSet<uint>, HashSet<VisitKey>, PlanCacheSnapshot> collectHierarchy,
-        Func<object, uint, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> replaceReferences)
+        Func<object, uint, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> replaceReferences,
+        Func<object, IReadOnlyDictionary<uint, uint>, HashSet<VisitKey>, PlanCacheSnapshot, bool> replaceReferencesBatch)
     {
         public Func<object, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> HasReference { get; } = hasReference;
         public Action<object, List<uint>, HashSet<uint>, HashSet<VisitKey>, PlanCacheSnapshot> CollectHierarchy { get; } = collectHierarchy;
         public Func<object, uint, uint, HashSet<VisitKey>, PlanCacheSnapshot, bool> ReplaceReferences { get; } = replaceReferences;
+        public Func<object, IReadOnlyDictionary<uint, uint>, HashSet<VisitKey>, PlanCacheSnapshot, bool> ReplaceReferencesBatch { get; } = replaceReferencesBatch;
+    }
+
+    private interface IReferenceReplacementLookup
+    {
+        bool TryReplace(uint currentId, out uint newAssetId);
+        bool ReplaceInTypedCollection(TypedCollectionHandler handler, object instance, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot);
+    }
+
+    private readonly struct SingleIdReplacementLookup(uint oldAssetId, uint newAssetId) : IReferenceReplacementLookup
+    {
+        private readonly uint _oldAssetId = oldAssetId;
+        private readonly uint _newAssetId = newAssetId;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReplace(uint currentId, out uint newAssetId)
+        {
+            if (currentId == _oldAssetId)
+            {
+                newAssetId = _newAssetId;
+                return true;
+            }
+            newAssetId = 0;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool ReplaceInTypedCollection(TypedCollectionHandler handler, object instance, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot) =>
+            handler.ReplaceReferences(instance, _oldAssetId, _newAssetId, visited, snapshot);
+    }
+
+    private readonly struct ConcreteDictionaryReplacementLookup(Dictionary<uint, uint> replacements) : IReferenceReplacementLookup
+    {
+        private readonly Dictionary<uint, uint> _replacements = replacements;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReplace(uint currentId, out uint newAssetId)
+        {
+            if (currentId != 0 && _replacements.TryGetValue(currentId, out uint candidate) && candidate != currentId)
+            {
+                newAssetId = candidate;
+                return true;
+            }
+            newAssetId = 0;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool ReplaceInTypedCollection(TypedCollectionHandler handler, object instance, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot) =>
+            handler.ReplaceReferencesBatch(instance, _replacements, visited, snapshot);
+    }
+
+    private readonly struct ReadOnlyDictionaryReplacementLookup(IReadOnlyDictionary<uint, uint> replacements) : IReferenceReplacementLookup
+    {
+        private readonly IReadOnlyDictionary<uint, uint> _replacements = replacements;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReplace(uint currentId, out uint newAssetId)
+        {
+            if (currentId != 0 && _replacements.TryGetValue(currentId, out uint candidate) && candidate != currentId)
+            {
+                newAssetId = candidate;
+                return true;
+            }
+            newAssetId = 0;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool ReplaceInTypedCollection(TypedCollectionHandler handler, object instance, HashSet<VisitKey> visited, PlanCacheSnapshot snapshot) =>
+            handler.ReplaceReferencesBatch(instance, _replacements, visited, snapshot);
     }
 
     internal readonly struct TraversalStep(
@@ -1072,16 +1144,39 @@ internal static class EvilHopReferenceTraversal
         uint oldAssetId,
         uint newAssetId,
         HashSet<VisitKey> visited,
-        Type viewType = null) =>
-        ReplaceReferencesCore(instance, oldAssetId, newAssetId, visited, GetCurrentSnapshot(), viewType);
+        Type viewType = null)
+    {
+        var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+        return ReplaceReferencesCore(instance, in lookup, visited, GetCurrentSnapshot(), viewType);
+    }
 
-    private static bool ReplaceReferencesCore(
+    internal static bool ReplaceReferences(
         object instance,
-        uint oldAssetId,
-        uint newAssetId,
+        IReadOnlyDictionary<uint, uint> replacements,
+        HashSet<VisitKey> visited,
+        Type viewType = null)
+    {
+        if (instance == null || replacements == null || replacements.Count == 0)
+            return false;
+
+        PlanCacheSnapshot snapshot = GetCurrentSnapshot();
+        if (replacements is Dictionary<uint, uint> concreteDictionary)
+        {
+            var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+            return ReplaceReferencesCore(instance, in lookup, visited, snapshot, viewType);
+        }
+
+        var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+        return ReplaceReferencesCore(instance, in readOnlyLookup, visited, snapshot, viewType);
+    }
+
+    private static bool ReplaceReferencesCore<TLookup>(
+        object instance,
+        in TLookup lookup,
         HashSet<VisitKey> visited,
         PlanCacheSnapshot snapshot,
         Type viewType = null)
+        where TLookup : struct, IReferenceReplacementLookup
     {
         if (instance == null)
             return false;
@@ -1100,27 +1195,27 @@ internal static class EvilHopReferenceTraversal
             if (typePlan.CheckModel)
             {
                 var hasModel = (IHasModel)instance;
-                if (hasModel.ModelId.Value == oldAssetId)
+                if (lookup.TryReplace(hasModel.ModelId.Value, out uint newModelId))
                 {
-                    hasModel.ModelId = new AssetId(newAssetId);
+                    hasModel.ModelId = new AssetId(newModelId);
                     replaced = true;
                 }
             }
             if (typePlan.CheckSurface)
             {
                 var hasSurface = (IHasSurface)instance;
-                if (hasSurface.SurfaceId.Value == oldAssetId)
+                if (lookup.TryReplace(hasSurface.SurfaceId.Value, out uint newSurfaceId))
                 {
-                    hasSurface.SurfaceId = new AssetId(newAssetId);
+                    hasSurface.SurfaceId = new AssetId(newSurfaceId);
                     replaced = true;
                 }
             }
             if (typePlan.CheckAnimList)
             {
                 var hasAnimList = (IHasAnimList)instance;
-                if (hasAnimList.AnimListId.Value == oldAssetId)
+                if (lookup.TryReplace(hasAnimList.AnimListId.Value, out uint newAnimListId))
                 {
-                    hasAnimList.AnimListId = new AssetId(newAssetId);
+                    hasAnimList.AnimListId = new AssetId(newAnimListId);
                     replaced = true;
                 }
             }
@@ -1133,7 +1228,7 @@ internal static class EvilHopReferenceTraversal
             switch (step.Kind)
             {
                 case TraversalStepKind.UInt32Reference:
-                    if (step.Setter != null && ((Func<object, uint>)step.Getter)(instance) == oldAssetId)
+                    if (step.Setter != null && lookup.TryReplace(((Func<object, uint>)step.Getter)(instance), out uint newAssetId))
                     {
                         ((Action<object, uint>)step.Setter)(instance, newAssetId);
                         replaced = true;
@@ -1144,9 +1239,9 @@ internal static class EvilHopReferenceTraversal
                     if (step.Setter != null)
                     {
                         uint? value = ((Func<object, uint?>)step.Getter)(instance);
-                        if (value.HasValue && value.Value == oldAssetId)
+                        if (value.HasValue && lookup.TryReplace(value.Value, out uint newNullableAssetId))
                         {
-                            ((Action<object, uint>)step.Setter)(instance, newAssetId);
+                            ((Action<object, uint>)step.Setter)(instance, newNullableAssetId);
                             replaced = true;
                         }
                     }
@@ -1156,7 +1251,7 @@ internal static class EvilHopReferenceTraversal
                     if (step.Setter != null)
                     {
                         ImmutableArray<AssetId> array = ((Func<object, ImmutableArray<AssetId>>)step.Getter)(instance);
-                        if (!array.IsDefault && TryReplaceAssetIdImmutableArray(array, oldAssetId, newAssetId, out ImmutableArray<AssetId> updated))
+                        if (!array.IsDefault && TryReplaceAssetIdImmutableArray(array, in lookup, out ImmutableArray<AssetId> updated))
                         {
                             ((Action<object, ImmutableArray<AssetId>>)step.Setter)(instance, updated);
                             replaced = true;
@@ -1171,9 +1266,9 @@ internal static class EvilHopReferenceTraversal
                     {
                         for (int j = 0; j < array.Length; j++)
                         {
-                            if (array[j].Value == oldAssetId)
+                            if (lookup.TryReplace(array[j].Value, out uint newItemId))
                             {
-                                array[j] = new AssetId(newAssetId);
+                                array[j] = new AssetId(newItemId);
                                 replaced = true;
                             }
                         }
@@ -1188,9 +1283,9 @@ internal static class EvilHopReferenceTraversal
                     {
                         for (int j = 0; j < list.Count; j++)
                         {
-                            if (list[j].Value == oldAssetId)
+                            if (lookup.TryReplace(list[j].Value, out uint newItemId))
                             {
-                                list[j] = new AssetId(newAssetId);
+                                list[j] = new AssetId(newItemId);
                                 replaced = true;
                             }
                         }
@@ -1206,9 +1301,9 @@ internal static class EvilHopReferenceTraversal
                         int count = list.Count;
                         for (int j = 0; j < count; j++)
                         {
-                            if (list[j].Value == oldAssetId)
+                            if (lookup.TryReplace(list[j].Value, out uint newItemId))
                             {
-                                list[j] = new AssetId(newAssetId);
+                                list[j] = new AssetId(newItemId);
                                 replaced = true;
                             }
                         }
@@ -1220,7 +1315,7 @@ internal static class EvilHopReferenceTraversal
                     break;
 
                 case TraversalStepKind.TypedCollection:
-                    if (step.CollectionHandler.ReplaceReferences(instance, oldAssetId, newAssetId, visited, snapshot))
+                    if (lookup.ReplaceInTypedCollection(step.CollectionHandler, instance, visited, snapshot))
                         replaced = true;
                     break;
 
@@ -1231,7 +1326,7 @@ internal static class EvilHopReferenceTraversal
                         break;
                     if (step.CanBeDefaultImmutableArray && IsDefaultImmutableArray(propValue))
                         break;
-                    if (ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, oldAssetId, newAssetId, visited, snapshot))
+                    if (ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, in lookup, visited, snapshot))
                         replaced = true;
                     break;
                 }
@@ -1246,9 +1341,9 @@ internal static class EvilHopReferenceTraversal
                     {
                         if (propValue is AssetId assetId)
                         {
-                            if (assetId.Value == oldAssetId && step.Setter != null)
+                            if (step.Setter != null && lookup.TryReplace(assetId.Value, out uint newBoxedId))
                             {
-                                ((Action<object, object>)step.Setter)(instance, new AssetId(newAssetId));
+                                ((Action<object, object>)step.Setter)(instance, new AssetId(newBoxedId));
                                 replaced = true;
                             }
                             break;
@@ -1258,7 +1353,7 @@ internal static class EvilHopReferenceTraversal
                         if (propValue is IEnumerable)
                         {
                             if (!IsSkippedByteCollectionType(propValue.GetType())
-                                && ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, oldAssetId, newAssetId, visited, snapshot))
+                                && ReplaceReferencesInDynamicCollection(instance, propValue, step.Setter, in lookup, visited, snapshot))
                             {
                                 replaced = true;
                             }
@@ -1266,7 +1361,7 @@ internal static class EvilHopReferenceTraversal
                         }
                     }
 
-                    if (ReplaceReferencesCore(propValue, oldAssetId, newAssetId, visited, snapshot, step.NestedViewType))
+                    if (ReplaceReferencesCore(propValue, in lookup, visited, snapshot, step.NestedViewType))
                     {
                         replaced = true;
                         if (propValue.GetType().IsValueType && step.Setter != null)
@@ -1280,16 +1375,17 @@ internal static class EvilHopReferenceTraversal
         return replaced;
     }
 
-    private static bool TryReplaceAssetIdImmutableArray(
+    private static bool TryReplaceAssetIdImmutableArray<TLookup>(
         ImmutableArray<AssetId> array,
-        uint oldAssetId,
-        uint newAssetId,
+        in TLookup lookup,
         out ImmutableArray<AssetId> updated)
+        where TLookup : struct, IReferenceReplacementLookup
     {
         int firstMatch = -1;
+        uint firstReplacement = 0;
         for (int i = 0; i < array.Length; i++)
         {
-            if (array[i].Value == oldAssetId)
+            if (lookup.TryReplace(array[i].Value, out firstReplacement))
             {
                 firstMatch = i;
                 break;
@@ -1306,26 +1402,30 @@ internal static class EvilHopReferenceTraversal
         for (int i = 0; i < firstMatch; i++)
             buffer[i] = array[i];
 
-        var replacement = new AssetId(newAssetId);
-        for (int i = firstMatch; i < array.Length; i++)
-            buffer[i] = array[i].Value == oldAssetId ? replacement : array[i];
+        buffer[firstMatch] = new AssetId(firstReplacement);
+        for (int i = firstMatch + 1; i < array.Length; i++)
+        {
+            buffer[i] = lookup.TryReplace(array[i].Value, out uint newAssetId)
+                ? new AssetId(newAssetId)
+                : array[i];
+        }
 
         updated = ImmutableCollectionsMarshal.AsImmutableArray(buffer);
         return true;
     }
 
-    private static bool ReplaceReferencesInDynamicCollection(
+    private static bool ReplaceReferencesInDynamicCollection<TLookup>(
         object parent,
         object propValue,
         Delegate objectSetter,
-        uint oldAssetId,
-        uint newAssetId,
+        in TLookup lookup,
         HashSet<VisitKey> visited,
         PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
     {
         if (propValue is ImmutableArray<AssetId> immutableAssetIds)
         {
-            if (objectSetter != null && TryReplaceAssetIdImmutableArray(immutableAssetIds, oldAssetId, newAssetId, out ImmutableArray<AssetId> updated))
+            if (objectSetter != null && TryReplaceAssetIdImmutableArray(immutableAssetIds, in lookup, out ImmutableArray<AssetId> updated))
             {
                 ((Action<object, object>)objectSetter)(parent, updated);
                 return true;
@@ -1345,13 +1445,13 @@ internal static class EvilHopReferenceTraversal
 
                 if (item is AssetId itemId)
                 {
-                    if (itemId.Value == oldAssetId && !isReadOnly)
+                    if (!isReadOnly && lookup.TryReplace(itemId.Value, out uint newItemId))
                     {
-                        list[i] = new AssetId(newAssetId);
+                        list[i] = new AssetId(newItemId);
                         replaced = true;
                     }
                 }
-                else if (ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
+                else if (ReplaceReferencesCore(item, in lookup, visited, snapshot))
                 {
                     replaced = true;
                     if (item.GetType().IsValueType && !isReadOnly)
@@ -1367,7 +1467,7 @@ internal static class EvilHopReferenceTraversal
             foreach (object item in enumerable)
             {
                 if (item != null && item is not AssetId)
-                    replaced |= ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot);
+                    replaced |= ReplaceReferencesCore(item, in lookup, visited, snapshot);
             }
             return replaced;
         }
@@ -1867,6 +1967,204 @@ internal static class EvilHopReferenceTraversal
         return null;
     }
 
+    private static bool ReplaceImmutableArrayCore<T, TLookup>(
+        object instance,
+        Func<object, ImmutableArray<T>> getter,
+        Action<object, ImmutableArray<T>> setter,
+        bool isValueType,
+        in TLookup lookup,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
+    {
+        ImmutableArray<T> array = getter(instance);
+        if (array.IsDefault || array.Length == 0)
+            return false;
+
+        if (!isValueType)
+        {
+            bool anyChanged = false;
+            for (int i = 0; i < array.Length; i++)
+            {
+                T item = array[i];
+                if (item != null && ReplaceReferencesCore(item, in lookup, visited, snapshot))
+                    anyChanged = true;
+            }
+            return anyChanged;
+        }
+
+        bool changed = false;
+        T[] updated = null;
+        for (int i = 0; i < array.Length; i++)
+        {
+            object boxed = array[i];
+            if (boxed != null && ReplaceReferencesCore(boxed, in lookup, visited, snapshot))
+            {
+                changed = true;
+                if (setter != null)
+                {
+                    if (updated == null)
+                    {
+                        updated = new T[array.Length];
+                        for (int j = 0; j < i; j++)
+                            updated[j] = array[j];
+                    }
+                    updated[i] = (T)boxed;
+                }
+            }
+            else if (updated != null)
+            {
+                updated[i] = array[i];
+            }
+        }
+
+        if (changed && updated != null && setter != null)
+            setter(instance, ImmutableCollectionsMarshal.AsImmutableArray(updated));
+
+        return changed;
+    }
+
+    private static bool ReplaceListCore<T, TLookup>(
+        object instance,
+        Func<object, List<T>> getter,
+        bool isValueType,
+        in TLookup lookup,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
+    {
+        List<T> list = getter(instance);
+        if (list == null)
+            return false;
+
+        bool replaced = false;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (!isValueType)
+            {
+                T item = list[i];
+                if (item != null && ReplaceReferencesCore(item, in lookup, visited, snapshot))
+                    replaced = true;
+            }
+            else
+            {
+                object boxed = list[i];
+                if (boxed != null && ReplaceReferencesCore(boxed, in lookup, visited, snapshot))
+                {
+                    list[i] = (T)boxed;
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    }
+
+    private static bool ReplaceArrayCore<T, TLookup>(
+        object instance,
+        Func<object, T[]> getter,
+        bool isValueType,
+        in TLookup lookup,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
+    {
+        T[] array = getter(instance);
+        if (array == null)
+            return false;
+
+        bool replaced = false;
+        for (int i = 0; i < array.Length; i++)
+        {
+            if (!isValueType)
+            {
+                T item = array[i];
+                if (item != null && ReplaceReferencesCore(item, in lookup, visited, snapshot))
+                    replaced = true;
+            }
+            else
+            {
+                object boxed = array[i];
+                if (boxed != null && ReplaceReferencesCore(boxed, in lookup, visited, snapshot))
+                {
+                    array[i] = (T)boxed;
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    }
+
+    private static bool ReplaceIListCore<T, TLookup>(
+        object instance,
+        Func<object, IList<T>> getter,
+        bool isValueType,
+        in TLookup lookup,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
+    {
+        IList<T> list = getter(instance);
+        if (list == null)
+            return false;
+
+        bool replaced = false;
+        bool isReadOnly = list.IsReadOnly;
+        int count = list.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (!isValueType)
+            {
+                T item = list[i];
+                if (item != null && ReplaceReferencesCore(item, in lookup, visited, snapshot))
+                    replaced = true;
+            }
+            else
+            {
+                object boxed = list[i];
+                if (boxed != null && ReplaceReferencesCore(boxed, in lookup, visited, snapshot))
+                {
+                    if (!isReadOnly)
+                        list[i] = (T)boxed;
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    }
+
+    private static bool ReplaceIReadOnlyListCore<T, TLookup>(
+        object instance,
+        Func<object, IReadOnlyList<T>> getter,
+        bool isValueType,
+        in TLookup lookup,
+        HashSet<VisitKey> visited,
+        PlanCacheSnapshot snapshot)
+        where TLookup : struct, IReferenceReplacementLookup
+    {
+        IReadOnlyList<T> list = getter(instance);
+        if (list == null)
+            return false;
+
+        bool replaced = false;
+        int count = list.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (!isValueType)
+            {
+                T item = list[i];
+                if (item != null && ReplaceReferencesCore(item, in lookup, visited, snapshot))
+                    replaced = true;
+            }
+            else
+            {
+                object boxed = list[i];
+                if (boxed != null && ReplaceReferencesCore(boxed, in lookup, visited, snapshot))
+                    replaced = true;
+            }
+        }
+        return replaced;
+    }
+
     private static TypedCollectionHandler CreateImmutableArrayHandler<T>(PropertyInfo prop)
     {
         Func<object, ImmutableArray<T>> getter = GetOrCompileTypedGetter<ImmutableArray<T>>(prop);
@@ -1903,51 +2201,18 @@ internal static class EvilHopReferenceTraversal
             },
             replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
             {
-                ImmutableArray<T> array = getter(instance);
-                if (array.IsDefault || array.Length == 0)
-                    return false;
-
-                if (!isValueType)
+                var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+                return ReplaceImmutableArrayCore(instance, getter, setter, isValueType, in lookup, visited, snapshot);
+            },
+            replaceReferencesBatch: (instance, replacements, visited, snapshot) =>
+            {
+                if (replacements is Dictionary<uint, uint> concreteDictionary)
                 {
-                    bool anyChanged = false;
-                    for (int i = 0; i < array.Length; i++)
-                    {
-                        T item = array[i];
-                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
-                            anyChanged = true;
-                    }
-                    return anyChanged;
+                    var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+                    return ReplaceImmutableArrayCore(instance, getter, setter, isValueType, in lookup, visited, snapshot);
                 }
-
-                bool changed = false;
-                T[] updated = null;
-                for (int i = 0; i < array.Length; i++)
-                {
-                    object boxed = array[i];
-                    if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
-                    {
-                        changed = true;
-                        if (setter != null)
-                        {
-                            if (updated == null)
-                            {
-                                updated = new T[array.Length];
-                                for (int j = 0; j < i; j++)
-                                    updated[j] = array[j];
-                            }
-                            updated[i] = (T)boxed;
-                        }
-                    }
-                    else if (updated != null)
-                    {
-                        updated[i] = array[i];
-                    }
-                }
-
-                if (changed && updated != null && setter != null)
-                    setter(instance, ImmutableCollectionsMarshal.AsImmutableArray(updated));
-
-                return changed;
+                var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+                return ReplaceImmutableArrayCore(instance, getter, setter, isValueType, in readOnlyLookup, visited, snapshot);
             });
     }
 
@@ -1986,30 +2251,18 @@ internal static class EvilHopReferenceTraversal
             },
             replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
             {
-                List<T> list = getter(instance);
-                if (list == null)
-                    return false;
-
-                bool replaced = false;
-                for (int i = 0; i < list.Count; i++)
+                var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+                return ReplaceListCore(instance, getter, isValueType, in lookup, visited, snapshot);
+            },
+            replaceReferencesBatch: (instance, replacements, visited, snapshot) =>
+            {
+                if (replacements is Dictionary<uint, uint> concreteDictionary)
                 {
-                    if (!isValueType)
-                    {
-                        T item = list[i];
-                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
-                            replaced = true;
-                    }
-                    else
-                    {
-                        object boxed = list[i];
-                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
-                        {
-                            list[i] = (T)boxed;
-                            replaced = true;
-                        }
-                    }
+                    var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+                    return ReplaceListCore(instance, getter, isValueType, in lookup, visited, snapshot);
                 }
-                return replaced;
+                var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+                return ReplaceListCore(instance, getter, isValueType, in readOnlyLookup, visited, snapshot);
             });
     }
 
@@ -2048,30 +2301,18 @@ internal static class EvilHopReferenceTraversal
             },
             replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
             {
-                T[] array = getter(instance);
-                if (array == null)
-                    return false;
-
-                bool replaced = false;
-                for (int i = 0; i < array.Length; i++)
+                var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+                return ReplaceArrayCore(instance, getter, isValueType, in lookup, visited, snapshot);
+            },
+            replaceReferencesBatch: (instance, replacements, visited, snapshot) =>
+            {
+                if (replacements is Dictionary<uint, uint> concreteDictionary)
                 {
-                    if (!isValueType)
-                    {
-                        T item = array[i];
-                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
-                            replaced = true;
-                    }
-                    else
-                    {
-                        object boxed = array[i];
-                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
-                        {
-                            array[i] = (T)boxed;
-                            replaced = true;
-                        }
-                    }
+                    var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+                    return ReplaceArrayCore(instance, getter, isValueType, in lookup, visited, snapshot);
                 }
-                return replaced;
+                var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+                return ReplaceArrayCore(instance, getter, isValueType, in readOnlyLookup, visited, snapshot);
             });
     }
 
@@ -2112,33 +2353,18 @@ internal static class EvilHopReferenceTraversal
             },
             replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
             {
-                IList<T> list = getter(instance);
-                if (list == null)
-                    return false;
-
-                bool replaced = false;
-                bool isReadOnly = list.IsReadOnly;
-                int count = list.Count;
-                for (int i = 0; i < count; i++)
+                var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+                return ReplaceIListCore(instance, getter, isValueType, in lookup, visited, snapshot);
+            },
+            replaceReferencesBatch: (instance, replacements, visited, snapshot) =>
+            {
+                if (replacements is Dictionary<uint, uint> concreteDictionary)
                 {
-                    if (!isValueType)
-                    {
-                        T item = list[i];
-                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
-                            replaced = true;
-                    }
-                    else
-                    {
-                        object boxed = list[i];
-                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
-                        {
-                            if (!isReadOnly)
-                                list[i] = (T)boxed;
-                            replaced = true;
-                        }
-                    }
+                    var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+                    return ReplaceIListCore(instance, getter, isValueType, in lookup, visited, snapshot);
                 }
-                return replaced;
+                var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+                return ReplaceIListCore(instance, getter, isValueType, in readOnlyLookup, visited, snapshot);
             });
     }
 
@@ -2179,28 +2405,18 @@ internal static class EvilHopReferenceTraversal
             },
             replaceReferences: (instance, oldAssetId, newAssetId, visited, snapshot) =>
             {
-                IReadOnlyList<T> list = getter(instance);
-                if (list == null)
-                    return false;
-
-                bool replaced = false;
-                int count = list.Count;
-                for (int i = 0; i < count; i++)
+                var lookup = new SingleIdReplacementLookup(oldAssetId, newAssetId);
+                return ReplaceIReadOnlyListCore(instance, getter, isValueType, in lookup, visited, snapshot);
+            },
+            replaceReferencesBatch: (instance, replacements, visited, snapshot) =>
+            {
+                if (replacements is Dictionary<uint, uint> concreteDictionary)
                 {
-                    if (!isValueType)
-                    {
-                        T item = list[i];
-                        if (item != null && ReplaceReferencesCore(item, oldAssetId, newAssetId, visited, snapshot))
-                            replaced = true;
-                    }
-                    else
-                    {
-                        object boxed = list[i];
-                        if (boxed != null && ReplaceReferencesCore(boxed, oldAssetId, newAssetId, visited, snapshot))
-                            replaced = true;
-                    }
+                    var lookup = new ConcreteDictionaryReplacementLookup(concreteDictionary);
+                    return ReplaceIReadOnlyListCore(instance, getter, isValueType, in lookup, visited, snapshot);
                 }
-                return replaced;
+                var readOnlyLookup = new ReadOnlyDictionaryReplacementLookup(replacements);
+                return ReplaceIReadOnlyListCore(instance, getter, isValueType, in readOnlyLookup, visited, snapshot);
             });
     }
 

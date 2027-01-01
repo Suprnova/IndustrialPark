@@ -682,4 +682,351 @@ public sealed class EvilHopReferenceTraversalCompiledPlanTests
         Assert.True(indexBytes < 4096,
             $"OpenArchiveReferenceIndex.Build allocated {indexBytes} B for {hostCount} hosts (expected < 4096 B).");
     }
+
+    private sealed class RefClass
+    {
+        public AssetId TargetId { get; set; }
+    }
+
+    private sealed class AllStepKindsHost : IHasModel, IHasSurface, IHasAnimList
+    {
+        public AssetId ModelId { get; set; }
+        public AssetId SurfaceId { get; set; }
+        public AssetId AnimListId { get; set; }
+
+        public AssetId DirectId { get; set; }
+        public AssetId? NullableId { get; set; }
+        public AssetId? NullNullableId { get; set; }
+
+        public ImmutableArray<AssetId> ImmutableIds { get; set; }
+        public AssetId[] IdArray { get; set; }
+        public List<AssetId> IdList { get; set; }
+        public IList<AssetId> MutableIdIList { get; set; }
+        public IList<AssetId> ReadOnlyIdIList { get; set; }
+        public IReadOnlyList<AssetId> IdIReadOnlyList { get; set; }
+
+        public List<RefClass> ClassList { get; set; }
+        public RefClass[] ClassArray { get; set; }
+        public Collection<RefClass> ClassCollection { get; } = [];
+        public IReadOnlyList<RefClass> ClassReadOnlyList { get; set; }
+        public ImmutableArray<RefClass> ImmutableClasses { get; set; }
+
+        public List<RefStruct> StructList { get; set; }
+        public RefStruct[] StructArray { get; set; }
+        public Collection<RefStruct> StructCollection { get; } = [];
+        public IList<RefStruct> ReadOnlyStructIList { get; set; }
+        public IReadOnlyList<RefStruct> StructReadOnlyList { get; set; }
+        public ImmutableArray<RefStruct> ImmutableStructs { get; set; }
+
+        public System.Collections.ArrayList DynamicArrayList { get; set; }
+        public System.Collections.IEnumerable GeneralEnumerable { get; set; }
+
+        public object BoxedAssetId { get; set; }
+        public object BoxedImmutableAssetIds { get; set; }
+        public RefStruct NestedStruct { get; set; }
+        public CycleNode CycleRoot { get; set; }
+    }
+
+    private static IEnumerable<object> YieldDynamicObjects(params object[] items)
+    {
+        foreach (object item in items)
+            yield return item;
+    }
+
+    private static AllStepKindsHost CreateAllStepKindsHost()
+    {
+        const uint id1 = 0x81000001u;
+        const uint id2 = 0x81000002u;
+        const uint id3 = 0x81000003u;
+        const uint id4 = 0x81000004u;
+        const uint untouched = 0x81000099u;
+
+        var cycleA = new CycleNode { DirectRef = new AssetId(id1) };
+        var cycleB = new CycleNode { DirectRef = new AssetId(id2), Next = cycleA };
+        cycleA.Next = cycleB;
+        cycleA.Children.Add(cycleB);
+        cycleB.Children.Add(cycleA);
+
+        var host = new AllStepKindsHost
+        {
+            ModelId = new AssetId(id1),
+            SurfaceId = new AssetId(id2),
+            AnimListId = new AssetId(id3),
+            DirectId = new AssetId(id4),
+            NullableId = new AssetId(id1),
+            NullNullableId = null,
+            ImmutableIds = [new AssetId(id1), new AssetId(untouched), new AssetId(id2), new AssetId(id3)],
+            IdArray = [new AssetId(id2), new AssetId(untouched), new AssetId(id4)],
+            IdList = [new AssetId(id3), new AssetId(id1)],
+            MutableIdIList = new Collection<AssetId> { new AssetId(id1), new AssetId(id4) },
+            ReadOnlyIdIList = new ReadOnlyCollection<AssetId>([new AssetId(id1), new AssetId(id2)]),
+            IdIReadOnlyList = new ReadOnlyCollection<AssetId>([new AssetId(id3)]),
+            ClassList = [new RefClass { TargetId = new AssetId(id1) }, new RefClass { TargetId = new AssetId(id2) }],
+            ClassArray = [new RefClass { TargetId = new AssetId(id3) }],
+            ClassReadOnlyList = new ReadOnlyCollection<RefClass>([new RefClass { TargetId = new AssetId(id4) }]),
+            ImmutableClasses = [new RefClass { TargetId = new AssetId(id1) }],
+            StructList = [new RefStruct { PrimaryId = new AssetId(id1), OptionalId = new AssetId(id2) }],
+            StructArray = [new RefStruct { PrimaryId = new AssetId(id3), OptionalId = null }],
+            ReadOnlyStructIList = new ReadOnlyCollection<RefStruct>([new RefStruct { PrimaryId = new AssetId(id1) }]),
+            StructReadOnlyList = new ReadOnlyCollection<RefStruct>([new RefStruct { PrimaryId = new AssetId(id2) }]),
+            ImmutableStructs = [new RefStruct { PrimaryId = new AssetId(id1) }, new RefStruct { PrimaryId = new AssetId(id4) }],
+            DynamicArrayList = [new AssetId(id1), new RefClass { TargetId = new AssetId(id2) }, new RefStruct { PrimaryId = new AssetId(id3) }],
+            GeneralEnumerable = YieldDynamicObjects(new RefClass { TargetId = new AssetId(id4) }, new AssetId(id1)),
+            BoxedAssetId = new AssetId(id2),
+            BoxedImmutableAssetIds = ImmutableArray.Create(new AssetId(id3), new AssetId(id4)),
+            NestedStruct = new RefStruct { PrimaryId = new AssetId(id1), OptionalId = new AssetId(id3) },
+            CycleRoot = cycleA,
+        };
+        host.ClassCollection.Add(new RefClass { TargetId = new AssetId(id2) });
+        host.StructCollection.Add(new RefStruct { PrimaryId = new AssetId(id4) });
+        return host;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BatchReplaceReferences_MatchesSequentialSingleIdReplacement_AcrossAllTraversalStepKinds(bool wrapAsReadOnlyDictionary)
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var rawMap = new Dictionary<uint, uint>
+        {
+            [0x81000001u] = 0x91000001u,
+            [0x81000002u] = 0x91000002u,
+            [0x81000003u] = 0x91000003u,
+            [0x81000004u] = 0x91000004u,
+        };
+        IReadOnlyDictionary<uint, uint> map = wrapAsReadOnlyDictionary
+            ? new ReadOnlyDictionary<uint, uint>(rawMap)
+            : rawMap;
+
+        AllStepKindsHost sequential = CreateAllStepKindsHost();
+        AllStepKindsHost batched = CreateAllStepKindsHost();
+
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            foreach ((uint oldId, uint newId) in rawMap)
+            {
+                visited.Clear();
+                Assert.True(EvilHopReferenceTraversal.ReplaceReferences(sequential, oldId, newId, visited));
+            }
+
+            visited.Clear();
+            Assert.True(EvilHopReferenceTraversal.ReplaceReferences(batched, map, visited));
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+        }
+
+        Assert.Equal(sequential.ModelId, batched.ModelId);
+        Assert.Equal(sequential.SurfaceId, batched.SurfaceId);
+        Assert.Equal(sequential.AnimListId, batched.AnimListId);
+        Assert.Equal(sequential.DirectId, batched.DirectId);
+        Assert.Equal(sequential.NullableId, batched.NullableId);
+        Assert.Equal(sequential.NullNullableId, batched.NullNullableId);
+        Assert.Equal(sequential.ImmutableIds, batched.ImmutableIds);
+        Assert.Equal(sequential.IdArray, batched.IdArray);
+        Assert.Equal(sequential.IdList, batched.IdList);
+        Assert.Equal(sequential.MutableIdIList, batched.MutableIdIList);
+        // Read-only IList<AssetId> and IReadOnlyList<AssetId> must stay untouched without throwing.
+        Assert.Equal([new AssetId(0x81000001u), new AssetId(0x81000002u)], batched.ReadOnlyIdIList);
+        Assert.Equal([new AssetId(0x81000003u)], batched.IdIReadOnlyList);
+        Assert.Equal(sequential.ClassList.Select(c => c.TargetId), batched.ClassList.Select(c => c.TargetId));
+        Assert.Equal(sequential.ClassArray.Select(c => c.TargetId), batched.ClassArray.Select(c => c.TargetId));
+        Assert.Equal(sequential.ClassCollection.Select(c => c.TargetId), batched.ClassCollection.Select(c => c.TargetId));
+        Assert.Equal(sequential.ClassReadOnlyList.Select(c => c.TargetId), batched.ClassReadOnlyList.Select(c => c.TargetId));
+        Assert.Equal(sequential.ImmutableClasses.Select(c => c.TargetId), batched.ImmutableClasses.Select(c => c.TargetId));
+        Assert.Equal(sequential.StructList, batched.StructList);
+        Assert.Equal(sequential.StructArray, batched.StructArray);
+        Assert.Equal(sequential.StructCollection, batched.StructCollection);
+        Assert.Equal(sequential.ReadOnlyStructIList, batched.ReadOnlyStructIList);
+        Assert.Equal(sequential.StructReadOnlyList, batched.StructReadOnlyList);
+        Assert.Equal(sequential.ImmutableStructs, batched.ImmutableStructs);
+        Assert.Equal((AssetId)sequential.DynamicArrayList[0]!, (AssetId)batched.DynamicArrayList[0]!);
+        Assert.Equal(((RefClass)sequential.DynamicArrayList[1]!).TargetId, ((RefClass)batched.DynamicArrayList[1]!).TargetId);
+        Assert.Equal((RefStruct)sequential.DynamicArrayList[2]!, (RefStruct)batched.DynamicArrayList[2]!);
+        Assert.Equal(
+            sequential.GeneralEnumerable.OfType<RefClass>().Single().TargetId,
+            batched.GeneralEnumerable.OfType<RefClass>().Single().TargetId);
+        Assert.Equal((AssetId)sequential.BoxedAssetId, (AssetId)batched.BoxedAssetId);
+        Assert.Equal((ImmutableArray<AssetId>)sequential.BoxedImmutableAssetIds, (ImmutableArray<AssetId>)batched.BoxedImmutableAssetIds);
+        Assert.Equal(sequential.NestedStruct, batched.NestedStruct);
+        Assert.Equal(sequential.CycleRoot.DirectRef, batched.CycleRoot.DirectRef);
+        Assert.Equal(sequential.CycleRoot.Next.DirectRef, batched.CycleRoot.Next.DirectRef);
+    }
+
+    [Fact]
+    public void BatchReplaceReferences_UsesSimultaneousSemantics_AndSkipsInvalidOrNoOpEntries()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint idA = 0x82000001u;
+        const uint idB = 0x82000002u;
+        const uint idC = 0x82000003u;
+
+        // Swap: { A -> B, B -> A }
+        var swapGroup = new GroupAsset { Id = new AssetId(0x82000010u), Name = "SWAP_GRUP" };
+        swapGroup.Items.Add(new AssetId(idA));
+        swapGroup.Items.Add(new AssetId(idB));
+        swapGroup.Items.Add(AssetId.None);
+        var swapHost = AssetHost.FromEvilHop(swapGroup, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.True(swapHost.ReplaceReferences(new Dictionary<uint, uint>
+        {
+            [idA] = idB,
+            [idB] = idA,
+            [0u] = 0x99999999u,
+        }));
+        Assert.Equal(idB, swapGroup.Items[0].Value);
+        Assert.Equal(idA, swapGroup.Items[1].Value);
+        Assert.Equal(0u, swapGroup.Items[2].Value);
+
+        // Chain: { A -> B, B -> C } must map A->B and B->C simultaneously (not A->C).
+        var chainGroup = new GroupAsset { Id = new AssetId(0x82000011u), Name = "CHAIN_GRUP" };
+        chainGroup.Items.Add(new AssetId(idA));
+        chainGroup.Items.Add(new AssetId(idB));
+        var chainHost = AssetHost.FromEvilHop(chainGroup, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.True(chainHost.ReplaceReferences(new Dictionary<uint, uint>
+        {
+            [idA] = idB,
+            [idB] = idC,
+        }));
+        Assert.Equal(idB, chainGroup.Items[0].Value);
+        Assert.Equal(idC, chainGroup.Items[1].Value);
+
+        // Null, empty, 0 -> X, and X -> X must return false and leave values unchanged.
+        Assert.False(chainHost.ReplaceReferences(null));
+        Assert.False(chainHost.ReplaceReferences(new Dictionary<uint, uint>()));
+        Assert.False(chainHost.ReplaceReferences(new Dictionary<uint, uint>
+        {
+            [0u] = 0x99999999u,
+            [idB] = idB,
+            [idC] = idC,
+        }));
+        Assert.Equal(idB, chainGroup.Items[0].Value);
+        Assert.Equal(idC, chainGroup.Items[1].Value);
+    }
+
+    [Fact]
+    public void BatchReplaceReferences_SteadyStateAllocations_AreZeroForMutableFields_AndSingleCopyForImmutableArray()
+    {
+        const int hostCount = 128;
+        const uint missingId = 0xDEADBEEFu;
+        const uint linkTargetA = 0x71000004u;
+        const uint linkTargetB = 0x71000005u;
+        const uint linkTargetAltA = 0x72000004u;
+        const uint linkTargetAltB = 0x72000005u;
+
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var hosts = new AssetHost[hostCount];
+        for (int i = 0; i < hostCount; i++)
+        {
+            (AssetHost[] batch, _) = CreateEightAssetTypeFixture();
+            AssetHost host = batch[i % 8];
+            host.AssetID = 0x76000000u + (uint)i;
+            hosts[i] = host;
+        }
+
+        var missMap = new Dictionary<uint, uint> { [missingId] = linkTargetAltA };
+        var hitMap = new Dictionary<uint, uint>
+        {
+            [linkTargetA] = linkTargetAltA,
+            [linkTargetB] = linkTargetAltB,
+        };
+        var readOnlyHitMap = new ReadOnlyDictionary<uint, uint>(new Dictionary<uint, uint>
+        {
+            [linkTargetAltA] = linkTargetA,
+            [linkTargetAltB] = linkTargetB,
+        });
+
+        // Warmup all compiled plans, generic instantiations, and pooled sets.
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            _ = hosts[i].ReplaceReferences(missMap);
+            _ = hosts[i].ReplaceReferences(hitMap);
+            _ = hosts[i].ReplaceReferences(readOnlyHitMap);
+        }
+
+        long beforeMiss = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < hosts.Length; i++)
+            Assert.False(hosts[i].ReplaceReferences(missMap));
+        long missBytes = GC.GetAllocatedBytesForCurrentThread() - beforeMiss;
+
+        long beforeHit = GC.GetAllocatedBytesForCurrentThread();
+        int hitCount = 0;
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i].ReplaceReferences(hitMap))
+                hitCount++;
+        }
+        long hitBytes = GC.GetAllocatedBytesForCurrentThread() - beforeHit;
+
+        long beforeReadOnlyHit = GC.GetAllocatedBytesForCurrentThread();
+        int readOnlyHitCount = 0;
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i].ReplaceReferences(readOnlyHitMap))
+                readOnlyHitCount++;
+        }
+        long readOnlyHitBytes = GC.GetAllocatedBytesForCurrentThread() - beforeReadOnlyHit;
+
+        Assert.True(hitCount > 0);
+        Assert.Equal(hitCount, readOnlyHitCount);
+        Assert.Equal(0, missBytes);
+        Assert.Equal(0, hitBytes);
+        Assert.Equal(0, readOnlyHitBytes);
+
+        // Single-copy allocation invariant for ImmutableArray<AssetId> when multiple distinct keys match.
+        var taskBox = new TaskBoxDynamicAsset
+        {
+            Id = new AssetId(0x76100001u),
+            Name = "EVIL_TASK_ALLOC",
+            Stages =
+            [
+                new AssetId(0x83000001u),
+                new AssetId(0x83000002u),
+                new AssetId(0x83000003u),
+                new AssetId(0x83000004u),
+                new AssetId(0x83000005u),
+                new AssetId(0x83000006u),
+            ]
+        };
+        var taskHost = AssetHost.FromEvilHop(taskBox, GameVersion.BFBB, Platform.GameCube);
+        var forwardStages = new Dictionary<uint, uint>
+        {
+            [0x83000001u] = 0x84000001u,
+            [0x83000002u] = 0x84000002u,
+            [0x83000003u] = 0x84000003u,
+            [0x83000004u] = 0x84000004u,
+            [0x83000005u] = 0x84000005u,
+            [0x83000006u] = 0x84000006u,
+        };
+        var reverseStages = new Dictionary<uint, uint>
+        {
+            [0x84000001u] = 0x83000001u,
+            [0x84000002u] = 0x83000002u,
+            [0x84000003u] = 0x83000003u,
+            [0x84000004u] = 0x83000004u,
+            [0x84000005u] = 0x83000005u,
+            [0x84000006u] = 0x83000006u,
+        };
+
+        // Warmup
+        Assert.True(taskHost.ReplaceReferences(forwardStages));
+        Assert.True(taskHost.ReplaceReferences(reverseStages));
+
+        long beforeImmutable = GC.GetAllocatedBytesForCurrentThread();
+        Assert.True(taskHost.ReplaceReferences(forwardStages));
+        long immutableBytes = GC.GetAllocatedBytesForCurrentThread() - beforeImmutable;
+
+        // Exactly one AssetId[6] array allocation (24 bytes header + 6 * 4 bytes = 48 bytes; ceiling < 96 bytes proves single copy vs 6 copies).
+        Assert.True(immutableBytes > 0 && immutableBytes <= 96,
+            $"Expected a single AssetId[6] buffer allocation, got {immutableBytes} B.");
+        Assert.Equal(0x84000001u, taskBox.Stages[0].Value);
+        Assert.Equal(0x84000006u, taskBox.Stages[5].Value);
+    }
 }

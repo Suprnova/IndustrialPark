@@ -861,6 +861,37 @@ public sealed class AssetHost : INotifyPropertyChanged
         }
     }
 
+    public bool ReplaceReferences(IReadOnlyDictionary<uint, uint> replacements)
+    {
+        if (replacements == null || replacements.Count == 0)
+            return false;
+
+        if (LegacyAsset != null)
+        {
+            bool replaced = false;
+            foreach ((uint oldAssetId, uint newAssetId) in replacements)
+            {
+                if (oldAssetId != 0 && oldAssetId != newAssetId && LegacyAsset.ReplaceReferences(oldAssetId, newAssetId))
+                    replaced = true;
+            }
+            return replaced;
+        }
+
+        if (EvilHopAsset == null)
+            return false;
+
+        AssetMetadataRegistration.EnsureRegistered();
+        HashSet<EvilHopReferenceTraversal.VisitKey> visited = EvilHopReferenceTraversal.RentVisitedSet();
+        try
+        {
+            return EvilHopReferenceTraversal.ReplaceReferences(EvilHopAsset, replacements, visited);
+        }
+        finally
+        {
+            EvilHopReferenceTraversal.ReturnVisitedSet(visited);
+        }
+    }
+
     public override string ToString() => $"{AssetName} [{AssetID:X8}]";
 
     private static FormatProfile ResolveProfile(FormatProfile formatProfile, GameVersion game, Platform platform) =>
