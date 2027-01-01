@@ -124,7 +124,7 @@ public class AutoDockAndEditorLifecycleTests
         var planned = AssetEditorManager.PlanAutoDockedHosts(mixed);
 
         Assert.Equal(MainForm.MaxDockedEditors, planned.Count);
-        Assert.All(planned, h => Assert.True(InternalEditor.CanDockAssetEditor(h)));
+        Assert.All(planned, h => Assert.True(InternalEditorActionHelper.CanDockAssetEditor(h)));
         Assert.Same(jspInfo, planned[^1]);
         for (int i = 0; i < MainForm.MaxDockedEditors; i++)
             Assert.Same(dockable[dockable.Count - MainForm.MaxDockedEditors + i], planned[i]);
@@ -639,7 +639,7 @@ public class AutoDockAndEditorLifecycleTests
             Assert.Null(Record.Exception(() => editHeader.Invoke(editor, [null, EventArgs.Empty])));
 
             var replacementHost = CreateDockableTextHost(0x8C000002u, "NULL_MANAGER_REPLACED");
-            bool edited = InternalEditor.TryEditHeader(
+            bool edited = InternalEditorActionHelper.TryEditHeader(
                 host,
                 _ => replacementHost,
                 newHost => Program.EditorManager?.OpenAssetEditor(newHost, default));

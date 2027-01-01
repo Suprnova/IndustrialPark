@@ -228,8 +228,8 @@ public class DockLayoutHelperTests
 
         // Disposing/disposed MainForm skips WM_MOVING docking query and clears stale state.
         isInDockingZone = true;
-        Assert.False(InternalEditor.ProcessDockingWindowMessage(
-            InternalEditor.WM_MOVING,
+        Assert.False(InternalEditorDockingHelper.ProcessDockingWindowMessage(
+            InternalEditorDockingHelper.WM_MOVING,
             isDocked: false,
             isMainFormLive: false,
             ref isInDockingZone,
@@ -240,8 +240,8 @@ public class DockLayoutHelperTests
         Assert.False(dropped);
 
         // Live MainForm tracks WM_MOVING inside docking zone.
-        Assert.True(InternalEditor.ProcessDockingWindowMessage(
-            InternalEditor.WM_MOVING,
+        Assert.True(InternalEditorDockingHelper.ProcessDockingWindowMessage(
+            InternalEditorDockingHelper.WM_MOVING,
             isDocked: false,
             isMainFormLive: true,
             ref isInDockingZone,
@@ -252,8 +252,8 @@ public class DockLayoutHelperTests
         Assert.False(dropped);
 
         // If MainForm begins disposing before WM_EXITSIZEMOVE, FormDropped is not raised and state resets.
-        Assert.False(InternalEditor.ProcessDockingWindowMessage(
-            InternalEditor.WM_EXITSIZEMOVE,
+        Assert.False(InternalEditorDockingHelper.ProcessDockingWindowMessage(
+            InternalEditorDockingHelper.WM_EXITSIZEMOVE,
             isDocked: false,
             isMainFormLive: false,
             ref isInDockingZone,
@@ -264,8 +264,8 @@ public class DockLayoutHelperTests
 
         // Live MainForm completes drag-and-drop on WM_EXITSIZEMOVE.
         isInDockingZone = true;
-        Assert.True(InternalEditor.ProcessDockingWindowMessage(
-            InternalEditor.WM_EXITSIZEMOVE,
+        Assert.True(InternalEditorDockingHelper.ProcessDockingWindowMessage(
+            InternalEditorDockingHelper.WM_EXITSIZEMOVE,
             isDocked: false,
             isMainFormLive: true,
             ref isInDockingZone,
@@ -277,8 +277,8 @@ public class DockLayoutHelperTests
         // Already-docked editor ignores WM_MOVING and clears state.
         queried = false;
         isInDockingZone = true;
-        Assert.False(InternalEditor.ProcessDockingWindowMessage(
-            InternalEditor.WM_MOVING,
+        Assert.False(InternalEditorDockingHelper.ProcessDockingWindowMessage(
+            InternalEditorDockingHelper.WM_MOVING,
             isDocked: true,
             isMainFormLive: true,
             ref isInDockingZone,

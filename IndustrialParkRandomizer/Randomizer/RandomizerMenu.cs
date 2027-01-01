@@ -49,7 +49,7 @@ public partial class RandomizerMenu : Form
     private void RandomizerMenu_Load(object sender, EventArgs e)
     {
         Text = $"Industrial Park Randomizer v{Randomizer.currVersion}";
-        InternalEditor.SelectFirstProperty(propertyGridSettings.SelectedGridItem);
+        PropertyGridNavigationHelper.SelectFirstProperty(propertyGridSettings.SelectedGridItem);
 
         if (checkForUpdatesOnStartupToolStripMenuItem.Checked)
             _ = updateCoordinator.CheckForUpdatesOnStartupAsync(

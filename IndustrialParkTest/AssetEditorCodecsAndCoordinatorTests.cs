@@ -705,7 +705,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         // 1. Blocked before confirmation when closed, disposed, or busy
         bool confirmCalled = false;
         bool applyCalled = false;
-        Assert.False(InternalEditor.TryRunConfirmedAction(
+        Assert.False(InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () => false,
             confirm: () => { confirmCalled = true; return true; },
             canApplyAfterConfirm: () => true,
@@ -715,7 +715,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // 2. Cancelled confirmation aborts without checking post-dialog state or mutating
         bool postCheckCalled = false;
-        Assert.False(InternalEditor.TryRunConfirmedAction(
+        Assert.False(InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () => true,
             confirm: () => false,
             canApplyAfterConfirm: () => { postCheckCalled = true; return true; },
@@ -725,7 +725,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // 3. Closing/disposing the editor while confirmation dialog is open aborts mutation cleanly
         bool editorClosedDuringDialog = false;
-        Assert.False(InternalEditor.TryRunConfirmedAction(
+        Assert.False(InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () => !editorClosedDuringDialog,
             confirm: () =>
             {
@@ -738,7 +738,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // 4. Runtime exception in apply is caught and forwarded to onError
         Exception capturedError = null;
-        Assert.False(InternalEditor.TryRunConfirmedAction(
+        Assert.False(InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () => true,
             confirm: () => true,
             canApplyAfterConfirm: () => true,
@@ -749,7 +749,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // 5. Active before and after confirmation executes apply and returns true
         int applyCount = 0;
-        Assert.True(InternalEditor.TryRunConfirmedAction(
+        Assert.True(InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () => true,
             confirm: () => true,
             canApplyAfterConfirm: () => true,
@@ -761,19 +761,19 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
     [Fact]
     public void InternalEditor_TryOpenWikiUrl_GuardsInvalidInputsAndCatchesLaunchExceptions()
     {
-        Assert.False(InternalEditor.TryOpenWikiUrl(null, _ => { }));
-        Assert.False(InternalEditor.TryOpenWikiUrl("   ", _ => { }));
-        Assert.False(InternalEditor.TryOpenWikiUrl("https://example.invalid/wiki/SIMP", null));
+        Assert.False(InternalEditorActionHelper.TryOpenWikiUrl(null, _ => { }));
+        Assert.False(InternalEditorActionHelper.TryOpenWikiUrl("   ", _ => { }));
+        Assert.False(InternalEditorActionHelper.TryOpenWikiUrl("https://example.invalid/wiki/SIMP", null));
 
         Exception captured = null;
-        Assert.False(InternalEditor.TryOpenWikiUrl(
+        Assert.False(InternalEditorActionHelper.TryOpenWikiUrl(
             "https://example.invalid/wiki/SIMP",
             _ => throw new Win32Exception("No URL handler registered"),
             ex => captured = ex));
         Assert.IsType<Win32Exception>(captured);
 
         ProcessStartInfo capturedStartInfo = null;
-        Assert.True(InternalEditor.TryOpenWikiUrl(
+        Assert.True(InternalEditorActionHelper.TryOpenWikiUrl(
             "https://example.invalid/wiki/SIMP",
             info => capturedStartInfo = info,
             _ => Assert.Fail("onError should not be called on success")));

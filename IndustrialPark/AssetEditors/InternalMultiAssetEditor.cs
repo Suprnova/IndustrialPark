@@ -55,7 +55,7 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
         labelAssetName.Text = FormatTitleLabel(session.AssetHosts);
 
-        InternalEditor.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
+        PropertyGridNavigationHelper.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
 
     internal static ILinkContextProvider CreateLinkContextProvider(AssetHost[] assetHosts) =>

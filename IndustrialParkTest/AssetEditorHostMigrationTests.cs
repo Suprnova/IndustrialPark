@@ -222,54 +222,54 @@ public sealed class AssetEditorHostMigrationTests
     [Fact]
     public void InternalEditor_CanDockAssetEditor_ChecksAssetTypeForEvilHopHosts()
     {
-        Assert.False(InternalEditor.CanDockAssetEditor((AssetHost)null));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor((AssetHost)null));
 
         var soundHost = AssetHost.FromEvilHop(
             new TestPayloadAsset(EvilHop.Common.AssetType.Sound) { Id = new AssetId(0x73000001u), Name = "SND" },
             GameVersion.BFBB,
             Platform.GameCube,
             assetKindOverride: new AssetKind(AssetType.Sound));
-        Assert.False(InternalEditor.CanDockAssetEditor(soundHost));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(soundHost));
 
         var streamSoundHost = AssetHost.FromEvilHop(
             new TestPayloadAsset(EvilHop.Common.AssetType.StreamingSound) { Id = new AssetId(0x73000002u), Name = "SNDS" },
             GameVersion.BFBB,
             Platform.GameCube,
             assetKindOverride: new AssetKind(AssetType.StreamingSound));
-        Assert.False(InternalEditor.CanDockAssetEditor(streamSoundHost));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(streamSoundHost));
 
         var modelHost = AssetHost.FromEvilHop(
             new TestPayloadAsset(EvilHop.Common.AssetType.Model) { Id = new AssetId(0x73000003u), Name = "MODL" },
             GameVersion.BFBB,
             Platform.GameCube,
             assetKindOverride: new AssetKind(AssetType.Model));
-        Assert.False(InternalEditor.CanDockAssetEditor(modelHost));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(modelHost));
 
         var jspHost = AssetHost.FromEvilHop(
             new TestPayloadAsset(EvilHop.Common.AssetType.JSP) { Id = new AssetId(0x73000004u), Name = "JSP" },
             GameVersion.BFBB,
             Platform.GameCube,
             assetKindOverride: new AssetKind(AssetType.JSP));
-        Assert.False(InternalEditor.CanDockAssetEditor(jspHost));
+        Assert.False(InternalEditorActionHelper.CanDockAssetEditor(jspHost));
 
         var jspInfoHost = AssetHost.FromEvilHop(
             new TestPayloadAsset(EvilHop.Common.AssetType.JSP) { Id = new AssetId(0x73000005u), Name = "JSP_INFO" },
             GameVersion.BFBB,
             Platform.GameCube,
             assetKindOverride: AssetKind.JspInfo);
-        Assert.True(InternalEditor.CanDockAssetEditor(jspInfoHost));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(jspInfoHost));
 
         var textHost = AssetHost.FromEvilHop(
             new TextAsset { Id = new AssetId(0x73000006u), Name = "TEXT" },
             GameVersion.BFBB,
             Platform.GameCube);
-        Assert.True(InternalEditor.CanDockAssetEditor(textHost));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(textHost));
 
         var entityHost = AssetHost.FromEvilHop(
             new SimpleObjectAsset { Id = new AssetId(0x73000007u), Name = "SIMP" },
             GameVersion.BFBB,
             Platform.GameCube);
-        Assert.True(InternalEditor.CanDockAssetEditor(entityHost));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(entityHost));
     }
 
     [Fact]
@@ -287,7 +287,7 @@ public sealed class AssetEditorHostMigrationTests
 
         // Edit Header delegates to EditHeader(AssetHost) and opens the returned host
         AssetHost openedHost = null;
-        bool edited = InternalEditor.TryEditHeader(groupHost, h => h, h => openedHost = h);
+        bool edited = InternalEditorActionHelper.TryEditHeader(groupHost, h => h, h => openedHost = h);
         Assert.True(edited);
         Assert.Same(groupHost, openedHost);
 
@@ -301,17 +301,17 @@ public sealed class AssetEditorHostMigrationTests
             GameVersion.BFBB,
             Platform.GameCube);
 
-        Assert.True(InternalEditor.CanViewAssetHost(markerHost));
-        Assert.True(InternalEditor.CanViewAssetHost(positionalSfx));
-        Assert.False(InternalEditor.CanViewAssetHost(non3dSfx));
-        Assert.False(InternalEditor.CanViewAssetHost(groupHost));
+        Assert.True(InternalEditorActionHelper.CanViewAssetHost(markerHost));
+        Assert.True(InternalEditorActionHelper.CanViewAssetHost(positionalSfx));
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(non3dSfx));
+        Assert.False(InternalEditorActionHelper.CanViewAssetHost(groupHost));
 
         var camera = new SharpCamera();
-        Assert.True(InternalEditor.TryViewHost(markerHost, camera));
-        Assert.False(InternalEditor.TryViewHost(non3dSfx, camera));
+        Assert.True(InternalEditorActionHelper.TryViewHost(markerHost, camera));
+        Assert.False(InternalEditorActionHelper.TryViewHost(non3dSfx, camera));
 
         // Copy single EvilHop host
-        string singleJson = InternalEditor.SerializeHostForClipboard(groupHost, archive);
+        string singleJson = InternalEditorActionHelper.SerializeHostForClipboard(groupHost, archive);
         var singleClipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(singleJson);
         Assert.NotNull(singleClipboard);
         Assert.Single(singleClipboard);
@@ -319,7 +319,7 @@ public sealed class AssetEditorHostMigrationTests
 
         // Copy EvilHop host hierarchy
         var workspace = new SingleArchiveWorkspaceHost(archive);
-        string hierarchyJson = InternalEditor.SerializeHostHierarchyForClipboard(groupHost, archive, workspace);
+        string hierarchyJson = InternalEditorActionHelper.SerializeHostHierarchyForClipboard(groupHost, archive, workspace);
         var hierarchyClipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(hierarchyJson);
         Assert.NotNull(hierarchyClipboard);
         Assert.Equal(2, hierarchyClipboard.Count);
