@@ -131,7 +131,10 @@ namespace IndustrialPark.ArchiveEditors
                 typeof(UIMotionCommand.UVScroll),
                 typeof(SoundInfoAsset.DspHeader),
                 typeof(SoundInfoAsset.WaveHeader),
-                typeof(SoundInfoAsset.VagHeader)
+                typeof(SoundInfoAsset.VagHeader),
+                typeof(AnimationTableAsset.EffectData.Sound),
+                typeof(AnimationTableAsset.EffectData.SoundGroup),
+                typeof(AnimationTableAsset.EffectData.Raw)
             ];
 
             private static readonly Dictionary<string, Type> AllowedByFullName =

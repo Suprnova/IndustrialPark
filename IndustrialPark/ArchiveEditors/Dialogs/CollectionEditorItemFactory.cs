@@ -69,6 +69,17 @@ namespace IndustrialPark.ArchiveEditors
                 };
             }
 
+            if (type == typeof(AnimationTableAsset.Effect))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(AnimationTableAsset.EffectKind), Enum.GetValues(typeof(AnimationTableAsset.EffectKind)));
+                    return ok ? CreateEvilHopAnimationTableEffect((AnimationTableAsset.EffectKind)selected, game) : null;
+                };
+            }
+
             return () => CreateDefaultItem(type, game);
         }
 
@@ -198,6 +209,27 @@ namespace IndustrialPark.ArchiveEditors
                 UIMotionCommand.Command.UVScroll => new UIMotionCommand.UVScroll(),
                 _ => throw new ArgumentException($"Unsupported UIMotion command: {commandType}", nameof(commandType))
             };
+
+        public static AnimationTableAsset.Effect CreateEvilHopAnimationTableEffect(AnimationTableAsset.EffectKind kind, GameVersion game)
+        {
+            bool usesLegacySound = game is GameVersion.BFBB or GameVersion.N100F;
+            AnimationTableAsset.EffectData data = kind switch
+            {
+                AnimationTableAsset.EffectKind.Sound => usesLegacySound
+                    ? new AnimationTableAsset.EffectData.Sound()
+                    : new AnimationTableAsset.EffectData.SoundGroup(),
+                AnimationTableAsset.EffectKind.SoundGroup => usesLegacySound
+                    ? new AnimationTableAsset.EffectData.Raw()
+                    : new AnimationTableAsset.EffectData.SoundGroup(),
+                _ => new AnimationTableAsset.EffectData.Raw()
+            };
+
+            return new AnimationTableAsset.Effect
+            {
+                Kind = kind,
+                Data = data
+            };
+        }
 
         public static object CreateDefaultItem(Type type, GameVersion game)
         {
