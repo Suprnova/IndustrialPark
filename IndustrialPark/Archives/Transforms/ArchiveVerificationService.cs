@@ -29,6 +29,11 @@ public sealed class ArchiveVerificationService
         Func<uint, bool> hasReferencesTo = null) =>
         ArchiveVerificationSnapshotCapturer.Capture(archive, fallbackContext, hasReferencesTo);
 
+    public static ArchiveVerificationSnapshot CaptureDeferredVerificationSnapshot(
+        Archive archive,
+        IArchiveContext fallbackContext = null) =>
+        ArchiveVerificationSnapshotCapturer.CaptureDeferred(archive, fallbackContext);
+
     public static string VerifyArchive(
         ArchiveVerificationSnapshot snapshot,
         IProgress<OperationProgress> progress = null,
@@ -37,18 +42,47 @@ public sealed class ArchiveVerificationService
         ArgumentNullException.ThrowIfNull(snapshot);
 
         IReadOnlyList<ArchiveVerificationEntry> entries = snapshot.OrderedEntries;
+        if (snapshot.EntriesRequireSorting && entries is { Count: > 1 })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            entries = entries
+                .OrderBy(e => ArchiveVerificationSnapshotCapturer.GetAssetTypeSortName(e.AssetType))
+                .ThenBy(e => e.AssetName)
+                .ToArray();
+        }
+
         IReadOnlyList<AssetRecord> legacyRecords = entries == null ? snapshot.OrderedRecords : null;
         int total = entries?.Count ?? legacyRecords?.Count ?? 0;
 
         var result = new List<string>();
+
+        Func<uint, bool> hasReferencesTo;
+        if (snapshot.ReferencedAssetIds != null)
+        {
+            hasReferencesTo = id => snapshot.ReferencedAssetIds.Contains(id);
+        }
+        else if (NeedsReferenceIndex(entries, legacyRecords))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(OperationProgress.Create(0, Math.Max(1, total), "Indexing archive references..."));
+            OpenArchiveReferenceIndex referenceIndex = OpenArchiveReferenceIndex.Build(snapshot.WorkspaceHosts, cancellationToken);
+            hasReferencesTo = referenceIndex.HasReference;
+        }
+        else
+        {
+            hasReferencesTo = static _ => false;
+        }
+
         progress?.Report(OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
 
         IAssetVerificationService verificationService = null;
         IAssetVerificationService GetVerificationService() =>
             verificationService ??= new DefaultAssetVerificationService(
                 new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames),
-                id => snapshot.ReferencedAssetIds.Contains(id),
+                hasReferencesTo,
                 snapshot.Game);
+
+        List<string> scratchEvilHopDiagnostics = null;
 
         for (int i = 0; i < total; i++)
         {
@@ -85,6 +119,18 @@ public sealed class ArchiveVerificationService
                             for (int d = 0; d < diagnostics.Count; d++)
                                 result.Add(prefix + diagnostics[d]);
                         }
+                        else if (entry.EvilHopAsset != null)
+                        {
+                            scratchEvilHopDiagnostics ??= new List<string>();
+                            scratchEvilHopDiagnostics.Clear();
+                            GetVerificationService().VerifyAsset(entry.EvilHopAsset, scratchEvilHopDiagnostics);
+                            if (scratchEvilHopDiagnostics.Count > 0)
+                            {
+                                string prefix = $"[{AssetTypeContainer.AssetTypeToString(assetType)}] {assetName}: ";
+                                for (int d = 0; d < scratchEvilHopDiagnostics.Count; d++)
+                                    result.Add(prefix + scratchEvilHopDiagnostics[d]);
+                            }
+                        }
                         break;
 
                     case VerificationEntryKind.Texture:
@@ -104,6 +150,10 @@ public sealed class ArchiveVerificationService
                         break;
                 }
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception e)
             {
                 result.Add($"Failed verification on [{assetType}] {assetName}: " + e.Message);
@@ -113,6 +163,33 @@ public sealed class ArchiveVerificationService
         }
 
         return string.Join("\n", result);
+    }
+
+    private static bool NeedsReferenceIndex(
+        IReadOnlyList<ArchiveVerificationEntry> entries,
+        IReadOnlyList<AssetRecord> legacyRecords)
+    {
+        if (entries != null)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (entries[i].AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
+                    return true;
+            }
+
+            return false;
+        }
+
+        if (legacyRecords != null)
+        {
+            for (int i = 0; i < legacyRecords.Count; i++)
+            {
+                if (legacyRecords[i].AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     public string VerifyArchive(IProgressBar progressBar)

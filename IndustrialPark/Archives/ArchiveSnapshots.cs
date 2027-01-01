@@ -55,6 +55,8 @@ public sealed class ArchiveReportSnapshot
     public IReadOnlyList<ArchiveReportAssetLinksSnapshot> AssetLinks { get; init; }
     public int TotalModels { get; init; }
     public IReadOnlyList<(uint AssetID, string AssetName)> UnusedModels { get; init; }
+    public IReadOnlyList<(uint AssetID, string AssetName)> ModelCandidates { get; init; }
+    public IReadOnlyList<AssetHost> WorkspaceHosts { get; init; }
 }
 
 public enum VerificationEntryKind
@@ -77,6 +79,7 @@ public sealed class ArchiveVerificationEntry
     public IReadOnlyList<string> ModelTextures { get; init; }
     public IReadOnlyList<string> Diagnostics { get; init; }
     public string FailureMessage { get; init; }
+    public EvilHop.Assets.Asset EvilHopAsset { get; init; }
 }
 
 public sealed class ArchiveVerificationSnapshot
@@ -89,5 +92,7 @@ public sealed class ArchiveVerificationSnapshot
     public IReadOnlySet<uint> KnownAssetIds { get; init; }
     public IReadOnlyDictionary<uint, string> KnownAssetNames { get; init; }
     public IReadOnlySet<uint> ReferencedAssetIds { get; init; }
+    public IReadOnlyList<AssetHost> WorkspaceHosts { get; init; }
+    internal bool EntriesRequireSorting { get; init; }
     public IReadOnlyDictionary<int, IReadOnlyList<string>> PreCapturedErrorsByRecordIndex { get; init; }
 }

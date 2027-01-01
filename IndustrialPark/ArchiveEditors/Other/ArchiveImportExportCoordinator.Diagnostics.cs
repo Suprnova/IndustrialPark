@@ -72,7 +72,7 @@ public sealed partial class ArchiveImportExportCoordinator
             return false;
         }
 
-        captureSnapshot ??= (arch, unsaved) => ArchiveTransformer.CaptureReportSnapshot(arch, unsaved, arch.Host);
+        captureSnapshot ??= (arch, unsaved) => ArchiveTransformer.CaptureDeferredReportSnapshot(arch, unsaved, arch.Host);
         generateReport ??= ArchiveTransformer.GenerateReportTxt;
         openReportWithShell ??= path => (ShellAndClipboardHelper.TryOpenFileWithShell(path, out string launchError), launchError);
 
@@ -131,7 +131,7 @@ public sealed partial class ArchiveImportExportCoordinator
 
         closeExistingResult?.Invoke();
 
-        captureSnapshot ??= arch => ArchiveTransformer.CaptureVerificationSnapshot(arch);
+        captureSnapshot ??= arch => ArchiveTransformer.CaptureDeferredVerificationSnapshot(arch);
         verifyArchive ??= (snapshot, progress, ct) => ArchiveTransformer.VerifyArchive(snapshot, progress, ct);
 
         ArchiveVerificationSnapshot verificationSnapshot;

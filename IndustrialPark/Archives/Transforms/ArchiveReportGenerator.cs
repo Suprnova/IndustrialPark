@@ -11,7 +11,27 @@ namespace IndustrialPark.Archives;
 
 public static class ArchiveReportGenerator
 {
-    public static ArchiveReportSnapshot CaptureReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null)
+    public static ArchiveReportSnapshot CaptureReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null) =>
+        CaptureReportSnapshotCore(archive, unsavedChanges, host, deferReferenceIndexing: false);
+
+    /// <summary>
+    /// Captures a report snapshot on the UI thread while deferring <see cref="OpenArchiveReferenceIndex.Build"/>
+    /// and unused model computation to <see cref="GenerateReportTxt(ArchiveReportSnapshot, CancellationToken)"/>.
+    /// </summary>
+    /// <remarks>
+    /// Concurrent-edit boundary: <c>AsyncProgressOperationHost</c> disables the active <c>ArchiveEditor</c>
+    /// while report generation runs, whereas companion editor windows remain open. Flat <see cref="AssetHost"/>
+    /// arrays are captured on the UI thread so worker threads never enumerate <c>Program.ArchiveEditors</c>
+    /// or <c>Archive.Hosts</c>, and worker report generation only reads captured state without mutating assets.
+    /// </remarks>
+    public static ArchiveReportSnapshot CaptureDeferredReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null) =>
+        CaptureReportSnapshotCore(archive, unsavedChanges, host, deferReferenceIndexing: true);
+
+    private static ArchiveReportSnapshot CaptureReportSnapshotCore(
+        Archive archive,
+        bool unsavedChanges,
+        IArchiveHost host,
+        bool deferReferenceIndexing)
     {
         ArgumentNullException.ThrowIfNull(archive);
         host ??= archive.Host ?? ArchiveHostDefaults.Current;
@@ -81,17 +101,32 @@ public static class ArchiveReportGenerator
             }
         }
 
-        int numOfModels = 0;
-        var unusedModels = new List<(uint AssetID, string AssetName)>();
-        OpenArchiveReferenceIndex referenceIndex = null;
+        var modelCandidates = new List<(uint AssetID, string AssetName)>();
         foreach (var assetHost in allHosts)
         {
             if (assetHost.AssetType == AssetType.Model)
+                modelCandidates.Add((assetHost.AssetID, assetHost.AssetName));
+        }
+
+        List<(uint AssetID, string AssetName)> unusedModels = null;
+        AssetHost[] workspaceHosts = null;
+        if (deferReferenceIndexing)
+        {
+            workspaceHosts = modelCandidates.Count > 0
+                ? OpenArchiveReferenceIndex.CaptureWorkspaceHosts(host.Workspace)
+                : Array.Empty<AssetHost>();
+        }
+        else
+        {
+            unusedModels = new List<(uint AssetID, string AssetName)>();
+            if (modelCandidates.Count > 0)
             {
-                numOfModels++;
-                referenceIndex ??= OpenArchiveReferenceIndex.Build(host.Workspace);
-                if (!referenceIndex.HasReference(assetHost.AssetID))
-                    unusedModels.Add((assetHost.AssetID, assetHost.AssetName));
+                OpenArchiveReferenceIndex referenceIndex = OpenArchiveReferenceIndex.Build(host.Workspace);
+                foreach (var candidate in modelCandidates)
+                {
+                    if (!referenceIndex.HasReference(candidate.AssetID))
+                        unusedModels.Add(candidate);
+                }
             }
         }
 
@@ -107,8 +142,10 @@ public static class ArchiveReportGenerator
             TypeTotals = typeTotals,
             Layers = layers,
             AssetLinks = assetLinks,
-            TotalModels = numOfModels,
-            UnusedModels = unusedModels
+            TotalModels = modelCandidates.Count,
+            UnusedModels = unusedModels,
+            ModelCandidates = deferReferenceIndexing ? modelCandidates : null,
+            WorkspaceHosts = workspaceHosts
         };
     }
 
@@ -137,6 +174,30 @@ public static class ArchiveReportGenerator
 
         ArchiveContainer hip = ArchiveContainerAdapter.Default.Load(currentFilepath);
 #endif
+
+        IReadOnlyList<(uint AssetID, string AssetName)> unusedModels = snapshot.UnusedModels;
+        if (unusedModels == null)
+        {
+            IReadOnlyList<(uint AssetID, string AssetName)> modelCandidates = snapshot.ModelCandidates;
+            if (modelCandidates is { Count: > 0 })
+            {
+                OpenArchiveReferenceIndex referenceIndex = OpenArchiveReferenceIndex.Build(snapshot.WorkspaceHosts, cancellationToken);
+                var computedUnused = new List<(uint AssetID, string AssetName)>();
+                for (int m = 0; m < modelCandidates.Count; m++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var candidate = modelCandidates[m];
+                    if (!referenceIndex.HasReference(candidate.AssetID))
+                        computedUnused.Add(candidate);
+                }
+
+                unusedModels = computedUnused;
+            }
+            else
+            {
+                unusedModels = Array.Empty<(uint AssetID, string AssetName)>();
+            }
+        }
 
         using (StreamWriter output = new StreamWriter(filepath))
         {
@@ -285,12 +346,12 @@ public static class ArchiveReportGenerator
             output.WriteLine("\nUNUSED MODELS");
             output.WriteLine("-------------");
 
-            foreach (var (assetId, assetName) in snapshot.UnusedModels)
+            foreach (var (assetId, assetName) in unusedModels)
             {
                 output.WriteLine($"  {Convert.ToString(assetId, 16)}: {assetName}");
             }
 
-            output.WriteLine($"{snapshot.UnusedModels.Count} unused models out of {snapshot.TotalModels} total.");
+            output.WriteLine($"{unusedModels.Count} unused models out of {snapshot.TotalModels} total.");
 
             output.WriteLine("\n#### END OF REPORT ####");
             stopwatch.Stop();
