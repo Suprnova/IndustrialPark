@@ -3,6 +3,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 namespace IndustrialPark.Archives;
 
@@ -42,7 +43,7 @@ public static class LayerService
         Layer textureLayer2 = new Layer(LayerType.Texture);
         Layer textureStrmLayer = new Layer(LayerType.TextureStream);
         Layer bspLayer = new Layer(LayerType.BSP);
-        List<Layer> jspInfoLayers = new List<Layer>();
+        var jspInfoLayers = new List<(Layer Layer, AssetHost Host)>();
         Layer modelLayer0 = new Layer(LayerType.Model);
         Layer modelLayer1 = new Layer(LayerType.Model);
         Layer modelLayer2 = new Layer(LayerType.Model);
@@ -56,7 +57,28 @@ public static class LayerService
         int textureIndex = 0;
         int modelIndex = 0;
 
-        var doneJsps = new List<uint>();
+        HashSet<uint> doneJsps = null;
+        List<AssetHost> unplacedBspOrJsp = null;
+        bool? hasJspInfo = null;
+
+        bool HasJspInfo()
+        {
+            if (hasJspInfo.HasValue)
+                return hasJspInfo.Value;
+
+            bool found = false;
+            foreach (AssetHost x in hostList)
+            {
+                if (x.AssetKind.IsJspInfo)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            hasJspInfo = found;
+            return found;
+        }
 
         foreach (AssetHost a in hostList)
         {
@@ -90,16 +112,20 @@ public static class LayerService
                 case AssetType.BSP:
                 case AssetType.JSP when !a.AssetKind.IsJspInfo:
                     {
-                        if (game == GameVersion.N100F || !hostList.Any(x => x.AssetKind.IsJspInfo))
+                        if (game == GameVersion.N100F || !HasJspInfo())
                         {
                             bspLayer.AssetIDs.Add(a.AssetID);
-                            doneJsps.Add(a.AssetID);
+                        }
+                        else
+                        {
+                            (unplacedBspOrJsp ??= new List<AssetHost>()).Add(a);
                         }
                         break;
                     }
                 case AssetType.JSP when a.AssetKind.IsJspInfo:
                     {
-                        jspInfoLayers.Add(new Layer(LayerType.JSPInfo) { AssetIDs = new List<uint>() { a.AssetID } });
+                        hasJspInfo = true;
+                        jspInfoLayers.Add((new Layer(LayerType.JSPInfo) { AssetIDs = new List<uint>(1) { a.AssetID } }, a));
                         break;
                     }
                 case AssetType.Model:
@@ -177,17 +203,20 @@ public static class LayerService
         AddIfNotEmpty(textureLayer2);
         AddIfNotEmpty(textureStrmLayer);
         AddIfNotEmpty(bspLayer);
-        foreach (var l in jspInfoLayers)
+        if (unplacedBspOrJsp != null && jspInfoLayers.Count > 0)
+            doneJsps = new HashSet<uint>(unplacedBspOrJsp.Count);
+
+        foreach (var (layer, host) in jspInfoLayers)
         {
-            if (hostList.FirstOrDefault(a => a.AssetID == l.AssetIDs[0])?.LegacyAsset is AssetJSP_INFO jspInfo)
+            if (host.LegacyAsset is AssetJSP_INFO jspInfo)
             {
                 if (singleLayerOfEachType)
                 {
-                    var assetIDs = new List<uint>(1);
+                    var assetIDs = new List<uint>(jspInfo.JSP_AssetIDs.Length);
                     foreach (var assetId in jspInfo.JSP_AssetIDs)
                     {
                         assetIDs.Add(assetId);
-                        doneJsps.Add(assetId);
+                        doneJsps?.Add(assetId);
                     }
                     list.Add(new Layer(LayerType.BSP) { AssetIDs = assetIDs });
                 }
@@ -199,13 +228,13 @@ public static class LayerService
                         if (i < jspInfo.JSP_AssetIDs.Length)
                         {
                             assetIDs.Add(jspInfo.JSP_AssetIDs[i]);
-                            doneJsps.Add(jspInfo.JSP_AssetIDs[i]);
+                            doneJsps?.Add(jspInfo.JSP_AssetIDs[i]);
                         }
                         list.Add(new Layer(LayerType.BSP) { AssetIDs = assetIDs });
                     }
                 }
             }
-            list.Add(l);
+            list.Add(layer);
         }
         AddIfNotEmpty(modelLayer0);
         AddIfNotEmpty(modelLayer1);
@@ -217,12 +246,23 @@ public static class LayerService
         AddIfNotEmpty(sndtocLayer);
         AddIfNotEmpty(cutscenetocLayer);
 
-        var unusedJsps = hostList.Where(a => ((a.AssetType == AssetType.JSP && !a.AssetKind.IsJspInfo) || a.AssetType == AssetType.BSP) && !doneJsps.Contains(a.AssetID));
-        if (unusedJsps.Any())
+        if (unplacedBspOrJsp != null)
         {
-            var message = "Unable to create a layer setup for your archive. The following BSP/JSP assets are not referenced in a JSPINFO asset:\n" +
-                string.Join("\n", unusedJsps.Select(a => $"[{a.AssetID:X8}] {a.AssetName}"));
-            throw new Exception(message);
+            StringBuilder message = null;
+            foreach (AssetHost a in unplacedBspOrJsp)
+            {
+                if (doneJsps == null || !doneJsps.Contains(a.AssetID))
+                {
+                    if (message == null)
+                        message = new StringBuilder("Unable to create a layer setup for your archive. The following BSP/JSP assets are not referenced in a JSPINFO asset:\n");
+                    else
+                        message.Append('\n');
+                    message.Append($"[{a.AssetID:X8}] {a.AssetName}");
+                }
+            }
+
+            if (message != null)
+                throw new Exception(message.ToString());
         }
 
         return list;
