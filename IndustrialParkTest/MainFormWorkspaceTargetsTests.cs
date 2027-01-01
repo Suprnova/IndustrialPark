@@ -16,6 +16,7 @@ public class MainFormWorkspaceTargetsTests
     private const int ControlStateVisible = 0x00000002;
     private const int ControlStateDisposed = 0x00000800;
     private const int ControlStateDisposing = 0x00001000;
+    private const int ControlStateTopLevel = 0x00080000;
 
     private static readonly Action<Control, int> SetControlStateFlagDelegate = CreateSetControlStateFlagDelegate();
 
@@ -327,7 +328,8 @@ public class MainFormWorkspaceTargetsTests
     public void WorkspaceTargets_AllFourAlertCallbacks_ResolveModalOwnerFromMainForm()
     {
         MainForm liveForm = CreateUninitializedMainForm();
-        SetControlStateFlag(liveForm, ControlStateVisible);
+        SetControlStateFlag(liveForm, ControlStateVisible | ControlStateTopLevel);
+        Assert.True(liveForm.TopLevel);
         ISettingsWorkspaceTarget settingsTarget = liveForm.CreateSettingsWorkspaceTarget();
         IProjectWorkspaceTarget projectTarget = liveForm.CreateProjectWorkspaceTarget();
 
@@ -372,7 +374,8 @@ public class MainFormWorkspaceTargetsTests
 
         // Disposing/disposed forms must not be returned as owners by ModalOwnerResolver.Resolve(form).
         MainForm disposingForm = CreateUninitializedMainForm();
-        SetControlStateFlag(disposingForm, ControlStateVisible | ControlStateDisposing);
+        SetControlStateFlag(disposingForm, ControlStateVisible | ControlStateTopLevel | ControlStateDisposing);
+        Assert.True(disposingForm.TopLevel);
         ISettingsWorkspaceTarget disposingSettingsTarget = disposingForm.CreateSettingsWorkspaceTarget();
         IProjectWorkspaceTarget disposingProjectTarget = disposingForm.CreateProjectWorkspaceTarget();
 
