@@ -69,3 +69,12 @@ public sealed record ArchiveHipbMetadata
 }
 
 public sealed record ArchiveDiagnostic(string Code, string Message, uint? AssetId = null, string FileName = null);
+
+public sealed class ArchiveContainerLoadOptions
+{
+    public GameVersion? KnownGame { get; init; }
+    public Platform? KnownPlatform { get; init; }
+    public Func<IReadOnlyList<GameVersion>, GameVersion?> ResolveAmbiguousGame { get; init; }
+    public Func<AssetKind, bool> AssetTypeFilter { get; init; }
+    public bool LoadAssetPayloads { get; init; } = true;
+}

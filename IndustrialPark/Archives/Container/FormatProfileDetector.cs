@@ -71,19 +71,60 @@ internal static class FormatProfileDetector
     /// </remarks>
     public static void Apply(ArchiveContainer container) => Apply(container, onDecode: null);
 
+    internal static bool IsCandidateArchive(GameVersion? game, Platform? platform, FormatProfile profile)
+    {
+        if (game is not { } g || platform is not { } p || profile == null)
+            return false;
+
+        if (GetBuilds(g).Length == 0)
+            return false;
+
+        var release = Serializer.Create(g, p);
+        return profile == release.Profile;
+    }
+
     internal static void Apply(ArchiveContainer container, Action<AssetRecord, FormatProfile> onDecode)
+    {
+        if (onDecode == null &&
+            container is { DetectedFormatProfile: { } detected } &&
+            detected == container.FormatProfile &&
+            container.Game == detected.Game &&
+            container.Platform == detected.Platform)
+        {
+            return;
+        }
+
+        ApplyCore(container, probeRecords: null, retainedAssetIds: null, onDecode);
+    }
+
+    internal static void Apply(
+        ArchiveContainer container,
+        IReadOnlyList<AssetRecord> probeRecords,
+        HashSet<uint> retainedAssetIds,
+        Action<AssetRecord, FormatProfile> onDecode = null)
+    {
+        ApplyCore(container, probeRecords, retainedAssetIds, onDecode);
+    }
+
+    private static Func<FormatProfile, FormatProfile>[] GetBuilds(GameVersion game) => game switch
+    {
+        GameVersion.BFBB => BfbbBuilds,
+        GameVersion.Incredibles => IncrediblesBuilds,
+        _ => []
+    };
+
+    private static void ApplyCore(
+        ArchiveContainer container,
+        IReadOnlyList<AssetRecord> probeRecords,
+        HashSet<uint> retainedAssetIds,
+        Action<AssetRecord, FormatProfile> onDecode)
     {
         container?.ClearPreDecodedEvilHopAssets();
 
         if (container is not { Game: { } game, Platform: { } platform, FormatProfile: { } profile })
             return;
 
-        var builds = game switch
-        {
-            GameVersion.BFBB => BfbbBuilds,
-            GameVersion.Incredibles => IncrediblesBuilds,
-            _ => []
-        };
+        var builds = GetBuilds(game);
         if (builds.Length == 0)
             return;
 
@@ -91,14 +132,19 @@ internal static class FormatProfileDetector
         if (profile != release.Profile)
             return;
 
+        var source = probeRecords ?? container.Assets;
         var records = new List<AssetRecord>();
-        foreach (var record in container.Assets)
+        for (int i = 0; i < source.Count; i++)
         {
+            var record = source[i];
             if (record.Data is { Length: > 0 } && DependsOnBuild(record.AssetKind))
                 records.Add(record);
         }
         if (records.Count == 0)
+        {
+            container.DetectedFormatProfile = container.FormatProfile;
             return;
+        }
 
         var releaseAssets = new EvilHop.Assets.Asset[records.Count];
         bool allReleaseOk = true;
@@ -112,7 +158,8 @@ internal static class FormatProfileDetector
 
         if (allReleaseOk)
         {
-            container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, releaseAssets), release.Profile);
+            container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, releaseAssets, retainedAssetIds), release.Profile);
+            container.DetectedFormatProfile = container.FormatProfile;
             return;
         }
 
@@ -138,21 +185,26 @@ internal static class FormatProfileDetector
                 }
                 else
                 {
+                    container.DetectedFormatProfile = container.FormatProfile;
                     return;
                 }
             }
         }
 
         if (matchCount != 1)
+        {
+            container.DetectedFormatProfile = container.FormatProfile;
             return;
+        }
 
         container.FormatProfile = winningSerializer.Profile;
         if (container.EvilHopArchive is { } archive)
             container.EvilHopArchive = new EvilHop.Archive(winningSerializer, archive.Roots);
-        container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, winningAssets), winningSerializer.Profile);
+        container.SetPreDecodedEvilHopAssets(BuildPreDecodedMap(records, winningAssets, retainedAssetIds), winningSerializer.Profile);
+        container.DetectedFormatProfile = container.FormatProfile;
     }
 
-    private static bool DependsOnBuild(AssetKind kind) => kind.AssetType switch
+    internal static bool DependsOnBuild(AssetKind kind) => kind.AssetType switch
     {
         AssetType.Dynamic => kind.DynamicKind is DynamicKind.UIBox or DynamicKind.UIImage or DynamicKind.FlameEmitter,
         AssetType.Boulder or AssetType.Button or AssetType.DestructibleObject or AssetType.ElectricArcGenerator or
@@ -200,16 +252,21 @@ internal static class FormatProfileDetector
 
     private static Dictionary<uint, EvilHop.Assets.Asset> BuildPreDecodedMap(
         List<AssetRecord> records,
-        EvilHop.Assets.Asset[] assets)
+        EvilHop.Assets.Asset[] assets,
+        HashSet<uint> retainedAssetIds)
     {
-        var map = new Dictionary<uint, EvilHop.Assets.Asset>(records.Count);
+        var map = new Dictionary<uint, EvilHop.Assets.Asset>(retainedAssetIds?.Count ?? records.Count);
         for (int i = 0; i < records.Count; i++)
         {
+            uint assetId = records[i].AssetID;
+            if (retainedAssetIds != null && !retainedAssetIds.Contains(assetId))
+                continue;
+
             var asset = assets[i];
             if (asset is { Support: not SupportState.Untyped })
-                map[records[i].AssetID] = asset;
+                map[assetId] = asset;
             else
-                map.Remove(records[i].AssetID);
+                map.Remove(assetId);
         }
 
         return map;

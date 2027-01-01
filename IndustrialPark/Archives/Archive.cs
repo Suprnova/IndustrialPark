@@ -94,8 +94,14 @@ public class Archive : IDisposable
 
         ArchiveContainer container = ArchiveContainerAdapter.Default.Load(
             path,
-            knownGame: options.KnownGame,
-            resolveAmbiguousGame: options.ResolveUnknownGame);
+            new ArchiveContainerLoadOptions
+            {
+                KnownGame = options.KnownGame,
+                KnownPlatform = options.KnownPlatform,
+                ResolveAmbiguousGame = options.ResolveUnknownGame,
+                AssetTypeFilter = options.AssetTypeFilter,
+                LoadAssetPayloads = true
+            });
 
         ArchiveVersionMismatch versionMismatch = container.Hipb?.VersionMismatch == true
             ? new ArchiveVersionMismatch(ArchiveHipbMetadata.CurrentVersion, container.Hipb.Version)
@@ -174,7 +180,7 @@ public class Archive : IDisposable
         ArchiveContainer container;
         if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
-            container = ArchiveContainerAdapter.Default.Load(path);
+            container = ArchiveContainerAdapter.Default.Load(path, new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
         else if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             container = ArchiveContainerAdapter.Default.LoadFromIni(path);
         else
