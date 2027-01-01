@@ -21,7 +21,7 @@ internal static class EvilHopCollectionMetadataRules
         registry.RegisterProperty(
             typeof(EvilHop.Assets.ShrapnelAsset),
             nameof(EvilHop.Assets.ShrapnelAsset.Frags),
-            CreateCollectionOverride("Shrapnel", new AssetPropertyCollectionOptionsAttribute(allowCopy: false)));
+            CreateCollectionOverride("Shrapnel", new AssetPropertyCollectionOptionsAttribute(allowCopy: true)));
 
         registry.RegisterProperty(
             typeof(EvilHop.Assets.UIMotionAsset),

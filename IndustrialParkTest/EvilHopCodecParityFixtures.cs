@@ -6,6 +6,7 @@ using System.Linq;
 using System.Numerics;
 using EvilHop.Assets;
 using EvilHop.Primitives;
+using IndustrialPark.ArchiveEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
@@ -252,6 +253,19 @@ public static class EvilHopCodecParityFixtures
             case GroupAsset group:
                 group.Items.Add(new AssetId(0x10203040u));
                 group.Items.Add(new AssetId(0x50607080u));
+                break;
+            case ShrapnelAsset shrapnel:
+                foreach (ShrapnelAsset.FragmentKind kind in CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(game))
+                {
+                    var frag = CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(kind, game);
+                    frag.Id = new AssetId(0x64000000u + (uint)kind);
+                    if (frag.Data.Length > 0)
+                    {
+                        frag.Data[0] = (byte)((int)kind + 0x10);
+                        frag.Data[^1] = (byte)((int)kind + 0x80);
+                    }
+                    shrapnel.Frags.Add(frag);
+                }
                 break;
             case FogAsset fog:
                 fog.StartDistance = 10.0f;

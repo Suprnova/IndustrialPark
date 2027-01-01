@@ -92,8 +92,8 @@ namespace IndustrialPark.ArchiveEditors
         public static List<ShrapnelAsset.FragmentKind> GetValidEvilHopShrapnelKinds(GameVersion game) =>
             CollectionEditorItemFactory.GetValidEvilHopShrapnelKinds(game);
 
-        public static ShrapnelAsset.Fragment CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind kind) =>
-            CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(kind);
+        public static ShrapnelAsset.Fragment CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind kind, GameVersion game) =>
+            CollectionEditorItemFactory.CreateEvilHopShrapnelFragment(kind, game);
 
         public static UIMotionCommand CreateEvilHopUIMotionCommand(UIMotionCommand.Command commandType) =>
             CollectionEditorItemFactory.CreateEvilHopUIMotionCommand(commandType);
