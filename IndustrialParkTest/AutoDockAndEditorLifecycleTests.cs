@@ -73,7 +73,7 @@ public class AutoDockAndEditorLifecycleTests
             .Select(i => CreateDockableTextHost((uint)(0x81000000 + i), $"TEXT_{i:D2}"))
             .ToList();
 
-        var planned = AssetEditorManager.PlanAutoDockedHosts(hosts);
+        var planned = AutoDockPlanner.PlanAutoDockedHosts(hosts);
 
         Assert.Equal(MainForm.MaxDockedEditors, planned.Count);
         for (int i = 0; i < MainForm.MaxDockedEditors; i++)
@@ -121,7 +121,7 @@ public class AutoDockAndEditorLifecycleTests
         mixed.Add(nonDockable[0]);
         mixed.Add(nonDockable[4]);
 
-        var planned = AssetEditorManager.PlanAutoDockedHosts(mixed);
+        var planned = AutoDockPlanner.PlanAutoDockedHosts(mixed);
 
         Assert.Equal(MainForm.MaxDockedEditors, planned.Count);
         Assert.All(planned, h => Assert.True(InternalEditor.CanDockAssetEditor(h)));
@@ -145,14 +145,14 @@ public class AutoDockAndEditorLifecycleTests
 
         var input = new[] { evilHost1, legacyHost1, distinctHost, evilHost2, distinctHost, legacyHost2 };
 
-        var planned = AssetEditorManager.PlanAutoDockedHosts(input, maxDockedEditors: 15);
+        var planned = AutoDockPlanner.PlanAutoDockedHosts(input, maxDockedEditors: 15);
 
         Assert.Equal(3, planned.Count);
         Assert.Same(evilHost2, planned[0]);
         Assert.Same(distinctHost, planned[1]);
         Assert.Same(legacyHost2, planned[2]);
 
-        var capped = AssetEditorManager.PlanAutoDockedHosts(input, maxDockedEditors: 2);
+        var capped = AutoDockPlanner.PlanAutoDockedHosts(input, maxDockedEditors: 2);
         Assert.Equal(2, capped.Count);
         Assert.Same(distinctHost, capped[0]);
         Assert.Same(legacyHost2, capped[1]);
@@ -163,10 +163,10 @@ public class AutoDockAndEditorLifecycleTests
     {
         var host = CreateDockableTextHost(0x84000001u, "TEXT_1");
 
-        Assert.Empty(AssetEditorManager.PlanAutoDockedHosts(null));
-        Assert.Empty(AssetEditorManager.PlanAutoDockedHosts(Array.Empty<AssetHost>()));
-        Assert.Empty(AssetEditorManager.PlanAutoDockedHosts([host], maxDockedEditors: 0));
-        Assert.Empty(AssetEditorManager.PlanAutoDockedHosts([host], maxDockedEditors: -5));
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts(null));
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts(Array.Empty<AssetHost>()));
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts([host], maxDockedEditors: 0));
+        Assert.Empty(AutoDockPlanner.PlanAutoDockedHosts([host], maxDockedEditors: -5));
     }
 
     [Fact]
@@ -203,19 +203,19 @@ public class AutoDockAndEditorLifecycleTests
         undoBuffer.AddAction(new MultiAction(null, [action]));
 
         // Null KeyEventArgs
-        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorKeyDown(null, null, undoBuffer)));
+        Assert.Null(Record.Exception(() => AssetEditorShortcutRouter.HandleEditorKeyDown(null, null, undoBuffer)));
         Assert.Equal(0, action.UndoCount);
         Assert.Equal(0, action.RedoCount);
 
         // Already handled KeyEventArgs
         var handledArgs = new KeyEventArgs(Keys.Control | Keys.Z) { Handled = true };
-        AssetEditorManager.HandleEditorKeyDown(null, handledArgs, undoBuffer);
+        AssetEditorShortcutRouter.HandleEditorKeyDown(null, handledArgs, undoBuffer);
         Assert.Equal(0, action.UndoCount);
         Assert.False(handledArgs.SuppressKeyPress);
 
         // Null UndoBuffer
         var nullBufferArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-        Assert.Null(Record.Exception(() => AssetEditorManager.HandleEditorKeyDown(null, nullBufferArgs, null)));
+        Assert.Null(Record.Exception(() => AssetEditorShortcutRouter.HandleEditorKeyDown(null, nullBufferArgs, null)));
         Assert.False(nullBufferArgs.Handled);
         Assert.False(nullBufferArgs.SuppressKeyPress);
     }
@@ -981,7 +981,7 @@ public class AutoDockAndEditorLifecycleTests
                 foreach (var keys in new[] { Keys.Control | Keys.Z, Keys.Control | Keys.Y, Keys.Control | Keys.Shift | Keys.Z })
                 {
                     var args = new KeyEventArgs(keys);
-                    AssetEditorManager.HandleEditorKeyDown(form, args, undoBuffer);
+                    AssetEditorShortcutRouter.HandleEditorKeyDown(form, args, undoBuffer);
                     Assert.False(args.Handled);
                     Assert.False(args.SuppressKeyPress);
                 }
@@ -996,7 +996,7 @@ public class AutoDockAndEditorLifecycleTests
             // Also verify direct UpDownBase control without focusing its inner edit child.
             using var standaloneUpDown = new NumericUpDown();
             var directUpDownArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-            AssetEditorManager.HandleEditorKeyDown(standaloneUpDown, directUpDownArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(standaloneUpDown, directUpDownArgs, undoBuffer);
             Assert.False(directUpDownArgs.Handled);
             Assert.False(directUpDownArgs.SuppressKeyPress);
 
@@ -1042,7 +1042,7 @@ public class AutoDockAndEditorLifecycleTests
 
             // Ctrl+Z -> Undo
             currentArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(form, currentArgs, undoBuffer);
             Assert.True(currentArgs.Handled);
             Assert.True(currentArgs.SuppressKeyPress);
             Assert.True(handledBeforeUndo);
@@ -1052,7 +1052,7 @@ public class AutoDockAndEditorLifecycleTests
 
             // Ctrl+Y -> Redo
             currentArgs = new KeyEventArgs(Keys.Control | Keys.Y);
-            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(form, currentArgs, undoBuffer);
             Assert.True(currentArgs.Handled);
             Assert.True(currentArgs.SuppressKeyPress);
             Assert.True(handledBeforeRedo);
@@ -1063,13 +1063,13 @@ public class AutoDockAndEditorLifecycleTests
             // Undo again, then test Ctrl+Shift+Z -> Redo on non-editable DropDownList ComboBox
             form.ActiveControl = dropDownListCombo;
             currentArgs = new KeyEventArgs(Keys.Control | Keys.Z);
-            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(form, currentArgs, undoBuffer);
             Assert.Equal(2, action.UndoCount);
 
             handledBeforeRedo = false;
             suppressBeforeRedo = false;
             currentArgs = new KeyEventArgs(Keys.Control | Keys.Shift | Keys.Z);
-            AssetEditorManager.HandleEditorKeyDown(form, currentArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(form, currentArgs, undoBuffer);
             Assert.True(currentArgs.Handled);
             Assert.True(currentArgs.SuppressKeyPress);
             Assert.True(handledBeforeRedo);
@@ -1078,7 +1078,7 @@ public class AutoDockAndEditorLifecycleTests
 
             // Unrelated shortcut must not be handled
             var unrelatedArgs = new KeyEventArgs(Keys.Control | Keys.A);
-            AssetEditorManager.HandleEditorKeyDown(form, unrelatedArgs, undoBuffer);
+            AssetEditorShortcutRouter.HandleEditorKeyDown(form, unrelatedArgs, undoBuffer);
             Assert.False(unrelatedArgs.Handled);
             Assert.False(unrelatedArgs.SuppressKeyPress);
         });
