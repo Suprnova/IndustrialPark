@@ -115,6 +115,121 @@ public class BinaryStringAndMagicHelperTests
         Assert.Equal(expected, actual);
     }
 
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(64 * 1024 * 1024)]
+    public void ReadString_Seekable_OversizedLength_ClampsToRemainingBytesWithBoundedAllocation(int requestedLength)
+    {
+        byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+        using var ms = new MemoryStream(payload);
+        using var reader = EndianIO.CreateReader(ms, Endianness.Little, leaveOpen: true);
+
+        // Warm up JIT, encoding, and stream path before measuring allocations.
+        for (int i = 0; i < 32; i++)
+        {
+            ms.Position = 0;
+            Assert.Equal("TEST", reader.ReadString(requestedLength));
+            Assert.True(reader.IsEndOfStream());
+        }
+
+        long minAllocated = long.MaxValue;
+        for (int trial = 0; trial < 8; trial++)
+        {
+            ms.Position = 0;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            string actual = reader.ReadString(requestedLength);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal("TEST", actual);
+            Assert.True(reader.IsEndOfStream());
+            if (allocated < minAllocated)
+                minAllocated = allocated;
+        }
+
+        Assert.InRange(minAllocated, 1, 4096);
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(64 * 1024 * 1024)]
+    public void ReadString_NonSeekable_OversizedLength_ReadsInBoundedChunksWithBoundedAllocation(int requestedLength)
+    {
+        byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+
+        // Warm up JIT, encoding, and ArrayPool bucket before measuring allocations.
+        for (int i = 0; i < 32; i++)
+        {
+            using var warmupStream = new ChunkedReadStream(payload, maxChunkSize: 2);
+            using var warmupReader = EndianIO.CreateReader(warmupStream, Endianness.Little, leaveOpen: true);
+            Assert.Equal("TEST", warmupReader.ReadString(requestedLength));
+        }
+
+        long minAllocated = long.MaxValue;
+        for (int trial = 0; trial < 8; trial++)
+        {
+            using var chunked = new ChunkedReadStream(payload, maxChunkSize: 2);
+            using var reader = EndianIO.CreateReader(chunked, Endianness.Little, leaveOpen: true);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            string actual = reader.ReadString(requestedLength);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal("TEST", actual);
+            if (allocated < minAllocated)
+                minAllocated = allocated;
+        }
+
+        // Upper bound stays far below 64 MiB while remaining resilient even if ArrayPool misses under CI load.
+        Assert.InRange(minAllocated, 1, 128 * 1024);
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(512)]
+    [InlineData(int.MaxValue)]
+    public void ReadString_Seekable_PositionPastLength_ReturnsEmpty(int requestedLength)
+    {
+        byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+        using var ms = new MemoryStream(payload);
+        ms.Position = payload.Length + 16;
+        using var reader = EndianIO.CreateReader(ms, Endianness.Little, leaveOpen: true);
+
+        string actual = reader.ReadString(requestedLength);
+        Assert.Equal(string.Empty, actual);
+        Assert.Equal(payload.Length + 16, ms.Position);
+    }
+
+    [Fact]
+    public void ReadString_NonSeekable_EmptyStream_OversizedLength_ReturnsEmpty()
+    {
+        using var chunked = new ChunkedReadStream([], maxChunkSize: 7);
+        using var reader = EndianIO.CreateReader(chunked, Endianness.Little, leaveOpen: true);
+
+        string actual = reader.ReadString(int.MaxValue);
+        Assert.Equal(string.Empty, actual);
+    }
+
+    [Theory]
+    [InlineData(65536, 65536)]
+    [InlineData(65536, int.MaxValue)]
+    [InlineData(70000, 70000)]
+    [InlineData(70000, int.MaxValue)]
+    [InlineData(150000, 150000)]
+    [InlineData(150000, int.MaxValue)]
+    public void ReadString_NonSeekable_MultiChunkWindows1252_DecodesAcrossChunkBoundaries(
+        int availableLength,
+        int requestedLength)
+    {
+        string expected = BuildWindows1252Pattern(availableLength);
+        byte[] bytes = Encoding1252.GetBytes(expected);
+
+        using var chunked = new ChunkedReadStream(bytes, maxChunkSize: 4093);
+        using var reader = EndianIO.CreateReader(chunked, Endianness.Little, leaveOpen: true);
+
+        string actual = reader.ReadString(requestedLength);
+        Assert.Equal(expected, actual);
+    }
+
     [Fact]
     public void WriteRawString_ThrowsArgumentNullException_OnNullInput()
     {

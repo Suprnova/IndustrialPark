@@ -46,6 +46,7 @@ public static class EndianIO
 public static class EndianIOExtensions
 {
     private const int StackAllocByteLimit = 256;
+    private const int NonSeekableReadChunkSize = 65536;
     private static readonly Encoding Encoding1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
 
     public static EvilHop.Primitives.Endianness ToEvilHopEndianness(this Endianness endianness) =>
@@ -130,21 +131,34 @@ public static class EndianIOExtensions
         if (length == 0)
             return string.Empty;
 
+        Stream stream = reader.BaseStream;
+        if (stream.CanSeek)
+        {
+            long remaining = stream.Length - stream.Position;
+            if (remaining <= 0)
+                return string.Empty;
+
+            length = (int)Math.Min(length, remaining);
+        }
+
         if (length <= StackAllocByteLimit)
         {
             Span<byte> buffer = stackalloc byte[length];
-            return ReadStringIntoSpan(reader, buffer);
+            return ReadStringIntoSpan(stream, buffer);
         }
 
-        return ReadStringPooled(reader, length);
+        if (!stream.CanSeek && length > NonSeekableReadChunkSize)
+            return ReadStringChunked(stream, length);
+
+        return ReadStringPooled(stream, length);
     }
 
-    private static string ReadStringPooled(EndianReader reader, int length)
+    private static string ReadStringPooled(Stream stream, int length)
     {
         byte[] rented = ArrayPool<byte>.Shared.Rent(length);
         try
         {
-            return ReadStringIntoSpan(reader, rented.AsSpan(0, length));
+            return ReadStringIntoSpan(stream, rented.AsSpan(0, length));
         }
         finally
         {
@@ -152,10 +166,60 @@ public static class EndianIOExtensions
         }
     }
 
-    private static string ReadStringIntoSpan(EndianReader reader, Span<byte> buffer)
+    private static string ReadStringChunked(Stream stream, int length)
     {
-        Stream stream = reader.BaseStream;
-        int totalRead = stream.Read(buffer);
+        byte[] byteBuffer = ArrayPool<byte>.Shared.Rent(NonSeekableReadChunkSize);
+        char[] charBuffer = null;
+        StringBuilder builder = null;
+        try
+        {
+            int remaining = length;
+            while (remaining > 0)
+            {
+                int toRead = Math.Min(remaining, NonSeekableReadChunkSize);
+                int chunkRead = ReadChunk(stream, byteBuffer.AsSpan(0, toRead));
+                if (chunkRead == 0)
+                    break;
+
+                remaining -= chunkRead;
+
+                if (builder == null && (chunkRead < toRead || remaining == 0))
+                    return Encoding1252.GetString(byteBuffer.AsSpan(0, chunkRead));
+
+                if (builder == null)
+                {
+                    builder = new StringBuilder(chunkRead);
+                    charBuffer = ArrayPool<char>.Shared.Rent(Encoding1252.GetMaxCharCount(NonSeekableReadChunkSize));
+                }
+
+                int charCount = Encoding1252.GetChars(byteBuffer.AsSpan(0, chunkRead), charBuffer);
+                builder.Append(charBuffer, 0, charCount);
+
+                if (chunkRead < toRead)
+                    break;
+            }
+
+            return builder == null ? string.Empty : builder.ToString();
+        }
+        finally
+        {
+            if (charBuffer != null)
+                ArrayPool<char>.Shared.Return(charBuffer);
+            ArrayPool<byte>.Shared.Return(byteBuffer);
+        }
+    }
+
+    private static string ReadStringIntoSpan(Stream stream, Span<byte> buffer)
+    {
+        int totalRead = ReadChunk(stream, buffer);
+        return totalRead == 0
+            ? string.Empty
+            : Encoding1252.GetString(buffer.Slice(0, totalRead));
+    }
+
+    private static int ReadChunk(Stream stream, Span<byte> buffer)
+    {
+        int totalRead = 0;
         while (totalRead < buffer.Length)
         {
             int bytesRead = stream.Read(buffer.Slice(totalRead));
@@ -164,9 +228,7 @@ public static class EndianIOExtensions
             totalRead += bytesRead;
         }
 
-        return totalRead == 0
-            ? string.Empty
-            : Encoding1252.GetString(buffer.Slice(0, totalRead));
+        return totalRead;
     }
 
     public static AssetColor ReadColor(this EndianReader reader) =>
