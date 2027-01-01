@@ -235,11 +235,6 @@ public partial class ArchiveEditor
         refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
     }
 
-    private bool AddMultipleAssets(IEnumerable<Asset> assets, bool replaceExisting = false) =>
-        AddMultipleAssetHosts(
-            assets.Select(asset => AssetHost.FromLegacy(asset, archive.Platform, asset.alignment)),
-            replaceExisting);
-
     public void RemoveAssets(IEnumerable<uint> assetIDs)
     {
         if (!CanMutateSynchronously() || assetIDs == null)
@@ -302,17 +297,6 @@ public partial class ArchiveEditor
         ArchiveAssetMutationCoordinator.ApplyHeaderEditRecord(
             archive, oldAssetID, layerIndex, record, updateReferences,
             referenceArchives, beginPropertyChangeBatchForArchive);
-
-    public Asset EditHeader(Asset asset)
-    {
-        if (asset == null || !CanMutateSynchronously())
-            return null;
-
-        var host = archive.TryGetHost(asset.assetID, out var existingHost)
-            ? existingHost
-            : AssetHost.FromLegacy(asset, archive.Platform, asset.alignment);
-        return EditHeader(host)?.LegacyAsset;
-    }
 
     public AssetHost EditHeader(AssetHost host)
     {

@@ -22,59 +22,81 @@ public interface IArchiveSession
     bool HasSelectedAssets { get; }
     int SelectedLayerIndex { get; set; }
 
-    IEnumerable<Asset> Assets { get; }
-    IEnumerable<AssetHost> Hosts => (Assets ?? Enumerable.Empty<Asset>())
-        .Where(a => a != null)
-        .Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
+    IEnumerable<AssetHost> Hosts { get; }
+    IEnumerable<Asset> Assets => (Hosts ?? Enumerable.Empty<AssetHost>())
+        .Where(h => h?.LegacyAsset != null)
+        .Select(h => h.LegacyAsset);
     IEnumerable<AssetType> AssetTypes { get; }
-    IEnumerable<Asset> SelectedAssets { get; }
-    IEnumerable<AssetHost> SelectedHosts => SelectedAssets
-        .Where(a => a != null)
-        .Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
+    IEnumerable<AssetHost> SelectedHosts { get; }
+    IEnumerable<Asset> SelectedAssets => (SelectedHosts ?? Enumerable.Empty<AssetHost>())
+        .Where(h => h?.LegacyAsset != null)
+        .Select(h => h.LegacyAsset);
     IEnumerable<uint> SelectedAssetIDs { get; }
 
     bool ContainsAsset(uint assetID);
-    bool ContainsAsset(Asset asset);
+    bool ContainsAsset(Asset asset) => asset != null && ContainsAsset(asset.assetID);
     bool IsSameArchive(Archive other);
 
     void BeginTransaction();
     void EndTransaction();
     IDisposable BeginTransactionScope();
-    void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard);
-    void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
+    void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard);
+    void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard)
     {
-        if (hosts == null)
+        if (assets == null)
             return;
 
-        var legacyAssets = hosts
-            .Where(h => h?.LegacyAsset != null)
-            .Select(h => h.LegacyAsset)
-            .ToList();
+        var requestedAssets = new HashSet<Asset>();
+        var requestedIds = new HashSet<uint>();
+        foreach (var asset in assets)
+        {
+            if (asset == null)
+                continue;
 
-        if (legacyAssets.Count > 0)
-            CommitAssetPropertyChanges(legacyAssets, hard);
+            requestedAssets.Add(asset);
+            requestedIds.Add(asset.assetID);
+        }
+
+        if (requestedAssets.Count == 0)
+            return;
+
+        var resolvedHosts = new List<AssetHost>();
+        foreach (var host in Hosts ?? Enumerable.Empty<AssetHost>())
+        {
+            if (host == null)
+                continue;
+
+            if ((host.LegacyAsset != null && requestedAssets.Contains(host.LegacyAsset)) ||
+                requestedIds.Contains(host.AssetID))
+            {
+                resolvedHosts.Add(host);
+            }
+        }
+
+        if (resolvedHosts.Count > 0)
+            CommitAssetPropertyChanges(resolvedHosts, hard);
     }
-
-    void CollectReferencedTransformAssets(
-        IReadOnlySet<uint> movedAssetIDs,
-        IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<Asset> destination);
 
     void CollectReferencedTransformHosts(
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<AssetHost> destination)
+        ICollection<AssetHost> destination);
+
+    void CollectReferencedTransformAssets(
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        ICollection<Asset> destination)
     {
         if (destination == null)
             return;
 
-        var legacyDestination = new List<Asset>();
-        CollectReferencedTransformAssets(movedAssetIDs, movedMarkerIDs, legacyDestination);
-        for (int i = 0; i < legacyDestination.Count; i++)
+        var hostDestination = new List<AssetHost>();
+        CollectReferencedTransformHosts(movedAssetIDs, movedMarkerIDs, hostDestination);
+        for (int i = 0; i < hostDestination.Count; i++)
         {
-            var asset = legacyDestination[i];
-            if (asset != null)
-                destination.Add(AssetHost.FromLegacy(asset, Platform, asset.alignment));
+            var legacyAsset = hostDestination[i]?.LegacyAsset;
+            if (legacyAsset != null)
+                destination.Add(legacyAsset);
         }
     }
 

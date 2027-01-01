@@ -35,27 +35,24 @@ public sealed class AssetHostDisplayMetadataTests
         public bool HasSelectedAssets { get; set; }
         public int SelectedLayerIndex { get; set; }
 
-        public List<LegacyAsset> AssetList { get; } = [];
         public List<AssetHost> HostList { get; } = [];
-        public IEnumerable<LegacyAsset> Assets => AssetList;
         public IEnumerable<AssetHost> Hosts => HostList;
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<LegacyAsset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
-        public bool ContainsAsset(uint assetID) => false;
-        public bool ContainsAsset(LegacyAsset asset) => false;
+        public bool ContainsAsset(uint assetID) => HostList.Exists(h => h.AssetID == assetID);
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<LegacyAsset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<LegacyAsset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }
 
-    private sealed class LegacyOnlyArchiveSession : IArchiveSession
+    private sealed class LegacyBackedHostSession : IArchiveSession
     {
         public bool HasArchive { get; set; } = true;
         public string CurrentFilePath { get; set; } = "/levels/legacy.hip";
@@ -68,20 +65,19 @@ public sealed class AssetHostDisplayMetadataTests
         public bool HasSelectedAssets { get; set; }
         public int SelectedLayerIndex { get; set; }
 
-        public List<LegacyAsset> AssetList { get; } = [];
-        public IEnumerable<LegacyAsset> Assets => AssetList;
+        public List<AssetHost> HostList { get; } = [];
+        public IEnumerable<AssetHost> Hosts => HostList;
         public IEnumerable<AssetType> AssetTypes => [];
-        public IEnumerable<LegacyAsset> SelectedAssets => [];
+        public IEnumerable<AssetHost> SelectedHosts => [];
         public IEnumerable<uint> SelectedAssetIDs => [];
 
-        public bool ContainsAsset(uint assetID) => false;
-        public bool ContainsAsset(LegacyAsset asset) => false;
+        public bool ContainsAsset(uint assetID) => HostList.Exists(h => h.AssetID == assetID);
         public bool IsSameArchive(Archive other) => false;
         public void BeginTransaction() { }
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
-        public void CommitAssetPropertyChanges(IEnumerable<LegacyAsset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<LegacyAsset> destination) { }
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) { }
+        public void CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }
@@ -141,18 +137,15 @@ public sealed class AssetHostDisplayMetadataTests
             CurrentFilePath = "/levels/mixed.hip",
             Platform = Platform.GameCube,
         };
-        hostSession.AssetList.Add(legacyHidden);
-        hostSession.AssetList.Add(legacyVisible);
         hostSession.HostList.AddRange([legacyHiddenHost, legacyVisibleHost, evilHiddenHost, evilVisibleHost]);
 
-        // Also verify default interface implementation of IArchiveSession.Hosts on legacy-only fakes.
         var legacyOnlyHidden = new AssetTIMR("LEGACY_ONLY_HIDDEN_TIMR") { isInvisible = true };
-        var legacyOnlySession = new LegacyOnlyArchiveSession
+        var legacyOnlySession = new LegacyBackedHostSession
         {
             CurrentFilePath = "/levels/legacy_only.hip",
             Platform = Platform.Xbox,
         };
-        legacyOnlySession.AssetList.Add(legacyOnlyHidden);
+        legacyOnlySession.HostList.Add(AssetHost.FromLegacy(legacyOnlyHidden, Platform.Xbox));
 
         var target = new FakeProjectTarget();
         target.Sessions.Add(hostSession);

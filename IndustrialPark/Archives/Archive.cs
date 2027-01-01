@@ -714,8 +714,7 @@ public class Archive : IDisposable
                         Game,
                         Platform,
                         session.FormatProfile,
-                        current.Alignment,
-                        allowDefaultOnEmptyData: false);
+                        current.Alignment);
                 }
 
                 if (replaceInPlace)
@@ -847,24 +846,15 @@ public class Archive : IDisposable
         GameVersion game,
         Platform platform,
         FormatProfile resolvedProfile,
-        int alignment,
-        bool allowDefaultOnEmptyData)
+        int alignment)
     {
         if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
             return AssetHost.FromLegacy(legacyAsset, platform, alignment, resolvedProfile);
 
-        AssetHost host;
-        if (allowDefaultOnEmptyData && (record.Data == null || record.Data.Length == 0))
-        {
-            host = CreateDefaultAssetHost(record, game, platform, out _, resolvedProfile);
-        }
-        else
-        {
-            var retailProfile = ArchiveSession.ResolveFormatProfile(null, game, platform);
-            host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, retailProfile);
-            if (host.IsEvilHopBacked)
-                host.SetArchiveTarget(game, platform, resolvedProfile);
-        }
+        var retailProfile = ArchiveSession.ResolveFormatProfile(null, game, platform);
+        var host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, retailProfile);
+        if (host.IsEvilHopBacked)
+            host.SetArchiveTarget(game, platform, resolvedProfile);
 
         return host.IsEvilHopBacked
             ? host
@@ -887,8 +877,7 @@ public class Archive : IDisposable
             game,
             platform,
             resolvedProfile,
-            legacyAsset.alignment,
-            allowDefaultOnEmptyData: false);
+            legacyAsset.alignment);
     }
 
     public AssetHost CreateDefaultAssetHost(AssetRecord record, out AssetError error) =>
