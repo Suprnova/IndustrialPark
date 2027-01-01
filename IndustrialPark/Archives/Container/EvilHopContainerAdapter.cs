@@ -256,10 +256,21 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
         finally
         {
-            foreach (var (evilAsset, originalChecksum) in reusedHostAssets)
+            if (reusedHostAssets.Count > 0)
             {
-                evilAsset.Physical.Checksum = originalChecksum;
-                evilAsset.Layer?.Remove(evilAsset);
+                for (int i = 0; i < assetSession.Layers.Count; i++)
+                {
+                    var evilLayer = assetSession.Layers[i];
+                    while (evilLayer.Assets.Count > 0)
+                        evilLayer.Remove(evilLayer.Assets[evilLayer.Assets.Count - 1]);
+                }
+
+                for (int i = reusedHostAssets.Count - 1; i >= 0; i--)
+                {
+                    var (evilAsset, originalChecksum) = reusedHostAssets[i];
+                    evilAsset.Physical.Checksum = originalChecksum;
+                    evilAsset.Layer?.Remove(evilAsset);
+                }
             }
 
             assetSession.Dispose();

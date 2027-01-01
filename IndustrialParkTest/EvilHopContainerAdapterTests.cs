@@ -2359,6 +2359,333 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(latin1GameName, loaded.Package.Platform.GameName);
     }
 
+    [Fact]
+    public void SaveWithReusedHostAssetsDetachesAllHostsAndRestoresChecksumsAcrossLayouts()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        const GameVersion game = GameVersion.BFBB;
+        const Platform platform = Platform.GameCube;
+
+        static (AssetRecord Record, AssetHost Host, EvilHop.Assets.TimerAsset Backing, uint OriginalChecksum) MakeTimerHost(
+            uint id,
+            string name,
+            float seconds,
+            uint originalChecksum)
+        {
+            var backing = new EvilHop.Assets.TimerAsset
+            {
+                Id = new AssetId(id),
+                Name = name,
+                Seconds = seconds
+            };
+            backing.Physical.Checksum = originalChecksum;
+
+            var host = AssetHost.FromEvilHop(backing, game, platform);
+            var record = new AssetRecord(
+                host.AssetName,
+                AssetType.Timer,
+                host.Flags,
+                null,
+                game,
+                platform)
+            {
+                AssetID = id,
+                Checksum = unchecked((int)originalChecksum)
+            };
+            return (record, host, backing, originalChecksum);
+        }
+
+        static void AssertHostsDetachedWithOriginalChecksums(
+            IEnumerable<(AssetRecord Record, AssetHost Host, EvilHop.Assets.TimerAsset Backing, uint OriginalChecksum)> items)
+        {
+            foreach (var (_, _, backing, originalChecksum) in items)
+            {
+                Assert.Null(backing.Layer);
+                Assert.Equal(originalChecksum, backing.Physical.Checksum);
+            }
+        }
+
+        // 1. Single-layer archive: fresh save and re-save with compatible EvilHopArchive.
+        var singleItems = Enumerable.Range(0, 8)
+            .Select(i => MakeTimerHost(0x11000000u + (uint)i, $"SINGLE_TIMR_{i}", 1.5f + i, 0xCAFE0000u + (uint)i))
+            .ToList();
+        var singlePackage = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "single");
+        var singleContainer = new ArchiveContainer(
+            game,
+            platform,
+            singlePackage,
+            singleItems.Select(x => x.Record).ToList(),
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = singleItems.Select(x => x.Record.AssetID).ToList(), DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = singleItems.Select(x => x.Host).ToList()
+        };
+
+        byte[] singleSaved = adapter.SaveToBytes(singleContainer, includeHipb: false);
+        AssertHostsDetachedWithOriginalChecksums(singleItems);
+
+        using (var singleLoadStream = new MemoryStream(singleSaved))
+        {
+            var loaded = adapter.Load(singleLoadStream, knownGame: game);
+            Assert.Equal(singleItems.Count, loaded.Assets.Count);
+            singleContainer.EvilHopArchive = loaded.EvilHopArchive;
+            singleContainer.FormatProfile = loaded.FormatProfile;
+        }
+
+        byte[] singleResaved = adapter.SaveToBytes(singleContainer, includeHipb: false);
+        AssertHostsDetachedWithOriginalChecksums(singleItems);
+        Assert.Equal(singleSaved, singleResaved);
+
+        // 2. Multi-layer archive.
+        var multiLayer0 = Enumerable.Range(0, 4)
+            .Select(i => MakeTimerHost(0x12000000u + (uint)i, $"MULTI_L0_{i}", 2.0f + i, 0xBEEF0000u + (uint)i))
+            .ToList();
+        var multiLayer1 = Enumerable.Range(0, 4)
+            .Select(i => MakeTimerHost(0x12000100u + (uint)i, $"MULTI_L1_{i}", 3.0f + i, 0xBEEF0100u + (uint)i))
+            .ToList();
+        var multiAll = multiLayer0.Concat(multiLayer1).ToList();
+        var multiPackage = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "multi");
+        var multiContainer = new ArchiveContainer(
+            game,
+            platform,
+            multiPackage,
+            multiAll.Select(x => x.Record).ToList(),
+            [
+                new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = multiLayer0.Select(x => x.Record.AssetID).ToList(), DebugValue = -1 },
+                new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = multiLayer1.Select(x => x.Record.AssetID).ToList(), DebugValue = -1 }
+            ],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = multiAll.Select(x => x.Host).ToList()
+        };
+
+        byte[] multiSaved = adapter.SaveToBytes(multiContainer, includeHipb: false);
+        AssertHostsDetachedWithOriginalChecksums(multiAll);
+
+        using (var multiLoadStream = new MemoryStream(multiSaved))
+        {
+            var loaded = adapter.Load(multiLoadStream, knownGame: game);
+            Assert.Equal(multiAll.Count, loaded.Assets.Count);
+            Assert.Equal(2, loaded.Layers.Count);
+            Assert.Equal(multiLayer0.Count, loaded.Layers[0].AssetIds.Count);
+            Assert.Equal(multiLayer1.Count, loaded.Layers[1].AssetIds.Count);
+        }
+
+        // 3. Duplicate-listing archive (within a layer and across layers).
+        var dupHostA = MakeTimerHost(0x13000001u, "DUP_TIMR_A", 4.5f, 0xD00D0001u);
+        var dupHostB = MakeTimerHost(0x13000002u, "DUP_TIMR_B", 5.5f, 0xD00D0002u);
+        var dupItems = new[] { dupHostA, dupHostB };
+        var dupPackage = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "dup");
+        var dupContainer = new ArchiveContainer(
+            game,
+            platform,
+            dupPackage,
+            [dupHostA.Record, dupHostB.Record],
+            [
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = [dupHostA.Record.AssetID, dupHostB.Record.AssetID, dupHostA.Record.AssetID],
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                },
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = [dupHostA.Record.AssetID],
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                }
+            ],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = [dupHostA.Host, dupHostB.Host]
+        };
+
+        byte[] dupSaved = adapter.SaveToBytes(dupContainer, includeHipb: false);
+        AssertHostsDetachedWithOriginalChecksums(dupItems);
+
+        using (var dupLoadStream = new MemoryStream(dupSaved))
+        {
+            var loaded = adapter.Load(dupLoadStream, knownGame: game);
+            Assert.Equal(2, loaded.Assets.Count);
+            Assert.Equal([dupHostA.Record.AssetID, dupHostB.Record.AssetID, dupHostA.Record.AssetID], loaded.Layers[0].AssetIds);
+            Assert.Equal([dupHostA.Record.AssetID], loaded.Layers[1].AssetIds);
+        }
+
+        // 4. Mixed host + EmptyAsset layer: verify detachment, checksum restoration, and output parity vs detached snapshot save.
+        var mixedHosts = Enumerable.Range(0, 5)
+            .Select(i => MakeTimerHost(0x14000000u + (uint)i, $"MIXED_TIMR_{i}", 6.0f + i, 0xABCD0000u + (uint)i))
+            .ToList();
+        var mixedEmptyRecords = Enumerable.Range(0, 5)
+            .Select(i => new AssetRecord($"MIXED_TEXT_{i}", AssetType.Text, AssetFlags.SourceFile, [(byte)(i + 1), 0x10, 0x20, 0x30], game, platform)
+            {
+                AssetID = 0x14000100u + (uint)i
+            })
+            .ToList();
+
+        var interleavedIds = new List<uint>();
+        for (int i = 0; i < 5; i++)
+        {
+            interleavedIds.Add(mixedHosts[i].Record.AssetID);
+            interleavedIds.Add(mixedEmptyRecords[i].AssetID);
+        }
+
+        var mixedPackageHost = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "mixed");
+        var mixedHostContainer = new ArchiveContainer(
+            game,
+            platform,
+            mixedPackageHost,
+            mixedHosts.Select(x => x.Record).Concat(mixedEmptyRecords).ToList(),
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [.. interleavedIds], DebugValue = -1, KeepsOpenedOrder = true }],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = mixedHosts.Select(x => x.Host).ToList()
+        };
+
+        byte[] mixedHostSaved = adapter.SaveToBytes(mixedHostContainer, includeHipb: false);
+        AssertHostsDetachedWithOriginalChecksums(mixedHosts);
+
+        // Build an equivalent detached snapshot container (AssetHosts == null) with serialized host records and verify byte parity.
+        var detachedRecords = mixedHosts.Select(x => x.Host.ToAssetRecord(game, platform))
+            .Concat(mixedEmptyRecords)
+            .ToList();
+        var mixedPackageDetached = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "mixed");
+        var mixedDetachedContainer = new ArchiveContainer(
+            game,
+            platform,
+            mixedPackageDetached,
+            detachedRecords,
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [.. interleavedIds], DebugValue = -1, KeepsOpenedOrder = true }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] mixedDetachedSaved = adapter.SaveToBytes(mixedDetachedContainer, includeHipb: false);
+        Assert.Equal(mixedDetachedSaved, mixedHostSaved);
+    }
+
+    [Fact]
+    public void SaveFailureDuringSyncOrCommitDetachesAllReusedHostAssetsAndRestoresChecksums()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        const GameVersion game = GameVersion.BFBB;
+        const Platform platform = Platform.GameCube;
+
+        static (AssetRecord Record, AssetHost Host, EvilHop.Assets.TimerAsset Backing, uint OriginalChecksum) MakeTimerHost(
+            uint id,
+            string name,
+            uint originalChecksum)
+        {
+            var backing = new EvilHop.Assets.TimerAsset
+            {
+                Id = new AssetId(id),
+                Name = name,
+                Seconds = 2.5f
+            };
+            backing.Physical.Checksum = originalChecksum;
+
+            var host = AssetHost.FromEvilHop(backing, game, platform);
+            var record = new AssetRecord(
+                host.AssetName,
+                AssetType.Timer,
+                host.Flags,
+                null,
+                game,
+                platform)
+            {
+                AssetID = id,
+                Checksum = unchecked((int)originalChecksum)
+            };
+            return (record, host, backing, originalChecksum);
+        }
+
+        // 1. Failure mid-SyncSessionLayersAndAssets (layer 0 synced; layer 1 prepares one host then throws on missing record).
+        var syncLayer0 = Enumerable.Range(0, 4)
+            .Select(i => MakeTimerHost(0x21000000u + (uint)i, $"SYNC_L0_{i}", 0xA1000000u + (uint)i))
+            .ToList();
+        var syncLayer1Host = MakeTimerHost(0x21000100u, "SYNC_L1_0", 0xA1000100u);
+        var syncAll = syncLayer0.Append(syncLayer1Host).ToList();
+
+        var syncPackage = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "sync_fail");
+        var syncFailContainer = new ArchiveContainer(
+            game,
+            platform,
+            syncPackage,
+            syncAll.Select(x => x.Record).ToList(),
+            [
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = syncLayer0.Select(x => x.Record.AssetID).ToList(),
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                },
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = [syncLayer1Host.Record.AssetID, 0xDEADBEEFu],
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                }
+            ],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = syncAll.Select(x => x.Host).ToList()
+        };
+
+        Assert.Throws<KeyNotFoundException>(() => adapter.SaveToBytes(syncFailContainer, includeHipb: false));
+
+        foreach (var (_, _, backing, originalChecksum) in syncAll)
+        {
+            Assert.Null(backing.Layer);
+            Assert.Equal(originalChecksum, backing.Physical.Checksum);
+        }
+
+        // 2. Failure during assetSession.Commit() (unsupported alignment > AssetSession.MaxAlignment).
+        var commitHosts = Enumerable.Range(0, 6)
+            .Select(i => MakeTimerHost(0x22000000u + (uint)i, $"COMMIT_TIMR_{i}", 0xB2000000u + (uint)i))
+            .ToList();
+        var invalidAlignmentEmpty = new AssetRecord("BAD_ALIGN_TEXT", AssetType.Text, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04], game, platform)
+        {
+            AssetID = 0x22000100u,
+            Alignment = EvilHop.Assets.AssetSession.MaxAlignment + 1
+        };
+
+        var commitPackage = ArchiveService.GeneratePackage(platform, game, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "commit_fail");
+        var commitFailContainer = new ArchiveContainer(
+            game,
+            platform,
+            commitPackage,
+            commitHosts.Select(x => x.Record).Append(invalidAlignmentEmpty).ToList(),
+            [
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = commitHosts.Take(3).Select(x => x.Record.AssetID).Append(invalidAlignmentEmpty.AssetID).ToList(),
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                },
+                new ArchiveLayerEntry
+                {
+                    Type = LayerType.Default,
+                    AssetIds = commitHosts.Skip(3).Select(x => x.Record.AssetID).ToList(),
+                    DebugValue = -1,
+                    KeepsOpenedOrder = true
+                }
+            ],
+            hipb: new ArchiveHipbMetadata())
+        {
+            AssetHosts = commitHosts.Select(x => x.Host).ToList()
+        };
+
+        Assert.Throws<InvalidOperationException>(() => adapter.SaveToBytes(commitFailContainer, includeHipb: false));
+
+        foreach (var (_, _, backing, originalChecksum) in commitHosts)
+        {
+            Assert.Null(backing.Layer);
+            Assert.Equal(originalChecksum, backing.Physical.Checksum);
+        }
+    }
+
     private static HipHopFile.Game ToHipGame(GameVersion game) => game switch
     {
         GameVersion.N100F => HipHopFile.Game.Scooby,
