@@ -434,7 +434,7 @@ public static class AssetService
         return result;
     }
 
-    public static IEnumerable<string> GetUnconvertableAssetHosts(IEnumerable<AssetHost> hosts)
+    public static IEnumerable<string> GetUnconvertableAssetHosts(IEnumerable<AssetHost> hosts, GameVersion? targetGame = null)
     {
         var result = new List<string>();
         if (hosts == null)
@@ -461,12 +461,29 @@ public static class AssetService
                 host.AssetType == AssetType.RawImage ||
                 host.AssetType == AssetType.BinkVideo ||
                 host.AssetKind.IsJspInfo ||
-                host.SupportState == EvilHop.Assets.SupportState.Untyped)
+                IsUntypedForTarget(host, targetGame))
             {
                 result.Add($"[{AssetTypeContainer.AssetTypeToString(host.AssetKind)}] {host.AssetName}");
             }
         }
         return result;
+    }
+
+    private static bool IsUntypedForTarget(AssetHost host, GameVersion? targetGame)
+    {
+        if (host.SupportState == EvilHop.Assets.SupportState.Untyped)
+            return true;
+
+        if (!targetGame.HasValue)
+            return false;
+
+        if (host.EvilHopAsset is EvilHop.Assets.DynamicAsset dyna)
+            return EvilHop.Assets.AssetSupport.Of(dyna.Kind, targetGame.Value, dyna.Physical.Version) == EvilHop.Assets.SupportState.Untyped;
+
+        if (host.AssetType.IsKnownAssetType())
+            return EvilHop.Assets.AssetSupport.Of(host.AssetType, targetGame.Value) == EvilHop.Assets.SupportState.Untyped;
+
+        return true;
     }
 
     public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind) =>

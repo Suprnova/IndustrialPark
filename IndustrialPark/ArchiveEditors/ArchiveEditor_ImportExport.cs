@@ -21,6 +21,8 @@ public partial class ArchiveEditor
             applyPreparedConversion: (targetArchive, prepared) => targetArchive.Transformer.ApplyPreparedEditPack(prepared),
             onConverted: (targetArchive, unconvertable) =>
             {
+                Program.UndoBuffer?.RemoveActionsOfArchive(this);
+                historyManager?.RefreshFromArchive();
                 OnEditorUpdate();
 
                 if (unconvertable.Count > 0)

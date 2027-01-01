@@ -53,7 +53,7 @@ public sealed class ArchivePackConverter
 
         IReadOnlyList<string> unconvertable =
             snapshot.SourcePlatform != snapshot.Header.Platform || snapshot.SourceGame != snapshot.Header.Game
-                ? AssetService.GetUnconvertableAssetHosts(snapshot.Hosts).ToArray()
+                ? AssetService.GetUnconvertableAssetHosts(snapshot.Hosts, snapshot.Header.Game).ToArray()
                 : Array.Empty<string>();
 
         return new PreparedArchiveConversion(snapshot.Header, unconvertable);
