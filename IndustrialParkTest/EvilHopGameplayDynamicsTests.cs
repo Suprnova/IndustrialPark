@@ -400,14 +400,14 @@ public sealed class EvilHopGameplayDynamicsTests
         try
         {
             // Fallback 0.5f cube when TPIK entry is absent (unit cube [-0.5, 0.5] scaled by 0.5f => [-0.25, 0.25]).
-            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            sceneState.UnregisterPickupTypeEntries(tpikSource);
             adapter.CalculateTransformation(renderer);
             BoundingBox fallbackBox = adapter.GetBoundingBox();
             Assert.Equal(-0.25f, fallbackBox.Minimum.X, 4);
             Assert.Equal(0.25f, fallbackBox.Maximum.X, 4);
 
             // Dual-model merged bounds, max LOD distance, and closest atomic raycast hit.
-            SceneStateService.Default.RegisterPickupTypeEntries(
+            sceneState.RegisterPickupTypeEntries(
                 tpikSource,
                 [new PickupTypeRenderEntry(typeHash, primaryModelId, pulseModelId, 1f, 0.5f, 0.25f)]);
 
@@ -431,7 +431,7 @@ public sealed class EvilHopGameplayDynamicsTests
         }
         finally
         {
-            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            sceneState.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 
@@ -474,7 +474,7 @@ public sealed class EvilHopGameplayDynamicsTests
         try
         {
             // Non-null models with empty geometry do not fall back to the 0.5-scaled cube (matching Draw and GetIntersectionPosition).
-            SceneStateService.Default.RegisterPickupTypeEntries(
+            sceneState.RegisterPickupTypeEntries(
                 tpikSource,
                 [new PickupTypeRenderEntry(typeHash, emptyPrimaryModelId, emptyPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
@@ -482,7 +482,7 @@ public sealed class EvilHopGameplayDynamicsTests
             Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(10f, 20f, 35f), new Vector3(0f, 0f, -1f))));
 
             // Null primary model paired with a valid pulse model uses the transformed pulse model bounds.
-            SceneStateService.Default.RegisterPickupTypeEntries(
+            sceneState.RegisterPickupTypeEntries(
                 tpikSource,
                 [new PickupTypeRenderEntry(typeHash, 0u, validPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
@@ -495,7 +495,7 @@ public sealed class EvilHopGameplayDynamicsTests
             Assert.Equal(36f, nullPrimaryPulseBox.Maximum.Z, 4);
 
             // Non-null empty primary model paired with a valid pulse model also uses the transformed pulse model bounds.
-            SceneStateService.Default.RegisterPickupTypeEntries(
+            sceneState.RegisterPickupTypeEntries(
                 tpikSource,
                 [new PickupTypeRenderEntry(typeHash, emptyPrimaryModelId, validPulseModelId, 0f, 0f, 0f)]);
             adapter.CalculateTransformation(renderer);
@@ -509,7 +509,7 @@ public sealed class EvilHopGameplayDynamicsTests
         }
         finally
         {
-            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            sceneState.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 

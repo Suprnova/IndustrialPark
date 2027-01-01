@@ -10,15 +10,20 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
 {
     private readonly AssetHost host;
     private readonly MovePointAsset mvpt;
+    private readonly SceneStateService sceneState;
     private BoundingSphere boundingSphere;
 
-    public EvilHopMvptRenderAdapter(AssetHost host, MovePointAsset mvpt)
+    public EvilHopMvptRenderAdapter(AssetHost host, MovePointAsset mvpt, SceneStateService sceneState = null)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.mvpt = mvpt ?? throw new ArgumentNullException(nameof(mvpt));
+        this.sceneState = sceneState;
     }
 
-    private bool DrawAsPoint => SceneStateService.Default.DrawMovePointsAsPoints || mvpt.ArenaRadius <= 0f;
+    private bool DrawAsPoint => (sceneState ?? SceneStateService.Default).DrawMovePointsAsPoints || mvpt.ArenaRadius <= 0f;
+
+    private bool ShouldDrawAsPoint(SharpRenderer renderer) =>
+        (sceneState ?? renderer?.SceneState ?? SceneStateService.Default).DrawMovePointsAsPoints || mvpt.ArenaRadius <= 0f;
 
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
@@ -28,7 +33,7 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         var position = new Vector3(mvpt.Position.X, mvpt.Position.Y, mvpt.Position.Z);
-        if (DrawAsPoint)
+        if (ShouldDrawAsPoint(renderer))
         {
             world = Matrix.RotationX(MathUtil.PiOverTwo) * Matrix.Translation(position + new Vector3(0f, 0.5f, 0f));
             boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.pyramidVertices, world);
@@ -47,7 +52,7 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
 
     public override void Draw(SharpRenderer renderer)
     {
-        if (DrawAsPoint)
+        if (ShouldDrawAsPoint(renderer))
             renderer.DrawPyramid(world, host.IsSelected, 1f, renderer.mvptColor);
         else
             renderer.DrawSphere(boundingSphere, host.IsSelected, renderer.mvptColor);
@@ -61,7 +66,7 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingSphere))
         {
-            return DrawAsPoint
+            return ShouldDrawAsPoint(renderer)
                 ? RenderGeometryMath.TriangleIntersection(ray, renderer?.pyramidTriangles, renderer?.pyramidVertices, world)
                 : RenderGeometryMath.TriangleIntersection(ray, renderer?.sphereTriangles, renderer?.sphereVertices, world);
         }

@@ -166,7 +166,14 @@ public interface IAssetTransformAdapterFactory
 
 public sealed class DefaultAssetTransformAdapterFactory : IAssetTransformAdapterFactory
 {
+    private readonly SceneStateService sceneState;
+
     public static DefaultAssetTransformAdapterFactory Instance { get; } = new();
+
+    public DefaultAssetTransformAdapterFactory(SceneStateService sceneState = null)
+    {
+        this.sceneState = sceneState;
+    }
 
     public IAssetTransformAdapter CreateTransformAdapter(AssetHost host)
     {
@@ -174,7 +181,7 @@ public sealed class DefaultAssetTransformAdapterFactory : IAssetTransformAdapter
             return null;
 
         return host.IsEvilHopBacked
-            ? EvilHopAssetTransformAdapter.Create(host)
+            ? EvilHopAssetTransformAdapter.Create(host, sceneState)
             : LegacyAssetTransformAdapter.Create(host);
     }
 }

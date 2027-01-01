@@ -80,7 +80,8 @@ public sealed class GizmoPlacementCalculator
         IAssetTransformAdapterFactory transformAdapterFactory = null)
     {
         this.renderContext = renderContext;
-        selectionState = new GizmoSelectionState(transformAdapterFactory);
+        selectionState = new GizmoSelectionState(
+            transformAdapterFactory ?? new DefaultAssetTransformAdapterFactory(renderContext?.SceneState));
         positionStrategy = new PositionGizmoPlacementStrategy(positionGizmos);
         rotationStrategy = new RotationGizmoPlacementStrategy(rotationGizmos);
         scaleStrategy = new ScaleGizmoPlacementStrategy(scaleGizmos);
