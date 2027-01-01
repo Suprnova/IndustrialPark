@@ -64,6 +64,7 @@ public static class TextureRefreshCoordinator
             return outcome;
         }
 
+        Exception commitError = null;
         try
         {
             clearTextures();
@@ -73,9 +74,20 @@ public static class TextureRefreshCoordinator
             if (outcome.Result?.Errors is { Count: > 0 } errors)
                 onDecodeErrors?.Invoke(errors);
         }
+        catch (Exception ex)
+        {
+            commitError = ex;
+        }
         finally
         {
             outcome.Result?.ReleaseBuffers();
+        }
+
+        if (commitError != null)
+        {
+            if (isDisposed?.Invoke() != true)
+                onError?.Invoke(commitError);
+            return outcome with { Error = commitError };
         }
 
         return outcome;

@@ -116,7 +116,10 @@ public partial class MainForm
             },
             exportSceneAsync: async ct =>
             {
-                SceneExportReferenceSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportReferenceSnapshot();
+                if (!TryGetLiveRendererAssets(out SharpRenderer activeRenderer))
+                    return false;
+
+                SceneExportReferenceSnapshot sceneSnapshot = activeRenderer.Assets.CaptureSceneExportReferenceSnapshot();
                 ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
                     "Export Scene",
                     (progress, token) => Task.FromResult(

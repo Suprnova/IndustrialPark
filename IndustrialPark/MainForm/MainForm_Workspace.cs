@@ -22,6 +22,38 @@ public partial class MainForm
     private Dictionary<ArchiveEditor, ToolStripMenuItem> ArchiveEditorMenuItems =>
         archiveEditorMenuItems ??= new Dictionary<ArchiveEditor, ToolStripMenuItem>();
 
+    internal static bool TryGetLiveRendererAssets(
+        bool formDisposed,
+        bool formDisposing,
+        SharpRenderer candidateRenderer,
+        out SharpRenderer activeRenderer)
+    {
+        if (EvaluateRendererAssetsReady(formDisposed, formDisposing, candidateRenderer))
+        {
+            activeRenderer = candidateRenderer;
+            return true;
+        }
+
+        activeRenderer = null;
+        return false;
+    }
+
+    private bool TryGetLiveRendererAssets(out SharpRenderer activeRenderer)
+    {
+        if (TryGetLiveRenderer(out SharpRenderer current) &&
+            TryGetLiveRendererAssets(IsDisposed, Disposing, current, out activeRenderer))
+            return true;
+
+        activeRenderer = null;
+        return false;
+    }
+
+    private void RecalculateLiveRendererMatrices()
+    {
+        if (TryGetLiveRendererAssets(out SharpRenderer activeRenderer))
+            activeRenderer.Assets.RecalculateAllMatrices(activeRenderer);
+    }
+
     private WorkspaceBatchCoordinator GetWorkspaceBatchCoordinator() =>
         workspaceBatchCoordinator ??= new WorkspaceBatchCoordinator(
             beginPauseMatrixRecalculation: () => Program.Renderer?.Assets.BeginPauseMatrixRecalculation(),
@@ -129,7 +161,7 @@ public partial class MainForm
             ae.ShowDrawn(this);
 
         if (recalculateMatrices)
-            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+            RecalculateLiveRendererMatrices();
     }
 
     public void EditorUpdate() => EditorUpdate(EditorUpdateKind.All);
@@ -387,7 +419,7 @@ public partial class MainForm
         var textures = ArchiveEditors.SelectMany(ae => ae.archive?.Assets.OfType<AssetRWTX>() ?? []).ToList();
         Program.TextureManager.ClearTextures();
         TextureConverter.SetupTextureDisplay(textures);
-        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        RecalculateLiveRendererMatrices();
     }
 
     public Task RefreshTexturesAndModelsAsync(CancellationToken cancellationToken = default)
@@ -402,8 +434,8 @@ public partial class MainForm
             (assets, ct) => TextureConverter.PreDecodeTexturesForDisplay(assets, ct),
             clearTextures: () => Program.TextureManager.ClearTextures(),
             uploadTextures: batch => TextureConverter.UploadPreDecodedTextures(batch),
-            recalculateMatrices: () => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer),
-            isDisposed: () => IsDisposed || Disposing,
+            recalculateMatrices: RecalculateLiveRendererMatrices,
+            isDisposed: () => IsDisposed || Disposing || !IsRendererLive,
             onDecodeErrors: errors =>
             {
                 string message = errors.Count == 1

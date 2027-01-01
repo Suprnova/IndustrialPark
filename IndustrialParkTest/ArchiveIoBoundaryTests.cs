@@ -249,20 +249,113 @@ public class ArchiveIoBoundaryTests
         PreDecodedTexture decodedTexture = CreateDummyPreDecodedTexture(1, "tex_a");
         var batch = new PreDecodedTextureBatch([decodedTexture], []);
         bool recalculated = false;
+        bool decodeErrorsInvoked = false;
+        Exception reportedError = null;
+        int onErrorCount = 0;
+        bool buffersReleasedBeforeOnError = false;
 
         using var ioCoordinator = new ArchiveIoCoordinator();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            TextureRefreshCoordinator.RefreshAsync(
-                ioCoordinator,
-                Array.Empty<AssetRWTX>(),
-                preDecode: (_, _) => batch,
-                clearTextures: () => { },
-                uploadTextures: _ => throw new InvalidOperationException("D3D upload failed"),
-                recalculateMatrices: () => recalculated = true,
-                cancellationToken: TestContext.Current.CancellationToken));
+        ArchiveIoOutcome<PreDecodedTextureBatch> outcome = await TextureRefreshCoordinator.RefreshAsync(
+            ioCoordinator,
+            Array.Empty<AssetRWTX>(),
+            preDecode: (_, _) => batch,
+            clearTextures: () => { },
+            uploadTextures: _ => throw new InvalidOperationException("D3D upload failed"),
+            recalculateMatrices: () => recalculated = true,
+            onDecodeErrors: _ => decodeErrorsInvoked = true,
+            onError: ex =>
+            {
+                onErrorCount++;
+                reportedError = ex;
+                buffersReleasedBeforeOnError = decodedTexture.Mipmaps == null && batch.Textures.Count == 0;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
 
+        Assert.True(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.False(outcome.Succeeded);
+        Assert.IsType<InvalidOperationException>(outcome.Error);
+        Assert.Same(outcome.Error, reportedError);
+        Assert.Equal(1, onErrorCount);
+        Assert.True(buffersReleasedBeforeOnError);
         Assert.False(recalculated);
+        Assert.False(decodeErrorsInvoked);
+        Assert.Null(decodedTexture.Mipmaps);
+        Assert.Empty(batch.Textures);
+    }
+
+    [Fact]
+    public async Task TextureRefreshCoordinator_CatchesRecalculateMatricesErrorReleasesBuffersAndInvokesOnErrorOnce()
+    {
+        PreDecodedTexture decodedTexture = CreateDummyPreDecodedTexture(1, "tex_a");
+        var batch = new PreDecodedTextureBatch(
+            [decodedTexture],
+            [new TextureDecodeError(2, "tex_bad", "decode failed")]);
+        bool decodeErrorsInvoked = false;
+        Exception reportedError = null;
+        int onErrorCount = 0;
+
+        using var ioCoordinator = new ArchiveIoCoordinator();
+
+        ArchiveIoOutcome<PreDecodedTextureBatch> outcome = await TextureRefreshCoordinator.RefreshAsync(
+            ioCoordinator,
+            Array.Empty<AssetRWTX>(),
+            preDecode: (_, _) => batch,
+            clearTextures: () => { },
+            uploadTextures: _ => { },
+            recalculateMatrices: () => throw new ObjectDisposedException("SharpRenderer"),
+            onDecodeErrors: _ => decodeErrorsInvoked = true,
+            onError: ex =>
+            {
+                onErrorCount++;
+                reportedError = ex;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.False(outcome.Succeeded);
+        Assert.IsType<ObjectDisposedException>(outcome.Error);
+        Assert.Same(outcome.Error, reportedError);
+        Assert.Equal(1, onErrorCount);
+        Assert.False(decodeErrorsInvoked);
+        Assert.Null(decodedTexture.Mipmaps);
+        Assert.Empty(batch.Textures);
+    }
+
+    [Fact]
+    public async Task TextureRefreshCoordinator_SuppressesOnErrorAndReleasesBuffersWhenCommitThrowsAfterDisposal()
+    {
+        PreDecodedTexture decodedTexture = CreateDummyPreDecodedTexture(1, "tex_a");
+        var batch = new PreDecodedTextureBatch([decodedTexture], []);
+        bool disposed = false;
+        bool recalculated = false;
+        bool onErrorCalled = false;
+
+        using var ioCoordinator = new ArchiveIoCoordinator();
+
+        ArchiveIoOutcome<PreDecodedTextureBatch> outcome = await TextureRefreshCoordinator.RefreshAsync(
+            ioCoordinator,
+            Array.Empty<AssetRWTX>(),
+            preDecode: (_, _) => batch,
+            clearTextures: () => { },
+            uploadTextures: _ =>
+            {
+                disposed = true;
+                throw new ObjectDisposedException("SharpRenderer");
+            },
+            recalculateMatrices: () => recalculated = true,
+            isDisposed: () => disposed,
+            onError: _ => onErrorCalled = true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.False(outcome.Succeeded);
+        Assert.IsType<ObjectDisposedException>(outcome.Error);
+        Assert.False(recalculated);
+        Assert.False(onErrorCalled);
         Assert.Null(decodedTexture.Mipmaps);
         Assert.Empty(batch.Textures);
     }
