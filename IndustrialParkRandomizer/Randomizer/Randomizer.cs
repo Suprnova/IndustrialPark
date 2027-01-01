@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -137,6 +138,7 @@ namespace IndustrialPark.Randomizer
             GameVersion? detectedGame = null;
             Platform? detectedPlatform = null;
             var unimportManifestCache = new UnimportManifestCache(UnimportManifestLoaderForTesting);
+            var importHipCache = new ImportHipCache(ImportHipLoaderForTesting);
 
             RandomizableArchive OpenHipFile(string hipPath, Func<AssetKind, bool> assetTypeFilter = null)
             {
@@ -165,7 +167,7 @@ namespace IndustrialPark.Randomizer
                         detectedPlatform = resolved;
                         return resolved;
                     }
-                }, random, host.EditorFilesFolder, unimportManifestCache);
+                }, random, host.EditorFilesFolder, unimportManifestCache, importHipCache);
                 OnArchiveOpenedForTesting?.Invoke(archive);
                 return archive;
             }
@@ -287,6 +289,9 @@ namespace IndustrialPark.Randomizer
 
         [JsonIgnore]
         internal Func<string, IReadOnlyList<AssetManifestEntry>> UnimportManifestLoaderForTesting { get; set; }
+
+        [JsonIgnore]
+        internal Func<string, GameVersion?, ArchiveContainer> ImportHipLoaderForTesting { get; set; }
 
         [JsonIgnore]
         public string INI { get; private set; }

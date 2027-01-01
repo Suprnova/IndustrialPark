@@ -34,6 +34,7 @@ namespace IndustrialPark.Randomizer
         internal string EditorFilesFolderInternal => editorFilesFolder;
         internal Random RandomInternal => random;
         internal UnimportManifestCache UnimportManifestCacheInternal => unimportManifestCache;
+        internal ImportHipCache ImportHipCacheInternal => importHipCache;
         internal IEnumerable<AssetHost> RawHostsInternal => assetRepository.Hosts;
 
         public AssetHost GetAssetHost(uint assetId)
