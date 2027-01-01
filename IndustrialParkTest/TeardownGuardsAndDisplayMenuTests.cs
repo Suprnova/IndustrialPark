@@ -463,6 +463,40 @@ public class TeardownGuardsAndDisplayMenuTests
     }
 
     [Fact]
+    public void MainForm_TryGetLiveRendererAssets_GuardsNullDisposedNullAssetsAndLiveStates()
+    {
+        var disposedRenderer = CreateRenderer(disposed: true, hasAssets: true);
+        var noAssetsRenderer = CreateRenderer(disposed: false, hasAssets: false);
+        var deviceLostWithAssetsRenderer = CreateRenderer(disposed: false, deviceLost: true, hasAssets: true);
+        var readyRenderer = CreateRenderer(disposed: false, deviceLost: false, hasAssets: true);
+
+        // Null renderer
+        Assert.False(MainForm.TryGetLiveRendererAssets(false, false, null, out SharpRenderer activeRenderer));
+        Assert.Null(activeRenderer);
+
+        // Disposed renderer
+        Assert.False(MainForm.TryGetLiveRendererAssets(false, false, disposedRenderer, out activeRenderer));
+        Assert.Null(activeRenderer);
+
+        // Live renderer with null Assets
+        Assert.False(MainForm.TryGetLiveRendererAssets(false, false, noAssetsRenderer, out activeRenderer));
+        Assert.Null(activeRenderer);
+
+        // Disposed or disposing form blocks even when renderer and Assets are live
+        Assert.False(MainForm.TryGetLiveRendererAssets(true, false, readyRenderer, out activeRenderer));
+        Assert.Null(activeRenderer);
+        Assert.False(MainForm.TryGetLiveRendererAssets(false, true, readyRenderer, out activeRenderer));
+        Assert.Null(activeRenderer);
+
+        // Live renderer with Assets succeeds (including during transient device loss)
+        Assert.True(MainForm.TryGetLiveRendererAssets(false, false, deviceLostWithAssetsRenderer, out activeRenderer));
+        Assert.Same(deviceLostWithAssetsRenderer, activeRenderer);
+
+        Assert.True(MainForm.TryGetLiveRendererAssets(false, false, readyRenderer, out activeRenderer));
+        Assert.Same(readyRenderer, activeRenderer);
+    }
+
+    [Fact]
     public void MainForm_TryPickAndApplyRendererColorCore_GuardsPreAndPostModalStateAndPassesOwner()
     {
         var ownerWindow = new StubWindow(new IntPtr(777));
