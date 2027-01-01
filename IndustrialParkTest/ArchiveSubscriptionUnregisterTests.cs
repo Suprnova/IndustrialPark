@@ -97,7 +97,7 @@ public sealed class ArchiveSubscriptionUnregisterTests
         public SharpDevice Device => null;
         public ShaderResourceView WhiteDefault => null;
         public ITextureProvider TextureProvider => null;
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone => null;
         public SharpMesh Pyramid => null;
         public SharpMesh Torus => null;

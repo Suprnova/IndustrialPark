@@ -90,7 +90,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         public SharpDevice Device { get; set; }
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
-        public AssetFOG Fog { get; set; }
         public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }

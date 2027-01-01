@@ -49,7 +49,6 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     SharpDevice IRenderContext.Device => device;
     ShaderResourceView IRenderContext.WhiteDefault => whiteDefault;
     public ITextureProvider TextureProvider => textureProvider;
-    AssetFOG IRenderContext.Fog { get => Fog; set => Fog = value; }
     SceneFogState? IRenderContext.ActiveFogState { get => ActiveFogState; set => ActiveFogState = value; }
     SharpMesh IRenderContext.Cone => Cone;
     SharpMesh IRenderContext.Pyramid => Pyramid;
@@ -391,22 +390,7 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     public bool WireframeWidgets = false;
     public float WidgetAlpha;
 
-    private AssetFOG _fog;
     private SceneFogState? _activeFogState;
-
-    public AssetFOG Fog
-    {
-        get => _fog;
-        set
-        {
-            _fog = value;
-            _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
-            if (value != null)
-                backgroundColor = new Color4(value.BackgroundColor.ToVector4());
-            else
-                backgroundColor = defaultBackgroundColor;
-        }
-    }
 
     public SceneFogState? ActiveFogState
     {
@@ -414,17 +398,9 @@ public partial class SharpRenderer : IRenderContext, IDisposable
         set
         {
             _activeFogState = value;
-            if (!value.HasValue)
-            {
-                _fog = null;
-                backgroundColor = defaultBackgroundColor;
-            }
-            else
-            {
-                if (_fog != null && _fog.assetID != value.Value.AssetID)
-                    _fog = null;
-                backgroundColor = new Color4(value.Value.BackgroundColor);
-            }
+            backgroundColor = value.HasValue
+                ? new Color4(value.Value.BackgroundColor)
+                : defaultBackgroundColor;
         }
     }
 

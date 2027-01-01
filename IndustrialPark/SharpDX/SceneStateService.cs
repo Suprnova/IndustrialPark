@@ -102,24 +102,17 @@ public sealed class SceneStateService : IPickupTableLookup
         set => lightKits.ActiveLightKitState = value;
     }
 
-    public AssetFOG ActiveFog
-    {
-        get => fogs.ActiveFog;
-        set => fogs.ActiveFog = value;
-    }
-
     public SceneFogState? ActiveFogState
     {
         get => fogs.ActiveFogState;
         set => fogs.ActiveFogState = value;
     }
 
-    internal (AssetFOG ActiveFog, SceneFogState? ActiveFogState) GetActiveFogSnapshot() =>
-        fogs.GetActiveFogSnapshot();
-
     public bool RenderBasedOnLodt { get; set; }
     public bool RenderBasedOnPipt { get; set; } = true;
     public bool DrawMovePointsAsPoints { get; set; }
+    public bool DrawOnlyFirstMinf { get; set; }
+    public float CameraWidgetDrawMinDistance { get; set; } = 0.5f;
 
     public uint RingModelAssetId
     {
@@ -229,11 +222,7 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public void ClearActiveLightKit() => lightKits.ClearActiveLightKit();
 
-    public void AddFog(AssetFOG fog) => fogs.AddFog(fog);
-
     public void AddFog(SceneFogState fog) => fogs.AddFog(fog);
-
-    public void RemoveFog(AssetFOG fog) => fogs.RemoveFog(fog);
 
     public void RemoveFog(uint assetId) => fogs.RemoveFog(assetId);
 

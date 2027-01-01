@@ -394,10 +394,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         internal static Matrix DetectionVolumeWorld(Vector3 position, float yaw, float radius, float height, float offset) =>
             Matrix.Scaling(Math.Abs(radius), height, Math.Abs(radius))
             * Matrix.RotationY(yaw)

@@ -137,9 +137,11 @@ public class Phase2NonEntityDecouplingTests
         var scene = new SceneStateService();
 
         Assert.Null(scene.SceneLightKit);
-        Assert.Null(scene.ActiveFog);
+        Assert.Null(scene.ActiveFogState);
         Assert.False(scene.RenderBasedOnLodt);
         Assert.True(scene.RenderBasedOnPipt);
+        Assert.False(scene.DrawOnlyFirstMinf);
+        Assert.Equal(0.5f, scene.CameraWidgetDrawMinDistance);
         Assert.Equal(SharpRenderer.DefaultLODTDistance, scene.GetMaxDistance(0xDEADu));
 
         // LightKit stack
@@ -155,15 +157,15 @@ public class Phase2NonEntityDecouplingTests
         Assert.Null(scene.SceneLightKit);
 
         // Fog stack
-        var fog1 = Uninitialized<AssetFOG>(0x201);
-        var fog2 = Uninitialized<AssetFOG>(0x202);
+        var fog1 = SceneFogState.FromLegacy(Uninitialized<AssetFOG>(0x201));
+        var fog2 = SceneFogState.FromLegacy(Uninitialized<AssetFOG>(0x202));
         scene.AddFog(fog1);
         scene.AddFog(fog2);
-        Assert.Same(fog2, scene.ActiveFog);
-        scene.RemoveFog(fog2);
-        Assert.Same(fog1, scene.ActiveFog);
-        scene.RemoveFog(fog1);
-        Assert.Null(scene.ActiveFog);
+        Assert.Equal(fog2, scene.ActiveFogState);
+        scene.RemoveFog(fog2.AssetID);
+        Assert.Equal(fog1, scene.ActiveFogState);
+        scene.RemoveFog(fog1.AssetID);
+        Assert.Null(scene.ActiveFogState);
 
         // PICK table
         var pickEntries = new[]
@@ -289,7 +291,7 @@ public class Phase2NonEntityDecouplingTests
         archive.AddNewAsset(cam, layer);
 
         Assert.Same(lkit, renderer.SceneState.SceneLightKit);
-        Assert.Same(fog, renderer.SceneState.ActiveFog);
+        Assert.Equal(SceneFogState.FromLegacy(fog), renderer.SceneState.ActiveFogState);
         Assert.True(renderer.SceneState.TryGetPickupModel(0x5555u, out uint resolvedPickupModel));
         Assert.Equal(0x6666u, resolvedPickupModel);
         Assert.Equal(123.0f, renderer.SceneState.GetMaxDistance(0x6666u));
@@ -302,7 +304,7 @@ public class Phase2NonEntityDecouplingTests
         archive.RemoveAsset(cam.assetID);
 
         Assert.Null(renderer.SceneState.SceneLightKit);
-        Assert.Null(renderer.SceneState.ActiveFog);
+        Assert.Null(renderer.SceneState.ActiveFogState);
         Assert.False(renderer.SceneState.TryGetPickupModel(0x5555u, out _));
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(0x6666u));
         Assert.Equal(1, gpuHandle.DisposeCount);

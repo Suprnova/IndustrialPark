@@ -111,7 +111,7 @@ internal sealed class MinfModelAdapterCache
             bool noneDrawn = true;
             if (references != null && referenceCount > 0)
             {
-                if (AssetMINF.drawOnlyFirst || referenceCount == 1)
+                if ((renderer?.SceneState ?? SceneStateService.Default).DrawOnlyFirstMinf || referenceCount == 1)
                 {
                     var modelAdapter = ResolvePrimary(renderer?.Assets, getModelId(references, 0));
                     if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
@@ -229,7 +229,7 @@ internal sealed class MinfModelAdapterCache
             if (!added)
                 return 0;
 
-            if (AssetMINF.drawOnlyFirst || referenceCount == 1)
+            if ((renderer?.SceneState ?? SceneStateService.Default).DrawOnlyFirstMinf || referenceCount == 1)
                 return ResolvePrimary(renderer?.Assets, getModelId(references, 0))?.GetDrawPasses(renderer, visited) ?? 0;
 
             ulong passes = 0;

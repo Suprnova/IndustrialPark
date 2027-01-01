@@ -290,9 +290,6 @@ public class AssetMINF : Asset
     [Browsable(false)]
     public string fileNameWithoutExtension => assetName.Replace(".MINF", "");
 
-
-    public static bool drawOnlyFirst = false;
-
     [Browsable(false)]
     public Matrix TransformMatrix { get; private set; }
 

@@ -573,9 +573,18 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal(25f, state.StartDistance);
         Assert.Equal(250f, state.EndDistance);
 
-        var legacyFogHost = AssetHost.FromLegacy(new AssetFOG("L_FOG"), Platform.GameCube);
-        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyFogHost, out _));
-        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState(null, out _));
+        var legacyFog = new AssetFOG("L_FOG")
+        {
+            StartDistance = 12f,
+            EndDistance = 120f
+        };
+        var legacyFogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
+        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyFogHost, out var legacyState));
+        Assert.Equal(SceneFogState.FromLegacy(legacyFog), legacyState);
+        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyFog, out var directLegacyState));
+        Assert.Equal(SceneFogState.FromLegacy(legacyFog), directLegacyState);
+        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState((AssetHost)null, out _));
+        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState((IndustrialPark.Assets.Asset)null, out _));
     }
 
     [Fact]

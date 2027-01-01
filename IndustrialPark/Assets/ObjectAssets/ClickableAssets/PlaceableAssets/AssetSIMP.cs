@@ -143,9 +143,5 @@ namespace IndustrialPark.Assets
             writer.Write((short)0);
             SerializeLinks(writer);
         }
-
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
     }
 }

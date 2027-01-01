@@ -20,7 +20,7 @@ public class RendererAndGizmoBoundaryTests
         public SharpDevice Device { get; set; }
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
 
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
@@ -219,10 +219,11 @@ public class RendererAndGizmoBoundaryTests
         Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
 
         var fog = new AssetFOG("boundary_fog");
-        assetRenderer.AddToRenderableFOGs(fog);
-        Assert.Same(fog, renderContext.Fog);
+        var fogState = SceneFogState.FromLegacy(fog);
+        assetRenderer.AddToRenderableFOGs(fogState);
+        Assert.Equal(fogState, renderContext.ActiveFogState);
 
-        assetRenderer.RemoveFromRenderableFOGs(fog);
-        Assert.Null(renderContext.Fog);
+        assetRenderer.RemoveFromRenderableFOGs(fog.assetID);
+        Assert.Null(renderContext.ActiveFogState);
     }
 }

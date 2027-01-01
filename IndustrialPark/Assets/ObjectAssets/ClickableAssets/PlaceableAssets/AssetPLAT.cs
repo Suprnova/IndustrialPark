@@ -268,10 +268,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         [Category(categoryNamePlacement)]
         public override AssetSingle PositionX
         {

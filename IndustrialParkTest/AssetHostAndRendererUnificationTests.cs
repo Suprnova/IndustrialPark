@@ -72,7 +72,7 @@ public sealed class AssetHostAndRendererUnificationTests
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
         public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
 
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }

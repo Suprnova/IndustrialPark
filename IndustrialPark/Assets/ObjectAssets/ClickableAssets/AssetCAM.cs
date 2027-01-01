@@ -274,8 +274,6 @@ public class AssetCAM : BaseAsset, IPositionableAsset
             new Vector3(NormalizedForwardX, NormalizedForwardY, NormalizedForwardZ),
             new Vector3(NormalizedUpX, NormalizedUpY, NormalizedUpZ));
 
-    public static float CameraWidgetDrawMinDistance = 0.5f;
-
     public void SetPosition(Vector3 position)
     {
         PositionX = position.X;

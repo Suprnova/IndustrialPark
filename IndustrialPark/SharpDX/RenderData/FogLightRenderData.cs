@@ -120,13 +120,6 @@ public struct FrameLightingData
         return (r, g, b);
     }
 
-    public static FrameLightingData Create(AssetFOG fog, bool fogDontRender, AssetLKIT sceneLightKit, bool lightKitDontRender) =>
-        Create(
-            fog != null ? SceneFogState.FromLegacy(fog) : null,
-            fogDontRender,
-            sceneLightKit != null ? SceneLightKitState.FromLegacy(sceneLightKit) : null,
-            lightKitDontRender);
-
     public static FrameLightingData Create(SceneFogState? fog, bool fogDontRender, SceneLightKitState sceneLightKit, bool lightKitDontRender)
     {
         float fogStart = fog?.StartDistance ?? 0f;

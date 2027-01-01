@@ -39,7 +39,7 @@ public class AssetRendererAndTextureBatchTests
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
         public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
 
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
@@ -1516,7 +1516,7 @@ public class AssetRendererAndTextureBatchTests
         public ITextureProvider TextureProvider { get; set; }
         public ModelMeshRegistry Registry { get; } = new();
         public ISet<SharpMesh> TrackedMeshes => Registry;
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
         public SharpMesh Torus { get; set; }

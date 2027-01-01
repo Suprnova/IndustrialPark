@@ -28,7 +28,6 @@ public class EvilHopRenderAndSceneAdapterTests
         public SharpDevice Device { get; set; }
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
-        public AssetFOG Fog { get; set; }
         public SceneFogState? ActiveFogState { get; set; }
 
         public SharpMesh Cone { get; set; }
@@ -444,7 +443,7 @@ public class EvilHopRenderAndSceneAdapterTests
     [Fact]
     public void MinfModelResourceAdapters_MultiNodeAndMixedCycles_DoNotOverflow()
     {
-        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var assetRenderer = new AssetRenderer(sceneState: new SceneStateService()) { PauseMatrixRecalculation = true };
         var sharpRenderer = new SharpRenderer(assetRenderer);
 
         // Legacy 2-node cycle: L1 -> L2 -> L1
@@ -472,36 +471,28 @@ public class EvilHopRenderAndSceneAdapterTests
         assetRenderer.AddModelAdapter(indirectMinf);
         assetRenderer.AddModelAdapter(indirectBridge);
 
-        bool prevDrawOnlyFirst = AssetMINF.drawOnlyFirst;
-        try
+        foreach (bool drawOnlyFirst in new[] { true, false })
         {
-            foreach (bool drawOnlyFirst in new[] { true, false })
+            sharpRenderer.SceneState.DrawOnlyFirstMinf = drawOnlyFirst;
+            foreach (IModelResourceAdapter adapter in new IModelResourceAdapter[] { legacyA, evilA, mixedLegacy, mixedEvil })
             {
-                AssetMINF.drawOnlyFirst = drawOnlyFirst;
-                foreach (IModelResourceAdapter adapter in new IModelResourceAdapter[] { legacyA, evilA, mixedLegacy, mixedEvil })
-                {
-                    adapter.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-                    Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
-                    Assert.Null(assetRenderer.GetModelFromRenderingDictionary(adapter.AssetID));
-                    Assert.True(adapter.SpecialBlendMode(sharpRenderer));
-                    Assert.Null(adapter.ResolveExportableModl(assetRenderer));
-                }
+                adapter.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+                Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
+                Assert.Null(assetRenderer.GetModelFromRenderingDictionary(adapter.AssetID));
+                Assert.True(adapter.SpecialBlendMode(sharpRenderer));
+                Assert.Null(adapter.ResolveExportableModl(assetRenderer));
             }
+        }
 
-            Assert.Null(indirectMinf.GetRenderWareModelFile(assetRenderer));
-            Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectMinf.AssetID));
-            Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectBridge.AssetID));
-        }
-        finally
-        {
-            AssetMINF.drawOnlyFirst = prevDrawOnlyFirst;
-        }
+        Assert.Null(indirectMinf.GetRenderWareModelFile(assetRenderer));
+        Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectMinf.AssetID));
+        Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectBridge.AssetID));
     }
 
     [Fact]
     public void MinfModelResourceAdapters_SharedNonCyclicDiamondAndPartialCycle_DrawAndResolveNormally()
     {
-        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var assetRenderer = new AssetRenderer(sceneState: new SceneStateService()) { PauseMatrixRecalculation = true };
         var sharpRenderer = new SharpRenderer(assetRenderer);
 
         var rwModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
@@ -532,37 +523,29 @@ public class EvilHopRenderAndSceneAdapterTests
         assetRenderer.AddModelAdapter(evilDiamond);
         assetRenderer.AddModelAdapter(evilPartialCycle);
 
-        bool prevDrawOnlyFirst = AssetMINF.drawOnlyFirst;
-        try
-        {
-            AssetMINF.drawOnlyFirst = false;
+        sharpRenderer.SceneState.DrawOnlyFirstMinf = false;
 
-            legacyDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            Assert.Equal(2, leaf.DrawCalls);
+        legacyDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+        Assert.Equal(2, leaf.DrawCalls);
 
-            legacyDuplicateBranch.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            Assert.Equal(4, leaf.DrawCalls);
+        legacyDuplicateBranch.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+        Assert.Equal(4, leaf.DrawCalls);
 
-            legacyPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            Assert.Equal(5, leaf.DrawCalls);
+        legacyPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+        Assert.Equal(5, leaf.DrawCalls);
 
-            evilDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            Assert.Equal(7, leaf.DrawCalls);
+        evilDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+        Assert.Equal(7, leaf.DrawCalls);
 
-            evilPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
-            Assert.Equal(8, leaf.DrawCalls);
+        evilPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+        Assert.Equal(8, leaf.DrawCalls);
 
-            Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(legacyDiamond.AssetID));
-            Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(evilDiamond.AssetID));
-            Assert.Same(modl, legacyDiamond.ResolveExportableModl(assetRenderer));
-            Assert.Same(modl, evilDiamond.ResolveExportableModl(assetRenderer));
-            Assert.False(legacyDiamond.SpecialBlendMode(sharpRenderer));
-            Assert.False(evilDiamond.SpecialBlendMode(sharpRenderer));
-        }
-        finally
-        {
-            AssetMINF.drawOnlyFirst = prevDrawOnlyFirst;
-        }
+        Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(legacyDiamond.AssetID));
+        Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(evilDiamond.AssetID));
+        Assert.Same(modl, legacyDiamond.ResolveExportableModl(assetRenderer));
+        Assert.Same(modl, evilDiamond.ResolveExportableModl(assetRenderer));
+        Assert.False(legacyDiamond.SpecialBlendMode(sharpRenderer));
+        Assert.False(evilDiamond.SpecialBlendMode(sharpRenderer));
     }
 
     [Theory]
@@ -817,7 +800,7 @@ public class EvilHopRenderAndSceneAdapterTests
         });
 
         var legacyStateService = new SceneStateService();
-        legacyStateService.AddFog(legacyFog);
+        legacyStateService.AddFog(SceneFogState.FromLegacy(legacyFog));
         legacyStateService.AddLightKit(legacyLkit);
 
         var evilStateService = new SceneStateService();
@@ -825,9 +808,9 @@ public class EvilHopRenderAndSceneAdapterTests
         evilStateService.AddLightKit(EvilHopLkitSceneDescriptor.CreateState(0x30000001u, evilLkit));
 
         FrameLightingData legacyLighting = FrameLightingData.Create(
-            legacyStateService.ActiveFog,
+            legacyStateService.ActiveFogState,
             fogDontRender: false,
-            legacyStateService.SceneLightKit,
+            legacyStateService.ActiveLightKitState,
             lightKitDontRender: false);
 
         FrameLightingData evilLighting = FrameLightingData.Create(
@@ -1072,7 +1055,6 @@ public class EvilHopRenderAndSceneAdapterTests
         var fogHost = AssetHost.FromEvilHop(fog, GameVersion.BFBB, Platform.GameCube);
         archive.AddNewAssetHost(fogHost, 0);
 
-        Assert.Null(renderContext.Fog);
         Assert.True(renderContext.ActiveFogState.HasValue);
         Assert.Equal(fogHost.AssetID, renderContext.ActiveFogState.Value.AssetID);
 

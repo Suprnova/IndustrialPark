@@ -209,7 +209,7 @@ public sealed class CamRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
             cam.isInvisible,
             IsAssetHidden(renderer, AssetType.Camera),
             ref boundingBox,
-            AssetCAM.CameraWidgetDrawMinDistance);
+            (renderer?.SceneState ?? SceneStateService.Default).CameraWidgetDrawMinDistance);
 
     public override void Draw(SharpRenderer renderer)
     {

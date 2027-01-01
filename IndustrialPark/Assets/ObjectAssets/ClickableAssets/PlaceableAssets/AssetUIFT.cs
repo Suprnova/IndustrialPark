@@ -103,10 +103,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static new bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         public void ReleaseGpuResources()
         {
         }

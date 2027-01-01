@@ -165,8 +165,6 @@ public class SharpDxFixesTests
         {
             Model = modelId;
         }
-
-        public override bool DontRender => false;
     }
 
     [Fact]

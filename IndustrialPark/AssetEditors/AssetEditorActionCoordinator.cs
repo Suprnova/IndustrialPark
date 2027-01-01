@@ -362,6 +362,24 @@ public static class AssetEditorActionCoordinator
             return true;
         }
 
+        if (host?.LegacyAsset is AssetFOG legacyFog)
+        {
+            state = SceneFogState.FromLegacy(legacyFog);
+            return true;
+        }
+
+        state = default;
+        return false;
+    }
+
+    public static bool TryCreateFogPreviewState(Asset legacyAsset, out SceneFogState state)
+    {
+        if (legacyAsset is AssetFOG legacyFog)
+        {
+            state = SceneFogState.FromLegacy(legacyFog);
+            return true;
+        }
+
         state = default;
         return false;
     }

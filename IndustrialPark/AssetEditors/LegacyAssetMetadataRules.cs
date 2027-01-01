@@ -127,7 +127,6 @@ internal static class LegacyAssetMetadataRules
         });
         registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorRGBA), new PropertyMetadataOverride { Category = EntityColorCategory });
         registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorAlphaSpeed), new PropertyMetadataOverride { Category = EntityColorCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.DontRender), new PropertyMetadataOverride { IsBrowsable = false });
 
         // AssetWithMotion
         registry.RegisterProperty(typeof(AssetWithMotion), nameof(AssetWithMotion.MotionDescriptor), new PropertyMetadataOverride { Category = "\tMotion", DisplayName = "Motion" });

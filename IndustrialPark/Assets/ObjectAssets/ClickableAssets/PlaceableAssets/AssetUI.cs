@@ -121,8 +121,4 @@ public class AssetUI : EntityAsset
         writer.Write(TextCoordBottomLeftX);
         writer.Write(TextCoordBottomLeftY);
     }
-
-    public static bool dontRender = false;
-
-    public override bool DontRender => dontRender;
 }

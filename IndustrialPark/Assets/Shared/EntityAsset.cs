@@ -223,8 +223,6 @@ namespace IndustrialPark.Assets
             writer.Write(Animation);
         }
 
-        public abstract bool DontRender { get; }
-
         public static bool movementPreview
         {
             get => EntityRenderAdapter.MovementPreview;

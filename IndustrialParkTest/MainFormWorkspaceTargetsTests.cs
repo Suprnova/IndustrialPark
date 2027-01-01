@@ -283,10 +283,12 @@ public class MainFormWorkspaceTargetsTests
         MainForm form = CreateUninitializedMainForm(renderer);
         using var lodtItem = new ToolStripMenuItem();
         using var piptItem = new ToolStripMenuItem();
+        using var minfItem = new ToolStripMenuItem();
         using var wireframeItem = new ToolStripMenuItem();
         using var fogItem = new ToolStripMenuItem();
         SetPrivateField(form, "useLODTForRenderingToolStripMenuItem", lodtItem);
         SetPrivateField(form, "usePIPTForRenderingToolStripMenuItem", piptItem);
+        SetPrivateField(form, "drawOnlyFirstMINFReferenceToolStripMenuItem", minfItem);
         SetPrivateField(form, "wireframeWidgetsToolStripMenuItem", wireframeItem);
         SetPrivateField(form, "fogToolStripMenuItem", fogItem);
 
@@ -294,6 +296,7 @@ public class MainFormWorkspaceTargetsTests
 
         target.RenderBasedOnLodt = true;
         target.RenderBasedOnPipt = false;
+        target.DrawOnlyFirstMinf = true;
         target.WireframeWidgets = true;
         target.Fog = false;
         target.Colors = RendererColors.Classic;
@@ -307,6 +310,10 @@ public class MainFormWorkspaceTargetsTests
         Assert.False(target.RenderBasedOnPipt);
         Assert.False(renderer.SceneState.RenderBasedOnPipt);
         Assert.False(piptItem.Checked);
+
+        Assert.True(target.DrawOnlyFirstMinf);
+        Assert.True(renderer.SceneState.DrawOnlyFirstMinf);
+        Assert.True(minfItem.Checked);
 
         Assert.True(target.WireframeWidgets);
         Assert.True(renderer.WireframeWidgets);

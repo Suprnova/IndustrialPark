@@ -557,7 +557,7 @@ public class PipelineStateCacheTests
         public ShaderResourceView WhiteDefault { get; } = whiteDefault;
         public ITextureProvider TextureProvider => null;
         public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
-        public IndustrialPark.Assets.AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone => null;
         public SharpMesh Pyramid => null;
         public SharpMesh Torus => null;
