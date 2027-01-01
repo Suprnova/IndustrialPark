@@ -126,7 +126,7 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = ModelExportAndCollisionCoordinator.BuildExportDialogFilter(format),
             };
 
-            if (a.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(a) != DialogResult.OK)
                 return;
 
             if (!CanContinueModalAction(context, requireArchive: context.ExpectedArchive != null))
@@ -280,7 +280,7 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = GetImportFilter(),
             };
 
-            if (openFile.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(openFile) != DialogResult.OK)
                 return;
 
             if (!CanContinueModalAction(context, requireArchive: true) || context.ExpectedArchive is not Archive importArchive)

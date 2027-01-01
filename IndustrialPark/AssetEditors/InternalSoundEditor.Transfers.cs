@@ -38,7 +38,7 @@ namespace IndustrialPark.ArchiveEditors
             EditorModalContext context = CaptureModalContext();
 
             using OpenFileDialog openFileDialog = new() { Title = "Select your audio file (GameCube DSP, GameCube FSB3, XBOX PCM, PS2 VAG)" };
-            if (openFileDialog.ShowDialog(this) != DialogResult.OK || !CanContinueTransfer(context))
+            if (ShowModalDialog(openFileDialog) != DialogResult.OK || !CanContinueTransfer(context))
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -69,7 +69,7 @@ namespace IndustrialPark.ArchiveEditors
                 FileName = asset.assetName + SoundEditorCoordinator.GetRawExportExtension(asset.game, archiveEditor.archive.Platform),
                 Filter = "All files|*"
             };
-            if (saveFileDialog.ShowDialog(this) != DialogResult.OK || !CanContinueTransfer(context))
+            if (ShowModalDialog(saveFileDialog) != DialogResult.OK || !CanContinueTransfer(context))
                 return;
 
             string fileName = saveFileDialog.FileName;
@@ -98,7 +98,7 @@ namespace IndustrialPark.ArchiveEditors
             EditorModalContext context = CaptureModalContext();
 
             using SaveFileDialog saveFileDialog = new() { FileName = asset.assetName + ".wav", Filter = "WAV files|*.wav" };
-            if (saveFileDialog.ShowDialog(this) != DialogResult.OK || !CanContinueTransfer(context))
+            if (ShowModalDialog(saveFileDialog) != DialogResult.OK || !CanContinueTransfer(context))
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread() || !CanContinueTransfer(context))
@@ -169,7 +169,7 @@ namespace IndustrialPark.ArchiveEditors
             EditorModalContext context = CaptureModalContext();
 
             using OpenFileDialog openFileDialog = new() { Title = "Select your JAW data file" };
-            if (openFileDialog.ShowDialog(this) != DialogResult.OK || !CanContinueTransfer(context))
+            if (ShowModalDialog(openFileDialog) != DialogResult.OK || !CanContinueTransfer(context))
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -217,7 +217,7 @@ namespace IndustrialPark.ArchiveEditors
                 Title = "Select your audio file"
             };
 
-            if (openFileDialog.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(openFileDialog) != DialogResult.OK)
                 return;
 
             if (!CanContinueTransfer(context))

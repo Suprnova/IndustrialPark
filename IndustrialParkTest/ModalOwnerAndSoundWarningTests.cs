@@ -31,6 +31,8 @@ public class ModalOwnerAndSoundWarningTests
         public IntPtr Handle => throw new ObjectDisposedException(nameof(ThrowingWindow));
     }
 
+    private sealed class TestModalInternalEditor(IndustrialPark.Assets.Asset asset) : InternalEditor(asset, archiveEditor: null);
+
     #region ModalOwnerResolver
 
     [Fact]
@@ -87,6 +89,155 @@ public class ModalOwnerAndSoundWarningTests
                 Assert.Equal(DialogResult.OK, IndustrialPark.MessageBox.Show(disposedForm, "disposed fallback"));
                 Assert.Same(liveForm, capturedOwner);
             }
+        });
+    }
+
+    [Fact]
+    public void ModalOwnerResolver_UnwrapsDockedFormsAndNestedChildControls_ToLiveTopLevelHost()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            var tabControl = new TabControl();
+            var tabPage = new TabPage("Docked");
+            using var dockedForm = new Form
+            {
+                TopLevel = false,
+                FormBorderStyle = FormBorderStyle.None,
+                Dock = DockStyle.Fill,
+            };
+            var innerPanel = new Panel();
+            var nestedButton = new Button();
+
+            innerPanel.Controls.Add(nestedButton);
+            dockedForm.Controls.Add(innerPanel);
+            tabPage.Controls.Add(dockedForm);
+            tabControl.TabPages.Add(tabPage);
+            hostForm.Controls.Add(tabControl);
+
+            var activeFallback = new StubWindow(new IntPtr(501));
+            var mainFallback = new StubWindow(new IntPtr(502));
+
+            Assert.Same(hostForm, ModalOwnerResolver.Resolve(dockedForm, () => activeFallback, () => mainFallback));
+            Assert.Same(hostForm, ModalOwnerResolver.Resolve(nestedButton, () => activeFallback, () => mainFallback));
+            Assert.Same(hostForm, ModalOwnerResolver.Resolve(innerPanel, () => activeFallback, () => mainFallback));
+
+            // Undocked top-level Form is retained directly.
+            using var floatingForm = new Form();
+            Assert.True(floatingForm.TopLevel);
+            Assert.Same(floatingForm, ModalOwnerResolver.Resolve(floatingForm, () => activeFallback, () => mainFallback));
+
+            // Hidden enclosing top-level host with a visible Owner unwraps to that visible Owner.
+            using var visibleOwner = new Form { ShowInTaskbar = false };
+            visibleOwner.Show();
+            hostForm.Owner = visibleOwner;
+            Assert.False(hostForm.Visible);
+            Assert.Same(visibleOwner, ModalOwnerResolver.Resolve(dockedForm, () => activeFallback, () => mainFallback));
+        });
+    }
+
+    [Fact]
+    public void ModalOwnerResolver_RejectsUnparentedNonTopLevelControlsAndDisposedHost_WithOrderedFallback()
+    {
+        RunOnSta(() =>
+        {
+            using var unparentedDockedForm = new Form { TopLevel = false };
+            using var unparentedPanel = new Panel();
+            var activeFallback = new StubWindow(new IntPtr(601));
+            var mainFallback = new StubWindow(new IntPtr(602));
+
+            // Unparented TopLevel=false form falls back to active, then main, then null.
+            Assert.Same(activeFallback, ModalOwnerResolver.Resolve(unparentedDockedForm, () => activeFallback, () => mainFallback));
+            Assert.Same(mainFallback, ModalOwnerResolver.Resolve(unparentedDockedForm, () => null, () => mainFallback));
+            Assert.Null(ModalOwnerResolver.Resolve(unparentedDockedForm, () => null, () => null));
+
+            // Unparented non-Form control falls back identically.
+            Assert.Same(activeFallback, ModalOwnerResolver.Resolve(unparentedPanel, () => activeFallback, () => mainFallback));
+            Assert.Same(mainFallback, ModalOwnerResolver.Resolve(unparentedPanel, () => null, () => mainFallback));
+            Assert.Null(ModalOwnerResolver.Resolve(unparentedPanel, () => null, () => null));
+
+            // Non-top-level active candidate is also normalized/rejected and falls through to main.
+            Assert.Same(mainFallback, ModalOwnerResolver.Resolve(null, () => unparentedDockedForm, () => mainFallback));
+            Assert.Null(ModalOwnerResolver.Resolve(null, () => unparentedDockedForm, () => unparentedPanel));
+
+            // Disposed host form causes docked child resolution to fall back cleanly.
+            var disposedHost = new Form();
+            var tabControl = new TabControl();
+            var tabPage = new TabPage("Docked");
+            var dockedForm = new Form { TopLevel = false };
+            tabPage.Controls.Add(dockedForm);
+            tabControl.TabPages.Add(tabPage);
+            disposedHost.Controls.Add(tabControl);
+            disposedHost.Dispose();
+
+            Assert.Same(activeFallback, ModalOwnerResolver.Resolve(dockedForm, () => activeFallback, () => mainFallback));
+            Assert.Same(mainFallback, ModalOwnerResolver.Resolve(dockedForm, () => null, () => mainFallback));
+            Assert.Null(ModalOwnerResolver.Resolve(dockedForm, () => null, () => null));
+        });
+    }
+
+    [Fact]
+    public void ModalOwnerResolver_ShowDialog_AndInternalEditorShowModalDialog_RouteCommonDialogsThroughResolvedOwner()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            var tabControl = new TabControl();
+            var tabPage = new TabPage("DockedEditor");
+            using var dockedEditor = new TestModalInternalEditor(new AssetTEXT("modal_owner_test"))
+            {
+                TopLevel = false,
+                FormBorderStyle = FormBorderStyle.None,
+                Dock = DockStyle.Fill,
+                IsDocked = true,
+            };
+            tabPage.Controls.Add(dockedEditor);
+            tabControl.TabPages.Add(tabPage);
+            hostForm.Controls.Add(tabControl);
+
+            using var unparentedDocked = new Form { TopLevel = false };
+            var activeFallback = new StubWindow(new IntPtr(701));
+            var mainFallback = new StubWindow(new IntPtr(702));
+            IWin32Window currentActive = activeFallback;
+            IWin32Window currentMain = mainFallback;
+
+            var observedCalls = new List<(CommonDialog Dialog, IWin32Window Owner)>();
+
+            using (ModalOwnerResolver.OverrideCommonDialogForTesting(
+                (dialog, resolvedOwner) =>
+                {
+                    observedCalls.Add((dialog, resolvedOwner));
+                    return DialogResult.OK;
+                },
+                preferred => ModalOwnerResolver.Resolve(preferred, () => currentActive, () => currentMain)))
+            {
+                Assert.Throws<ArgumentNullException>(() => ModalOwnerResolver.ShowDialog(null, hostForm));
+
+                using var openFile = new OpenFileDialog();
+                using var saveFile = new SaveFileDialog();
+                using var folderBrowser = new FolderBrowserDialog();
+
+                // Docked InternalEditor.ShowModalDialog unwraps to the live top-level hostForm.
+                Assert.Equal(DialogResult.OK, dockedEditor.ShowModalDialog(openFile));
+                Assert.Equal(DialogResult.OK, dockedEditor.ShowModalDialog(saveFile));
+                Assert.Equal(DialogResult.OK, dockedEditor.ShowModalDialog(folderBrowser));
+
+                // Unparented non-top-level owner falls back to active, then null when no fallback exists.
+                Assert.Equal(DialogResult.OK, ModalOwnerResolver.ShowDialog(openFile, unparentedDocked));
+
+                currentActive = null;
+                currentMain = null;
+                Assert.Equal(DialogResult.OK, ModalOwnerResolver.ShowDialog(saveFile, unparentedDocked));
+                Assert.Equal(DialogResult.OK, ModalOwnerResolver.ShowDialog(folderBrowser));
+            }
+
+            Assert.Equal(6, observedCalls.Count);
+            Assert.Same(hostForm, observedCalls[0].Owner);
+            Assert.Same(hostForm, observedCalls[1].Owner);
+            Assert.Same(hostForm, observedCalls[2].Owner);
+            Assert.Same(activeFallback, observedCalls[3].Owner);
+            Assert.Null(observedCalls[4].Owner);
+            Assert.Null(observedCalls[5].Owner);
         });
     }
 
@@ -744,12 +895,14 @@ public class ModalOwnerAndSoundWarningTests
                 string source = StripCSharpComments(File.ReadAllText(file));
                 string[] lines = source.Split('\n');
 
+                bool isAllowedMessageBoxFile = string.Equals(Path.GetFullPath(file), allowedMessageBoxFile, StringComparison.OrdinalIgnoreCase);
+
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    if (ownerlessShowDialogRegex.IsMatch(lines[i]))
+                    if (!isAllowedMessageBoxFile && ownerlessShowDialogRegex.IsMatch(lines[i]))
                         violations.Add($"{relativePath}:{i + 1}: ownerless ShowDialog() call");
 
-                    if (!string.Equals(Path.GetFullPath(file), allowedMessageBoxFile, StringComparison.OrdinalIgnoreCase) &&
+                    if (!isAllowedMessageBoxFile &&
                         directSystemMessageBoxRegex.IsMatch(lines[i]))
                     {
                         violations.Add($"{relativePath}:{i + 1}: direct System.Windows.Forms.MessageBox.Show call outside IndustrialPark/Other/MessageBox.cs");
@@ -818,6 +971,35 @@ public class ModalOwnerAndSoundWarningTests
         Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
         Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainForm.");
         Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/MainForm (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void AssetEditorsSource_HasNoRawShowDialogThisCalls()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string assetEditorsDir = Path.Combine(repoRoot, "IndustrialPark", "AssetEditors");
+        Assert.True(Directory.Exists(assetEditorsDir), $"Expected directory to exist: {assetEditorsDir}");
+
+        var violations = new List<string>();
+        int scannedFiles = 0;
+        int totalCalls = 0;
+
+        foreach (string file in Directory.EnumerateFiles(assetEditorsDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (IsBuildArtifactPath(relativePath))
+                continue;
+
+            scannedFiles++;
+            string source = StripCSharpComments(File.ReadAllText(file));
+            var (callCount, fileViolations) = FindRawShowDialogThisViolations(source, relativePath);
+            totalCalls += callCount;
+            violations.AddRange(fileViolations);
+        }
+
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/AssetEditors.");
+        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/AssetEditors.");
+        Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/AssetEditors (use ShowModalDialog or ModalOwnerResolver.ShowDialog):\n" + string.Join("\n", violations));
     }
 
     [Fact]

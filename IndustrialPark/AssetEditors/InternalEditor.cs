@@ -82,6 +82,9 @@ public abstract partial class InternalEditor : OwnerFocusForm
     protected internal bool IsAssetCurrent(long capturedGeneration, AssetHost expectedHost) =>
         GetAsyncGuardRunner().IsAssetCurrent(capturedGeneration, expectedHost);
 
+    protected internal DialogResult ShowModalDialog(CommonDialog dialog) =>
+        ModalOwnerResolver.ShowDialog(dialog, this);
+
     protected internal Task<AsyncProgressResult<bool>> RunAssetGuardedAsync(
         AsyncProgressCoordinator coordinator,
         string title,

@@ -6,28 +6,117 @@ namespace IndustrialPark
 {
     public static class ModalOwnerResolver
     {
+        internal delegate DialogResult CommonDialogShowHandler(CommonDialog dialog, IWin32Window resolvedOwner);
+
+        private static readonly AsyncLocal<CommonDialogShowHandler> testCommonDialogShowHandler = new();
+        private static readonly AsyncLocal<Func<IWin32Window, IWin32Window>> testCommonDialogOwnerResolver = new();
+
+        internal static IDisposable OverrideCommonDialogForTesting(
+            CommonDialogShowHandler showHandler,
+            Func<IWin32Window, IWin32Window> ownerResolver = null)
+        {
+            ArgumentNullException.ThrowIfNull(showHandler);
+
+            var previousHandler = testCommonDialogShowHandler.Value;
+            var previousResolver = testCommonDialogOwnerResolver.Value;
+            testCommonDialogShowHandler.Value = showHandler;
+            testCommonDialogOwnerResolver.Value = ownerResolver;
+            return new CommonDialogTestOverrideScope(previousHandler, previousResolver);
+        }
+
+        private sealed class CommonDialogTestOverrideScope(
+            CommonDialogShowHandler previousHandler,
+            Func<IWin32Window, IWin32Window> previousResolver) : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed)
+                    return;
+
+                disposed = true;
+                testCommonDialogShowHandler.Value = previousHandler;
+                testCommonDialogOwnerResolver.Value = previousResolver;
+            }
+        }
+
         public static IWin32Window Resolve(IWin32Window preferredOwner = null) =>
             Resolve(preferredOwner, () => Form.ActiveForm, () => Program.MainForm);
+
+        public static DialogResult ShowDialog(CommonDialog dialog, IWin32Window preferredOwner = null)
+        {
+            ArgumentNullException.ThrowIfNull(dialog);
+
+            IWin32Window resolvedOwner = testCommonDialogOwnerResolver.Value != null
+                ? testCommonDialogOwnerResolver.Value(preferredOwner)
+                : Resolve(preferredOwner);
+
+            if (testCommonDialogShowHandler.Value is { } handler)
+                return handler(dialog, resolvedOwner);
+
+            return resolvedOwner != null
+                ? dialog.ShowDialog(resolvedOwner)
+                : dialog.ShowDialog();
+        }
 
         internal static IWin32Window Resolve(
             IWin32Window preferredOwner,
             Func<IWin32Window> getActiveForm,
             Func<IWin32Window> getMainForm)
         {
-            // A window that isn't shown can't take the focus back when the dialog closes, but its owner can.
-            if (preferredOwner is Form { Visible: false, Owner: { Visible: true } visibleOwner })
-                preferredOwner = visibleOwner;
+            IWin32Window resolvedPreferred = NormalizeOwner(preferredOwner);
+            if (resolvedPreferred != null)
+                return resolvedPreferred;
 
-            if (IsLiveOwner(preferredOwner))
-                return preferredOwner;
+            IWin32Window resolvedActive = NormalizeOwner(getActiveForm?.Invoke());
+            if (resolvedActive != null)
+                return resolvedActive;
 
-            IWin32Window activeForm = getActiveForm?.Invoke();
-            if (IsLiveOwner(activeForm))
-                return activeForm;
+            IWin32Window resolvedMain = NormalizeOwner(getMainForm?.Invoke());
+            if (resolvedMain != null)
+                return resolvedMain;
 
-            IWin32Window mainForm = getMainForm?.Invoke();
-            if (IsLiveOwner(mainForm))
-                return mainForm;
+            return null;
+        }
+
+        private static IWin32Window NormalizeOwner(IWin32Window candidate)
+        {
+            if (candidate == null)
+                return null;
+
+            if (candidate is Control control)
+            {
+                Form topLevelForm = FindLiveTopLevelForm(control);
+                if (topLevelForm == null)
+                    return null;
+
+                // A window that isn't shown can't take the focus back when the dialog closes, but its owner can.
+                if (!topLevelForm.Visible &&
+                    topLevelForm.Owner is { Visible: true, TopLevel: true, IsDisposed: false, Disposing: false } visibleOwner)
+                {
+                    return visibleOwner;
+                }
+
+                return topLevelForm;
+            }
+
+            return IsLiveOwner(candidate) ? candidate : null;
+        }
+
+        private static Form FindLiveTopLevelForm(Control control)
+        {
+            Control current = control;
+            while (current != null)
+            {
+                if (current.IsDisposed || current.Disposing)
+                    return null;
+
+                if (current is Form form && form.TopLevel)
+                    return form;
+
+                current = current.Parent;
+            }
 
             return null;
         }
