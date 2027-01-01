@@ -21,10 +21,15 @@ public class ArchiveContainer
         set
         {
             if (field != value)
+            {
                 ClearPreDecodedEvilHopAssets();
+                DetectedFormatProfile = null;
+            }
             field = value;
         }
     }
+
+    internal FormatProfile DetectedFormatProfile { get; set; }
 
     /// <summary>
     /// The offset the opened archive lists for each asset without data, or <see langword="null"/> to place them like any
@@ -79,7 +84,10 @@ public class ArchiveContainer
         set
         {
             if (field != value)
+            {
                 ClearPreDecodedEvilHopAssets();
+                DetectedFormatProfile = null;
+            }
             field = value;
             if (FormatProfile != null && value.HasValue && FormatProfile.Game != value.Value)
                 FormatProfile = null;
@@ -99,7 +107,10 @@ public class ArchiveContainer
         {
             var previous = field;
             if (previous != value)
+            {
                 ClearPreDecodedEvilHopAssets();
+                DetectedFormatProfile = null;
+            }
             field = value;
             if (FormatProfile != null)
                 FormatProfile = FormatProfile with { Platform = value };
@@ -152,14 +163,17 @@ public class ArchiveContainer
         Platform = platform;
     }
 
-    internal static DynamicKind? ResolveDynamicKind(byte[] data, Platform? platform)
+    internal static DynamicKind? ResolveDynamicKind(byte[] data, Platform? platform) =>
+        data == null ? null : ResolveDynamicKind(data.AsSpan(), platform);
+
+    internal static DynamicKind? ResolveDynamicKind(ReadOnlySpan<byte> data, Platform? platform)
     {
-        if (data == null || data.Length < 12)
+        if (data.Length < 12)
             return null;
 
         uint hash = platform == EvilHop.Common.Platform.GameCube
-            ? BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(8, 4))
-            : BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8, 4));
+            ? BinaryPrimitives.ReadUInt32BigEndian(data.Slice(8, 4))
+            : BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8, 4));
         return (DynamicKind)hash;
     }
 }

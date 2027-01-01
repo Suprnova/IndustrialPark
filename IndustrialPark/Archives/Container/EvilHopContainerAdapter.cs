@@ -1,6 +1,7 @@
 using EvilHop;
 using EvilHop.Assets;
 using EvilHop.Blocks;
+using EvilHop.Primitives;
 using EvilHop.Serialization;
 using System;
 using System.Buffers.Binary;
@@ -32,6 +33,30 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         return LoadSeekable(stream, knownGame, resolveAmbiguousGame);
+    }
+
+    public ArchiveContainer Load(string path, ArchiveContainerLoadOptions options)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Load(stream, options);
+    }
+
+    public ArchiveContainer Load(Stream stream, ArchiveContainerLoadOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+
+        if (options == null || (options.LoadAssetPayloads && options.AssetTypeFilter == null))
+            return Load(stream, options?.KnownGame, options?.ResolveAmbiguousGame);
+
+        if (!stream.CanSeek)
+        {
+            using var buffered = new MemoryStream();
+            stream.CopyTo(buffered);
+            buffered.Position = 0;
+            return LoadSeekableSelective(buffered, options);
+        }
+
+        return LoadSeekableSelective(stream, options);
     }
 
     private ArchiveContainer LoadSeekable(Stream stream, GameVersion? knownGame, Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame)
@@ -164,6 +189,194 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             layerTableInf,
             evilHopArchive: evilArchive,
             formatProfile: serializer.Profile);
+    }
+
+    private ArchiveContainer LoadSeekableSelective(Stream stream, ArchiveContainerLoadOptions options)
+    {
+        long startPosition = stream.Position;
+        using var nonClosing = new NonClosingStream(stream);
+
+        var knownGame = options.KnownGame;
+        var resolveAmbiguousGame = options.ResolveAmbiguousGame;
+
+        var sniff = knownGame.HasValue
+            ? Serializer.Sniff(nonClosing, knownGame.Value)
+            : Serializer.Sniff(nonClosing);
+
+        if (sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Unrecognized || sniff.Profile == null)
+            throw new InvalidDataException("Stream is not a recognized HIP/HOP archive.");
+
+        var skippingSerializer = new StreamSkippingSerializer(sniff.Profile);
+
+        stream.Position = startPosition;
+        var evilArchive = EvilHop.Archive.Load(nonClosing, skippingSerializer);
+
+        var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
+        var hipb = MapHipbFromEvilHop(hipbBlock);
+        GameVersion? hipbGame = hipb?.IncrediblesGame;
+
+        GameVersion? resolvedGame = null;
+        bool isUnresolvedAmbiguous = false;
+
+        if (knownGame.HasValue)
+        {
+            resolvedGame = knownGame.Value;
+        }
+        else if (hipbGame.HasValue)
+        {
+            if (hipbGame.Value == GameVersion.Incredibles &&
+                sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Resolved &&
+                sniff.Profile.Game == GameVersion.TSSM)
+            {
+                resolvedGame = GameVersion.TSSM;
+            }
+            else if (hipbGame.Value == GameVersion.Incredibles &&
+                     sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Ambiguous &&
+                     sniff.Candidates != null &&
+                     sniff.Candidates.Any(c => c.Game == GameVersion.TSSM))
+            {
+                if (resolveAmbiguousGame != null)
+                {
+                    resolvedGame = resolveAmbiguousGame([GameVersion.Incredibles, GameVersion.TSSM])
+                        ?? throw new OperationCanceledException("Game selection was canceled.");
+                }
+                else
+                {
+                    isUnresolvedAmbiguous = true;
+                }
+            }
+            else
+            {
+                resolvedGame = hipbGame.Value;
+            }
+        }
+        else if (sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Ambiguous &&
+                 !AreCandidatesSameGameVersion(sniff.Candidates))
+        {
+            if (resolveAmbiguousGame != null)
+            {
+                var candidateGames = GetDistinctCandidateGames(sniff.Candidates);
+                resolvedGame = resolveAmbiguousGame(candidateGames)
+                    ?? throw new OperationCanceledException("Game selection was canceled.");
+            }
+            else
+            {
+                isUnresolvedAmbiguous = true;
+            }
+        }
+        else if (skippingSerializer.Profile.Game == GameVersion.N100F && sniff.Signals.AssetTypes.Contains(AssetType.SimpleShadowTable.GetCode()))
+        {
+            // Early BFBB archives have no PLAT block either, but N100F has no shadow tables.
+            resolvedGame = GameVersion.BFBB;
+        }
+        else
+        {
+            resolvedGame = skippingSerializer.Profile.Game;
+        }
+
+        if (resolvedGame.HasValue && resolvedGame.Value != skippingSerializer.Profile.Game)
+        {
+            stream.Position = startPosition;
+            var fixedSniff = Serializer.Sniff(nonClosing, resolvedGame.Value);
+            if (fixedSniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Unrecognized || fixedSniff.Profile == null)
+                throw new InvalidDataException("Stream is not a recognized HIP/HOP archive.");
+
+            skippingSerializer = new StreamSkippingSerializer(fixedSniff.Profile);
+            stream.Position = startPosition;
+            evilArchive = EvilHop.Archive.Load(nonClosing, skippingSerializer);
+            hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
+            hipb = MapHipbFromEvilHop(hipbBlock);
+        }
+
+        var packageBlock = evilArchive.Roots.OfType<Package>().FirstOrDefault()
+            ?? throw new InvalidDataException("Archive is missing a PACK block.");
+        var dictBlock = evilArchive.Roots.OfType<Dictionary>().FirstOrDefault()
+            ?? throw new InvalidDataException("Archive is missing a DICT block.");
+        var streamBlock = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()
+            ?? throw new InvalidDataException("Archive is missing a STRM block.");
+        if (streamBlock.Data == null || !skippingSerializer.HasStreamData)
+            throw new InvalidDataException("Archive is missing a STRM/DPAK block.");
+
+        long dpakFileOffset = skippingSerializer.StreamDataFileOffset;
+        long dpakArchiveStart = dpakFileOffset - startPosition;
+        long dpakDataLength = skippingSerializer.StreamDataLength;
+
+        var pack = MapPackageFromEvilHop(packageBlock);
+        var effectiveGameVersion = resolvedGame ?? skippingSerializer.Profile.Game;
+        GameVersion? containerGame = isUnresolvedAmbiguous ? null : effectiveGameVersion;
+        var platform = ResolveReadPlatform(
+            skippingSerializer.Profile.Platform
+                ?? pack.Platform?.ResolvePlatform()
+                ?? ReadTexturePlatformFromStream(dictBlock, stream, dpakArchiveStart, dpakFileOffset, dpakDataLength),
+            hipb,
+            pack.CreatedDate,
+            effectiveGameVersion)
+            ?? options.KnownPlatform;
+
+        var normalizedProfile = platform.HasValue
+            ? skippingSerializer.Profile with { Platform = platform }
+            : skippingSerializer.Profile;
+        bool shouldProbeFormatProfile = options.LoadAssetPayloads &&
+            FormatProfileDetector.IsCandidateArchive(containerGame, platform, normalizedProfile);
+
+        var (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries) = MapDictionaryFromEvilHopSelective(
+            dictBlock,
+            stream,
+            dpakArchiveStart,
+            dpakFileOffset,
+            dpakDataLength,
+            containerGame,
+            platform,
+            options.AssetTypeFilter,
+            options.LoadAssetPayloads,
+            shouldProbeFormatProfile);
+
+        var container = new ArchiveContainer(
+            containerGame,
+            platform,
+            pack,
+            assets,
+            layers,
+            hipb,
+            assetTableInf,
+            layerTableInf,
+            evilHopArchive: null,
+            formatProfile: skippingSerializer.Profile);
+
+        if (shouldProbeFormatProfile)
+        {
+            if (probeEntries is { Count: > 0 })
+            {
+                var probeRecords = new List<AssetRecord>(probeEntries.Count);
+                for (int i = 0; i < probeEntries.Count; i++)
+                {
+                    var entry = probeEntries[i];
+                    if (entry.RetainedRecord != null)
+                    {
+                        probeRecords.Add(entry.RetainedRecord);
+                    }
+                    else
+                    {
+                        byte[] sliceData = ReadStreamSlice(stream, entry.SliceFileOffset, entry.EvilHeader.Size);
+                        probeRecords.Add(CreateAssetRecord(
+                            entry.EvilHeader,
+                            entry.Kind,
+                            entry.CustomCode,
+                            sliceData,
+                            containerGame,
+                            platform));
+                    }
+                }
+
+                FormatProfileDetector.Apply(container, probeRecords, retainedAssetIds);
+            }
+            else
+            {
+                container.DetectedFormatProfile = container.FormatProfile;
+            }
+        }
+
+        return container;
     }
 
     public void Save(ArchiveContainer container, string path, bool includeHipb = true)
@@ -798,18 +1011,239 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 texture.Length < platformIdOffset + sizeof(uint))
                 continue;
 
-            Platform? platform = BinaryPrimitives.ReadUInt32BigEndian(texture.Span[platformIdOffset..]) switch
-            {
-                0x00000006 => Platform.GameCube,
-                0x05000000 => Platform.Xbox,
-                0x50533200 => Platform.PlayStation2,
-                _ => null
-            };
+            Platform? platform = ParseTexturePlatformId(texture.Span[platformIdOffset..]);
             if (platform != null)
                 return platform;
         }
 
         return null;
+    }
+
+    private static Platform? ReadTexturePlatformFromStream(
+        Dictionary dictBlock,
+        Stream stream,
+        long dpakArchiveStart,
+        long dpakFileOffset,
+        long dpakDataLength)
+    {
+        const int platformIdOffset = 52;
+        const int prefixLength = platformIdOffset + sizeof(uint);
+        Span<byte> prefix = stackalloc byte[prefixLength];
+
+        foreach (var header in dictBlock.AssetTable.Headers)
+        {
+            if (DecodeFourCC((uint)header.Type) != AssetType.Texture.GetCode() ||
+                header.Size < prefixLength ||
+                !TryGetStreamSliceOffset(header, dpakArchiveStart, dpakFileOffset, dpakDataLength, out long sliceFileOffset))
+                continue;
+
+            stream.Position = sliceFileOffset;
+            stream.ReadExactly(prefix);
+
+            Platform? platform = ParseTexturePlatformId(prefix[platformIdOffset..]);
+            if (platform != null)
+                return platform;
+        }
+
+        return null;
+    }
+
+    private static Platform? ParseTexturePlatformId(ReadOnlySpan<byte> platformIdBytes) =>
+        BinaryPrimitives.ReadUInt32BigEndian(platformIdBytes) switch
+        {
+            0x00000006 => Platform.GameCube,
+            0x05000000 => Platform.Xbox,
+            0x50533200 => Platform.PlayStation2,
+            _ => null
+        };
+
+    private static bool TryGetStreamSliceOffset(
+        AssetHeader header,
+        long dpakArchiveStart,
+        long dpakFileOffset,
+        long dpakDataLength,
+        out long sliceFileOffset)
+    {
+        if (header.Size == 0)
+        {
+            sliceFileOffset = dpakFileOffset;
+            return true;
+        }
+
+        long relativeOffset = (long)header.Offset - dpakArchiveStart;
+        if (relativeOffset < 0 || relativeOffset + header.Size > dpakDataLength)
+        {
+            sliceFileOffset = 0;
+            return false;
+        }
+
+        sliceFileOffset = dpakFileOffset + relativeOffset;
+        return true;
+    }
+
+    private static byte[] ReadStreamSlice(Stream stream, long fileOffset, uint size)
+    {
+        if (size == 0)
+            return [];
+
+        byte[] data = new byte[size];
+        stream.Position = fileOffset;
+        stream.ReadExactly(data);
+        return data;
+    }
+
+    private static AssetRecord CreateAssetRecord(
+        AssetHeader evilHeader,
+        AssetKind kind,
+        string customCode,
+        byte[] data,
+        GameVersion? containerGame,
+        Platform? platform) =>
+        new()
+        {
+            AssetID = evilHeader.Id,
+            AssetKind = kind,
+            Flags = evilHeader.Flags,
+            AssetName = evilHeader.Debug?.Name ?? "",
+            AssetFileName = evilHeader.Debug?.FileName ?? "",
+            Checksum = unchecked((int)(evilHeader.Debug?.Checksum ?? 0)),
+            CustomAssetTypeCode = customCode,
+            Data = data,
+            Game = containerGame,
+            Platform = platform,
+            Alignment = evilHeader.Debug?.Alignment ?? 0,
+            FileOffset = unchecked((int)evilHeader.Offset),
+            FileSize = unchecked((int)evilHeader.Size),
+            PlusValue = unchecked((int)evilHeader.Plus)
+        };
+
+    private readonly struct FormatProfileProbeEntry(
+        AssetRecord retainedRecord,
+        AssetHeader evilHeader,
+        AssetKind kind,
+        string customCode,
+        long sliceFileOffset)
+    {
+        public AssetRecord RetainedRecord { get; } = retainedRecord;
+        public AssetHeader EvilHeader { get; } = evilHeader;
+        public AssetKind Kind { get; } = kind;
+        public string CustomCode { get; } = customCode;
+        public long SliceFileOffset { get; } = sliceFileOffset;
+    }
+
+    private static (
+        List<AssetRecord> Assets,
+        List<ArchiveLayerEntry> Layers,
+        int AssetTableInf,
+        int LayerTableInf,
+        HashSet<uint> RetainedAssetIds,
+        List<FormatProfileProbeEntry> ProbeEntries) MapDictionaryFromEvilHopSelective(
+        Dictionary dictBlock,
+        Stream stream,
+        long dpakArchiveStart,
+        long dpakFileOffset,
+        long dpakDataLength,
+        GameVersion? containerGame,
+        Platform? platform,
+        Func<AssetKind, bool> assetTypeFilter,
+        bool loadAssetPayloads,
+        bool shouldProbeFormatProfile)
+    {
+        int assetTableInf = unchecked((int)(dictBlock.AssetTable.Inf?.Value ?? 0));
+        int layerTableInf = unchecked((int)(dictBlock.LayerTable.Inf?.Value ?? 0));
+
+        var jspInfoAssetIds = new HashSet<uint>();
+        var layers = new List<ArchiveLayerEntry>();
+
+        foreach (var evilLayer in dictBlock.LayerTable.Headers)
+        {
+            var assetIds = evilLayer.AssetIds.ToList();
+
+            if (evilLayer.Type == LayerType.JSPInfo)
+            {
+                foreach (uint id in assetIds)
+                    jspInfoAssetIds.Add(id);
+            }
+
+            layers.Add(new ArchiveLayerEntry
+            {
+                Type = evilLayer.Type,
+                AssetIds = assetIds,
+                DebugValue = unchecked((int)(evilLayer.Debug?.Value ?? 0))
+            });
+        }
+
+        var assets = new List<AssetRecord>();
+        HashSet<uint> retainedAssetIds = assetTypeFilter != null || shouldProbeFormatProfile ? new HashSet<uint>() : null;
+        List<FormatProfileProbeEntry> probeEntries = shouldProbeFormatProfile ? [] : null;
+        Span<byte> dynaPrefix = stackalloc byte[12];
+
+        foreach (var evilHeader in dictBlock.AssetTable.Headers)
+        {
+            if (!TryGetStreamSliceOffset(evilHeader, dpakArchiveStart, dpakFileOffset, dpakDataLength, out long sliceFileOffset))
+            {
+                long relativeOffset = (long)evilHeader.Offset - dpakArchiveStart;
+                throw new InvalidDataException($"Asset [{evilHeader.Id:X8}] payload slice ({relativeOffset}..{relativeOffset + evilHeader.Size}) is outside STRM/DPAK bounds ({dpakDataLength}).");
+            }
+
+            string rawTypeCode = DecodeFourCC((uint)evilHeader.Type);
+            AssetType assetType = EvilHopExtensions.AssetTypeFromCode(rawTypeCode);
+            AssetKind kind;
+            string customCode = null;
+
+            if (assetType == AssetType.Dynamic)
+            {
+                DynamicKind? dynamicKind = null;
+                if (evilHeader.Size >= 12)
+                {
+                    stream.Position = sliceFileOffset;
+                    stream.ReadExactly(dynaPrefix);
+                    dynamicKind = ArchiveContainer.ResolveDynamicKind(dynaPrefix, platform);
+                }
+
+                kind = new AssetKind(AssetType.Dynamic, dynamicKind);
+            }
+            else if (assetType == AssetType.JSP && jspInfoAssetIds.Contains(evilHeader.Id))
+            {
+                kind = AssetKind.JspInfo;
+            }
+            else if (!assetType.IsKnownAssetType())
+            {
+                kind = new AssetKind(assetType);
+                customCode = rawTypeCode;
+            }
+            else
+            {
+                kind = new AssetKind(assetType);
+            }
+
+            bool retain = assetTypeFilter == null
+                || (assetType == AssetType.Dynamic && platform is null)
+                || assetTypeFilter(kind);
+
+            if (retain)
+            {
+                byte[] data = loadAssetPayloads ? ReadStreamSlice(stream, sliceFileOffset, evilHeader.Size) : [];
+                var record = CreateAssetRecord(evilHeader, kind, customCode, data, containerGame, platform);
+                assets.Add(record);
+                retainedAssetIds?.Add(evilHeader.Id);
+
+                if (shouldProbeFormatProfile && data.Length > 0 && FormatProfileDetector.DependsOnBuild(kind))
+                    probeEntries.Add(new FormatProfileProbeEntry(record, evilHeader, kind, customCode, sliceFileOffset));
+            }
+            else if (shouldProbeFormatProfile && evilHeader.Size > 0 && FormatProfileDetector.DependsOnBuild(kind))
+            {
+                probeEntries.Add(new FormatProfileProbeEntry(null, evilHeader, kind, customCode, sliceFileOffset));
+            }
+        }
+
+        if (assetTypeFilter != null)
+        {
+            foreach (var layer in layers)
+                layer.AssetIds.RemoveAll(id => !retainedAssetIds.Contains(id));
+        }
+
+        return (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries);
     }
 
     private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
@@ -1740,6 +2174,65 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
             string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(in folderEntry.Dir, assetFileName, folderEntry.UsedFileNames);
             File.WriteAllBytes(destinationPath, record.Data ?? []);
+        }
+    }
+
+    internal sealed class StreamSkippingSerializer : Serializer
+    {
+        private readonly Serializer blockFactory;
+
+        public bool HasStreamData { get; private set; }
+        public long StreamDataFileOffset { get; private set; }
+        public long StreamDataLength { get; private set; }
+
+        public StreamSkippingSerializer(FormatProfile profile) : base(profile)
+        {
+            blockFactory = Create(profile);
+            RegisterBlock(
+                () => blockFactory.CreateBlock<StreamData>(),
+                ReadStreamDataHeaderOnly,
+                WriteStreamData);
+        }
+
+        private void ReadStreamDataHeaderOnly(EndianReader reader, StreamData block, uint size)
+        {
+            if (!Profile.StreamDataHasPaddingField || size < sizeof(uint))
+            {
+                block.PaddingAmount = null;
+                block.Padding = [];
+                StreamDataFileOffset = reader.BaseStream.Position;
+                StreamDataLength = size;
+                HasStreamData = true;
+                if (size > 0)
+                    reader.SkipBytes(size);
+                block.Data = [];
+                return;
+            }
+
+            uint paddingAmount = reader.ReadUInt32();
+            block.PaddingAmount = paddingAmount;
+            uint remaining = size - sizeof(uint);
+            if (paddingAmount > remaining)
+            {
+                if (remaining > 0)
+                    reader.SkipBytes(remaining);
+                block.Padding = [];
+                StreamDataFileOffset = reader.BaseStream.Position;
+                StreamDataLength = 0;
+                HasStreamData = true;
+                block.Data = [];
+                return;
+            }
+
+            if (paddingAmount > 0)
+                reader.SkipBytes(paddingAmount);
+            block.Padding = [];
+            StreamDataFileOffset = reader.BaseStream.Position;
+            StreamDataLength = remaining - paddingAmount;
+            HasStreamData = true;
+            if (StreamDataLength > 0)
+                reader.SkipBytes(StreamDataLength);
+            block.Data = [];
         }
     }
 
