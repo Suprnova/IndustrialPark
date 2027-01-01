@@ -90,7 +90,7 @@ public partial class InternalAssetEditor
                 () =>
                 {
                     using var openFolder = new FolderBrowserDialog();
-                    return openFolder.ShowDialog(this) == DialogResult.OK ? openFolder.SelectedPath : null;
+                    return ShowModalDialog(openFolder) == DialogResult.OK ? openFolder.SelectedPath : null;
                 },
                 (snapshot, targetFolder, ct) =>
                 {
@@ -175,7 +175,7 @@ public partial class InternalAssetEditor
                 Filter = "OBJ Files|*.obj|All files|*.*",
             };
 
-            if (openFile.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(openFile) != DialogResult.OK)
                 return;
 
             if (!CanContinueModalAction(context))
@@ -207,7 +207,7 @@ public partial class InternalAssetEditor
                         FileName = initialFileName
                     };
 
-                    return saveFile.ShowDialog(this) == DialogResult.OK ? saveFile.FileName : null;
+                    return ShowModalDialog(saveFile) == DialogResult.OK ? saveFile.FileName : null;
                 },
                 (snapshot, filePath, ct) =>
                 {

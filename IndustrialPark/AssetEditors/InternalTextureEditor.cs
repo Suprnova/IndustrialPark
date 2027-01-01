@@ -126,7 +126,7 @@ namespace IndustrialPark.ArchiveEditors
 
                 FileName = Path.ChangeExtension(asset.assetName, ".png")
             };
-            if (a.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(a) != DialogResult.OK)
                 return;
 
             if (!CanContinueModalAction(context, requireArchive: true))
@@ -250,7 +250,7 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = ImportTextures.filter
             };
 
-            if (a.ShowDialog(this) != DialogResult.OK)
+            if (ShowModalDialog(a) != DialogResult.OK)
                 return;
 
             if (!CanContinueModalAction(context, requireArchive: true))
