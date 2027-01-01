@@ -180,7 +180,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         }
 
         // Legacy-backed host must fire exactly once whether triggered via NotifyAssetChanged or legacy InvokePropertyChanged.
-        var legacyCounter = new AssetCNTR("LEGACY_NO_DOUBLE_FIRE") { Count = 1 };
+        var legacyCounter = new AssetSCRP("LEGACY_NO_DOUBLE_FIRE") { ScriptStartTime = 1f };
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 
@@ -228,7 +228,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         Assert.Equal("-", markerLinks);
 
         // Legacy asset
-        var legacyCounter = new AssetCNTR("LEGACY_CNTR_LIST") { Count = 7 };
+        var legacyCounter = new AssetSCRP("LEGACY_SCRP_LIST") { ScriptStartTime = 7f };
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
         var (legacyInfo, legacyLinks) = ArchiveEditor.FormatHostListInfo(legacyHost);

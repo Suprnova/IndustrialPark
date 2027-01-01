@@ -44,69 +44,69 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         repository.AssetRemoved += (asset, _) => removedLegacyIds.Add(asset.assetID);
 
         // 1. Add a transitional legacy-backed host: both views stay synchronized.
-        var legacyTimer = new AssetTIMR("SYNC_TIMER") { Time = 4.5f };
-        legacyTimer.SetGame(GameVersion.BFBB);
-        var legacyHost = AssetHost.FromLegacy(legacyTimer, Platform.GameCube);
+        var legacyScript = new AssetSCRP("SYNC_SCRIPT") { ScriptStartTime = 4.5f };
+        legacyScript.SetGame(GameVersion.BFBB);
+        var legacyHost = AssetHost.FromLegacy(legacyScript, Platform.GameCube);
 
         repository.AddHost(legacyHost);
 
-        Assert.True(repository.Contains(legacyTimer.assetID));
-        Assert.True(repository.Contains(legacyTimer));
-        Assert.True(repository.ContainsType(AssetType.Timer));
-        Assert.True(repository.ContainsKind(new AssetKind(AssetType.Timer)));
-        Assert.Same(legacyHost, repository.GetHost(legacyTimer.assetID));
-        Assert.True(repository.TryGetHost(legacyTimer.assetID, out var fetchedLegacyHost));
+        Assert.True(repository.Contains(legacyScript.assetID));
+        Assert.True(repository.Contains(legacyScript));
+        Assert.True(repository.ContainsType(AssetType.Script));
+        Assert.True(repository.ContainsKind(new AssetKind(AssetType.Script)));
+        Assert.Same(legacyHost, repository.GetHost(legacyScript.assetID));
+        Assert.True(repository.TryGetHost(legacyScript.assetID, out var fetchedLegacyHost));
         Assert.Same(legacyHost, fetchedLegacyHost);
-        Assert.Same(legacyTimer, repository.Get(legacyTimer.assetID));
+        Assert.Same(legacyScript, repository.Get(legacyScript.assetID));
         Assert.Single(repository.Hosts);
         Assert.Single(repository.Assets);
-        Assert.Equal([legacyTimer.assetID], addedLegacyIds);
+        Assert.Equal([legacyScript.assetID], addedLegacyIds);
         Assert.Empty(removedLegacyIds);
 
         // 2. Replace with an EvilHop-backed host for the same ID: removes stale legacy entry and fires AssetRemoved.
         var evilTimer = new TimerAsset
         {
-            Id = new AssetId(legacyTimer.assetID),
-            Name = legacyTimer.assetName,
+            Id = new AssetId(legacyScript.assetID),
+            Name = legacyScript.assetName,
             Seconds = 9.0f
         };
         var evilHost = AssetHost.FromEvilHop(evilTimer, GameVersion.BFBB, Platform.GameCube);
 
         repository.AddHost(evilHost);
 
-        Assert.True(repository.Contains(legacyTimer.assetID));
+        Assert.True(repository.Contains(legacyScript.assetID));
         Assert.True(repository.ContainsType(AssetType.Timer));
-        Assert.Same(evilHost, repository.GetHost(legacyTimer.assetID));
+        Assert.Same(evilHost, repository.GetHost(legacyScript.assetID));
         Assert.Empty(repository.Assets);
-        Assert.Throws<KeyNotFoundException>(() => repository.Get(legacyTimer.assetID));
-        Assert.Equal([legacyTimer.assetID], removedLegacyIds);
+        Assert.Throws<KeyNotFoundException>(() => repository.Get(legacyScript.assetID));
+        Assert.Equal([legacyScript.assetID], removedLegacyIds);
 
         // 3. Re-committing the exact same EvilHop-backed host reference in place is a no-op with no event churn.
         evilTimer.Seconds = 15.0f;
         repository.AddHost(evilHost);
-        Assert.Same(evilHost, repository.GetHost(legacyTimer.assetID));
+        Assert.Same(evilHost, repository.GetHost(legacyScript.assetID));
         Assert.Single(repository.Hosts);
-        Assert.Equal([legacyTimer.assetID], addedLegacyIds);
-        Assert.Equal([legacyTimer.assetID], removedLegacyIds);
+        Assert.Equal([legacyScript.assetID], addedLegacyIds);
+        Assert.Equal([legacyScript.assetID], removedLegacyIds);
 
         // 4. Add a second legacy asset via Add(Asset) and verify both Hosts and Assets reflect it.
-        var legacyCounter = new AssetCNTR("SYNC_CNTR") { Count = 7 };
-        legacyCounter.SetGame(GameVersion.BFBB);
-        repository.Add(legacyCounter);
+        var legacyFog = new AssetFOG("SYNC_FOG") { FogDensity = 7f };
+        legacyFog.SetGame(GameVersion.BFBB);
+        repository.Add(legacyFog);
 
         Assert.Equal(2, repository.Hosts.Count());
         Assert.Single(repository.Assets);
-        Assert.True(repository.TryGetHost(legacyCounter.assetID, out var counterHost));
-        Assert.True(counterHost.IsTransitionalLegacyBacked);
-        Assert.Same(legacyCounter, counterHost.LegacyAsset);
+        Assert.True(repository.TryGetHost(legacyFog.assetID, out var fogHost));
+        Assert.True(fogHost.IsTransitionalLegacyBacked);
+        Assert.Same(legacyFog, fogHost.LegacyAsset);
 
         // 5. Remove removes cleanly from both views.
-        repository.Remove(legacyTimer.assetID, legacyCounter.assetID);
+        repository.Remove(legacyScript.assetID, legacyFog.assetID);
         Assert.Empty(repository.Hosts);
         Assert.Empty(repository.Assets);
-        Assert.False(repository.Contains(legacyTimer.assetID));
-        Assert.False(repository.Contains(legacyCounter.assetID));
-        Assert.Equal([legacyTimer.assetID, legacyCounter.assetID], removedLegacyIds);
+        Assert.False(repository.Contains(legacyScript.assetID));
+        Assert.False(repository.Contains(legacyFog.assetID));
+        Assert.Equal([legacyScript.assetID, legacyFog.assetID], removedLegacyIds);
     }
 
     [Fact]
@@ -339,35 +339,35 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     public void DuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
     {
         // 1. DuplicateAssetHosts preserves data and remaps references via AssetRecord.
-        var timer = new AssetTIMR("DUP_TIMER") { Time = 12.25f };
-        timer.SetGame(GameVersion.BFBB);
-        var counter = new AssetCNTR("DUP_CNTR") { Count = 42 };
-        counter.SetGame(GameVersion.BFBB);
-        counter.Links =
+        var script = new AssetSCRP("DUP_SCRIPT") { ScriptStartTime = 12.25f };
+        script.SetGame(GameVersion.BFBB);
+        var fog = new AssetFOG("DUP_FOG") { FogDensity = 42f };
+        fog.SetGame(GameVersion.BFBB);
+        fog.Links =
         [
             new IndustrialPark.Assets.Link(GameVersion.BFBB)
             {
-                TargetAsset = timer.assetID,
+                TargetAsset = script.assetID,
                 EventReceiveID = (ushort)BFBBEvent.Run,
                 EventSendID = (ushort)BFBBEvent.Reset
             }
         ];
 
-        var timerHost = AssetHost.FromLegacy(timer, platform);
-        var counterHost = AssetHost.FromLegacy(counter, platform);
-        var existingIds = new HashSet<uint> { timer.assetID, counter.assetID };
+        var scriptHost = AssetHost.FromLegacy(script, platform);
+        var fogHost = AssetHost.FromLegacy(fog, platform);
+        var existingIds = new HashSet<uint> { script.assetID, fog.assetID };
         var duplicated = AssetService.DuplicateAssetHosts(
-            [timerHost, counterHost],
+            [scriptHost, fogHost],
             _ => 0,
             existingIds.Contains,
             updateReferences: true).ToList();
 
         Assert.Equal(2, duplicated.Count);
-        var dupTimer = Assert.IsType<AssetTIMR>(duplicated[0].host.LegacyAsset);
-        var dupCounter = Assert.IsType<AssetCNTR>(duplicated[1].host.LegacyAsset);
-        Assert.NotEqual(timer.assetID, dupTimer.assetID);
-        Assert.Equal(12.25f, (float)dupTimer.Time, 3);
-        Assert.Equal(dupTimer.assetID, (uint)dupCounter.Links[0].TargetAsset);
+        var dupScript = Assert.IsType<AssetSCRP>(duplicated[0].host.LegacyAsset);
+        var dupFog = Assert.IsType<AssetFOG>(duplicated[1].host.LegacyAsset);
+        Assert.NotEqual(script.assetID, dupScript.assetID);
+        Assert.Equal(12.25f, (float)dupScript.ScriptStartTime, 3);
+        Assert.Equal(dupScript.assetID, (uint)dupFog.Links[0].TargetAsset);
 
         // 2. DuplicateAssetHosts duplicates EvilHop-backed MorphTarget / SceneSettings / SlideProperty and exports raw bytes via ToAssetRecord().
         var slide = EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.Incredibles, platform);
@@ -399,7 +399,12 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, $"rand_zero_rt_{platform}.hip");
         var outputPath = Path.Combine(tempRoot, $"rand_zero_rt_out_{platform}.hip");
 
-        var timer = new AssetTIMR("ZERO_RT_TIMER") { Time = 10.0f };
+        var timer = new TimerAsset
+        {
+            Id = new AssetId(new AssetID("ZERO_RT_TIMER")),
+            Name = "ZERO_RT_TIMER",
+            Seconds = 10.0f
+        };
         var surf = new SurfaceAsset
         {
             Id = new AssetId(new AssetID("ZERO_RT_SURF")),
@@ -420,7 +425,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         var ringHost = AssetHost.FromEvilHop(ringAsset, GameVersion.TSSM, platform);
 
         WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [
-            AssetHost.FromLegacy(timer, platform),
+            AssetHost.FromEvilHop(timer, GameVersion.TSSM, platform),
             surfHost,
             AssetHost.FromLegacy(pickup1, platform),
             AssetHost.FromLegacy(pickup2, platform),
@@ -456,7 +461,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         // All four EvilHop-backed passes must commit EvilHop hosts natively into AssetRepository
         // without converting back to legacy Asset models via AssetService.ConvertRecordToAsset.
-        foreach (var id in new[] { timer.assetID, surfHost.AssetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
+        foreach (var id in new[] { timer.Id.Value, surfHost.AssetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
         {
             var repoHost = archive.GetHost(id);
             Assert.True(repoHost.IsEvilHopBacked, $"Expected {repoHost.AssetName} to be EvilHop-backed after commit.");
@@ -465,13 +470,13 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         }
 
         // Capture references and run a second pass: the exact same repository-owned AssetHost instances are mutated in place.
-        var timerHostBefore = archive.GetHost(timer.assetID);
+        var timerHostBefore = archive.GetHost(timer.Id.Value);
         var surfHostBefore = archive.GetHost(surfHost.AssetID);
         var ringHostBefore = archive.GetHost(ringHost.AssetID);
 
         Assert.True(archive.Randomize(settings));
 
-        Assert.Same(timerHostBefore, archive.GetHost(timer.assetID));
+        Assert.Same(timerHostBefore, archive.GetHost(timer.Id.Value));
         Assert.Same(surfHostBefore, archive.GetHost(surfHost.AssetID));
         Assert.Same(ringHostBefore, archive.GetHost(ringHost.AssetID));
 

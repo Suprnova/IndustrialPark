@@ -766,9 +766,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var simpB = new AssetSIMP("SIMP_KEEP_B", new SharpVector3(2f, 0f, 0f), AssetTemplate.Simple_Object);
         var simpC = new AssetSIMP("SIMP_KEEP_C", new SharpVector3(3f, 0f, 0f), AssetTemplate.Simple_Object);
 
-        var mixedVolumeGroup = new AssetGRUP("TEST_VOLUME_MIXED")
-        {
-            Items =
+        var mixedVolumeGroup = CreateGroupAsset(
+            "TEST_VOLUME_MIXED",
+            game,
             [
                 simpA.assetID,
                 pickup1.assetID,
@@ -779,28 +779,26 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
                 pickup3.assetID, // duplicate pickup reference
                 simpC.assetID,
                 pickup4.assetID
-            ]
-        };
+            ]);
 
-        var onlyPickupsVolumeGroup = new AssetGRUP("lower_volume_only_pickups")
-        {
-            Items =
+        var onlyPickupsVolumeGroup = CreateGroupAsset(
+            "lower_volume_only_pickups",
+            game,
             [
                 pickup2.assetID,
                 pickup4.assetID,
                 pickup2.assetID // duplicate pickup reference
-            ]
-        };
+            ]);
 
-        var untouchedVolumeGroup = new AssetGRUP("UNTOUCHED_VOLUME_GRUP")
-        {
-            Items = [simpA.assetID, simpC.assetID]
-        };
+        var untouchedVolumeGroup = CreateGroupAsset(
+            "UNTOUCHED_VOLUME_GRUP",
+            game,
+            [simpA.assetID, simpC.assetID]);
 
-        var nonVolumeGroup = new AssetGRUP("REGULAR_GRUP")
-        {
-            Items = [pickup1.assetID, simpA.assetID, pickup2.assetID, simpB.assetID]
-        };
+        var nonVolumeGroup = CreateGroupAsset(
+            "REGULAR_GRUP",
+            game,
+            [pickup1.assetID, simpA.assetID, pickup2.assetID, simpB.assetID]);
 
         WriteSyntheticHip(
             sourcePath,
@@ -912,7 +910,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         // Case 1: Fewer than 2 pickups in TSSM archive (returns false, volume group untouched).
         var singlePath = Path.Combine(tempRoot, "single_pkup.hip");
         var onlyPickup = new AssetPKUP("SOLO_PKUP", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
-        var singleVolume = new AssetGRUP("SOLO_VOLUME_GRUP") { Items = [onlyPickup.assetID] };
+        var singleVolume = CreateGroupAsset("SOLO_VOLUME_GRUP", GameVersion.TSSM, [onlyPickup.assetID]);
         WriteSyntheticHip(singlePath, GameVersion.TSSM, Platform.GameCube, [onlyPickup, singleVolume]);
 
         var singleArchive = OpenRandomizable(singlePath, GameVersion.TSSM, Platform.GameCube, 101);
@@ -928,7 +926,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         // Case 2: Zero pickups in Incredibles archive (returns false, volume group untouched).
         var emptyPath = Path.Combine(tempRoot, "empty_pkup.hip");
         var simp = new AssetSIMP("ONLY_SIMP", new SharpVector3(0f, 0f, 0f), AssetTemplate.Simple_Object);
-        var emptyVolume = new AssetGRUP("EMPTY_VOLUME_GRUP") { Items = [simp.assetID] };
+        var emptyVolume = CreateGroupAsset("EMPTY_VOLUME_GRUP", GameVersion.Incredibles, [simp.assetID]);
         WriteSyntheticHip(emptyPath, GameVersion.Incredibles, Platform.GameCube, [simp, emptyVolume]);
 
         var emptyArchive = OpenRandomizable(emptyPath, GameVersion.Incredibles, Platform.GameCube, 102);
@@ -952,7 +950,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         {
             PickReferenceID = 0x60F808B7u
         };
-        var am04Volume = new AssetGRUP("AM04_VOLUME_GRUP") { Items = [filtered1.assetID, filtered2.assetID] };
+        var am04Volume = CreateGroupAsset("AM04_VOLUME_GRUP", GameVersion.TSSM, [filtered1.assetID, filtered2.assetID]);
         WriteSyntheticHip(am04Path, GameVersion.TSSM, Platform.GameCube, [filtered1, filtered2, am04Volume]);
 
         var am04Archive = OpenRandomizable(am04Path, GameVersion.TSSM, Platform.GameCube, 103);
@@ -972,7 +970,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var bfbbPath = Path.Combine(tempRoot, "bfbb_vol.hip");
         var p1 = new AssetPKUP("BFBB_PKUP_01", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red);
         var p2 = new AssetPKUP("BFBB_PKUP_02", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f), AssetTemplate.Shiny_Blue);
-        var vol = new AssetGRUP("BFBB_VOLUME_GRUP") { Items = [p1.assetID, p2.assetID] };
+        var vol = CreateGroupAsset("BFBB_VOLUME_GRUP", GameVersion.BFBB, [p1.assetID, p2.assetID]);
         WriteSyntheticHip(bfbbPath, GameVersion.BFBB, Platform.GameCube, [p1, p2, vol]);
 
         var archive = OpenRandomizable(bfbbPath, GameVersion.BFBB, Platform.GameCube, 202);
@@ -1045,15 +1043,15 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             if (g < 6)
                 items.Add(fillers[500 + g].assetID);
 
-            assets.Add(new AssetGRUP($"VOLUME_GROUP_{g:D2}") { Items = items.ToArray() });
+            assets.Add(CreateGroupAsset($"VOLUME_GROUP_{g:D2}", GameVersion.TSSM, items.Select(id => (uint)id)));
         }
 
         for (int g = 0; g < nonVolumeGroupCount; g++)
         {
-            assets.Add(new AssetGRUP($"NON_VOL_GROUP_{g:D2}")
-            {
-                Items = [pickups[g].assetID, fillers[g].assetID]
-            });
+            assets.Add(CreateGroupAsset(
+                $"NON_VOL_GROUP_{g:D2}",
+                GameVersion.TSSM,
+                [pickups[g].assetID, fillers[g].assetID]));
         }
 
         return assets;
@@ -1474,6 +1472,22 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     {
         byte[] data = AssetCodec.Write(evilAsset, Serializer.Create(game, platform).Profile);
         return new AssetGeneric(evilAsset.Name, assetType, data) { assetID = evilAsset.Id.Value };
+    }
+
+    private static AssetGeneric CreateGroupAsset(string name, GameVersion game, IEnumerable<uint> items)
+    {
+        var group = new GroupAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+        };
+        foreach (var id in items)
+            group.Items.Add(new AssetId(id));
+        return CreateRawAssetFromEvilHop(
+            group,
+            game,
+            Platform.GameCube,
+            AssetType.Group);
     }
 
     private sealed class CountingRandomizerArchiveContext : IRandomizerArchiveContext

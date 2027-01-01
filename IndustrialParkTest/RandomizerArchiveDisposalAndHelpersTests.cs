@@ -52,7 +52,17 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.NotNull(archive.EvilHopArchive);
 
         int layerIndex = archive.AddLayer(LayerType.Default);
-        archive.AddNewAsset(new AssetTIMR("DISPOSE_TEST_TIMR") { Time = 1.0f }, layerIndex);
+        archive.AddNewAssetHost(
+            AssetHost.FromEvilHop(
+                new EvilHop.Assets.TimerAsset
+                {
+                    Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("DISPOSE_TEST_TIMR")),
+                    Name = "DISPOSE_TEST_TIMR",
+                    Seconds = 1.0f
+                },
+                GameVersion.BFBB,
+                Platform.GameCube),
+            layerIndex);
 
         using (archive)
         {
@@ -81,12 +91,12 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         // 2) boot.hip
         // 3) sp/sppa.hop, sp/spsb.hop, sp/spsc.hop
         // 4) mn/mnu5.hip, mn/mnu4.hip
-        WriteSyntheticHip(Path.Combine(backupDir, "boot.hip"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("BOOT_TIMR") { Time = 1f }]);
-        WriteSyntheticHip(Path.Combine(backupDir, "sp", "sppa.hop"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("SPPA_TIMR") { Time = 1f }]);
-        WriteSyntheticHip(Path.Combine(backupDir, "sp", "spsb.hop"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("SPSB_TIMR") { Time = 1f }]);
-        WriteSyntheticHip(Path.Combine(backupDir, "sp", "spsc.hop"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("SPSC_TIMR") { Time = 1f }]);
-        WriteSyntheticHip(Path.Combine(backupDir, "mn", "mnu5.hip"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("MNU5_TIMR") { Time = 1f }]);
-        WriteSyntheticHip(Path.Combine(backupDir, "mn", "mnu4.hip"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("MNU4_TIMR") { Time = 1f }]);
+        WriteSyntheticHip(Path.Combine(backupDir, "boot.hip"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("BOOT_TIMR", 1f)]);
+        WriteSyntheticHip(Path.Combine(backupDir, "sp", "sppa.hop"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("SPPA_TIMR", 1f)]);
+        WriteSyntheticHip(Path.Combine(backupDir, "sp", "spsb.hop"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("SPSB_TIMR", 1f)]);
+        WriteSyntheticHip(Path.Combine(backupDir, "sp", "spsc.hop"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("SPSC_TIMR", 1f)]);
+        WriteSyntheticHip(Path.Combine(backupDir, "mn", "mnu5.hip"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("MNU5_TIMR", 1f)]);
+        WriteSyntheticHip(Path.Combine(backupDir, "mn", "mnu4.hip"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("MNU4_TIMR", 1f)]);
         WriteSyntheticHip(Path.Combine(backupDir, "bb", "bb01.hip"), GameVersion.BFBB, Platform.GameCube, CreateLevelAssets("JF01"));
         WriteSyntheticHip(Path.Combine(backupDir, "jf", "jf01.hip"), GameVersion.BFBB, Platform.GameCube, CreateLevelAssets("BB01"));
 
@@ -241,14 +251,14 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
                 Path.Combine(backupDir, folder, $"{level}.hip"),
                 GameVersion.BFBB,
                 Platform.GameCube,
-                [new AssetTIMR($"TIMR_{level}") { Time = 1.0f }]);
+                [CreateTimerRawAsset($"TIMR_{level}", 1.0f)]);
         }
 
         WriteSyntheticHip(
             Path.Combine(backupDir, "bb", "bb01.hip"),
             GameVersion.BFBB,
             Platform.GameCube,
-            [new AssetTIMR("TIMR_bb01") { Time = 1.0f }]);
+            [CreateTimerRawAsset("TIMR_bb01", 1.0f)]);
 
         var host = new HeadlessRandomizerHost(editorFilesFolder: tempRoot);
 
@@ -418,8 +428,8 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         var backupDir = Path.Combine(tempRoot, "repeat_backup");
         var customEditorFiles = Path.Combine(tempRoot, "repeat_editor_files");
         var utilityDir = Path.Combine(customEditorFiles, "BattleForBikiniBottom", "GameCube", "Utility");
-        WriteSyntheticHip(Path.Combine(utilityDir, "patrick.hip"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("PATRICK_UTIL") { Time = 1.0f }]);
-        WriteSyntheticHip(Path.Combine(utilityDir, "sandy.hip"), GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("SANDY_UTIL") { Time = 1.0f }]);
+        WriteSyntheticHip(Path.Combine(utilityDir, "patrick.hip"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("PATRICK_UTIL", 1.0f)]);
+        WriteSyntheticHip(Path.Combine(utilityDir, "sandy.hip"), GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("SANDY_UTIL", 1.0f)]);
 
         WriteSyntheticHip(Path.Combine(backupDir, "bb", "bb01.hip"), GameVersion.BFBB, Platform.GameCube, CreateLevelAssets("BB01"));
         WriteSyntheticHip(Path.Combine(backupDir, "hb", "hb05.hip"), GameVersion.BFBB, Platform.GameCube, CreateLevelAssets("BB01"));
@@ -944,8 +954,8 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
     {
         var assets = new List<Asset>
         {
-            new AssetTIMR("TEST_TIMR_01") { Time = 5.0f },
-            new AssetCNTR("TEST_CNTR_01"),
+            CreateTimerRawAsset("TEST_TIMR_01", 5.0f),
+            CreateCounterRawAsset("TEST_CNTR_01"),
             new AssetGeneric("monster_token.dff", AssetType.Model, [1, 2, 3, 4]),
             new AssetGeneric("monster_token_tex.RW3", AssetType.Texture, [5, 6, 7, 8])
         };
@@ -985,9 +995,32 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
     {
         return
         [
-            new AssetTIMR("TEST_TIMR_01") { Time = 5.0f },
+            CreateTimerRawAsset("TEST_TIMR_01", 5.0f),
             CreatePortalRawAsset("TEST_PORT_01", warpDestinationLevel)
         ];
+    }
+
+    private static AssetGeneric CreateTimerRawAsset(string name, float seconds = 1.0f)
+    {
+        var timer = new EvilHop.Assets.TimerAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Seconds = seconds,
+        };
+        byte[] data = EvilHop.Assets.AssetCodec.Write(timer, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return new AssetGeneric(name, AssetType.Timer, data) { assetID = timer.Id.Value };
+    }
+
+    private static AssetGeneric CreateCounterRawAsset(string name)
+    {
+        var counter = new EvilHop.Assets.CounterAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+        };
+        byte[] data = EvilHop.Assets.AssetCodec.Write(counter, Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
+        return new AssetGeneric(name, AssetType.Counter, data) { assetID = counter.Id.Value };
     }
 
     private static AssetGeneric CreatePortalRawAsset(string name, string destinationLevel)

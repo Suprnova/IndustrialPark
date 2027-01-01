@@ -487,14 +487,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var legacyCamHost = AssetHost.FromLegacy(new AssetCAM("L_CAM", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var legacyScrpHost = AssetHost.FromLegacy(new AssetSCRP("L_SCRP"), Platform.GameCube);
         var legacyFogHost = AssetHost.FromLegacy(new AssetFOG("L_FOG"), Platform.GameCube);
-        var legacyGrupHost = AssetHost.FromLegacy(new AssetGRUP("L_GRUP"), Platform.GameCube);
+        var legacyMvptHost = AssetHost.FromLegacy(new AssetMVPT("L_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint), Platform.GameCube);
         var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var legacyTrigHost = AssetHost.FromLegacy(new AssetTRIG("L_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
 
         Assert.True(AssetEditorActionCoordinator.CanSetupCam(legacyCamHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupScrp(legacyScrpHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupFog(legacyFogHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyGrupHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyMvptHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacySimpHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupBakeScaleRot(legacySimpHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacyTrigHost));
@@ -800,14 +800,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(camHost, null));
         Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(null, null));
 
-        var legacyGrup = new AssetGRUP("GUARD_GRUP") { Items = [0x11110001u] };
-        var grupHost = AssetHost.FromLegacy(legacyGrup, Platform.GameCube);
-        Assert.False(InternalAssetEditor.TrySelectHostItems(grupHost, null));
+        var legacyMvpt = new AssetMVPT("GUARD_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [0x11110001u] };
+        var mvptHost = AssetHost.FromLegacy(legacyMvpt, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TrySelectHostItems(mvptHost, null));
         Assert.False(InternalAssetEditor.TrySelectHostItems(null, (_, _) => { }));
 
         List<uint> selectedIds = null;
         bool? clearIfEmpty = null;
-        Assert.True(InternalAssetEditor.TrySelectHostItems(grupHost, (ids, clear) =>
+        Assert.True(InternalAssetEditor.TrySelectHostItems(mvptHost, (ids, clear) =>
         {
             selectedIds = ids;
             clearIfEmpty = clear;
@@ -815,10 +815,10 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal([0x11110001u], selectedIds);
         Assert.False(clearIfEmpty);
 
-        Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(grupHost, null));
+        Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(mvptHost, null));
         Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(null, [0x22220002u]));
-        Assert.True(InternalAssetEditor.TryAddSelectedItemsToHost(grupHost, [0x22220002u]));
-        Assert.Contains(0x22220002u, legacyGrup.Items.Select(i => (uint)i));
+        Assert.True(InternalAssetEditor.TryAddSelectedItemsToHost(mvptHost, [0x22220002u]));
+        Assert.Contains(0x22220002u, legacyMvpt.NextMovePoints.Select(i => (uint)i));
 
         var legacyFog = new AssetFOG("GUARD_FOG");
         var fogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);

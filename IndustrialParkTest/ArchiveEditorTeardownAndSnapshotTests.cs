@@ -591,9 +591,9 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task SaveSnapshot_WritesPreMutationStateOffThread_AndAppliesPostSaveStateOnUiThread()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetTIMR("SNAP_TIMER") { assetID = 0x11223344u, Time = 2.5f };
+        var timer = new AssetSCRP("SNAP_TIMER") { assetID = 0x11223344u, ScriptStartTime = 2.5f };
         timer.SetGame(GameVersion.BFBB);
-        archive.AddNewAsset(timer, 0);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
         byte[] expectedBytes = (byte[])archive.GetHost(0x11223344u).ToAssetRecord(archive.Game, archive.Platform).Data.Clone();
 
         string tempDir = Path.Combine(Path.GetTempPath(), "ip_save_snapshot_" + Guid.NewGuid().ToString("N"));
@@ -604,10 +604,10 @@ public class ArchiveEditorTeardownAndSnapshotTests
             ArchiveSaveSnapshot snapshot = archive.CaptureSaveSnapshot(targetPath, createBackup: false);
 
             // Mutate live archive after UI-thread snapshot capture
-            timer.Time = 99.0f;
-            var addedLater = new AssetTIMR("LATER_TIMER") { assetID = 0x55667788u, Time = 7.0f };
+            timer.ScriptStartTime = 99.0f;
+            var addedLater = new AssetSCRP("LATER_TIMER") { assetID = 0x55667788u, ScriptStartTime = 7.0f };
             addedLater.SetGame(GameVersion.BFBB);
-            archive.AddNewAsset(addedLater, 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
             // Write snapshot on a background thread
             await Task.Run(() => Archive.WriteSaveSnapshot(snapshot), TestContext.Current.CancellationToken);
@@ -685,16 +685,16 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task IniExportSnapshot_IsolatesExportedIniFromPostCaptureMutation()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetTIMR("INI_SNAP_TIMER") { assetID = 0x22334455u, Time = 1.5f };
+        var timer = new AssetSCRP("INI_SNAP_TIMER") { assetID = 0x22334455u, ScriptStartTime = 1.5f };
         timer.SetGame(GameVersion.BFBB);
-        archive.AddNewAsset(timer, 0);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
 
         var containerSnapshot = archive.CaptureIniExportSnapshot();
 
         // Mutate live archive after snapshot capture
-        var addedLater = new AssetTIMR("INI_MUTATED_LATER") { assetID = 0x66778899u, Time = 9.0f };
+        var addedLater = new AssetSCRP("INI_MUTATED_LATER") { assetID = 0x66778899u, ScriptStartTime = 9.0f };
         addedLater.SetGame(GameVersion.BFBB);
-        archive.AddNewAsset(addedLater, 0);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
         string tempDir = Path.Combine(Path.GetTempPath(), "ip_ini_snapshot_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -720,9 +720,9 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task ReportSnapshot_GeneratesPreMutationReportOffThread()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetTIMR("REPORT_TIMER") { assetID = 0x33445566u, Time = 3.0f };
+        var timer = new AssetSCRP("REPORT_TIMER") { assetID = 0x33445566u, ScriptStartTime = 3.0f };
         timer.SetGame(GameVersion.BFBB);
-        archive.AddNewAsset(timer, 0);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
 
         string tempDir = Path.Combine(Path.GetTempPath(), "ip_report_snapshot_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -733,9 +733,9 @@ public class ArchiveEditorTeardownAndSnapshotTests
             ArchiveReportSnapshot snapshot = ArchiveTransformer.CaptureReportSnapshot(archive, unsavedChanges: false);
 
             // Mutate live archive after snapshot capture
-            var addedLater = new AssetTIMR("REPORT_ADDED_LATER") { assetID = 0x778899AAu, Time = 5.0f };
+            var addedLater = new AssetSCRP("REPORT_ADDED_LATER") { assetID = 0x778899AAu, ScriptStartTime = 5.0f };
             addedLater.SetGame(GameVersion.BFBB);
-            archive.AddNewAsset(addedLater, 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
             string reportPath = await Task.Run(
                 () => ArchiveTransformer.GenerateReportTxt(snapshot, TestContext.Current.CancellationToken),
@@ -817,28 +817,28 @@ public class ArchiveEditorTeardownAndSnapshotTests
         var evilDstOnly = new CameraCurveAsset { Id = new AssetId(0x01000003u), Name = "EVIL_DST_ONLY" };
         var evilModSrc = new CameraCurveAsset { Id = new AssetId(0x01000002u), Name = "EVIL_MOD", TransitionTime = 1.0f };
         var evilModDst = new CameraCurveAsset { Id = new AssetId(0x01000002u), Name = "EVIL_MOD", TransitionTime = 2.0f };
-        var legacySameSrc = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000001u, Time = 5.0f };
+        var legacySameSrc = new AssetSCRP("LEGACY_SAME") { assetID = 0x02000001u, ScriptStartTime = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000001u, Time = 5.0f };
+        var legacySameDst = new AssetSCRP("LEGACY_SAME") { assetID = 0x02000001u, ScriptStartTime = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilSrcOnly, GameVersion.BFBB, Platform.GameCube), 0);
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilModSrc, GameVersion.BFBB, Platform.GameCube), 0);
-        source.AddNewAsset(legacySameSrc, 0);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacySameSrc, Platform.GameCube), 0);
 
         destination.AddNewAssetHost(AssetHost.FromEvilHop(evilDstOnly, GameVersion.BFBB, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(evilModDst, GameVersion.BFBB, Platform.GameCube), 0);
-        destination.AddNewAsset(legacySameDst, 0);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacySameDst, Platform.GameCube), 0);
 
         ArchiveComparisonSnapshot sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
         ArchiveComparisonSnapshot destSnapshot = ArchiveComparisonSnapshot.Capture(destination);
 
         // Mutate both live archives after UI-thread snapshot capture
         evilModSrc.TransitionTime = 2.0f; // would make it identical if not detached
-        legacySameSrc.Time = 99.0f;       // would make it modified if not detached
-        var lateDestAsset = new AssetTIMR("LATE_DST") { assetID = 0x09999999u, Time = 1.0f };
+        legacySameSrc.ScriptStartTime = 99.0f;       // would make it modified if not detached
+        var lateDestAsset = new AssetSCRP("LATE_DST") { assetID = 0x09999999u, ScriptStartTime = 1.0f };
         lateDestAsset.SetGame(GameVersion.BFBB);
-        destination.AddNewAsset(lateDestAsset, 0);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(lateDestAsset, Platform.GameCube), 0);
 
         (ArchiveComparisonResult comparison, Archive delta) = await Task.Run(() =>
         {
@@ -995,14 +995,14 @@ public class ArchiveEditorTeardownAndSnapshotTests
         {
             assetID = 0x30000004u
         };
-        var legacyTimer = new AssetTIMR("LEGACY_TIMR") { assetID = 0x30000005u, Time = 4.5f };
-        legacyTimer.SetGame(GameVersion.BFBB);
+        var legacyScript = new AssetSCRP("LEGACY_SCRP") { assetID = 0x30000005u, ScriptStartTime = 4.5f };
+        legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilCurve, GameVersion.BFBB, Platform.GameCube), 0);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlatform, GameVersion.BFBB, Platform.GameCube), 0);
         archive.AddNewAsset(legacyGeneric, 0);
         archive.AddNewAsset(legacyWithData, 0);
-        archive.AddNewAsset(legacyTimer, 0);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyScript, Platform.GameCube), 0);
 
         Dictionary<uint, byte[]> expectedById = archive.Hosts.ToDictionary(
             h => h.AssetID,
@@ -1023,8 +1023,8 @@ public class ArchiveEditorTeardownAndSnapshotTests
         legacyGeneric.assetName = "LEGACY_GEN_MUTATED";
         legacyWithData.Data = [0x11, 0x22, 0x33, 0x44];
         legacyWithData.assetName = "LEGACY_DATA_MUTATED";
-        legacyTimer.Time = 42.0f;
-        legacyTimer.assetName = "LEGACY_TIMR_MUTATED";
+        legacyScript.ScriptStartTime = 42.0f;
+        legacyScript.assetName = "LEGACY_SCRP_MUTATED";
 
         try
         {

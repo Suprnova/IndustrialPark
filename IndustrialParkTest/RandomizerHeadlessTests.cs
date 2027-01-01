@@ -208,7 +208,7 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Path.Combine(backupDir, "b0", "b001.hip"),
             GameVersion.N100F,
             Platform.GameCube,
-            [new AssetTIMR("SCOOBY_TIMER") { Time = 5.0f }]);
+            [CreateTimerRawAsset("SCOOBY_TIMER", 5.0f, GameVersion.N100F, Platform.GameCube)]);
 
         var randomizer = new RandomizerEngine(1);
         randomizer.settings.SetAllFalse();
@@ -245,7 +245,7 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Path.Combine(backupDir, "b0", "b001.hip"),
             GameVersion.N100F,
             Platform.GameCube,
-            [new AssetTIMR("SCOOBY_TIMER") { Time = 2.5f }],
+            [CreateTimerRawAsset("SCOOBY_TIMER", 2.5f, GameVersion.N100F, Platform.GameCube)],
             includeHipb: false);
 
         var randomizer = new RandomizerEngine(1);
@@ -284,13 +284,13 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Path.Combine(backupDir, "b0", "b001.hip"),
             GameVersion.TSSM,
             Platform.PlayStation2,
-            [new AssetTIMR("TSSM_TIMER_1") { Time = 1.0f }],
+            [CreateTimerRawAsset("TSSM_TIMER_1", 1.0f, GameVersion.TSSM, Platform.PlayStation2)],
             includeHipb: true);
         WriteSyntheticHip(
             Path.Combine(backupDir, "b0", "b002.hip"),
             GameVersion.TSSM,
             Platform.PlayStation2,
-            [new AssetTIMR("TSSM_TIMER_2") { Time = 2.0f }],
+            [CreateTimerRawAsset("TSSM_TIMER_2", 2.0f, GameVersion.TSSM, Platform.PlayStation2)],
             includeHipb: true);
 
         var randomizer = new RandomizerEngine(2);
@@ -330,7 +330,7 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Path.Combine(backupDir, "b0", "b001.hip"),
             GameVersion.TSSM,
             Platform.PlayStation2,
-            [new AssetTIMR("TSSM_CANCEL_TIMER") { Time = 1.0f }],
+            [CreateTimerRawAsset("TSSM_CANCEL_TIMER", 1.0f, GameVersion.TSSM, Platform.PlayStation2)],
             includeHipb: true);
 
         var randomizer = new RandomizerEngine(2);
@@ -363,11 +363,11 @@ public sealed class RandomizerHeadlessTests : IDisposable
         var customEditorFiles = Path.Combine(tempRoot, "custom_editor_files");
         var utilityHipPath = Path.Combine(customEditorFiles, "BattleForBikiniBottom", "GameCube", "Utility", "test_import.hip");
 
-        var importedTimer = new AssetTIMR("INJECTED_EDITOR_TIMER") { Time = 9.5f };
+        var importedTimer = CreateTimerRawAsset("INJECTED_EDITOR_TIMER", 9.5f);
         WriteSyntheticHip(utilityHipPath, GameVersion.BFBB, Platform.GameCube, [importedTimer]);
 
         var targetHipPath = Path.Combine(tempRoot, "target.hip");
-        WriteSyntheticHip(targetHipPath, GameVersion.BFBB, Platform.GameCube, [new AssetTIMR("EXISTING_TIMER") { Time = 1.0f }]);
+        WriteSyntheticHip(targetHipPath, GameVersion.BFBB, Platform.GameCube, [CreateTimerRawAsset("EXISTING_TIMER", 1.0f)]);
 
         var archive = RandomizableArchive.Open(
             targetHipPath,
@@ -678,19 +678,19 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Path.Combine(backupDir, "boot.hip"),
             GameVersion.N100F,
             Platform.GameCube,
-            [new AssetTIMR("BOOT_TIMER") { Time = 1.0f }],
+            [CreateTimerRawAsset("BOOT_TIMER", 1.0f, GameVersion.N100F, Platform.GameCube)],
             includeHipb: false);
         WriteSyntheticHip(
             Path.Combine(backupDir, "b0", "b001.hip"),
             GameVersion.N100F,
             Platform.GameCube,
-            [new AssetTIMR("LEVEL1_TIMER") { Time = 2.0f }],
+            [CreateTimerRawAsset("LEVEL1_TIMER", 2.0f, GameVersion.N100F, Platform.GameCube)],
             includeHipb: false);
         WriteSyntheticHip(
             Path.Combine(backupDir, "c0", "c001.hip"),
             GameVersion.N100F,
             Platform.GameCube,
-            [new AssetTIMR("LEVEL2_TIMER") { Time = 3.0f }],
+            [CreateTimerRawAsset("LEVEL2_TIMER", 3.0f, GameVersion.N100F, Platform.GameCube)],
             includeHipb: false);
 
         var randomizer = new RandomizerEngine(1);
@@ -823,14 +823,30 @@ public sealed class RandomizerHeadlessTests : IDisposable
     {
         return
         [
-            new AssetTIMR("TEST_TIMR_01") { Time = 5.0f },
-            new AssetTIMR("TEST_TIMR_02") { Time = 12.0f },
+            CreateTimerRawAsset("TEST_TIMR_01", 5.0f),
+            CreateTimerRawAsset("TEST_TIMR_02", 12.0f),
             new AssetPKUP("TEST_PKUP_01", GameVersion.BFBB, new Vector3(1f, 2f, 3f), AssetTemplate.Shiny_Red),
             new AssetPKUP("TEST_PKUP_02", GameVersion.BFBB, new Vector3(10f, 20f, 30f), AssetTemplate.Shiny_Yellow),
             new AssetPKUP("TEST_PKUP_03", GameVersion.BFBB, new Vector3(-5f, 4f, 15f), AssetTemplate.Shiny_Red),
             new AssetMVPT("TEST_MVPT_01", new Vector3(0f, 1f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint) { ZoneRadius = 4.0f },
             CreatePortalRawAsset("TEST_PORT_01", warpDestinationLevel)
         ];
+    }
+
+    private static AssetGeneric CreateTimerRawAsset(
+        string name,
+        float seconds = 1.0f,
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube)
+    {
+        var timer = new EvilHop.Assets.TimerAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Seconds = seconds,
+        };
+        byte[] data = EvilHop.Assets.AssetCodec.Write(timer, Serializer.Create(game, platform).Profile);
+        return new AssetGeneric(name, AssetType.Timer, data) { assetID = timer.Id.Value };
     }
 
     private static AssetGeneric CreatePortalRawAsset(string name, string destinationLevel)

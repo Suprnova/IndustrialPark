@@ -1165,7 +1165,17 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             host: HeadlessArchiveHost.Instance);
 
         var layerIndex = staging.AddLayer(LayerType.Default);
-        staging.AddNewAsset(new AssetTIMR("SCOOBY_TIMER") { Time = 2.5f }, layerIndex);
+        staging.AddNewAssetHost(
+            AssetHost.FromEvilHop(
+                new EvilHop.Assets.TimerAsset
+                {
+                    Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SCOOBY_TIMER")),
+                    Name = "SCOOBY_TIMER",
+                    Seconds = 2.5f
+                },
+                GameVersion.N100F,
+                Platform.GameCube),
+            layerIndex);
 
         var records = staging.Hosts.Select(host => host.ToAssetRecord(GameVersion.N100F, Platform.GameCube)).ToList();
         var package = ArchiveService.GeneratePackage(

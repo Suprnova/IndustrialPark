@@ -39,10 +39,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
 
         var pickup1 = new AssetPKUP("PKUP_01", GameVersion.BFBB, new SharpDX.Vector3(10f, 10f, 10f), AssetTemplate.Shiny_Red);
         var pickup2 = new AssetPKUP("PKUP_02", GameVersion.BFBB, new SharpDX.Vector3(20f, 20f, 20f), AssetTemplate.Shiny_Blue);
-        var volumeGroup = new AssetGRUP("TEST_VOLUME_GRUP")
-        {
-            Items = [pickup1.assetID, pickup2.assetID]
-        };
+        var volumeGroup = CreateRawAssetFromEvilHop(
+            new GroupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_VOLUME_GRUP")),
+                Name = "TEST_VOLUME_GRUP",
+                Items = { new EvilHop.Common.AssetId(pickup1.assetID), new EvilHop.Common.AssetId(pickup2.assetID) }
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Group);
 
         var bubbleBuddy = new AssetVIL("BUBBLEBUDDY_NPC_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Wooden_Tiki, 0u)
         {
@@ -109,7 +115,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var tssmVolOut = Path.Combine(tempRoot, "am01_vol_out.hip");
         var tssmPickup1 = new AssetPKUP("TSSM_PKUP_01", GameVersion.TSSM, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
         var tssmPickup2 = new AssetPKUP("TSSM_PKUP_02", GameVersion.TSSM, new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Manliness_Blue);
-        var tssmVolumeGroup = new AssetGRUP("TEST_VOLUME_GRUP") { Items = [tssmPickup1.assetID, tssmPickup2.assetID] };
+        var tssmVolumeGroup = CreateRawAssetFromEvilHop(
+            new GroupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TEST_VOLUME_GRUP")),
+                Name = "TEST_VOLUME_GRUP",
+                Items = { new EvilHop.Common.AssetId(tssmPickup1.assetID), new EvilHop.Common.AssetId(tssmPickup2.assetID) }
+            },
+            GameVersion.TSSM,
+            Platform.GameCube,
+            AssetType.Group);
         WriteSyntheticHip(tssmVolPath, GameVersion.TSSM, Platform.GameCube, [tssmPickup1, tssmPickup2, tssmVolumeGroup]);
         var tssmVolArchive = OpenRandomizable(tssmVolPath, GameVersion.TSSM, Platform.GameCube, 100);
         var tssmVolSettings = new RandomizerSettings();

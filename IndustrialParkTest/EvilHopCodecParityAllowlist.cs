@@ -51,13 +51,6 @@ public static class EvilHopCodecParityAllowlist
     public static IReadOnlyList<AssetTypeDivergence> AssetTypeDivergences { get; } =
     [
         new(
-            AssetType.MorphTarget,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps AssetType.MorphTarget to AssetGeneric (NotImplemented)."),
-
-        new(
             AssetType.Cutscene,
             Game: null,
             Platform: null,
@@ -65,16 +58,7 @@ public static class EvilHopCodecParityAllowlist
             "EvilHop v0.10.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
     ];
 
-    public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
-    [
-        new(
-            DynamicKind.CarryingCarryableObject,
-            Game: GameVersion.Ratatouille,
-            Version: 1,
-            Platform: null,
-            ParityDivergenceCategory.UnimplementedInIndustrialPark,
-            "AssetService.ConvertRecordToAsset maps DynamicKind.CarryingCarryableObject to DynaGeneric (NotImplemented).")
-    ];
+    public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } = [];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>
         AssetTypeDivergences.FirstOrDefault(entry => entry.Matches(assetType, game, platform));

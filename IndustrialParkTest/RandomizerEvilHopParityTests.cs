@@ -317,7 +317,16 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Dynamic);
-        var grp = new AssetGRUP("GRP_REF") { Items = [targetId] };
+        var grp = CreateRawAssetFromEvilHop(
+            new GroupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("GRP_REF")),
+                Name = "GRP_REF",
+                Items = { new EvilHop.Common.AssetId(targetId) },
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Group);
         var untouchedLegacy = new AssetGeneric("UNTOUCHED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
 
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube,
@@ -497,7 +506,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         // --- b303: KillFinalBossCutscenes ---
         var b303Dir = Path.Combine(tempRoot, $"b303_{sourceEvil}_{targetEvil}");
         var b303Path = Path.Combine(b303Dir, "b303.hip");
-        var b303Timer = new AssetTIMR("CUTSCN_TIMER");
+        var b303Timer = CreateRawAssetFromEvilHop(
+            new TimerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("CUTSCN_TIMER")),
+                Name = "CUTSCN_TIMER",
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Timer);
         var b303Csnm = CreateCsnm("WIN_GAME_CTSNMANAGER", GameVersion.BFBB,
             new LegacyLink(GameVersion.BFBB)
             {
@@ -521,7 +538,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         var b303 = OpenRandomizable(b303Path, GameVersion.BFBB, Platform.GameCube, 7);
         ConfigureBackend(b303, b303Csnm.assetID, sourceEvil);
-        ConfigureBackend(b303, b303Timer.assetID, targetEvil);
+        ConfigureBackend(b303, b303Timer.assetID, useEvilHop: true);
 
         Assert.True(b303.KillFinalBossCutscenes());
         var b303Links = ReadHostLinks(b303.GetHost(b303Timer.assetID));

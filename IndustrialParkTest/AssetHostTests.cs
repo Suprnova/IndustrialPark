@@ -37,7 +37,7 @@ public sealed class AssetHostTests
         Assert.Equal(new AssetKind(AssetType.Timer), host.AssetKind);
         Assert.True(host.TryGetEvilHopAsset<TimerAsset>(out var hostedTimer));
         Assert.Same(timer, hostedTimer);
-        Assert.False(host.TryGetLegacyAsset<AssetTIMR>(out _));
+        Assert.False(host.TryGetLegacyAsset<AssetSCRP>(out _));
 
         var changedProperties = new List<string>();
         host.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
@@ -74,9 +74,13 @@ public sealed class AssetHostTests
     [InlineData(Platform.GameCube)]
     public void FromRecord_RoundTripsTypedEvilHopAssetAcrossBothEndiannesses(Platform platform)
     {
-        var legacyTimer = new AssetTIMR("ROUNDTRIP_TIMER") { Time = 7.5f };
-        legacyTimer.SetGame(GameVersion.BFBB);
-        var record = AssetService.BuildAssetRecord(legacyTimer, platform);
+        var sourceTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("ROUNDTRIP_TIMER")),
+            Name = "ROUNDTRIP_TIMER",
+            Seconds = 7.5f
+        };
+        var record = AssetHost.FromEvilHop(sourceTimer, GameVersion.BFBB, platform).ToAssetRecord();
 
         var host = AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: r => AssetService.ConvertRecordToAsset(r, false, out _));
 
@@ -145,7 +149,7 @@ public sealed class AssetHostTests
     [Fact]
     public void FromLegacy_SyncsSelectionVisibilityAndMetadata()
     {
-        var legacy = new AssetTIMR("LEGACY_TIMER") { Time = 3.0f };
+        var legacy = new AssetSCRP("LEGACY_SCRIPT") { ScriptStartTime = 3.0f };
         legacy.SetGame(GameVersion.BFBB);
 
         var host = AssetHost.FromLegacy(legacy, Platform.GameCube);
@@ -153,7 +157,7 @@ public sealed class AssetHostTests
         Assert.False(host.IsEvilHopBacked);
         Assert.True(host.IsTransitionalLegacyBacked);
         Assert.Equal(SupportState.Untyped, host.SupportState);
-        Assert.True(host.TryGetLegacyAsset<AssetTIMR>(out var hostedLegacy));
+        Assert.True(host.TryGetLegacyAsset<AssetSCRP>(out var hostedLegacy));
         Assert.Same(legacy, hostedLegacy);
 
         var notified = new List<string>();
@@ -161,12 +165,12 @@ public sealed class AssetHostTests
 
         host.IsSelected = true;
         host.IsInvisible = true;
-        host.AssetName = "LEGACY_TIMER_RENAMED";
+        host.AssetName = "LEGACY_SCRIPT_RENAMED";
         host.AssetFileName = "legacy.dat";
 
         Assert.True(legacy.isSelected);
         Assert.True(legacy.isInvisible);
-        Assert.Equal("LEGACY_TIMER_RENAMED", legacy.assetName);
+        Assert.Equal("LEGACY_SCRIPT_RENAMED", legacy.assetName);
         Assert.Equal("legacy.dat", legacy.assetFileName);
         Assert.Contains(nameof(AssetHost.IsSelected), notified);
         Assert.Contains(nameof(AssetHost.IsInvisible), notified);
@@ -252,14 +256,14 @@ public sealed class AssetHostTests
     [Fact]
     public void Alignment_PreservedAcrossAssetServiceAndAssetHostRoundTrip()
     {
-        var legacyTimer = new AssetTIMR("ALIGN_TIMER")
+        var legacyScript = new AssetSCRP("ALIGN_SCRIPT")
         {
-            Time = 5.5f,
+            ScriptStartTime = 5.5f,
             alignment = 128
         };
-        legacyTimer.SetGame(GameVersion.BFBB);
+        legacyScript.SetGame(GameVersion.BFBB);
 
-        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        var record = AssetService.BuildAssetRecord(legacyScript, Platform.GameCube);
         Assert.Equal(128, record.Alignment);
 
         var converted = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
@@ -420,9 +424,13 @@ public sealed class AssetHostTests
     [Fact]
     public void EvilHopSerializerCache_And_FromRecord_MeetSteadyStateAllocationInvariants()
     {
-        var legacyTimer = new AssetTIMR("ALLOC_INVARIANT_TIMER") { Time = 9.25f };
-        legacyTimer.SetGame(GameVersion.BFBB);
-        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        var sourceTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("ALLOC_INVARIANT_TIMER")),
+            Name = "ALLOC_INVARIANT_TIMER",
+            Seconds = 9.25f
+        };
+        var record = AssetHost.FromEvilHop(sourceTimer, GameVersion.BFBB, Platform.GameCube).ToAssetRecord();
         var profile = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
 
         // Repeated cache lookups and matching profile resolution must allocate 0 B in steady state.
@@ -490,9 +498,13 @@ public sealed class AssetHostTests
     [Fact]
     public void FromRecord_ConcurrentCallsAcrossThreads_SucceedWithIdenticalDecodedTimerValues()
     {
-        var legacyTimer = new AssetTIMR("CONCURRENT_TIMER") { Time = 42.75f };
-        legacyTimer.SetGame(GameVersion.BFBB);
-        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        var sourceTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("CONCURRENT_TIMER")),
+            Name = "CONCURRENT_TIMER",
+            Seconds = 42.75f
+        };
+        var record = AssetHost.FromEvilHop(sourceTimer, GameVersion.BFBB, Platform.GameCube).ToAssetRecord();
         var profile = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
 
         const int iterations = 512;

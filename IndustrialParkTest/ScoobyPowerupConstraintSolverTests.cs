@@ -272,7 +272,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
             Directory.CreateDirectory(destDir);
 
             WriteSyntheticHip(Path.Combine(backupDir, "boot.hip"), GameVersion.N100F, Platform.GameCube,
-                [new AssetTIMR("BOOT_TIMR") { Time = 1f }]);
+                [new AssetSCRP("BOOT_SCRP") { ScriptStartTime = 1f }]);
             WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
                 CreatePowerupPickups("H001_P", 1, _ => new Vector3(0f, 1f, 0f)));
             WriteSyntheticHip(Path.Combine(backupDir, "s0", "s002.hip"), GameVersion.N100F, Platform.GameCube,
@@ -545,13 +545,13 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
         WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
             [
                 new AssetPKUP("H001_SHOVEL", GameVersion.N100F, new Vector3(1f, 2f, 3f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel },
-                new AssetTIMR("H001_TIMR") { Time = 1f },
-                new AssetCNTR("H001_CNTR") { Count = 2 }
+                new AssetSCRP("H001_SCRP") { ScriptStartTime = 1f },
+                new AssetFOG("H001_FOG")
             ]);
         WriteSyntheticHip(Path.Combine(backupDir, "s0", "s005.hip"), GameVersion.N100F, Platform.GameCube,
             [
                 new AssetPKUP("S005_SHOVEL", GameVersion.N100F, new Vector3(1f, 2f, 3f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel },
-                new AssetTIMR("S005_TIMR") { Time = 1f }
+                new AssetSCRP("S005_SCRP") { ScriptStartTime = 1f }
             ]);
 
         var randomizer = new RandomizerEngine(1);

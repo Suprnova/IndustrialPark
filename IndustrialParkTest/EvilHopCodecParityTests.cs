@@ -45,6 +45,7 @@ public class EvilHopCodecParityTests
         AssetType.Button,
         AssetType.CameraCurve,
         AssetType.Conditional,
+        AssetType.Counter,
         AssetType.Credits,
         AssetType.CutsceneManager,
         AssetType.CutsceneTable,
@@ -56,9 +57,11 @@ public class EvilHopCodecParityTests
         AssetType.ElectricArcGenerator,
         AssetType.Environment,
         AssetType.GrassMesh,
+        AssetType.Group,
         AssetType.Gust,
         AssetType.Hangable,
         AssetType.LobMaster,
+        AssetType.MorphTarget,
         AssetType.NavigationMesh,
         AssetType.NPCSettings,
         AssetType.OneLiner,
@@ -79,6 +82,7 @@ public class EvilHopCodecParityTests
         AssetType.Surface,
         AssetType.SurfaceMapper,
         AssetType.ThrowableTable,
+        AssetType.Timer,
         AssetType.UIMotion,
         AssetType.VillainProperties,
         AssetType.Wireframe
@@ -100,6 +104,7 @@ public class EvilHopCodecParityTests
         DynamicKind.CameraPreset,
         DynamicKind.CameraTransitionTime,
         DynamicKind.CameraTweak,
+        DynamicKind.CarryingCarryableObject,
         DynamicKind.CarryingCarryablePropertyGenericUseProperty,
         DynamicKind.CarryingCarryablePropertyUsePropertyAttract,
         DynamicKind.CarryingCarryablePropertyUsePropertyRepel,
@@ -269,7 +274,7 @@ public class EvilHopCodecParityTests
             .OrderBy(dk => dk.ToString(), StringComparer.Ordinal)
             .ToList();
 
-        Assert.True(typedDynamicKinds.Count >= 19, $"Expected at least 19 Typed DynamicKinds, found {typedDynamicKinds.Count}.");
+        Assert.Equal(124, typedDynamicKinds.Count);
 
         var missingDynamicBuilders = typedDynamicKinds
             .Where(dk => !EvilHopCodecParityFixtures.HasDynamicKindBuilder(dk))
@@ -497,12 +502,12 @@ public class EvilHopCodecParityTests
     {
         var game = GameVersion.TSSM;
         var platform = Platform.GameCube;
-        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Counter, game, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Script, game, platform);
         byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
         AssetRecord record = CreateAssetRecordForIndustrialPark(
             fixture.Name,
             fixture.Id.Value,
-            AssetType.Counter,
+            AssetType.Script,
             dynamicKind: null,
             evilHopBytes,
             game,

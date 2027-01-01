@@ -309,51 +309,51 @@ public class ArchiveComparerCoordinatorTests
         var evilSameSrc = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
         var evilSameDst = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
 
-        var legacySrcOnly = new AssetTIMR("LEGACY_SRC_ONLY") { assetID = 0x02000001u, Time = 1.0f };
+        var legacySrcOnly = new AssetSCRP("LEGACY_SRC_ONLY") { assetID = 0x02000001u, ScriptStartTime = 1.0f };
         legacySrcOnly.SetGame(GameVersion.BFBB);
-        var legacyDstOnly = new AssetTIMR("LEGACY_DST_ONLY") { assetID = 0x02000002u, Time = 2.0f };
+        var legacyDstOnly = new AssetSCRP("LEGACY_DST_ONLY") { assetID = 0x02000002u, ScriptStartTime = 2.0f };
         legacyDstOnly.SetGame(GameVersion.BFBB);
-        var legacyModSrc = new AssetTIMR("LEGACY_MOD") { assetID = 0x02000003u, Time = 1.0f };
+        var legacyModSrc = new AssetSCRP("LEGACY_MOD") { assetID = 0x02000003u, ScriptStartTime = 1.0f };
         legacyModSrc.SetGame(GameVersion.BFBB);
-        var legacyModDst = new AssetTIMR("LEGACY_MOD") { assetID = 0x02000003u, Time = 4.0f };
+        var legacyModDst = new AssetSCRP("LEGACY_MOD") { assetID = 0x02000003u, ScriptStartTime = 4.0f };
         legacyModDst.SetGame(GameVersion.BFBB);
-        var legacySameSrc = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000004u, Time = 5.0f };
+        var legacySameSrc = new AssetSCRP("LEGACY_SAME") { assetID = 0x02000004u, ScriptStartTime = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000004u, Time = 5.0f };
+        var legacySameDst = new AssetSCRP("LEGACY_SAME") { assetID = 0x02000004u, ScriptStartTime = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilSrcOnly, GameVersion.BFBB, Platform.GameCube), srcLayer);
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilModSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilSameSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
-        source.AddNewAsset(legacySrcOnly, srcLayer);
-        source.AddNewAsset(legacyModSrc, srcLayer);
-        source.AddNewAsset(legacySameSrc, srcLayer);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacySrcOnly, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacyModSrc, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacySameSrc, Platform.GameCube), srcLayer);
 
         destination.AddNewAssetHost(AssetHost.FromEvilHop(evilDstOnly, GameVersion.BFBB, Platform.GameCube), dstLayer);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(evilModDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(evilSameDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
-        destination.AddNewAsset(legacyDstOnly, dstLayer);
-        destination.AddNewAsset(legacyModDst, dstLayer);
-        destination.AddNewAsset(legacySameDst, dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacyDstOnly, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacyModDst, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacySameDst, Platform.GameCube), dstLayer);
 
         ArchiveComparisonResult comparison = ArchiveComparer.CompareArchives(source, destination);
         string report = ArchiveComparerCoordinator.BuildReport(comparison);
 
         Assert.Contains("Assets present in source but not destination (2)", report);
         Assert.Contains("01000001 [CameraCurve] EVIL_SRC_ONLY", report);
-        Assert.Contains("02000001 [Timer] LEGACY_SRC_ONLY", report);
+        Assert.Contains("02000001 [Script] LEGACY_SRC_ONLY", report);
 
         Assert.Contains("Assets present in destination but not source (2)", report);
         Assert.Contains("01000002 [CameraCurve] EVIL_DST_ONLY", report);
-        Assert.Contains("02000002 [Timer] LEGACY_DST_ONLY", report);
+        Assert.Contains("02000002 [Script] LEGACY_DST_ONLY", report);
 
         Assert.Contains("Assets present in both with modified data (2)", report);
         Assert.Contains("01000003 [CameraCurve] EVIL_MOD", report);
-        Assert.Contains("02000003 [Timer] LEGACY_MOD", report);
+        Assert.Contains("02000003 [Script] LEGACY_MOD", report);
 
         Assert.Contains("Assets present in both with identical data (2)", report);
         Assert.Contains("01000004 [CameraCurve] EVIL_SAME", report);
-        Assert.Contains("02000004 [Timer] LEGACY_SAME", report);
+        Assert.Contains("02000004 [Script] LEGACY_SAME", report);
     }
 
     [Fact]
@@ -494,35 +494,35 @@ public class ArchiveComparerCoordinatorTests
 
         // Source-only (tombstones in delta)
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000001u), Name = "EVIL_SRC_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacySrcOnly = new AssetTIMR("LEGACY_SRC_ONLY") { assetID = 0x62000001u, Time = 1.0f };
+        var legacySrcOnly = new AssetSCRP("LEGACY_SRC_ONLY") { assetID = 0x62000001u, ScriptStartTime = 1.0f };
         legacySrcOnly.SetGame(GameVersion.BFBB);
-        source.AddNewAsset(legacySrcOnly, 0);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacySrcOnly, Platform.GameCube), 0);
 
         // Destination-only
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000002u), Name = "EVIL_DST_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacyDstOnly = new AssetTIMR("LEGACY_DST_ONLY") { assetID = 0x62000002u, Time = 2.0f };
+        var legacyDstOnly = new AssetSCRP("LEGACY_DST_ONLY") { assetID = 0x62000002u, ScriptStartTime = 2.0f };
         legacyDstOnly.SetGame(GameVersion.BFBB);
-        destination.AddNewAsset(legacyDstOnly, 0);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacyDstOnly, Platform.GameCube), 0);
 
         // Modified
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 1.0f }, GameVersion.BFBB, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 3.5f }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacyModSrc = new AssetTIMR("LEGACY_MOD") { assetID = 0x62000003u, Time = 1.0f };
+        var legacyModSrc = new AssetSCRP("LEGACY_MOD") { assetID = 0x62000003u, ScriptStartTime = 1.0f };
         legacyModSrc.SetGame(GameVersion.BFBB);
-        var legacyModDst = new AssetTIMR("LEGACY_MOD") { assetID = 0x62000003u, Time = 4.5f };
+        var legacyModDst = new AssetSCRP("LEGACY_MOD") { assetID = 0x62000003u, ScriptStartTime = 4.5f };
         legacyModDst.SetGame(GameVersion.BFBB);
-        source.AddNewAsset(legacyModSrc, 0);
-        destination.AddNewAsset(legacyModDst, 0);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacyModSrc, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacyModDst, Platform.GameCube), 0);
 
         // Identical (omitted from delta)
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacySameSrc = new AssetTIMR("LEGACY_SAME") { assetID = 0x62000004u, Time = 5.0f };
+        var legacySameSrc = new AssetSCRP("LEGACY_SAME") { assetID = 0x62000004u, ScriptStartTime = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetTIMR("LEGACY_SAME") { assetID = 0x62000004u, Time = 5.0f };
+        var legacySameDst = new AssetSCRP("LEGACY_SAME") { assetID = 0x62000004u, ScriptStartTime = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
-        source.AddNewAsset(legacySameSrc, 0);
-        destination.AddNewAsset(legacySameDst, 0);
+        source.AddNewAssetHost(AssetHost.FromLegacy(legacySameSrc, Platform.GameCube), 0);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacySameDst, Platform.GameCube), 0);
 
         return (source, destination);
     }
@@ -623,9 +623,9 @@ public class ArchiveComparerCoordinatorTests
 
         try
         {
-            var thirdAsset = new AssetTIMR("THIRD_ONLY") { assetID = 0x63000001u, Time = 7.0f };
+            var thirdAsset = new AssetSCRP("THIRD_ONLY") { assetID = 0x63000001u, ScriptStartTime = 7.0f };
             thirdAsset.SetGame(GameVersion.BFBB);
-            third.AddNewAsset(thirdAsset, 0);
+            third.AddNewAssetHost(AssetHost.FromLegacy(thirdAsset, Platform.GameCube), 0);
 
             var compareResult = await session.RunCompareAsync(coordinator, source, destination, cancellationToken: ct);
             Assert.True(compareResult.Succeeded);
@@ -682,9 +682,9 @@ public class ArchiveComparerCoordinatorTests
             Assert.True(session.HasCachedComparison);
 
             // 1. Structural mutation (adding an asset) invalidates cache automatically via Archive.Subscriber.
-            var addedAsset = new AssetTIMR("NEW_DST_ASSET") { assetID = 0x64000001u, Time = 9.0f };
+            var addedAsset = new AssetSCRP("NEW_DST_ASSET") { assetID = 0x64000001u, ScriptStartTime = 9.0f };
             addedAsset.SetGame(GameVersion.BFBB);
-            destination.AddNewAsset(addedAsset, 0);
+            destination.AddNewAssetHost(AssetHost.FromLegacy(addedAsset, Platform.GameCube), 0);
 
             Assert.False(session.HasCachedComparison);
 
@@ -816,9 +816,9 @@ public class ArchiveComparerCoordinatorTests
             Assert.Throws<ObjectDisposedException>(() => session.PrepareComparison(source, destination, out _, out _));
 
             // Mutating archives after session disposal must not throw.
-            var afterDisposeAsset = new AssetTIMR("AFTER_DISPOSE") { assetID = 0x65000001u, Time = 1.0f };
+            var afterDisposeAsset = new AssetSCRP("AFTER_DISPOSE") { assetID = 0x65000001u, ScriptStartTime = 1.0f };
             afterDisposeAsset.SetGame(GameVersion.BFBB);
-            source.AddNewAsset(afterDisposeAsset, 0);
+            source.AddNewAssetHost(AssetHost.FromLegacy(afterDisposeAsset, Platform.GameCube), 0);
         }
         finally
         {
@@ -1004,9 +1004,9 @@ public class ArchiveComparerCoordinatorTests
             Assert.Null(trackedAfter.Destination);
 
             long versionAfterDisposal = session.Version;
-            var survivingMutation = new AssetTIMR("SURVIVING_MUTATION") { assetID = 0x66000001u, Time = 2.0f };
+            var survivingMutation = new AssetSCRP("SURVIVING_MUTATION") { assetID = 0x66000001u, ScriptStartTime = 2.0f };
             survivingMutation.SetGame(GameVersion.BFBB);
-            source.AddNewAsset(survivingMutation, 0);
+            source.AddNewAssetHost(AssetHost.FromLegacy(survivingMutation, Platform.GameCube), 0);
             source.RemoveAsset(0x66000001u);
 
             Assert.Equal(versionAfterDisposal, session.Version);

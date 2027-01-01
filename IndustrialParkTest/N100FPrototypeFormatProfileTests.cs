@@ -16,9 +16,6 @@ using System.Linq;
 using System.Numerics;
 using Xunit;
 using Archive = IndustrialPark.Archives.Archive;
-using HipAssetType = HipHopFile.AssetType;
-using HipGame = HipHopFile.Game;
-using HipPlatform = HipHopFile.Platform;
 
 namespace IndustrialParkTest;
 
@@ -1069,15 +1066,15 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         try
         {
             // Legacy asset added via Archive.AddNewAsset
-            var legacyGroup = new AssetGRUP("PROTO_GROUP");
-            legacyGroup.SetGame(GameVersion.N100F);
-            archive.AddNewAsset(legacyGroup, 0);
+            var legacyScript = new AssetSCRP("PROTO_SCRIPT");
+            legacyScript.SetGame(GameVersion.N100F);
+            archive.AddNewAsset(legacyScript, 0);
 
-            Assert.True(archive.TryGetHost(legacyGroup.assetID, out var groupHost));
-            Assert.Equal(profile, groupHost.FormatProfile);
+            Assert.True(archive.TryGetHost(legacyScript.assetID, out var scriptHost));
+            Assert.Equal(profile, scriptHost.FormatProfile);
 
             // Direct CreateAssetHostForStorage(Asset, GameVersion, Platform, FormatProfile)
-            var createdHost = Archive.CreateAssetHostForStorage(legacyGroup, GameVersion.N100F, Platform.PlayStation2, profile);
+            var createdHost = Archive.CreateAssetHostForStorage(legacyScript, GameVersion.N100F, Platform.PlayStation2, profile);
             Assert.Equal(profile, createdHost.FormatProfile);
 
             // ArchiveEditor.CreateGroupHost forwards archive.FormatProfile
@@ -1274,11 +1271,11 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(AssetCodec.Write(retailPlayer, protoProfile), pastedHost.ToAssetRecord().Data);
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
-            var legacyGroup = new AssetGRUP("PASTED_LEGACY_GROUP");
-            legacyGroup.SetGame(GameVersion.N100F);
-            archive.AddMultipleAssets([legacyGroup], 0, overwrite: true);
-            Assert.True(archive.TryGetHost(legacyGroup.assetID, out var pastedGroupHost));
-            Assert.Equal(protoProfile, pastedGroupHost.FormatProfile);
+            var legacyScript = new AssetSCRP("PASTED_LEGACY_SCRIPT");
+            legacyScript.SetGame(GameVersion.N100F);
+            archive.AddMultipleAssets([legacyScript], 0, overwrite: true);
+            Assert.True(archive.TryGetHost(legacyScript.assetID, out var pastedScriptHost));
+            Assert.Equal(protoProfile, pastedScriptHost.FormatProfile);
         }
         finally
         {
@@ -1395,9 +1392,9 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(protoProfile, hostContainer.FormatProfile);
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
-        var legacyGroup = new AssetGRUP("BUILD_LEGACY_GROUP");
-        legacyGroup.SetGame(GameVersion.N100F);
-        var legacyContainer = ArchiveService.BuildContainer(session, [legacyGroup], layers);
+        var legacyScript = new AssetSCRP("BUILD_LEGACY_SCRIPT");
+        legacyScript.SetGame(GameVersion.N100F);
+        var legacyContainer = ArchiveService.BuildContainer(session, [legacyScript], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
         Assert.All(legacyContainer.AssetHosts, h => Assert.Equal(protoProfile, h.FormatProfile));
 
@@ -1643,16 +1640,16 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(platProtoBytes, placedPlat.ToAssetRecord().Data);
 
             // 2. CreateAssetHost (exercised via GetAssetHost -> EnsurePreferredHost on a legacy-backed host) preserves FormatProfile.
-            var legacyTimr = new AssetTIMR("RANDO_LEGACY_TIMR");
-            legacyTimr.SetGame(GameVersion.N100F);
-            var legacyHost = AssetHost.FromLegacy(legacyTimr, Platform.PlayStation2, legacyTimr.alignment);
+            var legacyScrp = new AssetSCRP("RANDO_LEGACY_SCRP");
+            legacyScrp.SetGame(GameVersion.N100F);
+            var legacyHost = AssetHost.FromLegacy(legacyScrp, Platform.PlayStation2, legacyScrp.alignment);
             randomizable.AddNewAssetHost(legacyHost, -1);
 
-            var upgradedHost = randomizable.GetAssetHost(legacyTimr.assetID);
+            var upgradedHost = randomizable.GetAssetHost(legacyScrp.assetID);
             Assert.True(upgradedHost.IsEvilHopBacked);
             Assert.Equal(protoProfile, upgradedHost.FormatProfile);
-            Assert.True(upgradedHost.TryGetEvilHopAsset<TimerAsset>(out var timrAsset));
-            Assert.Equal(AssetCodec.Write(timrAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
+            Assert.True(upgradedHost.TryGetEvilHopAsset<ScriptAsset>(out var scrpAsset));
+            Assert.Equal(AssetCodec.Write(scrpAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
         }
         finally
         {

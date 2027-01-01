@@ -396,13 +396,13 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         Assert.Null(triggerHost.LegacyAsset);
 
         // Passing legacy-wrapped opted-in assets directly to Archive.AddMultipleAssetHosts also upgrades them to EvilHop.
-        var legacyCounter = new AssetCNTR("UPGRADED_LEGACY_CNTR") { Count = 12 };
-        legacyCounter.SetGame(GameVersion.BFBB);
-        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacyCounter, Platform.GameCube)], layer, overwrite: false);
+        var legacyScript = new AssetSCRP("UPGRADED_LEGACY_SCRP") { ScriptStartTime = 12f };
+        legacyScript.SetGame(GameVersion.BFBB);
+        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacyScript, Platform.GameCube)], layer, overwrite: false);
         AssetHost upgraded = Assert.Single(upgradedHosts);
         Assert.True(upgraded.IsEvilHopBacked);
         Assert.Null(upgraded.LegacyAsset);
-        Assert.Equal(12, Assert.IsType<CounterAsset>(upgraded.EvilHopAsset).InitialValue);
+        Assert.Equal(12f, Assert.IsType<ScriptAsset>(upgraded.EvilHopAsset).ScaleFactor);
 
         // Save and reload the entire template archive to verify clean round-trip.
         string savedPath = Path.Combine(tempRoot, "wave1_templates.hip");

@@ -53,11 +53,11 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializeTimerAsset : AssetTIMR
+    private sealed class CountingSerializeScriptAsset : AssetSCRP
     {
         public int SerializeCallCount { get; private set; }
 
-        public CountingSerializeTimerAsset(string assetName)
+        public CountingSerializeScriptAsset(string assetName)
             : base(assetName)
         {
         }
@@ -164,61 +164,61 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         var seed = new AssetWithData("SEED_TEX", AssetType.Texture, [0x01, 0x02, 0x03, 0x04]);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [seed]);
 
-        var timerById = new CountingSerializeTimerAsset("TIMER_BY_ID") { Time = 3.5f };
-        var timerByAll = new CountingSerializeTimerAsset("TIMER_BY_ALL") { Time = 4.5f };
-        var timerByWhere = new CountingSerializeTimerAsset("TIMER_BY_WHERE") { Time = 5.5f };
+        var scriptById = new CountingSerializeScriptAsset("SCRIPT_BY_ID") { ScriptStartTime = 3.5f };
+        var scriptByAll = new CountingSerializeScriptAsset("SCRIPT_BY_ALL") { ScriptStartTime = 4.5f };
+        var scriptByWhere = new CountingSerializeScriptAsset("SCRIPT_BY_WHERE") { ScriptStartTime = 5.5f };
 
         using (var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 303))
         {
-            archive.AddNewAssetHost(AssetHost.FromLegacy(timerById, Platform.GameCube), -1);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(timerByAll, Platform.GameCube), -1);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(timerByWhere, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptById, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptByAll, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptByWhere, Platform.GameCube), -1);
 
             // 1. GetAssetHost promotes once and caches in assetRepository.
-            var promoted1 = archive.GetAssetHost(timerById.assetID);
+            var promoted1 = archive.GetAssetHost(scriptById.assetID);
             Assert.True(promoted1.IsEvilHopBacked);
-            Assert.Same(promoted1, archive.GetHost(timerById.assetID));
-            Assert.Equal(1, timerById.SerializeCallCount);
+            Assert.Same(promoted1, archive.GetHost(scriptById.assetID));
+            Assert.Equal(1, scriptById.SerializeCallCount);
 
             // Subsequent reads hit the cached EvilHop host with zero additional serialization.
-            var promoted1Again = archive.GetAssetHost(timerById.assetID);
+            var promoted1Again = archive.GetAssetHost(scriptById.assetID);
             Assert.Same(promoted1, promoted1Again);
-            Assert.Equal(1, timerById.SerializeCallCount);
+            Assert.Equal(1, scriptById.SerializeCallCount);
 
             // Mutating the promoted host without an explicit CommitAssetHost still persists because it is cached in assetRepository.
-            var evilTimer1 = Assert.IsType<TimerAsset>(promoted1.EvilHopAsset);
-            evilTimer1.Seconds = 12.25f;
+            var evilScript1 = Assert.IsType<ScriptAsset>(promoted1.EvilHopAsset);
+            evilScript1.ScaleFactor = 12.25f;
 
             // 2. GetHostsWhere promotes and caches without throwing InvalidOperationException during enumeration.
-            var whereHosts = archive.GetHostsWhere(h => h.AssetID == timerByWhere.assetID);
+            var whereHosts = archive.GetHostsWhere(h => h.AssetID == scriptByWhere.assetID);
             var promotedWhere = Assert.Single(whereHosts);
             Assert.True(promotedWhere.IsEvilHopBacked);
-            Assert.Same(promotedWhere, archive.GetHost(timerByWhere.assetID));
-            Assert.Equal(1, timerByWhere.SerializeCallCount);
+            Assert.Same(promotedWhere, archive.GetHost(scriptByWhere.assetID));
+            Assert.Equal(1, scriptByWhere.SerializeCallCount);
 
             // 3. GetAssetHosts promotes remaining opted-in legacy hosts without throwing during enumeration.
             var allHosts = archive.GetAssetHosts();
-            var promotedAll = Assert.Single(allHosts, h => h.AssetID == timerByAll.assetID);
+            var promotedAll = Assert.Single(allHosts, h => h.AssetID == scriptByAll.assetID);
             Assert.True(promotedAll.IsEvilHopBacked);
-            Assert.Same(promotedAll, archive.GetHost(timerByAll.assetID));
-            Assert.Equal(1, timerByAll.SerializeCallCount);
+            Assert.Same(promotedAll, archive.GetHost(scriptByAll.assetID));
+            Assert.Equal(1, scriptByAll.SerializeCallCount);
 
             // Repeated GetHostsByType returns the exact cached instances with zero extra serialization.
-            var timersByType = archive.GetHostsByType(AssetType.Timer);
-            Assert.Contains(timersByType, h => ReferenceEquals(h, promoted1));
-            Assert.Contains(timersByType, h => ReferenceEquals(h, promotedAll));
-            Assert.Contains(timersByType, h => ReferenceEquals(h, promotedWhere));
-            Assert.Equal(1, timerById.SerializeCallCount);
-            Assert.Equal(1, timerByAll.SerializeCallCount);
-            Assert.Equal(1, timerByWhere.SerializeCallCount);
+            var scriptsByType = archive.GetHostsByType(AssetType.Script);
+            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promoted1));
+            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promotedAll));
+            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promotedWhere));
+            Assert.Equal(1, scriptById.SerializeCallCount);
+            Assert.Equal(1, scriptByAll.SerializeCallCount);
+            Assert.Equal(1, scriptByWhere.SerializeCallCount);
 
             archive.Save(outputPath);
         }
 
         // Verify the mutation made to the cached promoted host persisted on save.
         using var reloaded = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 303);
-        var reloadedTimer = Assert.IsType<TimerAsset>(reloaded.GetAssetHost(timerById.assetID).EvilHopAsset);
-        Assert.Equal(12.25f, reloadedTimer.Seconds);
+        var reloadedScript = Assert.IsType<ScriptAsset>(reloaded.GetAssetHost(scriptById.assetID).EvilHopAsset);
+        Assert.Equal(12.25f, reloadedScript.ScaleFactor);
     }
 
     private static void WriteSyntheticHip(

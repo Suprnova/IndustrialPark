@@ -79,7 +79,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
             var subdir = level[..2];
             var relPath = Path.Combine(subdir, $"{level}.hip");
             var sourcePath = Path.Combine(backupDir, relPath);
-            var unrelated = new AssetTIMR($"KEEP_{level.ToUpperInvariant()}") { Time = 1.5f };
+            var unrelated = new AssetSCRP($"KEEP_{level.ToUpperInvariant()}") { ScriptStartTime = 1.5f };
             WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [.. patrickRemovable, .. preservedAssets, unrelated]);
             levelPaths.Add((level, sourcePath, relPath, unrelated));
         }
@@ -89,7 +89,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
             var subdir = level[..2];
             var relPath = Path.Combine(subdir, $"{level}.hip");
             var sourcePath = Path.Combine(backupDir, relPath);
-            var unrelated = new AssetTIMR($"KEEP_{level.ToUpperInvariant()}") { Time = 2.5f };
+            var unrelated = new AssetSCRP($"KEEP_{level.ToUpperInvariant()}") { ScriptStartTime = 2.5f };
             WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [.. sandyRemovable, .. preservedAssets, unrelated]);
             levelPaths.Add((level, sourcePath, relPath, unrelated));
         }
@@ -146,7 +146,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
 
         var removable = CreateRemovableTemplateAssets("EX_TEST");
         var preserved = CreateAllSixPreservedAssets("EX_TEST");
-        var keep = new AssetTIMR("UNRELATED_KEEP") { Time = 3.0f };
+        var keep = new AssetSCRP("UNRELATED_KEEP") { ScriptStartTime = 3.0f };
 
         WriteSyntheticHip(templatePath, GameVersion.BFBB, Platform.GameCube, [.. removable, .. preserved]);
         WriteSyntheticHip(level1Path, GameVersion.BFBB, Platform.GameCube, [.. removable, .. preserved, keep]);
@@ -183,10 +183,10 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         var level1Path = Path.Combine(tempRoot, "standalone_level1.hip");
         var level2Path = Path.Combine(tempRoot, "standalone_level2.hip");
 
-        var removable1 = new AssetTIMR("STANDALONE_REM_1") { Time = 1.0f };
-        var removable2 = new AssetTIMR("STANDALONE_REM_2") { Time = 2.0f };
+        var removable1 = new AssetSCRP("STANDALONE_REM_1") { ScriptStartTime = 1.0f };
+        var removable2 = new AssetSCRP("STANDALONE_REM_2") { ScriptStartTime = 2.0f };
         var preserved = CreateAllSixPreservedAssets("STANDALONE");
-        var keep = new AssetTIMR("STANDALONE_KEEP") { Time = 5.0f };
+        var keep = new AssetSCRP("STANDALONE_KEEP") { ScriptStartTime = 5.0f };
 
         WriteSyntheticHip(templatePath, GameVersion.BFBB, Platform.GameCube, [removable1, .. preserved]);
         WriteSyntheticHip(level1Path, GameVersion.BFBB, Platform.GameCube, [removable1, removable2, .. preserved, keep]);
@@ -228,9 +228,9 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         Directory.CreateDirectory(destRun1);
         Directory.CreateDirectory(destRun2);
 
-        var patrickBase = new AssetTIMR("PATRICK_BASE_TIMR") { Time = 1.0f };
-        var patrickExtra = new AssetTIMR("PATRICK_EXTRA_TIMR") { Time = 2.0f };
-        var keep = new AssetTIMR("LEVEL_KEEP_TIMR") { Time = 3.0f };
+        var patrickBase = new AssetSCRP("PATRICK_BASE_SCRP") { ScriptStartTime = 1.0f };
+        var patrickExtra = new AssetSCRP("PATRICK_EXTRA_SCRP") { ScriptStartTime = 2.0f };
+        var keep = new AssetSCRP("LEVEL_KEEP_SCRP") { ScriptStartTime = 3.0f };
 
         var patrickHipPath = Path.Combine(editorFilesDir, "BattleForBikiniBottom", "GameCube", "Utility", "patrick.hip");
         WriteSyntheticHip(patrickHipPath, GameVersion.BFBB, Platform.GameCube, [patrickBase]);
@@ -293,7 +293,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         var nestedDir = Path.Combine(tempRoot, "norm_a", "norm_b");
         Directory.CreateDirectory(nestedDir);
         var realPath = Path.Combine(nestedDir, "Template.hip");
-        var removable = new AssetTIMR("NORM_TIMR") { Time = 1.0f };
+        var removable = new AssetSCRP("NORM_SCRP") { ScriptStartTime = 1.0f };
         WriteSyntheticHip(realPath, GameVersion.BFBB, Platform.GameCube, [removable]);
 
         int loadCount = 0;
@@ -470,7 +470,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
 
     private static Asset[] CreateRemovableTemplateAssets(string prefix) =>
     [
-        new AssetTIMR($"{prefix}_TIMR_01") { Time = 1.0f },
+        new AssetSCRP($"{prefix}_SCRP_01") { ScriptStartTime = 1.0f },
         new AssetMINF($"{prefix}_MINF_01"),
         new AssetSIMP($"{prefix}_SIMP_01", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
     ];
