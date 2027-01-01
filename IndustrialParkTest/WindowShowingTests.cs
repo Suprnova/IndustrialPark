@@ -31,6 +31,75 @@ public class WindowShowingTests
     });
 
     [Fact]
+    public void ShowDrawn_WhenFormIsAlreadyDisposed_DoesNotThrow() => RunOnSta(() =>
+    {
+        using var owner = new OffscreenForm();
+        using var form = new OffscreenForm();
+        owner.Show();
+        form.Dispose();
+
+        var exception = Record.Exception((Action)(() => form.ShowDrawn(owner)));
+
+        Assert.Null(exception);
+        Assert.True(form.IsDisposed);
+        Assert.False(form.IsHandleCreated);
+    });
+
+    [Fact]
+    public void ShowDrawn_WhenFormDisposesDuringShow_ExitsCleanlyWithoutThrowing() => RunOnSta(() =>
+    {
+        using var owner = new OffscreenForm();
+        using var form = new OffscreenForm();
+        owner.Show();
+        form.Shown += (_, _) => form.Dispose();
+
+        var exception = Record.Exception((Action)(() => form.ShowDrawn(owner)));
+
+        Assert.Null(exception);
+        Assert.True(form.IsDisposed);
+        Assert.False(form.IsHandleCreated);
+    });
+
+    [Fact]
+    public void ShowDrawn_WhenShowThrowsAfterDisposingForm_PropagatesOriginalException() => RunOnSta(() =>
+    {
+        using var owner = new OffscreenForm();
+        using var form = new OffscreenForm();
+        owner.Show();
+        form.Shown += (_, _) =>
+        {
+            form.Dispose();
+            throw new InvalidOperationException("Simulated show failure");
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>((Action)(() => form.ShowDrawn(owner)));
+
+        Assert.Equal("Simulated show failure", exception.Message);
+        Assert.True(form.IsDisposed);
+        Assert.False(form.IsHandleCreated);
+    });
+
+    [Fact]
+    public void ShowDrawn_WhenOwnerIsDisposed_ShowsUnownedFormWithoutThrowing() => RunOnSta(() =>
+    {
+        using var owner = new OffscreenForm();
+        using var form = new OffscreenForm();
+        var child = new Panel { Dock = DockStyle.Fill };
+        bool drawn = false;
+        child.Paint += (_, _) => drawn = true;
+        form.Controls.Add(child);
+        owner.Show();
+        owner.Dispose();
+
+        var exception = Record.Exception((Action)(() => form.ShowDrawn(owner)));
+
+        Assert.Null(exception);
+        Assert.True(form.Visible);
+        Assert.Null(form.Owner);
+        Assert.True(drawn);
+    });
+
+    [Fact]
     public void Resolve_WhenPreferredFormIsHidden_UsesItsVisibleOwner() => RunOnSta(() =>
     {
         using var owner = new OffscreenForm();
