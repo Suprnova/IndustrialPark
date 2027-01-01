@@ -186,6 +186,75 @@ public class DialogValidationTests
         Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetKind.FromDynamic(DynamicKind.TextBox), isCustomType: false));
         Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetKind.JspInfo, isCustomType: false));
         Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, default, isCustomType: true));
+
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false, hasValidAssetID: false, hasValidChecksum: true));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false, hasValidAssetID: true, hasValidChecksum: false));
+        Assert.False(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false, hasValidAssetID: false, hasValidChecksum: false));
+        Assert.True(AssetHeader.CanConfirmSelection(hasRawData: true, hasSelectedAssetType: true, AssetType.SimpleObject, isCustomType: false, hasValidAssetID: true, hasValidChecksum: true));
+    }
+
+    [Fact]
+    public void AssetHeader_TryParseHexUInt32_ValidatesHexInputWithoutThrowing()
+    {
+        Assert.True(AssetHeader.TryParseHexUInt32("0x1234ABCD", out uint parsed));
+        Assert.Equal(0x1234ABCDu, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("  0XdeadBEEF  ", out parsed));
+        Assert.Equal(0xDEADBEEFu, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("1A2B3C4D", out parsed));
+        Assert.Equal(0x1A2B3C4Du, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("0x00000000", out parsed));
+        Assert.Equal(0u, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("0", out parsed));
+        Assert.Equal(0u, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("0x80000000", out parsed));
+        Assert.Equal(0x80000000u, parsed);
+
+        Assert.True(AssetHeader.TryParseHexUInt32("0xFFFFFFFF", out parsed));
+        Assert.Equal(0xFFFFFFFFu, parsed);
+
+        foreach (string invalid in new[] { null, "", "   ", "0x", "0X", "0x0x1", "0x 1", "not-hex", "0x1234G", "-1", "-0x1", "+1", "0x-1", "100000000", "0x100000000" })
+        {
+            Assert.False(AssetHeader.TryParseHexUInt32(invalid, out parsed));
+            Assert.Equal(0u, parsed);
+        }
+    }
+
+    [Fact]
+    public void AssetHeader_TryParseHexInt32_ValidatesHexAndHighBitChecksumsWithoutThrowing()
+    {
+        Assert.True(AssetHeader.TryParseHexInt32("0x12345678", out int parsed));
+        Assert.Equal(0x12345678, parsed);
+
+        Assert.True(AssetHeader.TryParseHexInt32("  0X7FFFFFFF  ", out parsed));
+        Assert.Equal(int.MaxValue, parsed);
+
+        Assert.True(AssetHeader.TryParseHexInt32("CAFEBABE", out parsed));
+        Assert.Equal(unchecked((int)0xCAFEBABE), parsed);
+
+        Assert.True(AssetHeader.TryParseHexInt32("0x80000000", out parsed));
+        Assert.Equal(int.MinValue, parsed);
+        Assert.Equal("80000000", parsed.ToString("X8"));
+
+        Assert.True(AssetHeader.TryParseHexInt32("0xFFFFFFFF", out parsed));
+        Assert.Equal(-1, parsed);
+        Assert.Equal("FFFFFFFF", parsed.ToString("X8"));
+
+        Assert.True(AssetHeader.TryParseHexInt32("0x00000000", out parsed));
+        Assert.Equal(0, parsed);
+
+        Assert.True(AssetHeader.TryParseHexInt32("0", out parsed));
+        Assert.Equal(0, parsed);
+
+        foreach (string invalid in new[] { null, "", "   ", "0x", "0X", "0x0x1", "0x 1", "not-hex", "0x1234G", "-1", "-0x1", "+1", "0x-1", "100000000", "0x100000000" })
+        {
+            Assert.False(AssetHeader.TryParseHexInt32(invalid, out parsed));
+            Assert.Equal(0, parsed);
+        }
     }
 
     [Fact]

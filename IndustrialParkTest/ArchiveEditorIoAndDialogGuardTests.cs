@@ -616,8 +616,11 @@ public class ArchiveEditorIoAndDialogGuardTests
             {
                 var buttonOK = (Button)dialog.Controls.Find("buttonOK", true).Single();
                 var comboBox = (ComboBox)dialog.Controls.Find("comboBoxAssetTypes", true).Single();
+                var textBoxAssetID = (TextBox)dialog.Controls.Find("textBoxAssetID", true).Single();
+                var textBoxChecksum = (TextBox)dialog.Controls.Find("textBoxChecksum", true).Single();
 
                 Assert.False(buttonOK.Enabled);
+                Assert.Equal("0x00000000", textBoxChecksum.Text);
 
                 // Importing raw data without selecting an asset type must keep OK disabled.
                 dialog.ImportRawDataFileAsync("C:\\raw\\asset.bin").GetAwaiter().GetResult();
@@ -625,6 +628,18 @@ public class ArchiveEditorIoAndDialogGuardTests
 
                 // Selecting a valid known asset type enables OK.
                 comboBox.SelectedItem = comboBox.Items.OfType<AssetTypeContainer>().First(c => c.assetType?.AssetType == AssetType.SimpleObject);
+                Assert.True(buttonOK.Enabled);
+
+                // Invalid Asset ID hex text disables OK; valid hex text restores it.
+                textBoxAssetID.Text = "0xZZZZ";
+                Assert.False(buttonOK.Enabled);
+                textBoxAssetID.Text = "0x1234ABCD";
+                Assert.True(buttonOK.Enabled);
+
+                // Invalid Checksum hex text disables OK; valid high-bit hex text restores it.
+                textBoxChecksum.Text = "0x";
+                Assert.False(buttonOK.Enabled);
+                textBoxChecksum.Text = "0x80000000";
                 Assert.True(buttonOK.Enabled);
 
                 // Clearing selection disables OK again without entering Custom mode.
@@ -636,11 +651,23 @@ public class ArchiveEditorIoAndDialogGuardTests
                 Assert.True(buttonOK.Enabled);
             }
 
-            // Existing-record edit mode must keep OK enabled on open.
+            // Existing-record edit mode must keep OK enabled on open and gate OK on hex validity.
             var existingRecord = new AssetRecord("existing_simp", AssetType.SimpleObject, AssetFlags.SourceFile, [0x01, 0x02], GameVersion.BFBB, Platform.GameCube);
             using (var editDialog = new AssetHeader(existingRecord, GameVersion.BFBB, Platform.GameCube))
             {
                 var buttonOK = (Button)editDialog.Controls.Find("buttonOK", true).Single();
+                var textBoxAssetID = (TextBox)editDialog.Controls.Find("textBoxAssetID", true).Single();
+                var textBoxChecksum = (TextBox)editDialog.Controls.Find("textBoxChecksum", true).Single();
+                Assert.True(buttonOK.Enabled);
+
+                textBoxAssetID.Text = "not-hex";
+                Assert.False(buttonOK.Enabled);
+                textBoxAssetID.Text = "0xCAFEBABE";
+                Assert.True(buttonOK.Enabled);
+
+                textBoxChecksum.Text = "100000000";
+                Assert.False(buttonOK.Enabled);
+                textBoxChecksum.Text = "0xFFFFFFFF";
                 Assert.True(buttonOK.Enabled);
             }
         });
