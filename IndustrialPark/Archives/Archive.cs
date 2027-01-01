@@ -113,7 +113,8 @@ public class Archive : IDisposable
         if (fileGame is null && options.ResolveUnknownGame != null)
             fileGame = options.ResolveUnknownGame([])
                 ?? throw new OperationCanceledException("Game selection was canceled.");
-        container.Game = fileGame;
+        if (container.Game != fileGame)
+            container.Game = fileGame;
 
         var filePlatform = container.Platform;
         if (filePlatform is null && options.KnownPlatform.HasValue)
@@ -121,7 +122,8 @@ public class Archive : IDisposable
         if (filePlatform is null && options.ResolveUnknownPlatform != null)
             filePlatform = options.ResolveUnknownPlatform()
                 ?? throw new OperationCanceledException("Platform selection was canceled.");
-        container.Platform = filePlatform;
+        if (container.Platform != filePlatform)
+            container.Platform = filePlatform;
 
         options.ValidateMetadata?.Invoke(fileGame, filePlatform);
         FormatProfileDetector.Apply(container);

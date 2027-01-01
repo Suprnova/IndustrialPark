@@ -96,7 +96,10 @@ public class ArchiveContainer
                 return;
 
             for (int i = 0; i < Assets.Count; i++)
-                Assets[i] = Assets[i] with { Game = value };
+            {
+                if (Assets[i].Game != value)
+                    Assets[i] = Assets[i] with { Game = value };
+            }
         }
     }
 
@@ -112,7 +115,7 @@ public class ArchiveContainer
                 DetectedFormatProfile = null;
             }
             field = value;
-            if (FormatProfile != null)
+            if (FormatProfile != null && FormatProfile.Platform != value)
                 FormatProfile = FormatProfile with { Platform = value };
 
             if (Assets == null)
@@ -122,17 +125,24 @@ public class ArchiveContainer
             {
                 var record = Assets[i];
                 var updatedKind = record.AssetKind;
-                if (previous is null && value.HasValue && record.AssetKind.IsDynamic && record.Data is { Length: >= 12 })
+                if (previous is null
+                    && value.HasValue
+                    && record.AssetKind.IsDynamic
+                    && record.Data is { Length: >= 12 }
+                    && (record.Platform != value || !record.AssetKind.DynamicKind.HasValue))
                 {
                     var dynaKind = ResolveDynamicKind(record.Data, value);
                     updatedKind = new AssetKind(AssetType.Dynamic, dynaKind);
                 }
 
-                Assets[i] = record with
+                if (record.Platform != value || updatedKind != record.AssetKind)
                 {
-                    Platform = value,
-                    AssetKind = updatedKind
-                };
+                    Assets[i] = record with
+                    {
+                        Platform = value,
+                        AssetKind = updatedKind
+                    };
+                }
             }
         }
     }
