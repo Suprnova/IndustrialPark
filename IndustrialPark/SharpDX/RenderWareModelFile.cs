@@ -164,27 +164,51 @@ public partial class RenderWareModelFile : IDisposable
         }
     }
 
+    private static Matrix CreateLocalMatrix(Frame frame) =>
+        new Matrix(
+            frame.rotationMatrix.M11, frame.rotationMatrix.M12, frame.rotationMatrix.M13, 0f,
+            frame.rotationMatrix.M21, frame.rotationMatrix.M22, frame.rotationMatrix.M23, 0f,
+            frame.rotationMatrix.M31, frame.rotationMatrix.M32, frame.rotationMatrix.M33, 0f,
+            frame.position.X, frame.position.Y, frame.position.Z, 1f);
+
     public static Matrix CreateMatrix(FrameList_000E frameList, int frameIndex)
     {
-        Matrix transform = Matrix.Identity;
-
         Frame[] frames = frameList?.frameListStruct?.frames;
-        if (frames == null || frameIndex < 0 || frameIndex >= frames.Length)
-            return transform;
+        if (frames == null || (uint)frameIndex >= (uint)frames.Length)
+            return Matrix.Identity;
 
         Frame cf = frames[frameIndex];
+        if (cf == null)
+            return Matrix.Identity;
 
-        transform.M11 = cf.rotationMatrix.M11;
-        transform.M12 = cf.rotationMatrix.M12;
-        transform.M13 = cf.rotationMatrix.M13;
-        transform.M21 = cf.rotationMatrix.M21;
-        transform.M22 = cf.rotationMatrix.M22;
-        transform.M23 = cf.rotationMatrix.M23;
-        transform.M31 = cf.rotationMatrix.M31;
-        transform.M32 = cf.rotationMatrix.M32;
-        transform.M33 = cf.rotationMatrix.M33;
+        Matrix transform = CreateLocalMatrix(cf);
+        int currentIndex = cf.parentFrame;
+        if ((uint)currentIndex >= (uint)frames.Length || currentIndex == frameIndex)
+            return transform;
 
-        transform *= Matrix.Translation(cf.position.X, cf.position.Y, cf.position.Z);
+        const int StackVisitedWords = 64; // 4096 frames on stack
+        int wordCount = (frames.Length + 63) >> 6;
+        Span<ulong> visited = wordCount <= StackVisitedWords
+            ? stackalloc ulong[wordCount]
+            : new ulong[wordCount];
+        visited.Clear();
+        visited[frameIndex >> 6] |= 1UL << (frameIndex & 63);
+
+        while ((uint)currentIndex < (uint)frames.Length)
+        {
+            int wordIndex = currentIndex >> 6;
+            ulong mask = 1UL << (currentIndex & 63);
+            if ((visited[wordIndex] & mask) != 0)
+                break;
+
+            Frame parent = frames[currentIndex];
+            if (parent == null)
+                break;
+
+            visited[wordIndex] |= mask;
+            transform *= CreateLocalMatrix(parent);
+            currentIndex = parent.parentFrame;
+        }
 
         return transform;
     }
