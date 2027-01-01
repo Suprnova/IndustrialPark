@@ -242,6 +242,9 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 if (typePlan.IsAnimationAsset)
                     AnimationAssetWriteValidator.Validate((EvilHop.Assets.AnimationAsset)instance, game.Value, result);
 
+                if (typePlan.IsParticleSystemAsset)
+                    ParticleSystemAssetWriteValidator.Validate((EvilHop.Assets.ParticleSystemAsset)instance, game.Value, result);
+
                 if (typePlan.IsVillainAsset && game.Value == GameVersion.BFBB)
                 {
                     uint npcModelId = ((EvilHop.Assets.VillainAsset)instance).NpcModelId.Value;

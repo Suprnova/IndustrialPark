@@ -1,9 +1,14 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Globalization;
+using System.Linq;
 using EvilHop.Assets;
 using EvilHop.Common;
 using EvilHop.Primitives;
+using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -307,5 +312,315 @@ public sealed class EvilHopV012UpgradeTests
         var parsed = Assert.IsType<DestructibleAsset>(parsedHost.EvilHopAsset);
         Assert.True(parsed.GetUnparsedTail().IsEmpty);
         Assert.Equal(strippedBytes, parsedHost.ToAssetRecord(game, platform).Data);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F, true)]
+    [InlineData(GameVersion.BFBB, true)]
+    [InlineData(GameVersion.TSSM, false)]
+    [InlineData(GameVersion.ROTU, false)]
+    [InlineData(GameVersion.Ratatouille, false)]
+    public void ParticleSystemAssetWriteValidator_UsesSingleByteFlags_MatchesExpectedGames(GameVersion game, bool expected)
+    {
+        Assert.Equal(expected, ParticleSystemAssetWriteValidator.UsesSingleByteFlags(game));
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F)]
+    [InlineData(GameVersion.BFBB)]
+    public void ParticleSystemAssetWriteValidator_EnforcesSingleByteFlagsOnPreTssm(GameVersion game)
+    {
+        Assert.True(ParticleSystemAssetWriteValidator.TryValidateFlags(default, game, out string? zeroError));
+        Assert.Null(zeroError);
+
+        Assert.True(ParticleSystemAssetWriteValidator.TryValidateFlags((ParticleSystemAsset.Behavior)0x000000FFu, game, out string? maxError));
+        Assert.Null(maxError);
+
+        Assert.False(ParticleSystemAssetWriteValidator.TryValidateFlags((ParticleSystemAsset.Behavior)0x00000100u, game, out string? bit8Error));
+        Assert.NotNull(bit8Error);
+        Assert.Contains("0x00000100", bit8Error);
+        Assert.Contains("0xFF", bit8Error);
+
+        var validAsset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000001u),
+            Name = "PARS_VALID_BYTE",
+            Flags = (ParticleSystemAsset.Behavior)0x000000FFu
+        };
+        var validErrors = new List<string>();
+        ParticleSystemAssetWriteValidator.Validate(validAsset, game, validErrors);
+        Assert.Empty(validErrors);
+
+        var invalidAsset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000002u),
+            Name = "PARS_INVALID_BYTE",
+            Flags = (ParticleSystemAsset.Behavior)0x00000101u
+        };
+        var invalidErrors = new List<string>();
+        ParticleSystemAssetWriteValidator.Validate(invalidAsset, game, invalidErrors);
+        string reported = Assert.Single(invalidErrors);
+        Assert.Contains("0x00000101", reported);
+        Assert.Contains(game.ToString(), reported);
+
+        // Null inputs are safely ignored
+        ParticleSystemAssetWriteValidator.Validate(null!, game, validErrors);
+        Assert.Empty(validErrors);
+        ParticleSystemAssetWriteValidator.Validate(invalidAsset, game, null!);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.TSSM)]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void ParticleSystemAssetWriteValidator_AllowsWideFlagsOnTssmAndLater(GameVersion game)
+    {
+        var wideFlags = (ParticleSystemAsset.Behavior)0x00000181u;
+        Assert.True(ParticleSystemAssetWriteValidator.TryValidateFlags(wideFlags, game, out string? error));
+        Assert.Null(error);
+
+        var asset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000003u),
+            Name = $"PARS_WIDE_VALID_{game}",
+            Flags = wideFlags
+        };
+        var errors = new List<string>();
+        ParticleSystemAssetWriteValidator.Validate(asset, game, errors);
+        Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F, true)]
+    [InlineData(GameVersion.BFBB, true)]
+    [InlineData(GameVersion.TSSM, false)]
+    [InlineData(GameVersion.ROTU, false)]
+    [InlineData(GameVersion.Ratatouille, false)]
+    public void DefaultAssetVerificationService_VerifyAsset_ValidatesParticleSystemFlagsByGame(GameVersion game, bool expectErrorForWideFlags)
+    {
+        var archiveContext = new StubArchiveContext(0x66000018u, 0x66000019u);
+        var verifier = new DefaultAssetVerificationService(archiveContext, static _ => false, game);
+
+        var validAsset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000010u),
+            Name = "PARS_VERIFY_VALID",
+            ParentId = new AssetId(0x66000018u),
+            TextureId = new AssetId(0x66000019u),
+            Flags = (ParticleSystemAsset.Behavior)0x000000FFu
+        };
+        var validResults = new List<string>();
+        verifier.VerifyAsset(validAsset, validResults);
+        Assert.Empty(validResults);
+
+        var wideAsset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000011u),
+            Name = "PARS_VERIFY_WIDE",
+            ParentId = new AssetId(0x66000018u),
+            TextureId = new AssetId(0x66000019u),
+            Flags = (ParticleSystemAsset.Behavior)0x00000101u
+        };
+        var wideResults = new List<string>();
+        verifier.VerifyAsset(wideAsset, wideResults);
+
+        if (expectErrorForWideFlags)
+        {
+            string diagnostic = Assert.Single(wideResults);
+            Assert.Contains("0x00000101", diagnostic);
+            Assert.Contains("0xFF", diagnostic);
+        }
+        else
+        {
+            Assert.Empty(wideResults);
+        }
+    }
+
+    [Fact]
+    public void DefaultAssetVerificationService_VerifyAsset_SkipsParticleSystemFlagCheckWhenGameIsNull()
+    {
+        var archiveContext = new StubArchiveContext(0x66000018u, 0x66000019u);
+        var verifier = new DefaultAssetVerificationService(archiveContext, static _ => false, game: null);
+        var wideAsset = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000012u),
+            Name = "PARS_VERIFY_NULL_GAME",
+            ParentId = new AssetId(0x66000018u),
+            TextureId = new AssetId(0x66000019u),
+            Flags = (ParticleSystemAsset.Behavior)0x00000101u
+        };
+
+        var results = new List<string>();
+        verifier.VerifyAsset(wideAsset, results);
+        Assert.Empty(results);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F, Platform.PlayStation2, true)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, true)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, true)]
+    [InlineData(GameVersion.TSSM, Platform.PlayStation2, false)]
+    [InlineData(GameVersion.ROTU, Platform.GameCube, false)]
+    [InlineData(GameVersion.Ratatouille, Platform.PlayStation2, false)]
+    public void ParticleSystemBehaviorFlagsConverter_SingleSelectDescriptor_FiltersAndValidatesFlags(
+        GameVersion game,
+        Platform platform,
+        bool expectSingleByte)
+    {
+        var pars = new ParticleSystemAsset
+        {
+            Id = new AssetId(0x66000020u),
+            Name = $"PARS_CONV_{game}_{platform}"
+        };
+        var host = AssetHost.FromEvilHop(pars, game, platform);
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(pars, host.FormatProfile);
+
+        PropertyDescriptor? flagsProp = TypeDescriptor.GetProperties(descriptor)[nameof(ParticleSystemAsset.Flags)];
+        Assert.NotNull(flagsProp);
+        var converter = Assert.IsType<ParticleSystemBehaviorFlagsConverter>(flagsProp.Converter);
+        var context = new StubTypeDescriptorContext(descriptor, flagsProp);
+
+        TypeConverter.StandardValuesCollection? standardValues = converter.GetStandardValues(context);
+        Assert.NotNull(standardValues);
+        List<ParticleSystemAsset.Behavior> values = standardValues.Cast<ParticleSystemAsset.Behavior>().ToList();
+        Assert.NotEmpty(values);
+
+        object? validConverted = converter.ConvertFrom(context, CultureInfo.InvariantCulture, "255");
+        Assert.Equal((ParticleSystemAsset.Behavior)0x000000FFu, validConverted);
+
+        if (expectSingleByte)
+        {
+            Assert.All(values, v => Assert.True((uint)v <= ParticleSystemAssetWriteValidator.MaxSingleByteFlags));
+
+            var ex = Assert.Throws<ArgumentException>((Action)(() => converter.ConvertFrom(context, CultureInfo.InvariantCulture, "257")));
+            Assert.Contains("0x00000101", ex.Message);
+            Assert.Contains(game.ToString(), ex.Message);
+        }
+        else
+        {
+            ParticleSystemAsset.Behavior[] allDefined = Enum.GetValues<ParticleSystemAsset.Behavior>();
+            Assert.Equal(allDefined.Length, values.Count);
+
+            object? wideConverted = converter.ConvertFrom(context, CultureInfo.InvariantCulture, "257");
+            Assert.Equal((ParticleSystemAsset.Behavior)0x00000101u, wideConverted);
+        }
+    }
+
+    [Fact]
+    public void ParticleSystemBehaviorFlagsConverter_MultiSelectDescriptors_EnforcesSingleByteWhenAnyTargetRequiresIt()
+    {
+        var converter = new ParticleSystemBehaviorFlagsConverter();
+
+        static DynamicTypeDescriptor CreateDescriptor(GameVersion game, Platform platform, uint id)
+        {
+            var pars = new ParticleSystemAsset { Id = new AssetId(id), Name = $"PARS_MULTI_{game}_{id:X}" };
+            var host = AssetHost.FromEvilHop(pars, game, platform);
+            return DynamicTypeDescriptor.Create(pars, host.FormatProfile);
+        }
+
+        DynamicTypeDescriptor tssmDescriptor1 = CreateDescriptor(GameVersion.TSSM, Platform.PlayStation2, 0x66000030u);
+        DynamicTypeDescriptor tssmDescriptor2 = CreateDescriptor(GameVersion.ROTU, Platform.GameCube, 0x66000031u);
+        DynamicTypeDescriptor bfbbDescriptor = CreateDescriptor(GameVersion.BFBB, Platform.GameCube, 0x66000032u);
+        DynamicTypeDescriptor n100fDescriptor = CreateDescriptor(GameVersion.N100F, Platform.PlayStation2, 0x66000033u);
+        DynamicTypeDescriptor unscopedDescriptor = DynamicTypeDescriptor.Create(
+            new ParticleSystemAsset { Id = new AssetId(0x66000034u), Name = "PARS_MULTI_NULL" },
+            profile: null);
+
+        // Multi-select of wide-flag games only -> allows wide flags
+        var wideOnlyContext = new StubTypeDescriptorContext(new object[] { tssmDescriptor1, tssmDescriptor2 });
+        Assert.Equal(
+            (ParticleSystemAsset.Behavior)0x00000101u,
+            converter.ConvertFrom(wideOnlyContext, CultureInfo.InvariantCulture, "257"));
+        Assert.Equal(
+            Enum.GetValues<ParticleSystemAsset.Behavior>().Length,
+            converter.GetStandardValues(wideOnlyContext)!.Count);
+
+        // Mixed multi-select: TSSM + BFBB -> enforces single-byte limit
+        var mixedBfbbContext = new StubTypeDescriptorContext(new object[] { tssmDescriptor1, bfbbDescriptor });
+        Assert.All(
+            converter.GetStandardValues(mixedBfbbContext)!.Cast<ParticleSystemAsset.Behavior>(),
+            v => Assert.True((uint)v <= ParticleSystemAssetWriteValidator.MaxSingleByteFlags));
+        Assert.Throws<ArgumentException>((Action)(() => converter.ConvertFrom(mixedBfbbContext, CultureInfo.InvariantCulture, "257")));
+        Assert.Equal(
+            (ParticleSystemAsset.Behavior)0x000000FFu,
+            converter.ConvertFrom(mixedBfbbContext, CultureInfo.InvariantCulture, "255"));
+
+        // Mixed multi-select: TSSM + N100F -> enforces single-byte limit
+        var mixedN100fContext = new StubTypeDescriptorContext(new object[] { tssmDescriptor1, n100fDescriptor });
+        Assert.Throws<ArgumentException>((Action)(() => converter.ConvertFrom(mixedN100fContext, CultureInfo.InvariantCulture, "256")));
+
+        // Mixed multi-select: null FormatProfile + BFBB -> enforces single-byte limit
+        var mixedNullAndBfbbContext = new StubTypeDescriptorContext(new object[] { unscopedDescriptor, bfbbDescriptor });
+        Assert.Throws<ArgumentException>((Action)(() => converter.ConvertFrom(mixedNullAndBfbbContext, CultureInfo.InvariantCulture, "256")));
+    }
+
+    [Fact]
+    public void ParticleSystemBehaviorFlagsConverter_NullFormatProfile_AllowsWideFlagsWithoutServiceContext_AndFallsBackToServiceProvider()
+    {
+        var converter = new ParticleSystemBehaviorFlagsConverter();
+        var pars = new ParticleSystemAsset { Id = new AssetId(0x66000040u), Name = "PARS_UNSCOPED" };
+        DynamicTypeDescriptor standaloneDescriptor = DynamicTypeDescriptor.Create(pars, profile: null);
+
+        // Null context allows all 32-bit values
+        Assert.Equal(
+            (ParticleSystemAsset.Behavior)0x00000101u,
+            converter.ConvertFrom(null, CultureInfo.InvariantCulture, "257"));
+
+        // Standalone descriptor with null FormatProfile and no service context allows all 32-bit values
+        var unscopedContext = new StubTypeDescriptorContext(standaloneDescriptor);
+        Assert.Equal(
+            (ParticleSystemAsset.Behavior)0x00000101u,
+            converter.ConvertFrom(unscopedContext, CultureInfo.InvariantCulture, "257"));
+        Assert.Equal(
+            Enum.GetValues<ParticleSystemAsset.Behavior>().Length,
+            converter.GetStandardValues(unscopedContext)!.Count);
+
+        // Standalone descriptor with ILinkContextProvider service for BFBB enforces single-byte limit
+        var bfbbServiceContext = new StubTypeDescriptorContext(
+            standaloneDescriptor,
+            linkContextProvider: new StubLinkContextProvider(GameVersion.BFBB));
+        Assert.All(
+            converter.GetStandardValues(bfbbServiceContext)!.Cast<ParticleSystemAsset.Behavior>(),
+            v => Assert.True((uint)v <= ParticleSystemAssetWriteValidator.MaxSingleByteFlags));
+        Assert.Throws<ArgumentException>((Action)(() => converter.ConvertFrom(bfbbServiceContext, CultureInfo.InvariantCulture, "257")));
+
+        // Standalone descriptor with ILinkContextProvider service for TSSM allows wide flags
+        var tssmServiceContext = new StubTypeDescriptorContext(
+            standaloneDescriptor,
+            linkContextProvider: new StubLinkContextProvider(GameVersion.TSSM));
+        Assert.Equal(
+            (ParticleSystemAsset.Behavior)0x00000101u,
+            converter.ConvertFrom(tssmServiceContext, CultureInfo.InvariantCulture, "257"));
+    }
+
+    private sealed class StubArchiveContext(params uint[] existingIds) : IArchiveContext
+    {
+        private readonly HashSet<uint> ids = new(existingIds);
+        public bool AssetExists(uint assetID) => ids.Contains(assetID);
+        public string GetAssetName(uint assetID) => $"0x{assetID:X8}";
+        public bool TryGetHost(uint assetID, out AssetHost? host) { host = null; return false; }
+        public bool TryGetAsset(uint assetID, out IndustrialPark.Assets.Asset? asset) { asset = null; return false; }
+        public bool TryGetAsset<T>(uint assetID, out T? asset) where T : IndustrialPark.Assets.Asset { asset = null; return false; }
+        public bool ContainsAssetInOpenArchives(uint assetID) => ids.Contains(assetID);
+    }
+
+    private sealed class StubLinkContextProvider(GameVersion game) : ILinkContextProvider
+    {
+        public LinkEditContext GetLinkEditContext(string propertyName) =>
+            new(game, LinkType.Normal, 0u);
+    }
+
+    private sealed class StubTypeDescriptorContext(
+        object? instance,
+        PropertyDescriptor? propertyDescriptor = null,
+        ILinkContextProvider? linkContextProvider = null) : ITypeDescriptorContext
+    {
+        public IContainer? Container => null;
+        public object? Instance => instance;
+        public PropertyDescriptor? PropertyDescriptor => propertyDescriptor;
+        public bool OnComponentChanging() => true;
+        public void OnComponentChanged() { }
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(ILinkContextProvider) ? linkContextProvider : null;
     }
 }

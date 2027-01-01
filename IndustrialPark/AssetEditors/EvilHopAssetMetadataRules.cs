@@ -220,6 +220,15 @@ internal static class EvilHopAssetMetadataRules
                 AfterSetValue = SyncAnimationTableEffectDataFromKind
             });
 
+        // Guard ParticleSystemAsset.Flags so N100F/BFBB single-byte flag constraints are enforced in PropertyGrid
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ParticleSystemAsset),
+            nameof(EvilHop.Assets.ParticleSystemAsset.Flags),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(ParticleSystemBehaviorFlagsConverter)
+            });
+
         RegisterPhysicalVisibilityOverrides(registry);
     }
 
