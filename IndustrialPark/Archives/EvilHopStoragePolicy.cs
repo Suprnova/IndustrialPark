@@ -429,9 +429,7 @@ public static class EvilHopStoragePolicy
         EvilHopSelfIdSync.Sync(defaultAsset, defaultAsset.Id, preserveExistingSpecialIds: false);
         EvilHopEffectDynamicSync.SyncPolymorphicDiscriminators(defaultAsset);
 
-        var profile = formatProfile != null && formatProfile.Game == game
-            ? formatProfile with { Platform = platform }
-            : Serializer.Create(game, platform).Profile;
+        var profile = EvilHopSerializerCache.ResolveProfile(formatProfile, game, platform);
         byte[] data = AssetCodec.Write(defaultAsset, profile);
         if (data == null || data.Length == 0)
             return false;
