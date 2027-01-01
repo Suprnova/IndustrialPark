@@ -14,6 +14,7 @@ namespace IndustrialPark.Randomizer
         private readonly Random random;
         private readonly string editorFilesFolder;
         private readonly UnimportManifestCache unimportManifestCache;
+        private readonly ImportHipCache importHipCache;
 
         private readonly IRandomizerArchiveContext context;
         private readonly RandomizerHipImportService hipImportService;
@@ -38,6 +39,7 @@ namespace IndustrialPark.Randomizer
             Random random,
             string editorFilesFolder,
             UnimportManifestCache unimportManifestCache,
+            ImportHipCache importHipCache,
             out List<AssetError> errors) : base(loadContext, out errors)
         {
             this.random = random ?? new Random();
@@ -45,6 +47,7 @@ namespace IndustrialPark.Randomizer
                 ? AutomaticUpdater.editorFilesFolder
                 : editorFilesFolder;
             this.unimportManifestCache = unimportManifestCache;
+            this.importHipCache = importHipCache;
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
             assetRepository.HostAdded += OnRepositoryHostAdded;
@@ -73,17 +76,18 @@ namespace IndustrialPark.Randomizer
             => Open(path, options, random: null, editorFilesFolder: null);
 
         public static RandomizableArchive Open(string path, ArchiveOpenOptions options, Random random, string editorFilesFolder = null)
-            => Open(path, options, random, editorFilesFolder, unimportManifestCache: null);
+            => Open(path, options, random, editorFilesFolder, unimportManifestCache: null, importHipCache: null);
 
         internal static RandomizableArchive Open(
             string path,
             ArchiveOpenOptions options,
             Random random,
             string editorFilesFolder,
-            UnimportManifestCache unimportManifestCache)
+            UnimportManifestCache unimportManifestCache,
+            ImportHipCache importHipCache = null)
         {
             var result = Open(path, options, (ArchiveLoadContext context, out List<AssetError> errors) =>
-                new RandomizableArchive(context, random, editorFilesFolder, unimportManifestCache, out errors));
+                new RandomizableArchive(context, random, editorFilesFolder, unimportManifestCache, importHipCache, out errors));
             return (RandomizableArchive)result.Archive;
         }
 

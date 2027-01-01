@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -263,7 +264,21 @@ namespace IndustrialPark.Randomizer
         public bool TryGetPayloadData(AssetHost host, out byte[] data) => host.TryGetPayloadBytes(out data);
         public bool SetPayloadData(AssetHost host, byte[] data) => host.TrySetPayloadBytes(data);
 
-        public IEnumerable<uint> ImportHipFile(string hipFileName, bool overwrite = true) =>
-            archive.Transformer.ImportHip(hipFileName, overwrite, knownGame: archive.Game);
+        public IEnumerable<uint> ImportHipFile(string hipFileName, bool overwrite = true)
+        {
+            var cache = archive.ImportHipCacheInternal;
+            if (cache != null && !string.IsNullOrWhiteSpace(hipFileName))
+            {
+                var extension = Path.GetExtension(hipFileName);
+                if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
+                {
+                    var clonedContainer = cache.GetContainerClone(hipFileName, archive.Game);
+                    return archive.Transformer.ImportHip(clonedContainer, overwrite);
+                }
+            }
+
+            return archive.Transformer.ImportHip(hipFileName, overwrite, knownGame: archive.Game);
+        }
     }
 }
