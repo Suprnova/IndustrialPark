@@ -51,6 +51,14 @@ internal static class EvilHopReferenceMetadataRules
             nameof(EvilHop.Assets.AnimationTableAsset.Raw),
             isValidReferenceRequired: true);
         registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.AnimationTableAsset.EffectData.Sound),
+            nameof(EvilHop.Assets.AnimationTableAsset.EffectData.Sound.SoundId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup),
+            nameof(EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup.SoundGroupId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.CollisionTableAsset.Entry),
             nameof(EvilHop.Assets.CollisionTableAsset.Entry.ModelId),
             isValidReferenceRequired: true);

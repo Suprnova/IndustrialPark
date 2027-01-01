@@ -350,12 +350,103 @@ internal static class EvilHopEffectDynamicSync
             laserBeam.Physical.ColorAnimType = colorAnimType;
     }
 
+    internal static bool IsCompatibleAnimationTableEffectKind(
+        AnimationTableAsset.EffectKind kind,
+        AnimationTableAsset.EffectData data) =>
+        (kind, data) switch
+        {
+            (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.Sound) => true,
+            (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.SoundGroup) => true,
+            (AnimationTableAsset.EffectKind.SoundGroup, AnimationTableAsset.EffectData.SoundGroup) => true,
+            (AnimationTableAsset.EffectKind.None, AnimationTableAsset.EffectData.Raw) => true,
+            (_, AnimationTableAsset.EffectData.Raw) when kind is not (AnimationTableAsset.EffectKind.Sound or AnimationTableAsset.EffectKind.SoundGroup) => true,
+            _ => false
+        };
+
+    internal static bool TryGetDefaultAnimationTableEffectKind(
+        AnimationTableAsset.EffectData data,
+        out AnimationTableAsset.EffectKind kind)
+    {
+        switch (data)
+        {
+            case AnimationTableAsset.EffectData.Sound:
+                kind = AnimationTableAsset.EffectKind.Sound;
+                return true;
+            case AnimationTableAsset.EffectData.SoundGroup:
+                kind = AnimationTableAsset.EffectKind.SoundGroup;
+                return true;
+            case AnimationTableAsset.EffectData.Raw:
+                kind = AnimationTableAsset.EffectKind.None;
+                return true;
+            default:
+                kind = default;
+                return false;
+        }
+    }
+
+    internal static bool TryCreateAnimationTableEffectDataForKind(
+        AnimationTableAsset.EffectKind kind,
+        out AnimationTableAsset.EffectData data)
+    {
+        switch (kind)
+        {
+            case AnimationTableAsset.EffectKind.Sound:
+                data = new AnimationTableAsset.EffectData.Sound();
+                return true;
+            case AnimationTableAsset.EffectKind.SoundGroup:
+                data = new AnimationTableAsset.EffectData.SoundGroup();
+                return true;
+            default:
+                data = new AnimationTableAsset.EffectData.Raw();
+                return true;
+        }
+    }
+
+    internal static void SyncAnimationTableEffectKindFromData(AnimationTableAsset.Effect effect)
+    {
+        if (effect?.Data == null)
+            return;
+
+        if (!IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data) &&
+            TryGetDefaultAnimationTableEffectKind(effect.Data, out AnimationTableAsset.EffectKind defaultKind))
+        {
+            effect.Kind = defaultKind;
+        }
+    }
+
+    internal static void SyncAnimationTableEffectDataFromKind(AnimationTableAsset.Effect effect)
+    {
+        if (effect == null)
+            return;
+
+        if (effect.Data != null && IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data))
+            return;
+
+        if (TryCreateAnimationTableEffectDataForKind(effect.Kind, out AnimationTableAsset.EffectData data))
+            effect.Data = data;
+    }
+
+    internal static void SyncAnimationTableDiscriminators(AnimationTableAsset animTable)
+    {
+        if (animTable?.States == null)
+            return;
+
+        foreach (AnimationTableAsset.State state in animTable.States)
+        {
+            if (state?.Effects == null)
+                continue;
+
+            foreach (AnimationTableAsset.Effect effect in state.Effects)
+                SyncAnimationTableEffectKindFromData(effect);
+        }
+    }
+
     /// <summary>
     /// Synchronizes writable discriminators on polymorphic EvilHop assets
     /// (<see cref="EffectParticleGeneratorDynamicAsset"/>, <see cref="PlatformAsset"/>,
-    /// <see cref="ParticleEmitterAsset"/>, and <see cref="LaserBeamDynamicAsset"/>) from their
-    /// active concrete subtypes before serialization. Null polymorphic properties leave their
-    /// corresponding discriminators unchanged.
+    /// <see cref="ParticleEmitterAsset"/>, <see cref="LaserBeamDynamicAsset"/>, and
+    /// <see cref="AnimationTableAsset"/>) from their active concrete subtypes before serialization.
+    /// Null polymorphic properties leave their corresponding discriminators unchanged.
     /// </summary>
     internal static void SyncPolymorphicDiscriminators(EvilAsset asset)
     {
@@ -372,6 +463,9 @@ internal static class EvilHopEffectDynamicSync
                 break;
             case LaserBeamDynamicAsset laserBeam:
                 SyncLaserBeamDiscriminator(laserBeam);
+                break;
+            case AnimationTableAsset animTable:
+                SyncAnimationTableDiscriminators(animTable);
                 break;
         }
     }

@@ -223,3 +223,14 @@ public sealed class EvilHopLaserBeamColorAnimationConverter : EvilHopPolymorphic
     {
     }
 }
+
+public sealed class EvilHopAnimationTableEffectDataConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.AnimationTableAsset.EffectData>
+{
+    public EvilHopAnimationTableEffectDataConverter()
+        : base(
+            new("Sound", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.Sound), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.Sound()),
+            new("SoundGroup", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup()),
+            new("Raw", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.Raw), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.Raw()))
+    {
+    }
+}

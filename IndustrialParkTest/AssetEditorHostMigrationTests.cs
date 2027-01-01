@@ -1068,11 +1068,8 @@ public sealed class AssetEditorHostMigrationTests
 
         var ctocProp = GetProp(new CutsceneTableAsset(), nameof(CutsceneTableAsset.Cutscenes));
         Assert.IsType<AssetPropertyCollectionEditor>(ctocProp.GetEditor(typeof(UITypeEditor)));
-        var ctocOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(ctocProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
-        Assert.False(ctocOpts.AllowAdd);
-        Assert.False(ctocOpts.AllowRemove);
-        Assert.False(ctocOpts.AllowCopy);
-        Assert.False(ctocOpts.AllowReorder);
+        var ctocOpts = ctocProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)] as AssetPropertyCollectionOptionsAttribute;
+        Assert.Null(ctocOpts);
     }
 
     [Fact]

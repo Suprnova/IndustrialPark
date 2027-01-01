@@ -78,7 +78,7 @@ internal static class EvilHopCollectionMetadataRules
         registry.RegisterProperty(
             typeof(EvilHop.Assets.CutsceneTableAsset),
             nameof(EvilHop.Assets.CutsceneTableAsset.Cutscenes),
-            CreateCollectionOverride("Cutscene Table Of Contents", new AssetPropertyCollectionOptionsAttribute(allowAdd: false, allowRemove: false, allowCopy: false, allowReorder: false)));
+            CreateCollectionOverride("Cutscene Table Of Contents"));
 
         registry.RegisterProperty(
             typeof(EvilHop.Assets.AttackTableAsset),

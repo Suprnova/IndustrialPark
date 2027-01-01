@@ -100,6 +100,18 @@ internal static class EvilHopAssetMetadataRules
                 EvilHopEffectDynamicSync.SyncParticleEmitterShapeFromKind(emitter);
         }
 
+        static void SyncAnimationTableEffectKindFromData(object component, object _)
+        {
+            if (component is EvilHop.Assets.AnimationTableAsset.Effect effect)
+                EvilHopEffectDynamicSync.SyncAnimationTableEffectKindFromData(effect);
+        }
+
+        static void SyncAnimationTableEffectDataFromKind(object component, object _)
+        {
+            if (component is EvilHop.Assets.AnimationTableAsset.Effect effect)
+                EvilHopEffectDynamicSync.SyncAnimationTableEffectDataFromKind(effect);
+        }
+
         var refreshAllAttributes = new Attribute[] { new RefreshPropertiesAttribute(RefreshProperties.All) };
         registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.AttachData), typeof(EvilHopParticleAttachDataConverter));
         registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.MotionData), typeof(EvilHopParticleMotionDataConverter));
@@ -109,6 +121,7 @@ internal static class EvilHopAssetMetadataRules
         registry.RegisterType(typeof(EvilHop.Assets.ParticleEmitterShape), typeof(EvilHopParticleEmitterShapeConverter));
         registry.RegisterType(typeof(EvilHop.Assets.VolumeAsset.Bound), typeof(EvilHopVolumeBoundConverter));
         registry.RegisterType(typeof(EvilHop.Assets.LaserBeamDynamicAsset.ColorAnimationData), typeof(EvilHopLaserBeamColorAnimationConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.AnimationTableAsset.EffectData), typeof(EvilHopAnimationTableEffectDataConverter));
 
         registry.RegisterProperty(
             typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
@@ -188,6 +201,23 @@ internal static class EvilHopAssetMetadataRules
                 TypeConverterType = typeof(EvilHopLaserBeamColorAnimationConverter),
                 AdditionalAttributes = refreshAllAttributes,
                 AfterSetValue = SyncPolymorphicDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnimationTableAsset.Effect),
+            nameof(EvilHop.Assets.AnimationTableAsset.Effect.Data),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopAnimationTableEffectDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncAnimationTableEffectKindFromData
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnimationTableAsset.Effect),
+            nameof(EvilHop.Assets.AnimationTableAsset.Effect.Kind),
+            new PropertyMetadataOverride
+            {
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncAnimationTableEffectDataFromKind
             });
 
         RegisterPhysicalVisibilityOverrides(registry);
