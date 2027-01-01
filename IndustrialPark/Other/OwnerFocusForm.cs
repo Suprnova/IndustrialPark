@@ -36,20 +36,38 @@ public class OwnerFocusForm : Form
     /// <param name="owner">The window that owns the form.</param>
     public void ShowDrawn(IWin32Window owner)
     {
-        SetCloaked(true);
+        if (!LiveFormGuard.IsLive(this))
+            return;
+
+        IWin32Window effectiveOwner = owner is Control ownerControl && !LiveFormGuard.IsLive(ownerControl)
+            ? null
+            : owner;
+
+        bool cloaked = SetCloaked(true);
         try
         {
-            Show(owner);
-            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            if (!LiveFormGuard.IsLive(this))
+                return;
+
+            Show(effectiveOwner);
+            if (LiveFormGuard.IsHandleReady(this))
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         }
         finally
         {
-            SetCloaked(false);
+            if (cloaked && LiveFormGuard.IsHandleReady(this))
+                SetCloaked(false);
         }
     }
 
-    private void SetCloaked(bool cloaked) =>
+    private bool SetCloaked(bool cloaked)
+    {
+        if (cloaked ? !LiveFormGuard.IsLive(this) : !LiveFormGuard.IsHandleReady(this))
+            return false;
+
         DwmSetWindowAttribute(Handle, DWMWA_CLOAK, cloaked ? 1 : 0, sizeof(int));
+        return true;
+    }
 
     protected override void SetVisibleCore(bool value)
     {
