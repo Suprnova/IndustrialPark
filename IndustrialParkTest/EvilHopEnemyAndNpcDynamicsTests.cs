@@ -461,7 +461,6 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
     public void MetadataRegistration_RegistersDynamicPhysicalCategory_ShowsMemberCount_AndHidesEntityBaseId()
     {
         AssetMetadataRegistration.EnsureRegistered();
-        var registry = AssetMetadataRegistry.Default;
 
         Type[] dynamicTypes =
         [
@@ -476,10 +475,24 @@ public sealed class EvilHopEnemyAndNpcDynamicsTests : IDisposable
 
         foreach (Type dynamicType in dynamicTypes)
         {
-            Assert.True(registry.TryGetPropertyOverride(dynamicType, "Physical", out var physOverride), $"Missing Physical override for {dynamicType.Name}");
-            Assert.Equal("Dynamic", physOverride.Category);
-            Assert.True(physOverride.IsBrowsable);
-            Assert.Equal(typeof(EvilHopPhysicalTypeConverter), physOverride.TypeConverterType);
+            PropertyDescriptor typeLevelPhysical = TypeDescriptor.GetProperties(dynamicType)["Physical"];
+            Assert.NotNull(typeLevelPhysical);
+            Assert.Equal("Dynamic", typeLevelPhysical.Category);
+            Assert.True(typeLevelPhysical.IsBrowsable, $"Expected {dynamicType.Name}.Physical to be browsable.");
+            Assert.IsType<EvilHopPhysicalTypeConverter>(typeLevelPhysical.Converter);
+
+            if (!dynamicType.IsAbstract)
+            {
+                var instance = (EvilHop.Assets.Asset)Activator.CreateInstance(dynamicType);
+                Assert.NotNull(instance);
+
+                DynamicTypeDescriptor wrappedDynamic = DynamicTypeDescriptor.Create(instance);
+                PropertyDescriptor wrappedPhysical = TypeDescriptor.GetProperties(wrappedDynamic)["Physical"];
+                Assert.NotNull(wrappedPhysical);
+                Assert.Equal("Dynamic", wrappedPhysical.Category);
+                Assert.True(wrappedPhysical.IsBrowsable, $"Expected wrapped {dynamicType.Name}.Physical to be browsable.");
+                Assert.IsType<EvilHopPhysicalTypeConverter>(wrappedPhysical.Converter);
+            }
         }
 
         // MemberCount ends with "Count" (structural by default) but must be explicitly visible on IEnemyRATSSwarmDynamicAsset.
