@@ -72,7 +72,7 @@ public partial class InternalAssetEditor : InternalEditor
                 tableLayoutPanel1.RowStyles.Add(rs);
         }
 
-        SelectFirstProperty(propertyGridAsset.SelectedGridItem);
+        PropertyGridNavigationHelper.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
 
     protected override void OnAssetReplaced()
@@ -91,7 +91,7 @@ public partial class InternalAssetEditor : InternalEditor
                 });
         }
         propertyGridAsset.SelectedObject = editableTarget != null ? DynamicTypeDescriptor.Create(editableTarget, assetHost.FormatProfile) : null;
-        viewToolStripMenuItem.Visible = CanViewAssetHost(assetHost);
+        viewToolStripMenuItem.Visible = InternalEditorActionHelper.CanViewAssetHost(assetHost);
     }
 
     public override void RefreshPropertyGrid()

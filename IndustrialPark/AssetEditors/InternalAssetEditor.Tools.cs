@@ -160,7 +160,7 @@ public partial class InternalAssetEditor
         Action<Exception> onError = null)
     {
         EditorModalContext context = default;
-        return TryRunConfirmedAction(
+        return InternalEditorActionHelper.TryRunConfirmedAction(
             canStart: () =>
             {
                 if (!InternalEditorActionHelper.CanStartModalAction(

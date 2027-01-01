@@ -275,8 +275,8 @@ public class InternalEditorsAndWrappersTests
     [Fact]
     public void InternalEditor_SelectFirstProperty_NullGridItem_DoesNotThrow()
     {
-        Assert.Null(Record.Exception(() => InternalEditor.SelectFirstProperty(null)));
-        Assert.Null(InternalEditor.FindFirstPropertyRecursive(null));
+        Assert.Null(Record.Exception(() => PropertyGridNavigationHelper.SelectFirstProperty(null)));
+        Assert.Null(PropertyGridNavigationHelper.FindFirstPropertyRecursive(null));
     }
 
     [Fact]

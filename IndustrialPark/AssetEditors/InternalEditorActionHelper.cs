@@ -15,6 +15,9 @@ public readonly record struct EditorModalContext(
 
 public static class InternalEditorActionHelper
 {
+    public static bool IsClosedOrDisposing(bool isClosed, bool isDisposed, bool isDisposing) =>
+        isClosed || isDisposed || isDisposing;
+
     public static bool CanStartModalAction(
         bool isClosed,
         bool isDisposed,
