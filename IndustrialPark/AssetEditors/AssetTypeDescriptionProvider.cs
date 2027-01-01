@@ -31,6 +31,11 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
     };
 
+    private static readonly PropertyMetadataOverride ConventionEvilHopHiddenPhysicalOverride = new()
+    {
+        IsBrowsable = false
+    };
+
     private static readonly PropertyMetadataOverride ConventionEvilHopDynamicPhysicalOverride = new()
     {
         Category = "Dynamic",
@@ -295,6 +300,18 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 propOverride = declaringOverrideType == typeof(EvilDynamicAsset)
                     ? ConventionEvilHopDynamicPhysicalOverride
                     : ConventionEvilHopPhysicalOverride;
+                hasPropOverride = true;
+            }
+            else if (isEvilHopTarget &&
+                !isEvilHopAsset &&
+                !targetType.IsInterface &&
+                !hasPropOverride &&
+                string.Equals(prop.Name, nameof(EvilAsset.Physical), StringComparison.Ordinal) &&
+                prop.PropertyType.IsInterface)
+            {
+                propOverride = EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(targetType, prop.PropertyType, registry)
+                    ? ConventionEvilHopPhysicalOverride
+                    : ConventionEvilHopHiddenPhysicalOverride;
                 hasPropOverride = true;
             }
 
