@@ -103,7 +103,7 @@ internal static class AssimpBspImporter
         };
     }
 
-    private static ImportModelSettings NormalizeBspSettings(ImportModelSettings settings)
+    internal static ImportModelSettings NormalizeBspSettings(ImportModelSettings settings)
     {
         // Reuse the DFF importer for Assimp processing, material creation, transforms,
         // triangle generation, and bin mesh generation. A BSP has one atomic sector,
@@ -121,13 +121,13 @@ internal static class AssimpBspImporter
             VertexColors = settings.VertexColors,
             TexCoords = settings.TexCoords,
             Normals = settings.Normals,
-            CollTree = settings.CollTree,
         };
 
         bspSettings.GeoTriangles = true;
         bspSettings.MultiAtomic = false;
         bspSettings.NativeData = false;
         bspSettings.BinMesh = true;
+        bspSettings.CollTree = false;
         return bspSettings;
     }
 }

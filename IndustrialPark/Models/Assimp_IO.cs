@@ -56,7 +56,7 @@ public static class Assimp_IO
     /// Creates a RenderWare BSP world containing one atomic sector from an imported model.
     /// </summary>
     /// <param name="fileName">Filepath to model</param>
-    /// <param name="settings">Import settings. Multi-atomic and native-data options are ignored for BSPs.</param>
+    /// <param name="settings">Import settings. Multi-atomic, native-data, and collision tree options are ignored for BSPs.</param>
     /// <returns>A RenderWare BSP world</returns>
     public static RWSection CreateBSPFromAssimp(string fileName, ImportModelSettings settings = null) =>
         AssimpBspImporter.CreateBSPFromAssimp(fileName, settings);

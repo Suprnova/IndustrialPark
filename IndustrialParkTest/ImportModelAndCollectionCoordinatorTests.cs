@@ -37,6 +37,8 @@ public class ImportModelAndCollectionCoordinatorTests
         Assert.True(modelGcn.SimpGroupEnabled);
         Assert.True(modelGcn.SolidSimps.Enabled);
         Assert.True(modelGcn.SolidSimps.Checked);
+        Assert.True(modelGcn.CollTree.Enabled);
+        Assert.True(modelGcn.CollTree.Checked);
 
         var jspReplace = ImportModelCoordinator.ComputeOptionMatrix(
             AssetType.JSP, Platform.PlayStation2, isReplacing: true,
@@ -49,6 +51,16 @@ public class ImportModelAndCollectionCoordinatorTests
         Assert.False(jspReplace.SplitClump.Enabled);
         Assert.False(jspReplace.SimpGroupEnabled);
         Assert.False(jspReplace.CollTree.Enabled);
+        Assert.False(jspReplace.CollTree.Checked);
+
+        var bspGcn = ImportModelCoordinator.ComputeOptionMatrix(
+            AssetType.BSP, Platform.GameCube, isReplacing: false,
+            currentOverwriteChecked: false, currentNormalsChecked: true, currentVertexColorsChecked: false, currentGenSimpsChecked: false);
+
+        Assert.False(bspGcn.CollTree.Enabled);
+        Assert.False(bspGcn.CollTree.Checked);
+        Assert.False(bspGcn.GeoTriangles.Enabled);
+        Assert.False(bspGcn.GeoTriangles.Checked);
     }
 
     [Fact]

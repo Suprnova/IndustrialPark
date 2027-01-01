@@ -240,6 +240,130 @@ public class AssimpModuleGuardsTests
     }
 
     [Fact]
+    public void AssimpBspImporter_NormalizeBspSettings_ForcesCollTreeFalse()
+    {
+        ImportModelSettings normalizedFromTrue = AssimpBspImporter.NormalizeBspSettings(new ImportModelSettings
+        {
+            TriStrips = true,
+            FlipUVs = true,
+            IgnoreMeshColors = false,
+            VertexColors = true,
+            TexCoords = false,
+            Normals = false,
+            GeoTriangles = false,
+            MultiAtomic = true,
+            NativeData = true,
+            BinMesh = false,
+            CollTree = true
+        });
+
+        Assert.False(normalizedFromTrue.CollTree);
+        Assert.True(normalizedFromTrue.GeoTriangles);
+        Assert.False(normalizedFromTrue.MultiAtomic);
+        Assert.False(normalizedFromTrue.NativeData);
+        Assert.True(normalizedFromTrue.BinMesh);
+        Assert.True(normalizedFromTrue.TriStrips);
+        Assert.True(normalizedFromTrue.FlipUVs);
+        Assert.False(normalizedFromTrue.IgnoreMeshColors);
+        Assert.True(normalizedFromTrue.VertexColors);
+        Assert.False(normalizedFromTrue.TexCoords);
+        Assert.False(normalizedFromTrue.Normals);
+
+        ImportModelSettings normalizedFromNull = AssimpBspImporter.NormalizeBspSettings(null);
+
+        Assert.False(normalizedFromNull.CollTree);
+        Assert.True(normalizedFromNull.GeoTriangles);
+        Assert.False(normalizedFromNull.MultiAtomic);
+        Assert.False(normalizedFromNull.NativeData);
+        Assert.True(normalizedFromNull.BinMesh);
+        Assert.True(normalizedFromNull.IgnoreMeshColors);
+        Assert.True(normalizedFromNull.TexCoords);
+        Assert.True(normalizedFromNull.Normals);
+    }
+
+    [Fact]
+    public void BuildBSPFromScene_CollTreeTrueAndFalse_ProduceByteIdenticalWorldWithoutCollSector()
+    {
+        var scene = new Scene { RootNode = new Node("root") };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var mesh = new Mesh("terrain", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        const int gridQuads = 4;
+        const int vertsPerSide = gridQuads + 1;
+        for (int z = 0; z < vertsPerSide; z++)
+        {
+            for (int x = 0; x < vertsPerSide; x++)
+            {
+                mesh.Vertices.Add(new Vector3(x * 2f, (x + z) * 0.25f, z * 2f));
+                mesh.Normals.Add(new Vector3(0f, 1f, 0f));
+                mesh.TextureCoordinateChannels[0].Add(new Vector3((float)x / gridQuads, (float)z / gridQuads, 0f));
+            }
+        }
+
+        for (int z = 0; z < gridQuads; z++)
+        {
+            for (int x = 0; x < gridQuads; x++)
+            {
+                int i0 = z * vertsPerSide + x;
+                int i1 = i0 + 1;
+                int i2 = i0 + vertsPerSide;
+                int i3 = i2 + 1;
+                mesh.Faces.Add(new Face([i0, i2, i1]));
+                mesh.Faces.Add(new Face([i1, i2, i3]));
+            }
+        }
+
+        scene.Meshes.Add(mesh);
+        scene.RootNode.MeshIndices.Add(0);
+
+        static bool NoStrips(ushort[] indices, bool listsOnly, out int[] outputIndices)
+        {
+            outputIndices = null;
+            return false;
+        }
+
+        World_000B worldWithCollTreeTrue = Assert.IsType<World_000B>(Assimp_IO.BuildBSPFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                IgnoreMeshColors = true,
+                TexCoords = true,
+                Normals = true,
+                TriStrips = false,
+                CollTree = true
+            },
+            NoStrips));
+
+        World_000B worldWithCollTreeFalse = Assert.IsType<World_000B>(Assimp_IO.BuildBSPFromScene(
+            scene,
+            new ImportModelSettings
+            {
+                IgnoreMeshColors = true,
+                TexCoords = true,
+                Normals = true,
+                TriStrips = false,
+                CollTree = false
+            },
+            NoStrips));
+
+        AtomicSector_0009 sectorTrue = Assert.IsType<AtomicSector_0009>(worldWithCollTreeTrue.firstWorldChunk);
+        AtomicSector_0009 sectorFalse = Assert.IsType<AtomicSector_0009>(worldWithCollTreeFalse.firstWorldChunk);
+
+        Assert.Equal(0, sectorTrue.atomicSectorStruct.collSectorPresent);
+        Assert.Equal(0, sectorFalse.atomicSectorStruct.collSectorPresent);
+        Assert.DoesNotContain(sectorTrue.atomicSectorExtension.extensionSectionList, s => s is CollisionPLG_011D_Pre36001);
+        Assert.DoesNotContain(sectorFalse.atomicSectorExtension.extensionSectionList, s => s is CollisionPLG_011D_Pre36001);
+
+        var rwVersion = new RWVersion(3, 5, 0, 0);
+        byte[] bytesTrue = RenderWareModelSectionUtility.ExportSections(
+            [worldWithCollTreeTrue], rwVersion, treatStuffAsByteArray: false);
+        byte[] bytesFalse = RenderWareModelSectionUtility.ExportSections(
+            [worldWithCollTreeFalse], rwVersion, treatStuffAsByteArray: false);
+
+        Assert.Equal(bytesFalse, bytesTrue);
+    }
+
+    [Fact]
     public void BuildExportScene_WorldWithNullMaterialTexturesAndNullAtomicExtension_ExportsSafely()
     {
         var nativeSectorStruct = new AtomicSectorStruct_0001();
