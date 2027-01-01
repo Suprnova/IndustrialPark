@@ -47,6 +47,28 @@ public class AssetHistoryManager : IDisposable
         history.Remove(assetID);
     }
 
+    public void RefreshFromArchive()
+    {
+        history.Clear();
+        if (archive == null)
+            return;
+
+        foreach (var host in archive.Hosts)
+        {
+            if (host == null)
+                continue;
+
+            try
+            {
+                history[host.AssetID] = SerializeHost(host);
+            }
+            catch (NotSupportedException)
+            {
+                // Skip hosts that cannot be serialized under the new target game/platform.
+            }
+        }
+    }
+
     public void FlushChangesToUndoBuffer(ArchiveEditor archiveEditor, Asset asset, bool hard = false)
     {
         if (!history.TryGetValue(asset.assetID, out byte[] previous))
