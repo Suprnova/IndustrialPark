@@ -217,10 +217,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         public BoundingBox GetBoundingBox() =>
             Shape == TriggerShape.Sphere
                 ? BoundingBox.FromSphere(new BoundingSphere(_minimum, Radius))

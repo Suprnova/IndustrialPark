@@ -65,12 +65,12 @@ internal sealed class FogSceneDescriptor : ISceneDescriptor
     public void OnAdded(AssetRenderer renderer, Archive archive)
     {
         if (fog.Links.Any(l => l.EventSendBFBB == BFBBEvent.On))
-            renderer.AddToRenderableFOGs(fog);
+            renderer.AddToRenderableFOGs(SceneFogState.FromLegacy(fog));
     }
 
     public void OnRemoved(AssetRenderer renderer, bool isDisposing)
     {
-        renderer.RemoveFromRenderableFOGs(fog);
+        renderer.RemoveFromRenderableFOGs(fog.assetID);
     }
 }
 

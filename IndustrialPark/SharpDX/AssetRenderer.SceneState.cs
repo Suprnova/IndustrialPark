@@ -91,27 +91,9 @@ public partial class AssetRenderer
         return copy;
     }
 
-    public void AddToRenderableFOGs(AssetFOG fog)
-    {
-        if (fog == null)
-            return;
-
-        SceneState.AddFog(fog);
-        SyncRenderContextFog();
-    }
-
     public void AddToRenderableFOGs(SceneFogState fog)
     {
         SceneState.AddFog(fog);
-        SyncRenderContextFog();
-    }
-
-    public void RemoveFromRenderableFOGs(AssetFOG fog)
-    {
-        if (fog == null)
-            return;
-
-        SceneState.RemoveFog(fog);
         SyncRenderContextFog();
     }
 
@@ -144,16 +126,7 @@ public partial class AssetRenderer
         if (renderContext == null)
             return;
 
-        (AssetFOG activeFog, SceneFogState? activeFogState) = SceneState.GetActiveFogSnapshot();
-        if (activeFog != null)
-        {
-            renderContext.Fog = activeFog;
-        }
-        else
-        {
-            renderContext.Fog = null;
-            renderContext.ActiveFogState = activeFogState;
-        }
+        renderContext.ActiveFogState = SceneState.ActiveFogState;
     }
 
     public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info)

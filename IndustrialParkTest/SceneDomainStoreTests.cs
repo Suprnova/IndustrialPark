@@ -222,44 +222,40 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
-    public void FogSceneStore_ManagesLegacyAndStateFogStack()
+    public void FogSceneStore_ManagesSceneFogStateStack()
     {
         var store = new FogSceneStore();
 
-        Assert.Null(store.ActiveFog);
         Assert.Null(store.ActiveFogState);
 
         var legacyFog = Uninitialized<AssetFOG>(0x3001u);
         legacyFog.StartDistance = 10f;
         legacyFog.EndDistance = 100f;
-        store.AddFog(legacyFog);
+        SceneFogState legacyState = SceneFogState.FromLegacy(legacyFog);
+        store.AddFog(legacyState);
 
-        Assert.Same(legacyFog, store.ActiveFog);
         Assert.True(store.ActiveFogState.HasValue);
+        Assert.Equal(legacyState, store.ActiveFogState.Value);
         Assert.Equal(0x3001u, store.ActiveFogState.Value.AssetID);
         Assert.Equal(10f, store.ActiveFogState.Value.StartDistance);
         Assert.Equal(100f, store.ActiveFogState.Value.EndDistance);
 
-        // State-only (EvilHop) fog becomes active and clears legacy ActiveFog.
+        // Second (EvilHop) fog becomes active.
         var evilFog = new SceneFogState(0x3002u, new Vector4(0.1f, 0.2f, 0.3f, 1f), Vector4.One, 25f, 250f);
         store.AddFog(evilFog);
 
-        Assert.Null(store.ActiveFog);
         Assert.Equal(evilFog, store.ActiveFogState);
 
-        // Removing top fog restores legacyFog.
+        // Removing top fog restores legacyState.
         store.RemoveFog(0x3002u);
-        Assert.Same(legacyFog, store.ActiveFog);
-        Assert.Equal(0x3001u, store.ActiveFogState.Value.AssetID);
+        Assert.Equal(legacyState, store.ActiveFogState);
 
-        // Setting ActiveFogState to null clears ActiveFog too.
+        // Setting ActiveFogState to null clears active fog.
         store.ActiveFogState = null;
-        Assert.Null(store.ActiveFog);
         Assert.Null(store.ActiveFogState);
 
         // Removing remaining fog leaves store empty.
-        store.RemoveFog(legacyFog);
-        Assert.Null(store.ActiveFog);
+        store.RemoveFog(legacyState.AssetID);
         Assert.Null(store.ActiveFogState);
     }
 
@@ -472,33 +468,10 @@ public class SceneDomainStoreTests
 
     private sealed class StubFogRenderContext : IRenderContext
     {
-        private AssetFOG _fog;
-        private SceneFogState? _activeFogState;
-
         public SharpDevice Device { get; set; }
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
-
-        public AssetFOG Fog
-        {
-            get => _fog;
-            set
-            {
-                _fog = value;
-                _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
-            }
-        }
-
-        public SceneFogState? ActiveFogState
-        {
-            get => _activeFogState;
-            set
-            {
-                _activeFogState = value;
-                if (!value.HasValue || (_fog != null && _fog.assetID != value.Value.AssetID))
-                    _fog = null;
-            }
-        }
+        public SceneFogState? ActiveFogState { get; set; }
 
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
@@ -518,21 +491,17 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
-    public void FogSceneStore_ActiveFogStateReplacement_ClearsStaleLegacyOnMismatchAndPreservesOnMatch()
+    public void FogSceneStore_ActiveFogStateReplacement_UpdatesAndClearsActiveState()
     {
         var store = new FogSceneStore();
         var legacyFog = Uninitialized<AssetFOG>(0x3101u);
         legacyFog.StartDistance = 15f;
         legacyFog.EndDistance = 150f;
+        SceneFogState initial = SceneFogState.FromLegacy(legacyFog);
 
-        store.ActiveFog = legacyFog;
-        var initialSnapshot = store.GetActiveFogSnapshot();
-        Assert.Same(legacyFog, initialSnapshot.ActiveFog);
-        Assert.True(initialSnapshot.ActiveFogState.HasValue);
-        Assert.Equal(0x3101u, initialSnapshot.ActiveFogState.Value.AssetID);
-        Assert.Equal(15f, initialSnapshot.ActiveFogState.Value.StartDistance);
+        store.ActiveFogState = initial;
+        Assert.Equal(initial, store.ActiveFogState);
 
-        // Replacing ActiveFogState with matching AssetID preserves the legacy AssetFOG reference.
         var sameIdUpdated = new SceneFogState(
             0x3101u,
             new Vector4(0.2f, 0.3f, 0.4f, 1f),
@@ -540,14 +509,8 @@ public class SceneDomainStoreTests
             30f,
             300f);
         store.ActiveFogState = sameIdUpdated;
-
-        var matchedSnapshot = store.GetActiveFogSnapshot();
-        Assert.Same(legacyFog, store.ActiveFog);
         Assert.Equal(sameIdUpdated, store.ActiveFogState);
-        Assert.Same(legacyFog, matchedSnapshot.ActiveFog);
-        Assert.Equal(sameIdUpdated, matchedSnapshot.ActiveFogState);
 
-        // Replacing ActiveFogState with a different AssetID clears the stale legacy AssetFOG.
         var differentIdState = new SceneFogState(
             0x3102u,
             new Vector4(0.8f, 0.1f, 0.2f, 1f),
@@ -555,19 +518,10 @@ public class SceneDomainStoreTests
             50f,
             500f);
         store.ActiveFogState = differentIdState;
-
-        var replacedSnapshot = store.GetActiveFogSnapshot();
-        Assert.Null(store.ActiveFog);
         Assert.Equal(differentIdState, store.ActiveFogState);
-        Assert.Null(replacedSnapshot.ActiveFog);
-        Assert.Equal(differentIdState, replacedSnapshot.ActiveFogState);
 
-        // Clearing ActiveFog sets both ActiveFog and ActiveFogState to null.
-        store.ActiveFog = legacyFog;
-        store.ActiveFog = null;
-        var clearedSnapshot = store.GetActiveFogSnapshot();
-        Assert.Null(clearedSnapshot.ActiveFog);
-        Assert.Null(clearedSnapshot.ActiveFogState);
+        store.ActiveFogState = null;
+        Assert.Null(store.ActiveFogState);
     }
 
     [Fact]
@@ -611,7 +565,7 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
-    public void AssetRenderer_SyncRenderContextFog_PropagatesAtomicFogStateWithoutRestoringStaleLegacyFog()
+    public void AssetRenderer_SyncRenderContextFog_PropagatesActiveFogStateAndPreviewTransitions()
     {
         var renderContext = new StubFogRenderContext();
         using var renderer = new AssetRenderer(renderContext);
@@ -619,12 +573,11 @@ public class SceneDomainStoreTests
         var legacyFog = Uninitialized<AssetFOG>(0x3201u);
         legacyFog.StartDistance = 10f;
         legacyFog.EndDistance = 100f;
+        SceneFogState legacyState = SceneFogState.FromLegacy(legacyFog);
 
-        renderer.AddToRenderableFOGs(legacyFog);
-        Assert.Same(legacyFog, renderContext.Fog);
-        Assert.Equal(0x3201u, renderContext.ActiveFogState?.AssetID);
+        renderer.AddToRenderableFOGs(legacyState);
+        Assert.Equal(legacyState, renderContext.ActiveFogState);
 
-        // Updating ActiveFogState with the same AssetID keeps legacyFog attached during SyncRenderContextFog.
         var sameIdState = new SceneFogState(
             0x3201u,
             new Vector4(0.1f, 0.2f, 0.3f, 1f),
@@ -642,11 +595,8 @@ public class SceneDomainStoreTests
         renderContext.ActiveFogState = previewFog;
         renderer.ClearPreviewedFog(previewFog.AssetID);
 
-        Assert.Same(legacyFog, renderContext.Fog);
-        Assert.Equal(0x3201u, renderContext.ActiveFogState?.AssetID);
+        Assert.Equal(sameIdState, renderContext.ActiveFogState);
 
-        // Replacing ActiveFogState with a different AssetID clears stale legacyFog so SyncRenderContextFog
-        // propagates the new state instead of restoring legacyFog.
         var replacementFog = new SceneFogState(
             0x3202u,
             new Vector4(0.5f, 0.4f, 0.3f, 1f),
@@ -658,20 +608,17 @@ public class SceneDomainStoreTests
         renderContext.ActiveFogState = previewFog;
         renderer.ClearPreviewedFog(previewFog.AssetID);
 
-        Assert.Null(renderContext.Fog);
         Assert.Equal(replacementFog, renderContext.ActiveFogState);
 
-        // Clearing ActiveFogState propagates null to both renderContext.Fog and renderContext.ActiveFogState.
         renderer.SceneState.ActiveFogState = null;
         renderContext.ActiveFogState = previewFog;
         renderer.ClearPreviewedFog(previewFog.AssetID);
 
-        Assert.Null(renderContext.Fog);
         Assert.Null(renderContext.ActiveFogState);
     }
 
     [Fact]
-    public async Task FogSceneStore_ConcurrentReadsAndWrites_PreserveAtomicSnapshotInvariants()
+    public async Task FogSceneStore_ConcurrentReadsAndWrites_PreserveValidStateInvariants()
     {
         var service = new SceneStateService();
 
@@ -708,7 +655,7 @@ public class SceneDomainStoreTests
         {
             for (int i = 0; i < writerIterations; i++)
             {
-                service.AddFog(legacyA);
+                service.AddFog(stateA);
                 service.ActiveFogState = stateC;
                 service.AddFog(stateD);
                 service.RemoveFog(stateD.AssetID);
@@ -719,10 +666,10 @@ public class SceneDomainStoreTests
         {
             for (int i = 0; i < writerIterations; i++)
             {
-                service.ActiveFog = legacyB;
+                service.ActiveFogState = stateB;
                 service.ActiveFogState = stateD;
                 service.ActiveFogState = null;
-                service.RemoveFog(legacyA);
+                service.RemoveFog(stateA.AssetID);
             }
         }, testToken);
 
@@ -733,16 +680,6 @@ public class SceneDomainStoreTests
             {
                 while (!cts.IsCancellationRequested && !testToken.IsCancellationRequested)
                 {
-                    var (activeFog, activeFogState) = service.GetActiveFogSnapshot();
-                    if (activeFog != null)
-                    {
-                        Assert.True(activeFogState.HasValue);
-                        Assert.Equal(activeFog.assetID, activeFogState.Value.AssetID);
-                    }
-
-                    if (activeFogState.HasValue)
-                        Assert.Contains(activeFogState.Value, validStates);
-
                     SceneFogState? directState = service.ActiveFogState;
                     if (directState.HasValue)
                         Assert.Contains(directState.Value, validStates);

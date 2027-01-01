@@ -38,10 +38,6 @@ public class AssetPLYR : EntityAsset
             writer.Write(LightKit);
     }
 
-    public static bool dontRender = false;
-
-    public override bool DontRender => dontRender;
-
     public override void SetDynamicProperties(DynamicTypeDescriptor dt)
     {
         if (game == GameVersion.N100F)

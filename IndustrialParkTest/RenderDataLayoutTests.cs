@@ -188,7 +188,7 @@ namespace IndustrialParkTest
                 ]
             };
 
-            var snapshot = FrameLightingData.Create(null, false, lkit, false);
+            var snapshot = FrameLightingData.Create(null, false, SceneLightKitState.FromLegacy(lkit), false);
 
             Assert.False(snapshot.FogEnable);
             Assert.True(snapshot.HasSceneLightKit);
@@ -214,7 +214,7 @@ namespace IndustrialParkTest
             Assert.Equal(snapshot.DirectionalLights[0].Direction, frameData.DirectionalLights[0].Direction);
             Assert.Equal(snapshot.AmbientColor, frameData.AmbientColor);
 
-            var disabledSnapshot = FrameLightingData.Create(null, true, lkit, true);
+            var disabledSnapshot = FrameLightingData.Create(null, true, SceneLightKitState.FromLegacy(lkit), true);
             Assert.False(disabledSnapshot.FogEnable);
             Assert.True(disabledSnapshot.HasSceneLightKit);
             Assert.False(disabledSnapshot.LightingAllowed);
@@ -228,7 +228,7 @@ namespace IndustrialParkTest
                 .ToArray();
             var lkit = new AssetLKIT("test_lkit_max", new byte[20], Endianness.Little) { Lights = lights };
 
-            var snapshot = FrameLightingData.Create(null, false, lkit, false);
+            var snapshot = FrameLightingData.Create(null, false, SceneLightKitState.FromLegacy(lkit), false);
 
             Assert.Equal(AssetLKIT.MAX_DIRECTIONAL_LIGHTS, snapshot.DirectionalLightCount);
             for (int i = 0; i < AssetLKIT.MAX_DIRECTIONAL_LIGHTS; i++)

@@ -224,7 +224,7 @@ public class RendererServicesTests
         Assert.Equal(0.0f, (float)normalized[1].ColorBlue, precision: 5);
 
         // FrameLightingData.Create also produces normalized lighting without mutating AssetLKIT
-        FrameLightingData frameLighting = FrameLightingData.Create(null, fogDontRender: true, lkit, lightKitDontRender: false);
+        FrameLightingData frameLighting = FrameLightingData.Create(null, fogDontRender: true, SceneLightKitState.FromLegacy(lkit), lightKitDontRender: false);
         Assert.Equal(1, frameLighting.DirectionalLightCount);
         Assert.Equal(0.5f, frameLighting.AmbientColor.X, precision: 4);
         Assert.Equal(0.25f, frameLighting.AmbientColor.Y, precision: 4);

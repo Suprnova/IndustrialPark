@@ -139,10 +139,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
             if (game < GameVersion.ROTU)

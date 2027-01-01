@@ -165,7 +165,7 @@ public sealed class AssetEditorToolHelperTests
 
         Assert.False(AssetEditorToolHelper.TryPreviewFog(legacyFogHost, legacyFog, null));
         Assert.True(AssetEditorToolHelper.TryPreviewFog(legacyFogHost, legacyFog, renderer));
-        Assert.Same(legacyFog, renderer.Fog);
+        Assert.Equal(SceneFogState.FromLegacy(legacyFog), renderer.ActiveFogState);
 
         var evilFog = new FogAsset
         {
@@ -177,6 +177,7 @@ public sealed class AssetEditorToolHelperTests
         var evilFogHost = AssetHost.FromEvilHop(evilFog, GameVersion.BFBB, Platform.GameCube);
         Assert.True(AssetEditorToolHelper.TryPreviewFog(evilFogHost, null, renderer));
         Assert.NotNull(renderer.ActiveFogState);
+        Assert.Equal(0x91000002u, renderer.ActiveFogState.Value.AssetID);
 
         var nonFogHost = CreateCameraHost();
         Assert.False(AssetEditorToolHelper.TryPreviewFog(nonFogHost, null, renderer));

@@ -42,7 +42,7 @@ public class TextureManagerSubsetIndexTests
         public ITextureProvider TextureProvider { get; set; }
         public ModelMeshRegistry Registry { get; set; } = new();
         public ISet<SharpMesh> TrackedMeshes => Registry;
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
         public SharpMesh Torus { get; set; }
@@ -648,7 +648,7 @@ public class TextureManagerSubsetIndexTests
         public ITextureProvider TextureProvider { get; set; }
         public HashSet<SharpMesh> Meshes { get; } = [];
         public ISet<SharpMesh> TrackedMeshes => Meshes;
-        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
         public SharpMesh Cone { get; set; }
         public SharpMesh Pyramid { get; set; }
         public SharpMesh Torus { get; set; }

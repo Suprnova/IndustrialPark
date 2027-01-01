@@ -365,7 +365,7 @@ public partial class MainForm
     private void drawOnlyFirstMINFReferenceToolStripMenuItem_Click(object sender, EventArgs e)
     {
         drawOnlyFirstMINFReferenceToolStripMenuItem.Checked = !drawOnlyFirstMINFReferenceToolStripMenuItem.Checked;
-        AssetMINF.drawOnlyFirst = drawOnlyFirstMINFReferenceToolStripMenuItem.Checked;
+        (IsRendererLive && renderer.SceneState != null ? renderer.SceneState : SceneStateService.Default).DrawOnlyFirstMinf = drawOnlyFirstMINFReferenceToolStripMenuItem.Checked;
     }
 
     private void allMovePointsArePointsToolStripMenuItem_Click(object sender, EventArgs e)

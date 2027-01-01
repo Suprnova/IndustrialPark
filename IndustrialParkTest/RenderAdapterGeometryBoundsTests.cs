@@ -59,8 +59,6 @@ public class RenderAdapterGeometryBoundsTests
         {
             assetID = id;
         }
-
-        public override bool DontRender => false;
     }
 
     private sealed class DummyRenderAdapter(uint id) : IAssetRenderAdapter

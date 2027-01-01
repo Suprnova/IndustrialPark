@@ -44,7 +44,7 @@ public sealed class EvilHopCamRenderAdapter : AssetRenderAdapterBase, IAssetPick
             host.IsInvisible,
             IsAssetHidden(renderer, host),
             ref boundingBox,
-            AssetCAM.CameraWidgetDrawMinDistance);
+            (renderer?.SceneState ?? SceneStateService.Default).CameraWidgetDrawMinDistance);
 
     public override void Draw(SharpRenderer renderer)
     {

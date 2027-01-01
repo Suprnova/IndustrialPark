@@ -293,10 +293,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
-
         [Category(categoryName), IgnoreReferenceDisplay]
         public AssetID PickupModel => SceneStateService.Default.TryGetPickupModel(PickReferenceID, out uint value) ? value : PickReferenceID;
     }

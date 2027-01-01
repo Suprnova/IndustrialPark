@@ -96,11 +96,16 @@ public partial class MainForm
 
         public bool DrawOnlyFirstMinf
         {
-            get => AssetMINF.drawOnlyFirst;
+            get => (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null
+                ? activeRenderer.SceneState
+                : SceneStateService.Default).DrawOnlyFirstMinf;
             set
             {
-                form.drawOnlyFirstMINFReferenceToolStripMenuItem.Checked = value;
-                AssetMINF.drawOnlyFirst = value;
+                if (form.drawOnlyFirstMINFReferenceToolStripMenuItem != null)
+                    form.drawOnlyFirstMINFReferenceToolStripMenuItem.Checked = value;
+                (form.TryGetLiveRenderer(out SharpRenderer activeRenderer) && activeRenderer.SceneState != null
+                    ? activeRenderer.SceneState
+                    : SceneStateService.Default).DrawOnlyFirstMinf = value;
             }
         }
 

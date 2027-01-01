@@ -234,9 +234,5 @@ namespace IndustrialPark.Assets
 
             base.SetDynamicProperties(dt);
         }
-
-        public static bool dontRender = false;
-
-        public override bool DontRender => dontRender;
     }
 }
