@@ -21,16 +21,38 @@ public class MultiAction : IReversibleAction
 
     public void Undo()
     {
-        for (int i = actions.Count - 1; i >= 0; i--)
-            actions[i].Undo();
-        archiveEditor?.NotifyArchiveStateChanged();
+        bool anyCompleted = false;
+        try
+        {
+            for (int i = actions.Count - 1; i >= 0; i--)
+            {
+                actions[i].Undo();
+                anyCompleted = true;
+            }
+        }
+        finally
+        {
+            if (anyCompleted)
+                archiveEditor?.NotifyArchiveStateChanged();
+        }
     }
 
     public void Redo()
     {
-        for (int i = 0; i < actions.Count; i++)
-            actions[i].Redo();
-        archiveEditor?.NotifyArchiveStateChanged();
+        bool anyCompleted = false;
+        try
+        {
+            for (int i = 0; i < actions.Count; i++)
+            {
+                actions[i].Redo();
+                anyCompleted = true;
+            }
+        }
+        finally
+        {
+            if (anyCompleted)
+                archiveEditor?.NotifyArchiveStateChanged();
+        }
     }
 
     public override string ToString()
