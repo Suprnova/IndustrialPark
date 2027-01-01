@@ -116,7 +116,7 @@ public partial class MainForm
             },
             exportSceneAsync: async ct =>
             {
-                SceneExportSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportSnapshot();
+                SceneExportReferenceSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportReferenceSnapshot();
                 ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
                     "Export Scene",
                     (progress, token) => Task.FromResult(
@@ -145,14 +145,15 @@ public partial class MainForm
             exportTexturesAsync: async ct =>
             {
                 var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
-                TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(archivesSnapshot, textureNames);
+                TextureArchiveReferenceSnapshot archiveTextures = TextureConverter.CaptureArchiveTextureReferences(archivesSnapshot);
 
-                ArchiveIoOutcome<bool> textureOutcome = await ioCoordinator.RunAsync(
+                ArchiveIoOutcome<IReadOnlyList<string>> textureOutcome = await ioCoordinator.RunAsync(
                     "Export Scene Textures",
                     (progress, token) =>
                     {
+                        TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(archiveTextures, textureNames, token);
                         TextureConverter.ExportTexturesAsPng(textureSnapshot, outputFolder, progress, token);
-                        return Task.CompletedTask;
+                        return Task.FromResult(textureSnapshot.Warnings);
                     },
                     cancellable: true,
                     initialProgress: OperationProgress.Indeterminate("Exporting scene textures..."),
@@ -160,8 +161,8 @@ public partial class MainForm
 
                 if (textureOutcome.Error != null && !IsDisposed && !Disposing)
                     MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                else if (textureOutcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed && !Disposing)
-                    MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else if (textureOutcome.Succeeded && textureOutcome.Result is { Count: > 0 } && !IsDisposed && !Disposing)
+                    MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", textureOutcome.Result), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
                 return textureOutcome.Succeeded;
             },

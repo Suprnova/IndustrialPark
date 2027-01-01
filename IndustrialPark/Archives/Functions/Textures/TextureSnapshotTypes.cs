@@ -88,13 +88,35 @@ public sealed class TexturePngExportSnapshot
     internal IReadOnlyList<TexturePngExportEntry> Entries => entries;
 }
 
+internal readonly record struct TexturePngReferenceEntry(
+    string AssetName,
+    TextureNative_0015 Native,
+    string CaptureError = null);
+
+public sealed class TexturePngReferenceSnapshot
+{
+    private readonly IReadOnlyList<TexturePngReferenceEntry> entries;
+
+    internal TexturePngReferenceSnapshot(IReadOnlyList<TexturePngReferenceEntry> entries)
+    {
+        this.entries = entries ?? [];
+    }
+
+    public int Count => entries.Count;
+    internal IReadOnlyList<TexturePngReferenceEntry> Entries => entries;
+}
+
+internal readonly record struct TextureArchiveReferenceEntry(
+    TextureNative_0015 Native,
+    string CaptureError = null);
+
 public sealed class TextureArchiveReferenceSnapshot
 {
-    private readonly IReadOnlyList<IReadOnlyDictionary<uint, TextureNative_0015>> archiveMaps;
+    private readonly IReadOnlyList<IReadOnlyDictionary<uint, TextureArchiveReferenceEntry>> archiveMaps;
     private readonly int totalTextureCount;
 
     internal TextureArchiveReferenceSnapshot(
-        IReadOnlyList<IReadOnlyDictionary<uint, TextureNative_0015>> archiveMaps)
+        IReadOnlyList<IReadOnlyDictionary<uint, TextureArchiveReferenceEntry>> archiveMaps)
     {
         this.archiveMaps = archiveMaps ?? [];
         int count = 0;
@@ -104,7 +126,25 @@ public sealed class TextureArchiveReferenceSnapshot
     }
 
     public int Count => totalTextureCount;
-    internal IReadOnlyList<IReadOnlyDictionary<uint, TextureNative_0015>> ArchiveMaps => archiveMaps;
+    internal IReadOnlyList<IReadOnlyDictionary<uint, TextureArchiveReferenceEntry>> ArchiveMaps => archiveMaps;
+}
+
+internal readonly record struct TextureTxdReferenceEntry(
+    string AssetName,
+    IReadOnlyList<TextureNative_0015> Natives,
+    string CaptureError = null);
+
+public sealed class TextureTxdReferenceSnapshot
+{
+    private readonly IReadOnlyList<TextureTxdReferenceEntry> entries;
+
+    internal TextureTxdReferenceSnapshot(IReadOnlyList<TextureTxdReferenceEntry> entries)
+    {
+        this.entries = entries ?? [];
+    }
+
+    public int Count => entries.Count;
+    internal IReadOnlyList<TextureTxdReferenceEntry> Entries => entries;
 }
 
 public sealed class TextureTxdExportSnapshot

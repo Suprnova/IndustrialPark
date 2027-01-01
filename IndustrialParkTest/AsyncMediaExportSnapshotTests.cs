@@ -674,4 +674,187 @@ public class AsyncMediaExportSnapshotTests
         Assert.Throws<ArgumentNullException>(() =>
             Assimp_IO.ExportAssimp(null, "out.dae", sections, true, null, ".png", Matrix.Identity));
     }
+
+    [Fact]
+    public void TextureReferenceSnapshots_MatchEagerSnapshots_BytesAndWarnings_AndRespectCancellation()
+    {
+        var archive = CreateHeadlessArchive();
+        var validA = CreatePcTextureAsset("alpha_tex.RW3", r: 10, g: 80, b: 190);
+        var validB = CreatePcTextureAsset("beta_tex", r: 210, g: 45, b: 30);
+        var corrupt = CreateCorruptTextureAsset("corrupt_tex.RW3");
+        archive.AddNewAsset(validA, 0);
+        archive.AddNewAsset(validB, 0);
+        archive.AddNewAsset(corrupt, 0);
+
+        AssetRWTX[] assets = [validA, corrupt, validB];
+
+        // 1. Archive PNG batch reference snapshot vs eager snapshot
+        TexturePngExportSnapshot eagerPng = TextureConverter.CapturePngExportSnapshot(assets);
+        TexturePngReferenceSnapshot pngRefs = TextureConverter.CapturePngReferenceSnapshot(assets);
+        TexturePngExportSnapshot deferredPng = TextureConverter.CapturePngExportSnapshot(pngRefs, TestContext.Current.CancellationToken);
+
+        Assert.Equal(eagerPng.Count, deferredPng.Count);
+        Assert.Equal(eagerPng.Warnings, deferredPng.Warnings);
+        for (int i = 0; i < eagerPng.Count; i++)
+        {
+            Assert.Equal(eagerPng.Entries[i].Name, deferredPng.Entries[i].Name);
+            Assert.Equal(
+                eagerPng.Entries[i].Native.GetBytes(eagerPng.Entries[i].Native.renderWareVersion),
+                deferredPng.Entries[i].Native.GetBytes(deferredPng.Entries[i].Native.renderWareVersion));
+        }
+
+        // 2. Scene texture archive reference snapshot vs eager archive snapshot (including corrupt texture warning parity)
+        string[] requestedNames = ["alpha_tex", "missing_tex", "corrupt_tex", "beta_tex"];
+        TexturePngExportSnapshot eagerArchivePng = TextureConverter.CapturePngExportSnapshot([archive], requestedNames);
+        TextureArchiveReferenceSnapshot archiveRefs = TextureConverter.CaptureArchiveTextureReferences([archive]);
+        TexturePngExportSnapshot deferredArchivePng = TextureConverter.CapturePngExportSnapshot(
+            archiveRefs,
+            requestedNames,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(eagerArchivePng.Count, deferredArchivePng.Count);
+        Assert.Equal(eagerArchivePng.Warnings, deferredArchivePng.Warnings);
+        for (int i = 0; i < eagerArchivePng.Count; i++)
+        {
+            Assert.Equal(eagerArchivePng.Entries[i].Name, deferredArchivePng.Entries[i].Name);
+            Assert.Equal(
+                eagerArchivePng.Entries[i].Native.GetBytes(eagerArchivePng.Entries[i].Native.renderWareVersion),
+                deferredArchivePng.Entries[i].Native.GetBytes(deferredArchivePng.Entries[i].Native.renderWareVersion));
+        }
+
+        // 3. TXD reference snapshot vs eager TXD export (byte-identical .txd and identical warnings)
+        string eagerTxdPath = Path.Combine(Path.GetTempPath(), "ip_txd_eager_" + Guid.NewGuid().ToString("N") + ".txd");
+        string deferredTxdPath = Path.Combine(Path.GetTempPath(), "ip_txd_deferred_" + Guid.NewGuid().ToString("N") + ".txd");
+        string canceledTxdPath = Path.Combine(Path.GetTempPath(), "ip_txd_canceled_" + Guid.NewGuid().ToString("N") + ".txd");
+        try
+        {
+            var eagerPrompt = new CollectingPromptService();
+            var deferredPrompt = new CollectingPromptService();
+            var canceledPrompt = new CollectingPromptService();
+
+            TextureConverter.ExportTXD(TextureConverter.CaptureTxdExportSnapshot(assets), eagerTxdPath, eagerPrompt);
+            TextureTxdReferenceSnapshot txdRefs = TextureConverter.CaptureTxdReferenceSnapshot(assets);
+            TextureConverter.ExportTXD(txdRefs, deferredTxdPath, deferredPrompt, TestContext.Current.CancellationToken);
+
+            Assert.Equal(eagerPrompt.Messages, deferredPrompt.Messages);
+            Assert.Equal(File.ReadAllBytes(eagerTxdPath), File.ReadAllBytes(deferredTxdPath));
+
+            // 4. Pre-canceled tokens throw OperationCanceledException cleanly without partial files or warnings
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            Assert.Throws<OperationCanceledException>(() =>
+                TextureConverter.CapturePngExportSnapshot(pngRefs, cts.Token));
+            Assert.Throws<OperationCanceledException>(() =>
+                TextureConverter.CapturePngExportSnapshot(archiveRefs, requestedNames, cts.Token));
+            Assert.Throws<OperationCanceledException>(() =>
+                TextureConverter.CaptureTxdExportSnapshot(txdRefs, cts.Token));
+            Assert.Throws<OperationCanceledException>((Action)(() =>
+                TextureConverter.ExportTXD(txdRefs, canceledTxdPath, canceledPrompt, cts.Token)));
+
+            Assert.False(File.Exists(canceledTxdPath));
+            Assert.Empty(canceledPrompt.Messages);
+        }
+        finally
+        {
+            if (File.Exists(eagerTxdPath))
+                File.Delete(eagerTxdPath);
+            if (File.Exists(deferredTxdPath))
+                File.Delete(deferredTxdPath);
+            if (File.Exists(canceledTxdPath))
+                File.Delete(canceledTxdPath);
+        }
+    }
+
+    [Fact]
+    public async Task SceneExport_ReferenceSnapshot_MatchesEagerExport_PreservesTreatStuffAsByteArray_AndRespectsCancellation()
+    {
+        var assetRenderer = new AssetRenderer();
+
+        var validJsp = new AssetJSP("level_jsp", AssetType.JSP, ExportClumpBytes(CreateTexturedClump("jsp_tex", "shared_tex")));
+        assetRenderer.AddRenderAdapter(new JspRenderAdapter(validJsp));
+
+        var corruptJsp = new AssetJSP("corrupt_jsp", AssetType.JSP, null);
+        assetRenderer.AddRenderAdapter(new JspRenderAdapter(corruptJsp));
+
+        var modl = new AssetMODL("prop_model", ExportClumpBytes(CreateTexturedClump("shared_tex", "modl_tex")));
+        assetRenderer.AddModelAdapter(new StaticModlAdapter(modl));
+
+        Matrix world1 = Matrix.Translation(1f, 2f, 3f);
+        Matrix world2 = Matrix.Translation(10f, 20f, 30f);
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x6001, modl.assetID, "prop_1", world1));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x6002, modl.assetID, "prop_2", world2));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x6003, 0xDEAD9999, "missing_prop", Matrix.Identity));
+
+        bool originalFlag = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = true;
+
+            SceneExportSnapshot eagerSnapshot = assetRenderer.CaptureSceneExportSnapshot();
+            SceneExportReferenceSnapshot refSnapshot = assetRenderer.CaptureSceneExportReferenceSnapshot();
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            // Deduplicated MODL reference across placements
+            Assert.Equal(4, refSnapshot.Items.Count);
+            Assert.Same(refSnapshot.Items[2].ModelAsset, refSnapshot.Items[3].ModelAsset);
+
+            var eagerExported = new List<(string FileName, int SectionCount, Matrix World)>();
+            var deferredExported = new List<(string FileName, int SectionCount, Matrix World)>();
+            int deferredParseCount = 0;
+
+            SceneExportResult eagerResult = SceneExportService.ExportScene(
+                eagerSnapshot,
+                Path.GetTempPath(),
+                format: null,
+                textureExtension: ".png",
+                progress: null,
+                cancellationToken: TestContext.Current.CancellationToken,
+                exportModel: (path, sections, world) => eagerExported.Add((Path.GetFileName(path), sections.Length, world)));
+
+            SceneExportResult deferredResult = await Task.Run(() =>
+                SceneExportService.ExportScene(
+                    refSnapshot,
+                    Path.GetTempPath(),
+                    format: null,
+                    textureExtension: ".png",
+                    progress: null,
+                    cancellationToken: TestContext.Current.CancellationToken,
+                    exportModel: (path, sections, world) => deferredExported.Add((Path.GetFileName(path), sections.Length, world)),
+                    readRenderWareFile: data =>
+                    {
+                        deferredParseCount++;
+                        return RenderWareModelSectionUtility.ReadSections(data, out RWVersion _, treatStuffAsByteArray: false);
+                    }),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+            Assert.Equal(2, deferredParseCount); // 1 JSP + 1 unique MODL
+            Assert.Equal(eagerExported, deferredExported);
+            Assert.Equal(eagerResult.TextureNames, deferredResult.TextureNames);
+            Assert.Equal(eagerResult.FailedAssets, deferredResult.FailedAssets);
+            Assert.Equal(eagerResult.SkippedAssets, deferredResult.SkippedAssets);
+            Assert.Equal(eagerResult.Warnings, deferredResult.Warnings);
+
+            // Pre-canceled token throws cleanly without parsing or exporting
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                SceneExportService.CaptureSceneExportSnapshot(refSnapshot, cts.Token));
+            Assert.Throws<OperationCanceledException>(() =>
+                SceneExportService.ExportScene(
+                    refSnapshot,
+                    Path.GetTempPath(),
+                    format: null,
+                    textureExtension: ".png",
+                    progress: null,
+                    cancellationToken: cts.Token,
+                    exportModel: (_, _, _) => throw new InvalidOperationException("Should not export when canceled.")));
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = originalFlag;
+        }
+    }
 }

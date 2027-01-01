@@ -209,8 +209,20 @@ public partial class AssetRenderer
         return TryResolveExportableModel(renderAdapter, out modl, out assetName, out world, out skippedAssetName);
     }
 
+    public SceneExportReferenceSnapshot CaptureSceneExportReferenceSnapshot() =>
+        SceneExportService.CaptureSceneExportReferenceSnapshot(this, modelRegistry);
+
     public SceneExportSnapshot CaptureSceneExportSnapshot() =>
         SceneExportService.CaptureSceneExportSnapshot(this, modelRegistry);
+
+    public SceneExportResult ExportScene(
+        SceneExportReferenceSnapshot snapshot,
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        SceneExportService.ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
 
     public SceneExportResult ExportScene(
         SceneExportSnapshot snapshot,
