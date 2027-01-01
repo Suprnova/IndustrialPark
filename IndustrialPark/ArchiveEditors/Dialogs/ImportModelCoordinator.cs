@@ -98,7 +98,7 @@ public static class ImportModelCoordinator
             IgnoreMeshColors: new(true, true),
             BinMesh: new(assetType == AssetType.Model, assetType != AssetType.BSP),
             GeoTriangles: new(assetType == AssetType.Model, assetType == AssetType.Model),
-            CollTree: new(assetType != AssetType.JSP, assetType != AssetType.JSP),
+            CollTree: new(assetType == AssetType.Model, assetType == AssetType.Model),
             SimpGroupEnabled: simpGroupEnabled,
             GenSimps: new(genSimpsEnabled, genSimpsChecked),
             SolidSimps: new(childSimpState, childSimpState),
