@@ -860,7 +860,7 @@ public class Archive : IDisposable
         }
         else
         {
-            var retailProfile = Serializer.Create(game, platform).Profile;
+            var retailProfile = ArchiveSession.ResolveFormatProfile(null, game, platform);
             host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _, retailProfile);
             if (host.IsEvilHopBacked)
                 host.SetArchiveTarget(game, platform, resolvedProfile);

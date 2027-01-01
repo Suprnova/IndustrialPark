@@ -52,9 +52,7 @@ public class ArchiveSession
     }
 
     internal static FormatProfile ResolveFormatProfile(FormatProfile profile, GameVersion game, Platform platform) =>
-        profile != null && profile.Game == game
-            ? profile with { Platform = platform }
-            : Serializer.Create(game, platform).Profile;
+        EvilHopSerializerCache.ResolveProfile(profile, game, platform);
 
     public void SetModDate(int value)
     {

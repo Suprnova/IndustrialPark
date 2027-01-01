@@ -184,7 +184,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         {
             Game = game;
             if (FormatProfile == null || FormatProfile.Game != game)
-                FormatProfile = Serializer.Create(game, Platform).Profile;
+                FormatProfile = EvilHopSerializerCache.GetDefaultProfile(game, Platform);
             OnPropertyChanged(nameof(Game));
             OnPropertyChanged(nameof(FormatProfile));
         }
@@ -556,7 +556,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
         if (preferEvilHop && IsEvilHopSupported(record, game, platform))
         {
-            var serializer = Serializer.Create(resolvedProfile);
+            var serializer = EvilHopSerializerCache.GetSerializer(resolvedProfile);
             var header = BuildEvilHopHeader(serializer, record);
             decoded = AssetCodec.Read(record.Data ?? [], header, resolvedProfile, out diagnostic);
 
@@ -629,7 +629,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 formatProfile: resolvedProfile);
         }
 
-        var fallbackSerializer = Serializer.Create(resolvedProfile);
+        var fallbackSerializer = EvilHopSerializerCache.GetSerializer(resolvedProfile);
         var fallbackHeader = BuildEvilHopHeader(fallbackSerializer, record);
         var fallbackAsset = AssetCodec.Read(record.Data ?? [], fallbackHeader, resolvedProfile, out var fallbackDiag);
         EvilHopSelfIdSync.Sync(fallbackAsset, new AssetId(record.AssetID), preserveExistingSpecialIds: true);
@@ -864,9 +864,7 @@ public sealed class AssetHost : INotifyPropertyChanged
     public override string ToString() => $"{AssetName} [{AssetID:X8}]";
 
     private static FormatProfile ResolveProfile(FormatProfile formatProfile, GameVersion game, Platform platform) =>
-        formatProfile != null && formatProfile.Game == game
-            ? formatProfile with { Platform = platform }
-            : Serializer.Create(game, platform).Profile;
+        EvilHopSerializerCache.ResolveProfile(formatProfile, game, platform);
 
     private static AssetKind ResolveAssetKind(EvilAsset asset) =>
         asset is DynamicAsset dyna

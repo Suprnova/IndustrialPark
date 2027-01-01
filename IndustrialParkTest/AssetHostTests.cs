@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Xunit;
 using EvilAsset = EvilHop.Assets.Asset;
 
@@ -365,5 +366,155 @@ public sealed class AssetHostTests
             Platform.GameCube);
         Assert.Equal(AssetFlags.SourceFile | AssetFlags.ReadTransform, existingFlagsHost.Flags);
         Assert.Equal(AssetFlags.SourceFile | AssetFlags.ReadTransform, existingFlagsTimer.Physical.Flags);
+    }
+
+    [Fact]
+    public void EvilHopSerializerCache_ResolveProfile_PreservesIdentityOnMatch_ClonesOnlyOnPlatformMismatch_AndCachesFallback()
+    {
+        var defaultGc = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+        var defaultGcAgain = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+        Assert.Same(defaultGc, defaultGcAgain);
+
+        // Exact (Game, Platform) match returns the exact same reference without cloning.
+        Assert.Same(defaultGc, EvilHopSerializerCache.ResolveProfile(defaultGc, GameVersion.BFBB, Platform.GameCube));
+
+        var customProfile = defaultGc with { EntityHasPadding = false };
+        Assert.Same(customProfile, EvilHopSerializerCache.ResolveProfile(customProfile, GameVersion.BFBB, Platform.GameCube));
+
+        // Same Game but different Platform clones with updated Platform while preserving custom flags.
+        var clonedPs2 = EvilHopSerializerCache.ResolveProfile(customProfile, GameVersion.BFBB, Platform.PlayStation2);
+        Assert.NotSame(customProfile, clonedPs2);
+        Assert.Equal(GameVersion.BFBB, clonedPs2.Game);
+        Assert.Equal(Platform.PlayStation2, clonedPs2.Platform);
+        Assert.False(clonedPs2.EntityHasPadding);
+
+        // Null profile or Game mismatch falls back to the cached default retail profile.
+        Assert.Same(defaultGc, EvilHopSerializerCache.ResolveProfile(null, GameVersion.BFBB, Platform.GameCube));
+
+        var defaultTssmGc = EvilHopSerializerCache.GetDefaultProfile(GameVersion.TSSM, Platform.GameCube);
+        Assert.Same(defaultTssmGc, EvilHopSerializerCache.ResolveProfile(defaultGc, GameVersion.TSSM, Platform.GameCube));
+        Assert.Same(defaultTssmGc, ArchiveSession.ResolveFormatProfile(null, GameVersion.TSSM, Platform.GameCube));
+    }
+
+    [Fact]
+    public void EvilHopSerializerCache_GetSerializer_CachesEqualProfiles_AndSeparatesPrototypeVariants()
+    {
+        var defaultProfile = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+        var equalProfileCopy = defaultProfile with { };
+        Assert.NotSame(defaultProfile, equalProfileCopy);
+        Assert.Equal(defaultProfile, equalProfileCopy);
+
+        var serializerFromDefault = EvilHopSerializerCache.GetSerializer(defaultProfile);
+        var serializerFromCopy = EvilHopSerializerCache.GetSerializer(equalProfileCopy);
+        Assert.Same(serializerFromDefault, serializerFromCopy);
+
+        var prototypeProfile = defaultProfile with { EntityHasPadding = !defaultProfile.EntityHasPadding };
+        var prototypeSerializer1 = EvilHopSerializerCache.GetSerializer(prototypeProfile);
+        var prototypeSerializer2 = EvilHopSerializerCache.GetSerializer(prototypeProfile with { });
+
+        Assert.NotSame(serializerFromDefault, prototypeSerializer1);
+        Assert.Same(prototypeSerializer1, prototypeSerializer2);
+        Assert.Equal(prototypeProfile, prototypeSerializer1.Profile);
+    }
+
+    [Fact]
+    public void EvilHopSerializerCache_And_FromRecord_MeetSteadyStateAllocationInvariants()
+    {
+        var legacyTimer = new AssetTIMR("ALLOC_INVARIANT_TIMER") { Time = 9.25f };
+        legacyTimer.SetGame(GameVersion.BFBB);
+        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        var profile = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+
+        // Repeated cache lookups and matching profile resolution must allocate 0 B in steady state.
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = EvilHopSerializerCache.GetSerializer(profile);
+        });
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = EvilHopSerializerCache.ResolveProfile(profile, GameVersion.BFBB, Platform.GameCube);
+        });
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+        });
+        AllocationAssert.ZeroBytes(() =>
+        {
+            _ = EvilHopSerializerCache.ResolveProfile(null, GameVersion.BFBB, Platform.GameCube);
+        });
+
+        // Warm up AssetHost.FromRecord paths so JIT and caches settle.
+        for (int i = 0; i < 64; i++)
+        {
+            _ = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: profile);
+            _ = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: null);
+        }
+
+        const int batchSize = 200;
+        const int serializerAllocationCostBytes = 10_696;
+        const long maxAllowedPerRecordBytes = serializerAllocationCostBytes / 4;
+
+        long minPerRecordWithProfile = long.MaxValue;
+        long minPerRecordWithNullProfile = long.MaxValue;
+        for (int trial = 0; trial < 3; trial++)
+        {
+            long beforeWithProfile = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < batchSize; i++)
+            {
+                var host = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: profile);
+                Assert.True(host.IsEvilHopBacked);
+            }
+            long perRecordWithProfile = (GC.GetAllocatedBytesForCurrentThread() - beforeWithProfile) / batchSize;
+            if (perRecordWithProfile < minPerRecordWithProfile)
+                minPerRecordWithProfile = perRecordWithProfile;
+
+            long beforeWithNull = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < batchSize; i++)
+            {
+                var host = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: null);
+                Assert.True(host.IsEvilHopBacked);
+            }
+            long perRecordWithNull = (GC.GetAllocatedBytesForCurrentThread() - beforeWithNull) / batchSize;
+            if (perRecordWithNull < minPerRecordWithNullProfile)
+                minPerRecordWithNullProfile = perRecordWithNull;
+        }
+
+        Assert.True(
+            minPerRecordWithProfile < maxAllowedPerRecordBytes,
+            $"Expected per-record FromRecord(profile) allocation < {maxAllowedPerRecordBytes} B (well below {serializerAllocationCostBytes} B Serializer cost), got {minPerRecordWithProfile} B.");
+        Assert.True(
+            minPerRecordWithNullProfile < maxAllowedPerRecordBytes,
+            $"Expected per-record FromRecord(null) allocation < {maxAllowedPerRecordBytes} B (well below {serializerAllocationCostBytes} B Serializer cost), got {minPerRecordWithNullProfile} B.");
+    }
+
+    [Fact]
+    public void FromRecord_ConcurrentCallsAcrossThreads_SucceedWithIdenticalDecodedTimerValues()
+    {
+        var legacyTimer = new AssetTIMR("CONCURRENT_TIMER") { Time = 42.75f };
+        legacyTimer.SetGame(GameVersion.BFBB);
+        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        var profile = EvilHopSerializerCache.GetDefaultProfile(GameVersion.BFBB, Platform.GameCube);
+
+        const int iterations = 512;
+        var decodedHosts = new AssetHost[iterations];
+
+        Parallel.For(0, iterations, i =>
+        {
+            var passedProfile = (i & 1) == 0 ? profile : null;
+            decodedHosts[i] = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: passedProfile);
+        });
+
+        for (int i = 0; i < iterations; i++)
+        {
+            var host = decodedHosts[i];
+            Assert.NotNull(host);
+            Assert.True(host.IsEvilHopBacked);
+            Assert.Null(host.LoadDiagnostic);
+            Assert.True(host.TryGetEvilHopAsset<TimerAsset>(out var timer));
+            Assert.Equal(42.75f, timer.Seconds);
+            Assert.Equal("CONCURRENT_TIMER", timer.Name);
+            Assert.Equal(record.AssetID, timer.Id.Value);
+            Assert.Same(profile, host.FormatProfile);
+        }
     }
 }
