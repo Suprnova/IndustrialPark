@@ -12,6 +12,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("SceneStateDefault")]
 public class LegacyStaticDecouplingTests
 {
     [Fact]

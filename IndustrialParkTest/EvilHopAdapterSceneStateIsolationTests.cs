@@ -13,6 +13,10 @@ using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
+[CollectionDefinition("SceneStateDefault", DisableParallelization = true)]
+public class SceneStateDefaultCollection;
+
+[Collection("SceneStateDefault")]
 public class EvilHopAdapterSceneStateIsolationTests
 {
     private sealed class RecordingModelAdapter : IModelResourceAdapter

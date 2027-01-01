@@ -19,6 +19,7 @@ using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("SceneStateDefault")]
 public class HostSelectionAndTransformAdapterTests
 {
     private sealed class RecordingRenderContext : IRenderContext
