@@ -104,7 +104,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
                 return RandomizerRunResult.Success("Done", "ShowMenuOnBoot=0", "");
             });
 
-        Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         Assert.True(coordinator.IsRunning);
 
         var secondResult = await coordinator.RunAsync(
@@ -193,7 +193,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             onCompleted: _ => completedCalls++,
             isUiDisposed: () => Volatile.Read(ref uiDisposed));
 
-        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
 
         // Simulate RandomizerMenu closing / AutomaticUpdater.CloseForUpdate(this) mid-run.
         Volatile.Write(ref uiDisposed, true);
@@ -274,7 +274,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             onCompleted: r => completedResult = r,
             isUiDisposed: () => false);
 
-        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         coordinator.RequestCancel();
         releaseWork.Set();
 
@@ -316,7 +316,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             executeRandomizer: (_, ct) =>
             {
                 workStarted.Set();
-                SpinWait.SpinUntil(() => ct.IsCancellationRequested, TimeSpan.FromSeconds(5));
+                ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
                 ct.ThrowIfCancellationRequested();
                 return RandomizerRunResult.Success("Done", "BOOT=HB02", "");
             },
@@ -328,7 +328,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             setUiEnabled: enabled => enabledTransitions.Add(enabled),
             onCompleted: r => completedResult = r);
 
-        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         Assert.NotNull(boundProgressCts);
 
         // Simulates clicking Cancel on ProgressBar(text, runCts).
@@ -374,7 +374,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
             isUiDisposed: () => false,
             isCloseDeferred: () => Volatile.Read(ref closeDeferred));
 
-        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(workStarted.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
 
         // Simulates RandomizerMenu_FormClosing with CloseReason.UserClosing while IsRunning == true.
         Volatile.Write(ref closeDeferred, true);
@@ -423,7 +423,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
                 return null;
             });
 
-        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         coordinator.RequestCancel();
 
         RandomizerRunResult result = await runTask;
@@ -525,7 +525,7 @@ public sealed class RandomizerWorkflowCoordinatorTests : IDisposable
                 return null;
             });
 
-        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await preflightEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.Equal([false], enabledTransitions);
 
         Assert.True(lifecycle.BeginDeferredClose());

@@ -321,15 +321,16 @@ public class WinFormsLifecycleAndThreadingTests
     }
 
     [Fact]
-    public void ImportHipContainersAsync_LoadsOnWorkerThread_AndAppliesMutationsOnUiThread()
+    public async Task ImportHipContainersAsync_LoadsOnWorkerThread_AndAppliesMutationsOnUiThread()
     {
-        RunOnSta(() =>
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
         {
-            using var hostControl = new Control();
-            hostControl.CreateControl();
-            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            using var queue = new System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object State)>();
+            var syncContext = new TestSingleThreadSynchronizationContext(queue);
+            SynchronizationContext.SetSynchronizationContext(syncContext);
 
-            int uiThreadId = Thread.CurrentThread.ManagedThreadId;
+            int uiThreadId = Environment.CurrentManagedThreadId;
             int loadThreadId = -1;
             int beginTxThreadId = -1;
             int applyThreadId = -1;
@@ -338,68 +339,131 @@ public class WinFormsLifecycleAndThreadingTests
             int beginCount = 0;
             int endCount = 0;
 
-            var targetArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "import_hip_ui_thread_test", false, false, false);
-            targetArchive.Subscriber.SubscribeToHostAdded(_ => hostAddedThreadId = Thread.CurrentThread.ManagedThreadId);
-
-            var sourceRecord = new AssetRecord
+            async Task RunTestAsync()
             {
-                AssetID = AssetRecord.BKDRHash("imported_marker"),
-                AssetKind = new AssetKind(AssetType.RawImage),
-                AssetName = "imported_marker",
-                Data = [1, 2, 3],
-                Game = GameVersion.BFBB,
-                Platform = Platform.GameCube,
-            };
-
-            Task importTask = ArchiveEditorLayerAndImportHelper.ImportHipContainersAsync(
-                ["sample.hip"],
-                _ =>
+                var targetArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "import_hip_ui_thread_test", false, false, false);
+                try
                 {
-                    loadThreadId = Thread.CurrentThread.ManagedThreadId;
-                    return new ArchiveContainer(
-                        GameVersion.BFBB,
-                        Platform.GameCube,
-                        new ArchivePackageMetadata(),
-                        [sourceRecord],
-                        [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [sourceRecord.AssetID] }]);
-                },
-                () => new TransactionScope(
-                    () =>
-                    {
-                        beginCount++;
-                        beginTxThreadId = Thread.CurrentThread.ManagedThreadId;
-                    },
-                    () =>
-                    {
-                        endCount++;
-                        endTxThreadId = Thread.CurrentThread.ManagedThreadId;
-                    }),
-                container =>
-                {
-                    applyThreadId = Thread.CurrentThread.ManagedThreadId;
-                    targetArchive.Transformer.ImportHip(container, forceOverwrite: true);
-                });
+                    targetArchive.Subscriber.SubscribeToHostAdded(_ => hostAddedThreadId = Environment.CurrentManagedThreadId);
 
-            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-            while (!importTask.IsCompleted && DateTime.UtcNow < deadline)
-            {
-                Application.DoEvents();
-                Thread.Sleep(5);
+                    var sourceRecord = new AssetRecord
+                    {
+                        AssetID = AssetRecord.BKDRHash("imported_marker"),
+                        AssetKind = new AssetKind(AssetType.RawImage),
+                        AssetName = "imported_marker",
+                        Data = [1, 2, 3],
+                        Game = GameVersion.BFBB,
+                        Platform = Platform.GameCube,
+                    };
+
+                    await ArchiveEditorLayerAndImportHelper.ImportHipContainersAsync(
+                        ["sample.hip"],
+                        _ =>
+                        {
+                            loadThreadId = Environment.CurrentManagedThreadId;
+                            return new ArchiveContainer(
+                                GameVersion.BFBB,
+                                Platform.GameCube,
+                                new ArchivePackageMetadata(),
+                                [sourceRecord],
+                                [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [sourceRecord.AssetID] }]);
+                        },
+                        () => new TransactionScope(
+                            () =>
+                            {
+                                beginCount++;
+                                beginTxThreadId = Environment.CurrentManagedThreadId;
+                            },
+                            () =>
+                            {
+                                endCount++;
+                                endTxThreadId = Environment.CurrentManagedThreadId;
+                            }),
+                        container =>
+                        {
+                            applyThreadId = Environment.CurrentManagedThreadId;
+                            targetArchive.Transformer.ImportHip(container, forceOverwrite: true);
+                        });
+
+                    Assert.NotEqual(-1, loadThreadId);
+                    Assert.NotEqual(uiThreadId, loadThreadId);
+                    Assert.Equal(uiThreadId, beginTxThreadId);
+                    Assert.Equal(uiThreadId, applyThreadId);
+                    Assert.Equal(uiThreadId, hostAddedThreadId);
+                    Assert.Equal(uiThreadId, endTxThreadId);
+                    Assert.Equal(1, beginCount);
+                    Assert.Equal(1, endCount);
+                    Assert.True(targetArchive.ContainsAsset(sourceRecord.AssetID));
+                }
+                finally
+                {
+                    targetArchive.Dispose();
+                }
             }
 
-            Assert.True(importTask.IsCompleted, "ImportHipContainersAsync did not complete within timeout.");
-            importTask.GetAwaiter().GetResult();
+            Task testTask;
+            try
+            {
+                testTask = RunTestAsync();
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+                return;
+            }
 
-            Assert.NotEqual(-1, loadThreadId);
-            Assert.NotEqual(uiThreadId, loadThreadId);
-            Assert.Equal(uiThreadId, beginTxThreadId);
-            Assert.Equal(uiThreadId, applyThreadId);
-            Assert.Equal(uiThreadId, hostAddedThreadId);
-            Assert.Equal(uiThreadId, endTxThreadId);
-            Assert.Equal(1, beginCount);
-            Assert.Equal(1, endCount);
-            Assert.True(targetArchive.ContainsAsset(sourceRecord.AssetID));
-        });
+            testTask.ContinueWith(
+                t =>
+                {
+                    syncContext.Complete();
+                    if (t.IsFaulted)
+                        completion.TrySetException(t.Exception!.InnerExceptions);
+                    else if (t.IsCanceled)
+                        completion.TrySetCanceled();
+                    else
+                        completion.TrySetResult();
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            foreach (var (callback, state) in queue.GetConsumingEnumerable())
+                callback(state);
+        })
+        {
+            IsBackground = true,
+            Name = "ImportHipContainersTestUiThread"
+        };
+
+        thread.Start();
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+    }
+
+    private sealed class TestSingleThreadSynchronizationContext(
+        System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object State)> queue)
+        : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object state)
+        {
+            try
+            {
+                queue.Add((d, state));
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        public void Complete()
+        {
+            try
+            {
+                queue.CompleteAdding();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 
     [Theory]

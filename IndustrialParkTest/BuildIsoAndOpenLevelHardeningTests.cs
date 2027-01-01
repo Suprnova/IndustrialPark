@@ -96,8 +96,8 @@ public class BuildIsoAndOpenLevelHardeningTests
         for (int i = 0; i < 5; i++)
             debouncer.Schedule(FileSystemRefreshKind.SizeOnly);
 
-        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
-        Thread.Sleep(80);
+        Assert.True(flushedEvent.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "Debouncer did not flush within timeout.");
+        debouncer.Dispose();
 
         Assert.Equal(1, Volatile.Read(ref flushCount));
         Assert.Equal(FileSystemRefreshKind.FullRebuild, lastKind);

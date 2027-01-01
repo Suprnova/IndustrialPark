@@ -108,13 +108,13 @@ public class MainFormHardeningTests
             worker.Start();
 
             // Pump messages until BeginInvoke executes on the STA thread.
-            DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
             while (!done.IsSet && DateTime.UtcNow < deadline)
             {
                 Application.DoEvents();
                 Thread.Sleep(5);
             }
-            worker.Join(TimeSpan.FromSeconds(2));
+            worker.Join(TimeSpan.FromSeconds(30));
 
             Assert.True(done.IsSet, "Cross-thread marshaled action was not invoked.");
             Assert.Equal(uiThreadId, invokedThreadId);

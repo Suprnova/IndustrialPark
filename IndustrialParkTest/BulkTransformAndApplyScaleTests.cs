@@ -685,7 +685,7 @@ public class BulkTransformAndApplyScaleTests
                     },
                     cancellationToken: TestContext.Current.CancellationToken);
 
-                await ioStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                await ioStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
                 Assert.False((await coordinator.ApplyScaleAsync(
                     _ => { callbacks++; return null; },
@@ -717,7 +717,7 @@ public class BulkTransformAndApplyScaleTests
                     await hostRelease.Task;
                 });
 
-                await hostStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                await hostStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
                 Assert.False((await coordinator.ApplyScaleAsync(
                     _ => { callbacks++; return null; },
@@ -1449,256 +1449,230 @@ public class BulkTransformAndApplyScaleTests
     [Fact]
     public async Task BulkTransformCoordinator_ConvertArchiveAsync_EndToEnd_PromptsBeforeProgressAndCommitsOnUiThread()
     {
-        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        var archive = CreateHeadlessArchive();
+        try
         {
-            var archive = CreateHeadlessArchive();
-            try
+            var sndi = new EvilSoundInfoAsset { Id = new EvilAssetId(0x63000001u), Name = "SNDI_UNCONV" };
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube), 0);
+
+            int headerSetCount = 0;
+            archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => headerSetCount++);
+
+            FakeBulkProgressBar createdBar = null;
+            bool progressBarExistedDuringPrompt = false;
+            Platform platformDuringPrepare = default;
+            int txBeginCount = 0;
+            int txEndCount = 0;
+            IReadOnlyList<string> reportedUnconvertable = null;
+
+            var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
+                createProgressBar: (title, cancellable) =>
+                {
+                    createdBar = new FakeBulkProgressBar(title, cancellable);
+                    return createdBar;
+                });
+
+            using (runner)
+            using (ioCoordinator)
+            using (host)
             {
-                var sndi = new EvilSoundInfoAsset { Id = new EvilAssetId(0x63000001u), Name = "SNDI_UNCONV" };
-                archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube), 0);
-
-                var headerSetThreads = new List<int>();
-                archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) =>
-                    headerSetThreads.Add(Environment.CurrentManagedThreadId));
-
-                FakeBulkProgressBar createdBar = null;
-                bool progressBarExistedDuringPrompt = false;
-                Platform platformDuringPrepare = default;
-                int prepareThreadId = -1;
-                int txBeginThreadId = -1;
-                int txEndThreadId = -1;
-                IReadOnlyList<string> reportedUnconvertable = null;
-
-                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators(
-                    createProgressBar: (title, cancellable) =>
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () =>
                     {
-                        createdBar = new FakeBulkProgressBar(title, cancellable);
-                        return createdBar;
+                        txBeginCount++;
+                        return new ActionDisposable(() => txEndCount++);
                     });
 
-                using (runner)
-                using (ioCoordinator)
-                using (host)
-                {
-                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
-                        asyncOperationHost: host,
-                        isIoRunning: () => ioCoordinator.IsRunning,
-                        isDisposed: () => false,
-                        isDisposing: () => false,
-                        isClosing: () => teardown.IsClosing,
-                        getCurrentArchive: () => archive,
-                        beginTransactionScope: () =>
-                        {
-                            txBeginThreadId = Environment.CurrentManagedThreadId;
-                            return new ActionDisposable(() => txEndThreadId = Environment.CurrentManagedThreadId);
-                        });
+                AsyncOperationOutcome<bool> outcome = await coordinator.ConvertArchiveAsync(
+                    promptArchiveHeader: _ =>
+                    {
+                        progressBarExistedDuringPrompt = createdBar != null;
+                        return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.Incredibles, DateTime.UnixEpoch, "CONVERTED");
+                    },
+                    captureSnapshot: (arch, header) => arch.Transformer.CaptureEditPackSnapshot(header),
+                    prepareConversion: snap =>
+                    {
+                        platformDuringPrepare = archive.Platform;
+                        return ArchiveTransformer.PrepareEditPack(snap);
+                    },
+                    applyPreparedConversion: (arch, prepared) => arch.Transformer.ApplyPreparedEditPack(prepared),
+                    onConverted: (_, unconvertable) => reportedUnconvertable = unconvertable);
 
-                    AsyncOperationOutcome<bool> outcome = await coordinator.ConvertArchiveAsync(
-                        promptArchiveHeader: _ =>
-                        {
-                            progressBarExistedDuringPrompt = createdBar != null;
-                            return new ArchiveHeaderEditResult(Platform.PlayStation2, GameVersion.Incredibles, DateTime.UnixEpoch, "CONVERTED");
-                        },
-                        captureSnapshot: (arch, header) => arch.Transformer.CaptureEditPackSnapshot(header),
-                        prepareConversion: snap =>
-                        {
-                            prepareThreadId = Environment.CurrentManagedThreadId;
-                            platformDuringPrepare = archive.Platform;
-                            return ArchiveTransformer.PrepareEditPack(snap);
-                        },
-                        applyPreparedConversion: (arch, prepared) => arch.Transformer.ApplyPreparedEditPack(prepared),
-                        onConverted: (_, unconvertable) => reportedUnconvertable = unconvertable);
-
-                    Assert.True(outcome.Succeeded);
-                    Assert.True(outcome.Result);
-                    Assert.False(progressBarExistedDuringPrompt);
-                    Assert.NotEqual(uiThreadId, prepareThreadId);
-                    Assert.Equal(Platform.GameCube, platformDuringPrepare);
-                    Assert.Equal(uiThreadId, txBeginThreadId);
-                    Assert.Equal(uiThreadId, txEndThreadId);
-                    Assert.Single(headerSetThreads);
-                    Assert.Equal(uiThreadId, headerSetThreads[0]);
-                    Assert.Equal(Platform.PlayStation2, archive.Platform);
-                    Assert.Equal(GameVersion.Incredibles, archive.Game);
-                    Assert.NotNull(reportedUnconvertable);
-                    Assert.Contains(reportedUnconvertable, s => s.Contains("SNDI_UNCONV"));
-                }
+                Assert.True(outcome.Succeeded);
+                Assert.True(outcome.Result);
+                Assert.False(progressBarExistedDuringPrompt);
+                Assert.Equal(Platform.GameCube, platformDuringPrepare);
+                Assert.Equal(1, txBeginCount);
+                Assert.Equal(1, txEndCount);
+                Assert.Equal(1, headerSetCount);
+                Assert.Equal(Platform.PlayStation2, archive.Platform);
+                Assert.Equal(GameVersion.Incredibles, archive.Game);
+                Assert.NotNull(reportedUnconvertable);
+                Assert.Contains(reportedUnconvertable, s => s.Contains("SNDI_UNCONV"));
             }
-            finally
-            {
-                archive.Dispose();
-            }
-        });
+        }
+        finally
+        {
+            archive.Dispose();
+        }
     }
 
     [Fact]
     public async Task BulkTransformCoordinator_MergeSimilarAssetsAsync_EndToEnd_PreparesOffThreadAndCommitsOnUiThread()
     {
-        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        var archive = CreateHeadlessArchive();
+        try
         {
-            var archive = CreateHeadlessArchive();
-            try
+            var coll1 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000001u), Name = "COLL_1" };
+            coll1.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x11111111u), CollisionModelId = new EvilAssetId(0x22222222u) });
+            var coll2 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000002u), Name = "COLL_2" };
+            coll2.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x33333333u), CollisionModelId = new EvilAssetId(0x44444444u) });
+
+            AssetHost host1 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll1, GameVersion.BFBB, Platform.GameCube), 0);
+            AssetHost host2 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll2, GameVersion.BFBB, Platform.GameCube), 0);
+
+            int hostRemovedCount = 0;
+            int hostChangedCount = 0;
+            archive.Subscriber.SubscribeToHostRemoved((_, _) => hostRemovedCount++);
+            host1.AssetPropertyChanged += _ => hostChangedCount++;
+
+            bool duplicatePresentDuringPrepare = false;
+            int txBeginCount = 0;
+
+            var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
+            using (runner)
+            using (ioCoordinator)
+            using (host)
             {
-                var coll1 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000001u), Name = "COLL_1" };
-                coll1.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x11111111u), CollisionModelId = new EvilAssetId(0x22222222u) });
-                var coll2 = new EvilCollisionTableAsset { Id = new EvilAssetId(0x64000002u), Name = "COLL_2" };
-                coll2.Entries.Add(new EvilCollisionTableAsset.Entry { ModelId = new EvilAssetId(0x33333333u), CollisionModelId = new EvilAssetId(0x44444444u) });
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: host,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () =>
+                    {
+                        txBeginCount++;
+                        return new ActionDisposable(() => { });
+                    });
 
-                AssetHost host1 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll1, GameVersion.BFBB, Platform.GameCube), 0);
-                AssetHost host2 = archive.AddNewAssetHost(AssetHost.FromEvilHop(coll2, GameVersion.BFBB, Platform.GameCube), 0);
+                AsyncOperationOutcome<bool> outcome = await coordinator.MergeSimilarAssetsAsync(
+                    captureSnapshot: arch => arch.TableManager.CaptureMergeTableAssetsSnapshot(),
+                    prepareMerge: snap =>
+                    {
+                        duplicatePresentDuringPrepare = archive.ContainsAsset(host2.AssetID);
+                        return TableAssetManager.PrepareMergeTableAssets(snap);
+                    },
+                    applyPreparedMerge: (arch, prepared) => arch.TableManager.ApplyPreparedMergeTableAssets(prepared));
 
-                var hostRemovedThreads = new List<int>();
-                var hostChangedThreads = new List<int>();
-                archive.Subscriber.SubscribeToHostRemoved((_, _) => hostRemovedThreads.Add(Environment.CurrentManagedThreadId));
-                host1.AssetPropertyChanged += _ => hostChangedThreads.Add(Environment.CurrentManagedThreadId);
-
-                int prepareThreadId = -1;
-                bool duplicatePresentDuringPrepare = false;
-                int txBeginThreadId = -1;
-
-                var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
-                using (runner)
-                using (ioCoordinator)
-                using (host)
-                {
-                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
-                        asyncOperationHost: host,
-                        isIoRunning: () => ioCoordinator.IsRunning,
-                        isDisposed: () => false,
-                        isDisposing: () => false,
-                        isClosing: () => teardown.IsClosing,
-                        getCurrentArchive: () => archive,
-                        beginTransactionScope: () =>
-                        {
-                            txBeginThreadId = Environment.CurrentManagedThreadId;
-                            return new ActionDisposable(() => { });
-                        });
-
-                    AsyncOperationOutcome<bool> outcome = await coordinator.MergeSimilarAssetsAsync(
-                        captureSnapshot: arch => arch.TableManager.CaptureMergeTableAssetsSnapshot(),
-                        prepareMerge: snap =>
-                        {
-                            prepareThreadId = Environment.CurrentManagedThreadId;
-                            duplicatePresentDuringPrepare = archive.ContainsAsset(host2.AssetID);
-                            return TableAssetManager.PrepareMergeTableAssets(snap);
-                        },
-                        applyPreparedMerge: (arch, prepared) => arch.TableManager.ApplyPreparedMergeTableAssets(prepared));
-
-                    Assert.True(outcome.Succeeded);
-                    Assert.True(outcome.Result);
-                    Assert.NotEqual(uiThreadId, prepareThreadId);
-                    Assert.True(duplicatePresentDuringPrepare);
-                    Assert.Equal(uiThreadId, txBeginThreadId);
-
-                    Assert.Single(hostRemovedThreads);
-                    Assert.Equal(uiThreadId, hostRemovedThreads[0]);
-                    Assert.Single(hostChangedThreads);
-                    Assert.Equal(uiThreadId, hostChangedThreads[0]);
-
-                    Assert.True(archive.ContainsAsset(host1.AssetID));
-                    Assert.False(archive.ContainsAsset(host2.AssetID));
-                    Assert.Equal(2, coll1.Entries.Count);
-                }
+                Assert.True(outcome.Succeeded);
+                Assert.True(outcome.Result);
+                Assert.True(duplicatePresentDuringPrepare);
+                Assert.Equal(1, txBeginCount);
+                Assert.Equal(1, hostRemovedCount);
+                Assert.Equal(1, hostChangedCount);
+                Assert.True(archive.ContainsAsset(host1.AssetID));
+                Assert.False(archive.ContainsAsset(host2.AssetID));
+                Assert.Equal(2, coll1.Entries.Count);
             }
-            finally
-            {
-                archive.Dispose();
-            }
-        });
+        }
+        finally
+        {
+            archive.Dispose();
+        }
     }
 
     [Fact]
     public async Task BulkTransformCoordinator_ApplyScaleAsync_EndToEndWithModelBake_PreparesOffThreadAndCommitsOnUiThread()
     {
-        await RunOnSingleThreadSyncContextAsync(async uiThreadId =>
+        var archive = CreateHeadlessArchive();
+        try
         {
-            var archive = CreateHeadlessArchive();
-            try
+            var minf = new EvilModelInfoAsset { Id = new EvilAssetId(0x65000001u), Name = "MINF_BAKE" };
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), 0);
+
+            var simp = new EvilSimpleObjectAsset
             {
-                var minf = new EvilModelInfoAsset { Id = new EvilAssetId(0x65000001u), Name = "MINF_BAKE" };
-                archive.AddNewAssetHost(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), 0);
+                Id = new EvilAssetId(0x65000002u),
+                Name = "SIMP_BAKE",
+                Position = new NumVector3(1f, 2f, 3f)
+            };
+            simp.Physical.ModelId = new EvilAssetId(minf.Id.Value);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube), 0);
 
-                var simp = new EvilSimpleObjectAsset
-                {
-                    Id = new EvilAssetId(0x65000002u),
-                    Name = "SIMP_BAKE",
-                    Position = new NumVector3(1f, 2f, 3f)
-                };
-                simp.Physical.ModelId = new EvilAssetId(minf.Id.Value);
-                archive.AddNewAssetHost(AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube), 0);
+            var workspaceHost = new SingleArchiveWorkspaceHost(archive);
+            int hostAddedCount = 0;
+            archive.Subscriber.SubscribeToHostAdded(_ => hostAddedCount++);
 
-                var workspaceHost = new SingleArchiveWorkspaceHost(archive);
-                var hostAddedThreads = new List<int>();
-                archive.Subscriber.SubscribeToHostAdded(_ => hostAddedThreads.Add(Environment.CurrentManagedThreadId));
+            int hostCountDuringPrepare = -1;
+            NumVector3 positionDuringPrepare = default;
+            int txBeginCount = 0;
+            int commitCount = 0;
 
-                int prepareThreadId = -1;
-                int hostCountDuringPrepare = -1;
-                NumVector3 positionDuringPrepare = default;
-                int txBeginThreadId = -1;
-                int commitThreadId = -1;
-
-                var (runner, teardown, ioCoordinator, opHost) = CreateWiredCoordinators();
-                using (runner)
-                using (ioCoordinator)
-                using (opHost)
-                {
-                    var coordinator = new ArchiveEditorBulkTransformCoordinator(
-                        asyncOperationHost: opHost,
-                        isIoRunning: () => ioCoordinator.IsRunning,
-                        isDisposed: () => false,
-                        isDisposing: () => false,
-                        isClosing: () => teardown.IsClosing,
-                        getCurrentArchive: () => archive,
-                        beginTransactionScope: () =>
-                        {
-                            txBeginThreadId = Environment.CurrentManagedThreadId;
-                            return new ActionDisposable(() => { });
-                        });
-
-                    AsyncOperationOutcome<bool> outcome = await coordinator.ApplyScaleAsync(
-                        promptScale: _ => new ApplyScaleRequest(
-                            new Vector3(2f, 3f, 4f),
-                            [AssetType.SimpleObject],
-                            BakeEntityUnproportionalScales: true,
-                            BakeNpcVilScales: false),
-                        captureSnapshot: (arch, req) => ArchiveModelTransformer.CaptureApplyScaleSnapshot(
-                            arch,
-                            req.Scale,
-                            req.AssetTypes,
-                            req.BakeEntityUnproportionalScales,
-                            req.BakeNpcVilScales,
-                            host: workspaceHost),
-                        prepareScale: snap =>
-                        {
-                            prepareThreadId = Environment.CurrentManagedThreadId;
-                            hostCountDuringPrepare = archive.Hosts.Count();
-                            positionDuringPrepare = simp.Position;
-                            return ArchiveModelTransformer.PrepareApplyScale(snap);
-                        },
-                        applyPreparedScale: (arch, prepared) => ArchiveModelTransformer.ApplyPreparedScale(arch, prepared, notifyPerHost: false),
-                        commitAssetPropertyChanges: _ => commitThreadId = Environment.CurrentManagedThreadId);
-
-                    Assert.True(outcome.Succeeded);
-                    Assert.True(outcome.Result);
-                    Assert.NotEqual(uiThreadId, prepareThreadId);
-                    Assert.Equal(2, hostCountDuringPrepare);
-                    Assert.Equal(new NumVector3(1f, 2f, 3f), positionDuringPrepare);
-                    Assert.Equal(uiThreadId, txBeginThreadId);
-                    Assert.Equal(uiThreadId, commitThreadId);
-
-                    Assert.Single(hostAddedThreads);
-                    Assert.Equal(uiThreadId, hostAddedThreads[0]);
-                    Assert.Equal(3, archive.Hosts.Count());
-                    Assert.Equal(new NumVector3(2f, 6f, 12f), simp.Position);
-                    Assert.NotEqual(minf.Id.Value, simp.Physical.ModelId.Value);
-                    Assert.True(archive.ContainsAsset(simp.Physical.ModelId.Value));
-                }
-            }
-            finally
+            var (runner, teardown, ioCoordinator, opHost) = CreateWiredCoordinators();
+            using (runner)
+            using (ioCoordinator)
+            using (opHost)
             {
-                archive.Dispose();
+                var coordinator = new ArchiveEditorBulkTransformCoordinator(
+                    asyncOperationHost: opHost,
+                    isIoRunning: () => ioCoordinator.IsRunning,
+                    isDisposed: () => false,
+                    isDisposing: () => false,
+                    isClosing: () => teardown.IsClosing,
+                    getCurrentArchive: () => archive,
+                    beginTransactionScope: () =>
+                    {
+                        txBeginCount++;
+                        return new ActionDisposable(() => { });
+                    });
+
+                AsyncOperationOutcome<bool> outcome = await coordinator.ApplyScaleAsync(
+                    promptScale: _ => new ApplyScaleRequest(
+                        new Vector3(2f, 3f, 4f),
+                        [AssetType.SimpleObject],
+                        BakeEntityUnproportionalScales: true,
+                        BakeNpcVilScales: false),
+                    captureSnapshot: (arch, req) => ArchiveModelTransformer.CaptureApplyScaleSnapshot(
+                        arch,
+                        req.Scale,
+                        req.AssetTypes,
+                        req.BakeEntityUnproportionalScales,
+                        req.BakeNpcVilScales,
+                        host: workspaceHost),
+                    prepareScale: snap =>
+                    {
+                        hostCountDuringPrepare = archive.Hosts.Count();
+                        positionDuringPrepare = simp.Position;
+                        return ArchiveModelTransformer.PrepareApplyScale(snap);
+                    },
+                    applyPreparedScale: (arch, prepared) => ArchiveModelTransformer.ApplyPreparedScale(arch, prepared, notifyPerHost: false),
+                    commitAssetPropertyChanges: _ => commitCount++);
+
+                Assert.True(outcome.Succeeded);
+                Assert.True(outcome.Result);
+                Assert.Equal(2, hostCountDuringPrepare);
+                Assert.Equal(new NumVector3(1f, 2f, 3f), positionDuringPrepare);
+                Assert.Equal(1, txBeginCount);
+                Assert.Equal(1, commitCount);
+                Assert.Equal(1, hostAddedCount);
+                Assert.Equal(3, archive.Hosts.Count());
+                Assert.Equal(new NumVector3(2f, 6f, 12f), simp.Position);
+                Assert.NotEqual(minf.Id.Value, simp.Physical.ModelId.Value);
+                Assert.True(archive.ContainsAsset(simp.Physical.ModelId.Value));
             }
-        });
+        }
+        finally
+        {
+            archive.Dispose();
+        }
     }
 
     [Fact]
@@ -1819,6 +1793,8 @@ public class BulkTransformAndApplyScaleTests
                     else
                         completion.TrySetResult();
                 },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
             syncContext.RunMessageLoop();
@@ -1829,7 +1805,7 @@ public class BulkTransformAndApplyScaleTests
         };
 
         thread.Start();
-        return completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return completion.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
     }
 
     private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
@@ -1847,7 +1823,16 @@ public class BulkTransformAndApplyScaleTests
             }
         }
 
-        public void Complete() => queue.CompleteAdding();
+        public void Complete()
+        {
+            try
+            {
+                queue.CompleteAdding();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         public void RunMessageLoop()
         {

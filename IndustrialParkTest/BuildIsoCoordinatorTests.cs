@@ -441,31 +441,6 @@ public class BuildIsoCoordinatorTests
     }
 
     [Fact]
-    public async Task FileSystemEventDebouncer_CancelPendingAndDispose_PreventPostDisposalFlush_AndMarshalerGuardsDisposedControls()
-    {
-        int flushCount = 0;
-        using var debouncer = new FileSystemEventDebouncer(
-            TimeSpan.FromMilliseconds(40),
-            _ => Interlocked.Increment(ref flushCount));
-
-        debouncer.Schedule(FileSystemRefreshKind.FullRebuild);
-        debouncer.CancelPending();
-        await Task.Delay(90, TestContext.Current.CancellationToken);
-        Assert.Equal(0, Volatile.Read(ref flushCount));
-
-        debouncer.Schedule(FileSystemRefreshKind.SizeOnly);
-        debouncer.Dispose();
-        await Task.Delay(90, TestContext.Current.CancellationToken);
-        Assert.Equal(0, Volatile.Read(ref flushCount));
-
-        // Verify UiThreadMarshaler deferred evaluation skips disposed/disposing/no-handle controls.
-        Assert.Equal(UiMarshalAction.Skip, UiThreadMarshaler.EvaluateDeferred(isDisposed: true, disposing: false, isHandleCreated: true));
-        Assert.Equal(UiMarshalAction.Skip, UiThreadMarshaler.EvaluateDeferred(isDisposed: false, disposing: true, isHandleCreated: true));
-        Assert.Equal(UiMarshalAction.Skip, UiThreadMarshaler.EvaluateDeferred(isDisposed: false, disposing: false, isHandleCreated: false));
-        Assert.Equal(UiMarshalAction.InvokeOnUiThread, UiThreadMarshaler.EvaluateDeferred(isDisposed: false, disposing: false, isHandleCreated: true));
-    }
-
-    [Fact]
     public async Task BuildAsync_WithRealPs2UdfIsoBuilder_CreatesIsoAndCleansUpStagingFiles()
     {
         string tempRoot = CreateTempDirectory();

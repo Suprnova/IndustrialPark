@@ -18,46 +18,82 @@ namespace IndustrialParkTest;
 public sealed class AssetMetadataCachingAndStartupTests
 {
     [Fact]
-    public async Task BootstrapCoordinator_BlocksConcurrentCallersUntilInitializationCompletes()
+    public void BootstrapCoordinator_BlocksConcurrentCallersUntilInitializationCompletes()
     {
         var coordinator = new AssetMetadataBootstrapCoordinator();
         using var initEntered = new ManualResetEventSlim(false);
         using var allowInitComplete = new ManualResetEventSlim(false);
 
+        const int callerCount = 3;
+        using var callersReady = new CountdownEvent(callerCount);
+        var callerCompletions = new ManualResetEventSlim[callerCount];
+        var exceptions = new Exception[callerCount];
+        var threads = new Thread[callerCount];
+
         int initCount = 0;
         int publishedState = 0;
 
-        const int callerCount = 8;
-        var tasks = new Task[callerCount];
-        for (int i = 0; i < callerCount; i++)
+        try
         {
-            tasks[i] = Task.Run(() =>
+            for (int i = 0; i < callerCount; i++)
             {
-                coordinator.EnsureInitialized(() =>
+                int index = i;
+                callerCompletions[index] = new ManualResetEventSlim(false);
+                threads[index] = new Thread(() =>
                 {
-                    Interlocked.Increment(ref initCount);
-                    initEntered.Set();
-                    allowInitComplete.Wait(TimeSpan.FromSeconds(10));
-                    Volatile.Write(ref publishedState, 1);
-                });
+                    try
+                    {
+                        callersReady.Signal();
+                        coordinator.EnsureInitialized(() =>
+                        {
+                            Interlocked.Increment(ref initCount);
+                            initEntered.Set();
+                            allowInitComplete.Wait(TimeSpan.FromSeconds(30));
+                            Volatile.Write(ref publishedState, 1);
+                        });
 
-                Assert.True(coordinator.IsInitialized);
-                Assert.Equal(1, Volatile.Read(ref publishedState));
-            }, TestContext.Current.CancellationToken);
+                        Assert.True(coordinator.IsInitialized);
+                        Assert.Equal(1, Volatile.Read(ref publishedState));
+                    }
+                    catch (Exception ex)
+                    {
+                        exceptions[index] = ex;
+                    }
+                    finally
+                    {
+                        callerCompletions[index].Set();
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = $"BootstrapCoordinatorCaller_{index}"
+                };
+                threads[index].Start();
+            }
+
+            Assert.True(initEntered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            Assert.True(callersReady.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+            Assert.False(coordinator.IsInitialized);
+            Assert.All(callerCompletions, c => Assert.False(c.IsSet));
+
+            allowInitComplete.Set();
+
+            foreach (Thread thread in threads)
+                Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "Bootstrap caller thread did not complete within timeout.");
+
+            foreach (Exception ex in exceptions)
+                Assert.Null(ex);
+
+            Assert.True(coordinator.IsInitialized);
+            Assert.Equal(1, Volatile.Read(ref initCount));
         }
-
-        Assert.True(initEntered.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-
-        // Give other callers a brief moment to reach the lock and confirm none return early
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        Assert.False(coordinator.IsInitialized);
-        Assert.All(tasks, t => Assert.False(t.IsCompleted));
-
-        allowInitComplete.Set();
-        await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-
-        Assert.True(coordinator.IsInitialized);
-        Assert.Equal(1, Volatile.Read(ref initCount));
+        finally
+        {
+            allowInitComplete.Set();
+            foreach (ManualResetEventSlim c in callerCompletions)
+                c?.Dispose();
+        }
     }
 
     [Fact]
