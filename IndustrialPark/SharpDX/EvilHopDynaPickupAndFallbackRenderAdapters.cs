@@ -141,21 +141,32 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 {
     private readonly AssetHost host;
     private readonly INPickupDynamicAsset inPickup;
+    private readonly SceneStateService sceneState;
     private VersionedModelAdapterCache pulseModelAdapterCache;
 
-    public EvilHopInPickupDynaRenderAdapter(AssetHost host, INPickupDynamicAsset inPickup)
+    public EvilHopInPickupDynaRenderAdapter(
+        AssetHost host,
+        INPickupDynamicAsset inPickup,
+        SceneStateService sceneState = null)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.inPickup = inPickup ?? throw new ArgumentNullException(nameof(inPickup));
+        this.sceneState = sceneState;
     }
 
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
 
+    private SceneStateService ResolveSceneState(AssetRenderer renderer) =>
+        sceneState ?? renderer?.SceneState ?? SceneStateService.Default;
+
+    private SceneStateService ResolveSceneState(SharpRenderer renderer) =>
+        sceneState ?? renderer?.SceneState ?? SceneStateService.Default;
+
     internal override void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
     {
-        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+        if (ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry))
         {
             AddReferencedModelId(modelIds, tpikEntry.ModelAssetId);
             AddReferencedModelId(modelIds, tpikEntry.PulseModelAssetId);
@@ -174,7 +185,7 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 
         RenderWareModelFile primaryModel = null;
         RenderWareModelFile pulseModel = null;
-        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+        if (ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry))
         {
             primaryModel = ResolveModel(renderer, tpikEntry.ModelAssetId);
             pulseModel = ResolveModel(renderer, tpikEntry.PulseModelAssetId);
@@ -212,23 +223,24 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
             return false;
         if (IsAssetHidden(renderer, host))
             return false;
-        if (renderer?.SceneState?.RenderBasedOnLodt ?? false)
+        var activeSceneState = ResolveSceneState(renderer);
+        if (activeSceneState.RenderBasedOnLodt)
         {
             float maxDistance = SharpRenderer.DefaultLODTDistance;
-            if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+            if (activeSceneState.TryGetPickupType(TypeHash, out var tpikEntry))
             {
                 bool hasResolvedModel = false;
                 float resolvedMaxDistance = 0f;
 
                 if (ResolveModel(renderer, tpikEntry.ModelAssetId) != null)
                 {
-                    resolvedMaxDistance = renderer.SceneState.GetMaxDistance(tpikEntry.ModelAssetId);
+                    resolvedMaxDistance = activeSceneState.GetMaxDistance(tpikEntry.ModelAssetId);
                     hasResolvedModel = true;
                 }
 
                 if (ResolveModel(renderer, tpikEntry.PulseModelAssetId) != null)
                 {
-                    float pulseDistance = renderer.SceneState.GetMaxDistance(tpikEntry.PulseModelAssetId);
+                    float pulseDistance = activeSceneState.GetMaxDistance(tpikEntry.PulseModelAssetId);
                     resolvedMaxDistance = hasResolvedModel
                         ? MathF.Max(resolvedMaxDistance, pulseDistance)
                         : pulseDistance;
@@ -249,7 +261,7 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
     public override void Draw(SharpRenderer renderer)
     {
         bool drew = false;
-        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+        if (ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry))
         {
             var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.ModelAssetId);
             if (modelAdapter != null)
@@ -272,14 +284,14 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
     }
 
     internal override ulong GetDrawPasses(SharpRenderer renderer) =>
-        SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry)
+        ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry)
             ? GetModelDrawPasses(renderer, tpikEntry.ModelAssetId) |
                 (pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModelAssetId)?.GetDrawPasses(renderer) ?? 0)
             : 0;
 
     public override bool SpecialBlendMode(SharpRenderer renderer)
     {
-        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+        if (ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry))
         {
             var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.ModelAssetId);
             var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModelAssetId);
@@ -303,7 +315,7 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
 
         RenderWareModelFile primaryModel = null;
         RenderWareModelFile pulseModel = null;
-        if (SceneStateService.Default.TryGetPickupType(TypeHash, out var tpikEntry))
+        if (ResolveSceneState(renderer).TryGetPickupType(TypeHash, out var tpikEntry))
         {
             primaryModel = ResolveModel(renderer, tpikEntry.ModelAssetId);
             pulseModel = ResolveModel(renderer, tpikEntry.PulseModelAssetId);

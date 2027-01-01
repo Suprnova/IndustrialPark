@@ -172,7 +172,7 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             NavigationMeshAsset ngms => new EvilHopNgmsRenderAdapter(host, ngms, assetRenderer?.GpuResources),
             GrassMeshAsset grsm => new EvilHopGrsmRenderAdapter(host, grsm, assetRenderer?.GpuResources),
             DashTrackAsset dtrk => new EvilHopDtrkRenderAdapter(host, dtrk, assetRenderer?.GpuResources),
-            MovePointAsset mvpt => new EvilHopMvptRenderAdapter(host, mvpt),
+            MovePointAsset mvpt => new EvilHopMvptRenderAdapter(host, mvpt, assetRenderer?.SceneState),
             MarkerAsset mrkr => new EvilHopMrkrRenderAdapter(host, mrkr),
             ZipLineAsset zlin => new EvilHopZlinRenderAdapter(host, zlin),
             VolumeAsset volu => new EvilHopVoluRenderAdapter(host, volu),
@@ -234,7 +234,7 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
                 premultiplyModelTransform: true,
                 useEntityLod: true,
                 rotationInDegrees: false),
-            INPickupDynamicAsset inPickup => new EvilHopInPickupDynaRenderAdapter(host, inPickup),
+            INPickupDynamicAsset inPickup => new EvilHopInPickupDynaRenderAdapter(host, inPickup, assetRenderer?.SceneState),
             EffectLightDynamicAsset effectLight => new EvilHopSphereDynaRenderAdapter(
                 host,
                 () => new Vector3(effectLight.Physical.Center.X, effectLight.Physical.Center.Y, effectLight.Physical.Center.Z),

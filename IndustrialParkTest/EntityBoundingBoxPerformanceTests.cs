@@ -314,7 +314,7 @@ public class EntityBoundingBoxPerformanceTests
         var tpikSource = new object();
         try
         {
-            SceneStateService.Default.RegisterPickupTypeEntries(
+            sceneState.RegisterPickupTypeEntries(
                 tpikSource,
                 [new PickupTypeRenderEntry(tpikHash, pickupPrimaryModelId, pickupPulseModelId, 0f, 0f, 0f)]);
 
@@ -355,7 +355,7 @@ public class EntityBoundingBoxPerformanceTests
         }
         finally
         {
-            SceneStateService.Default.UnregisterPickupTypeEntries(tpikSource);
+            sceneState.UnregisterPickupTypeEntries(tpikSource);
         }
     }
 

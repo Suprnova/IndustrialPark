@@ -12,6 +12,7 @@ using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("SceneStateDefault")]
 public class GizmoPlacementStrategyTests
 {
     private sealed class CountingFakeTransformAdapter : IAssetTransformAdapter

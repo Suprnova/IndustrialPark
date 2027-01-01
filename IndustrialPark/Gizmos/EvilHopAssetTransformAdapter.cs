@@ -5,7 +5,7 @@ namespace IndustrialPark.Gizmos;
 
 public static class EvilHopAssetTransformAdapter
 {
-    public static IAssetTransformAdapter Create(AssetHost host)
+    public static IAssetTransformAdapter Create(AssetHost host, SceneStateService sceneState = null)
     {
         if (host == null || !host.IsEvilHopBacked || host.EvilHopAsset == null)
             return null;
@@ -17,7 +17,7 @@ public static class EvilHopAssetTransformAdapter
             CameraAsset camera => new EvilHopCameraTransformAdapter(host, camera),
             VolumeAsset volume => new EvilHopVolumeTransformAdapter(host, volume),
             SoundFXAsset sfx => new EvilHopSoundTransformAdapter(host, sfx),
-            MovePointAsset movePoint => new EvilHopMovePointTransformAdapter(host, movePoint),
+            MovePointAsset movePoint => new EvilHopMovePointTransformAdapter(host, movePoint, sceneState),
             MarkerAsset marker => new EvilHopMarkerTransformAdapter(host, marker),
             LightAsset light => new EvilHopLightTransformAdapter(host, light),
             SoundEffectAsset soundEffect => new EvilHopSoundEffectTransformAdapter(host, soundEffect),

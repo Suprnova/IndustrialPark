@@ -13,6 +13,7 @@ public interface IRenderContext
     SharpDevice Device { get; }
     ShaderResourceView WhiteDefault { get; }
     ITextureProvider TextureProvider { get; }
+    SceneStateService SceneState => null;
     AssetFOG Fog { get; set; }
     SceneFogState? ActiveFogState
     {
