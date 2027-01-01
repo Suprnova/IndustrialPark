@@ -134,15 +134,15 @@ public sealed class AssetEditorToolHelperTests
     [Fact]
     public void TrySelectAndAddSelectedItems_GuardsNullsAndMutatesHost()
     {
-        var legacyGrup = new AssetGRUP("HELPER_GRUP") { Items = [0x11110001u] };
-        var grupHost = AssetHost.FromLegacy(legacyGrup, Platform.GameCube);
+        var legacyMvpt = new AssetMVPT("HELPER_MVPT", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [0x11110001u] };
+        var mvptHost = AssetHost.FromLegacy(legacyMvpt, Platform.GameCube);
 
         Assert.False(AssetEditorToolHelper.TrySelectHostItems(null, (_, _) => { }));
-        Assert.False(AssetEditorToolHelper.TrySelectHostItems(grupHost, null));
+        Assert.False(AssetEditorToolHelper.TrySelectHostItems(mvptHost, null));
 
         List<uint> selectedIds = null;
         bool? clearIfEmpty = null;
-        Assert.True(AssetEditorToolHelper.TrySelectHostItems(grupHost, (ids, clear) =>
+        Assert.True(AssetEditorToolHelper.TrySelectHostItems(mvptHost, (ids, clear) =>
         {
             selectedIds = ids;
             clearIfEmpty = clear;
@@ -151,9 +151,9 @@ public sealed class AssetEditorToolHelperTests
         Assert.False(clearIfEmpty);
 
         Assert.False(AssetEditorToolHelper.TryAddSelectedItemsToHost(null, [0x22220002u]));
-        Assert.False(AssetEditorToolHelper.TryAddSelectedItemsToHost(grupHost, null));
-        Assert.True(AssetEditorToolHelper.TryAddSelectedItemsToHost(grupHost, [0x22220002u]));
-        Assert.Contains(0x22220002u, legacyGrup.Items.Select(i => (uint)i));
+        Assert.False(AssetEditorToolHelper.TryAddSelectedItemsToHost(mvptHost, null));
+        Assert.True(AssetEditorToolHelper.TryAddSelectedItemsToHost(mvptHost, [0x22220002u]));
+        Assert.Contains(0x22220002u, legacyMvpt.NextMovePoints.Select(i => (uint)i));
     }
 
     [Fact]

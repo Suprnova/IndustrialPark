@@ -32,7 +32,7 @@ public class AssetReferenceDisplayTests
             Program.ArchiveEditors.Add(second);
             AssetID knownMissing = "saved_name";
             Program.NameRepository.Add(knownMissing, "saved_name");
-            var present = new AssetCNTR("present");
+            var present = new AssetSCRP("present");
             second.archive.AddNewAsset(present, second.archive.AddLayer());
 
             Assert.True(AssetReferenceDisplay.IsMissing(knownMissing));
@@ -56,7 +56,7 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var missing = new AssetCNTR("missing");
+            var missing = new AssetSCRP("missing");
             Program.NameRepository.Add(missing.assetID, missing.assetName);
             var properties = new ReferenceProperties { Reference = missing.assetID };
             using var form = new TestForm();
@@ -125,7 +125,7 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetCNTR("present");
+            var present = new AssetSCRP("present");
             archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
             var properties = new RequiredReferenceProperties();
             using var form = new TestForm();
@@ -268,7 +268,7 @@ public class AssetReferenceDisplayTests
         {
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetCNTR("present");
+            var present = new AssetSCRP("present");
             archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
@@ -296,7 +296,7 @@ public class AssetReferenceDisplayTests
         {
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetCNTR("present");
+            var present = new AssetSCRP("present");
             archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
             var first = new NestedProperties
             {
@@ -346,8 +346,8 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetCNTR("present");
-            var missing = new AssetCNTR("saved_missing");
+            var present = new AssetSCRP("present");
+            var missing = new AssetSCRP("saved_missing");
             int layer = archiveEditor.archive.AddLayer();
             archiveEditor.archive.AddNewAsset(present, layer);
             Program.NameRepository.Add(present.assetID, present.assetName);

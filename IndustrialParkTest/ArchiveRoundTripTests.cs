@@ -80,13 +80,13 @@ public class ArchiveRoundTripTests : IDisposable
         int defaultLayer = archive.AddLayer(LayerType.Default);
         int extraLayer = archive.AddLayer(LayerType.Model);
 
-        var counter = new AssetCNTR("RT_COUNTER") { Count = 42 };
-        var timer = new AssetTIMR("RT_TIMER") { Time = 3.5f, RandomRange = 1.25f };
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("RT_COUNTER")), Name = "RT_COUNTER", InitialValue = 42 };
+        var timer = new TimerAsset { Id = new AssetId(new AssetID("RT_TIMER")), Name = "RT_TIMER", Seconds = 3.5f, RandomRange = 1.25f };
         var text = new TextAsset { Id = new AssetId(new AssetID("RT_TEXT")), Name = "RT_TEXT", Text = $"Hello {game} {platform}" };
         var extraText = new TextAsset { Id = new AssetId(new AssetID("RT_EXTRA_TEXT")), Name = "RT_EXTRA_TEXT", Text = $"Layer1 {game} {platform}" };
 
-        archive.AddNewAsset(counter, defaultLayer);
-        archive.AddNewAsset(timer, defaultLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(counter, game, platform), defaultLayer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(timer, game, platform), defaultLayer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(text, game, platform), defaultLayer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(extraText, game, platform), extraLayer);
 
@@ -108,14 +108,14 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(LayerType.Model, reloaded.GetLayerTypeGeneric(1));
 
         Assert.Equal(4, reloaded.AssetCount);
-        Assert.Equal(0, reloaded.GetLayerFromAssetID(counter.assetID));
-        Assert.Equal(0, reloaded.GetLayerFromAssetID(timer.assetID));
+        Assert.Equal(0, reloaded.GetLayerFromAssetID(counter.Id.Value));
+        Assert.Equal(0, reloaded.GetLayerFromAssetID(timer.Id.Value));
         Assert.Equal(0, reloaded.GetLayerFromAssetID(text.Id.Value));
         Assert.Equal(1, reloaded.GetLayerFromAssetID(extraText.Id.Value));
 
-        Assert.Equal(42, GetCounterCount(reloaded, counter.assetID));
+        Assert.Equal(42, GetCounterCount(reloaded, counter.Id.Value));
 
-        var (reloadedTime, reloadedRandomRange) = GetTimerValues(reloaded, timer.assetID);
+        var (reloadedTime, reloadedRandomRange) = GetTimerValues(reloaded, timer.Id.Value);
         Assert.Equal(3.5f, reloadedTime);
         if (game != GameVersion.N100F)
             Assert.Equal(1.25f, reloadedRandomRange);
@@ -146,22 +146,22 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(archive.RenameLayer(layer2, "CustomModel"));
         Assert.True(archive.RenameLayer(layer3, "TempSram"));
 
-        var keepOnDefault = new AssetCNTR("KEEP_DEFAULT") { Count = 10 };
-        var removeIndividual = new AssetCNTR("REMOVE_SINGLE") { Count = 20 };
+        var keepOnDefault = new CounterAsset { Id = new AssetId(new AssetID("KEEP_DEFAULT")), Name = "KEEP_DEFAULT", InitialValue = 10 };
+        var removeIndividual = new CounterAsset { Id = new AssetId(new AssetID("REMOVE_SINGLE")), Name = "REMOVE_SINGLE", InitialValue = 20 };
         var onTexture = new AssetTEXT("ON_TEXTURE") { Text = "tex-layer" };
         var onModel = new AssetTEXT("ON_MODEL") { Text = "model-layer" };
-        var onRemovedLayer = new AssetCNTR("ON_REMOVED_LAYER") { Count = 30 };
+        var onRemovedLayer = new CounterAsset { Id = new AssetId(new AssetID("ON_REMOVED_LAYER")), Name = "ON_REMOVED_LAYER", InitialValue = 30 };
 
-        archive.AddNewAsset(keepOnDefault, layer0);
-        archive.AddNewAsset(removeIndividual, layer0);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(keepOnDefault, game, Platform.GameCube), layer0);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(removeIndividual, game, Platform.GameCube), layer0);
         archive.AddNewAsset(onTexture, layer1);
         archive.AddNewAsset(onModel, layer2);
-        archive.AddNewAsset(onRemovedLayer, layer3);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(onRemovedLayer, game, Platform.GameCube), layer3);
 
         // Remove a single asset from layer0
-        archive.RemoveAsset(removeIndividual.assetID);
-        Assert.False(archive.ContainsAsset(removeIndividual.assetID));
-        Assert.DoesNotContain(removeIndividual.assetID, archive.GetLayerAssetIDs(layer0));
+        archive.RemoveAsset(removeIndividual.Id.Value);
+        Assert.False(archive.ContainsAsset(removeIndividual.Id.Value));
+        Assert.DoesNotContain(removeIndividual.Id.Value, archive.GetLayerAssetIDs(layer0));
 
         // Move layer1 ("CustomTexture") up to index 0 -> [CustomTexture, PrimaryDefault, CustomModel, TempSram]
         Assert.True(archive.MoveLayerUp(1));
@@ -173,7 +173,7 @@ public class ArchiveRoundTripTests : IDisposable
 
         // Remove layer at index 3 ("TempSram") and verify its asset is also removed
         archive.RemoveLayer(3);
-        Assert.False(archive.ContainsAsset(onRemovedLayer.assetID));
+        Assert.False(archive.ContainsAsset(onRemovedLayer.Id.Value));
         Assert.Equal(3, archive.LayerCount);
 
         var reloaded = SaveAndReload(
@@ -195,10 +195,10 @@ public class ArchiveRoundTripTests : IDisposable
 
         Assert.Equal(LayerType.Default, reloaded.GetLayerTypeGeneric(2));
         Assert.Equal("PrimaryDefault", reloaded.GetLayerName(2));
-        Assert.Equal([keepOnDefault.assetID], reloaded.GetLayerAssetIDs(2).ToArray());
+        Assert.Equal([keepOnDefault.Id.Value], reloaded.GetLayerAssetIDs(2).ToArray());
 
-        Assert.False(reloaded.ContainsAsset(removeIndividual.assetID));
-        Assert.False(reloaded.ContainsAsset(onRemovedLayer.assetID));
+        Assert.False(reloaded.ContainsAsset(removeIndividual.Id.Value));
+        Assert.False(reloaded.ContainsAsset(onRemovedLayer.Id.Value));
         Assert.Equal(3, reloaded.AssetCount);
     }
 
@@ -217,15 +217,15 @@ public class ArchiveRoundTripTests : IDisposable
 
         int layer = archive.AddLayer(LayerType.Default);
         archive.RenameLayer(layer, "NamedViaHipb");
-        var counter = new AssetCNTR("HIPB_CNTR") { Count = 7 };
-        archive.AddNewAsset(counter, layer);
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("HIPB_CNTR")), Name = "HIPB_CNTR", InitialValue = 7 };
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(counter, game, platform), layer);
 
         var reloaded = SaveAndReload(archive, $"hipb_{game}_{platform}.hip");
 
         Assert.Equal(game, reloaded.Game);
         Assert.Equal(platform, reloaded.Platform);
         Assert.Equal("NamedViaHipb", reloaded.GetLayerName(0));
-        Assert.Equal(7, GetCounterCount(reloaded, counter.assetID));
+        Assert.Equal(7, GetCounterCount(reloaded, counter.Id.Value));
     }
 
     [Fact]
@@ -234,9 +234,9 @@ public class ArchiveRoundTripTests : IDisposable
         var fileDate = new DateTime(2020, 6, 15, 0, 0, 0, DateTimeKind.Utc);
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, fileDate, "test", autoLayers: true, addDefaultAssets: false, subscriptions: false);
 
-        var counter = new AssetCNTR("AUTO_CNTR") { Count = 11 };
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("AUTO_CNTR")), Name = "AUTO_CNTR", InitialValue = 11 };
         var text = new AssetTEXT("AUTO_TEXT") { Text = "auto-layered" };
-        archive.AddNewAsset(counter, -1);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(counter, GameVersion.BFBB, Platform.GameCube), -1);
         archive.AddNewAsset(text, -1);
 
         Assert.True(archive.AutoLayers);
@@ -247,13 +247,13 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(reloadedAuto.AutoLayers);
         Assert.Equal(0, reloadedAuto.LayerCount);
         Assert.Equal(2, reloadedAuto.AssetCount);
-        Assert.Equal(11, GetCounterCount(reloadedAuto, counter.assetID));
+        Assert.Equal(11, GetCounterCount(reloadedAuto, counter.Id.Value));
         Assert.Equal("auto-layered", GetTextValue(reloadedAuto, text.assetID));
 
         reloadedAuto.Transformer.SetAutoLayers(false);
         Assert.False(reloadedAuto.AutoLayers);
         Assert.True(reloadedAuto.LayerCount > 0);
-        Assert.True(reloadedAuto.GetLayerFromAssetID(counter.assetID) >= 0);
+        Assert.True(reloadedAuto.GetLayerFromAssetID(counter.Id.Value) >= 0);
         Assert.True(reloadedAuto.GetLayerFromAssetID(text.assetID) >= 0);
 
         var reloadedManual = SaveAndReload(reloadedAuto, "autolayers_off.hip");
@@ -261,7 +261,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.False(reloadedManual.AutoLayers);
         Assert.Equal(reloadedAuto.LayerCount, reloadedManual.LayerCount);
         Assert.Equal(2, reloadedManual.AssetCount);
-        Assert.Equal(11, GetCounterCount(reloadedManual, counter.assetID));
+        Assert.Equal(11, GetCounterCount(reloadedManual, counter.Id.Value));
         Assert.Equal("auto-layered", GetTextValue(reloadedManual, text.assetID));
     }
 
@@ -277,19 +277,19 @@ public class ArchiveRoundTripTests : IDisposable
         };
         int layer = namedArchive.AddLayer(LayerType.Default);
         namedArchive.RenameLayer(layer, "ShouldBeOmitted");
-        var counter = new AssetCNTR("LEGACY_CNTR") { Count = 5 };
-        namedArchive.AddNewAsset(counter, layer);
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("LEGACY_CNTR")), Name = "LEGACY_CNTR", InitialValue = 5 };
+        namedArchive.AddNewAssetHost(AssetHost.FromEvilHop(counter, GameVersion.BFBB, Platform.GameCube), layer);
 
         var reloadedNamed = SaveAndReload(namedArchive, "legacy_named.hip");
         Assert.Null(reloadedNamed.GetLayerName(0));
-        Assert.Equal(5, GetCounterCount(reloadedNamed, counter.assetID));
+        Assert.Equal(5, GetCounterCount(reloadedNamed, counter.Id.Value));
 
         // 2. AutoLayers flag (HIPB.HasNoLayers) is omitted when LegacySave is true
         var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, nonHeuristicDate, "test", autoLayers: true, addDefaultAssets: false, subscriptions: false)
         {
             LegacySave = true
         };
-        autoArchive.AddNewAsset(new AssetCNTR("LEGACY_AUTO_CNTR") { Count = 9 }, -1);
+        autoArchive.AddNewAssetHost(AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("LEGACY_AUTO_CNTR")), Name = "LEGACY_AUTO_CNTR", InitialValue = 9 }, GameVersion.BFBB, Platform.GameCube), -1);
 
         var reloadedAuto = SaveAndReload(autoArchive, "legacy_auto.hip");
         Assert.False(reloadedAuto.AutoLayers);
@@ -302,8 +302,8 @@ public class ArchiveRoundTripTests : IDisposable
             LegacySave = true
         };
         int scoobyLayer = scoobyArchive.AddLayer(LayerType.Default);
-        var scoobyCounter = new AssetCNTR("SCOOBY_LEGACY_CNTR") { Count = 13 };
-        scoobyArchive.AddNewAsset(scoobyCounter, scoobyLayer);
+        var scoobyCounter = new CounterAsset { Id = new AssetId(new AssetID("SCOOBY_LEGACY_CNTR")), Name = "SCOOBY_LEGACY_CNTR", InitialValue = 13 };
+        scoobyArchive.AddNewAssetHost(AssetHost.FromEvilHop(scoobyCounter, GameVersion.N100F, Platform.PlayStation2), scoobyLayer);
         string scoobyPath = Path.Combine(directory, "legacy_scooby.hip");
         scoobyArchive.Save(scoobyPath);
 
@@ -317,7 +317,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Empty(scoobyReloaded.Errors);
         Assert.Equal(GameVersion.N100F, scoobyReloaded.Archive.Game);
         Assert.Equal(Platform.PlayStation2, scoobyReloaded.Archive.Platform);
-        Assert.Equal(13, GetCounterCount(scoobyReloaded.Archive, scoobyCounter.assetID));
+        Assert.Equal(13, GetCounterCount(scoobyReloaded.Archive, scoobyCounter.Id.Value));
     }
 
     [Fact]
@@ -329,12 +329,12 @@ public class ArchiveRoundTripTests : IDisposable
             LegacySave = true
         };
         int rotuLayer = rotuArchive.AddLayer(LayerType.Default);
-        var counter = new AssetCNTR("ROTU_LEGACY_CNTR") { Count = 17 };
-        rotuArchive.AddNewAsset(counter, rotuLayer);
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("ROTU_LEGACY_CNTR")), Name = "ROTU_LEGACY_CNTR", InitialValue = 17 };
+        rotuArchive.AddNewAssetHost(AssetHost.FromEvilHop(counter, GameVersion.ROTU, Platform.GameCube), rotuLayer);
 
         var rotuReloaded = SaveAndReload(rotuArchive, "legacy_rotu_in_range.hip");
         Assert.Equal(GameVersion.ROTU, rotuReloaded.Game);
-        Assert.Equal(17, GetCounterCount(rotuReloaded, counter.assetID));
+        Assert.Equal(17, GetCounterCount(rotuReloaded, counter.Id.Value));
     }
 
     [Fact]
@@ -346,8 +346,8 @@ public class ArchiveRoundTripTests : IDisposable
             LegacySave = true
         };
         int rotuLayer = rotuArchive.AddLayer(LayerType.Default);
-        var counter = new AssetCNTR("NO_EVIDENCE_CNTR") { Count = 19 };
-        rotuArchive.AddNewAsset(counter, rotuLayer);
+        var counter = new CounterAsset { Id = new AssetId(new AssetID("NO_EVIDENCE_CNTR")), Name = "NO_EVIDENCE_CNTR", InitialValue = 19 };
+        rotuArchive.AddNewAssetHost(AssetHost.FromEvilHop(counter, GameVersion.ROTU, Platform.GameCube), rotuLayer);
 
         string path = Path.Combine(directory, "legacy_no_evidence.hip");
         rotuArchive.Save(path);
@@ -373,7 +373,7 @@ public class ArchiveRoundTripTests : IDisposable
             receivedCandidates.ToHashSet());
         Assert.Empty(result.Errors);
         Assert.Equal(GameVersion.ROTU, result.Archive.Game);
-        Assert.Equal(19, GetCounterCount(result.Archive, counter.assetID));
+        Assert.Equal(19, GetCounterCount(result.Archive, counter.Id.Value));
     }
 
     [Theory]
@@ -390,12 +390,12 @@ public class ArchiveRoundTripTests : IDisposable
         int srcDefault = source.AddLayer(LayerType.Default);
         int srcTexture = source.AddLayer(LayerType.Texture);
 
-        var collidingUpdated = new AssetCNTR("SHARED_CNTR") { Count = 99 };
+        var collidingUpdated = new CounterAsset { Id = new AssetId(new AssetID("SHARED_CNTR")), Name = "SHARED_CNTR", InitialValue = 99 };
         var importedNewSram = new AssetTEXT("IMPORTED_SRAM_TEXT") { Text = "sram-slot" };
         var importedNewTex = new AssetTEXT("IMPORTED_TEX_TEXT") { Text = "tex-slot" };
 
         source.AddNewAsset(importedNewSram, srcSram);
-        source.AddNewAsset(collidingUpdated, srcDefault);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(collidingUpdated, GameVersion.BFBB, Platform.GameCube), srcDefault);
         source.AddNewAsset(importedNewTex, srcTexture);
 
         string importPath;
@@ -416,22 +416,22 @@ public class ArchiveRoundTripTests : IDisposable
         // Build target archive with an existing colliding asset and an existing unique asset on Default layer.
         var target = new Archive(Platform.GameCube, GameVersion.BFBB, fileDate, "target", autoLayers: false, addDefaultAssets: false, subscriptions: false);
         int targetDefault = target.AddLayer(LayerType.Default);
-        var collidingOriginal = new AssetCNTR("SHARED_CNTR") { Count = 1 };
-        var existingUnique = new AssetCNTR("TARGET_ONLY_CNTR") { Count = 2 };
-        target.AddNewAsset(collidingOriginal, targetDefault);
-        target.AddNewAsset(existingUnique, targetDefault);
+        var collidingOriginal = new CounterAsset { Id = new AssetId(new AssetID("SHARED_CNTR")), Name = "SHARED_CNTR", InitialValue = 1 };
+        var existingUnique = new CounterAsset { Id = new AssetId(new AssetID("TARGET_ONLY_CNTR")), Name = "TARGET_ONLY_CNTR", InitialValue = 2 };
+        target.AddNewAssetHost(AssetHost.FromEvilHop(collidingOriginal, GameVersion.BFBB, Platform.GameCube), targetDefault);
+        target.AddNewAssetHost(AssetHost.FromEvilHop(existingUnique, GameVersion.BFBB, Platform.GameCube), targetDefault);
 
         var importedIds = target.Transformer.ImportHip(importPath, forceOverwrite: true)?.ToList();
 
         Assert.NotNull(importedIds);
         Assert.Equal(3, importedIds.Count);
-        Assert.Contains(collidingUpdated.assetID, importedIds);
+        Assert.Contains(collidingUpdated.Id.Value, importedIds);
         Assert.Contains(importedNewSram.assetID, importedIds);
         Assert.Contains(importedNewTex.assetID, importedIds);
 
         Assert.Equal(4, target.AssetCount);
-        Assert.Equal(99, GetCounterCount(target, collidingUpdated.assetID));
-        Assert.Equal(2, GetCounterCount(target, existingUnique.assetID));
+        Assert.Equal(99, GetCounterCount(target, collidingUpdated.Id.Value));
+        Assert.Equal(2, GetCounterCount(target, existingUnique.Id.Value));
         Assert.Equal("sram-slot", GetTextValue(target, importedNewSram.assetID));
         Assert.Equal("tex-slot", GetTextValue(target, importedNewTex.assetID));
 
@@ -450,8 +450,8 @@ public class ArchiveRoundTripTests : IDisposable
         // Save and reload the merged archive to verify everything persists cleanly.
         var reloaded = SaveAndReload(target, $"merged_manual_{(useIni ? "ini" : "hip")}.hip");
         Assert.Equal(4, reloaded.AssetCount);
-        Assert.Equal(99, GetCounterCount(reloaded, collidingUpdated.assetID));
-        Assert.Equal(2, GetCounterCount(reloaded, existingUnique.assetID));
+        Assert.Equal(99, GetCounterCount(reloaded, collidingUpdated.Id.Value));
+        Assert.Equal(2, GetCounterCount(reloaded, existingUnique.Id.Value));
         Assert.Equal("sram-slot", GetTextValue(reloaded, importedNewSram.assetID));
         Assert.Equal("tex-slot", GetTextValue(reloaded, importedNewTex.assetID));
     }
@@ -464,9 +464,9 @@ public class ArchiveRoundTripTests : IDisposable
         var fileDate = new DateTime(2020, 6, 15, 0, 0, 0, DateTimeKind.Utc);
 
         var source = new Archive(Platform.PlayStation2, GameVersion.Incredibles, fileDate, "source", autoLayers: true, addDefaultAssets: false, subscriptions: false);
-        var collidingUpdated = new AssetCNTR("AUTO_SHARED_CNTR") { Count = 77 };
+        var collidingUpdated = new CounterAsset { Id = new AssetId(new AssetID("AUTO_SHARED_CNTR")), Name = "AUTO_SHARED_CNTR", InitialValue = 77 };
         var importedNew = new AssetTEXT("AUTO_IMPORTED_TEXT") { Text = "imported-auto" };
-        source.AddNewAsset(collidingUpdated, -1);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(collidingUpdated, GameVersion.Incredibles, Platform.PlayStation2), -1);
         source.AddNewAsset(importedNew, -1);
 
         string importPath;
@@ -485,10 +485,10 @@ public class ArchiveRoundTripTests : IDisposable
         }
 
         var target = new Archive(Platform.PlayStation2, GameVersion.Incredibles, fileDate, "target", autoLayers: true, addDefaultAssets: false, subscriptions: false);
-        var collidingOriginal = new AssetCNTR("AUTO_SHARED_CNTR") { Count = 3 };
-        var existingUnique = new AssetCNTR("AUTO_TARGET_ONLY") { Count = 4 };
-        target.AddNewAsset(collidingOriginal, -1);
-        target.AddNewAsset(existingUnique, -1);
+        var collidingOriginal = new CounterAsset { Id = new AssetId(new AssetID("AUTO_SHARED_CNTR")), Name = "AUTO_SHARED_CNTR", InitialValue = 3 };
+        var existingUnique = new CounterAsset { Id = new AssetId(new AssetID("AUTO_TARGET_ONLY")), Name = "AUTO_TARGET_ONLY", InitialValue = 4 };
+        target.AddNewAssetHost(AssetHost.FromEvilHop(collidingOriginal, GameVersion.Incredibles, Platform.PlayStation2), -1);
+        target.AddNewAssetHost(AssetHost.FromEvilHop(existingUnique, GameVersion.Incredibles, Platform.PlayStation2), -1);
 
         var importedIds = target.Transformer.ImportHip(importPath, forceOverwrite: true, knownGame: GameVersion.Incredibles)?.ToList();
 
@@ -497,8 +497,8 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(target.AutoLayers);
         Assert.Equal(0, target.LayerCount);
         Assert.Equal(3, target.AssetCount);
-        Assert.Equal(77, GetCounterCount(target, collidingUpdated.assetID));
-        Assert.Equal(4, GetCounterCount(target, existingUnique.assetID));
+        Assert.Equal(77, GetCounterCount(target, collidingUpdated.Id.Value));
+        Assert.Equal(4, GetCounterCount(target, existingUnique.Id.Value));
         Assert.Equal("imported-auto", GetTextValue(target, importedNew.assetID));
 
         var reloaded = SaveAndReload(
@@ -508,26 +508,22 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(reloaded.AutoLayers);
         Assert.Equal(0, reloaded.LayerCount);
         Assert.Equal(3, reloaded.AssetCount);
-        Assert.Equal(77, GetCounterCount(reloaded, collidingUpdated.assetID));
-        Assert.Equal(4, GetCounterCount(reloaded, existingUnique.assetID));
+        Assert.Equal(77, GetCounterCount(reloaded, collidingUpdated.Id.Value));
+        Assert.Equal(4, GetCounterCount(reloaded, existingUnique.Id.Value));
         Assert.Equal("imported-auto", GetTextValue(reloaded, importedNew.assetID));
     }
 
     private static short GetCounterCount(Archive archive, uint assetId)
     {
         AssetHost host = archive.GetHost(assetId);
-        if (host.TryGetEvilHopAsset(out CounterAsset evilCounter))
-            return evilCounter.InitialValue;
-        return Assert.IsType<AssetCNTR>(host.LegacyAsset).Count;
+        return Assert.IsType<CounterAsset>(host.EvilHopAsset).InitialValue;
     }
 
     private static (float Time, float RandomRange) GetTimerValues(Archive archive, uint assetId)
     {
         AssetHost host = archive.GetHost(assetId);
-        if (host.TryGetEvilHopAsset(out TimerAsset evilTimer))
-            return (evilTimer.Seconds, evilTimer.RandomRange);
-        var legacyTimer = Assert.IsType<AssetTIMR>(host.LegacyAsset);
-        return (legacyTimer.Time, legacyTimer.RandomRange);
+        var evilTimer = Assert.IsType<TimerAsset>(host.EvilHopAsset);
+        return (evilTimer.Seconds, evilTimer.RandomRange);
     }
 
     private static string GetTextValue(Archive archive, uint assetId)

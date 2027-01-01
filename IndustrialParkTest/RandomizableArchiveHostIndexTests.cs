@@ -157,44 +157,44 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
 
         // Warm index
         Assert.True(archive.ContainsAssetWithType(AssetType.Platform));
-        Assert.False(archive.ContainsAssetWithType(AssetType.Timer));
+        Assert.False(archive.ContainsAssetWithType(AssetType.Script));
         Assert.False(archive.ContainsAssetWithType(AssetType.Villain));
         Assert.False(archive.ContainsAssetWithType(AssetType.Boulder));
 
         // 1. AddNewAssetHost
-        var legacyTimer = new AssetTIMR("TIMR_ADDED") { Time = 1.5f };
-        legacyTimer.SetGame(GameVersion.BFBB);
-        var addedLegacyHost = AssetHost.FromLegacy(legacyTimer, Platform.GameCube, legacyTimer.alignment);
+        var legacyScript = new AssetSCRP("SCRP_ADDED") { ScriptStartTime = 1.5f };
+        legacyScript.SetGame(GameVersion.BFBB);
+        var addedLegacyHost = AssetHost.FromLegacy(legacyScript, Platform.GameCube, legacyScript.alignment);
         archive.AddNewAssetHost(addedLegacyHost, -1);
 
-        Assert.False(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
-        Assert.True(archive.ContainsAssetWithType(AssetType.Timer));
+        Assert.False(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
+        Assert.True(archive.ContainsAssetWithType(AssetType.Script));
         Assert.Equal(
-            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Timer).Select(h => h.AssetID).ToArray(),
-            archive.GetHostsByType(AssetType.Timer).Select(h => h.AssetID).ToArray());
+            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Script).Select(h => h.AssetID).ToArray(),
+            archive.GetHostsByType(AssetType.Script).Select(h => h.AssetID).ToArray());
 
         // 2. GetHostsByType promotes and caches the opted-in legacy host, and CommitAssetHost keeps it indexed
-        Assert.True(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
-        var promotedTimerHost = archive.GetAssetHost(legacyTimer.assetID);
-        Assert.True(promotedTimerHost.IsEvilHopBacked);
-        archive.CommitAssetHost(promotedTimerHost);
+        Assert.True(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
+        var promotedScriptHost = archive.GetAssetHost(legacyScript.assetID);
+        Assert.True(promotedScriptHost.IsEvilHopBacked);
+        archive.CommitAssetHost(promotedScriptHost);
 
-        Assert.True(archive.GetHost(legacyTimer.assetID).IsEvilHopBacked);
-        var evilTimers = archive.GetEvilHopHostsByTypeInternal<TimerAsset>(AssetType.Timer);
-        Assert.Single(evilTimers);
-        Assert.Equal(legacyTimer.assetID, evilTimers[0].Host.AssetID);
+        Assert.True(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
+        var evilScripts = archive.GetEvilHopHostsByTypeInternal<ScriptAsset>(AssetType.Script);
+        Assert.Single(evilScripts);
+        Assert.Equal(legacyScript.assetID, evilScripts[0].Host.AssetID);
 
         // 3. CommitAssetHost (in-place EvilHop commit)
-        evilTimers[0].Asset.Seconds = 9.25f;
-        archive.CommitAssetHost(evilTimers[0].Host);
-        var updatedTimers = archive.GetEvilHopHostsByTypeInternal<TimerAsset>(AssetType.Timer);
-        Assert.Single(updatedTimers);
-        Assert.Equal(9.25f, updatedTimers[0].Asset.Seconds);
+        evilScripts[0].Asset.ScaleFactor = 9.25f;
+        archive.CommitAssetHost(evilScripts[0].Host);
+        var updatedScripts = archive.GetEvilHopHostsByTypeInternal<ScriptAsset>(AssetType.Script);
+        Assert.Single(updatedScripts);
+        Assert.Equal(9.25f, updatedScripts[0].Asset.ScaleFactor);
 
         // 4. RemoveAsset
-        archive.RemoveAsset(legacyTimer.assetID);
-        Assert.False(archive.ContainsAssetWithType(AssetType.Timer));
-        Assert.Empty(archive.GetHostsByType(AssetType.Timer));
+        archive.RemoveAsset(legacyScript.assetID);
+        Assert.False(archive.ContainsAssetWithType(AssetType.Script));
+        Assert.Empty(archive.GetHostsByType(AssetType.Script));
 
         // 5. PlaceTemplateHost
         var placedVillain = archive.PlaceTemplateHost(AssetTemplate.ArfDog, "PLACED_ARFDOG", new Vector3(10f, 20f, 30f));
@@ -466,7 +466,16 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                     assets.Add(new AssetCAM($"CAM_{i:D4}", new SharpVector3(i, 3f, 0f), AssetTemplate.Camera));
                     break;
                 case 4:
-                    assets.Add(new AssetTIMR($"TIMR_{i:D4}") { Time = 1f + (i % 5) });
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new TimerAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"TIMR_{i:D4}")),
+                            Name = $"TIMR_{i:D4}",
+                            Seconds = 1f + (i % 5),
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Timer));
                     break;
                 case 5:
                     assets.Add(new AssetMVPT($"MVPT_{i:D4}", new SharpVector3(i, 4f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint));
@@ -475,7 +484,15 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                     assets.Add(new AssetBOUL($"BOUL_{i:D4}", new SharpVector3(i, 5f, 0f)));
                     break;
                 case 7:
-                    assets.Add(new AssetCNTR($"CNTR_{i:D4}"));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new CounterAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"CNTR_{i:D4}")),
+                            Name = $"CNTR_{i:D4}",
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Counter));
                     break;
                 default:
                     assets.Add(new AssetSIMP($"SIMP_{i:D4}", new SharpVector3(i, 7f, 0f), AssetTemplate.Simple_Object));

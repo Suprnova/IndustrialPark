@@ -150,7 +150,7 @@ public sealed class HostFirstArchiveSessionTests
         var evilHost = CreateEvilHopMarkerHost(0xBB000001u, "NATIVE_MRKR", Platform.Xbox);
         var legacyTrig = new AssetTRIG("LEGACY_XBOX_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
         var legacyHost = AssetHost.FromLegacy(legacyTrig, Platform.Xbox, legacyTrig.alignment);
-        var untrackedLegacy = new AssetCNTR("UNTRACKED_CNTR");
+        var untrackedLegacy = new AssetSCRP("UNTRACKED_SCRP");
 
         var evilDependent = CreateEvilHopMarkerHost(0xBB000002u, "NATIVE_DEP_MRKR", Platform.Xbox);
         var legacyDependent = new AssetSFX("LEGACY_DEP_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);

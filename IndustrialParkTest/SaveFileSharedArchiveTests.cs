@@ -21,21 +21,35 @@ public class SaveFileSharedArchiveTests : IDisposable
 
     public void Dispose() => Directory.Delete(directory, true);
 
-    private Archive SaveArchive(string relativePath, params Asset[] assets) => SaveArchive(Platform.GameCube, relativePath, assets);
+    private Archive SaveArchive(string relativePath, params EvilHop.Assets.BaseAsset[] assets) => SaveArchive(Platform.GameCube, relativePath, assets);
 
-    private Archive SaveArchive(Platform platform, string relativePath, params Asset[] assets)
+    private Archive SaveArchive(Platform platform, string relativePath, params EvilHop.Assets.BaseAsset[] assets)
     {
         string path = Path.Combine(directory, relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var archive = new Archive(platform, GameVersion.BFBB, DateTime.Now, "test", false, false, false);
         int layer = archive.AddLayer();
         foreach (var asset in assets)
-            archive.AddNewAsset(asset, layer);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(asset, GameVersion.BFBB, platform), layer);
         archive.Save(path);
         return archive;
     }
 
-    private static AssetCNTR Counter(string name) => new AssetCNTR(name) { StateIsPersistent = true };
+    private static EvilHop.Assets.CounterAsset Counter(string name) => new()
+    {
+        Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+        Name = name,
+        IsEnabled = true,
+        IsPersistent = true
+    };
+
+    private static EvilHop.Assets.TimerAsset Timer(string name) => new()
+    {
+        Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+        Name = name,
+        IsEnabled = true,
+        IsPersistent = true
+    };
 
     private sealed class RoomData
     {
@@ -115,7 +129,7 @@ public class SaveFileSharedArchiveTests : IDisposable
     [Fact]
     public void FloatAndBitFieldsRoundTripAtUnalignedPositions()
     {
-        SaveArchive(@"hb\hb01.HIP", new AssetTIMR("timer") { StateIsPersistent = true }, Counter("counter"));
+        SaveArchive(@"hb\hb01.HIP", Timer("timer"), Counter("counter"));
         var room = new RoomData();
         room.Bits(1, 1);
         room.Bits(3, 8);
@@ -200,7 +214,7 @@ public class SaveFileSharedArchiveTests : IDisposable
     [Fact]
     public void ExpandableInstancesEditIntegersImmediatelyAndSurviveSaveReload()
     {
-        SaveArchive(@"hb\hb01.HIP", Counter("counter"), new AssetTIMR("timer") { StateIsPersistent = true });
+        SaveArchive(@"hb\hb01.HIP", Counter("counter"), Timer("timer"));
         var room = new RoomData();
         room.Data[399] = 0x80;
         var scene = new Section_Scene { SceneID = "HB01", Data = room.Data.ToArray() };
@@ -437,7 +451,7 @@ public class SaveFileSharedArchiveTests : IDisposable
     {
         foreach (string path in new[] { "font.HIP", "boot.HIP", "plat.HIP", @"mn\mnu4.HIP", @"mn\mnu5.HIP" })
             SaveArchive(archivePlatform, path);
-        SaveArchive(archivePlatform, @"hb\hb01.HIP", Counter("counter"), new AssetTIMR("timer") { StateIsPersistent = true });
+        SaveArchive(archivePlatform, @"hb\hb01.HIP", Counter("counter"), Timer("timer"));
         byte[] data = Enumerable.Repeat((byte)0xA5, 400).ToArray();
         SaveFilePs2Tests.Put(data, 0, 1, 1);
         SaveFilePs2Tests.Put(data, 1, 32, BitConverter.SingleToUInt32Bits(1.5f));
@@ -722,7 +736,7 @@ public class SaveFileSharedArchiveTests : IDisposable
         Assert.Equal(6L, SaveFileScene.ReportArchiveOpenCount);
 
         // Mutate in-memory archive without saving to disk.
-        inMemoryArchive.AddNewAsset(Counter("unsaved_counter"), 0);
+        inMemoryArchive.AddNewAssetHost(AssetHost.FromEvilHop(Counter("unsaved_counter"), GameVersion.BFBB, Platform.GameCube), 0);
 
         SaveFileScene.ResetReportArchiveOpenCount();
         var fromMemory = SaveFileScene.Read(inMemoryArchive, Platform.GameCube, room.Data);

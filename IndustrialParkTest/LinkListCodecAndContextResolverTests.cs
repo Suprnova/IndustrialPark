@@ -433,16 +433,16 @@ public sealed class LinkListCodecAndContextResolverTests
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Progress, 0x50000004u, IsBigEndian: false), directLegacyPgrs);
 
-        var legacyTimer = new AssetTIMR("LEGACY_TIMR") { assetID = 0x50000007u };
-        legacyTimer.SetGame(GameVersion.Incredibles);
+        var legacyFog = new AssetFOG("LEGACY_FOG") { assetID = 0x50000007u };
+        legacyFog.SetGame(GameVersion.Incredibles);
         LinkEditContext directLegacyBase = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyTimer, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
+            new StubTypeDescriptorContext(legacyFog, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Normal, 0x50000007u, IsBigEndian: false), directLegacyBase);
 
         // Multi-target array unwrapping
         LinkEditContext multiTargetContext = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(new object[] { legacyTimer, portal }, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
+            new StubTypeDescriptorContext(new object[] { legacyFog, portal }, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Normal, 0x50000007u, IsBigEndian: false), multiTargetContext);
 

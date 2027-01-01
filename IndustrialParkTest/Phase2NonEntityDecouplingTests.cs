@@ -422,9 +422,9 @@ public class Phase2NonEntityDecouplingTests
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLODT>(36)));
 
         // Non-renderable asset returns null
-        Assert.Null(factory.CreateRenderAdapter(Uninitialized<AssetTIMR>(40), renderer, null));
-        Assert.Null(factory.CreateModelAdapter(Uninitialized<AssetTIMR>(40)));
-        Assert.Null(factory.CreateSceneDescriptor(Uninitialized<AssetTIMR>(40)));
+        Assert.Null(factory.CreateRenderAdapter(Uninitialized<AssetSCRP>(40), renderer, null));
+        Assert.Null(factory.CreateModelAdapter(Uninitialized<AssetSCRP>(40)));
+        Assert.Null(factory.CreateSceneDescriptor(Uninitialized<AssetSCRP>(40)));
     }
 
     // -------------------------------------------------------------------------

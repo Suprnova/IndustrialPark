@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -25,13 +26,13 @@ public class ArchiveFacadeTests : IDisposable
         Directory.Delete(directory, true);
     }
 
-    private string SaveSampleArchive(string fileName, Platform platform = Platform.GameCube, GameVersion game = GameVersion.BFBB, params Asset[] assets)
+    private string SaveSampleArchive(string fileName, Platform platform = Platform.GameCube, GameVersion game = GameVersion.BFBB, params AssetHost[] hosts)
     {
         string path = Path.Combine(directory, fileName);
         var archive = new Archive(platform, game, DateTime.UtcNow, "test", false, false, false);
         int layer = archive.AddLayer();
-        foreach (var asset in assets)
-            archive.AddNewAsset(asset, layer);
+        foreach (var host in hosts)
+            archive.AddNewAssetHost(host, layer);
         archive.Save(path);
         return path;
     }
@@ -56,8 +57,8 @@ public class ArchiveFacadeTests : IDisposable
     [Fact]
     public void OpenPopulatesResultMetadataProgressAndInitialBytes()
     {
-        var counter = new AssetCNTR("COUNTER_TEST") { Count = 42 };
-        var timer = new AssetTIMR("TIMER_TEST");
+        var counter = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("COUNTER_TEST")), Name = "COUNTER_TEST", InitialValue = 42 }, GameVersion.BFBB, Platform.GameCube);
+        var timer = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(new AssetID("TIMER_TEST")), Name = "TIMER_TEST" }, GameVersion.BFBB, Platform.GameCube);
         string path = SaveSampleArchive("sample.hip", Platform.GameCube, GameVersion.BFBB, counter, timer);
 
         var progressBar = new RecordingProgressBar();
@@ -86,16 +87,16 @@ public class ArchiveFacadeTests : IDisposable
         Assert.Equal(2, progressBar.StepsPerformed);
         Assert.Equal(2, result.InitialAssetBytes.Count);
         Assert.Equal(2, result.AssetTypes.Count);
-        Assert.Equal(AssetType.Counter, result.AssetTypes[counter.assetID]);
-        Assert.Equal(AssetType.Timer, result.AssetTypes[timer.assetID]);
-        Assert.Equal(counter.Serialize(Platform.GameCube.Endianness()), result.InitialAssetBytes[counter.assetID]);
+        Assert.Equal(AssetType.Counter, result.AssetTypes[counter.AssetID]);
+        Assert.Equal(AssetType.Timer, result.AssetTypes[timer.AssetID]);
+        Assert.Equal(counter.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data, result.InitialAssetBytes[counter.AssetID]);
     }
 
     [Fact]
     public void OpenAppliesAssetTypeFilterAndMetadataValidation()
     {
-        var counter = new AssetCNTR("COUNTER_KEEP");
-        var timer = new AssetTIMR("TIMER_SKIP");
+        var counter = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("COUNTER_KEEP")), Name = "COUNTER_KEEP" }, GameVersion.BFBB, Platform.PlayStation2);
+        var timer = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(new AssetID("TIMER_SKIP")), Name = "TIMER_SKIP" }, GameVersion.BFBB, Platform.PlayStation2);
         string path = SaveSampleArchive("filtered.hip", Platform.PlayStation2, GameVersion.BFBB, counter, timer);
 
         var result = Archive.Open(path, new ArchiveOpenOptions
@@ -104,9 +105,9 @@ public class ArchiveFacadeTests : IDisposable
         });
 
         Assert.Single(result.Archive.Hosts);
-        Assert.True(result.Archive.GetHost(counter.assetID).IsEvilHopBacked);
-        Assert.True(result.Archive.ContainsAsset(counter.assetID));
-        Assert.False(result.Archive.ContainsAsset(timer.assetID));
+        Assert.True(result.Archive.GetHost(counter.AssetID).IsEvilHopBacked);
+        Assert.True(result.Archive.ContainsAsset(counter.AssetID));
+        Assert.False(result.Archive.ContainsAsset(timer.AssetID));
         Assert.Single(result.InitialAssetBytes);
         Assert.Single(result.AssetTypes);
 
@@ -124,15 +125,15 @@ public class ArchiveFacadeTests : IDisposable
     [Fact]
     public void InspectManifestReturnsAssetHeadersAndRejectsUnsupportedExtensions()
     {
-        var counter = new AssetCNTR("MANIFEST_CNTR");
-        var timer = new AssetTIMR("MANIFEST_TIMR");
+        var counter = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("MANIFEST_CNTR")), Name = "MANIFEST_CNTR" }, GameVersion.BFBB, Platform.GameCube);
+        var timer = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(new AssetID("MANIFEST_TIMR")), Name = "MANIFEST_TIMR" }, GameVersion.BFBB, Platform.GameCube);
         string path = SaveSampleArchive("manifest.hip", Platform.GameCube, GameVersion.BFBB, counter, timer);
 
         var manifest = Archive.InspectManifest(path);
 
         Assert.Equal(2, manifest.Count);
-        Assert.Contains(manifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
-        Assert.Contains(manifest, entry => entry.AssetID == timer.assetID && entry.AssetType == AssetType.Timer);
+        Assert.Contains(manifest, entry => entry.AssetID == counter.AssetID && entry.AssetType == AssetType.Counter);
+        Assert.Contains(manifest, entry => entry.AssetID == timer.AssetID && entry.AssetType == AssetType.Timer);
 
         Assert.True(Archive.IsSupportedArchiveImportExtension("test.hip"));
         Assert.True(Archive.IsSupportedArchiveImportExtension("test.HOP"));
@@ -148,7 +149,7 @@ public class ArchiveFacadeTests : IDisposable
     [Fact]
     public void ArchiveImportAndManifestHandleUppercaseExtensionsUnderTurkishCulture()
     {
-        var counter = new AssetCNTR("TURKISH_CNTR") { Count = 3 };
+        var counter = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("TURKISH_CNTR")), Name = "TURKISH_CNTR", InitialValue = 3 }, GameVersion.BFBB, Platform.GameCube);
         string upperHipPath = SaveSampleArchive("HB01.HIP", Platform.GameCube, GameVersion.BFBB, counter);
 
         string iniDir = Path.Combine(directory, "ini_export");
@@ -169,22 +170,22 @@ public class ArchiveFacadeTests : IDisposable
             Assert.True(Archive.IsSupportedArchiveImportExtension(upperIniPath));
 
             var hipManifest = Archive.InspectManifest(upperHipPath);
-            Assert.Contains(hipManifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
+            Assert.Contains(hipManifest, entry => entry.AssetID == counter.AssetID && entry.AssetType == AssetType.Counter);
 
             var iniManifest = Archive.InspectManifest(upperIniPath);
-            Assert.Contains(iniManifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
+            Assert.Contains(iniManifest, entry => entry.AssetID == counter.AssetID && entry.AssetType == AssetType.Counter);
 
             var targetFromHip = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
             var importedFromHip = targetFromHip.Transformer.ImportHip(upperHipPath, forceOverwrite: true);
             Assert.NotNull(importedFromHip);
-            Assert.Contains(counter.assetID, importedFromHip);
-            Assert.True(targetFromHip.ContainsAsset(counter.assetID));
+            Assert.Contains(counter.AssetID, importedFromHip);
+            Assert.True(targetFromHip.ContainsAsset(counter.AssetID));
 
             var targetFromIni = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
             var importedFromIni = targetFromIni.Transformer.ImportHip(upperIniPath, forceOverwrite: true);
             Assert.NotNull(importedFromIni);
-            Assert.Contains(counter.assetID, importedFromIni);
-            Assert.True(targetFromIni.ContainsAsset(counter.assetID));
+            Assert.Contains(counter.AssetID, importedFromIni);
+            Assert.True(targetFromIni.ContainsAsset(counter.AssetID));
         }
         finally
         {
@@ -234,26 +235,24 @@ public class ArchiveFacadeTests : IDisposable
         var session = new ArchiveSession(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test");
         var repository = new AssetRepository();
 
-        var counter = new AssetCNTR("UNDO_CNTR") { Count = 5 };
-        counter.SetGame(GameVersion.BFBB);
-        repository.Add(counter);
+        var counterHost = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("UNDO_CNTR")), Name = "UNDO_CNTR", InitialValue = 5 }, GameVersion.BFBB, Platform.GameCube);
+        repository.AddHost(counterHost);
 
-        var action = new AssetAddedAction(session, repository, counter);
-        Assert.Equal(counter.assetID, action.AssetID);
+        var action = new AssetAddedAction(session, repository, counterHost);
+        Assert.Equal(counterHost.AssetID, action.AssetID);
         Assert.Equal("UNDO_CNTR", action.Record.AssetName);
 
         action.Undo();
-        Assert.False(repository.Contains(counter.assetID));
+        Assert.False(repository.Contains(counterHost.AssetID));
 
-        var modified = new AssetCNTR("UNDO_CNTR") { Count = 12 };
-        modified.SetGame(GameVersion.BFBB);
-        var modifiedBytes = modified.Serialize(Platform.GameCube.Endianness());
+        var modified = AssetHost.FromEvilHop(new CounterAsset { Id = new AssetId(new AssetID("UNDO_CNTR")), Name = "UNDO_CNTR", InitialValue = 12 }, GameVersion.BFBB, Platform.GameCube);
+        var modifiedBytes = modified.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data;
         action.UpdateAssetData(modifiedBytes);
         Assert.Equal(modifiedBytes, action.AssetData);
 
         action.Redo();
-        Assert.True(repository.Contains(counter.assetID));
-        var restoredHost = repository.GetHost(counter.assetID);
+        Assert.True(repository.Contains(counterHost.AssetID));
+        var restoredHost = repository.GetHost(counterHost.AssetID);
         Assert.True(restoredHost.IsEvilHopBacked);
         Assert.Equal(12, Assert.IsType<EvilHop.Assets.CounterAsset>(restoredHost.EvilHopAsset).InitialValue);
     }

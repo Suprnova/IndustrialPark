@@ -37,7 +37,16 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bb01.hip");
         var outputPath = Path.Combine(tempRoot, "bb01_out.hip");
 
-        var timer = new AssetTIMR("PORT_TIMER") { Time = 10.0f };
+        var timer = CreateRawAssetFromEvilHop(
+            new TimerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_TIMER")),
+                Name = "PORT_TIMER",
+                Seconds = 10.0f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Timer);
         var surfModel = new SurfaceAsset
         {
             Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_SURF")),
@@ -249,13 +258,22 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
 
         var counters = new[]
         {
-            new AssetCNTR("WAVE_1_COUNTER_01") { Count = 5 },
-            new AssetCNTR("WAVE_1_DONE_COUNTER_01") { Count = 5 },
-            new AssetCNTR("WAVE_2_COUNTER_01") { Count = 5 },
-            new AssetCNTR("WAVE_2_DONE_COUNTER_01") { Count = 5 },
-            new AssetCNTR("WAVE_3_COUNTER_01") { Count = 5 },
-            new AssetCNTR("WAVE_3_DONE_COUNTER_01") { Count = 5 },
-        };
+            "WAVE_1_COUNTER_01",
+            "WAVE_1_DONE_COUNTER_01",
+            "WAVE_2_COUNTER_01",
+            "WAVE_2_DONE_COUNTER_01",
+            "WAVE_3_COUNTER_01",
+            "WAVE_3_DONE_COUNTER_01",
+        }.Select(name => CreateRawAssetFromEvilHop(
+            new CounterAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                InitialValue = 5
+            },
+            GameVersion.TSSM,
+            Platform.GameCube,
+            AssetType.Counter)).ToArray();
 
         var assets = new List<IndustrialPark.Assets.Asset> { crate, enemy, ring, crateMinf, enemyMinf };
         assets.AddRange(counters);
@@ -604,7 +622,16 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
     public void RandomizableArchive_MultiplyLODT_ReturnsFalseWhenNoLodTablesOrAlreadyDoubled()
     {
         var emptySourcePath = Path.Combine(tempRoot, "empty_lodt.hip");
-        var timer = new AssetTIMR("ONLY_TIMER") { Time = 5.0f };
+        var timer = CreateRawAssetFromEvilHop(
+            new TimerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("ONLY_TIMER")),
+                Name = "ONLY_TIMER",
+                Seconds = 5.0f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Timer);
         WriteSyntheticHip(emptySourcePath, GameVersion.BFBB, Platform.GameCube, [timer]);
 
         var emptyArchive = RandomizableArchive.Open(

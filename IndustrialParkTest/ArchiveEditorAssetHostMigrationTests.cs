@@ -99,7 +99,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Empty(hostRemoved);
 
         // 3. Add legacy asset via Add(Asset) -> both AssetAdded and HostAdded fire.
-        var counter = new AssetCNTR("EVENT_CNTR") { Count = 3 };
+        var counter = new AssetSCRP("EVENT_SCRP") { ScriptStartTime = 3f };
         counter.SetGame(GameVersion.BFBB);
         repository.Add(counter);
 
@@ -291,7 +291,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         var slideFixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.Incredibles, Platform.GameCube);
         var nativeHost = AssetHost.FromEvilHop(slideFixture, GameVersion.Incredibles, Platform.GameCube);
 
-        var legacyCounter = new AssetCNTR("SEL_CNTR") { Count = 1 };
+        var legacyCounter = new AssetSCRP("SEL_SCRP") { ScriptStartTime = 1f };
         legacyCounter.SetGame(GameVersion.Incredibles);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 

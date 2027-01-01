@@ -309,7 +309,7 @@ public class EvilHopEditorVerificationWarningTests
     public void AssetPropertyCollectionEditor_Helpers_SupportEvilHopPocosAndAssetIdArrays()
     {
         // ResolveGameVersion handles GenericAssetDataContainer, DynamicTypeDescriptor, EvilHop POCOs, and null
-        var legacy = new AssetCNTR("test_cntr");
+        var legacy = new AssetSCRP("test_scrp");
         legacy.SetGame(GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));

@@ -235,12 +235,12 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         };
         var evilRefHost = AssetHost.FromEvilHop(evilReferencer, GameVersion.ROTU, Platform.GameCube);
 
-        var legacyGrup = new AssetGRUP("LEGACY_GRUP") { Items = [evilRefHost.AssetID] };
-        legacyGrup.SetGame(GameVersion.ROTU);
+        var legacyMvpt = new AssetMVPT("LEGACY_MVPT", Vector3.Zero, GameVersion.ROTU, AssetTemplate.MovePoint) { NextMovePoints = [evilRefHost.AssetID] };
+        legacyMvpt.SetGame(GameVersion.ROTU);
 
         archive.AddNewAssetHost(targetHost, layer);
         archive.AddNewAssetHost(evilRefHost, layer);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyGrup, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyMvpt, archive.Platform), layer);
 
         // HasWhoTargets detects EvilHop-native referencer; FindWhoTargetsHosts returns it; FindWhoTargets preserves legacy view.
         Assert.True(archive.HasWhoTargets(targetHost.AssetID));
@@ -251,9 +251,9 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
 
         // GetAssetHostsAndHierarchy resolves legacy -> EvilHop -> EvilHop chain.
         var workspace = new TestWorkspaceHost(archive);
-        var hostHierarchy = AssetService.GetAssetHostsAndHierarchy([archive.GetHost(legacyGrup.assetID)], workspace).ToList();
+        var hostHierarchy = AssetService.GetAssetHostsAndHierarchy([archive.GetHost(legacyMvpt.assetID)], workspace).ToList();
         Assert.Equal(3, hostHierarchy.Count);
-        Assert.Contains(hostHierarchy, h => h.AssetID == legacyGrup.assetID);
+        Assert.Contains(hostHierarchy, h => h.AssetID == legacyMvpt.assetID);
         Assert.Contains(hostHierarchy, h => h.AssetID == evilRefHost.AssetID);
         Assert.Contains(hostHierarchy, h => h.AssetID == targetHost.AssetID);
 
@@ -274,7 +274,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         bool evilNotified = false;
         bool legacyNotified = false;
         evilRefHost.AssetPropertyChanged += _ => evilNotified = true;
-        archive.GetHost(legacyGrup.assetID).AssetPropertyChanged += _ => legacyNotified = true;
+        archive.GetHost(legacyMvpt.assetID).AssetPropertyChanged += _ => legacyNotified = true;
 
         archive.Transformer.ReplaceReferences(targetHost.AssetID, 0xCAFEBABE);
         archive.Transformer.ReplaceReferences(evilRefHost.AssetID, 0xDEADBEEF);
@@ -282,7 +282,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(evilNotified);
         Assert.True(legacyNotified);
         Assert.Equal(0xCAFEBABEu, evilReferencer.CurveId1.Value);
-        Assert.Equal(0xDEADBEEFu, (uint)legacyGrup.Items[0]);
+        Assert.Equal(0xDEADBEEFu, (uint)legacyMvpt.NextMovePoints[0]);
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var sourceOnly = new CameraCurveAsset { Id = new AssetId(0x01000003), Name = "SRC_ONLY_CCRV" };
         var destOnly = new CameraCurveAsset { Id = new AssetId(0x01000004), Name = "DST_ONLY_CCRV" };
 
-        var legacyDestOnly = new AssetTIMR("LEGACY_TIMR") { Time = 2.0f };
+        var legacyDestOnly = new AssetSCRP("LEGACY_SCRP") { ScriptStartTime = 2.0f };
         legacyDestOnly.SetGame(GameVersion.ROTU);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
@@ -614,7 +614,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         });
         var evilBaseHost = AssetHost.FromEvilHop(evilBase, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyTimer = new AssetTIMR("LEGACY_LINKER_TIMR")
+        var legacyScript = new AssetSCRP("LEGACY_LINKER_SCRP")
         {
             Links =
             [
@@ -626,11 +626,11 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
                 }
             ]
         };
-        legacyTimer.SetGame(GameVersion.BFBB);
+        legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(targetHost, layer);
         archive.AddNewAssetHost(evilBaseHost, layer);
-        archive.AddNewAsset(legacyTimer, layer);
+        archive.AddNewAsset(legacyScript, layer);
 
         string hipPath = Path.Combine(tempRoot, "report_test.hip");
         archive.Save(hipPath);
@@ -645,7 +645,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Contains("MorphTarget", report);
         Assert.Contains("EVIL_LINKER_CCRV: 1 links", report);
         Assert.Contains("Enable => SceneBegin => EVIL_TARGET_MORP", report);
-        Assert.Contains("LEGACY_LINKER_TIMR: 1 links", report);
+        Assert.Contains("LEGACY_LINKER_SCRP: 1 links", report);
         Assert.Contains("Run => SceneBegin => EVIL_TARGET_MORP", report);
     }
 
@@ -659,15 +659,15 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         plat.Physical.PlatformType = EvilHop.Assets.PlatformType.ExtendRetract;
         var task = new TaskBoxDynamicAsset { Id = new AssetId(0x02000002), Name = "EVIL_TASK" };
         var curve = new CameraCurveAsset { Id = new AssetId(0x02000003), Name = "EVIL_CCRV" };
-        var legacyTimer = new AssetTIMR("LEGACY_TIMR");
-        legacyTimer.SetGame(GameVersion.BFBB);
+        var legacyScript = new AssetSCRP("LEGACY_SCRP");
+        legacyScript.SetGame(GameVersion.BFBB);
 
         var hosts = new[]
         {
             AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(task, GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(curve, GameVersion.BFBB, Platform.GameCube),
-            AssetHost.FromLegacy(legacyTimer, Platform.GameCube)
+            AssetHost.FromLegacy(legacyScript, Platform.GameCube)
         };
 
         var records = new Dictionary<uint, AssetRecord>();
@@ -830,14 +830,14 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             IsPersistent = false,
             MakesPersistent = true
         };
-        var legacyTimer = new AssetTIMR("LEGACY_TIMR_PERSIST") { StateIsPersistent = true };
-        legacyTimer.SetGame(GameVersion.BFBB);
+        var legacyScript = new AssetSCRP("LEGACY_SCRP_PERSIST") { StateIsPersistent = true };
+        legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPersistentTimer, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilNonPersistentCounter, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilTaskBox, GameVersion.BFBB, Platform.GameCube), layer);
-        archive.AddNewAsset(legacyTimer, layer);
+        archive.AddNewAsset(legacyScript, layer);
 
         // Build a valid BFBB GameCube room buffer with visited header (bit 0 = 1) + 2 floats + enough zero bits for all assets.
         byte[] roomData = new byte[64];
@@ -864,7 +864,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(taskBoxState.RuntimePersistent);
         Assert.Single(taskBoxState.Fields); // State
 
-        Assert.Contains(state.Assets, a => a.AssetID == legacyTimer.assetID);
+        Assert.Contains(state.Assets, a => a.AssetID == legacyScript.assetID);
     }
 
     [Fact]
@@ -896,8 +896,8 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         grup.Items.Add(new AssetId(timrId));
         grup.Links.Add(new EvilLink { DestinationAssetId = new AssetId(simpId) });
 
-        var legacyGrup = new AssetGRUP("BATCH_LEGACY_GRUP_01") { Items = [simpId, platId, timrId, grupId] };
-        legacyGrup.SetGame(GameVersion.BFBB);
+        var legacyMvpt = new AssetMVPT("BATCH_LEGACY_MVPT_01", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [simpId, platId, timrId, grupId] };
+        legacyMvpt.SetGame(GameVersion.BFBB);
 
         AssetHost[] sourceHosts =
         [
@@ -905,7 +905,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(timr, GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(grup, GameVersion.BFBB, Platform.GameCube),
-            AssetHost.FromLegacy(legacyGrup, Platform.GameCube),
+            AssetHost.FromLegacy(legacyMvpt, Platform.GameCube),
         ];
 
         foreach (AssetHost h in sourceHosts)
@@ -929,13 +929,13 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var dupPlatHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_PLAT", StringComparison.Ordinal));
         var dupTimrHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_TIMR", StringComparison.Ordinal));
         var dupGrupHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_GRUP", StringComparison.Ordinal));
-        var dupLegacyHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_LEGACY_GRUP", StringComparison.Ordinal));
+        var dupLegacyHost = Assert.Single(dupByPrefix, h => h.AssetName.StartsWith("BATCH_LEGACY_MVPT", StringComparison.Ordinal));
 
         var dupSimp = Assert.IsType<SimpleObjectAsset>(dupSimpHost.EvilHopAsset);
         var dupPlat = Assert.IsType<PlatformAsset>(dupPlatHost.EvilHopAsset);
         var dupTimr = Assert.IsType<TimerAsset>(dupTimrHost.EvilHopAsset);
         var dupGrup = Assert.IsType<GroupAsset>(dupGrupHost.EvilHopAsset);
-        var dupLegacy = Assert.IsType<AssetGRUP>(dupLegacyHost.LegacyAsset);
+        var dupLegacy = Assert.IsType<AssetMVPT>(dupLegacyHost.LegacyAsset);
 
         Assert.NotEqual(simpId, dupSimpHost.AssetID);
         Assert.Equal(externalModelId, ((IHasModel)dupSimp).ModelId.Value);
@@ -946,7 +946,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Equal(dupSimpHost.AssetID, dupGrup.Links[0].DestinationAssetId.Value);
         Assert.Equal(
             [dupSimpHost.AssetID, dupPlatHost.AssetID, dupTimrHost.AssetID, dupGrupHost.AssetID],
-            dupLegacy.Items.Select(i => (uint)i));
+            dupLegacy.NextMovePoints.Select(i => (uint)i));
 
         // 2. ClipboardToAssetHosts with colliding IDs remaps internal references across all pasted hosts.
         List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard(

@@ -48,14 +48,21 @@ public class PasteAssetsTests
         int layer = archive.AddLayer();
         var existing = new AssetGeneric("target", AssetType.RawImage, [1]);
         var source = new AssetGeneric("target", AssetType.RawImage, [2]);
-        var group = new AssetGRUP("group") { Items = [source.assetID] };
+        var group = AssetHost.FromEvilHop(
+            new EvilHop.Assets.GroupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("group")),
+                Name = "group",
+                Items = { new EvilHop.Common.AssetId(source.assetID) }
+            },
+            GameVersion.BFBB,
+            Platform.GameCube);
         existing.SetGame(GameVersion.BFBB);
         source.SetGame(GameVersion.BFBB);
-        group.SetGame(GameVersion.BFBB);
         archive.AddNewAsset(existing, layer);
 
         var clipboard = AssetService.AssetHostsToClipboard(
-            [AssetHost.FromLegacy(source, Platform.GameCube), AssetHost.FromLegacy(group, Platform.GameCube)],
+            [AssetHost.FromLegacy(source, Platform.GameCube), group],
             Platform.GameCube,
             null);
         var converted = AssetService.ClipboardToAssetHosts(Platform.GameCube, GameVersion.BFBB, true,

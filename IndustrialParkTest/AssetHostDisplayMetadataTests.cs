@@ -112,8 +112,8 @@ public sealed class AssetHostDisplayMetadataTests
     {
         var coordinator = new SettingsAndProjectCoordinator();
 
-        var legacyHidden = new AssetCNTR("HIDDEN_LEGACY_CNTR") { isInvisible = true };
-        var legacyVisible = new AssetCNTR("VISIBLE_LEGACY_CNTR") { isInvisible = false };
+        var legacyHidden = new AssetSCRP("HIDDEN_LEGACY_SCRP") { isInvisible = true };
+        var legacyVisible = new AssetSCRP("VISIBLE_LEGACY_SCRP") { isInvisible = false };
         var legacyHiddenHost = AssetHost.FromLegacy(legacyHidden, Platform.GameCube);
         var legacyVisibleHost = AssetHost.FromLegacy(legacyVisible, Platform.GameCube);
 
@@ -139,7 +139,7 @@ public sealed class AssetHostDisplayMetadataTests
         };
         hostSession.HostList.AddRange([legacyHiddenHost, legacyVisibleHost, evilHiddenHost, evilVisibleHost]);
 
-        var legacyOnlyHidden = new AssetTIMR("LEGACY_ONLY_HIDDEN_TIMR") { isInvisible = true };
+        var legacyOnlyHidden = new AssetSCRP("LEGACY_ONLY_HIDDEN_SCRP") { isInvisible = true };
         var legacyOnlySession = new LegacyBackedHostSession
         {
             CurrentFilePath = "/levels/legacy_only.hip",
@@ -289,16 +289,16 @@ public sealed class AssetHostDisplayMetadataTests
             AssetHost.FromEvilHop(vilp, GameVersion.BFBB, Platform.GameCube), FormatId));
 
         // Legacy host preserves exact AssetInfo, null host returns empty string.
-        var legacyCounter = new AssetCNTR("LEGACY_CNTR") { Count = 7 };
-        Assert.Equal("Count: 7", AssetHostDisplayMetadata.FormatInfo(
-            AssetHost.FromLegacy(legacyCounter, Platform.GameCube), FormatId));
+        var legacyScript = new AssetSCRP("LEGACY_SCRP");
+        Assert.Equal(legacyScript.AssetInfo, AssetHostDisplayMetadata.FormatInfo(
+            AssetHost.FromLegacy(legacyScript, Platform.GameCube), FormatId));
         Assert.Equal(string.Empty, AssetHostDisplayMetadata.FormatInfo(null, FormatId));
     }
 
     [Fact]
     public void FormatLinkCount_HandlesLegacyEvilHopAndNullHosts()
     {
-        var legacyBase = new AssetCNTR("CNTR_WITH_LINKS")
+        var legacyBase = new AssetSCRP("SCRP_WITH_LINKS")
         {
             Links = [new LegacyLink(GameVersion.BFBB), new LegacyLink(GameVersion.BFBB)]
         };
