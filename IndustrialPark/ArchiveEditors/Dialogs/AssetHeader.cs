@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -24,6 +25,8 @@ namespace IndustrialPark.ArchiveEditors
         private bool loadCtsDisposed;
         private bool hasRawData;
         private bool hasSelectedAssetType;
+        private bool hasValidAssetID;
+        private bool hasValidChecksum;
         System.Drawing.Color defaultColor;
         private int normalClientHeight;
         private string originalCustomCode;
@@ -56,10 +59,15 @@ namespace IndustrialPark.ArchiveEditors
                 comboBoxAssetTypes.EndUpdate();
             }
 
+            defaultColor = textBoxAssetID.BackColor;
             hasRawData = false;
             hasSelectedAssetType = false;
+            hasValidAssetID = false;
+            hasValidChecksum = true;
+            programIsChangingStuff = true;
+            textBoxChecksum.Text = "0x00000000";
+            programIsChangingStuff = false;
             UpdateConfirmButtonState();
-            defaultColor = textBoxAssetID.BackColor;
             InitializeCustomTypeEditor(null);
         }
 
@@ -77,6 +85,8 @@ namespace IndustrialPark.ArchiveEditors
             InitializeComponent();
             hasRawData = true;
             hasSelectedAssetType = true;
+            hasValidAssetID = true;
+            hasValidChecksum = true;
 
             programIsChangingStuff = true;
 
@@ -246,21 +256,57 @@ namespace IndustrialPark.ArchiveEditors
             UpdateConfirmButtonState();
         }
 
+        internal static bool TryParseHexUInt32(string text, out uint value)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                value = 0;
+                return false;
+            }
+
+            ReadOnlySpan<char> span = text.AsSpan().Trim();
+            if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                span = span[2..];
+
+            if (span.IsEmpty)
+            {
+                value = 0;
+                return false;
+            }
+
+            return uint.TryParse(span, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+        }
+
+        internal static bool TryParseHexInt32(string text, out int value)
+        {
+            if (TryParseHexUInt32(text, out uint parsed))
+            {
+                value = unchecked((int)parsed);
+                return true;
+            }
+
+            value = 0;
+            return false;
+        }
+
         private void textBoxAssetID_TextChanged(object sender, EventArgs e)
         {
             if (programIsChangingStuff)
                 return;
 
-            try
+            if (TryParseHexUInt32(textBoxAssetID.Text, out uint parsedAssetID))
             {
                 textBoxAssetID.BackColor = defaultColor;
-                assetID = Convert.ToUInt32(textBoxAssetID.Text, 16);
+                assetID = parsedAssetID;
+                hasValidAssetID = true;
             }
-            catch
+            else
             {
                 textBoxAssetID.BackColor = System.Drawing.Color.Red;
-                assetID = 0;
+                hasValidAssetID = false;
             }
+
+            UpdateConfirmButtonState();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -295,12 +341,22 @@ namespace IndustrialPark.ArchiveEditors
         internal static bool HasValidAssetTypeSelection(bool hasSelectedAssetType, AssetKind assetKind, bool isCustomType) =>
             hasSelectedAssetType && (isCustomType || assetKind.AssetType != default);
 
-        internal static bool CanConfirmSelection(bool hasRawData, bool hasSelectedAssetType, AssetKind assetKind, bool isCustomType) =>
-            hasRawData && HasValidAssetTypeSelection(hasSelectedAssetType, assetKind, isCustomType);
+        internal static bool CanConfirmSelection(
+            bool hasRawData,
+            bool hasSelectedAssetType,
+            AssetKind assetKind,
+            bool isCustomType,
+            bool hasValidAssetID = true,
+            bool hasValidChecksum = true) =>
+            hasRawData &&
+            HasValidAssetTypeSelection(hasSelectedAssetType, assetKind, isCustomType) &&
+            hasValidAssetID &&
+            hasValidChecksum;
 
         private void UpdateConfirmButtonState()
         {
-            buttonOK.Enabled = !isLoadingRawData && CanConfirmSelection(hasRawData, hasSelectedAssetType, assetKind, isCustomType);
+            buttonOK.Enabled = !isLoadingRawData &&
+                CanConfirmSelection(hasRawData, hasSelectedAssetType, assetKind, isCustomType, hasValidAssetID, hasValidChecksum);
         }
 
         private void SetLoadingState(bool loading)
@@ -411,16 +467,19 @@ namespace IndustrialPark.ArchiveEditors
             if (programIsChangingStuff)
                 return;
 
-            try
+            if (TryParseHexInt32(textBoxChecksum.Text, out int parsedChecksum))
             {
                 textBoxChecksum.BackColor = defaultColor;
-                checksum = Convert.ToInt32(textBoxChecksum.Text, 16);
+                checksum = parsedChecksum;
+                hasValidChecksum = true;
             }
-            catch
+            else
             {
                 textBoxChecksum.BackColor = System.Drawing.Color.Red;
-                checksum = 0;
+                hasValidChecksum = false;
             }
+
+            UpdateConfirmButtonState();
         }
 
         internal static bool IsValidCustomTypeCode(string code, string originalCode = null)
@@ -446,6 +505,32 @@ namespace IndustrialPark.ArchiveEditors
                 DialogResult = DialogResult.None;
                 return;
             }
+            if (!TryParseHexUInt32(textBoxAssetID.Text, out uint parsedAssetID))
+            {
+                textBoxAssetID.BackColor = System.Drawing.Color.Red;
+                hasValidAssetID = false;
+                UpdateConfirmButtonState();
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Enter a valid 32-bit hexadecimal Asset ID before confirming.", "Invalid Asset ID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DialogResult = DialogResult.None;
+                return;
+            }
+            assetID = parsedAssetID;
+            hasValidAssetID = true;
+            textBoxAssetID.BackColor = defaultColor;
+
+            if (!TryParseHexInt32(textBoxChecksum.Text, out int parsedChecksum))
+            {
+                textBoxChecksum.BackColor = System.Drawing.Color.Red;
+                hasValidChecksum = false;
+                UpdateConfirmButtonState();
+                MessageBox.Show(ModalOwnerResolver.Resolve(this), "Enter a valid 32-bit hexadecimal Checksum before confirming.", "Invalid Checksum", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DialogResult = DialogResult.None;
+                return;
+            }
+            checksum = parsedChecksum;
+            hasValidChecksum = true;
+            textBoxChecksum.BackColor = defaultColor;
+
             DialogResult = DialogResult.OK;
             Close();
         }
