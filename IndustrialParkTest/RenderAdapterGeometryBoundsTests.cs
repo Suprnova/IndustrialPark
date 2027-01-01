@@ -1214,17 +1214,17 @@ public class RenderAdapterGeometryBoundsTests
             triangleList,
             ref triangleListOffset);
 
-        // 7 input vertices + 2*2 stitch vertices = 11 vertices
-        Assert.Equal(11, decoded.Count);
+        // 4 vertices (even strip 1) + 2 parity-preserving bridge vertices + 3 vertices (strip 2) = 9 vertices
+        Assert.Equal(9, decoded.Count);
         Assert.Equal(decoded.Count, vertexListG.Count);
-        Assert.Equal(11, triangleListOffset);
+        Assert.Equal(9, triangleListOffset);
 
-        // All degenerate bridge triangles from the two 0x8000 restarts are filtered out,
-        // leaving 2 triangles from strip 1 + 1 triangle from strip 2.
+        // All degenerate bridge triangles from the strip restart are filtered out,
+        // leaving 2 triangles from strip 1 + 1 triangle from strip 2 with even-start winding.
         Assert.Equal(3, triangleList.Count);
         Assert.Equal(new PickingTriangle(0, 0, 1, 2), triangleList[0]); // localIndex 2 (even): (0, 1, 2)
         Assert.Equal(new PickingTriangle(0, 2, 1, 3), triangleList[1]); // localIndex 3 (odd):  (2, 1, 3)
-        Assert.Equal(new PickingTriangle(0, 8, 9, 10), triangleList[2]); // localIndex 10 (even): (8, 9, 10)
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), triangleList[2]); // localIndex 8 (even): (6, 7, 8)
 
         foreach (PickingTriangle t in triangleList)
         {
@@ -1240,8 +1240,8 @@ public class RenderAdapterGeometryBoundsTests
     [Fact]
     public void RenderWareNativeDataDecoder_DecodePS2NativeGeometry_FirstVertexAndConsecutive0x8000Flags_DoNotThrowAndStayAligned()
     {
-        // Leading 0x8000 on vertex 0 (when vertexList.Count == 0) must not throw,
-        // and consecutive 0x8000 on vertex 1 inserts 2 stitch copies of vertex 0.
+        // Leading 0x8000 on vertex 0 and consecutive 0x8000 on vertex 1 start the first strip
+        // cleanly without throwing or emitting extra leading vertices.
         var vec4Vertices = new List<Vertex4>
         {
             new(0f, 0f, 0f, 0x8000),
@@ -1262,13 +1262,13 @@ public class RenderAdapterGeometryBoundsTests
             triangleList,
             ref triangleListOffset);
 
-        // [V0, V0, V0, V1, V2]
-        Assert.Equal(5, decoded.Count);
-        Assert.Equal(5, vertexListG.Count);
-        Assert.Equal(5, triangleListOffset);
+        // [V0, V1, V2]
+        Assert.Equal(3, decoded.Count);
+        Assert.Equal(3, vertexListG.Count);
+        Assert.Equal(3, triangleListOffset);
 
         PickingTriangle tri = Assert.Single(triangleList);
-        Assert.Equal(new PickingTriangle(0, 2, 3, 4), tri);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), tri);
         Assert.Equal(new Vector3(0f, 0f, 0f), vertexListG[tri.Vertex1]);
         Assert.Equal(new Vector3(2f, 0f, 0f), vertexListG[tri.Vertex2]);
         Assert.Equal(new Vector3(1f, 2f, 0f), vertexListG[tri.Vertex3]);
@@ -1317,15 +1317,16 @@ public class RenderAdapterGeometryBoundsTests
         var decoded1 = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic1, Matrix.Translation(0f, 0f, -4f), vertexListG, triangleList, ref triangleListOffset);
         atomicBounds.Add(RenderWareModelFile.ComputeAtomicBounds(vertexListG, vStart1, vertexListG.Count - vStart1, tStart1, triangleList.Count - tStart1));
 
-        Assert.Equal(10, decoded0.Count);
+        // Atomic 0: 3 (odd strip 1) + 3 (odd parity bridge) + 3 (strip 2) = 9 vertices
+        Assert.Equal(9, decoded0.Count);
         Assert.Equal(3, decoded1.Count);
-        Assert.Equal(13, vertexListG.Count);
-        Assert.Equal(13, triangleListOffset);
+        Assert.Equal(12, vertexListG.Count);
+        Assert.Equal(12, triangleListOffset);
         Assert.Equal(3, triangleList.Count);
 
-        // Atomic 1's single triangle must index directly into [10, 11, 12]
+        // Atomic 1's single triangle must index directly into [9, 10, 11]
         PickingTriangle atomic1Tri = triangleList[2];
-        Assert.Equal(new PickingTriangle(0, 10, 11, 12), atomic1Tri);
+        Assert.Equal(new PickingTriangle(0, 9, 10, 11), atomic1Tri);
         Assert.Equal(new Vector3(-2f, -2f, -4f), vertexListG[atomic1Tri.Vertex1]);
         Assert.Equal(new Vector3( 2f, -2f, -4f), vertexListG[atomic1Tri.Vertex2]);
         Assert.Equal(new Vector3( 0f,  2f, -4f), vertexListG[atomic1Tri.Vertex3]);
@@ -1530,7 +1531,7 @@ public class RenderAdapterGeometryBoundsTests
         long headlessAllocated = GC.GetAllocatedBytesForCurrentThread() - headlessBefore;
 
         Assert.Equal(4480, headlessVertCount);
-        Assert.Equal(3902, headlessTriCount);
+        Assert.Equal(3710, headlessTriCount);
         Assert.True(
             headlessAllocated < 300_000,
             $"Expected headless PS2 decode to allocate < 300,000 bytes (streaming without LINQ flattening), but allocated {headlessAllocated:N0} bytes.");
@@ -1545,11 +1546,276 @@ public class RenderAdapterGeometryBoundsTests
 
         Assert.Equal(4480, gpuDecoded.Count);
         Assert.Equal(4480, gpuV.Count);
-        Assert.Equal(3902, gpuT.Count);
+        Assert.Equal(3710, gpuT.Count);
         Assert.Equal(4480, gpuOffset);
         Assert.True(
             gpuAllocated < 600_000,
             $"Expected GPU PS2 decode to allocate < 600,000 bytes (streaming without LINQ flattening), but allocated {gpuAllocated:N0} bytes.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenderWarePs2NativeDecoder_OddStripRestart_SingleAndDoubleFlag_EliminatesBridgesAndPreservesWinding(bool doubleRestartFlag)
+    {
+        // Odd-length strip 1: [A, B, C] (CCW in XY plane -> +Z normal)
+        // Disconnected strip 2: [D, E, F] (CCW in XY plane -> +Z normal) separated by gap in X
+        var vec4Vertices = new List<Vertex4>
+        {
+            new(0f, 0f, 0f, 0),
+            new(2f, 0f, 0f, 0),
+            new(1f, 2f, 0f, 0),
+            new(10f, 0f, 0f, 0x8000),
+            new(12f, 0f, 0f, doubleRestartFlag ? 0x8000 : 0),
+            new(11f, 2f, 0f, 0),
+        };
+        var texCoords = new List<Vertex2>
+        {
+            new(0f, 0f), new(1f, 0f), new(0.5f, 1f),
+            new(0f, 0f), new(1f, 0f), new(0.5f, 1f),
+        };
+
+        NativeDataPS2 nativePs2 = CreatePs2FlaggedNativeData(vec4Vertices, texCoords);
+
+        // GPU decode path
+        var gpuVertices = new List<Vector3>();
+        var gpuTriangles = new List<PickingTriangle>();
+        int gpuOffset = 0;
+        List<VertexColoredTexturedNormalized> decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
+            nativePs2,
+            Matrix.Identity,
+            gpuVertices,
+            gpuTriangles,
+            ref gpuOffset);
+        RenderWareModelFile.AtomicBounds gpuBounds = RenderWareModelFile.ComputeAtomicBounds(
+            gpuVertices,
+            0,
+            gpuVertices.Count,
+            0,
+            gpuTriangles.Count);
+
+        // Odd strip (3) + odd parity bridge (C, C, D = 3) + strip 2 (D, E, F = 3) = 9 vertices
+        Assert.Equal(9, decoded.Count);
+        Assert.Equal(9, gpuVertices.Count);
+        Assert.Equal(9, gpuOffset);
+
+        // Exactly 2 triangles (zero bridge triangles spanning the x in [2, 10] gap)
+        Assert.Equal(2, gpuTriangles.Count);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), gpuTriangles[0]);
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), gpuTriangles[1]);
+
+        // Verify both triangles keep identical front-facing (+Z) winding
+        foreach (PickingTriangle tri in gpuTriangles)
+        {
+            Vector3 p0 = gpuVertices[tri.Vertex1];
+            Vector3 p1 = gpuVertices[tri.Vertex2];
+            Vector3 p2 = gpuVertices[tri.Vertex3];
+            Vector3 cross = Vector3.Cross(p1 - p0, p2 - p0);
+            Assert.True(cross.Z > 0f, $"Expected +Z front-facing winding, got cross={cross} for ({p0}, {p1}, {p2}).");
+        }
+
+        // Raycast in the gap between strips (x = 5, y = 0.5) must miss (no phantom bridge polygon)
+        float? gapHit = PickingMath.RaycastTransformedAtomics(
+            new Ray(new Vector3(5f, 0.5f, 5f), new Vector3(0f, 0f, -1f)),
+            Matrix.Identity,
+            gpuVertices,
+            gpuTriangles,
+            [gpuBounds]);
+        Assert.Null(gapHit);
+
+        // Headless decode path must match GPU path identically
+        var materials = new List<Material_0007> { CreateStub<Material_0007>() };
+        var geo = CreateStub<Geometry_000F>();
+        var ext = new Extension_0003();
+        using var headlessModel = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        headlessModel.AddPS2NativeData(null, ext, materials, Matrix.Identity, nativePs2, geo);
+
+        Assert.Equal(gpuVertices, headlessModel.vertexListG);
+        Assert.Equal(gpuTriangles, headlessModel.triangleList);
+        Assert.Single(headlessModel.atomicBounds);
+        Assert.Equal(gpuBounds, headlessModel.atomicBounds[0]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenderWarePs2NativeDecoder_EvenStripRestart_SingleAndDoubleFlag_EliminatesBridgesAndPreservesWinding(bool doubleRestartFlag)
+    {
+        // Even-length strip 1: quad [A, B, C, D] at x in [0, 2] (both triangles have +Z normal under strip winding)
+        // Disconnected strip 2: [E, F, G] at x in [10, 12] (+Z normal)
+        var vec4Vertices = new List<Vertex4>
+        {
+            new(0f, 0f, 0f, 0),
+            new(2f, 0f, 0f, 0),
+            new(0f, 2f, 0f, 0),
+            new(2f, 2f, 0f, 0),
+            new(10f, 0f, 0f, 0x8000),
+            new(12f, 0f, 0f, doubleRestartFlag ? 0x8000 : 0),
+            new(11f, 2f, 0f, 0),
+        };
+        var texCoords = new List<Vertex2>
+        {
+            new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f),
+            new(0f, 0f), new(1f, 0f), new(0.5f, 1f),
+        };
+
+        NativeDataPS2 nativePs2 = CreatePs2FlaggedNativeData(vec4Vertices, texCoords);
+
+        // GPU decode path
+        var gpuVertices = new List<Vector3>();
+        var gpuTriangles = new List<PickingTriangle>();
+        int gpuOffset = 0;
+        List<VertexColoredTexturedNormalized> decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
+            nativePs2,
+            Matrix.Identity,
+            gpuVertices,
+            gpuTriangles,
+            ref gpuOffset);
+        RenderWareModelFile.AtomicBounds gpuBounds = RenderWareModelFile.ComputeAtomicBounds(
+            gpuVertices,
+            0,
+            gpuVertices.Count,
+            0,
+            gpuTriangles.Count);
+
+        // Even strip (4) + even parity bridge (D, E = 2) + strip 2 (E, F, G = 3) = 9 vertices
+        Assert.Equal(9, decoded.Count);
+        Assert.Equal(9, gpuVertices.Count);
+        Assert.Equal(9, gpuOffset);
+
+        // Exactly 3 triangles (2 from quad + 1 from strip 2, zero bridge triangles)
+        Assert.Equal(3, gpuTriangles.Count);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), gpuTriangles[0]);
+        Assert.Equal(new PickingTriangle(0, 2, 1, 3), gpuTriangles[1]);
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), gpuTriangles[2]);
+
+        // Verify strip 1 triangle 0 and restarted strip 2 triangle both keep +Z front-facing winding
+        Vector3 strip1Cross = Vector3.Cross(
+            gpuVertices[gpuTriangles[0].Vertex2] - gpuVertices[gpuTriangles[0].Vertex1],
+            gpuVertices[gpuTriangles[0].Vertex3] - gpuVertices[gpuTriangles[0].Vertex1]);
+        Vector3 strip2Cross = Vector3.Cross(
+            gpuVertices[gpuTriangles[2].Vertex2] - gpuVertices[gpuTriangles[2].Vertex1],
+            gpuVertices[gpuTriangles[2].Vertex3] - gpuVertices[gpuTriangles[2].Vertex1]);
+        Assert.True(strip1Cross.Z > 0f, $"Expected +Z winding on strip 1, got {strip1Cross}.");
+        Assert.True(strip2Cross.Z > 0f, $"Expected +Z winding on strip 2, got {strip2Cross}.");
+
+        // Headless decode path must match GPU path identically
+        var materials = new List<Material_0007> { CreateStub<Material_0007>() };
+        var geo = CreateStub<Geometry_000F>();
+        var ext = new Extension_0003();
+        using var headlessModel = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        headlessModel.AddPS2NativeData(null, ext, materials, Matrix.Identity, nativePs2, geo);
+
+        Assert.Equal(gpuVertices, headlessModel.vertexListG);
+        Assert.Equal(gpuTriangles, headlessModel.triangleList);
+        Assert.Single(headlessModel.atomicBounds);
+        Assert.Equal(gpuBounds, headlessModel.atomicBounds[0]);
+    }
+
+    [Fact]
+    public void RenderWarePs2NativeDecoder_MultiBatchMixedParityRestarts_GpuAndHeadlessStayAlignedWithZeroBridges()
+    {
+        // Multi-batch stream mixing leading double-0x8000, odd->even single-flag restart across batches,
+        // and even->odd double-flag restart across batches.
+        var nativePs2 = CreateStub<NativeDataPS2>();
+        nativePs2.Batches =
+        [
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster(
+                        [
+                            // Strip 1 (odd, 3 verts) with leading double 0x8000
+                            new Vertex4(0f, 0f, 0f, 0x8000),
+                            new Vertex4(2f, 0f, 0f, 0x8000),
+                            new Vertex4(1f, 2f, 0f, 0),
+                        ]),
+                ]
+            },
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster(
+                        [
+                            // Strip 2 (even, 4 verts) with single-flag 0x8000 restart
+                            new Vertex4(10f, 0f, 0f, 0x8000),
+                            new Vertex4(12f, 0f, 0f, 0),
+                            new Vertex4(10f, 2f, 0f, 0),
+                            new Vertex4(12f, 2f, 0f, 0),
+                            // First vertex of Strip 3 (0x8000) split across batch boundary
+                            new Vertex4(20f, 0f, 0f, 0x8000),
+                        ]),
+                ]
+            },
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } }
+                        .CreateDataCluster(
+                        [
+                            // Second vertex of Strip 3 (consecutive 0x8000 across batch boundary) + third vertex
+                            new Vertex4(22f, 0f, 0f, 0x8000),
+                            new Vertex4(21f, 2f, 0f, 0),
+                        ]),
+                ]
+            }
+        ];
+
+        Matrix transform = Matrix.Translation(0f, 0f, 4f);
+        var gpuVertices = new List<Vector3>();
+        var gpuTriangles = new List<PickingTriangle>();
+        int gpuOffset = 0;
+        List<VertexColoredTexturedNormalized> decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
+            nativePs2,
+            transform,
+            gpuVertices,
+            gpuTriangles,
+            ref gpuOffset);
+        RenderWareModelFile.AtomicBounds gpuBounds = RenderWareModelFile.ComputeAtomicBounds(
+            gpuVertices,
+            0,
+            gpuVertices.Count,
+            0,
+            gpuTriangles.Count);
+
+        // Strip 1 (3) + odd bridge (3) + Strip 2 (4) + even bridge (2) + Strip 3 (3) = 15 vertices
+        Assert.Equal(15, decoded.Count);
+        Assert.Equal(15, gpuVertices.Count);
+        Assert.Equal(15, gpuOffset);
+
+        // 1 (Strip 1) + 2 (Strip 2) + 1 (Strip 3) = 4 triangles, zero bridge triangles
+        Assert.Equal(4, gpuTriangles.Count);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), gpuTriangles[0]);
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), gpuTriangles[1]);
+        Assert.Equal(new PickingTriangle(0, 8, 7, 9), gpuTriangles[2]);
+        Assert.Equal(new PickingTriangle(0, 12, 13, 14), gpuTriangles[3]);
+
+        // Verify Strip 1, Strip 2 first triangle, and Strip 3 all keep +Z winding
+        foreach (int triIdx in new[] { 0, 1, 3 })
+        {
+            PickingTriangle tri = gpuTriangles[triIdx];
+            Vector3 cross = Vector3.Cross(
+                gpuVertices[tri.Vertex2] - gpuVertices[tri.Vertex1],
+                gpuVertices[tri.Vertex3] - gpuVertices[tri.Vertex1]);
+            Assert.True(cross.Z > 0f, $"Expected +Z winding for triangle {triIdx}, got {cross}.");
+        }
+
+        // Headless decode path must match GPU path identically
+        var materials = new List<Material_0007> { CreateStub<Material_0007>() };
+        var geo = CreateStub<Geometry_000F>();
+        var ext = new Extension_0003();
+        using var headlessModel = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        headlessModel.AddPS2NativeData(null, ext, materials, transform, nativePs2, geo);
+
+        Assert.Equal(gpuVertices, headlessModel.vertexListG);
+        Assert.Equal(gpuTriangles, headlessModel.triangleList);
+        Assert.Single(headlessModel.atomicBounds);
+        Assert.Equal(gpuBounds, headlessModel.atomicBounds[0]);
     }
 
     private static Frame CreateRwTranslationFrame(float x, float y, float z) => new()
