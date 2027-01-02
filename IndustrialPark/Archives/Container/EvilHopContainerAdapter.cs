@@ -319,7 +319,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         bool shouldProbeFormatProfile = options.LoadAssetPayloads &&
             FormatProfileDetector.IsCandidateArchive(containerGame, platform, normalizedProfile);
 
-        var (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries) = MapDictionaryFromEvilHopSelective(
+        var (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries, totalAllocatedBytes) = MapDictionaryFromEvilHopSelective(
             dictBlock,
             stream,
             dpakArchiveStart,
@@ -357,6 +357,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     }
                     else
                     {
+                        totalAllocatedBytes = AddAllocatedPayloadBytes(totalAllocatedBytes, entry.EvilHeader.Size, dpakDataLength, entry.EvilHeader.Id);
                         byte[] sliceData = ReadStreamSlice(stream, entry.SliceFileOffset, entry.EvilHeader.Size);
                         probeRecords.Add(CreateAssetRecord(
                             entry.EvilHeader,
@@ -1081,6 +1082,32 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return true;
     }
 
+    private static long AddAllocatedPayloadBytes(long totalAllocatedBytes, long sliceLength, long maxAllowedBytes, uint assetId)
+    {
+        if (sliceLength == 0)
+            return totalAllocatedBytes;
+
+        long nextTotal;
+        try
+        {
+            nextTotal = checked(totalAllocatedBytes + sliceLength);
+        }
+        catch (OverflowException ex)
+        {
+            throw new InvalidDataException(
+                $"Asset [{assetId:X8}] payload slice ({sliceLength} bytes) causes cumulative allocated payload bytes to exceed STRM/DPAK bounds ({maxAllowedBytes}).",
+                ex);
+        }
+
+        if (nextTotal > maxAllowedBytes)
+        {
+            throw new InvalidDataException(
+                $"Asset [{assetId:X8}] payload slice ({sliceLength} bytes) causes cumulative allocated payload bytes ({nextTotal}) to exceed STRM/DPAK bounds ({maxAllowedBytes}).");
+        }
+
+        return nextTotal;
+    }
+
     private static byte[] ReadStreamSlice(Stream stream, long fileOffset, uint size)
     {
         if (size == 0)
@@ -1137,7 +1164,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         int AssetTableInf,
         int LayerTableInf,
         HashSet<uint> RetainedAssetIds,
-        List<FormatProfileProbeEntry> ProbeEntries) MapDictionaryFromEvilHopSelective(
+        List<FormatProfileProbeEntry> ProbeEntries,
+        long TotalAllocatedBytes) MapDictionaryFromEvilHopSelective(
         Dictionary dictBlock,
         Stream stream,
         long dpakArchiveStart,
@@ -1177,6 +1205,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         HashSet<uint> retainedAssetIds = assetTypeFilter != null || shouldProbeFormatProfile ? new HashSet<uint>() : null;
         List<FormatProfileProbeEntry> probeEntries = shouldProbeFormatProfile ? [] : null;
         Span<byte> dynaPrefix = stackalloc byte[12];
+        long totalAllocatedBytes = 0;
 
         foreach (var evilHeader in dictBlock.AssetTable.Headers)
         {
@@ -1223,7 +1252,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
             if (retain)
             {
-                byte[] data = loadAssetPayloads ? ReadStreamSlice(stream, sliceFileOffset, evilHeader.Size) : [];
+                byte[] data = [];
+                if (loadAssetPayloads)
+                {
+                    totalAllocatedBytes = AddAllocatedPayloadBytes(totalAllocatedBytes, evilHeader.Size, dpakDataLength, evilHeader.Id);
+                    data = ReadStreamSlice(stream, sliceFileOffset, evilHeader.Size);
+                }
+
                 var record = CreateAssetRecord(evilHeader, kind, customCode, data, containerGame, platform);
                 assets.Add(record);
                 retainedAssetIds?.Add(evilHeader.Id);
@@ -1243,7 +1278,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 layer.AssetIds.RemoveAll(id => !retainedAssetIds.Contains(id));
         }
 
-        return (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries);
+        return (assets, layers, assetTableInf, layerTableInf, retainedAssetIds, probeEntries, totalAllocatedBytes);
     }
 
     private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
@@ -1277,6 +1312,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         var assets = new List<AssetRecord>();
+        long totalAllocatedBytes = 0;
 
         foreach (var evilHeader in dictBlock.AssetTable.Headers)
         {
@@ -1286,6 +1322,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 throw new InvalidDataException($"Asset [{evilHeader.Id:X8}] payload slice ({relativeOffset}..{relativeOffset + evilHeader.Size}) is outside STRM/DPAK bounds ({assetData.Data.Length}).");
             }
 
+            totalAllocatedBytes = AddAllocatedPayloadBytes(totalAllocatedBytes, slice.Length, assetData.Data.Length, evilHeader.Id);
             byte[] data = slice.IsEmpty ? [] : slice.ToArray();
 
             string rawTypeCode = DecodeFourCC((uint)evilHeader.Type);

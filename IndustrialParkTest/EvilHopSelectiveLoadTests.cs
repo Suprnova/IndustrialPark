@@ -778,6 +778,258 @@ public sealed class EvilHopSelectiveLoadTests : IDisposable
         return path;
     }
 
+    [Fact]
+    public void OverlappingAhdrSlicesThrowInvalidDataExceptionInSelectiveLoadWhileManifestInspectionSucceeds()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 9, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        byte[] largePayload = new byte[256];
+        for (int i = 0; i < largePayload.Length; i++)
+            largePayload[i] = (byte)(i & 0xFF);
+
+        var firstPortal = new AssetRecord
+        {
+            AssetID = 0x20000001,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "PORTAL_1",
+            Data = largePayload,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var overlappingPortal = new AssetRecord
+        {
+            AssetID = 0x20000002,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "PORTAL_2",
+            Data = [0x01, 0x02, 0x03, 0x04],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var ignoredText = new AssetRecord
+        {
+            AssetID = 0x20000003,
+            AssetKind = new AssetKind(AssetType.Text),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "TEXT_1",
+            Data = [0x05, 0x06, 0x07, 0x08],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            [firstPortal, overlappingPortal, ignoredText],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [firstPortal.AssetID, overlappingPortal.AssetID, ignoredText.AssetID], DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] crafted = adapter.SaveToBytes(container, includeHipb: false);
+        CopyAhdrSlice(crafted, sourceAssetId: firstPortal.AssetID, targetAssetId: overlappingPortal.AssetID);
+
+        using (var selectiveStream = new MemoryStream(crafted))
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(selectiveStream, new ArchiveContainerLoadOptions
+            {
+                KnownGame = GameVersion.BFBB,
+                AssetTypeFilter = static k => k.AssetType == AssetType.Portal,
+                LoadAssetPayloads = true
+            }));
+            Assert.Contains($"{overlappingPortal.AssetID:X8}", ex.Message);
+        }
+
+        // Manifest inspection (LoadAssetPayloads = false) does not allocate payloads and continues working.
+        using (var manifestStream = new MemoryStream(crafted))
+        {
+            var manifest = adapter.Load(manifestStream, new ArchiveContainerLoadOptions
+            {
+                KnownGame = GameVersion.BFBB,
+                LoadAssetPayloads = false
+            });
+            Assert.Equal(3, manifest.Assets.Count);
+            Assert.All(manifest.Assets, a => Assert.Empty(a.Data));
+        }
+    }
+
+    [Fact]
+    public void OverlappingFormatProfileProbeSlicesThrowInvalidDataExceptionInSelectiveLoad()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 9, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        byte[] largePayload = new byte[256];
+        for (int i = 0; i < largePayload.Length; i++)
+            largePayload[i] = (byte)(i & 0xFF);
+
+        var retainedPortal = new AssetRecord
+        {
+            AssetID = 0x30000001,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "RETAINED_PORTAL",
+            Data = largePayload,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var probeSurface1 = new AssetRecord
+        {
+            AssetID = 0x30000002,
+            AssetKind = new AssetKind(AssetType.Surface),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "PROBE_SURF_1",
+            Data = [0x01, 0x02, 0x03, 0x04],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var probeSurface2 = new AssetRecord
+        {
+            AssetID = 0x30000003,
+            AssetKind = new AssetKind(AssetType.Surface),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "PROBE_SURF_2",
+            Data = [0x05, 0x06, 0x07, 0x08],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            [retainedPortal, probeSurface1, probeSurface2],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [retainedPortal.AssetID, probeSurface1.AssetID, probeSurface2.AssetID], DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        // Case 1: Retained asset + unretained format-profile probe together exceed DPAK length.
+        byte[] retainedPlusProbe = (byte[])saved.Clone();
+        CopyAhdrSlice(retainedPlusProbe, sourceAssetId: retainedPortal.AssetID, targetAssetId: probeSurface1.AssetID);
+        using (var stream = new MemoryStream(retainedPlusProbe))
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(stream, new ArchiveContainerLoadOptions
+            {
+                KnownGame = GameVersion.BFBB,
+                AssetTypeFilter = static k => k.AssetType == AssetType.Portal,
+                LoadAssetPayloads = true
+            }));
+            Assert.Contains($"{probeSurface1.AssetID:X8}", ex.Message);
+        }
+
+        // Case 2: Multiple unretained format-profile probes alone exceed DPAK length when 0 assets are retained.
+        byte[] probesOnly = (byte[])saved.Clone();
+        CopyAhdrSlice(probesOnly, sourceAssetId: retainedPortal.AssetID, targetAssetId: probeSurface1.AssetID);
+        CopyAhdrSlice(probesOnly, sourceAssetId: retainedPortal.AssetID, targetAssetId: probeSurface2.AssetID);
+        using (var stream = new MemoryStream(probesOnly))
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(stream, new ArchiveContainerLoadOptions
+            {
+                KnownGame = GameVersion.BFBB,
+                AssetTypeFilter = static k => k.AssetType == AssetType.Text,
+                LoadAssetPayloads = true
+            }));
+            Assert.Contains($"{probeSurface2.AssetID:X8}", ex.Message);
+        }
+    }
+
+    [Fact]
+    public void MultipleZeroByteAssetsSharingOffsetZeroLoadNormallyInSelectiveLoad()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 9, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var empty1 = new AssetRecord
+        {
+            AssetID = 0x40000001,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "EMPTY_PORTAL_1",
+            Data = [],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var empty2 = new AssetRecord
+        {
+            AssetID = 0x40000002,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "EMPTY_PORTAL_2",
+            Data = [],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+        var nonEmpty = new AssetRecord
+        {
+            AssetID = 0x40000003,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "VALID_PORTAL",
+            Data = [0xAA, 0xBB, 0xCC, 0xDD],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            [empty1, empty2, nonEmpty],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [empty1.AssetID, empty2.AssetID, nonEmpty.AssetID], DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+        foreach (uint id in new[] { empty1.AssetID, empty2.AssetID })
+        {
+            int ahdr = FindAhdrIndex(saved, id);
+            Assert.True(ahdr >= 0, $"Could not locate AHDR for {id:X8}.");
+            BinaryPrimitives.WriteUInt32BigEndian(saved.AsSpan(ahdr + 16, 4), 0u);
+        }
+
+        using var stream = new MemoryStream(saved);
+        var loaded = adapter.Load(stream, new ArchiveContainerLoadOptions
+        {
+            KnownGame = GameVersion.BFBB,
+            AssetTypeFilter = static k => k.AssetType == AssetType.Portal,
+            LoadAssetPayloads = true
+        });
+
+        Assert.Equal(3, loaded.Assets.Count);
+        Assert.Empty(Assert.Single(loaded.Assets, a => a.AssetID == empty1.AssetID).Data);
+        Assert.Empty(Assert.Single(loaded.Assets, a => a.AssetID == empty2.AssetID).Data);
+        Assert.Equal(nonEmpty.Data, Assert.Single(loaded.Assets, a => a.AssetID == nonEmpty.AssetID).Data);
+    }
+
+    private static int FindAhdrIndex(byte[] archiveBytes, uint assetId)
+    {
+        for (int i = 0; i <= archiveBytes.Length - 24; i++)
+        {
+            if (archiveBytes[i] == (byte)'A' && archiveBytes[i + 1] == (byte)'H' && archiveBytes[i + 2] == (byte)'D' && archiveBytes[i + 3] == (byte)'R')
+            {
+                uint id = BinaryPrimitives.ReadUInt32BigEndian(archiveBytes.AsSpan(i + 8, 4));
+                if (id == assetId)
+                    return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void CopyAhdrSlice(byte[] archiveBytes, uint sourceAssetId, uint targetAssetId)
+    {
+        int sourceAhdr = FindAhdrIndex(archiveBytes, sourceAssetId);
+        int targetAhdr = FindAhdrIndex(archiveBytes, targetAssetId);
+        Assert.True(sourceAhdr >= 0, $"Could not locate AHDR for {sourceAssetId:X8}.");
+        Assert.True(targetAhdr >= 0, $"Could not locate AHDR for {targetAssetId:X8}.");
+
+        uint offset = BinaryPrimitives.ReadUInt32BigEndian(archiveBytes.AsSpan(sourceAhdr + 16, 4));
+        uint size = BinaryPrimitives.ReadUInt32BigEndian(archiveBytes.AsSpan(sourceAhdr + 20, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(archiveBytes.AsSpan(targetAhdr + 16, 4), offset);
+        BinaryPrimitives.WriteUInt32BigEndian(archiveBytes.AsSpan(targetAhdr + 20, 4), size);
+    }
+
     private static int FindBigEndianUInt32(byte[] buffer, uint value)
     {
         Span<byte> needle = stackalloc byte[4];
