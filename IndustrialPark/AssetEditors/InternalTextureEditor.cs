@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.AssetEditors
 {

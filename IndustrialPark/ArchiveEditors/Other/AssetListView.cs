@@ -4,7 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// A list of assets that Windows only asks for the rows it draws. Filling it takes the same short time whatever

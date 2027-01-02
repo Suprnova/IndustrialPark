@@ -6,8 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Dialogs;
 
 public partial class AssetHeader : Form
 {

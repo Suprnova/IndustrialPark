@@ -1,7 +1,7 @@
-﻿using System;
+using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public partial class RenameLayer : Form
     {

@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

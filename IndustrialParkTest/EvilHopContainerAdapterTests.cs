@@ -13,6 +13,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
 using HipAssetType = HipHopFile.AssetType;
 using HipPlatform = HipHopFile.Platform;
 

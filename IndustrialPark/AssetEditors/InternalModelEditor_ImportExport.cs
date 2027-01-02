@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using static IndustrialPark.Models.Assimp_IO;
 
 namespace IndustrialPark.AssetEditors

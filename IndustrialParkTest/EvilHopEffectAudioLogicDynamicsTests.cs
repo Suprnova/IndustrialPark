@@ -13,6 +13,7 @@ using System.Drawing.Design;
 using System.Linq;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilPhysical = EvilHop.Assets.Physical;
 

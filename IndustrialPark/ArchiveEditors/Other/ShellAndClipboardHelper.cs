@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal static class ShellAndClipboardHelper
 {

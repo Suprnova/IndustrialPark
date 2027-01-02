@@ -3,6 +3,7 @@ using System;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

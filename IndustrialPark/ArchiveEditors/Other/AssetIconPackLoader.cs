@@ -7,7 +7,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed class AssetIconPackLoader : IDisposable
 {

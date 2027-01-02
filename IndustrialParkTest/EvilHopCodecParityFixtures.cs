@@ -7,6 +7,7 @@ using System.Numerics;
 using EvilHop.Assets;
 using EvilHop.Primitives;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;

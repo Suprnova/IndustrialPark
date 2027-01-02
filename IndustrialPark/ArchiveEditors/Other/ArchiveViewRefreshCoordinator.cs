@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed class ArchiveViewRefreshAdapters
 {

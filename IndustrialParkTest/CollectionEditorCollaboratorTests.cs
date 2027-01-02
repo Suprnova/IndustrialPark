@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

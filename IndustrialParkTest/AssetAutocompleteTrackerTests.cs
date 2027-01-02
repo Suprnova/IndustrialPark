@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using System;
 using System.Linq;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

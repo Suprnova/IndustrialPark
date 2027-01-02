@@ -3,7 +3,7 @@ using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 [Flags]
 public enum EditorUpdateKind

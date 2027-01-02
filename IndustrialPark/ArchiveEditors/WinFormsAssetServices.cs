@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.ArchiveEditors;
 

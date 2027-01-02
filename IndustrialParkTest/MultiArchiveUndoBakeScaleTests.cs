@@ -19,6 +19,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Xunit;
 using IndustrialPark.Undo.Actions;
+using IndustrialPark.ArchiveEditors.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilModelInfoAsset = EvilHop.Assets.ModelInfoAsset;
 using EvilSimpleObjectAsset = EvilHop.Assets.SimpleObjectAsset;

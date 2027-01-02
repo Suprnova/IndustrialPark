@@ -3,6 +3,7 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialPark
 {

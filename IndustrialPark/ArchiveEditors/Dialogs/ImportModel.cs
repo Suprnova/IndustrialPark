@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using IndustrialPark.Other;
 using static IndustrialPark.Models.Assimp_IO;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Dialogs;
 
 public partial class ImportModel : Form
 {

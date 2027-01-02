@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal sealed class AssetListViewSorter(int column, bool reverseSorting) : IComparer<AssetListRow>
 {

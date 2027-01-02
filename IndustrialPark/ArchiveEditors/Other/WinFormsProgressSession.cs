@@ -2,7 +2,7 @@ using IndustrialPark.Other.Async;
 using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal sealed class WinFormsProgressSession : IArchiveIoProgressSession
 {

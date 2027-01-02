@@ -3,7 +3,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed class AssetPropertyChangeCoordinator
 {

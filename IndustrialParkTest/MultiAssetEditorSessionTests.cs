@@ -14,6 +14,7 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Undo.Actions;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 

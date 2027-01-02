@@ -1,7 +1,7 @@
 using IndustrialPark.Other.Async;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public interface IProgressBar
 {

@@ -18,6 +18,8 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Models.CollisionTree;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

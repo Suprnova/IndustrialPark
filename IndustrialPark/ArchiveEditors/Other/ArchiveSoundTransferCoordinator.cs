@@ -8,7 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IndustrialPark.Other;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed class ArchiveSoundTransferCoordinator
 {

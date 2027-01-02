@@ -4,6 +4,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.Scripting;
 

@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using IndustrialPark.Other;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal readonly record struct ArchiveEditorMenuStateInput(
     bool AutoLayers,

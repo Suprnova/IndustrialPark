@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using IndustrialPark.Other;
 using Timer = System.Windows.Forms.Timer;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
 {

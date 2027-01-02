@@ -9,6 +9,7 @@ using System.Drawing.Design;
 using System.Linq;
 using IndustrialPark.Other;
 using IndustrialPark.Assets;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.AssetEditors;
 

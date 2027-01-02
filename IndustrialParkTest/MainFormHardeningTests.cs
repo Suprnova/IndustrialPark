@@ -19,6 +19,7 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

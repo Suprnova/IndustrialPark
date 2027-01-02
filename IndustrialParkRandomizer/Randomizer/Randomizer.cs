@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialPark.Randomizer
 {

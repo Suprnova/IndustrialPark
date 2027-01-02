@@ -13,6 +13,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

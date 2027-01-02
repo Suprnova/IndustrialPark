@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal readonly record struct ArchiveEditorMetadataResetPlan(
     string Title,

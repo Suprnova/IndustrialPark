@@ -7,6 +7,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.ArchiveEditors;
 

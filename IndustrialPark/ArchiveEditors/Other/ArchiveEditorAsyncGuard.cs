@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal static class ArchiveEditorAsyncGuard
 {

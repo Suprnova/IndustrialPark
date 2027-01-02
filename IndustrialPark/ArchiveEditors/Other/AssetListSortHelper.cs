@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public readonly record struct AssetRowSortKey(uint AssetID, string ColumnText);
 

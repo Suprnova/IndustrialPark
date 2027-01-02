@@ -1,6 +1,6 @@
 using IndustrialPark.AssetEditors;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     partial class CollectionEditor
     {

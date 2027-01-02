@@ -12,6 +12,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilCollisionTableAsset = EvilHop.Assets.CollisionTableAsset;
 using EvilModelInfoAsset = EvilHop.Assets.ModelInfoAsset;

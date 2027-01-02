@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Linq;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

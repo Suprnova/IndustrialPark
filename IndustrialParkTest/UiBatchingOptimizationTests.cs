@@ -13,6 +13,8 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

@@ -12,6 +12,8 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
 using Asset = IndustrialPark.Assets.Asset;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;

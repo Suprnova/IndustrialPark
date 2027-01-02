@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     internal interface ISearchDebounceTimer : IDisposable
     {

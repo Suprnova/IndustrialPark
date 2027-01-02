@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;

@@ -20,6 +20,7 @@ using System.Threading.Tasks;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

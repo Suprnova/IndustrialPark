@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IndustrialPark.Models.CollisionTree;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed partial class ArchiveImportExportCoordinator
 {

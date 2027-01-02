@@ -14,6 +14,7 @@ using System.Reflection;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

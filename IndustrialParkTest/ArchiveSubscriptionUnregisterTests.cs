@@ -14,6 +14,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;

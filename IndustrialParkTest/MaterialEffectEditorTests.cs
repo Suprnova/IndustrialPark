@@ -3,6 +3,7 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

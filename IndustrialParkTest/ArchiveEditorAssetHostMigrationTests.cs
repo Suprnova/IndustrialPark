@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using IndustrialPark.Undo.Actions;
+using IndustrialPark.ArchiveEditors.Other;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;

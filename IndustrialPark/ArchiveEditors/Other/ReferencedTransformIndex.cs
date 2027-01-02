@@ -5,7 +5,7 @@ using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// Editor-layer reverse-reference index mapping referenced asset IDs to dependent

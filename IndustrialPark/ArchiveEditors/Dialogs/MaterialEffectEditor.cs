@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public partial class MaterialEffectEditor : Form
     {

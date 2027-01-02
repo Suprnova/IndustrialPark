@@ -13,6 +13,7 @@ using RenderWareFile;
 using SharpDX;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

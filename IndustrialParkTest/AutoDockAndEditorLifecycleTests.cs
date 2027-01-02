@@ -17,6 +17,7 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Undo.Actions;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

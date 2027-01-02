@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// O(1) lookup index mapping <see cref="ImageList"/> icon keys to their first matching image index,
