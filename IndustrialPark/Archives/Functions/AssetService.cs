@@ -414,6 +414,14 @@ public static class AssetService
                 IsUntypedForTarget(host, targetGame))
             {
                 result.Add($"[{AssetTypeContainer.AssetTypeToString(host.AssetKind)}] {host.AssetName}");
+                continue;
+            }
+
+            if (targetGame.HasValue &&
+                host.EvilHopAsset is EvilHop.Assets.ParticleSystemAsset particleSystem &&
+                !ParticleSystemAssetWriteValidator.TryValidateFlags(particleSystem.Flags, targetGame.Value, out string flagsError))
+            {
+                result.Add($"[{AssetTypeContainer.AssetTypeToString(host.AssetKind)}] {host.AssetName}: {flagsError}");
             }
         }
         return result;
