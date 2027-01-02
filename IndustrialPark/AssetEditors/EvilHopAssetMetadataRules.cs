@@ -365,6 +365,14 @@ internal static class EvilHopAssetMetadataRules
             typeof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset),
             nameof(EvilHop.Assets.Physical.IRubbleGeneratorDynamicAsset.ModelOffset),
             explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IAnimationTableFile),
+            nameof(EvilHop.Assets.Physical.IAnimationTableFile.RawDataOffset),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IAnimationTableState),
+            nameof(EvilHop.Assets.Physical.IAnimationTableState.EffectOffset),
+            explicitPhysicalHidden);
 
         // Polymorphic subtype discriminator bytes managed automatically by EvilHopEffectDynamicSync
         registry.RegisterProperty(

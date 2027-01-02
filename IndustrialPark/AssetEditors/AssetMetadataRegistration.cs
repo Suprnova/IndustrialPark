@@ -67,7 +67,9 @@ public static class AssetMetadataRegistration
 
             foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (AssetTypeDescriptionProvider.IsConventionEvilHopCollectionType(prop.PropertyType))
+                if (AssetTypeDescriptionProvider.IsConventionEvilHopCollectionType(prop.PropertyType) ||
+                    (string.Equals(prop.Name, nameof(EvilAsset.Physical), StringComparison.Ordinal) &&
+                     prop.PropertyType.IsInterface))
                 {
                     EnsureProviderRegisteredForEvilHopType(type);
                     break;

@@ -699,6 +699,248 @@ public sealed class EvilHopPhysicalExposureTests
     }
 
     [Fact]
+    public void ReflectionSweep_AllPublicNonAssetEvilHopTypesWithPhysical_ExpandWritableAndSuppressStructuralOnly()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        Type[] nonAssetPhysicalTypes = typeof(EvilAsset).Assembly
+            .GetExportedTypes()
+            .Where(t => !t.IsInterface &&
+                !t.IsEnum &&
+                !typeof(EvilAsset).IsAssignableFrom(t) &&
+                AssetTypeDescriptionProvider.IsEvilHopType(t))
+            .Where(t =>
+            {
+                PropertyInfo phys = t.GetProperty(nameof(EvilAsset.Physical), BindingFlags.Public | BindingFlags.Instance);
+                return phys != null && phys.PropertyType.IsInterface;
+            })
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+        Type[] expectedAll =
+        [
+            typeof(AnimationTableAsset.File),
+            typeof(AnimationTableAsset.State),
+            typeof(CutsceneTableEntry),
+            typeof(DuplicatorAsset.Villain),
+        ];
+        Assert.Equal(expectedAll, nonAssetPhysicalTypes);
+
+        var expectedExposedCounts = new Dictionary<Type, int>
+        {
+            [typeof(DuplicatorAsset.Villain)] = 7,
+            [typeof(CutsceneTableEntry)] = 3,
+        };
+        var expectedSuppressed = new HashSet<Type>
+        {
+            typeof(AnimationTableAsset.File),
+            typeof(AnimationTableAsset.State),
+        };
+
+        var actualExposed = new Dictionary<Type, int>();
+        var actualSuppressed = new HashSet<Type>();
+
+        foreach (Type type in nonAssetPhysicalTypes)
+        {
+            Assert.True(
+                AssetMetadataRegistration.IsProviderRegisteredForType(type),
+                $"{type.FullName} should have AssetTypeDescriptionProvider registered at startup.");
+
+            object instance = Activator.CreateInstance(type);
+            Assert.NotNull(instance);
+
+            PropertyDescriptor typeLevelPhysical = TypeDescriptor.GetProperties(type)[nameof(EvilAsset.Physical)];
+            Assert.NotNull(typeLevelPhysical);
+            DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(instance);
+            PropertyDescriptor wrappedPhysical = TypeDescriptor.GetProperties(wrapped)[nameof(EvilAsset.Physical)];
+
+            if (expectedExposedCounts.TryGetValue(type, out int expectedCount))
+            {
+                Assert.True(typeLevelPhysical.IsBrowsable, $"{type.FullName}.Physical should be browsable.");
+                Assert.IsType<EvilHopPhysicalTypeConverter>(typeLevelPhysical.Converter);
+                Assert.NotNull(wrappedPhysical);
+                Assert.True(wrappedPhysical.IsBrowsable);
+                Assert.IsType<EvilHopPhysicalTypeConverter>(wrappedPhysical.Converter);
+
+                object physicalValue = wrappedPhysical.GetValue(instance);
+                Assert.NotNull(physicalValue);
+
+                PropertyDescriptorCollection subProps = wrappedPhysical.Converter.GetProperties(
+                    new SimpleContext(wrapped, wrappedPhysical),
+                    physicalValue,
+                    [BrowsableAttribute.Yes]);
+
+                Assert.Equal(expectedCount, subProps.Count);
+                foreach (PropertyDescriptor subProp in subProps)
+                {
+                    Assert.True(subProp.IsBrowsable, $"{type.FullName}.Physical.{subProp.Name} should be browsable.");
+                    Assert.False(subProp.IsReadOnly, $"{type.FullName}.Physical.{subProp.Name} should be writable.");
+                }
+
+                actualExposed[type] = subProps.Count;
+            }
+            else
+            {
+                Assert.False(typeLevelPhysical.IsBrowsable, $"{type.FullName}.Physical should be suppressed.");
+                Assert.Null(TypeDescriptor.GetProperties(type, [BrowsableAttribute.Yes])[nameof(EvilAsset.Physical)]);
+                Assert.Null(wrappedPhysical);
+                Assert.False(EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(
+                    type,
+                    typeLevelPhysical.PropertyType,
+                    AssetMetadataRegistry.Default));
+                actualSuppressed.Add(type);
+            }
+        }
+
+        Assert.Equal(expectedExposedCounts, actualExposed);
+        Assert.Equal(expectedSuppressed, actualSuppressed);
+    }
+
+    [Fact]
+    public void NonAssetEvilHopTypes_PhysicalPropertiesSupportExpansionAndValueRoundTrips()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. DuplicatorAsset.Villain: 7 exposed IEntity fields
+        var villain = new DuplicatorAsset.Villain();
+        PropertyDescriptorCollection villainPhysProps = GetPhysicalSubPropertiesForObject(villain, out object villainPhys);
+        Assert.Equal(7, villainPhysProps.Count);
+
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.Subtype), (byte)5);
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.PFlags), (byte)0x1Au);
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.CollisionFlags), CollisionFlags.PreciseCollision);
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.SurfaceId), new AssetId(0x10203040u));
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.ModelId), new AssetId(0x50607080u));
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.AnimListId), new AssetId(0x90A0B0C0u));
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IEntity.SeeThroughSpeed), 2.75f);
+
+        Assert.Equal((byte)5, villain.Physical.Subtype);
+        Assert.Equal((byte)0x1Au, villain.Physical.PFlags);
+        Assert.Equal(CollisionFlags.PreciseCollision, villain.Physical.CollisionFlags);
+        Assert.Equal(new AssetId(0x10203040u), villain.Physical.SurfaceId);
+        Assert.Equal(new AssetId(0x50607080u), villain.Physical.ModelId);
+        Assert.Equal(new AssetId(0x90A0B0C0u), villain.Physical.AnimListId);
+        Assert.Equal(2.75f, villain.Physical.SeeThroughSpeed);
+
+        // Direct TypeDescriptor lookup (without DynamicTypeDescriptor wrapper) resolves the same 7 fields
+        PropertyDescriptor directVillainPhysProp = TypeDescriptor.GetProperties(villain)[nameof(DuplicatorAsset.Villain.Physical)];
+        Assert.NotNull(directVillainPhysProp);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(directVillainPhysProp.Converter);
+        PropertyDescriptorCollection directVillainSubProps = directVillainPhysProp.Converter.GetProperties(
+            new SimpleContext(villain, directVillainPhysProp),
+            villain.Physical,
+            [BrowsableAttribute.Yes]);
+        Assert.Equal(7, directVillainSubProps.Count);
+
+        // 2. CutsceneTableEntry: 3 exposed ICutsceneHeader fields; AssetId and structural counts/sizes suppressed
+        var entry = new CutsceneTableEntry();
+        PropertyDescriptorCollection entryPhysProps = GetPhysicalSubPropertiesForObject(entry, out object entryPhys);
+        Assert.Equal(3, entryPhysProps.Count);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.AssetId)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.NumData)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.NumTime)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.HeaderSize)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.VisCount)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.VisSize)]);
+        Assert.Null(entryPhysProps[nameof(Physical.ICutsceneHeader.BreakCount)]);
+
+        SetAndVerify(entryPhysProps, entryPhys, nameof(Physical.ICutsceneHeader.MaxModel), 12u);
+        SetAndVerify(entryPhysProps, entryPhys, nameof(Physical.ICutsceneHeader.MaxBufEven), 4096u);
+        SetAndVerify(entryPhysProps, entryPhys, nameof(Physical.ICutsceneHeader.MaxBufOdd), 8192u);
+
+        Assert.Equal(12u, entry.Physical.MaxModel);
+        Assert.Equal(4096u, entry.Physical.MaxBufEven);
+        Assert.Equal(8192u, entry.Physical.MaxBufOdd);
+
+        // 3. AnimationTableAsset.File & State: structural-only offsets/counts hidden
+        var animFile = new AnimationTableAsset.File();
+        Assert.False(TypeDescriptor.GetProperties(typeof(AnimationTableAsset.File))[nameof(AnimationTableAsset.File.Physical)].IsBrowsable);
+        Assert.Null(TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(animFile))[nameof(AnimationTableAsset.File.Physical)]);
+
+        var animState = new AnimationTableAsset.State();
+        Assert.False(TypeDescriptor.GetProperties(typeof(AnimationTableAsset.State))[nameof(AnimationTableAsset.State.Physical)].IsBrowsable);
+        Assert.Null(TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(animState))[nameof(AnimationTableAsset.State.Physical)]);
+    }
+
+    [Fact]
+    public void IsolatedRegistry_NonAssetExplicitConcretePhysicalOverride_IsPreservedOverConvention()
+    {
+        var isolatedRegistry = new AssetMetadataRegistry();
+        EvilHopAssetMetadataRules.Register(isolatedRegistry);
+
+        // Convention exposes DuplicatorAsset.Villain.Physical when no concrete override exists
+        var villainProvider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(DuplicatorAsset.Villain)),
+            isolatedRegistry);
+        PropertyDescriptor villainPhys1 = villainProvider
+            .GetTypeDescriptor(typeof(DuplicatorAsset.Villain))
+            .GetProperties()[nameof(DuplicatorAsset.Villain.Physical)];
+        Assert.NotNull(villainPhys1);
+        Assert.True(villainPhys1.IsBrowsable);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(villainPhys1.Converter);
+
+        // Explicit concrete IsBrowsable = false override on DuplicatorAsset.Villain is preserved
+        isolatedRegistry.RegisterProperty(
+            typeof(DuplicatorAsset.Villain),
+            nameof(DuplicatorAsset.Villain.Physical),
+            new PropertyMetadataOverride { IsBrowsable = false });
+        PropertyDescriptor villainPhys2 = villainProvider
+            .GetTypeDescriptor(typeof(DuplicatorAsset.Villain))
+            .GetProperties()[nameof(DuplicatorAsset.Villain.Physical)];
+        Assert.NotNull(villainPhys2);
+        Assert.False(villainPhys2.IsBrowsable);
+
+        // Convention hides AnimationTableAsset.File.Physical when RawDataOffset is hidden
+        var animFileProvider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(AnimationTableAsset.File)),
+            isolatedRegistry);
+        PropertyDescriptor animFilePhys1 = animFileProvider
+            .GetTypeDescriptor(typeof(AnimationTableAsset.File))
+            .GetProperties()[nameof(AnimationTableAsset.File.Physical)];
+        Assert.NotNull(animFilePhys1);
+        Assert.False(animFilePhys1.IsBrowsable);
+
+        // Explicit concrete Physical override on AnimationTableAsset.File is preserved
+        isolatedRegistry.RegisterProperty(
+            typeof(AnimationTableAsset.File),
+            nameof(AnimationTableAsset.File.Physical),
+            new PropertyMetadataOverride
+            {
+                Category = "Custom Animation",
+                IsBrowsable = true,
+                TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
+            });
+        PropertyDescriptor animFilePhys2 = animFileProvider
+            .GetTypeDescriptor(typeof(AnimationTableAsset.File))
+            .GetProperties()[nameof(AnimationTableAsset.File.Physical)];
+        Assert.NotNull(animFilePhys2);
+        Assert.True(animFilePhys2.IsBrowsable);
+        Assert.Equal("Custom Animation", animFilePhys2.Category);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(animFilePhys2.Converter);
+
+        // Without a concrete override, opting IAnimationTableState.EffectOffset back in re-exposes State.Physical
+        var animStateProvider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(AnimationTableAsset.State)),
+            isolatedRegistry);
+        PropertyDescriptor animStatePhys1 = animStateProvider
+            .GetTypeDescriptor(typeof(AnimationTableAsset.State))
+            .GetProperties()[nameof(AnimationTableAsset.State.Physical)];
+        Assert.NotNull(animStatePhys1);
+        Assert.False(animStatePhys1.IsBrowsable);
+
+        isolatedRegistry.RegisterProperty(
+            typeof(Physical.IAnimationTableState),
+            nameof(Physical.IAnimationTableState.EffectOffset),
+            new PropertyMetadataOverride { IsBrowsable = true });
+        PropertyDescriptor animStatePhys2 = animStateProvider
+            .GetTypeDescriptor(typeof(AnimationTableAsset.State))
+            .GetProperties()[nameof(AnimationTableAsset.State.Physical)];
+        Assert.NotNull(animStatePhys2);
+        Assert.True(animStatePhys2.IsBrowsable);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(animStatePhys2.Converter);
+    }
+
+    [Fact]
     public void PolicyCaches_SteadyStateQueriesAllocateZeroManagedBytes()
     {
         AssetMetadataRegistration.EnsureRegistered();
@@ -748,14 +990,17 @@ public sealed class EvilHopPhysicalExposureTests
         public IStructuralOnlyPhysicalSample Physical => null;
     }
 
-    private static PropertyDescriptorCollection GetPhysicalSubProperties(EvilAsset asset, out object physicalValue)
+    private static PropertyDescriptorCollection GetPhysicalSubProperties(EvilAsset asset, out object physicalValue) =>
+        GetPhysicalSubPropertiesForObject(asset, out physicalValue);
+
+    private static PropertyDescriptorCollection GetPhysicalSubPropertiesForObject(object component, out object physicalValue)
     {
-        DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(asset);
+        DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(component);
         PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(wrapped)[nameof(EvilAsset.Physical)];
         Assert.NotNull(physicalProp);
         Assert.True(physicalProp.IsBrowsable);
         Assert.IsType<EvilHopPhysicalTypeConverter>(physicalProp.Converter);
-        physicalValue = physicalProp.GetValue(asset);
+        physicalValue = physicalProp.GetValue(component);
         Assert.NotNull(physicalValue);
         return physicalProp.Converter.GetProperties(new SimpleContext(wrapped, physicalProp), physicalValue, [BrowsableAttribute.Yes]);
     }
