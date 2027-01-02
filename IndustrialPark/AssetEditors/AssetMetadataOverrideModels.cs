@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using System;
 using System.Collections.Concurrent;
 using System.Drawing.Design;
@@ -20,6 +21,7 @@ public sealed class PropertyMetadataOverride
     public Type EditorBaseType { get; init; } = typeof(UITypeEditor);
     public Attribute[] AdditionalAttributes { get; init; }
     public Action<object, object> AfterSetValue { get; init; }
+    public Action<object, object, FormatProfile> AfterSetValueWithProfile { get; init; }
 
     internal static PropertyMetadataOverride MergePropertyOverrides(
         PropertyMetadataOverride existing,
@@ -61,7 +63,8 @@ public sealed class PropertyMetadataOverride
                 ? (incoming.EditorBaseType ?? typeof(UITypeEditor))
                 : (existing.EditorBaseType ?? typeof(UITypeEditor)),
             AdditionalAttributes = mergedAdditionalAttributes,
-            AfterSetValue = incoming.AfterSetValue ?? existing.AfterSetValue
+            AfterSetValue = incoming.AfterSetValue ?? existing.AfterSetValue,
+            AfterSetValueWithProfile = incoming.AfterSetValueWithProfile ?? existing.AfterSetValueWithProfile
         };
     }
 }

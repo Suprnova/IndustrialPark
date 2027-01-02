@@ -1,3 +1,5 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -226,11 +228,161 @@ public sealed class EvilHopLaserBeamColorAnimationConverter : EvilHopPolymorphic
 
 public sealed class EvilHopAnimationTableEffectDataConverter : EvilHopPolymorphicSubtypeConverter<EvilHop.Assets.AnimationTableAsset.EffectData>
 {
+    private enum EffectDataSubtypeScope
+    {
+        Unscoped,
+        LegacySound,
+        SoundGroup,
+        RawOnly
+    }
+
+    private static readonly StandardValuesCollection LegacySoundStandardValues = new(new[] { "Sound", "Raw" });
+    private static readonly StandardValuesCollection SoundGroupStandardValues = new(new[] { "SoundGroup", "Raw" });
+    private static readonly StandardValuesCollection RawOnlyStandardValues = new(new[] { "Raw" });
+
     public EvilHopAnimationTableEffectDataConverter()
         : base(
             new("Sound", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.Sound), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.Sound()),
             new("SoundGroup", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.SoundGroup()),
             new("Raw", typeof(EvilHop.Assets.AnimationTableAsset.EffectData.Raw), static () => new EvilHop.Assets.AnimationTableAsset.EffectData.Raw()))
     {
+    }
+
+    public override StandardValuesCollection GetStandardValues(ITypeDescriptorContext context) =>
+        ResolveScope(context, out _) switch
+        {
+            EffectDataSubtypeScope.LegacySound => LegacySoundStandardValues,
+            EffectDataSubtypeScope.SoundGroup => SoundGroupStandardValues,
+            EffectDataSubtypeScope.RawOnly => RawOnlyStandardValues,
+            _ => base.GetStandardValues(context)
+        };
+
+    public override object ConvertFrom(ITypeDescriptorContext context, CultureInfo culture, object value)
+    {
+        if (value is string text)
+        {
+            string trimmed = text.Trim();
+            EffectDataSubtypeScope scope = ResolveScope(context, out GameVersion? resolvedGame);
+            if (scope == EffectDataSubtypeScope.LegacySound &&
+                string.Equals(trimmed, "SoundGroup", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException($"EffectData subtype '{trimmed}' is not supported for {resolvedGame}.");
+            }
+
+            if (scope == EffectDataSubtypeScope.SoundGroup &&
+                string.Equals(trimmed, "Sound", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException($"EffectData subtype '{trimmed}' is not supported for {resolvedGame}.");
+            }
+
+            if (scope == EffectDataSubtypeScope.RawOnly &&
+                (string.Equals(trimmed, "Sound", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(trimmed, "SoundGroup", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new FormatException($"EffectData subtype '{trimmed}' is not supported for the selected games.");
+            }
+        }
+
+        return base.ConvertFrom(context, culture, value);
+    }
+
+    private static EffectDataSubtypeScope ResolveScope(ITypeDescriptorContext context, out GameVersion? resolvedGame)
+    {
+        resolvedGame = null;
+        if (context == null)
+            return EffectDataSubtypeScope.Unscoped;
+
+        object instance = context.Instance;
+        if (instance is object[] array)
+        {
+            bool hasLegacy = false;
+            bool hasSoundGroup = false;
+            GameVersion? firstGame = null;
+
+            for (int i = 0; i < array.Length; i++)
+            {
+                if (TryResolveGameFromItem(array[i], out GameVersion itemGame))
+                {
+                    firstGame ??= itemGame;
+                    if (EvilHopEffectDynamicSync.UsesLegacyAnimationTableSoundEffect(itemGame))
+                        hasLegacy = true;
+                    else
+                        hasSoundGroup = true;
+                }
+            }
+
+            if (hasLegacy && hasSoundGroup)
+                return EffectDataSubtypeScope.RawOnly;
+
+            if (hasLegacy)
+            {
+                resolvedGame = firstGame;
+                return EffectDataSubtypeScope.LegacySound;
+            }
+
+            if (hasSoundGroup)
+            {
+                resolvedGame = firstGame;
+                return EffectDataSubtypeScope.SoundGroup;
+            }
+        }
+        else if (TryResolveGameFromItem(instance, out GameVersion itemGame))
+        {
+            resolvedGame = itemGame;
+            return EvilHopEffectDynamicSync.UsesLegacyAnimationTableSoundEffect(itemGame)
+                ? EffectDataSubtypeScope.LegacySound
+                : EffectDataSubtypeScope.SoundGroup;
+        }
+
+        if (HasFallbackGameSource(instance, context))
+        {
+            GameVersion fallbackGame = CollectionEditorContextResolver.ResolveGameVersion(instance, context);
+            resolvedGame = fallbackGame;
+            return EvilHopEffectDynamicSync.UsesLegacyAnimationTableSoundEffect(fallbackGame)
+                ? EffectDataSubtypeScope.LegacySound
+                : EffectDataSubtypeScope.SoundGroup;
+        }
+
+        return EffectDataSubtypeScope.Unscoped;
+    }
+
+    private static bool TryResolveGameFromItem(object item, out GameVersion game)
+    {
+        if (item is DynamicTypeDescriptor dtd && dtd.FormatProfile != null)
+        {
+            game = dtd.FormatProfile.Game;
+            return true;
+        }
+
+        object target = MultiTargetEditorHelper.UnwrapSingle(item);
+        if (target is AssetHost host)
+        {
+            game = host.Game;
+            return true;
+        }
+
+        if (target is GenericAssetDataContainer container)
+        {
+            game = container.game;
+            return true;
+        }
+
+        if (target is ILinkContextProvider instanceContextProvider)
+        {
+            game = instanceContextProvider.GetLinkEditContext(null).Game;
+            return true;
+        }
+
+        game = default;
+        return false;
+    }
+
+    private static bool HasFallbackGameSource(object instance, IServiceProvider provider)
+    {
+        object target = MultiTargetEditorHelper.UnwrapTarget(instance);
+        if (target is AssetHost or GenericAssetDataContainer or ILinkContextProvider)
+            return true;
+
+        return provider?.GetService(typeof(ILinkContextProvider)) is ILinkContextProvider;
     }
 }
