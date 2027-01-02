@@ -2235,6 +2235,138 @@ public class EvilHopContainerAdapterTests : IDisposable
         }
     }
 
+    [Fact]
+    public void OverlappingAhdrSlicesExceedingDpakBoundsThrowInvalidDataException()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 9, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var payload = new byte[4096];
+        for (int i = 0; i < payload.Length; i++)
+            payload[i] = (byte)(i & 0xFF);
+
+        var firstAsset = new AssetRecord
+        {
+            AssetID = 0x10000001,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "FIRST_PORTAL",
+            Data = payload,
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2
+        };
+        var overlappingAsset = new AssetRecord
+        {
+            AssetID = 0x10000002,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "OVERLAPPING_PORTAL",
+            Data = [0x01, 0x02, 0x03, 0x04],
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [firstAsset, overlappingAsset],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [firstAsset.AssetID, overlappingAsset.AssetID], DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        int firstAhdr = FindAhdrIndex(saved, firstAsset.AssetID);
+        int overlappingAhdr = FindAhdrIndex(saved, overlappingAsset.AssetID);
+        Assert.True(firstAhdr >= 0, "Could not locate AHDR for firstAsset.");
+        Assert.True(overlappingAhdr >= 0, "Could not locate AHDR for overlappingAsset.");
+
+        // Point overlappingAsset's AHDR to the same 256-byte STRM/DPAK slice as firstAsset.
+        uint firstOffset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(firstAhdr + 16, 4));
+        uint firstSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(firstAhdr + 20, 4));
+        byte[] crafted = (byte[])saved.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(crafted.AsSpan(overlappingAhdr + 16, 4), firstOffset);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(crafted.AsSpan(overlappingAhdr + 20, 4), firstSize);
+
+        using var stream = new MemoryStream(crafted);
+        var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(stream));
+        Assert.Contains($"{overlappingAsset.AssetID:X8}", ex.Message);
+    }
+
+    [Fact]
+    public void MultipleZeroByteAssetsSharingOffsetZeroLoadNormally()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 9, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var empty1 = new AssetRecord
+        {
+            AssetID = 0x10000011,
+            AssetKind = new AssetKind(AssetType.Text),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "EMPTY_1",
+            Data = [],
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2
+        };
+        var empty2 = new AssetRecord
+        {
+            AssetID = 0x10000012,
+            AssetKind = new AssetKind(AssetType.Text),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "EMPTY_2",
+            Data = [],
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2
+        };
+        var empty3 = new AssetRecord
+        {
+            AssetID = 0x10000013,
+            AssetKind = new AssetKind(AssetType.Text),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "EMPTY_3",
+            Data = [],
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [empty1, empty2, empty3],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [empty1.AssetID, empty2.AssetID, empty3.AssetID], DebugValue = -1 }],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+        foreach (uint id in new[] { empty1.AssetID, empty2.AssetID, empty3.AssetID })
+        {
+            int ahdr = FindAhdrIndex(saved, id);
+            Assert.True(ahdr >= 0, $"Could not locate AHDR for {id:X8}.");
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(saved.AsSpan(ahdr + 16, 4), 0u);
+        }
+
+        using var stream = new MemoryStream(saved);
+        var loaded = adapter.Load(stream);
+        Assert.Equal(3, loaded.Assets.Count);
+        Assert.All(loaded.Assets, a => Assert.Empty(a.Data));
+    }
+
+    private static int FindAhdrIndex(byte[] archiveBytes, uint assetId)
+    {
+        for (int i = 0; i <= archiveBytes.Length - 24; i++)
+        {
+            if (archiveBytes[i] == (byte)'A' && archiveBytes[i + 1] == (byte)'H' && archiveBytes[i + 2] == (byte)'D' && archiveBytes[i + 3] == (byte)'R')
+            {
+                uint id = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(archiveBytes.AsSpan(i + 8, 4));
+                if (id == assetId)
+                    return i;
+            }
+        }
+
+        return -1;
+    }
+
     [Theory]
     [InlineData(GameVersion.Incredibles, Platform.PlayStation2)]
     [InlineData(GameVersion.TSSM, Platform.PlayStation2)]
@@ -2560,7 +2692,7 @@ public class EvilHopContainerAdapterTests : IDisposable
             hipb: new ArchiveHipbMetadata());
 
         byte[] mixedDetachedSaved = adapter.SaveToBytes(mixedDetachedContainer, includeHipb: false);
-        Assert.Equal(mixedDetachedSaved, mixedHostSaved);
+        Assert.Equal(ZeroPmodTimestamp(mixedDetachedSaved), ZeroPmodTimestamp(mixedHostSaved));
     }
 
     [Fact]
@@ -2980,5 +3112,27 @@ public class EvilHopContainerAdapterTests : IDisposable
         if (LegacyAssetNameTable.TryParse(ahdr.assetType.ToString(), out AssetKind kind))
             return kind.AssetType;
         throw new ArgumentOutOfRangeException(nameof(ahdr), ahdr.assetType, "Unsupported HipHopFile.AssetType.");
+    }
+
+    private static byte[] ZeroPmodTimestamp(byte[] archiveBytes)
+    {
+        byte[] copy = (byte[])archiveBytes.Clone();
+        // PMOD block: 4-byte tag 'P','M','O','D' + 4-byte length (4) + 4-byte Unix timestamp.
+        for (int i = 0; i <= copy.Length - 12; i++)
+        {
+            if (copy[i] == (byte)'P' &&
+                copy[i + 1] == (byte)'M' &&
+                copy[i + 2] == (byte)'O' &&
+                copy[i + 3] == (byte)'D')
+            {
+                copy[i + 8] = 0;
+                copy[i + 9] = 0;
+                copy[i + 10] = 0;
+                copy[i + 11] = 0;
+                break;
+            }
+        }
+
+        return copy;
     }
 }
