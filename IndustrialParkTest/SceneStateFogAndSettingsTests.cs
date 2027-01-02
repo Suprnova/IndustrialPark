@@ -4,6 +4,7 @@ using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using IndustrialPark.RenderData;
@@ -123,7 +124,7 @@ public class SceneStateFogAndSettingsTests
         Assert.Equal(SharpRenderer.defaultBackgroundColor, renderer.backgroundColor);
 
         // Previewing EvilHop FogAsset hosts updates renderer.ActiveFogState and backgroundColor.
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(firstHost, out var firstPreview));
+        Assert.True(AssetEditorSceneActions.TryCreateFogPreviewState(firstHost, out var firstPreview));
         Assert.Equal(expectedFirst, firstPreview);
 
         Assert.True(AssetEditorToolHelper.TryPreviewFog(firstHost, null, renderer));

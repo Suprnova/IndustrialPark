@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
@@ -37,25 +38,25 @@ public partial class InternalAssetEditor : InternalEditor
 
         SetAsset(assetHost);
 
-        if (AssetEditorActionCoordinator.CanSetupCam(assetHost))
+        if (AssetEditorCapabilityResolver.CanSetupCam(assetHost))
             SetupForCam();
         else if (asset is AssetCSN)
             SetupForCsn();
-        else if (AssetEditorActionCoordinator.CanSetupAddSelected(assetHost))
+        else if (AssetEditorCapabilityResolver.CanSetupAddSelected(assetHost))
             SetupForAddSelected();
-        else if (AssetEditorActionCoordinator.CanSetupScrp(assetHost))
+        else if (AssetEditorCapabilityResolver.CanSetupScrp(assetHost))
             SetupForScrp();
-        else if (AssetEditorActionCoordinator.CanSetupWire(assetHost))
+        else if (AssetEditorCapabilityResolver.CanSetupWire(assetHost))
             SetupForWire();
-        else if (AssetEditorActionCoordinator.CanSetupFog(assetHost))
+        else if (AssetEditorCapabilityResolver.CanSetupFog(assetHost))
             SetupForFog();
         else if (asset is AssetJSP_INFO)
             SetupForJSPInfo();
 
-        if (AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(assetHost))
+        if (AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(assetHost))
             SetupForCopyPasteTransformation();
 
-        if (AssetEditorActionCoordinator.CanSetupBakeScaleRot(assetHost))
+        if (AssetEditorCapabilityResolver.CanSetupBakeScaleRot(assetHost))
             SetupForBakeScaleRot();
 
         AddRow();

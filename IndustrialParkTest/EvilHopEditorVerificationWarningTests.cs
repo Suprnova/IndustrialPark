@@ -3,6 +3,7 @@ using EvilHop.Common;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -640,13 +641,13 @@ public class EvilHopEditorVerificationWarningTests
         {
             // 1 & 2: EvilHop TriggerAsset GetHostTransformation / SetHostTransformation for Box shape
             var boxTrigger = WaveCTestFixtures.CreateTriggerHost("BOX_TRIG", shape: TriggerAsset.Shape.Box);
-            Assert.Null(AssetEditorActionCoordinator.GetHostTransformation(boxTrigger));
-            AssetEditorActionCoordinator.SetHostTransformation(boxTrigger, new AssetTransformation());
+            Assert.Null(AssetTransformationCoordinator.Default.GetHostTransformation(boxTrigger));
+            AssetTransformationCoordinator.Default.SetHostTransformation(boxTrigger, new AssetTransformation());
 
             // Non-box trigger does NOT warn
             var sphereTrigger = WaveCTestFixtures.CreateTriggerHost("SPHERE_TRIG", shape: TriggerAsset.Shape.Sphere);
-            Assert.NotNull(AssetEditorActionCoordinator.GetHostTransformation(sphereTrigger));
-            AssetEditorActionCoordinator.SetHostTransformation(sphereTrigger, new AssetTransformation());
+            Assert.NotNull(AssetTransformationCoordinator.Default.GetHostTransformation(sphereTrigger));
+            AssetTransformationCoordinator.Default.SetHostTransformation(sphereTrigger, new AssetTransformation());
         });
 
         Assert.Equal(

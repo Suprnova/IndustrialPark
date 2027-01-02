@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -45,7 +46,7 @@ public static class AssetEditorToolHelper
         if (host == null || camera == null)
             return false;
 
-        return AssetEditorActionCoordinator.ApplyCameraViewPosition(host, camera.Position);
+        return AssetEditorSceneActions.ApplyCameraViewPosition(host, camera.Position);
     }
 
     internal static bool TryApplyCameraViewDirection(AssetHost host, SharpCamera camera)
@@ -53,7 +54,7 @@ public static class AssetEditorToolHelper
         if (host == null || camera == null)
             return false;
 
-        return AssetEditorActionCoordinator.ApplyCameraViewDirection(host, camera.Forward, camera.Up, camera.Right);
+        return AssetEditorSceneActions.ApplyCameraViewDirection(host, camera.Forward, camera.Up, camera.Right);
     }
 
     internal static bool TrySelectHostItems(AssetHost host, Action<List<uint>, bool> setSelectedAssets)
@@ -61,7 +62,7 @@ public static class AssetEditorToolHelper
         if (host == null || setSelectedAssets == null)
             return false;
 
-        setSelectedAssets(AssetEditorActionCoordinator.GetAddSelectedItems(host), false);
+        setSelectedAssets(EvilHopAddSelectedAdapter.GetItems(host), false);
         return true;
     }
 
@@ -70,7 +71,7 @@ public static class AssetEditorToolHelper
         if (host == null || selectedAssetIds == null)
             return false;
 
-        return AssetEditorActionCoordinator.AddSelectedItemsToHost(host, selectedAssetIds);
+        return EvilHopAddSelectedAdapter.AddItems(host, selectedAssetIds);
     }
 
     internal static bool TryPreviewFog(AssetHost host, Asset legacyAsset, SharpRenderer renderer)
@@ -78,7 +79,7 @@ public static class AssetEditorToolHelper
         if (renderer == null)
             return false;
 
-        if (AssetEditorActionCoordinator.TryCreateFogPreviewState(host, out var fogState))
+        if (AssetEditorSceneActions.TryCreateFogPreviewState(host, out var fogState))
         {
             renderer.ActiveFogState = fogState;
             return true;

@@ -3,6 +3,7 @@ using EvilHop.Common;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -523,7 +524,7 @@ public sealed class EditorUiThreadSnapshotTests
             JSP_AssetIDs = [jsp.assetID]
         };
 
-        bool prepared = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+        bool prepared = AssetTransferPreparationService.TryPrepareJspInfoGeneration(
             () => jspInfo,
             () => GameVersion.BFBB,
             () => Platform.GameCube,

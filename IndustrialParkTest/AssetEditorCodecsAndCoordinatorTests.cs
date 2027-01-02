@@ -3,6 +3,7 @@ using EvilHop.Common;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -467,18 +468,18 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
     #endregion
 
-    #region AssetEditorActionCoordinator
+    #region AssetEditor Domain Services
 
     [Fact]
     public void AssetEditorActionCoordinator_CapabilityPredicates_EvaluateEvilHopLegacyAndNullHosts()
     {
-        Assert.False(AssetEditorActionCoordinator.CanSetupCam(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupAddSelected(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupScrp(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupWire(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupFog(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(null));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupCam(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupAddSelected(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupScrp(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupWire(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupFog(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(null));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(null));
 
         // Legacy & EvilHop hosts
         var evilScrpHost = WaveBTestFixtures.CreateScriptHost("E_SCRP");
@@ -487,13 +488,13 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var evilTrigHost = AssetHost.FromEvilHop(new TriggerAsset { Id = new AssetId(12u), Name = "E_TRIG" }, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorActionCoordinator.CanSetupScrp(evilScrpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupFog(evilFogHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(evilMvptHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacySimpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupBakeScaleRot(legacySimpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilTrigHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilTrigHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupScrp(evilScrpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupFog(evilFogHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(evilMvptHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(legacySimpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(legacySimpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(evilTrigHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(evilTrigHost));
 
         // EvilHop hosts & exclusions
         var evilCamHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(1u), Name = "E_CAM" }, GameVersion.BFBB, Platform.GameCube);
@@ -503,13 +504,13 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var evilPickupHost = AssetHost.FromEvilHop(new PickupAsset { Id = new AssetId(4u), Name = "E_PKUP" }, GameVersion.BFBB, Platform.GameCube);
         var evilSimpHost = AssetHost.FromEvilHop(new SimpleObjectAsset { Id = new AssetId(5u), Name = "E_SIMP" }, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorActionCoordinator.CanSetupCam(evilCamHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupWire(evilWireHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilCamHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilVolHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilPlayerHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilPickupHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilSimpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCam(evilCamHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupWire(evilWireHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(evilCamHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(evilVolHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(evilPlayerHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(evilPickupHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(evilSimpHost));
     }
 
     [Fact]
@@ -520,9 +521,9 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         int evilNotifies = 0;
         evilCamHost.AssetPropertyChanged += _ => evilNotifies++;
 
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewPosition(evilCamHost, new Vector3(4f, 5f, 6f)));
+        Assert.True(AssetEditorSceneActions.ApplyCameraViewPosition(evilCamHost, new Vector3(4f, 5f, 6f)));
         Assert.Equal(new NumVector3(4f, 5f, 6f), evilCam.Position);
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewDirection(
+        Assert.True(AssetEditorSceneActions.ApplyCameraViewDirection(
             evilCamHost,
             new Vector3(0f, 0f, -1f),
             new Vector3(0f, 1f, 0f),
@@ -533,8 +534,8 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal(2, evilNotifies);
 
         var nonCamHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000002u), Name = "TIMR" }, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(AssetEditorActionCoordinator.ApplyCameraViewPosition(nonCamHost, Vector3.Zero));
-        Assert.False(AssetEditorActionCoordinator.ApplyCameraViewDirection(nonCamHost, Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX));
+        Assert.False(AssetEditorSceneActions.ApplyCameraViewPosition(nonCamHost, Vector3.Zero));
+        Assert.False(AssetEditorSceneActions.ApplyCameraViewDirection(nonCamHost, Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX));
     }
 
     [Fact]
@@ -550,14 +551,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         };
         var evilFogHost = AssetHost.FromEvilHop(evilFog, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(evilFogHost, out var state));
+        Assert.True(AssetEditorSceneActions.TryCreateFogPreviewState(evilFogHost, out var state));
         Assert.Equal(0x83000010u, state.AssetID);
         Assert.Equal(25f, state.StartDistance);
         Assert.Equal(250f, state.EndDistance);
 
-        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState((AssetHost)null, out _));
+        Assert.False(AssetEditorSceneActions.TryCreateFogPreviewState((AssetHost)null, out _));
         var nonFogHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000011u), Name = "NOT_FOG" }, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState(nonFogHost, out _));
+        Assert.False(AssetEditorSceneActions.TryCreateFogPreviewState(nonFogHost, out _));
     }
 
     [Fact]
@@ -573,14 +574,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             OuterRadius = 15f
         };
         var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
-        var sfxTransform = AssetEditorActionCoordinator.GetHostTransformation(sfxHost);
+        var sfxTransform = AssetTransformationCoordinator.Default.GetHostTransformation(sfxHost);
         Assert.NotNull(sfxTransform);
         Assert.Equal(5f, sfxTransform._scaleSfxMin);
         Assert.Equal(15f, sfxTransform._scaleSfxMax);
 
         var targetSfx = new SoundFXAsset { Id = new AssetId(0x83000021u), Name = "E_SFX_2" };
         var targetSfxHost = AssetHost.FromEvilHop(targetSfx, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetSfxHost, sfxTransform));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetSfxHost, sfxTransform));
         Assert.Equal(new NumVector3(1f, 2f, 3f), targetSfx.Position);
         Assert.Equal(5f, targetSfx.InnerRadius);
         Assert.Equal(15f, targetSfx.OuterRadius);
@@ -594,13 +595,13 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             ArenaRadius = 12.5f
         };
         var mvptHost = AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube);
-        var mvptTransform = AssetEditorActionCoordinator.GetHostTransformation(mvptHost);
+        var mvptTransform = AssetTransformationCoordinator.Default.GetHostTransformation(mvptHost);
         Assert.NotNull(mvptTransform);
         Assert.Equal(12.5f, mvptTransform._scaleSingle);
 
         var targetMvpt = new MovePointAsset { Id = new AssetId(0x83000023u), Name = "E_MVPT_2" };
         var targetMvptHost = AssetHost.FromEvilHop(targetMvpt, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetMvptHost, mvptTransform));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetMvptHost, mvptTransform));
         Assert.Equal(new NumVector3(9f, 8f, 7f), targetMvpt.Position);
         Assert.Equal(12.5f, targetMvpt.ArenaRadius);
 
@@ -621,7 +622,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             _scaleY = 6f,
             _scaleZ = 7f
         };
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(playerHost, pasteTransform));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(playerHost, pasteTransform));
         Assert.Equal(new NumVector3(11f, 22f, 33f), player.Position);
         Assert.Equal(new NumVector3(1f, 1f, 1f), player.Scale);
 
@@ -633,18 +634,18 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             ScaleZ = 4f
         };
         var legacySimpHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
-        var legacyTransform = AssetEditorActionCoordinator.GetHostTransformation(legacySimpHost);
+        var legacyTransform = AssetTransformationCoordinator.Default.GetHostTransformation(legacySimpHost);
         Assert.NotNull(legacyTransform);
         var targetLegacySimp = new AssetSIMP("L_SIMP_2", Vector3.Zero, AssetTemplate.Null);
         var targetLegacySimpHost = AssetHost.FromLegacy(targetLegacySimp, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetLegacySimpHost, legacyTransform));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetLegacySimpHost, legacyTransform));
         Assert.Equal(3f, (float)targetLegacySimp.PositionX);
         Assert.Equal(3f, (float)targetLegacySimp.ScaleY);
 
         // Null guards
-        Assert.Null(AssetEditorActionCoordinator.GetHostTransformation(null));
-        Assert.False(AssetEditorActionCoordinator.SetHostTransformation(null, pasteTransform));
-        Assert.False(AssetEditorActionCoordinator.SetHostTransformation(playerHost, null));
+        Assert.Null(AssetTransformationCoordinator.Default.GetHostTransformation(null));
+        Assert.False(AssetTransformationCoordinator.Default.SetHostTransformation(null, pasteTransform));
+        Assert.False(AssetTransformationCoordinator.Default.SetHostTransformation(playerHost, null));
     }
 
     [Fact]
@@ -661,20 +662,20 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         int evilNotifies = 0;
         evilSimpHost.AssetPropertyChanged += _ => evilNotifies++;
 
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeRotation(evilSimpHost, HeadlessArchiveHost.Instance));
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeScale(evilSimpHost, HeadlessArchiveHost.Instance));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeRotation(evilSimpHost, HeadlessArchiveHost.Instance));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeScale(evilSimpHost, HeadlessArchiveHost.Instance));
         Assert.Equal(2, evilNotifies);
 
         var legacySimp = new AssetSIMP("L_BAKE_SIMP", Vector3.Zero, AssetTemplate.Null);
         var legacySimpHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeRotation(legacySimpHost, HeadlessArchiveHost.Instance));
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeScale(legacySimpHost, HeadlessArchiveHost.Instance));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeRotation(legacySimpHost, HeadlessArchiveHost.Instance));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeScale(legacySimpHost, HeadlessArchiveHost.Instance));
 
         var nonEntityHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000031u), Name = "TIMR" }, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(AssetEditorActionCoordinator.ApplyHostBakeRotation(nonEntityHost, HeadlessArchiveHost.Instance));
-        Assert.False(AssetEditorActionCoordinator.ApplyHostBakeScale(nonEntityHost, HeadlessArchiveHost.Instance));
-        Assert.False(AssetEditorActionCoordinator.ApplyHostBakeRotation(null));
-        Assert.False(AssetEditorActionCoordinator.ApplyHostBakeScale(null));
+        Assert.False(AssetEditorSceneActions.ApplyHostBakeRotation(nonEntityHost, HeadlessArchiveHost.Instance));
+        Assert.False(AssetEditorSceneActions.ApplyHostBakeScale(nonEntityHost, HeadlessArchiveHost.Instance));
+        Assert.False(AssetEditorSceneActions.ApplyHostBakeRotation(null));
+        Assert.False(AssetEditorSceneActions.ApplyHostBakeScale(null));
     }
 
     #endregion

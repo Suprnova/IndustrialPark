@@ -3,7 +3,9 @@ using EvilHop.Common;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -15,20 +17,43 @@ using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
-[Collection("Asset reference display")]
 public sealed class AssetEditorActionCoordinatorTests
 {
-    private static void WithWarningNotifier(Action<string> notifier, Action action)
+    private sealed class FakeTransformAdapter(AssetHost host) : IAssetTransformAdapter
     {
-        var previous = AssetServices.WarningNotifier;
-        try
+        public AssetHost Host { get; } = host;
+        public uint AssetID => Host?.AssetID ?? 0u;
+        public bool IsPositionable => true;
+        public bool CanMove => true;
+        public bool CanRotate { get; set; } = true;
+        public bool CanScale { get; set; } = true;
+        public bool HasBoxBounds => false;
+        public bool IsCamera => false;
+        public bool IsUiAsset => false;
+        public bool IsMarker => false;
+        public bool SyncTriggerMinimumWithPosition => false;
+        public Vector3 Position { get; set; }
+        public Vector3 GetScaleGizmoPosition() => Position;
+        public Vector3 RotationEulerDegrees { get; set; }
+        public Matrix GetRotationMatrix() => Matrix.Identity;
+        public (Vector3 Forward, Vector3 Up, Vector3 Left) GetCameraOrientation() => (Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX);
+        public void ApplyCameraRotation(Vector3 forward, Vector3 up, Vector3 axis, float angleDegrees) { }
+        public Vector3 Scale { get; set; } = Vector3.One;
+        public (Vector3 Minimum, Vector3 Maximum) BoxBounds => (Vector3.Zero, Vector3.Zero);
+        public void SetBoxAxisBounds(GizmoType axis, float boundA, float boundB) { }
+        public void SetTriggerMinimumAxis(GizmoType axis, float value) { }
+        public void SetTriggerMinimum(Vector3 value) { }
+        public BoundingBox GetFallbackBoundingBox() => new(Vector3.Zero, Vector3.Zero);
+    }
+
+    private sealed class FakeTransformAdapterFactory(Func<AssetHost, IAssetTransformAdapter> create) : IAssetTransformAdapterFactory
+    {
+        public int CallCount { get; private set; }
+
+        public IAssetTransformAdapter CreateTransformAdapter(AssetHost host)
         {
-            AssetServices.WarningNotifier = notifier;
-            action();
-        }
-        finally
-        {
-            AssetServices.WarningNotifier = previous;
+            CallCount++;
+            return create(host);
         }
     }
 
@@ -59,22 +84,21 @@ public sealed class AssetEditorActionCoordinatorTests
         host.AssetPropertyChanged += _ => notifyCount++;
 
         var warnings = new List<string>();
-        WithWarningNotifier(warnings.Add, () =>
-        {
-            AssetTransformation copied = AssetEditorActionCoordinator.GetHostTransformation(host);
-            Assert.Null(copied);
+        var coordinator = new AssetTransformationCoordinator(DefaultAssetTransformAdapterFactory.Instance, warnings.Add);
 
-            var paste = new AssetTransformation
-            {
-                _positionX = 100f,
-                _positionY = 200f,
-                _positionZ = 300f,
-                _scaleSingle = 42f,
-                _scaleSfxMax = 84f
-            };
-            bool pasted = AssetEditorActionCoordinator.SetHostTransformation(host, paste);
-            Assert.False(pasted);
-        });
+        AssetTransformation copied = coordinator.GetHostTransformation(host);
+        Assert.Null(copied);
+
+        var paste = new AssetTransformation
+        {
+            _positionX = 100f,
+            _positionY = 200f,
+            _positionZ = 300f,
+            _scaleSingle = 42f,
+            _scaleSfxMax = 84f
+        };
+        bool pasted = coordinator.SetHostTransformation(host, paste);
+        Assert.False(pasted);
 
         Assert.Equal(
             [
@@ -86,6 +110,74 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.Equal(new NumVector3(1f, 2f, 3f), boxTrigger.Position);
         Assert.Equal(new NumVector3(-5f, -6f, -7f), boxTrigger.TriggerPosition0);
         Assert.Equal(new NumVector3(5f, 6f, 7f), boxTrigger.TriggerPosition1);
+    }
+
+    [Fact]
+    public void AssetTransformationCoordinator_InjectedFactory_DrivesCapabilityGetAndSetWithoutGlobalSingletons()
+    {
+        var host = AssetHost.FromEvilHop(
+            new SimpleObjectAsset { Id = new AssetId(0x61000002u), Name = "FAKE_FACTORY_SIMP" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        var fakeAdapter = new FakeTransformAdapter(host)
+        {
+            Position = new Vector3(10f, 20f, 30f),
+            RotationEulerDegrees = new Vector3(90f, 180f, 45f),
+            Scale = new Vector3(2f, 3f, 4f)
+        };
+        var warnings = new List<string>();
+        var factory = new FakeTransformAdapterFactory(h => ReferenceEquals(h, host) ? fakeAdapter : null);
+        var coordinator = new AssetTransformationCoordinator(factory, warnings.Add);
+
+        Assert.True(coordinator.CanSetupCopyPasteTransformation(host));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(host, coordinator));
+
+        AssetTransformation read = coordinator.GetHostTransformation(host);
+        Assert.NotNull(read);
+        Assert.Equal(10f, read._positionX);
+        Assert.Equal(20f, read._positionY);
+        Assert.Equal(30f, read._positionZ);
+        Assert.Equal(MathUtil.DegreesToRadians(90f), read._yaw, 4);
+        Assert.Equal(MathUtil.DegreesToRadians(180f), read._pitch, 4);
+        Assert.Equal(MathUtil.DegreesToRadians(45f), read._roll, 4);
+        Assert.Equal(2f, read._scaleX);
+        Assert.Equal(3f, read._scaleY);
+        Assert.Equal(4f, read._scaleZ);
+
+        var notifications = new List<bool>();
+        host.AssetPropertyChanged += notifications.Add;
+
+        var updated = new AssetTransformation
+        {
+            _positionX = -1f,
+            _positionY = -2f,
+            _positionZ = -3f,
+            _yaw = MathUtil.DegreesToRadians(30f),
+            _pitch = MathUtil.DegreesToRadians(60f),
+            _roll = MathUtil.DegreesToRadians(120f),
+            _scaleX = 5f,
+            _scaleY = 6f,
+            _scaleZ = 7f
+        };
+
+        Assert.True(coordinator.SetHostTransformation(host, updated));
+        Assert.Equal(new Vector3(-1f, -2f, -3f), fakeAdapter.Position);
+        Assert.Equal(30f, fakeAdapter.RotationEulerDegrees.X, 4);
+        Assert.Equal(60f, fakeAdapter.RotationEulerDegrees.Y, 4);
+        Assert.Equal(120f, fakeAdapter.RotationEulerDegrees.Z, 4);
+        Assert.Equal(new Vector3(5f, 6f, 7f), fakeAdapter.Scale);
+        Assert.Equal([true], notifications);
+        Assert.Equal(4, factory.CallCount);
+        Assert.Empty(warnings);
+
+        // Null adapter returned by factory disables capability, get, and set cleanly
+        var nullFactory = new FakeTransformAdapterFactory(_ => null);
+        var nullCoordinator = new AssetTransformationCoordinator(nullFactory, warnings.Add);
+        Assert.False(nullCoordinator.CanSetupCopyPasteTransformation(host));
+        Assert.Null(nullCoordinator.GetHostTransformation(host));
+        Assert.False(nullCoordinator.SetHostTransformation(host, updated));
+        Assert.Equal(3, nullFactory.CallCount);
     }
 
     [Theory]
@@ -104,7 +196,7 @@ public sealed class AssetEditorActionCoordinatorTests
         };
         var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
 
-        AssetTransformation copied = AssetEditorActionCoordinator.GetHostTransformation(sourceHost);
+        AssetTransformation copied = AssetTransformationCoordinator.Default.GetHostTransformation(sourceHost);
         Assert.NotNull(copied);
         Assert.Equal(10f, copied._positionX);
         Assert.Equal(20f, copied._positionY);
@@ -130,7 +222,7 @@ public sealed class AssetEditorActionCoordinatorTests
         var notifications = new List<bool>();
         targetHost.AssetPropertyChanged += notifications.Add;
 
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetHost, copied));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetHost, copied));
         Assert.Equal([true], notifications);
         Assert.Equal(new NumVector3(10f, 20f, 30f), target.Position);
         Assert.Equal(new NumVector3(10f, 20f, 30f), target.TriggerPosition0);
@@ -155,7 +247,7 @@ public sealed class AssetEditorActionCoordinatorTests
         };
         var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
 
-        AssetTransformation copied = AssetEditorActionCoordinator.GetHostTransformation(sourceHost);
+        AssetTransformation copied = AssetTransformationCoordinator.Default.GetHostTransformation(sourceHost);
         Assert.NotNull(copied);
         Assert.Equal(-3f, copied._positionX);
         Assert.Equal(4f, copied._positionY);
@@ -181,7 +273,7 @@ public sealed class AssetEditorActionCoordinatorTests
         var notifications = new List<bool>();
         targetHost.AssetPropertyChanged += notifications.Add;
 
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetHost, copied));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetHost, copied));
         Assert.Equal([true], notifications);
         Assert.Equal(new NumVector3(-3f, 4f, -5f), target.Position);
         Assert.Equal(new NumVector3(-3f, 4f, -5f), target.TriggerPosition0);
@@ -200,7 +292,7 @@ public sealed class AssetEditorActionCoordinatorTests
         };
         var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
 
-        AssetTransformation copied = AssetEditorActionCoordinator.GetHostTransformation(sourceHost);
+        AssetTransformation copied = AssetTransformationCoordinator.Default.GetHostTransformation(sourceHost);
         Assert.NotNull(copied);
         Assert.Equal(3f, copied._positionX);
         Assert.Equal(6f, copied._positionY);
@@ -224,7 +316,7 @@ public sealed class AssetEditorActionCoordinatorTests
         var notifications = new List<bool>();
         targetHost.AssetPropertyChanged += notifications.Add;
 
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetHost, copied));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetHost, copied));
         Assert.Equal([true], notifications);
         Assert.Equal(new NumVector3(3f, 6f, 9f), target.Position);
         Assert.Equal(18.5f, target.Radius);
@@ -243,7 +335,7 @@ public sealed class AssetEditorActionCoordinatorTests
         };
         var host = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
 
-        AssetTransformation copied = AssetEditorActionCoordinator.GetHostTransformation(host);
+        AssetTransformation copied = AssetTransformationCoordinator.Default.GetHostTransformation(host);
         Assert.NotNull(copied);
         Assert.Equal(2f, copied._positionX);
         Assert.Equal(4f, copied._positionY);
@@ -289,7 +381,7 @@ public sealed class AssetEditorActionCoordinatorTests
             _positionZ = 56f
         };
 
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(teleportHost, paste));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(teleportHost, paste));
         Assert.Equal(new NumVector3(12f, 34f, 56f), marker.Position);
         Assert.True(markerHost.IsInvisible);
         Assert.Equal([true], teleportNotifications);
@@ -330,8 +422,8 @@ public sealed class AssetEditorActionCoordinatorTests
             _positionZ = 9f
         };
 
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(zeroHost, paste));
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(missingHost, paste));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(zeroHost, paste));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(missingHost, paste));
         Assert.Equal([true], zeroNotifications);
         Assert.Equal([true], missingNotifications);
     }
@@ -394,7 +486,7 @@ public sealed class AssetEditorActionCoordinatorTests
     {
         AssetCSN csn = CreateSyntheticCutscene("GUARD_CSN");
 
-        bool gcOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool gcOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => csn,
             () => Platform.GameCube,
             out CutsceneExportInput gcInput,
@@ -408,7 +500,7 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.NotNull(gcInput.Snapshot);
         Assert.Single(gcInput.Snapshot.Entries);
 
-        bool xboxOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool xboxOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => csn,
             () => Platform.Xbox,
             out CutsceneExportInput xboxInput,
@@ -419,7 +511,7 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.Equal(Endianness.Little, xboxInput.Endianness);
 
         // Null asset is captured cleanly
-        bool nullAssetOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool nullAssetOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => null,
             () => Platform.GameCube,
             out _,
@@ -429,7 +521,7 @@ public sealed class AssetEditorActionCoordinatorTests
 
         // Null archive is captured cleanly
         Archive detachedArchive = null;
-        bool nullArchiveOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool nullArchiveOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => csn,
             () => detachedArchive?.Platform,
             out _,
@@ -438,7 +530,7 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.IsType<InvalidOperationException>(nullArchiveError);
 
         // Null platform is captured cleanly
-        bool nullPlatformOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool nullPlatformOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => csn,
             () => null,
             out _,
@@ -447,7 +539,7 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.IsType<InvalidOperationException>(nullPlatformError);
 
         // Exceptions during getter invocation are captured cleanly
-        bool throwingOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        bool throwingOk = AssetTransferPreparationService.TryPrepareCutsceneExport(
             () => csn,
             () => throw new ObjectDisposedException("Archive"),
             out _,
@@ -460,13 +552,13 @@ public sealed class AssetEditorActionCoordinatorTests
     public void TryCopyAndPasteHostTransformation_RoundTripsAndGuardsFailures()
     {
         // Null hosts are rejected without invoking clipboard delegates or setting errors
-        Assert.False(AssetEditorActionCoordinator.TryCopyHostTransformation(
+        Assert.False(AssetTransformationCoordinator.Default.TryCopyHostTransformation(
             null,
             _ => Assert.Fail("Clipboard writer should not be called for null host"),
             out Exception copyNullError));
         Assert.Null(copyNullError);
 
-        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+        Assert.False(AssetTransformationCoordinator.Default.TryPasteHostTransformation(
             null,
             () =>
             {
@@ -487,7 +579,7 @@ public sealed class AssetEditorActionCoordinatorTests
         var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
 
         string clipboardBuffer = null;
-        Assert.True(AssetEditorActionCoordinator.TryCopyHostTransformation(
+        Assert.True(AssetTransformationCoordinator.Default.TryCopyHostTransformation(
             sourceHost,
             text => clipboardBuffer = text,
             out Exception copyError));
@@ -503,7 +595,7 @@ public sealed class AssetEditorActionCoordinatorTests
         };
         var targetHost = AssetHost.FromEvilHop(target, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorActionCoordinator.TryPasteHostTransformation(
+        Assert.True(AssetTransformationCoordinator.Default.TryPasteHostTransformation(
             targetHost,
             () => clipboardBuffer,
             out Exception pasteError));
@@ -512,7 +604,7 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.Equal(15.25f, target.Radius);
 
         // Clipboard writer failure is captured cleanly
-        Assert.False(AssetEditorActionCoordinator.TryCopyHostTransformation(
+        Assert.False(AssetTransformationCoordinator.Default.TryCopyHostTransformation(
             sourceHost,
             _ => throw new InvalidOperationException("Clipboard locked"),
             out Exception writeFailError));
@@ -522,7 +614,7 @@ public sealed class AssetEditorActionCoordinatorTests
         // Empty, null, and malformed JSON are captured cleanly
         foreach (string badPayload in new[] { null, "", "   ", "null", "{invalid-json" })
         {
-            Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+            Assert.False(AssetTransformationCoordinator.Default.TryPasteHostTransformation(
                 targetHost,
                 () => badPayload,
                 out Exception badPayloadError));
@@ -530,7 +622,7 @@ public sealed class AssetEditorActionCoordinatorTests
         }
 
         // Clipboard reader failure is captured cleanly
-        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+        Assert.False(AssetTransformationCoordinator.Default.TryPasteHostTransformation(
             targetHost,
             () => throw new InvalidOperationException("Clipboard unavailable"),
             out Exception readFailError));
@@ -539,7 +631,7 @@ public sealed class AssetEditorActionCoordinatorTests
 
         // Host mutation exception during SetHostTransformation is captured in the same try/catch
         targetHost.AssetPropertyChanged += _ => throw new InvalidOperationException("Host update failed");
-        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+        Assert.False(AssetTransformationCoordinator.Default.TryPasteHostTransformation(
             targetHost,
             () => clipboardBuffer,
             out Exception hostMutationError));
