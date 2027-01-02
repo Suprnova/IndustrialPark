@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.IO;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.Other;
 
@@ -88,25 +89,32 @@ namespace IndustrialPark.Assets
             ScaleY = reader.ReadSingle();
             ScaleZ = reader.ReadSingle();
 
-            var keyFrames = new List<AssetANIM_KeyFrame>();
-            for (int i = 0; i < keyCount; i++)
-                keyFrames.Add(new AssetANIM_KeyFrame(reader));
-            KeyFrames = keyFrames.ToArray();
+            int validatedKeyCount = reader.RequireEntries(keyCount, 16);
+            int offsetRowCount = timeCount > 0 ? timeCount - 1 : 0;
+            long totalRequiredBytes = (long)validatedKeyCount * 16
+                + (long)timeCount * sizeof(float)
+                + (long)offsetRowCount * BoneCount * sizeof(short);
+            long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (totalRequiredBytes > remaining)
+                throw new InvalidDataException($"The animation declares {totalRequiredBytes} bytes of data, but only {remaining} bytes are left.");
 
-            var times = new List<AssetSingle>();
-            for (int i = 0; i < timeCount; i++)
-                times.Add(reader.ReadSingle());
-            Times = times.ToArray();
+            KeyFrames = new AssetANIM_KeyFrame[validatedKeyCount];
+            for (int i = 0; i < KeyFrames.Length; i++)
+                KeyFrames[i] = new AssetANIM_KeyFrame(reader);
 
-            var offsets = new List<short[]>();
-            for (int i = 0; i < timeCount - 1; i++)
+            Times = new AssetSingle[reader.RequireEntries(timeCount, sizeof(float))];
+            for (int i = 0; i < Times.Length; i++)
+                Times[i] = reader.ReadSingle();
+
+            int validatedOffsetRows = reader.RequireEntries(offsetRowCount, BoneCount * sizeof(short));
+            Offsets = new short[validatedOffsetRows][];
+            for (int i = 0; i < Offsets.Length; i++)
             {
-                var offset = new List<short>();
+                short[] offset = new short[BoneCount];
                 for (int j = 0; j < BoneCount; j++)
-                    offset.Add(reader.ReadInt16());
-                offsets.Add(offset.ToArray());
+                    offset[j] = reader.ReadInt16();
+                Offsets[i] = offset;
             }
-            Offsets = offsets.ToArray();
         }
 
         public override bool HasReference(uint assetID) => false;

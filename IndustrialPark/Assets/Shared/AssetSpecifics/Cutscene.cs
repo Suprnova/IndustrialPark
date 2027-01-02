@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -134,10 +135,12 @@ namespace IndustrialPark.Assets
                     throw new InvalidDataException($"Cutscene data size {chunkSize} exceeds remaining payload budget {remainingPayloadBudget}.");
 
                 remainingPayloadBudget -= chunkSize;
-                reader.BaseStream.Position = dataStart;
-                Data = ReadCutsceneData(reader, chunkSize);
-                if (reader.BaseStream.Position > chunkEnd)
-                    throw new InvalidDataException($"Cutscene data read past chunk end {chunkEnd}.");
+                using (var slice = new BoundedReadStream(reader.BaseStream, dataStart, chunkSize))
+                using (var payloadReader = EndianIO.CreateReader(slice, reader.Endianness, leaveOpen: true))
+                {
+                    Data = ReadCutsceneData(payloadReader, chunkSize);
+                }
+                reader.BaseStream.Position = dataStart + chunkSize;
                 return;
             }
             else if (chunkSize == 0 && fileOffset == 0)
@@ -161,9 +164,105 @@ namespace IndustrialPark.Assets
             remainingPayloadBudget -= chunkSize;
 
             var pos = reader.BaseStream.Position;
-            reader.BaseStream.Position = fileOffset;
-            Data = ReadCutsceneData(reader, chunkSize);
-            reader.BaseStream.Position = pos;
+            try
+            {
+                using var slice = new BoundedReadStream(reader.BaseStream, fileOffset, chunkSize);
+                using var payloadReader = EndianIO.CreateReader(slice, reader.Endianness, leaveOpen: true);
+                Data = ReadCutsceneData(payloadReader, chunkSize);
+            }
+            finally
+            {
+                reader.BaseStream.Position = pos;
+            }
+        }
+
+        private sealed class BoundedReadStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly long _offset;
+            private readonly long _length;
+            private long _position;
+
+            public BoundedReadStream(Stream inner, long offset, long length)
+            {
+                _inner = inner;
+                _offset = offset;
+                _length = length;
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => _length;
+
+            public override long Position
+            {
+                get => _position;
+                set
+                {
+                    ArgumentOutOfRangeException.ThrowIfNegative(value);
+                    _position = value;
+                }
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                long remaining = _length - _position;
+                if (remaining <= 0)
+                    return 0;
+
+                int toRead = (int)Math.Min(count, remaining);
+                _inner.Position = _offset + _position;
+                int bytesRead = _inner.Read(buffer, offset, toRead);
+                _position += bytesRead;
+                return bytesRead;
+            }
+
+            public override int Read(Span<byte> buffer)
+            {
+                long remaining = _length - _position;
+                if (remaining <= 0)
+                    return 0;
+
+                int toRead = (int)Math.Min(buffer.Length, remaining);
+                _inner.Position = _offset + _position;
+                int bytesRead = _inner.Read(buffer.Slice(0, toRead));
+                _position += bytesRead;
+                return bytesRead;
+            }
+
+            public override int ReadByte()
+            {
+                if (_position >= _length)
+                    return -1;
+
+                _inner.Position = _offset + _position;
+                int value = _inner.ReadByte();
+                if (value >= 0)
+                    _position++;
+                return value;
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                long target = origin switch
+                {
+                    SeekOrigin.Begin => offset,
+                    SeekOrigin.Current => _position + offset,
+                    SeekOrigin.End => _length + offset,
+                    _ => throw new ArgumentOutOfRangeException(nameof(origin))
+                };
+
+                if (target < 0)
+                    throw new IOException("Attempted to seek before the beginning of the stream.");
+
+                _position = target;
+                return _position;
+            }
+
+            public override void Flush() => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
         /// <summary>
@@ -434,7 +533,13 @@ namespace IndustrialPark.Assets
         /// </summary>
         internal static bool Fills(EndianReader reader, int chunkSize)
         {
+            if (chunkSize < sizeof(uint))
+                return false;
+
             long start = reader.BaseStream.Position;
+            if (reader.BaseStream.Length - start < sizeof(uint))
+                return false;
+
             uint numFrames = reader.ReadUInt32();
             reader.BaseStream.Position = start;
             return chunkSize == sizeof(uint) + numFrames * (long)FrameSize;

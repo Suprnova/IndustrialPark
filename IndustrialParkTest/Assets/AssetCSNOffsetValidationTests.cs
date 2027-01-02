@@ -3,6 +3,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -320,6 +321,274 @@ public class AssetCSNOffsetValidationTests
         Assert.Equal(expected, csn.Serialize(Endianness.Big));
     }
 
+    [Theory]
+    [InlineData(CutsceneDataType.Animation, 0)]
+    [InlineData(CutsceneDataType.Animation, 16)]
+    [InlineData(CutsceneDataType.Animation, 44)]
+    [InlineData(CutsceneDataType.Camera, 0)]
+    [InlineData(CutsceneDataType.Camera, 16)]
+    [InlineData(CutsceneDataType.Camera, 20)]
+    public void AssetCSN_TopLevelCraftedChunkSizePointingToSharedPayload_ThrowsWithBoundedAllocation(
+        CutsceneDataType dataType,
+        int declaredChunkSize)
+    {
+        // 16 KB CSN buffer with 512 entries pointing to a single shared payload at 0x2200.
+        // Without bounded payload readers, chunkSize=0 or tiny chunkSize bypasses remainingPayloadBudget
+        // and reads/allocates up to the full shared payload per entry.
+        const int bufferSize = 16384;
+        const uint numData = 512;
+        const uint sharedPayloadOffset = 0x2200;
+
+        byte[] buffer = new byte[bufferSize];
+        WriteV1Header(buffer, numData: numData, numTime: 0);
+
+        for (int i = 0; i < numData; i++)
+        {
+            int offset = BaseHeaderSize + i * EntryHeaderSize;
+            BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset, 4), (uint)dataType);
+            BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset + 4, 4), (uint)(i + 1));
+            BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(offset + 8, 4), declaredChunkSize);
+            BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset + 12, 4), sharedPayloadOffset);
+        }
+
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(BaseHeaderSize + (int)numData * EntryHeaderSize, 4), (uint)bufferSize);
+
+        WriteLargeSharedPayload(buffer, (int)sharedPayloadOffset, dataType);
+
+        var record = CreateAssetRecord($"CraftedCSN_TopLevel_{dataType}_{declaredChunkSize}", buffer);
+
+        AssertThrowsInvalidDataOrEndOfStreamWithBoundedAllocation(() =>
+        {
+            using var reader = EndianIO.CreateReader(buffer, Platform.GameCube);
+            _ = new AssetCSN(record, reader);
+        });
+    }
+
+    [Theory]
+    [InlineData(CutsceneDataType.Animation, 0)]
+    [InlineData(CutsceneDataType.Animation, 16)]
+    [InlineData(CutsceneDataType.Animation, 44)]
+    [InlineData(CutsceneDataType.Camera, 0)]
+    [InlineData(CutsceneDataType.Camera, 16)]
+    [InlineData(CutsceneDataType.Camera, 20)]
+    public void AssetCSN_TimeChunkCraftedChunkSizePointingToSharedPayload_ThrowsWithBoundedAllocation(
+        CutsceneDataType dataType,
+        int declaredChunkSize)
+    {
+        // 16 KB CSN buffer with a single TimeChunk containing 256 entries whose relative fileOffset
+        // points to a shared payload later in the same TimeChunk, with chunkSize=0 or tiny chunkSize.
+        const int bufferSize = 16384;
+        const int chunkStart = 0x800;
+        const uint numEntries = 256;
+        const int sharedPayloadOffset = 0x2000;
+
+        byte[] buffer = new byte[bufferSize];
+        WriteV1Header(buffer, numData: 0, numTime: 1);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(BaseHeaderSize, 4), chunkStart);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(BaseHeaderSize + 4, 4), (uint)bufferSize);
+
+        // TimeChunk header at 0x800
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(chunkStart + 8, 4), numEntries);
+
+        // Entry 0 header at 0x810..0x820; relative offset points to sharedPayloadOffset
+        int entryHeaderOffset = chunkStart + ChunkHeaderSize;
+        uint relativeOffset = (uint)(sharedPayloadOffset - (entryHeaderOffset + EntryHeaderSize));
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(entryHeaderOffset, 4), (uint)dataType);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(entryHeaderOffset + 4, 4), 1u);
+        BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(entryHeaderOffset + 8, 4), declaredChunkSize);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(entryHeaderOffset + 12, 4), relativeOffset);
+
+        WriteLargeSharedPayload(buffer, sharedPayloadOffset, dataType);
+
+        var record = CreateAssetRecord($"CraftedCSN_TimeChunk_{dataType}_{declaredChunkSize}", buffer);
+
+        AssertThrowsInvalidDataOrEndOfStreamWithBoundedAllocation(() =>
+        {
+            using var reader = EndianIO.CreateReader(buffer, Platform.GameCube);
+            _ = new AssetCSN(record, reader);
+        });
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void CutsceneDataCamera_Fills_ShortChunkSize_ReturnsFalseWithoutReading(int chunkSize)
+    {
+        byte[] buffer = new byte[chunkSize];
+        using var reader = EndianIO.CreateReader(buffer, Platform.GameCube);
+
+        Assert.False(CutsceneDataCamera.Fills(reader, chunkSize));
+        Assert.Equal(0, reader.BaseStream.Position);
+    }
+
+    [Theory]
+    [InlineData(100000u, (ushort)1, (ushort)1)]   // excessive keyCount
+    [InlineData(0u, (ushort)10000, (ushort)1)]    // excessive timeCount
+    [InlineData(0u, (ushort)10, (ushort)10000)]   // excessive offset count (timeCount - 1) * boneCount
+    public void Skb1AnimationData_ReadAnim_ExcessiveCounts_ThrowsInvalidDataExceptionWithBoundedAllocation(
+        uint keyCount,
+        ushort timeCount,
+        ushort boneCount)
+    {
+        byte[] buffer = new byte[28];
+        buffer[0] = (byte)'1';
+        buffer[1] = (byte)'B';
+        buffer[2] = (byte)'K';
+        buffer[3] = (byte)'S';
+        BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(8, 2), boneCount);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(10, 2), timeCount);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(12, 4), keyCount);
+
+        AssertThrowsInvalidDataWithBoundedAllocation(() =>
+        {
+            using var reader = EndianIO.CreateReader(buffer, Platform.GameCube);
+            _ = new Skb1AnimationData(reader);
+        });
+    }
+
+    [Fact]
+    public void AssetCSN_TopLevelAnimationAndCameraScoobyWithTrailingUnknownBytes_ParsesAndRoundTrips()
+    {
+        byte[] animPayload = CreateValidAnimationPayload([0xAA, 0xBB, 0xCC]);
+        byte[] cameraPayload = CreateValidCameraScoobyPayload([0xDE, 0xAD]);
+
+        const int numData = 3;
+        int headerSize = BaseHeaderSize + numData * EntryHeaderSize + 4;
+
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.WriteMagic("CTSN");
+        writer.Write(0x12345678u);
+        writer.Write(numData);
+        writer.Write(0); // numTime
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(headerSize);
+        writer.Write(new byte[BaseHeaderSize - (int)writer.BaseStream.Position]);
+
+        // Entry 0: empty entry (chunkSize == 0 && fileOffset == 0)
+        writer.Write((uint)CutsceneDataType.Animation);
+        writer.Write(0x11111111u);
+        writer.Write(0);
+        writer.Write(0);
+
+        // Entry 1: Animation with trailing UnknownBytes at 0x800
+        writer.Write((uint)CutsceneDataType.Animation);
+        writer.Write(0x22222222u);
+        writer.Write(animPayload.Length);
+        writer.Write(SectorSize);
+
+        // Entry 2: CameraScooby with trailing UnknownBytes at 0x1000
+        writer.Write((uint)CutsceneDataType.Camera);
+        writer.Write(0x33333333u);
+        writer.Write(cameraPayload.Length);
+        writer.Write(SectorSize * 2);
+
+        // timeChunksEnd
+        writer.Write(SectorSize * 3);
+
+        // Pad header to 0x800
+        writer.Write(new byte[SectorSize - headerSize]);
+
+        // Write Entry 1 payload and pad to 0x1000
+        writer.Write(animPayload);
+        writer.Write(new byte[SectorSize - animPayload.Length]);
+
+        // Write Entry 2 payload and pad to 0x1800
+        writer.Write(cameraPayload);
+        writer.Write(new byte[SectorSize - cameraPayload.Length]);
+
+        byte[] expected = writer.ToArray();
+        var record = CreateAssetRecord("ValidCSN_TrailingUnknownBytes", expected);
+        using var reader = EndianIO.CreateReader(expected, Platform.GameCube);
+        var csn = new AssetCSN(record, reader);
+
+        Assert.Equal(3, csn.CutsceneData.Length);
+        Assert.Empty(Assert.IsType<CutsceneDataGeneric>(csn.CutsceneData[0].Data).Data);
+
+        var anim = Assert.IsType<CutsceneDataAnimation>(csn.CutsceneData[1].Data);
+        Assert.Equal(new byte[] { 0xAA, 0xBB, 0xCC }, anim.UnknownBytes);
+        Assert.Single(anim.Animation.KeyFrames);
+
+        var camera = Assert.IsType<CutsceneDataCameraScooby>(csn.CutsceneData[2].Data);
+        Assert.Equal(new byte[] { 0xDE, 0xAD }, camera.UnknownBytes);
+        Assert.Single(camera.Frames);
+        Assert.Single(camera.Animation.KeyFrames);
+
+        Assert.Equal(expected, csn.Serialize(Endianness.Big));
+    }
+
+    private static void WriteLargeSharedPayload(byte[] buffer, int offset, CutsceneDataType dataType)
+    {
+        if (dataType == CutsceneDataType.Animation)
+        {
+            // CutsceneDataAnimation: 16-byte header + SKB1 header declaring 400 keyframes (6400 bytes)
+            int skb1 = offset + 16;
+            buffer[skb1 + 0] = (byte)'1';
+            buffer[skb1 + 1] = (byte)'B';
+            buffer[skb1 + 2] = (byte)'K';
+            buffer[skb1 + 3] = (byte)'S';
+            BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(skb1 + 8, 2), 1);    // BoneCount
+            BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(skb1 + 10, 2), 1);   // timeCount
+            BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(skb1 + 12, 4), 400); // keyCount
+        }
+        else if (dataType == CutsceneDataType.Camera)
+        {
+            // CutsceneDataCameraScooby: 16-byte header + numFrames = 800 (6400 bytes) + SKB1 header
+            BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset + 16, 4), 800u);
+            int skb1 = offset + 20 + 800 * 8;
+            if (skb1 + 28 <= buffer.Length)
+            {
+                buffer[skb1 + 0] = (byte)'1';
+                buffer[skb1 + 1] = (byte)'B';
+                buffer[skb1 + 2] = (byte)'K';
+                buffer[skb1 + 3] = (byte)'S';
+            }
+        }
+    }
+
+    private static byte[] CreateValidAnimationPayload(byte[] trailingUnknownBytes)
+    {
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.Write(0u);
+        writer.Write(1.0f);
+        writer.Write(2.0f);
+        writer.Write(3.0f);
+        WriteMinimalSkb1(writer);
+        writer.Write(trailingUnknownBytes);
+        return writer.ToArray();
+    }
+
+    private static byte[] CreateValidCameraScoobyPayload(byte[] trailingUnknownBytes)
+    {
+        using var writer = EndianIO.CreateWriter(Endianness.Big);
+        writer.Write(0u);
+        writer.Write(1.0f);
+        writer.Write(2.0f);
+        writer.Write(3.0f);
+        writer.Write(1u); // numFrames
+        writer.Write(33.0f);
+        writer.Write(0.0f);
+        WriteMinimalSkb1(writer);
+        writer.Write(trailingUnknownBytes);
+        return writer.ToArray();
+    }
+
+    private static void WriteMinimalSkb1(EndianWriter writer)
+    {
+        writer.WriteMagic("SKB1");
+        writer.Write(0u);          // Flags
+        writer.Write((ushort)1);   // BoneCount
+        writer.Write((ushort)1);   // timeCount
+        writer.Write(1u);          // keyCount
+        writer.Write(1.0f);        // ScaleX
+        writer.Write(1.0f);        // ScaleY
+        writer.Write(1.0f);        // ScaleZ
+        writer.Write(new byte[16]); // 1 keyframe
+        writer.Write(0.0f);        // 1 time
+    }
+
     private static void WriteV1Header(byte[] buffer, uint numData, uint numTime)
     {
         buffer[0] = (byte)'C';
@@ -354,6 +623,24 @@ public class AssetCSNOffsetValidationTests
         long before = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.Throws<InvalidDataException>(parse);
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, MaxAllowedCraftedAllocationBytes);
+    }
+
+    private static void AssertThrowsInvalidDataOrEndOfStreamWithBoundedAllocation(Action parse)
+    {
+        // Warm up JIT and static initializers before measuring steady-state allocation.
+        Exception? warmup = Record.Exception(parse);
+        Assert.True(
+            warmup is InvalidDataException or EndOfStreamException,
+            $"Expected InvalidDataException or EndOfStreamException, got {warmup?.GetType().FullName ?? "null"}.");
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        Exception? actual = Record.Exception(parse);
+        Assert.True(
+            actual is InvalidDataException or EndOfStreamException,
+            $"Expected InvalidDataException or EndOfStreamException, got {actual?.GetType().FullName ?? "null"}.");
 
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, MaxAllowedCraftedAllocationBytes);
     }
