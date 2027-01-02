@@ -480,6 +480,7 @@ public sealed class WarpRandomizerOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SetWarpNames_2000Warps_AllocationInvariant_StaysSubQuadratic()
     {
         const int warpCount = 2000;
@@ -519,6 +520,7 @@ public sealed class WarpRandomizerOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_500And2000Warps_MeasuresRuntimeAndAllocations()
     {
         foreach (int size in new[] { 500, 2000 })
@@ -659,6 +661,7 @@ public sealed class WarpRandomizerOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void WarpSkipRules_HotPaths_AllocateZeroBytes()
     {
         var toSkip = new List<string> { null, "", "hb00", "mnu3", "b001" };

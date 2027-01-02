@@ -435,6 +435,7 @@ public class LayerRepositoryTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void GetLayerFromAssetID_ZeroManagedAllocationsAcross5000Assets()
     {
         const int layerCount = 10;

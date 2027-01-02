@@ -1128,6 +1128,7 @@ public class BspIoTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void WriteBSPtoOBJ_NonNative10kVertices_StaysWithinAllocationBudget()
     {
         const int vertexCount = 10_000;
@@ -1183,6 +1184,7 @@ public class BspIoTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void WriteBSPtoOBJ_NativeGameCube1000Strips_StaysWithinAllocationBudget()
     {
         const int stripCount = 1_000;

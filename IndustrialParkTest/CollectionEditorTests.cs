@@ -511,6 +511,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void RemoveItems_Unfiltered5000_AllocatesUnder64KB()
     {
         const int count = 5000;
@@ -550,6 +551,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReorderItems_FiftyStepsAt2000With100Selected_AllocatesUnder256KB()
     {
         const int count = 2000;
@@ -584,6 +586,7 @@ public class CollectionEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void RemoveItems_Filtered5000_AvoidsPerItemQueueAllocations()
     {
         const int count = 5000;
@@ -612,7 +615,8 @@ public class CollectionEditorTests(ITestOutputHelper output)
             $"Filtered RemoveItems(N={count}) allocated {allocated:N0} bytes (limit: {384 * 1024:N0}).");
     }
 
-    [Fact(Skip = "Opt-in headless microbenchmark; remove Skip to run locally when profiling.")]
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void Microbenchmark_RemoveItems_AndReorderItems()
     {
         const int trials = 5;

@@ -385,6 +385,7 @@ public class SaveFileSceneTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SceneFieldWriteToAllocatesZeroBytesAfterWarmup()
     {
         var types = new[] { DataType.Bit1, DataType.Bit7, DataType.U8, DataType.U16, DataType.S16, DataType.U32, DataType.Float };
@@ -476,6 +477,7 @@ public class SaveFileSceneTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void BitReaderSequentialReadsAndStaticHelpersAvoidArrayAllocations()
     {
         byte[] data = CreateDeterministicBytes(480, seed: 9001);

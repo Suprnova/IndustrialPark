@@ -90,16 +90,14 @@ public class RenderWareMeshAssemblyOptimizationTests
         Assert.Equal(stripFromArray, stripFromSpan);
         Assert.True(stripFromSpan.Capacity >= stripIndices.Length - 2);
 
-        // Passing CollectionsMarshal.AsSpan(List<int>) directly allocates zero bytes into a pre-sized target.
+        // Passing CollectionsMarshal.AsSpan(List<int>) directly produces identical triangles into a pre-sized target.
         var sourceList = new List<int>(listIndices);
         var presizedTarget = new List<PickingTriangle>(listIndices.Length / 3);
-        AllocationAssert.ZeroBytes(
-            () => RenderWareTriangleHelpers.AppendFilteredTriangleList(
-                presizedTarget,
-                CollectionsMarshal.AsSpan(sourceList),
-                materialIndex: 2,
-                offset: 10),
-            beforeEach: () => presizedTarget.Clear());
+        RenderWareTriangleHelpers.AppendFilteredTriangleList(
+            presizedTarget,
+            CollectionsMarshal.AsSpan(sourceList),
+            materialIndex: 2,
+            offset: 10);
         Assert.Equal(listFromArray, presizedTarget);
 
         // AppendNonDegenerateStripTriangles pre-sizes target list to avoid repeated growth.
@@ -114,7 +112,24 @@ public class RenderWareMeshAssemblyOptimizationTests
     }
 
     [Fact]
-    public void AddGeometry_NonNativeBinMeshStrips_PreservesExactEquivalenceAndAllocationInvariant()
+    [Trait("Category", "Allocation")]
+    public void RenderWareTriangleHelpers_SpanOverload_AllocatesZeroBytesIntoPresizedTarget()
+    {
+        int[] listIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        var sourceList = new List<int>(listIndices);
+        var presizedTarget = new List<PickingTriangle>(listIndices.Length / 3);
+        AllocationAssert.ZeroBytes(
+            () => RenderWareTriangleHelpers.AppendFilteredTriangleList(
+                presizedTarget,
+                CollectionsMarshal.AsSpan(sourceList),
+                materialIndex: 2,
+                offset: 10),
+            beforeEach: () => presizedTarget.Clear());
+        Assert.Equal(listIndices.Length / 3, presizedTarget.Count);
+    }
+
+    [Fact]
+    public void AddGeometry_NonNativeBinMeshStrips_PreservesExactEquivalenceAndPresizesTriangleList()
     {
         const int numMaterials = 4;
         const int stripsPerMaterial = 50;
@@ -158,7 +173,6 @@ public class RenderWareMeshAssemblyOptimizationTests
         geoList.geometryList = [geo];
         var clump = new Clump_0010(null, geoList, Array.Empty<Atomic_0014>(), new Extension_0003(Array.Empty<RWSection>()));
 
-        // Verify exact picking triangle equivalence against FilterTriangleStrip reference.
         var expectedTriangles = new List<PickingTriangle>(numMaterials * stripsPerMaterial * (stripLen - 2));
         for (int m = 0; m < numMaterials; m++)
         {
@@ -169,17 +183,62 @@ public class RenderWareMeshAssemblyOptimizationTests
             }
         }
 
-        // Warmup + verify equivalence & capacity.
-        using (var warm = new RenderWareModelFile(device: null, [clump]))
+        using var model = new RenderWareModelFile(device: null, [clump]);
+        Assert.Equal(vertexCount, model.vertexListG.Count);
+        Assert.Equal(29_600, model.triangleList.Count);
+        Assert.Equal(expectedTriangles, model.triangleList);
+        Assert.Equal(29_600, model.triangleList.Capacity);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AddGeometry_NonNativeBinMeshStrips_MeetsAllocationInvariant()
+    {
+        const int numMaterials = 4;
+        const int stripsPerMaterial = 50;
+        const int stripLen = 150;
+        const int vertexCount = 1000;
+
+        var rawVertices = new Vertex3[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+            rawVertices[i] = new Vertex3(i * 0.1f, (i % 37) * 0.2f, (i % 19) * 0.3f);
+
+        var binMeshes = new BinMesh[numMaterials * stripsPerMaterial];
+        int bmIdx = 0;
+        for (int m = 0; m < numMaterials; m++)
         {
-            Assert.Equal(vertexCount, warm.vertexListG.Count);
-            Assert.Equal(29_600, warm.triangleList.Count);
-            Assert.Equal(expectedTriangles, warm.triangleList);
-            // Pre-sized to exact upper bound (29,600), not doubled to 32,768.
-            Assert.Equal(29_600, warm.triangleList.Capacity);
+            for (int s = 0; s < stripsPerMaterial; s++)
+            {
+                int[] idx = new int[stripLen];
+                for (int k = 0; k < stripLen; k++)
+                    idx[k] = (m * 200 + s * 3 + k) % vertexCount;
+                binMeshes[bmIdx++] = new BinMesh { materialIndex = m, indexCount = stripLen, vertexIndices = idx };
+            }
         }
 
-        // Deterministic allocation invariant: headless BinMesh assembly pre-sizes triangleList (~495 KB vs ~1,070 KB previously).
+        var binMeshPlg = new BinMeshPLG_050E { numMeshes = binMeshes.Length, binMeshList = binMeshes };
+        SectionIdentifierProperty.SetValue(binMeshPlg, Section.BinMeshPLG);
+
+        var materials = new Material_0007[numMaterials];
+        for (int m = 0; m < numMaterials; m++)
+            materials[m] = CreateMaterial();
+        var matList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        matList.materialList = materials;
+
+        var geoStruct = (GeometryStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(GeometryStruct_0001));
+        geoStruct.numVertices = vertexCount;
+        geoStruct.numTriangles = numMaterials * stripsPerMaterial * (stripLen - 2);
+        geoStruct.geometryFlags = GeometryFlags.rpGEOMETRYTRISTRIP;
+        geoStruct.morphTargets = [new MorphTarget { hasVertices = 1, vertices = rawVertices }];
+
+        var geo = new Geometry_000F(matList, geoStruct, new Extension_0003([binMeshPlg]));
+        var geoList = (GeometryList_001A)RuntimeHelpers.GetUninitializedObject(typeof(GeometryList_001A));
+        geoList.geometryList = [geo];
+        var clump = new Clump_0010(null, geoList, Array.Empty<Atomic_0014>(), new Extension_0003(Array.Empty<RWSection>()));
+
+        using (var warm = new RenderWareModelFile(device: null, [clump]))
+            Assert.Equal(29_600, warm.triangleList.Count);
+
         long before = GC.GetAllocatedBytesForCurrentThread();
         using (var model = new RenderWareModelFile(device: null, [clump]))
             Assert.Equal(29_600, model.triangleList.Count);
@@ -318,8 +377,7 @@ public class RenderWareMeshAssemblyOptimizationTests
         Assert.Equal(Vector3.Zero, headlessModel.vertexListG[1]);
     }
 
-    [Fact]
-    public void GameCubeNativeDecoder_GpuAndHeadlessDecode_MatchExactlyAndMeetAllocationInvariants()
+    private static (NativeDataGC GcNative, List<Material_0007> Materials, Geometry_000F Geo, Matrix Transform) CreateLargeGameCubeNativeFixture()
     {
         const int numMaterials = 4;
         const int gcUnique = 10_000;
@@ -382,29 +440,48 @@ public class RenderWareMeshAssemblyOptimizationTests
         var geo = new Geometry_000F(matList, geoStruct, new Extension_0003(Array.Empty<RWSection>()));
 
         Matrix transform = Matrix.RotationY(0.5f) * Matrix.Translation(1f, 2f, 3f);
+        return (gcNative, materials, geo, transform);
+    }
+
+    [Fact]
+    public void GameCubeNativeDecoder_GpuAndHeadlessDecode_MatchExactly()
+    {
+        var (gcNative, materials, geo, transform) = CreateLargeGameCubeNativeFixture();
+
+        var gpuPos = new List<Vector3>();
+        var gpuTris = new List<PickingTriangle>();
+        int offset = 0;
+        var gpuVerts = RenderWareNativeDataDecoder.DecodeGameCubeNativeVertices(
+            gcNative, transform, gpuPos, gpuTris, ref offset, out var subsets, out bool lightmap);
+
+        using var headless = new RenderWareModelFile(device: null, Array.Empty<RWSection>());
+        headless.AddGameCubeNativeData(null, geo.geometryExtension, materials, transform, gcNative, geo);
+
+        Assert.Equal(25_588, gpuVerts.Count);
+        Assert.Equal(24_600, gpuTris.Count);
+        Assert.Equal(4, subsets.Count);
+        Assert.False(lightmap);
+        Assert.Equal(gpuPos, headless.vertexListG);
+        Assert.Equal(gpuTris, headless.triangleList);
+        Assert.Equal(25_600, gpuTris.Capacity);
+        Assert.Equal(25_600, headless.triangleList.Capacity);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void GameCubeNativeDecoder_GpuAndHeadlessDecode_MeetAllocationInvariants()
+    {
+        var (gcNative, materials, geo, transform) = CreateLargeGameCubeNativeFixture();
 
         // Warmup both paths so ArrayPool buckets and JIT are settled.
         var warmGpuPos = new List<Vector3>();
         var warmGpuTris = new List<PickingTriangle>();
         int warmOffset = 0;
-        var warmGpuVerts = RenderWareNativeDataDecoder.DecodeGameCubeNativeVertices(
-            gcNative, transform, warmGpuPos, warmGpuTris, ref warmOffset, out var warmSubsets, out bool warmLightmap);
+        _ = RenderWareNativeDataDecoder.DecodeGameCubeNativeVertices(
+            gcNative, transform, warmGpuPos, warmGpuTris, ref warmOffset, out _, out _);
 
         using (var warmHeadless = new RenderWareModelFile(device: null, Array.Empty<RWSection>()))
-        {
             warmHeadless.AddGameCubeNativeData(null, geo.geometryExtension, materials, transform, gcNative, geo);
-
-            // Exact equivalence between GPU decode and headless decode.
-            Assert.Equal(25_588, warmGpuVerts.Count);
-            Assert.Equal(24_600, warmGpuTris.Count);
-            Assert.Equal(4, warmSubsets.Count);
-            Assert.False(warmLightmap);
-            Assert.Equal(warmGpuPos, warmHeadless.vertexListG);
-            Assert.Equal(warmGpuTris, warmHeadless.triangleList);
-            // Pre-sized triangleList capacity avoids doubling past EstimatedVertexCount (25,600).
-            Assert.Equal(25_600, warmGpuTris.Capacity);
-            Assert.Equal(25_600, warmHeadless.triangleList.Capacity);
-        }
 
         // Steady-state GPU decode allocation invariant (~1.95 MB vs ~2.83 MB before pooling & pre-sizing).
         long gpuBefore = GC.GetAllocatedBytesForCurrentThread();

@@ -161,6 +161,7 @@ public class ArchiveSoundTransferCoordinatorTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void CaptureSoundExportSnapshots_DoNotCopySoundPayloadsOnUiThread()
     {
         using var archive = new Archive(Platform.Xbox, GameVersion.BFBB, DateTime.UtcNow, "", autoLayers: false, false);

@@ -101,6 +101,7 @@ public sealed class SoundRandomizerOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void IndexedRemovalPool_TakeAt_AllocatesZeroBytes()
     {
         const int size = 256;
@@ -302,6 +303,7 @@ public sealed class SoundRandomizerOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void LimitedMode_LargeEffectsTable_UsesBoundedO_L_Allocations()
     {
         string levelName = "spsb";
@@ -336,6 +338,7 @@ public sealed class SoundRandomizerOptimizationTests
     #region Headless Release microbenchmarks (no brittle wall-clock assertions)
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_SoundRandomizer_MeasuresRuntimeAndAllocations()
     {
         const int warmupTrials = 1;

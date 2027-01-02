@@ -51,7 +51,7 @@ public class JspBoundsAndDistanceTests
     }
 
     [Fact]
-    public void ComputeBoundingBox_MatchesFromPointsWithoutAllocatingArray()
+    public void ComputeBoundingBox_MatchesFromPoints()
     {
         var vertices = new List<Vector3>
         {
@@ -66,6 +66,22 @@ public class JspBoundsAndDistanceTests
         BoundingBox actual = BoundingBoxMath.ComputeBoundingBox(vertices);
         Assert.Equal(expected.Minimum, actual.Minimum);
         Assert.Equal(expected.Maximum, actual.Maximum);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void ComputeBoundingBox_AllocatesZeroBytes()
+    {
+        var vertices = new List<Vector3>
+        {
+            new(-12.5f, 3f, 8f),
+            new(4f, -7.25f, -2f),
+            new(9.5f, 11f, 0.5f),
+            new(0f, 0f, -15f),
+        };
+
+        BoundingBox expected = BoundingBox.FromPoints(vertices.ToArray());
+        BoundingBox actual = default;
 
         AllocationAssert.ZeroBytes(
             () =>
@@ -380,6 +396,7 @@ public class JspBoundsAndDistanceTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void DistanceHelpers_AllocateZeroBytesPerCall()
     {
         var box = new BoundingBox(new Vector3(-5f, -5f, -5f), new Vector3(5f, 5f, 5f));
@@ -484,6 +501,7 @@ public class JspBoundsAndDistanceTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void RaycastAtomics_AllocatesZeroBytesAfterWarmup()
     {
         static (List<Vector3> Vertices, List<PickingTriangle> Triangles, List<RenderWareModelFile.AtomicBounds> Atomics, BoundingBox WholeBounds) BuildJspMesh(int count)

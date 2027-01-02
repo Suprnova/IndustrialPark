@@ -203,8 +203,7 @@ public class RenderWareMeshAssemblerHardeningTests
         }
     }
 
-    [Fact]
-    public void AddAtomic_HeadlessCapacityAndTriangleParity_PresizesTriangleListAndMatchesMaterialGrouping()
+    private static (World_000B World, Triangle[] Triangles, int VertexCount, int TriangleCount) CreateHeadlessAtomicWorldFixture()
     {
         const int vertexCount = 300;
         const int triangleCount = 450;
@@ -241,28 +240,43 @@ public class RenderWareMeshAssemblerHardeningTests
             firstWorldChunk = atomicSector
         };
 
-        using (var warm = new RenderWareModelFile(device: null, [world]))
+        return (world, triangles, vertexCount, triangleCount);
+    }
+
+    [Fact]
+    public void AddAtomic_HeadlessCapacityAndTriangleParity_PresizesTriangleListAndMatchesMaterialGrouping()
+    {
+        var (world, triangles, vertexCount, triangleCount) = CreateHeadlessAtomicWorldFixture();
+
+        using var model = new RenderWareModelFile(device: null, [world]);
+        Assert.Equal(vertexCount, model.vertexListG.Count);
+        Assert.Equal(triangleCount, model.triangleList.Count);
+        Assert.Equal(triangleCount, model.triangleList.Capacity);
+
+        int idx = 0;
+        for (int m = 0; m < 3; m++)
         {
-            Assert.Equal(vertexCount, warm.vertexListG.Count);
-            Assert.Equal(triangleCount, warm.triangleList.Count);
-            Assert.Equal(triangleCount, warm.triangleList.Capacity);
-
-            int idx = 0;
-            for (int m = 0; m < 3; m++)
+            for (int i = 0; i < triangleCount; i++)
             {
-                for (int i = 0; i < triangleCount; i++)
-                {
-                    if (triangles[i].materialIndex != m)
-                        continue;
-                    Assert.Equal(
-                        new PickingTriangle(triangles[i].materialIndex, triangles[i].vertex1, triangles[i].vertex2, triangles[i].vertex3),
-                        warm.triangleList[idx++]);
-                }
+                if (triangles[i].materialIndex != m)
+                    continue;
+                Assert.Equal(
+                    new PickingTriangle(triangles[i].materialIndex, triangles[i].vertex1, triangles[i].vertex2, triangles[i].vertex3),
+                    model.triangleList[idx++]);
             }
-            Assert.Equal(triangleCount, idx);
         }
+        Assert.Equal(triangleCount, idx);
+    }
 
-        // Headless AddAtomic should avoid GPU vertex, subset, and index list allocations.
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AddAtomic_Headless_AvoidsGpuVertexSubsetAndIndexListAllocations()
+    {
+        var (world, _, _, triangleCount) = CreateHeadlessAtomicWorldFixture();
+
+        using (var warm = new RenderWareModelFile(device: null, [world]))
+            Assert.Equal(triangleCount, warm.triangleList.Count);
+
         long before = GC.GetAllocatedBytesForCurrentThread();
         using (var model = new RenderWareModelFile(device: null, [world]))
             Assert.Equal(triangleCount, model.triangleList.Count);

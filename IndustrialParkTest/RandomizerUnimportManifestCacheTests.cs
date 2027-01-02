@@ -330,6 +330,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void UnimportManifestCache_31LevelSchedule_ReducesAllocationsAndMatchesUncachedChecksum()
     {
         var editorFilesDir = Path.Combine(tempRoot, "bench_editor_files");

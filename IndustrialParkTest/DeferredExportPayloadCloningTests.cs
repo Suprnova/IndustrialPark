@@ -225,7 +225,7 @@ public class DeferredExportPayloadCloningTests
     }
 
     [Fact]
-    public void AllFiveExportWorkflows_UiThreadReferenceCapture_AvoidsPayloadCloningAndModelParsing()
+    public void AllFiveExportWorkflows_UiThreadReferenceCapture_CapturesCountsWithoutModelParsing()
     {
         const int textureCount = 16;
         const int modelCount = 8;
@@ -234,46 +234,41 @@ public class DeferredExportPayloadCloningTests
         using Archive archive = CreateHeadlessArchive();
         var renderer = new AssetRenderer();
 
-        var textureAssets = new List<AssetRWTX>(textureCount);
-        var textureNames = new string[textureCount];
-        long totalTexturePayloadBytes = 0;
+        (List<AssetRWTX> textureAssets, List<CountingAssetMODL> countingModls, List<CountingAssetJSP> countingJsps, _, _) =
+            PopulateUiCaptureFixture(archive, renderer, textureCount, modelCount, jspCount);
+        List<AssetHost> hosts = archive.Hosts.ToList();
 
-        for (int i = 0; i < textureCount; i++)
-        {
-            string baseName = $"ui_tex_{i:D3}";
-            textureNames[i] = baseName;
-            AssetRWTX rwtx = CreateMultiMipTextureAsset(baseName + ".RW3", width: 128, height: 128, seed: (byte)(i + 1));
-            totalTexturePayloadBytes += rwtx.Native.textureNativeStruct.mipMaps.Sum(m => (long)m.data.Length);
-            textureAssets.Add(rwtx);
-            archive.AddNewAsset(rwtx, 0);
-        }
+        TextureArchiveReferenceSnapshot archiveRefs = TextureConverter.CaptureArchiveTextureReferences([archive]);
+        TexturePngReferenceSnapshot pngRefs = TextureConverter.CapturePngReferenceSnapshot(textureAssets);
+        TextureTxdReferenceSnapshot txdRefs = TextureConverter.CaptureTxdReferenceSnapshot(textureAssets);
+        List<ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem> rawRefs =
+            ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(hosts);
+        SceneExportReferenceSnapshot sceneRefs = renderer.CaptureSceneExportReferenceSnapshot();
 
-        byte[] clumpBytes = CreateSyntheticClumpBytes(vertexCount: 1_500, textureName: textureNames[0]);
-        var countingModls = new List<CountingAssetMODL>(modelCount);
-        var countingJsps = new List<CountingAssetJSP>(jspCount);
-        long totalScenePayloadBytes = 0;
+        Assert.Equal(textureCount, archiveRefs.Count);
+        Assert.Equal(textureCount, pngRefs.Count);
+        Assert.Equal(textureCount, txdRefs.Count);
+        Assert.Equal(hosts.Count, rawRefs.Count);
+        Assert.Equal(jspCount + modelCount, sceneRefs.Items.Count);
 
-        for (int i = 0; i < jspCount; i++)
-        {
-            var jsp = new CountingAssetJSP($"ui_jsp_{i:D2}", clumpBytes.ToArray());
-            totalScenePayloadBytes += jsp.Data.Length;
-            countingJsps.Add(jsp);
-            renderer.AddRenderAdapter(new JspRenderAdapter(jsp));
-        }
+        // Zero RenderWare model section parsing occurred on the UI thread
+        Assert.All(countingJsps, jsp => Assert.Equal(0, jsp.ParseCount));
+        Assert.All(countingModls, modl => Assert.Equal(0, modl.ParseCount));
+    }
 
-        for (int i = 0; i < modelCount; i++)
-        {
-            var modl = new CountingAssetMODL($"ui_modl_{i:D2}.dff", clumpBytes.ToArray());
-            totalScenePayloadBytes += modl.Data.Length;
-            countingModls.Add(modl);
-            renderer.AddModelAdapter(new StaticModlAdapter(modl));
-            renderer.AddRenderAdapter(new ExportableTestRenderAdapter(
-                assetId: 0x70000000u + (uint)i,
-                modelAssetId: modl.assetID,
-                exportAssetName: $"placed_ui_{i:D2}",
-                exportWorld: Matrix.Translation(i, 0f, 0f)));
-        }
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AllFiveExportWorkflows_UiThreadReferenceCapture_AvoidsPayloadCloningAllocations()
+    {
+        const int textureCount = 16;
+        const int modelCount = 8;
+        const int jspCount = 4;
 
+        using Archive archive = CreateHeadlessArchive();
+        var renderer = new AssetRenderer();
+
+        (List<AssetRWTX> textureAssets, List<CountingAssetMODL> countingModls, List<CountingAssetJSP> countingJsps, long totalTexturePayloadBytes, long totalScenePayloadBytes) =
+            PopulateUiCaptureFixture(archive, renderer, textureCount, modelCount, jspCount);
         List<AssetHost> hosts = archive.Hosts.ToList();
 
         // Warmup JIT and metadata caches for reference capture paths
@@ -314,8 +309,6 @@ public class DeferredExportPayloadCloningTests
         Assert.Equal(textureCount, txdRefs.Count);
         Assert.Equal(hosts.Count, rawRefs.Count);
         Assert.Equal(jspCount + modelCount, sceneRefs.Items.Count);
-
-        // Zero RenderWare model section parsing occurred on the UI thread
         Assert.All(countingJsps, jsp => Assert.Equal(0, jsp.ParseCount));
         Assert.All(countingModls, modl => Assert.Equal(0, modl.ParseCount));
 
@@ -330,7 +323,54 @@ public class DeferredExportPayloadCloningTests
         Assert.True(alloc5 < maxUiCaptureBytes, $"Scene ref capture allocated {alloc5:N0} B.");
     }
 
-    [Fact(Skip = "Manual microbenchmark; run explicitly to record before/after UI-thread latency and allocations.")]
+    private static (List<AssetRWTX> TextureAssets, List<CountingAssetMODL> CountingModls, List<CountingAssetJSP> CountingJsps, long TotalTexturePayloadBytes, long TotalScenePayloadBytes)
+        PopulateUiCaptureFixture(Archive archive, AssetRenderer renderer, int textureCount, int modelCount, int jspCount)
+    {
+        var textureAssets = new List<AssetRWTX>(textureCount);
+        var textureNames = new string[textureCount];
+        long totalTexturePayloadBytes = 0;
+
+        for (int i = 0; i < textureCount; i++)
+        {
+            string baseName = $"ui_tex_{i:D3}";
+            textureNames[i] = baseName;
+            AssetRWTX rwtx = CreateMultiMipTextureAsset(baseName + ".RW3", width: 128, height: 128, seed: (byte)(i + 1));
+            totalTexturePayloadBytes += rwtx.Native.textureNativeStruct.mipMaps.Sum(m => (long)m.data.Length);
+            textureAssets.Add(rwtx);
+            archive.AddNewAsset(rwtx, 0);
+        }
+
+        byte[] clumpBytes = CreateSyntheticClumpBytes(vertexCount: 1_500, textureName: textureNames[0]);
+        var countingModls = new List<CountingAssetMODL>(modelCount);
+        var countingJsps = new List<CountingAssetJSP>(jspCount);
+        long totalScenePayloadBytes = 0;
+
+        for (int i = 0; i < jspCount; i++)
+        {
+            var jsp = new CountingAssetJSP($"ui_jsp_{i:D2}", clumpBytes.ToArray());
+            totalScenePayloadBytes += jsp.Data.Length;
+            countingJsps.Add(jsp);
+            renderer.AddRenderAdapter(new JspRenderAdapter(jsp));
+        }
+
+        for (int i = 0; i < modelCount; i++)
+        {
+            var modl = new CountingAssetMODL($"ui_modl_{i:D2}.dff", clumpBytes.ToArray());
+            totalScenePayloadBytes += modl.Data.Length;
+            countingModls.Add(modl);
+            renderer.AddModelAdapter(new StaticModlAdapter(modl));
+            renderer.AddRenderAdapter(new ExportableTestRenderAdapter(
+                assetId: 0x70000000u + (uint)i,
+                modelAssetId: modl.assetID,
+                exportAssetName: $"placed_ui_{i:D2}",
+                exportWorld: Matrix.Translation(i, 0f, 0f)));
+        }
+
+        return (textureAssets, countingModls, countingJsps, totalTexturePayloadBytes, totalScenePayloadBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void Microbenchmark_500AssetArchive_UiThreadCapture_BeforeVsAfter()
     {
         const int rwtxCount = 200;

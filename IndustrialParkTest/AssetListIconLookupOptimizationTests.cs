@@ -201,9 +201,9 @@ public class AssetListIconLookupOptimizationTests
     }
 
     [Fact]
-    public void AssetIconKeyIndex_AndRowLookup_AreZeroAllocationAndConstantWorkRegardlessOfPackSize()
+    public void AssetIconKeyIndex_AndRowLookup_AreConstantWorkRegardlessOfPackSize()
     {
-        // Build both a 95-key pack and a 2,000-key pack to verify parity and zero-allocation O(1) lookup.
+        // Build both a 95-key pack and a 2,000-key pack to verify parity and O(1) lookup.
         string[] smallKeys = BuildSyntheticKeys(95);
         string[] largeKeys = BuildSyntheticKeys(2_000);
 
@@ -237,28 +237,28 @@ public class AssetListIconLookupOptimizationTests
         // O(1) dictionary lookup does ~1 equality comparison per lookup regardless of key count (95 vs 2,000).
         Assert.True(smallCounter.EqualsCalls <= 2_000, $"Expected O(1) equals calls for 95 keys, got {smallCounter.EqualsCalls}");
         Assert.True(largeCounter.EqualsCalls <= 2_000, $"Expected O(1) equals calls for 2,000 keys, got {largeCounter.EqualsCalls}");
+    }
 
-        // Verify zero heap allocations during repeated AssetIconKeyIndex.IndexOfKey and AssetListRow.ResolveImageIndex.
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AssetIconKeyIndex_AndRowLookup_AllocateZeroBytes()
+    {
+        string[] largeKeys = BuildSyntheticKeys(2_000);
+        AssetIconKeyIndex largeIndex = AssetIconKeyIndex.FromKeys(largeKeys);
+
         AssetListRow row = CreateRow(42, "icon_1999");
-        // Warmup JIT & row cache.
         int sink = 0;
-        for (int i = 0; i < 64; i++)
-        {
-            sink ^= largeIndex.IndexOfKey("icon_1999");
-            sink ^= largeIndex.IndexOfKey("icon_missing");
-            sink ^= row.ResolveImageIndex(largeIndex);
-        }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10_000; i++)
+        AllocationAssert.ZeroBytes(() =>
         {
-            sink ^= largeIndex.IndexOfKey("icon_1999");
-            sink ^= largeIndex.IndexOfKey("icon_missing");
-            sink ^= row.ResolveImageIndex(largeIndex);
-        }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            for (int i = 0; i < 1_000; i++)
+            {
+                sink ^= largeIndex.IndexOfKey("icon_1999");
+                sink ^= largeIndex.IndexOfKey("icon_missing");
+                sink ^= row.ResolveImageIndex(largeIndex);
+            }
+        });
 
-        Assert.Equal(0, allocated);
         Assert.NotEqual(int.MinValue, sink);
     }
 

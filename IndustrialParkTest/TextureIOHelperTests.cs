@@ -218,6 +218,7 @@ public class TextureIOHelperTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(0)]
     [InlineData(16)]
     public void PackBgra32Scanlines_AllocatesSingleOutputBufferPerTexture(int rowPadding)
@@ -242,6 +243,7 @@ public class TextureIOHelperTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(0)]
     [InlineData(16)]
     public void CopyBgra32Scanlines_AllocatesSingleOutputBufferPerTexture(int rowPadding)

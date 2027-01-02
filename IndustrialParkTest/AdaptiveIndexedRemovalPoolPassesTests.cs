@@ -139,6 +139,7 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void IndexedRemovalPool_BelowAndAtThreshold_AllocatesZeroFenwickTreeArray()
     {
         // Reference type at threshold (512): a Fenwick int[513] would allocate >= 2,076 bytes.
@@ -227,6 +228,7 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(256)]
     [InlineData(2500)]
     public void IndexedRemovalPool_TakeAt_AllocatesZeroBytesInBothModes(int size)
@@ -912,6 +914,7 @@ public sealed class AdaptiveIndexedRemovalPoolPassesTests
     #region Headless Release microbenchmarks (no wall-clock CI assertions)
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_AdaptiveIndexedRemovalPool_VsListRemoveAt()
     {
         RunVector3Benchmark(500, warmupTrials: 5, measuredTrials: 15);

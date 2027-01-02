@@ -250,7 +250,7 @@ public sealed class RandomizerMaterialColorTests : IDisposable
     }
 
     [Fact]
-    public void TryApplyMaterialColorsToRwModel_ParsesEachJspExactlyOnce_AndAllocatesLessThanDoubleParse()
+    public void TryApplyMaterialColorsToRwModel_ParsesEachJspExactlyOnce()
     {
         byte[] jspWithMaterials = BuildSyntheticClumpBytes(
             [
@@ -306,7 +306,25 @@ public sealed class RandomizerMaterialColorTests : IDisposable
         Assert.Equal(1, parseCountZeroMaterials);
         Assert.Equal(0, rngCallsZeroMaterials);
 
-        // 3. Allocation invariant: single-parse allocates strictly fewer bytes than double-parse on a multi-geometry JSP.
+        // 3. Byte-exact parity against double-parse reference on a multi-geometry JSP.
+        byte[] largeJsp = BuildLargeSyntheticClumpBytes(geometryCount: 25, materialsPerGeometry: 4, verticesPerGeometry: 128, trianglesPerGeometry: 200);
+        var singleRng = new Random(31415);
+        bool singleResult = RandomizableArchive.TryApplyMaterialColorsToRwModel(
+            largeJsp,
+            () => ReferenceGetRandomColorVector(singleRng, brightColors: true, strongColors: false),
+            out var singleBytes);
+        var doubleRng = new Random(31415);
+        byte[] doubleBytes = ReferenceDoubleParseShuffle(largeJsp, doubleRng, brightColors: true, strongColors: false);
+
+        Assert.True(singleResult);
+        Assert.Equal(doubleBytes, singleBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void TryApplyMaterialColorsToRwModel_AllocatesLessThanDoubleParse()
+    {
+        // Allocation invariant: single-parse allocates strictly fewer bytes than double-parse on a multi-geometry JSP.
         byte[] largeJsp = BuildLargeSyntheticClumpBytes(geometryCount: 25, materialsPerGeometry: 4, verticesPerGeometry: 128, trianglesPerGeometry: 200);
 
         // Warmup JIT.

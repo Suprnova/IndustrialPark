@@ -1151,6 +1151,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SnapshotCapture_DeltaCreation_AndRawExport_AvoidRedundantPayloadCloneAllocations()
     {
         const int payloadBytesPerAsset = 64 * 1024; // 64 KiB

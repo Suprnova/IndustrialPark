@@ -488,6 +488,7 @@ public class MutationBatchNotificationCoalescingTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_HeadlessRelease_BulkRemoveAndAdd_CoalescingReduction()
     {
         // Measures unbatched vs batched elapsed time and allocated bytes on synthetic PlatformAsset hosts

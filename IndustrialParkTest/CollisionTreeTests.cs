@@ -1131,7 +1131,7 @@ public class CollisionTreeTests
             $"Expected Collis_JSPINFO average visits per node ({cJsp.SetSortVerticesVertexVisits / Math.Max(1, cJsp.SetSortVerticesCallCount)}) to be well below V ({v}).");
     }
 
-    [Fact(Explicit = true)]
+    [Fact]
     [Trait("Category", "Benchmark")]
     public void CollisShared_64x64Grid_HeadlessMicrobenchmark()
     {
@@ -2420,6 +2420,7 @@ public class CollisionTreeTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void CollisAllBuilders_Dense64x64Grid_AllocationBoundsConfirmReducedHeapChurn()
     {
         var (vertices, triangles) = CreateRegularGridMesh(64);

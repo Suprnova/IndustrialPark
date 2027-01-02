@@ -568,6 +568,7 @@ public class TextureManagerSubsetIndexTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void IndexedOperations_AllocateZeroBytesAfterWarmup()
     {
         const int meshCount = 200;
@@ -949,6 +950,7 @@ public class TextureManagerSubsetIndexTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void BatchedIndexedOperations_AllocateZeroBytesAfterWarmup()
     {
         const int meshCount = 200;
@@ -1133,6 +1135,7 @@ public class TextureManagerSubsetIndexTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SharedSubsetAnimatedOperations_AllocateZeroBytesAfterWarmup()
     {
         const int sharedSubsetCount = 256;

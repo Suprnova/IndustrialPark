@@ -657,6 +657,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_250And500Hosts_MeasuresRuntimeAndAllocations()
     {
         const int warmupTrials = 1;
@@ -953,6 +954,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_PickupVolumeRemoval_1822Hosts_MeasuresRuntimeAndAllocations()
     {
         const int warmupTrials = 2;

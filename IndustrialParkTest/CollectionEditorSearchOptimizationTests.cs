@@ -567,6 +567,7 @@ public class CollectionEditorSearchOptimizationTests(ITestOutputHelper output)
     #region Allocation & Performance Regression
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void FilterItems_CachedPipeInfo5000_TenPassesDramaticallyReduceAllocations()
     {
         const int count = 5000;
@@ -625,7 +626,8 @@ public class CollectionEditorSearchOptimizationTests(ITestOutputHelper output)
         output.WriteLine($"PipeInfo N={count} | Uncached 10x: {uncachedMs:F3} ms, {uncachedBytes:N0} B | Cached 10x: {cachedMs:F3} ms, {cachedBytes:N0} B | Debounced 1x narrow: {singleMs:F3} ms, {singlePassBytes:N0} B");
     }
 
-    [Fact(Skip = "Opt-in headless microbenchmark; remove Skip to run locally when profiling.")]
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void Microbenchmark_FilterItems_PipeInfo5000_UncachedVsCached()
     {
         const int count = 5000;

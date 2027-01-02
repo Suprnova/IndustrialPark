@@ -118,6 +118,20 @@ public class BinaryStringAndMagicHelperTests
     [Theory]
     [InlineData(int.MaxValue)]
     [InlineData(64 * 1024 * 1024)]
+    public void ReadString_Seekable_OversizedLength_ClampsToRemainingBytes(int requestedLength)
+    {
+        byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+        using var ms = new MemoryStream(payload);
+        using var reader = EndianIO.CreateReader(ms, Endianness.Little, leaveOpen: true);
+
+        Assert.Equal("TEST", reader.ReadString(requestedLength));
+        Assert.True(reader.IsEndOfStream());
+    }
+
+    [Theory]
+    [Trait("Category", "Allocation")]
+    [InlineData(int.MaxValue)]
+    [InlineData(64 * 1024 * 1024)]
     public void ReadString_Seekable_OversizedLength_ClampsToRemainingBytesWithBoundedAllocation(int requestedLength)
     {
         byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
@@ -150,6 +164,19 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(64 * 1024 * 1024)]
+    public void ReadString_NonSeekable_OversizedLength_ReadsInBoundedChunks(int requestedLength)
+    {
+        byte[] payload = [(byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+        using var chunked = new ChunkedReadStream(payload, maxChunkSize: 2);
+        using var reader = EndianIO.CreateReader(chunked, Endianness.Little, leaveOpen: true);
+
+        Assert.Equal("TEST", reader.ReadString(requestedLength));
+    }
+
+    [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(int.MaxValue)]
     [InlineData(64 * 1024 * 1024)]
     public void ReadString_NonSeekable_OversizedLength_ReadsInBoundedChunksWithBoundedAllocation(int requestedLength)
@@ -407,6 +434,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(Endianness.Little)]
     [InlineData(Endianness.Big)]
     public void WriteRawString_ShortInput_ZeroSteadyStateAllocations(Endianness endianness)
@@ -421,6 +449,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(Endianness.Little, "PORT")]
     [InlineData(Endianness.Big, "PORT")]
     [InlineData(Endianness.Little, "Caf\u00e9")]
@@ -436,6 +465,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(Endianness.Little)]
     [InlineData(Endianness.Big)]
     public void WritePaddedString_ShortInput_ZeroSteadyStateAllocations(Endianness endianness)
@@ -449,6 +479,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReadString_Empty_ZeroSteadyStateAllocations()
     {
         using var ms = new MemoryStream([0x41, 0x42]);
@@ -460,6 +491,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReadString_ShortInput_AllocatesOnlyReturnedString()
     {
         const string sample = "Caf\u00e9 \u20ac \u00f1 \u2014 0123456789ABCDEF01234";
@@ -491,6 +523,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReadNullTerminatedString_Empty_ZeroSteadyStateAllocations()
     {
         using var ms = new MemoryStream([0x00, 0x00]);
@@ -502,6 +535,7 @@ public class BinaryStringAndMagicHelperTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReadNullTerminatedString_ShortInput_AllocatesOnlyReturnedString()
     {
         const string sample = "IndustrialParkCreditsTxt";

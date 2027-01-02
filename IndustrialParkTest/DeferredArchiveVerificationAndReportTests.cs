@@ -863,7 +863,8 @@ public sealed class DeferredArchiveVerificationAndReportTests
         }
     }
 
-    [Fact(Skip = "Manual Release microbenchmark; run explicitly to measure UI-phase time and allocations on the 2-archive, 2,000-asset workspace.")]
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_TwoArchive2000Assets_DeferredVerificationAndReport_MeasuresUiPhaseReduction()
     {
         const int targetAssetCount = 1200;

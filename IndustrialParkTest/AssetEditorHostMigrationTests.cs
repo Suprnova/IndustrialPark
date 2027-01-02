@@ -944,6 +944,7 @@ public sealed class AssetEditorHostMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void AddSelectedItemsToHost_TableCompaction_StaysWithinLinearAllocationBoundsAt1000Entries()
     {
         const int count = 1000;

@@ -127,6 +127,7 @@ public class ArchiveImportAndTableMergePerformanceTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ImportHip_JspInfoLazyLookup_KeepsAllocationDeltaUnder512KBFor50JspInfoAssets()
     {
         byte[] validJspInfoBytes = CreateValidJspInfoBytes(GameVersion.BFBB, Platform.GameCube);
@@ -591,6 +592,7 @@ public class ArchiveImportAndTableMergePerformanceTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ImportHip_NonTableAllocationScaling_RemainsLinearAcrossSmallAndLargeTargetArchives()
     {
         const int smallTargetCount = 100;

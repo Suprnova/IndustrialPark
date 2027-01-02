@@ -398,6 +398,7 @@ public class ArchiveScaleSnapshotCapturerTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void Capture_SharedLargeModels_StaysBoundedByUniqueModelCountAllocations()
     {
         const int entityCount = 200;

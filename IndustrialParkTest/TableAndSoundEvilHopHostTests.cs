@@ -1171,11 +1171,72 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
     [InlineData(Platform.Xbox)]
-    public void BulkImportSoundHosts_128KbPayloads_AllocatesBelow125PercentAndNotifiesOncePerBatch(Platform platform)
+    public void BulkImportSoundHosts_128KbPayloads_NotifiesOncePerBatch(Platform platform)
     {
         const int count = 32;
         const int payloadSize = 128 * 1024;
 
+        var archive = CreateArchive(GameVersion.BFBB, platform);
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
+        int notifications = 0;
+        sndiHost.AssetPropertyChanged += hard =>
+        {
+            Assert.False(hard);
+            notifications++;
+        };
+
+        var sounds = BuildBulkImportSoundFixtures(platform, count, payloadSize);
+        var imported = archive.ImportSoundHosts(sounds, forceOverwrite: true);
+
+        Assert.Equal(count, imported.Count);
+        Assert.Equal(1, notifications);
+    }
+
+    [Theory]
+    [Trait("Category", "Allocation")]
+    [InlineData(Platform.PlayStation2)]
+    [InlineData(Platform.GameCube)]
+    [InlineData(Platform.Xbox)]
+    public void BulkImportSoundHosts_128KbPayloads_AllocatesBelow125Percent(Platform platform)
+    {
+        const int count = 32;
+        const int payloadSize = 128 * 1024;
+
+        // Warm up JIT/types outside the measured batch.
+        var warmupArchive = CreateArchive(GameVersion.BFBB, platform);
+        warmupArchive.ImportSoundHosts(BuildBulkImportSoundFixtures(platform, 1, payloadSize, namePrefix: "warmup", startAssetId: 0x01000001u), forceOverwrite: true);
+
+        var archive = CreateArchive(GameVersion.BFBB, platform);
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
+        int notifications = 0;
+        sndiHost.AssetPropertyChanged += hard =>
+        {
+            Assert.False(hard);
+            notifications++;
+        };
+
+        var sounds = BuildBulkImportSoundFixtures(platform, count, payloadSize);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var imported = archive.ImportSoundHosts(sounds, forceOverwrite: true);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(count, imported.Count);
+        Assert.Equal(1, notifications);
+
+        long rawPayloadBytes = (long)count * payloadSize;
+        Assert.True(
+            allocated < (long)(rawPayloadBytes * 1.25),
+            $"Expected allocated bytes ({allocated:N0}) to be < 1.25x raw payload bytes ({rawPayloadBytes:N0}, limit {(long)(rawPayloadBytes * 1.25):N0}) for {platform}.");
+    }
+
+    private static List<AssetSound> BuildBulkImportSoundFixtures(
+        Platform platform,
+        int count,
+        int payloadSize,
+        string namePrefix = "bulk",
+        uint startAssetId = 0x80000000u)
+    {
         byte[] BuildRawPayload()
         {
             byte[] body = new byte[payloadSize];
@@ -1189,41 +1250,15 @@ public class TableAndSoundEvilHopHostTests : IDisposable
             };
         }
 
-        // Warm up JIT/types outside the measured batch.
-        var warmupArchive = CreateArchive(GameVersion.BFBB, platform);
-        warmupArchive.ImportSoundHosts(
-            [new AssetSound("warmup", AssetType.Sound, GameVersion.BFBB, platform, BuildRawPayload()) { assetID = 0x01000001u }],
-            forceOverwrite: true);
-
-        var archive = CreateArchive(GameVersion.BFBB, platform);
-        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
-        int notifications = 0;
-        sndiHost.AssetPropertyChanged += hard =>
-        {
-            Assert.False(hard);
-            notifications++;
-        };
-
         var sounds = new List<AssetSound>(count);
         for (int i = 0; i < count; i++)
         {
-            sounds.Add(new AssetSound($"bulk_{i}", AssetType.Sound, GameVersion.BFBB, platform, BuildRawPayload())
+            sounds.Add(new AssetSound($"{namePrefix}_{i}", AssetType.Sound, GameVersion.BFBB, platform, BuildRawPayload())
             {
-                assetID = 0x80000000u - (uint)i
+                assetID = startAssetId - (uint)i
             });
         }
-
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var imported = archive.ImportSoundHosts(sounds, forceOverwrite: true);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.Equal(count, imported.Count);
-        Assert.Equal(1, notifications);
-
-        long rawPayloadBytes = (long)count * payloadSize;
-        Assert.True(
-            allocated < (long)(rawPayloadBytes * 1.25),
-            $"Expected allocated bytes ({allocated:N0}) to be < 1.25x raw payload bytes ({rawPayloadBytes:N0}, limit {(long)(rawPayloadBytes * 1.25):N0}) for {platform}.");
+        return sounds;
     }
 
     [Fact]
@@ -1691,6 +1726,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SoundManager_GetCompleteSoundData_And_SoundHeaderIndex_AllocateSingleOutputBuffer()
     {
         var archive = CreateArchive(GameVersion.BFBB, Platform.Xbox);
@@ -2080,6 +2116,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void Archive_RemoveAssets_GcnV2_2000Hosts500Sounds_HasBoundedLinearGcAllocation()
     {
         // Warmup JIT and type initializers on a small archive first.

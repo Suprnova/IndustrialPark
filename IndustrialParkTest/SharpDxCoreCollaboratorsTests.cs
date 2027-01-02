@@ -1029,6 +1029,7 @@ public class SharpDxCoreCollaboratorsTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void FrameStepCoordinator_StructCallbacks_AllocatesZeroBytesAcrossSteadyStates()
     {
         const int warmupIterations = 1000;

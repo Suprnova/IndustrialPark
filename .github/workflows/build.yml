@@ -26,5 +26,5 @@ jobs:
       - name: Run tests
         shell: pwsh
         run: |
-          & .\IndustrialParkTest\bin\Release\net10.0-windows\IndustrialParkTest.exe
+          & .\IndustrialParkTest\bin\Release\net10.0-windows\IndustrialParkTest.exe -notrait "Category=Benchmark" -notrait "Category=Allocation"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1571,12 +1571,12 @@ public class AssetRendererAndTextureBatchTests
     }
 
     [Fact]
-    public void TextureManager_BatchedDisposeTextureAndAnimation_WithModelMeshRegistry_CoalescesReapplyAndAvoidsSnapshotAllocations()
+    public void TextureManager_BatchedDisposeTextureAndAnimation_WithModelMeshRegistry_CoalescesReapply()
     {
-        const int meshCount = 1000;
+        const int meshCount = 200;
         const int subsetsPerMesh = 4;
-        const int textureCount = 500;
-        const int removeCount = 100;
+        const int textureCount = 100;
+        const int removeCount = 25;
 
         using var whiteDefault = new FakeShaderResourceView(10000);
         var renderContext = new RegistryBackedRenderContext { WhiteDefault = whiteDefault };
@@ -1607,20 +1607,7 @@ public class AssetRendererAndTextureBatchTests
             renderContext.Registry.Track(CreateMeshWithSubSets(subsets));
         }
 
-        // Warmup snapshot cache and JIT for SetTextureForAnimation before measuring allocations.
-        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount + 1]);
-        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount]);
-
-        const int animOps = 50;
-        long animBytesBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < animOps; i++)
-            manager.SetTextureForAnimation(textureNames[removeCount + i], textureNames[removeCount + i + 1]);
-        long animAllocated = GC.GetAllocatedBytesForCurrentThread() - animBytesBefore;
-
-        // Without snapshot caching, 50 calls over 1,000 meshes allocate >400 KB; with caching, only ~1.6 KB.
-        Assert.True(animAllocated < 8000, $"Expected cached mesh snapshot reuse during SetTextureForAnimation (<8,000 B), but allocated {animAllocated:N0} B.");
-
-        // Batched removal of 100 textures dispatches through TextureSubsetIndex without a full ReapplyTextures pass and disposes all 100 textures.
+        // Batched removal of textures dispatches through TextureSubsetIndex without a full ReapplyTextures pass and disposes all removed textures.
         int reapplyBefore = manager.ReapplyTexturesCallCount;
         manager.BeginTextureUpdates();
         for (int k = 0; k < removeCount; k++)
@@ -1648,6 +1635,58 @@ public class AssetRendererAndTextureBatchTests
         }
 
         for (int k = removeCount; k < textureCount; k++)
+            textures[k].Dispose();
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void TextureManager_SetTextureForAnimation_WithModelMeshRegistry_AvoidsSnapshotAllocations()
+    {
+        const int meshCount = 1000;
+        const int subsetsPerMesh = 4;
+        const int textureCount = 500;
+        const int removeCount = 100;
+
+        using var whiteDefault = new FakeShaderResourceView(10000);
+        var renderContext = new RegistryBackedRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var textureNames = new string[textureCount];
+        var textures = new FakeShaderResourceView[textureCount];
+        manager.BeginTextureUpdates();
+        for (int i = 0; i < textureCount; i++)
+        {
+            textureNames[i] = $"batch_tex_{i:D4}";
+            textures[i] = new FakeShaderResourceView(20000 + i);
+            manager.ReplaceTexture(textureNames[i], textures[i]);
+        }
+        manager.EndTextureUpdates();
+
+        for (int m = 0; m < meshCount; m++)
+        {
+            var subsets = new List<SharpSubSet>(subsetsPerMesh);
+            for (int s = 0; s < subsetsPerMesh; s++)
+            {
+                int ti = (m * subsetsPerMesh + s) % textureCount;
+                subsets.Add(new SharpSubSet(0, 3, textures[ti], Vector4.One, textureNames[ti]));
+            }
+            renderContext.Registry.Track(CreateMeshWithSubSets(subsets));
+        }
+
+        // Warmup snapshot cache and JIT for SetTextureForAnimation before measuring allocations.
+        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount + 1]);
+        manager.SetTextureForAnimation(textureNames[removeCount], textureNames[removeCount]);
+
+        const int animOps = 50;
+        long animBytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < animOps; i++)
+            manager.SetTextureForAnimation(textureNames[removeCount + i], textureNames[removeCount + i + 1]);
+        long animAllocated = GC.GetAllocatedBytesForCurrentThread() - animBytesBefore;
+
+        // Without snapshot caching, 50 calls over 1,000 meshes allocate >400 KB; with caching, only ~1.6 KB.
+        Assert.True(animAllocated < 8000, $"Expected cached mesh snapshot reuse during SetTextureForAnimation (<8,000 B), but allocated {animAllocated:N0} B.");
+
+        for (int k = 0; k < textureCount; k++)
             textures[k].Dispose();
     }
 

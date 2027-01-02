@@ -225,7 +225,7 @@ public class RenderHotPathOptimizationTests
         };
 
     [Fact]
-    public void InstanceShouldDrawHelpers_MatchStaticHelpersAndAllocateZeroBytes()
+    public void InstanceShouldDrawHelpers_MatchStaticHelpers()
     {
         var sceneState = new SceneStateService { RenderBasedOnLodt = true };
         const uint modelId = 0x55000001u;
@@ -278,6 +278,20 @@ public class RenderHotPathOptimizationTests
                 }
             }
         }
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void InstanceShouldDrawHelpers_AllocateZeroBytes()
+    {
+        var sceneState = new SceneStateService { RenderBasedOnLodt = true };
+        const uint modelId = 0x55000001u;
+        sceneState.SetLodMaxDistance(modelId, 50f);
+        var renderer = CreateHeadlessSharpRenderer(sceneState: sceneState);
+
+        var nearAdapter = new CullingTestAdapter(distance: 25f);
+        var inBox = new BoundingBox(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f));
+        var inSphere = new BoundingSphere(Vector3.Zero, 1f);
 
         AllocationAssert.ZeroBytes(
             () =>
@@ -294,7 +308,7 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
-    public void MinfModelResourceAdapter_CyclicGraph_TerminatesSafelyWithoutLeakingStateOrAllocating()
+    public void MinfModelResourceAdapter_CyclicGraph_TerminatesSafelyWithoutLeakingState()
     {
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
@@ -304,7 +318,6 @@ public class RenderHotPathOptimizationTests
         assetRenderer.AddModelAdapter(adapterA);
         assetRenderer.AddModelAdapter(adapterB);
 
-        // Warm up caches and thread-static visited set pool.
         adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
         Assert.True(adapterA.SpecialBlendMode(sharpRenderer));
         Assert.Null(adapterA.GetRenderWareModelFile(assetRenderer));
@@ -315,6 +328,19 @@ public class RenderHotPathOptimizationTests
         Assert.True(adapterB.SpecialBlendMode(sharpRenderer));
         Assert.Null(adapterB.GetRenderWareModelFile(assetRenderer));
         Assert.Null(adapterB.ResolveExportableModl(assetRenderer));
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void MinfModelResourceAdapter_CyclicGraph_AllocatesZeroBytes()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
+
+        var adapterA = WaveATestFixtures.CreateMinfAdapter("CYCLE_MINF_A", id: 0x61000001u, referencedModelIds: [0x61000002u]);
+        var adapterB = WaveATestFixtures.CreateMinfAdapter("CYCLE_MINF_B", id: 0x61000002u, referencedModelIds: [0x61000001u]);
+        assetRenderer.AddModelAdapter(adapterA);
+        assetRenderer.AddModelAdapter(adapterB);
 
         AllocationAssert.ZeroBytes(
             () =>
@@ -331,7 +357,7 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
-    public void EvilHopMinfModelResourceAdapter_CyclicGraph_TerminatesSafelyWithoutLeakingStateOrAllocating()
+    public void EvilHopMinfModelResourceAdapter_CyclicGraph_TerminatesSafelyWithoutLeakingState()
     {
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
@@ -346,7 +372,6 @@ public class RenderHotPathOptimizationTests
         assetRenderer.AddModelAdapter(adapterA);
         assetRenderer.AddModelAdapter(adapterB);
 
-        // Warm up caches and thread-static visited set pool.
         adapterA.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
         Assert.True(adapterA.SpecialBlendMode(sharpRenderer));
         Assert.Null(adapterA.GetRenderWareModelFile(assetRenderer));
@@ -356,6 +381,24 @@ public class RenderHotPathOptimizationTests
         Assert.True(adapterB.SpecialBlendMode(sharpRenderer));
         Assert.Null(adapterB.GetRenderWareModelFile(assetRenderer));
         Assert.Null(adapterB.ResolveExportableModl(assetRenderer));
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void EvilHopMinfModelResourceAdapter_CyclicGraph_AllocatesZeroBytes()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
+
+        var minfA = new ModelInfoAsset { Id = new AssetId(0x62000001u), Name = "EVIL_CYCLE_A.MINF" };
+        minfA.ModelInstances.Add(new ModelInfoAsset.Instance { ModelId = new AssetId(0x62000002u) });
+        var minfB = new ModelInfoAsset { Id = new AssetId(0x62000002u), Name = "EVIL_CYCLE_B.MINF" };
+        minfB.ModelInstances.Add(new ModelInfoAsset.Instance { ModelId = new AssetId(0x62000001u) });
+
+        var adapterA = new EvilHopMinfModelResourceAdapter(AssetHost.FromEvilHop(minfA, GameVersion.BFBB, Platform.GameCube), minfA);
+        var adapterB = new EvilHopMinfModelResourceAdapter(AssetHost.FromEvilHop(minfB, GameVersion.BFBB, Platform.GameCube), minfB);
+        assetRenderer.AddModelAdapter(adapterA);
+        assetRenderer.AddModelAdapter(adapterB);
 
         AllocationAssert.ZeroBytes(
             () =>
@@ -372,6 +415,33 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
+    public void EvilHopMinfModelResourceAdapter_TransformMatrix_CachesAndReparsesOnScaleChange()
+    {
+        var minf = new ModelInfoAsset { Id = new AssetId(0x62000010u), Name = "EVIL_SCALE_HOT.MINF" };
+        minf.Parameters.Add(new ModelInfoParameter { HashId = 0x12345678u, Value = "ignored" });
+        var scaleParam = new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{1.25, 1.5, 2.0}"
+        };
+        minf.Parameters.Add(scaleParam);
+
+        var adapter = new EvilHopMinfModelResourceAdapter(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), minf);
+        Matrix expected = Matrix.Scaling(1.25f, 1.5f, 2.0f);
+        Matrix expectedB = Matrix.Scaling(2.5f, 3.0f, 4.0f);
+
+        Assert.Equal(expected, adapter.TransformMatrix);
+        Assert.Equal(expected, adapter.TransformMatrix);
+
+        scaleParam.Value = "{2.5, 3.0, 4.0}";
+        Assert.Equal(expectedB, adapter.TransformMatrix);
+
+        scaleParam.Value = "{1.25, 1.5, 2.0}";
+        Assert.Equal(expected, adapter.TransformMatrix);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
     public void EvilHopMinfModelResourceAdapter_TransformMatrix_WarmReadDoesNotAllocate()
     {
         var minf = new ModelInfoAsset { Id = new AssetId(0x62000010u), Name = "EVIL_SCALE_HOT.MINF" };
@@ -386,7 +456,6 @@ public class RenderHotPathOptimizationTests
         var adapter = new EvilHopMinfModelResourceAdapter(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), minf);
         Matrix expected = Matrix.Scaling(1.25f, 1.5f, 2.0f);
 
-        // Warm cache once.
         Assert.Equal(expected, adapter.TransformMatrix);
 
         Matrix last = default;
@@ -423,7 +492,7 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
-    public void DriverChains_CyclicLegacyAndEvilHop_TerminateSafelyWithoutLeakingStateOrAllocating()
+    public void DriverChains_CyclicLegacyAndEvilHop_TerminateSafelyWithoutLeakingState()
     {
         bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
@@ -437,7 +506,6 @@ public class RenderHotPathOptimizationTests
             };
             var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
 
-            // EvilHop cycle: evilA -> evilB -> evilA
             var evilA = new SimpleObjectAsset
             {
                 Id = new AssetId(0x64000001u),
@@ -467,13 +535,67 @@ public class RenderHotPathOptimizationTests
             evilAdapterA.CalculateTransformation(null);
             evilAdapterB.CalculateTransformation(null);
 
-            // Warm up driver adapter caches and thread-static visited pool.
             Matrix evilWarmA = evilAdapterA.LocalWorld(sharpRenderer);
             Matrix evilWarmB = evilAdapterB.LocalWorld(sharpRenderer);
 
             Assert.True(float.IsFinite(evilWarmA.M41) && float.IsFinite(evilWarmB.M41));
+            Assert.Equal(evilWarmA, evilAdapterA.LocalWorld(sharpRenderer));
+            Assert.Equal(evilWarmB, evilAdapterB.LocalWorld(sharpRenderer));
+        }
+        finally
+        {
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
+        }
+    }
 
-            // Repeated calls must return identical results (no leaked visited IDs) and allocate 0 bytes.
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void DriverChains_CyclicLegacyAndEvilHop_AllocateZeroBytes()
+    {
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
+        try
+        {
+            EntityRenderAdapterHelpers.MovementPreview = true;
+
+            var context = new MixedArchiveContext();
+            var assetRenderer = new AssetRenderer(null, findWhoTargets: null, archiveContext: context)
+            {
+                PauseMatrixRecalculation = true
+            };
+            var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
+
+            var evilA = new SimpleObjectAsset
+            {
+                Id = new AssetId(0x64000001u),
+                Name = "EVIL_CYCLE_A",
+                Position = new NumVector3(1f, 2f, 3f),
+                Scale = NumVector3.One
+            };
+            var evilB = new SimpleObjectAsset
+            {
+                Id = new AssetId(0x64000002u),
+                Name = "EVIL_CYCLE_B",
+                Position = new NumVector3(4f, 5f, 6f),
+                Scale = NumVector3.One
+            };
+            evilA.Links.Add(CreateEvilDrivenByLink(evilB.Id.Value));
+            evilB.Links.Add(CreateEvilDrivenByLink(evilA.Id.Value));
+
+            var evilHostA = AssetHost.FromEvilHop(evilA, GameVersion.BFBB, Platform.GameCube);
+            var evilHostB = AssetHost.FromEvilHop(evilB, GameVersion.BFBB, Platform.GameCube);
+            context.AddHost(evilHostA);
+            context.AddHost(evilHostB);
+
+            var evilAdapterA = EvilHopEntityRenderAdapter.Create(evilHostA, evilA, assetRenderer, context);
+            var evilAdapterB = EvilHopEntityRenderAdapter.Create(evilHostB, evilB, assetRenderer, context);
+            assetRenderer.AddRenderAdapter(evilAdapterA);
+            assetRenderer.AddRenderAdapter(evilAdapterB);
+            evilAdapterA.CalculateTransformation(null);
+            evilAdapterB.CalculateTransformation(null);
+
+            Matrix evilWarmA = evilAdapterA.LocalWorld(sharpRenderer);
+            Matrix evilWarmB = evilAdapterB.LocalWorld(sharpRenderer);
+
             AllocationAssert.ZeroBytes(
                 () =>
                 {
@@ -494,7 +616,7 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
-    public void SelectionOutlinePass_ReusesBackendPerRendererAndAllocatesZeroBytesInSteadyState()
+    public void SelectionOutlinePass_ReusesBackendPerRenderer()
     {
         int factoryCalls = 0;
         var createdBackends = new List<NoAllocOutlineBackend>();
@@ -524,7 +646,44 @@ public class RenderHotPathOptimizationTests
         Assert.Equal(4, createdBackends[0].LastThickness);
         Assert.False(pass.IsDrawingSelectionMask);
 
-        // Steady-state calls for renderer1 reuse the same backend and allocate 0 bytes.
+        // Repeated calls for renderer1 reuse the same backend.
+        pass.Draw(renderer1, assets);
+        Assert.Equal(1, factoryCalls);
+        Assert.Equal(2, adapter.DrawCalls);
+        Assert.Equal(2, createdBackends[0].DrawFullscreenOutlineCalls);
+
+        // Switching renderer creates and caches a new backend for renderer2.
+        pass.Draw(renderer2, assets);
+        Assert.Equal(2, factoryCalls);
+        Assert.Same(renderer2, adapter.LastRenderer);
+        Assert.Equal(1, createdBackends[1].DrawFullscreenOutlineCalls);
+        Assert.Same(createdBackends[1], pass.GetOrCreateBackend(renderer2));
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void SelectionOutlinePass_AllocatesZeroBytesInSteadyState()
+    {
+        int factoryCalls = 0;
+        var createdBackends = new List<NoAllocOutlineBackend>();
+        var pass = new SelectionOutlinePass
+        {
+            SelectionOutlineThickness = 4,
+            BackendFactory = _ =>
+            {
+                factoryCalls++;
+                var backend = new NoAllocOutlineBackend();
+                createdBackends.Add(backend);
+                return backend;
+            }
+        };
+
+        var renderer1 = CreateHeadlessSharpRenderer();
+        var adapter = new CountingRenderAdapter(0x71000001u);
+        IAssetRenderAdapter[] assets = [adapter];
+
+        pass.Draw(renderer1, assets);
+
         int expectedDrawCalls = 1;
         AllocationAssert.ZeroBytes(
             () =>
@@ -538,13 +697,6 @@ public class RenderHotPathOptimizationTests
         Assert.Equal(1, factoryCalls);
         Assert.Equal(expectedDrawCalls, adapter.DrawCalls);
         Assert.Equal(expectedDrawCalls, createdBackends[0].DrawFullscreenOutlineCalls);
-
-        // Switching renderer creates and caches a new backend for renderer2.
-        pass.Draw(renderer2, assets);
-        Assert.Equal(2, factoryCalls);
-        Assert.Same(renderer2, adapter.LastRenderer);
-        Assert.Equal(1, createdBackends[1].DrawFullscreenOutlineCalls);
-        Assert.Same(createdBackends[1], pass.GetOrCreateBackend(renderer2));
     }
 
     [Fact]

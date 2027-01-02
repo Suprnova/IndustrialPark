@@ -454,6 +454,7 @@ public sealed class GenericAssetDataContainerCachingTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_Synthetic1000Assets_ZeroSteadyStateAllocationsForHasReferenceReplaceReferencesSetGame_AndBoundedGetHierarchy()
     {
         const int dscoCount = 400;

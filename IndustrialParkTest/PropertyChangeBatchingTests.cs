@@ -474,6 +474,19 @@ public class PropertyChangeBatchingTests
             BatchedMedianAllocatedBytes: batchedAllocs[mid]);
     }
 
+    [Fact]
+    [Trait("Category", "Benchmark")]
+    public void DropAssetsBatchBenchmark_EnforcesDeterministicBatchingInvariants()
+    {
+        DropAssetsBatchBenchmarkReport report = RunDropAssetsBenchmark();
+
+        Assert.Equal(400, report.UnbatchedScans);
+        Assert.Equal(1, report.BatchedScans);
+        Assert.True(report.BatchedHostVisits < report.UnbatchedHostVisits);
+        Assert.Equal(1, report.BatchedStateNotifications);
+        Assert.True(report.BatchedStateNotifications < report.UnbatchedStateNotifications);
+    }
+
     private static BatchedEditorHarness CreateSyntheticEditor(
         string name,
         int totalHosts,

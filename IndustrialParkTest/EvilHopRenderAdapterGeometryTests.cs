@@ -796,10 +796,8 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.NotNull(hit);
         Assert.Equal(6f, hit.Value, precision: 4);
 
-        // Repeated unchanged call skips rebuild and allocates 0 bytes in steady state
+        // Repeated unchanged call skips rebuild
         adapter.CalculateTransformation(renderer);
-        Assert.Equal(1, adapter.BuildCount);
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
         Assert.Equal(1, adapter.BuildCount);
 
         // Mutating a vertex invalidates signature and updates bounds
@@ -847,6 +845,47 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(new BoundingBox(), adapter.GetBoundingBox());
         Assert.Equal(1, fakeVb2.DisposeCount);
         Assert.Null(registry.GetMesh(assetId));
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void EvilHopNgmsRenderAdapter_MultiSubMesh_SteadyStateAllocatesZeroBytes()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000050u;
+        var ngms = new NavigationMeshAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "NGMS_DIRTY_ALLOC_TEST"
+        };
+
+        var sub0 = new NavigationMeshAsset.SubMesh();
+        sub0.Vertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        sub0.Vertices.Add(new System.Numerics.Vector3(2f, 0f, 0f));
+        sub0.Vertices.Add(new System.Numerics.Vector3(0f, 2f, 0f));
+        sub0.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        sub0.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 5 });
+
+        var sub1 = new NavigationMeshAsset.SubMesh();
+        sub1.Vertices.Add(new System.Numerics.Vector3(10f, 0f, 1f));
+        sub1.Vertices.Add(new System.Numerics.Vector3(12f, 0f, 1f));
+        sub1.Vertices.Add(new System.Numerics.Vector3(10f, 2f, 1f));
+        sub1.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+
+        ngms.SubMeshes.Add(sub0);
+        ngms.SubMeshes.Add(null);
+        ngms.SubMeshes.Add(sub1);
+
+        var host = AssetHost.FromEvilHop(ngms, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopNgmsRenderAdapter(host, ngms, registry);
+
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
     }
 
     [Fact]
@@ -902,7 +941,7 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(1028, adapter1024.BuiltVertices.Length);
         Assert.Equal(new[] { 1024, 1025, 1026 }, adapter1024.BuiltIndices.ToArray());
 
-        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        adapter1024.CalculateTransformation(renderer);
         Assert.Equal(1, adapter1024.BuildCount);
 
         sub1024Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 3 };
@@ -910,7 +949,7 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(2, adapter1024.BuildCount);
         Assert.Equal(new[] { 1024, 1025, 1027 }, adapter1024.BuiltIndices.ToArray());
 
-        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        adapter1024.CalculateTransformation(renderer);
         Assert.Equal(2, adapter1024.BuildCount);
 
         // Navigation mesh with >= 4,096 vertices across submeshes (built indices >= 4,096)
@@ -938,7 +977,7 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(4100, adapter4096.BuiltVertices.Length);
         Assert.Equal(new[] { 4096, 4097, 4098 }, adapter4096.BuiltIndices.ToArray());
 
-        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        adapter4096.CalculateTransformation(renderer);
         Assert.Equal(1, adapter4096.BuildCount);
 
         sub4096Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 1, B = 2, C = 3 };
@@ -946,7 +985,7 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(2, adapter4096.BuildCount);
         Assert.Equal(new[] { 4097, 4098, 4099 }, adapter4096.BuiltIndices.ToArray());
 
-        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        adapter4096.CalculateTransformation(renderer);
         Assert.Equal(2, adapter4096.BuildCount);
 
         // ReleaseGpuResources invalidates cache and disposes owned GPU mesh
@@ -964,8 +1003,64 @@ public class EvilHopRenderAdapterGeometryTests
         adapter4096.RebuildGpuResources(renderer);
         Assert.Equal(4, adapter4096.BuildCount);
 
-        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        adapter4096.CalculateTransformation(renderer);
         Assert.Equal(4, adapter4096.BuildCount);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void EvilHopNgmsRenderAdapter_LargeSubMesh_SteadyStateAllocatesZeroBytes()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId1024 = 0x91000054u;
+        var ngms1024 = new NavigationMeshAsset { Id = new AssetId(assetId1024), Name = "NGMS_LARGE_1024_ALLOC" };
+        var sub1024Lead = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 1024; i++)
+            sub1024Lead.Vertices.Add(new System.Numerics.Vector3(i, 0f, 0f));
+        var sub1024Tail = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4; i++)
+            sub1024Tail.Vertices.Add(new System.Numerics.Vector3(1024 + i, 1f, 0f));
+        sub1024Tail.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        ngms1024.SubMeshes.Add(sub1024Lead);
+        ngms1024.SubMeshes.Add(sub1024Tail);
+
+        var adapter1024 = new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(ngms1024, GameVersion.Incredibles, Platform.GameCube), ngms1024, registry);
+        adapter1024.CalculateTransformation(renderer);
+        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter1024.BuildCount);
+
+        sub1024Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 3 };
+        adapter1024.CalculateTransformation(renderer);
+        AllocationAssert.ZeroBytes(() => adapter1024.CalculateTransformation(renderer));
+        Assert.Equal(2, adapter1024.BuildCount);
+
+        const uint assetId4096 = 0x91000055u;
+        var ngms4096 = new NavigationMeshAsset { Id = new AssetId(assetId4096), Name = "NGMS_LARGE_4096_ALLOC" };
+        var sub4096Lead = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4096; i++)
+            sub4096Lead.Vertices.Add(new System.Numerics.Vector3(i, 0f, 0f));
+        var sub4096Tail = new NavigationMeshAsset.SubMesh();
+        for (int i = 0; i < 4; i++)
+            sub4096Tail.Vertices.Add(new System.Numerics.Vector3(4096 + i, 1f, 0f));
+        sub4096Tail.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
+        ngms4096.SubMeshes.Add(sub4096Lead);
+        ngms4096.SubMeshes.Add(sub4096Tail);
+
+        var adapter4096 = new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(ngms4096, GameVersion.Incredibles, Platform.GameCube), ngms4096, registry);
+        adapter4096.CalculateTransformation(renderer);
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter4096.BuildCount);
+
+        sub4096Tail.Triangles[0] = new NavigationMeshAsset.Triangle { A = 1, B = 2, C = 3 };
+        adapter4096.CalculateTransformation(renderer);
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(2, adapter4096.BuildCount);
+
+        adapter4096.RebuildGpuResources(renderer);
+        AllocationAssert.ZeroBytes(() => adapter4096.CalculateTransformation(renderer));
+        Assert.Equal(3, adapter4096.BuildCount);
     }
 
     [Fact]
@@ -999,10 +1094,8 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.NotNull(hit);
         Assert.Equal(5f, hit.Value, precision: 4);
 
-        // Repeated unchanged call skips rebuild and allocates 0 bytes in steady state
+        // Repeated unchanged call skips rebuild
         adapter.CalculateTransformation(renderer);
-        Assert.Equal(1, adapter.BuildCount);
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
         Assert.Equal(1, adapter.BuildCount);
 
         // Mutating vertex position invalidates signature
@@ -1063,6 +1156,29 @@ public class EvilHopRenderAdapterGeometryTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
+    public void EvilHopGrsmRenderAdapter_SteadyStateAllocatesZeroBytes()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000051u;
+        var grsm = new GrassMeshAsset { Id = new AssetId(assetId), Name = "GRSM_DIRTY_ALLOC_TEST" };
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 0f, 0f), Color = new(255, 0, 0, 255) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(4f, 0f, 0f), Color = new(0, 255, 0, 255) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 4f, 0f), Color = new(0, 0, 255, 255) });
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 2 });
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 99 });
+
+        var adapter = new EvilHopGrsmRenderAdapter(AssetHost.FromEvilHop(grsm, GameVersion.Incredibles, Platform.GameCube), grsm, registry);
+        adapter.CalculateTransformation(renderer);
+        Assert.Equal(1, adapter.BuildCount);
+
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
+    }
+
+    [Fact]
     public void EvilHopDtrkRenderAdapter_Equivalence_DirtyCheckInvalidation_AndEmptyRelease()
     {
         var renderer = CreateHeadlessRenderer();
@@ -1109,12 +1225,9 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.NotNull(hit);
         Assert.Equal(5f, hit.Value, precision: 4);
 
-        // Repeated unchanged calls skip rebuild and allocate 0 bytes in steady state
+        // Repeated unchanged calls skip rebuild
         adapter.CalculateTransformation(null);
         adapter.CalculateTransformation(renderer);
-        Assert.Equal(1, adapter.BuildCount);
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
         Assert.Equal(1, adapter.BuildCount);
 
         // Mutating a vertex position invalidates signature and updates bounds
@@ -1192,7 +1305,7 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Equal(1, fakeVb2.DisposeCount);
         Assert.Null(registry.GetMesh(assetId));
 
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        adapter.CalculateTransformation(null);
         Assert.Equal(9, adapter.BuildCount);
 
         // Emptying vertices resets bounding box and stays cached on repeated empty calls
@@ -1203,8 +1316,49 @@ public class EvilHopRenderAdapterGeometryTests
         Assert.Empty(adapter.BuiltTriangles);
         Assert.Equal(new BoundingBox(), adapter.GetBoundingBox());
 
-        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        adapter.CalculateTransformation(null);
         Assert.Equal(10, adapter.BuildCount);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void EvilHopDtrkRenderAdapter_SteadyStateAndEmptyCallsAllocateZeroBytes()
+    {
+        var renderer = CreateHeadlessRenderer();
+        using var registry = new GpuResourceRegistry();
+
+        const uint assetId = 0x91000056u;
+        var dtrk = new DashTrackAsset { Id = new AssetId(assetId), Name = "DTRK_DIRTY_ALLOC_TEST" };
+        dtrk.Vertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(4f, 0f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(0f, 4f, 0f));
+        dtrk.Vertices.Add(new System.Numerics.Vector3(4f, 4f, 0f));
+        dtrk.Triangles.Add(new DashTrackAsset.Triangle
+        {
+            VertexA = 0,
+            VertexB = 1,
+            VertexC = 2,
+            U = new System.Numerics.Vector3(0f, 1f, 0f),
+            V = new System.Numerics.Vector3(0f, 0f, 1f)
+        });
+
+        var adapter = new EvilHopDtrkRenderAdapter(AssetHost.FromEvilHop(dtrk, GameVersion.Incredibles, Platform.GameCube), dtrk, registry);
+        adapter.CalculateTransformation(null);
+        Assert.Equal(1, adapter.BuildCount);
+
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(renderer));
+        Assert.Equal(1, adapter.BuildCount);
+
+        dtrk.Triangles.Clear();
+        adapter.CalculateTransformation(null);
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        Assert.Equal(2, adapter.BuildCount);
+
+        dtrk.Vertices.Clear();
+        adapter.CalculateTransformation(null);
+        AllocationAssert.ZeroBytes(() => adapter.CalculateTransformation(null));
+        Assert.Equal(3, adapter.BuildCount);
     }
 
     [Fact]

@@ -460,6 +460,58 @@ public class ArchiveWorkspaceMutationCoordinatorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void BuildClipboardForSelectedEditors_BulkCopyEliminatesPerHostScans()
+    {
+        const int archiveCount = 6;
+        const int totalHosts = 60;
+        var archives = new List<Archive>(archiveCount);
+        var editors = new List<FakeEditor>(archiveCount);
+
+        try
+        {
+            for (int a = 0; a < archiveCount; a++)
+            {
+                var archive = CreateArchive(a % 2 == 0 ? Platform.GameCube : Platform.PlayStation2);
+                archives.Add(archive);
+                editors.Add(new FakeEditor(archive));
+            }
+
+            for (int i = 0; i < totalHosts; i++)
+            {
+                int archiveIndex = i % archiveCount;
+                AssetHost host = AddTestHost(archives[archiveIndex], $"BULK_COPY_{i:D4}");
+                editors[archiveIndex].Selected.Add(host);
+            }
+
+            List<AssetClipboard> legacyResult = RunLegacyPerHostCopy(editors, out int legacyScans, out int legacyPlatforms, out int legacySounds);
+            List<AssetClipboard> batchedResult = RunBatchedCopy(editors, out int batchedFallbacks, out int batchedPlatforms, out int batchedSounds);
+
+            Assert.Equal(totalHosts, legacyResult.Count);
+            Assert.Equal(legacyResult.Count, batchedResult.Count);
+            for (int i = 0; i < legacyResult.Count; i++)
+            {
+                Assert.Equal(legacyResult[i].AHDR.assetID, batchedResult[i].AHDR.assetID);
+                Assert.Equal(legacyResult[i].AHDR.assetName, batchedResult[i].AHDR.assetName);
+                Assert.Equal(legacyResult[i].AHDR.game, batchedResult[i].AHDR.game);
+                Assert.Equal(legacyResult[i].AHDR.platform, batchedResult[i].AHDR.platform);
+            }
+
+            Assert.Equal(totalHosts, legacyScans);
+            Assert.Equal(totalHosts, legacyPlatforms);
+            Assert.Equal(totalHosts, legacySounds);
+            Assert.Equal(0, batchedFallbacks);
+            Assert.Equal(archiveCount, batchedPlatforms);
+            Assert.Equal(archiveCount, batchedSounds);
+        }
+        finally
+        {
+            foreach (var archive in archives)
+                archive.Dispose();
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void BuildClipboardForSelectedEditors_BulkCopyEliminatesPerHostScansAndReducesAllocations()
     {
         const int archiveCount = 6;
@@ -483,107 +535,25 @@ public class ArchiveWorkspaceMutationCoordinatorTests(ITestOutputHelper output)
                 editors[archiveIndex].Selected.Add(host);
             }
 
-            List<AssetClipboard> RunLegacyPerHostCopy(out int scanCount, out int platformCalls, out int soundCalls)
-            {
-                int scans = 0;
-                int platforms = 0;
-                int sounds = 0;
-
-                var flattened = editors
-                    .Where(e => !e.IsBusy)
-                    .SelectMany(e => e.Selected)
-                    .ToList();
-
-                var result = new List<AssetClipboard>();
-                foreach (var host in flattened)
-                {
-                    if (host == null)
-                        continue;
-
-                    scans++;
-                    var owner = ArchiveWorkspaceCoordinator.FindEditorContainingHost(
-                        editors,
-                        host,
-                        (e, h) => e.Archive != null && e.Archive.TryGetHost(h.AssetID, out var found) && ReferenceEquals(found, h),
-                        (e, id) => e.Archive != null && e.Archive.ContainsAsset(id));
-
-                    var archive = owner?.Archive;
-                    if (archive == null)
-                        continue;
-
-                    platforms++;
-                    sounds++;
-                    result.AddRange(AssetService.AssetHostsToClipboard([host], archive.Platform, archive.GetSoundData));
-                }
-
-                scanCount = scans;
-                platformCalls = platforms;
-                soundCalls = sounds;
-                return result;
-            }
-
-            List<AssetClipboard> RunBatchedCopy(out int fallbackCalls, out int platformCalls, out int soundCalls)
-            {
-                int fallbacks = 0;
-                int platforms = 0;
-                int sounds = 0;
-
-                var result = ArchiveWorkspaceMutationCoordinator.BuildClipboardForSelectedEditors(
-                    editors,
-                    e => e.Archive,
-                    e => e.Selected,
-                    a => { platforms++; return a.Platform; },
-                    a => { sounds++; return a.GetSoundData; },
-                    e => e.IsBusy,
-                    expandHierarchy: null,
-                    resolveFallbackArchive: _ => { fallbacks++; return null; });
-
-                fallbackCalls = fallbacks;
-                platformCalls = platforms;
-                soundCalls = sounds;
-                return result;
-            }
-
-            // Parity and call-count invariant verification
-            List<AssetClipboard> legacyResult = RunLegacyPerHostCopy(out int legacyScans, out int legacyPlatforms, out int legacySounds);
-            List<AssetClipboard> batchedResult = RunBatchedCopy(out int batchedFallbacks, out int batchedPlatforms, out int batchedSounds);
-
-            Assert.Equal(totalHosts, legacyResult.Count);
-            Assert.Equal(legacyResult.Count, batchedResult.Count);
-            for (int i = 0; i < legacyResult.Count; i++)
-            {
-                Assert.Equal(legacyResult[i].AHDR.assetID, batchedResult[i].AHDR.assetID);
-                Assert.Equal(legacyResult[i].AHDR.assetName, batchedResult[i].AHDR.assetName);
-                Assert.Equal(legacyResult[i].AHDR.game, batchedResult[i].AHDR.game);
-                Assert.Equal(legacyResult[i].AHDR.platform, batchedResult[i].AHDR.platform);
-            }
-
-            Assert.Equal(totalHosts, legacyScans);
-            Assert.Equal(totalHosts, legacyPlatforms);
-            Assert.Equal(totalHosts, legacySounds);
-            Assert.Equal(0, batchedFallbacks);
-            Assert.Equal(archiveCount, batchedPlatforms);
-            Assert.Equal(archiveCount, batchedSounds);
-
             // Warmup for tiered JIT stability
             for (int w = 0; w < 35; w++)
             {
-                _ = RunLegacyPerHostCopy(out _, out _, out _);
-                _ = RunBatchedCopy(out _, out _, out _);
+                _ = RunLegacyPerHostCopy(editors, out _, out _, out _);
+                _ = RunBatchedCopy(editors, out _, out _, out _);
             }
 
             const int measuredIterations = 10;
             long legacyBytesBefore = GC.GetAllocatedBytesForCurrentThread();
             var legacySw = Stopwatch.StartNew();
             for (int iter = 0; iter < measuredIterations; iter++)
-                _ = RunLegacyPerHostCopy(out _, out _, out _);
+                _ = RunLegacyPerHostCopy(editors, out _, out _, out _);
             legacySw.Stop();
             long legacyBytes = GC.GetAllocatedBytesForCurrentThread() - legacyBytesBefore;
 
             long batchedBytesBefore = GC.GetAllocatedBytesForCurrentThread();
             var batchedSw = Stopwatch.StartNew();
             for (int iter = 0; iter < measuredIterations; iter++)
-                _ = RunBatchedCopy(out _, out _, out _);
+                _ = RunBatchedCopy(editors, out _, out _, out _);
             batchedSw.Stop();
             long batchedBytes = GC.GetAllocatedBytesForCurrentThread() - batchedBytesBefore;
 
@@ -609,5 +579,74 @@ public class ArchiveWorkspaceMutationCoordinatorTests(ITestOutputHelper output)
             foreach (var archive in archives)
                 archive.Dispose();
         }
+    }
+
+    private static List<AssetClipboard> RunLegacyPerHostCopy(
+        List<FakeEditor> editors,
+        out int scanCount,
+        out int platformCalls,
+        out int soundCalls)
+    {
+        int scans = 0;
+        int platforms = 0;
+        int sounds = 0;
+
+        var flattened = editors
+            .Where(e => !e.IsBusy)
+            .SelectMany(e => e.Selected)
+            .ToList();
+
+        var result = new List<AssetClipboard>();
+        foreach (var host in flattened)
+        {
+            if (host == null)
+                continue;
+
+            scans++;
+            var owner = ArchiveWorkspaceCoordinator.FindEditorContainingHost(
+                editors,
+                host,
+                (e, h) => e.Archive != null && e.Archive.TryGetHost(h.AssetID, out var found) && ReferenceEquals(found, h),
+                (e, id) => e.Archive != null && e.Archive.ContainsAsset(id));
+
+            var archive = owner?.Archive;
+            if (archive == null)
+                continue;
+
+            platforms++;
+            sounds++;
+            result.AddRange(AssetService.AssetHostsToClipboard([host], archive.Platform, archive.GetSoundData));
+        }
+
+        scanCount = scans;
+        platformCalls = platforms;
+        soundCalls = sounds;
+        return result;
+    }
+
+    private static List<AssetClipboard> RunBatchedCopy(
+        List<FakeEditor> editors,
+        out int fallbackCalls,
+        out int platformCalls,
+        out int soundCalls)
+    {
+        int fallbacks = 0;
+        int platforms = 0;
+        int sounds = 0;
+
+        var result = ArchiveWorkspaceMutationCoordinator.BuildClipboardForSelectedEditors(
+            editors,
+            e => e.Archive,
+            e => e.Selected,
+            a => { platforms++; return a.Platform; },
+            a => { sounds++; return a.GetSoundData; },
+            e => e.IsBusy,
+            expandHierarchy: null,
+            resolveFallbackArchive: _ => { fallbacks++; return null; });
+
+        fallbackCalls = fallbacks;
+        platformCalls = platforms;
+        soundCalls = sounds;
+        return result;
     }
 }

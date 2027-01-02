@@ -291,6 +291,7 @@ public class AssetClipboardJsonConverterTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void Deserialize2500SmallAssets_MaintainsStreamingAllocationInvariant()
     {
         const int assetCount = 2500;

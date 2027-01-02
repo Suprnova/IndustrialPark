@@ -397,6 +397,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void ImportHipCache_20Level5SharedArchiveBenchmark_ReducesAllocationsAndProducesIdenticalBytes()
     {
         var editorFilesDir = Path.Combine(tempRoot, "bench_editor_files");

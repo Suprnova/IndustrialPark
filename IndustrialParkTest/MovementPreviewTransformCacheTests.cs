@@ -774,6 +774,7 @@ public class MovementPreviewTransformCacheTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ZeroAllocationInvariant_WarmAdaptersAllocateZeroBytesOnLocalWorld()
     {
         bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;

@@ -1476,6 +1476,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void RenderWarePs2NativeDecoder_AllocationRegression_StreamsClustersWithoutIntermediateFlattening()
     {
         const int batchCount = 64;

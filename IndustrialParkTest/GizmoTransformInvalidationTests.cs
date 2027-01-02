@@ -300,6 +300,7 @@ public class GizmoTransformInvalidationTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void UpdateActiveGizmos_AfterTransformOnlyInvalidation_AllocatesZeroBytesPerMove()
     {
         const int entityCount = 25;

@@ -541,7 +541,54 @@ public class SaveFileSharedArchiveTests : IDisposable
     }
 
     [Fact]
-    public void MultiSceneWriteFileReusesCachedSharedArchivesAndReducesAllocations()
+    public void MultiSceneWriteFileReusesCachedSharedArchives()
+    {
+        (SaveFileManager manager, int sceneCount, string coldOut, string warmOut) = BuildMultiSceneWriteFixture("beh");
+
+        SaveFileScene.ClearReportArchiveCache();
+        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long coldOpens = SaveFileScene.ReportArchiveOpenCount;
+
+        // 5 shared HIPs + 6 scene HIPs + 1 HOP = 12 opens (instead of 6 * 5 + 6 + 1 = 37).
+        Assert.Equal(5 + sceneCount + 1, coldOpens);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        manager.WriteFile(warmOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long warmOpens = SaveFileScene.ReportArchiveOpenCount;
+
+        Assert.Equal(0L, warmOpens);
+        Assert.Equal(File.ReadAllBytes(coldOut), File.ReadAllBytes(warmOut));
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void MultiSceneWriteFileWarmCacheReducesAllocations()
+    {
+        (SaveFileManager manager, int sceneCount, string coldOut, string warmOut) = BuildMultiSceneWriteFixture("alloc");
+
+        // Warm up JIT before measuring allocations.
+        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+
+        SaveFileScene.ClearReportArchiveCache();
+        long coldAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long coldAlloc = GC.GetAllocatedBytesForCurrentThread() - coldAllocBefore;
+        long coldOpens = SaveFileScene.ReportArchiveOpenCount;
+        Assert.Equal(5 + sceneCount + 1, coldOpens);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        long warmAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        manager.WriteFile(warmOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
+        long warmAlloc = GC.GetAllocatedBytesForCurrentThread() - warmAllocBefore;
+        long warmOpens = SaveFileScene.ReportArchiveOpenCount;
+
+        Assert.Equal(0L, warmOpens);
+        Assert.Equal(File.ReadAllBytes(coldOut), File.ReadAllBytes(warmOut));
+        Assert.True(warmAlloc < coldAlloc / 2,
+            $"Expected warm WriteFile allocations ({warmAlloc:N0} B) to be less than half of cold allocations ({coldAlloc:N0} B).");
+    }
+
+    private (SaveFileManager Manager, int SceneCount, string ColdOut, string WarmOut) BuildMultiSceneWriteFixture(string suffix)
     {
         SaveArchive(@"mn\mnu4.HIP", Enumerable.Range(0, 20).Select(i => Counter("shared_" + i)).ToArray());
         string[] sceneIds = { "HB01", "HB02", "JF01", "JF02", "BB01", "BB02" };
@@ -559,35 +606,49 @@ public class SaveFileSharedArchiveTests : IDisposable
         SaveArchive(Path.Combine("HB", "HB01.HOP"), Counter("hb01_hop_counter"));
 
         var manager = new SaveFileManager { Blocks = blocks };
-        string coldOut = Path.Combine(directory, "cold_ps2.dat");
-        string warmOut = Path.Combine(directory, "warm_ps2.dat");
-
-        // Warm up JIT before measuring allocations.
-        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
-
-        SaveFileScene.ClearReportArchiveCache();
-        long coldAllocBefore = GC.GetAllocatedBytesForCurrentThread();
-        manager.WriteFile(coldOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
-        long coldAlloc = GC.GetAllocatedBytesForCurrentThread() - coldAllocBefore;
-        long coldOpens = SaveFileScene.ReportArchiveOpenCount;
-
-        // 5 shared HIPs + 6 scene HIPs + 1 HOP = 12 opens (instead of 6 * 5 + 6 + 1 = 37).
-        Assert.Equal(5 + sceneIds.Length + 1, coldOpens);
-
-        SaveFileScene.ResetReportArchiveOpenCount();
-        long warmAllocBefore = GC.GetAllocatedBytesForCurrentThread();
-        manager.WriteFile(warmOut, SaveFileGame.BFBB, Platform.PlayStation2, out _, directory);
-        long warmAlloc = GC.GetAllocatedBytesForCurrentThread() - warmAllocBefore;
-        long warmOpens = SaveFileScene.ReportArchiveOpenCount;
-
-        Assert.Equal(0L, warmOpens);
-        Assert.Equal(File.ReadAllBytes(coldOut), File.ReadAllBytes(warmOut));
-        Assert.True(warmAlloc < coldAlloc / 2,
-            $"Expected warm WriteFile allocations ({warmAlloc:N0} B) to be less than half of cold allocations ({coldAlloc:N0} B).");
+        string coldOut = Path.Combine(directory, $"cold_ps2_{suffix}.dat");
+        string warmOut = Path.Combine(directory, $"warm_ps2_{suffix}.dat");
+        return (manager, sceneIds.Length, coldOut, warmOut);
     }
 
     [Fact]
-    public void RepeatedSceneWriteEditsUseCacheAndReduceAllocations()
+    public void RepeatedSceneWriteEditsUseCache()
+    {
+        SaveArchive(@"mn\mnu4.HIP", Enumerable.Range(0, 20).Select(i => Counter("shared_" + i)).ToArray());
+        SaveArchive(CrossPlatformScenePath("HB01"), Enumerable.Range(0, 15).Select(i => Counter("local_" + i)).ToArray());
+
+        var room = new RoomData();
+        for (int i = 0; i < 35; i++)
+            room.Counter((short)i);
+
+        var section = new Section_Scene { SceneID = "HB01", Data = room.Data, SavePlatform = Platform.GameCube };
+        var state = SaveFileScene.Read(section, directory);
+        var targetField = state.Assets.Single(a => a.Name == "local_0").Fields.Single(f => f.Name == "Count");
+
+        targetField.Value = (short)1;
+        byte[] initialBytes = SaveFileScene.Write(state, directory);
+
+        SaveFileScene.ClearReportArchiveCache();
+        targetField.Value = (short)42;
+        byte[] uncachedBytes = SaveFileScene.Write(state, directory);
+        Assert.Equal(6L, SaveFileScene.ReportArchiveOpenCount);
+
+        SaveFileScene.ResetReportArchiveOpenCount();
+        byte[] lastCachedBytes = null;
+        for (short i = 0; i < 10; i++)
+        {
+            targetField.Value = (short)(i == 9 ? 42 : i + 10);
+            lastCachedBytes = SaveFileScene.Write(state, directory);
+        }
+
+        Assert.Equal(0L, SaveFileScene.ReportArchiveOpenCount);
+        Assert.Equal(uncachedBytes, lastCachedBytes);
+        Assert.NotEqual(initialBytes, lastCachedBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void RepeatedSceneWriteEditsReduceAllocations()
     {
         SaveArchive(@"mn\mnu4.HIP", Enumerable.Range(0, 20).Select(i => Counter("shared_" + i)).ToArray());
         SaveArchive(CrossPlatformScenePath("HB01"), Enumerable.Range(0, 15).Select(i => Counter("local_" + i)).ToArray());

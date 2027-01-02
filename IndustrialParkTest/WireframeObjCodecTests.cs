@@ -224,6 +224,7 @@ public sealed class WireframeObjCodecTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ExportToFile_AndParse_MaintainLowPerLineAllocationsOn50kVertexFixture()
     {
         const int vertexCount = 50_000;

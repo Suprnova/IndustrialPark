@@ -618,6 +618,7 @@ public class RenderWareModelServicesTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void RenderWareGeometryTransformService_MatrixOverloads_AllocateZeroBytesInSteadyState()
     {
         Matrix matrix = Matrix.RotationYawPitchRoll(0.1f, 0.2f, 0.3f);
