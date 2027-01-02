@@ -90,7 +90,25 @@ public partial class MainForm
     {
         if (e == null || sender is not TabControl tc || tc.IsDisposed)
             return;
-        DockingCoordinator.HandleTabMouseClick(e.Button, e.Location);
+
+        if (ReferenceEquals(tc, tabControlRight))
+        {
+            DockingCoordinator.HandleTabMouseClick(e.Button, e.Location);
+            return;
+        }
+
+        if (e.Button != MouseButtons.Middle)
+            return;
+
+        for (int i = 0; i < tc.TabCount; i++)
+        {
+            if (tc.GetTabRect(i).Contains(e.Location))
+            {
+                if (TryGetDockedEditor(tc, i, out _, out InternalEditor editor))
+                    editor.Close();
+                return;
+            }
+        }
     }
 
     public void BeginDockedBatchUpdate() => DockingCoordinator.BeginDockedBatchUpdate();
