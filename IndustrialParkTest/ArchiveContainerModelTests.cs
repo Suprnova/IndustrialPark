@@ -69,6 +69,206 @@ public class ArchiveContainerModelTests : IDisposable
     }
 
     [Fact]
+    public void ArchiveContainerPreservesReferencesAndAvoidsCloningWhenMetadataMatches()
+    {
+        uint dynaId = AssetRecord.BKDRHash("matching_textbox");
+        using var writer = new EndianBinaryWriter(Endianness.Big);
+        writer.Write(dynaId);
+        writer.Write((byte)0x1D);
+        writer.Write((byte)0);
+        writer.Write((ushort)0x1D);
+        writer.Write((uint)DynamicKind.TextBox);
+        writer.Write((short)3);
+        writer.Write((short)0);
+        byte[] dynaPayload = writer.ToArray();
+
+        var textRecord = new AssetRecord("matching_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3], GameVersion.BFBB, Platform.GameCube);
+        var dynaRecord = new AssetRecord("matching_textbox", AssetKind.FromDynamic(DynamicKind.TextBox), AssetFlags.SourceFile, dynaPayload, GameVersion.BFBB, Platform.GameCube);
+        var shortDynaRecord = new AssetRecord("short_dyna", AssetType.Dynamic, AssetFlags.SourceFile, [1, 2, 3], GameVersion.BFBB, Platform.GameCube);
+        var originalAssets = new List<AssetRecord> { textRecord, dynaRecord, shortDynaRecord };
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var profile = EvilHop.Serialization.Serializer.Create(GameVersion.BFBB).Profile with { Platform = Platform.GameCube };
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [textRecord.AssetID, dynaRecord.AssetID, shortDynaRecord.AssetID] }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            originalAssets,
+            layers,
+            formatProfile: profile);
+
+        Assert.Same(profile, container.FormatProfile);
+        Assert.Same(textRecord, container.Assets[0]);
+        Assert.Same(dynaRecord, container.Assets[1]);
+        Assert.Same(shortDynaRecord, container.Assets[2]);
+
+        // Matching setter reassignments must also be no-ops
+        container.Game = GameVersion.BFBB;
+        container.Platform = Platform.GameCube;
+
+        Assert.Same(profile, container.FormatProfile);
+        Assert.Same(textRecord, container.Assets[0]);
+        Assert.Same(dynaRecord, container.Assets[1]);
+        Assert.Same(shortDynaRecord, container.Assets[2]);
+
+        // Deterministic allocation check: constructing and reassigning with 500 matching assets must not clone AssetRecords
+        var bulkAssets = new List<AssetRecord>(500);
+        for (int i = 0; i < 500; i++)
+        {
+            bulkAssets.Add(i % 7 == 0
+                ? new AssetRecord($"dyna_{i}", AssetKind.FromDynamic(DynamicKind.TextBox), AssetFlags.SourceFile, dynaPayload, GameVersion.BFBB, Platform.GameCube)
+                : new AssetRecord($"text_{i}", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3], GameVersion.BFBB, Platform.GameCube));
+        }
+
+        // Warmup once before measuring allocations
+        _ = new ArchiveContainer(GameVersion.BFBB, Platform.GameCube, package, bulkAssets, layers, formatProfile: profile);
+
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var bulkContainer = new ArchiveContainer(GameVersion.BFBB, Platform.GameCube, package, bulkAssets, layers, formatProfile: profile);
+        bulkContainer.Game = GameVersion.BFBB;
+        bulkContainer.Platform = Platform.GameCube;
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+
+        Assert.Same(profile, bulkContainer.FormatProfile);
+        Assert.True(allocatedBytes < 1024, $"Expected < 1024 B allocated for no-op construction and reassignment of 500 matching assets, got {allocatedBytes} B.");
+    }
+
+    [Fact]
+    public void ArchiveContainerPlatformNullToGameCubeReDecodesTentativeLittleEndianDynaKind()
+    {
+        uint dynaId = AssetRecord.BKDRHash("tentative_textbox");
+        using var writer = new EndianBinaryWriter(Endianness.Big);
+        writer.Write(dynaId);
+        writer.Write((byte)0x1D);
+        writer.Write((byte)0);
+        writer.Write((ushort)0x1D);
+        writer.Write((uint)DynamicKind.TextBox);
+        writer.Write((short)3);
+        writer.Write((short)0);
+        byte[] dynaPayload = writer.ToArray();
+
+        // Simulate EvilHopContainerAdapter.Load when platform == null:
+        // MapDictionaryFromEvilHop populates a tentative little-endian DynamicKind while leaving Platform == null.
+        DynamicKind? tentativeLeKind = ArchiveContainer.ResolveDynamicKind(dynaPayload, Platform.PlayStation2);
+        Assert.NotNull(tentativeLeKind);
+        Assert.NotEqual(DynamicKind.TextBox, tentativeLeKind.Value);
+
+        var dynaRecord = new AssetRecord(
+            "tentative_textbox",
+            AssetKind.FromDynamic(tentativeLeKind.Value),
+            AssetFlags.SourceFile,
+            dynaPayload,
+            game: GameVersion.BFBB,
+            platform: null);
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            platform: null,
+            package,
+            [dynaRecord],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [dynaRecord.AssetID] }]);
+
+        Assert.Same(dynaRecord, container.Assets[0]);
+
+        container.Platform = Platform.GameCube;
+
+        Assert.NotSame(dynaRecord, container.Assets[0]);
+        Assert.Equal(Platform.GameCube, container.Assets[0].Platform);
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.TextBox), container.Assets[0].AssetKind);
+        Assert.Equal(DynamicKind.TextBox, container.Assets[0].AssetKind.DynamicKind);
+    }
+
+    [Fact]
+    public void ArchiveContainerResolvesMissingDynaKindEvenWhenRecordPlatformAlreadyMatches()
+    {
+        uint dynaId = AssetRecord.BKDRHash("missing_kind_textbox");
+        using var writer = new EndianBinaryWriter(Endianness.Big);
+        writer.Write(dynaId);
+        writer.Write((byte)0x1D);
+        writer.Write((byte)0);
+        writer.Write((ushort)0x1D);
+        writer.Write((uint)DynamicKind.TextBox);
+        writer.Write((short)3);
+        writer.Write((short)0);
+        byte[] dynaPayload = writer.ToArray();
+
+        var textRecord = new AssetRecord("matching_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3], GameVersion.BFBB, Platform.GameCube);
+        var missingKindDyna = new AssetRecord("missing_kind_textbox", AssetType.Dynamic, AssetFlags.SourceFile, dynaPayload, GameVersion.BFBB, Platform.GameCube);
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            [textRecord, missingKindDyna],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [textRecord.AssetID, missingKindDyna.AssetID] }]);
+
+        Assert.Same(textRecord, container.Assets[0]);
+        Assert.NotSame(missingKindDyna, container.Assets[1]);
+        Assert.Equal(DynamicKind.TextBox, container.Assets[1].AssetKind.DynamicKind);
+    }
+
+    [Fact]
+    public void ArchiveContainerMixedAssetsOnlyCloneMismatchedRecordsAndPropagateProfileUpdates()
+    {
+        var matchingRecord = new AssetRecord("matching", AssetType.Text, AssetFlags.SourceFile, [1], GameVersion.BFBB, Platform.GameCube);
+        var wrongGameRecord = new AssetRecord("wrong_game", AssetType.Text, AssetFlags.SourceFile, [2], GameVersion.TSSM, Platform.GameCube);
+        var wrongPlatformRecord = new AssetRecord("wrong_platform", AssetType.Text, AssetFlags.SourceFile, [3], GameVersion.BFBB, Platform.PlayStation2);
+        var nullMetadataRecord = new AssetRecord("null_meta", AssetType.Text, AssetFlags.SourceFile, [4], game: null, platform: null);
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var profile = EvilHop.Serialization.Serializer.Create(GameVersion.BFBB).Profile with { Platform = Platform.GameCube };
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.GameCube,
+            package,
+            [matchingRecord, wrongGameRecord, wrongPlatformRecord, nullMetadataRecord],
+            [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [matchingRecord.AssetID, wrongGameRecord.AssetID, wrongPlatformRecord.AssetID, nullMetadataRecord.AssetID] }],
+            formatProfile: profile);
+
+        Assert.Same(profile, container.FormatProfile);
+        Assert.Same(matchingRecord, container.Assets[0]);
+        Assert.NotSame(wrongGameRecord, container.Assets[1]);
+        Assert.NotSame(wrongPlatformRecord, container.Assets[2]);
+        Assert.NotSame(nullMetadataRecord, container.Assets[3]);
+        Assert.All(container.Assets, a =>
+        {
+            Assert.Equal(GameVersion.BFBB, a.Game);
+            Assert.Equal(Platform.GameCube, a.Platform);
+        });
+
+        // Changing Platform clones FormatProfile and all mismatched records
+        var beforePlatformChange = container.Assets.ToArray();
+        container.Platform = Platform.PlayStation2;
+
+        Assert.NotNull(container.FormatProfile);
+        Assert.NotSame(profile, container.FormatProfile);
+        Assert.Equal(Platform.PlayStation2, container.FormatProfile.Platform);
+        for (int i = 0; i < container.Assets.Count; i++)
+        {
+            Assert.NotSame(beforePlatformChange[i], container.Assets[i]);
+            Assert.Equal(Platform.PlayStation2, container.Assets[i].Platform);
+        }
+
+        // Changing Game to a mismatched game clears FormatProfile and clones all records
+        var beforeGameChange = container.Assets.ToArray();
+        container.Game = GameVersion.TSSM;
+
+        Assert.Null(container.FormatProfile);
+        for (int i = 0; i < container.Assets.Count; i++)
+        {
+            Assert.NotSame(beforeGameChange[i], container.Assets[i]);
+            Assert.Equal(GameVersion.TSSM, container.Assets[i].Game);
+        }
+    }
+
+    [Fact]
     public void LoadFromIniEmitsStructuredDiagnosticsToContainerAndCallback()
     {
         var adapter = new EvilHopContainerAdapter();
