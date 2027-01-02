@@ -322,15 +322,27 @@ public class SharpCameraTests
         Assert.True(bigger.M11 > 0f && bigger.M22 > 0f);
     }
 
-    private sealed class CountingClickableAsset(BoundingBox box) : IClickableAsset
+    private sealed class CountingPickAdapter(uint id, BoundingBox box) : IAssetRenderAdapter, IAssetPickAdapter
     {
         public int BoundingBoxCallCount { get; private set; }
-        public AssetSingle PositionX { get; set; }
-        public AssetSingle PositionY { get; set; }
-        public AssetSingle PositionZ { get; set; }
-        public uint assetID => 1;
-        public bool isSelected => false;
+        public uint AssetID => id;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
 
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
 
         public BoundingBox GetBoundingBox()
@@ -338,6 +350,15 @@ public class SharpCameraTests
             BoundingBoxCallCount++;
             return box;
         }
+    }
+
+    private sealed class StubPositionableAsset(uint id) : IPositionableAsset
+    {
+        public AssetSingle PositionX { get; set; }
+        public AssetSingle PositionY { get; set; }
+        public AssetSingle PositionZ { get; set; }
+        public uint assetID => id;
+        public bool isSelected => false;
     }
 
     [Fact]
@@ -348,11 +369,14 @@ public class SharpCameraTests
         camera.Pitch = -20f;
 
         var box = new BoundingBox(new Vector3(-50f, -1f, -1f), new Vector3(50f, 1f, 1f));
-        var clickable = new CountingClickableAsset(box);
+        var pickAdapter = new CountingPickAdapter(1, box);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        assetRenderer.AddRenderAdapter(pickAdapter, pickAdapter);
+        var positionable = new StubPositionableAsset(1);
 
-        camera.ShowAssetOnViewport((IClickableAsset)clickable);
+        camera.ShowAssetOnViewport(positionable, assetRenderer);
 
-        Assert.Equal(1, clickable.BoundingBoxCallCount);
+        Assert.Equal(1, pickAdapter.BoundingBoxCallCount);
 
         Vector3 toCenter = box.Center - camera.Position;
         float expectedDistance = 10f + 0.5f * box.Size.Length();
@@ -362,10 +386,6 @@ public class SharpCameraTests
         Assert.Equal(camera.Forward.X, dirToCenter.X, precision: 4);
         Assert.Equal(camera.Forward.Y, dirToCenter.Y, precision: 4);
         Assert.Equal(camera.Forward.Z, dirToCenter.Z, precision: 4);
-
-        // Also test IPositionableAsset overload falling back to IClickableAsset
-        camera.ShowAssetOnViewport((IPositionableAsset)clickable, assetRenderer: null);
-        Assert.Equal(2, clickable.BoundingBoxCallCount);
     }
 
     [Fact]

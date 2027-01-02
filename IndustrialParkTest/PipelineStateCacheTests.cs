@@ -570,9 +570,7 @@ public class PipelineStateCacheTests
         public List<RenderWareFile.Triangle> TorusTriangles => null;
         public List<SharpDX.Vector3> CubeVertices => null;
         public List<RenderWareFile.Triangle> CubeTriangles => null;
-        public void CalculateTransformation(IndustrialPark.Assets.IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter) { }
-        public void SetupAsset(IndustrialPark.Assets.ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 

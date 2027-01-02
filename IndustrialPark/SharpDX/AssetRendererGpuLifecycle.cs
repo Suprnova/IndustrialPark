@@ -114,8 +114,6 @@ internal static class AssetRendererGpuLifecycle
 
         if (target is IGpuResourceOwner owner)
             InvokeRebuild(() => owner.RebuildGpuResources(renderer));
-        else if (target is ISetupableAsset setupable)
-            InvokeRebuild(() => setupable.Setup(renderer));
     }
 
     private static void InvokeRebuild(Action rebuildAction)

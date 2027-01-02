@@ -110,9 +110,7 @@ public sealed class ArchiveSubscriptionUnregisterTests
         public List<Triangle> TorusTriangles => [];
         public List<Vector3> CubeVertices => [];
         public List<Triangle> CubeTriangles => [];
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 

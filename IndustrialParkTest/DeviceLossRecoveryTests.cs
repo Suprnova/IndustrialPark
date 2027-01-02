@@ -63,8 +63,6 @@ public class DeviceLossRecoveryTests
         public List<Triangle> TorusTriangles { get; set; }
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
-        public void CalculateTransformation(IRenderableAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
     }
 
     private sealed class RecordingGpuOwner : IGpuResourceOwner
@@ -128,37 +126,36 @@ public class DeviceLossRecoveryTests
         public void CloseArchiveEditor() { }
     }
 
-    private sealed class FakeLifecycleRenderableAsset : IRenderableAsset, IGpuResourceOwner
+    private sealed class FakeLifecycleRenderAdapter : IAssetRenderAdapter, IGpuResourceOwner
     {
-        public uint assetID { get; init; }
+        public uint AssetID { get; init; }
+        public object TargetAsset { get; init; }
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
         public int ReleaseCalls { get; private set; }
         public int RebuildCalls { get; private set; }
 
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
 
         public void ReleaseGpuResources() => ReleaseCalls++;
         public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
     }
 
-    private sealed class FakeSetupAndDisposeRenderableAsset : IRenderableAsset, ISetupableAsset, IDisposableAsset
+    private sealed class FakeDisposableTarget : IDisposableAsset
     {
-        public uint assetID { get; init; }
-        public int SetupCalls { get; private set; }
         public int DisposeCalls { get; private set; }
-
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float GetDistanceFrom(Vector3 position) => 0f;
-        public bool ShouldDraw(SharpRenderer renderer) => true;
-        public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-
-        public void Setup(SharpRenderer renderer) => SetupCalls++;
         public void Dispose() => DisposeCalls++;
     }
 
@@ -381,15 +378,16 @@ public class DeviceLossRecoveryTests
     }
 
     [Fact]
-    public void AssetRenderer_ReleaseAndRebuildGpuResources_InvokesOwnersSetupAndDispose()
+    public void AssetRenderer_ReleaseAndRebuildGpuResources_InvokesOwnersAndDispose()
     {
-        var lifecycleAsset = new FakeLifecycleRenderableAsset { assetID = 0x1001u };
-        var setupDisposeAsset = new FakeSetupAndDisposeRenderableAsset { assetID = 0x1002u };
+        var lifecycleAdapter = new FakeLifecycleRenderAdapter { AssetID = 0x1001u };
+        var disposableTarget = new FakeDisposableTarget();
+        var disposableAdapter = new FakeLifecycleRenderAdapter { AssetID = 0x1002u, TargetAsset = disposableTarget };
 
         var renderer = new SharpRenderer();
         var assetRenderer = new AssetRenderer();
-        assetRenderer.AddToRenderableAssets(lifecycleAsset);
-        assetRenderer.AddToRenderableAssets(setupDisposeAsset);
+        assetRenderer.AddRenderAdapter(lifecycleAdapter);
+        assetRenderer.AddRenderAdapter(disposableAdapter);
 
         var trackedBuffer = new FakeBuffer(103);
         var sharedCamBuffer = new FakeBuffer(104);
@@ -397,8 +395,9 @@ public class DeviceLossRecoveryTests
         assetRenderer.GpuResources.SetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey, sharedCamBuffer);
 
         assetRenderer.ReleaseGpuResources();
-        Assert.Equal(1, lifecycleAsset.ReleaseCalls);
-        Assert.Equal(1, setupDisposeAsset.DisposeCalls);
+        Assert.Equal(1, lifecycleAdapter.ReleaseCalls);
+        Assert.Equal(1, disposableAdapter.ReleaseCalls);
+        Assert.Equal(1, disposableTarget.DisposeCalls);
         Assert.True(trackedBuffer.IsDisposed);
         Assert.True(sharedCamBuffer.IsDisposed);
         Assert.Equal(0, assetRenderer.GpuResources.TrackedAssetResourceCount);
@@ -411,8 +410,8 @@ public class DeviceLossRecoveryTests
         Assert.Same(rebuiltCamBuffer, assetRenderer.GpuResources.GetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey));
 
         assetRenderer.RebuildGpuResources(renderer);
-        Assert.Equal(1, lifecycleAsset.RebuildCalls);
-        Assert.Equal(1, setupDisposeAsset.SetupCalls);
+        Assert.Equal(1, lifecycleAdapter.RebuildCalls);
+        Assert.Equal(1, disposableAdapter.RebuildCalls);
 
         assetRenderer.GpuResources.Dispose();
     }

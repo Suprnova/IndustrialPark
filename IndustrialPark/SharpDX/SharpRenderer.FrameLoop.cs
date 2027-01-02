@@ -17,7 +17,6 @@ public partial class SharpRenderer
         int Sequence,
         JspRenderAdapter Adapter = null,
         RenderWareModelFile Model = null);
-    public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
 
     /// <param name="Pass">The one pass of <paramref name="Adapter"/>'s to draw, or <see langword="null"/> to draw it whole.</param>
     public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth, int? Pass = null);
@@ -49,9 +48,6 @@ public partial class SharpRenderer
         int atomicIndex,
         bool isSelected) =>
         RenderPassSorting.ShouldDrawAtomic(ref frustum, atomicBounds, atomicIndex, isSelected);
-
-    public static void SortTransparentEntries(List<TransparentRenderEntry> entries) =>
-        RenderPassSorting.SortTransparentEntries(entries);
 
     public static bool ShouldPauseRendering(FormWindowState? windowState, bool controlVisible, System.Drawing.Size clientSize) =>
         RenderLoopPolicy.ShouldPauseRendering(windowState, controlVisible, clientSize);

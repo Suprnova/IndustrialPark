@@ -45,15 +45,8 @@ public class GizmoDecompositionTests
         public List<Triangle> CubeTriangles { get; set; }
 
         public List<Asset> CalculatedTransformAssets { get; } = [];
-        public List<ISetupableAsset> SetupAssets { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset)
-        {
-            if (asset is Asset a)
-                CalculatedTransformAssets.Add(a);
-        }
         public void CalculateTransformation(Asset asset) => CalculatedTransformAssets.Add(asset);
-        public void SetupAsset(ISetupableAsset asset) => SetupAssets.Add(asset);
     }
 
     private sealed class FakeArchiveSession : IArchiveSession

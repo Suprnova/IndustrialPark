@@ -48,13 +48,11 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         public List<Vector3> CubeVertices => [];
         public List<Triangle> CubeTriangles => [];
 
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction)
         {
             if (setupAction != null)
                 SetupActions.Add(setupAction);
         }
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
             if (adapter != null)
@@ -188,17 +186,6 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
     }
 
-    private sealed class StubAssetWithModel(uint assetId, string fileNameWithoutExtension = null) : IAssetWithModel
-    {
-        public uint assetID { get; } = assetId;
-        public string fileNameWithoutExtension { get; } = fileNameWithoutExtension;
-        public Matrix TransformMatrix => Matrix.Identity;
-        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
-        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-        public void ApplyScale(Vector3 factor) { }
-    }
-
     private sealed class StubBinaryEvilAsset(AssetType type) : EvilAsset(type);
 
     private static T Uninitialized<T>(uint assetId, GameVersion game = GameVersion.BFBB, string assetName = null) where T : Asset
@@ -259,14 +246,12 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         public List<Vector3> CubeVertices => [];
         public List<Triangle> CubeTriangles => [];
 
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction)
         {
             SetupCalls++;
             if (shouldThrow(setupAction))
                 throw new InvalidOperationException("Simulated GPU setup failure");
         }
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter) { }
     }
 
@@ -1024,7 +1009,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
     }
 
     [Fact]
-    public void RemoveModelAdapter_AndRemoveFromRenderingDictionary_PreserveActiveReplacementAndSharedAlias()
+    public void RemoveModelAdapter_PreservesActiveReplacementAndSharedAlias()
     {
         const uint sharedId = 0xDD400001u;
         const string sharedAliasName = "shared_alias_mesh";
@@ -1053,28 +1038,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         Assert.Same(modlAdapter2, renderer.GetModelAdapter(sharedAliasId));
         Assert.Same(modelFile2, renderer.GpuResources.GetModel(sharedId));
 
-        // 2. IAssetWithModel direct rendering dictionary path: removing stale withModel leaves active replacement intact.
-        const uint directId = 0xDD400004u;
-        const string directAliasName = "direct_with_model_alias";
-        var withModel1 = new StubAssetWithModel(directId, directAliasName);
-        var withModel2 = new StubAssetWithModel(directId, directAliasName);
-
-        renderer.AddToRenderingDictionary(withModel1);
-        renderer.AddToRenderingDictionary(withModel2);
-
-        int versionBeforeDirect = renderer.ModelAdaptersVersion;
-        renderer.RemoveFromRenderingDictionary(withModel1);
-        Assert.Equal(versionBeforeDirect, renderer.ModelAdaptersVersion);
-        Assert.Same(withModel2, renderer.GetFromRenderingDictionary(directId));
-        Assert.True(renderer.TryGetModelAdapter(directId, out var activeDirectAdapter));
-        Assert.Same(withModel2, activeDirectAdapter.TargetAsset);
-
-        // Removing active withModel2 removes it cleanly.
-        renderer.RemoveFromRenderingDictionary(withModel2);
-        Assert.Null(renderer.GetFromRenderingDictionary(directId));
-        Assert.False(renderer.TryGetModelAdapter(directId, out _));
-
-        // 3. Distinct primary IDs sharing the same alias: removing older owner must not evict newer owner's alias.
+        // 2. Distinct primary IDs sharing the same alias: removing older owner must not evict newer owner's alias.
         const uint idA = 0xDD400002u;
         const uint idB = 0xDD400003u;
         const string crossAliasName = "cross_primary_alias";

@@ -13,31 +13,35 @@ namespace IndustrialParkTest;
 
 public class SharpDxFixesTests
 {
-    private sealed class DummyRenderableAsset(uint id) : IRenderableAsset
+    private sealed class DummyRenderAdapter(uint id) : IAssetRenderAdapter
     {
-        public uint assetID { get; } = id;
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
 
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
     }
 
-    private sealed class DummyModelAsset : Asset, IAssetWithModel
+    private sealed class DummyModelAdapter(uint id, string name) : IModelResourceAdapter
     {
-        public DummyModelAsset(uint id, string name) : base()
-        {
-            assetID = id;
-            assetName = name;
-            fileNameWithoutExtension = name;
-        }
-
-        public string fileNameWithoutExtension { get; }
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension { get; } = name;
         public Matrix TransformMatrix => Matrix.Identity;
 
-        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
         public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
@@ -104,7 +108,7 @@ public class SharpDxFixesTests
     public async Task AssetRenderer_RenderableAssets_SupportsConcurrentMutationAndSnapshotEnumeration()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var assets = Enumerable.Range(1, 64).Select(i => new DummyRenderableAsset((uint)i)).ToArray();
+        var assets = Enumerable.Range(1, 64).Select(i => new DummyRenderAdapter((uint)i)).ToArray();
         var ct = TestContext.Current.CancellationToken;
 
         var writers = Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
@@ -112,9 +116,9 @@ public class SharpDxFixesTests
             for (int i = 0; i < 400; i++)
             {
                 var asset = assets[(worker * 16 + i) % assets.Length];
-                renderer.AddToRenderableAssets(asset);
+                renderer.AddRenderAdapter(asset);
                 if ((i & 1) == 0)
-                    renderer.RemoveFromRenderableAssets(asset);
+                    renderer.RemoveRenderAdapter(asset);
             }
         }, ct));
 
@@ -133,11 +137,11 @@ public class SharpDxFixesTests
     }
 
     [Fact]
-    public async Task AssetRenderer_RenderingDictionary_SupportsConcurrentAddGetAndRemove()
+    public async Task AssetRenderer_ModelAdapters_SupportsConcurrentAddGetAndRemove()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var models = Enumerable.Range(1, 64)
-            .Select(i => new DummyModelAsset((uint)i, $"model_{i}"))
+            .Select(i => new DummyModelAdapter((uint)i, $"model_{i}"))
             .ToArray();
         var ct = TestContext.Current.CancellationToken;
 
@@ -146,16 +150,16 @@ public class SharpDxFixesTests
             for (int i = 0; i < 500; i++)
             {
                 var model = models[(worker * 8 + i) % models.Length];
-                renderer.AddToRenderingDictionary(model);
-                _ = renderer.GetFromRenderingDictionary(model.assetID);
-                renderer.RemoveFromRenderingDictionary(model);
+                renderer.AddModelAdapter(model);
+                _ = renderer.GetModelAdapter(model.AssetID);
+                renderer.RemoveModelAdapter(model);
             }
         }, ct)).ToArray();
 
         await Task.WhenAll(tasks);
 
         foreach (var model in models)
-            Assert.Null(renderer.GetFromRenderingDictionary(model.assetID));
+            Assert.Null(renderer.GetModelAdapter(model.AssetID));
     }
 
     private sealed class DummyEntityAsset : EntityAsset
@@ -481,7 +485,7 @@ public class SharpDxFixesTests
     }
 
     [Fact]
-    public void AssetRenderer_AddToRenderableAssets_OverwriteReleasesReplacedGpuOwnerAndRemovesStalePickEntry()
+    public void AssetRenderer_AddRenderAdapter_OverwriteWithNonPickableAdapterReleasesReplacedGpuOwnerAndRemovesStalePickEntry()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
         const uint assetId = 0x9002u;
@@ -491,15 +495,14 @@ public class SharpDxFixesTests
         Assert.True(renderer.TryGetPickAdapter(assetId, out _));
         Assert.Contains(existingAdapter, renderer.GetPickAdaptersSnapshot());
 
-        // DummyRenderableAsset implements IRenderableAsset but not IClickableAsset, so bridge.IsClickable is false.
-        var replacementRenderable = new DummyRenderableAsset(assetId);
-        renderer.AddToRenderableAssets(replacementRenderable);
+        var replacementAdapter = new DummyRenderAdapter(assetId);
+        renderer.AddRenderAdapter(replacementAdapter);
 
         Assert.Equal(1, existingAdapter.ReleaseCalls);
         Assert.False(renderer.TryGetPickAdapter(assetId, out _));
         Assert.Empty(renderer.GetPickAdaptersSnapshot());
         Assert.True(renderer.TryGetRenderAdapter(assetId, out var activeAdapter));
-        Assert.Same(replacementRenderable, activeAdapter.TargetAsset);
+        Assert.Same(replacementAdapter, activeAdapter);
     }
 
     [Fact]

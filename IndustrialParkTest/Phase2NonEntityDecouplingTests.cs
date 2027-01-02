@@ -423,11 +423,6 @@ public class Phase2NonEntityDecouplingTests
 
         foreach (var type in nonEntityTypes)
         {
-            Assert.False(typeof(IRenderableAsset).IsAssignableFrom(type), $"{type.Name} should not implement IRenderableAsset");
-            Assert.False(typeof(IClickableAsset).IsAssignableFrom(type), $"{type.Name} should not implement IClickableAsset");
-            Assert.False(typeof(IAssetWithModel).IsAssignableFrom(type), $"{type.Name} should not implement IAssetWithModel");
-            Assert.False(typeof(ISetupableAsset).IsAssignableFrom(type), $"{type.Name} should not implement ISetupableAsset");
-
             var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
             Assert.DoesNotContain(fields, f => f.FieldType == typeof(RenderWareModelFile));
             Assert.DoesNotContain(fields, f => f.FieldType == typeof(Buffer));

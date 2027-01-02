@@ -79,10 +79,7 @@ public sealed class WinFormsAssetRenderInvalidator : IAssetRenderInvalidator
         if (Program.Renderer == null || asset == null)
             return;
 
-        if (asset is ISetupableAsset setupable)
-            setupable.Setup(Program.Renderer);
-        else
-            Program.Renderer.Assets.SetupAssetById(asset);
+        Program.Renderer.Assets.SetupAssetById(asset);
     }
 
     public void RecalculateTransformation(Asset asset)
@@ -92,8 +89,6 @@ public sealed class WinFormsAssetRenderInvalidator : IAssetRenderInvalidator
 
         if (Program.Renderer.Assets.TryGetRenderAdapter(asset.assetID, out var adapter))
             adapter.CalculateTransformation(Program.Renderer);
-        else if (asset is IRenderableAsset renderable)
-            renderable.CalculateTransformation(Program.Renderer);
     }
 
     public void RecalculateTransformation(uint assetID)

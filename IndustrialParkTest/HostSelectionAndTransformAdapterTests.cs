@@ -46,8 +46,6 @@ public class HostSelectionAndTransformAdapterTests
         public List<uint> CalculatedAssetIDs { get; } = [];
         public List<Asset> CalculatedLegacyAssets { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void CalculateTransformation(uint assetID) => CalculatedAssetIDs.Add(assetID);
         public void CalculateTransformation(AssetHost host)
         {

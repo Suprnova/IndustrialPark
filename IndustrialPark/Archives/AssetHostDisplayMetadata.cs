@@ -247,17 +247,13 @@ public static class AssetHostDisplayMetadata
 
         if (host.LegacyAsset != null)
         {
-            switch (host.LegacyAsset)
+            if (host.LegacyAsset is AssetMODL modl)
             {
-                case AssetMODL modl:
-                    alias = modl.fileNameWithoutExtension;
-                    return !string.IsNullOrEmpty(alias);
-                case IAssetWithModel iawm:
-                    alias = iawm.fileNameWithoutExtension;
-                    return !string.IsNullOrEmpty(alias);
-                default:
-                    return false;
+                alias = modl.fileNameWithoutExtension;
+                return !string.IsNullOrEmpty(alias);
             }
+
+            return false;
         }
 
         if (host.AssetType == AssetType.Model)

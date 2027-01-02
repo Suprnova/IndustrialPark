@@ -66,8 +66,6 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     List<Vector3> IRenderContext.CubeVertices => cubeVertices;
     List<RenderWareFile.Triangle> IRenderContext.CubeTriangles => cubeTriangles;
 
-    public void CalculateTransformation(IRenderableAsset asset) => asset?.CalculateTransformation(this);
-    public void SetupAsset(ISetupableAsset asset) => asset?.Setup(this);
     public void CalculateTransformation(IAssetRenderAdapter adapter) => adapter?.CalculateTransformation(this);
     public void CalculateTransformation(uint assetID) => Assets?.RecalculateTransformation(assetID);
     public void CalculateTransformation(AssetHost host)

@@ -55,31 +55,19 @@ public class AssetRendererAndTextureBatchTests
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
 
-        public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
         public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
         public int SetupActionCallCount { get; private set; }
-        public Action<IRenderableAsset> OnCalculateTransformation { get; set; }
-        public Action<ISetupableAsset> OnSetupAsset { get; set; }
-
-        public void CalculateTransformation(IRenderableAsset asset)
-        {
-            CalculatedTransformAssets.Add(asset);
-            OnCalculateTransformation?.Invoke(asset);
-        }
+        public Action<Action<SharpRenderer>> OnSetupAction { get; set; }
 
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
             CalculatedTransformAdapters.Add(adapter);
         }
 
-        public void SetupAsset(ISetupableAsset asset)
-        {
-            OnSetupAsset?.Invoke(asset);
-        }
-
         public void SetupAsset(Action<SharpRenderer> setupAction)
         {
             SetupActionCallCount++;
+            OnSetupAction?.Invoke(setupAction);
         }
     }
 
@@ -115,15 +103,25 @@ public class AssetRendererAndTextureBatchTests
         public void CloseArchiveEditor() { }
     }
 
-    private sealed class FakeRenderableAsset : IRenderableAsset
+    private sealed class FakeRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     {
         public uint assetID { get; init; }
+        public uint AssetID => assetID;
+        public object TargetAsset => this;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public bool IsUIAsset => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
         public float? HitDistance { get; set; }
         public bool ThrowOnIntersection { get; set; }
         public int CalculateTransformationCalls { get; private set; }
 
         public void CalculateTransformation(SharpRenderer renderer) => CalculateTransformationCalls++;
         public float GetDistanceFrom(Vector3 position) => HitDistance ?? 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => HitDistance ?? 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
@@ -132,32 +130,49 @@ public class AssetRendererAndTextureBatchTests
                 throw new InvalidOperationException("Simulated intersection error");
             return HitDistance;
         }
+        public BoundingBox GetBoundingBox() => new BoundingBox(Vector3.Zero, Vector3.One);
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
     }
 
-    private sealed class FakeClickableRenderableAsset : IRenderableAsset, IClickableAsset
+    private sealed class FakeClickableRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, IPositionableAsset
     {
         public uint assetID { get; init; }
+        public uint AssetID => assetID;
+        public object TargetAsset => this;
         public AssetSingle PositionX { get; set; }
         public AssetSingle PositionY { get; set; }
         public AssetSingle PositionZ { get; set; }
         public bool isSelected { get; set; }
+        public bool IsSelected => isSelected;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public bool IsUIAsset => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
         public float? HitDistance { get; set; }
         public int CalculateTransformationCalls { get; private set; }
 
         public void CalculateTransformation(SharpRenderer renderer) => CalculateTransformationCalls++;
         public float GetDistanceFrom(Vector3 position) => HitDistance ?? 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => HitDistance ?? 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => HitDistance;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
         public BoundingBox GetBoundingBox() => new BoundingBox(Vector3.Zero, Vector3.One);
     }
 
-    private sealed class FakeAssetWithModel : IAssetWithModel
+    private sealed class FakeModelAdapter : IModelResourceAdapter
     {
         public uint assetID { get; init; }
-        public string fileNameWithoutExtension { get; init; } = "fake_model";
+        public uint AssetID => assetID;
+        public object TargetAsset => this;
+        public string FileNameWithoutExtension { get; init; } = "fake_model";
         public Matrix TransformMatrix { get; set; } = Matrix.Identity;
         public Func<AssetRenderer, RenderWareModelFile> ModelFactory { get; set; }
 
@@ -167,20 +182,14 @@ public class AssetRendererAndTextureBatchTests
         public void ApplyScale(Vector3 factor) { }
     }
 
-    private sealed class FakeTargetRenderableAsset : Asset, IRenderableAsset
+    private sealed class FakeTargetAsset : Asset
     {
-        public FakeTargetRenderableAsset(uint id) : base("target_" + id, AssetType.Trigger)
+        public FakeTargetAsset(uint id) : base("target_" + id, AssetType.Trigger)
         {
             assetID = id;
         }
 
         public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float GetDistanceFrom(Vector3 position) => 0f;
-        public bool ShouldDraw(SharpRenderer renderer) => true;
-        public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
     }
 
     private static AssetJSP CreateFakeJsp(uint assetId, bool isSelected = false)
@@ -212,14 +221,14 @@ public class AssetRendererAndTextureBatchTests
     public void AssetRenderer_LazySnapshots_CoalesceBulkAddsAndRemovesUntilRead()
     {
         var renderer = new AssetRenderer();
-        var renderables = new FakeRenderableAsset[1000];
+        var renderables = new FakeRenderAdapter[1000];
         var jsps = new AssetJSP[1000];
 
         for (int i = 0; i < 1000; i++)
         {
-            renderables[i] = new FakeRenderableAsset { assetID = (uint)(i + 1) };
+            renderables[i] = new FakeRenderAdapter { assetID = (uint)(i + 1) };
             jsps[i] = CreateFakeJsp((uint)(10000 + i));
-            renderer.AddToRenderableAssets(renderables[i]);
+            renderer.AddRenderAdapter(renderables[i]);
             renderer.AddToRenderableAssets(jsps[i]);
         }
 
@@ -244,7 +253,7 @@ public class AssetRendererAndTextureBatchTests
         // Bulk removals also trigger zero rebuilds until read.
         for (int i = 0; i < 1000; i++)
         {
-            renderer.RemoveFromRenderableAssets(renderables[i]);
+            renderer.RemoveRenderAdapter(renderables[i]);
             renderer.RemoveFromRenderableAssets(jsps[i]);
         }
         Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
@@ -285,33 +294,35 @@ public class AssetRendererAndTextureBatchTests
         var modelRegistryField = (ModelAdapterRegistry)typeof(AssetRenderer)
             .GetField("modelRegistry", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(renderer)!;
-        object renderingDictField = modelRegistryField.RenderingDictionary;
+        object primaryAdaptersField = typeof(ModelAdapterRegistry)
+            .GetField("_primaryAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(modelRegistryField)!;
         object jspNodeInfoField = typeof(AssetRenderer)
             .GetField("jspInfoNodeInfo", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(renderer)!;
 
         bool monitorHeldDuringModelLookup = true;
-        var modelAsset = new FakeAssetWithModel
+        var modelAdapter = new FakeModelAdapter
         {
             assetID = 42,
-            fileNameWithoutExtension = "crate_modl",
+            FileNameWithoutExtension = "crate_modl",
             ModelFactory = _ =>
             {
-                monitorHeldDuringModelLookup = Monitor.IsEntered(renderingDictField);
+                monitorHeldDuringModelLookup = Monitor.IsEntered(primaryAdaptersField);
                 return null;
             }
         };
 
         renderer.PauseMatrixRecalculation = true;
-        renderer.AddToRenderingDictionary(modelAsset);
+        renderer.AddModelAdapter(modelAdapter);
         var nodeInfos = new[] { new xJSPNodeInfo() };
         renderer.AddToJspNodeInfos(42, nodeInfos);
 
-        Assert.Same(modelAsset, renderer.GetFromRenderingDictionary(42));
+        Assert.Same(modelAdapter, renderer.GetModelAdapter(42));
         Assert.Null(renderer.GetModelFromRenderingDictionary(42));
         Assert.False(monitorHeldDuringModelLookup);
         Assert.Same(nodeInfos, renderer.GetFromJspNodeInfos(42));
-        Assert.False(Monitor.IsEntered(renderingDictField));
+        Assert.False(Monitor.IsEntered(primaryAdaptersField));
         Assert.False(Monitor.IsEntered(jspNodeInfoField));
 
         // Concurrent reads and writes across multiple threads should complete without deadlock or exceptions.
@@ -321,10 +332,10 @@ public class AssetRendererAndTextureBatchTests
         {
             for (uint i = 100; i < 600 && !cts.IsCancellationRequested; i++)
             {
-                var item = new FakeAssetWithModel { assetID = i, fileNameWithoutExtension = "m_" + i };
-                renderer.AddToRenderingDictionary(item);
+                var item = new FakeModelAdapter { assetID = i, FileNameWithoutExtension = "m_" + i };
+                renderer.AddModelAdapter(item);
                 renderer.AddToJspNodeInfos(i, nodeInfos);
-                renderer.RemoveFromRenderingDictionary(item);
+                renderer.RemoveModelAdapter(item);
                 renderer.RemoveFromJspNodeInfos(i);
             }
         }, cts.Token);
@@ -334,7 +345,7 @@ public class AssetRendererAndTextureBatchTests
             for (int iter = 0; iter < 500 && !cts.IsCancellationRequested; iter++)
             {
                 uint id = (uint)(100 + ((iter + readerIndex) % 500));
-                _ = renderer.GetFromRenderingDictionary(id);
+                _ = renderer.GetModelAdapter(id);
                 _ = renderer.GetModelFromRenderingDictionary(id);
                 _ = renderer.GetFromJspNodeInfos(id);
             }
@@ -344,10 +355,11 @@ public class AssetRendererAndTextureBatchTests
     }
 
     [Fact]
-    public void AssetRenderer_AddToRenderingDictionary_RunsDependentRecalculationAfterUpdateWithoutHoldingLocks()
+    public void AssetRenderer_AddModelAdapter_RunsDependentRecalculationAfterUpdateWithoutHoldingLocks()
     {
         var renderContext = new FakeRenderContext();
-        var dependent = new FakeTargetRenderableAsset(99);
+        var dependent = new FakeTargetAsset(99);
+        var dependentAdapter = new FakeRenderAdapter { assetID = dependent.assetID };
         bool sawModelInDictionaryDuringFind = false;
         bool concurrentUpdateSucceededDuringCallback = false;
 
@@ -357,28 +369,29 @@ public class AssetRendererAndTextureBatchTests
             if (id != 55)
                 return [];
 
-            sawModelInDictionaryDuringFind = renderer.GetFromRenderingDictionary(id) != null;
+            sawModelInDictionaryDuringFind = renderer.GetModelAdapter(id) != null;
 
-            // Verify another thread can freely read and write renderingDictionary during FindWhoTargets.
-            var otherModel = new FakeAssetWithModel { assetID = 777, fileNameWithoutExtension = "other" };
+            // Verify another thread can freely read and write modelRegistry during FindWhoTargets.
+            var otherModel = new FakeModelAdapter { assetID = 777, FileNameWithoutExtension = "other" };
             var task = Task.Run(() =>
             {
-                renderer.AddToRenderingDictionary(otherModel);
-                bool found = renderer.GetFromRenderingDictionary(777) == otherModel;
-                renderer.RemoveFromRenderingDictionary(otherModel);
+                renderer.AddModelAdapter(otherModel);
+                bool found = renderer.GetModelAdapter(777) == otherModel;
+                renderer.RemoveModelAdapter(otherModel);
                 return found;
             });
             concurrentUpdateSucceededDuringCallback = task.Wait(TimeSpan.FromSeconds(2)) && task.Result;
 
             return [dependent];
         });
+        renderer.AddRenderAdapter(dependentAdapter);
 
-        var model = new FakeAssetWithModel { assetID = 55, fileNameWithoutExtension = "hero_modl" };
-        renderer.AddToRenderingDictionary(model);
+        var model = new FakeModelAdapter { assetID = 55, FileNameWithoutExtension = "hero_modl" };
+        renderer.AddModelAdapter(model);
 
         Assert.True(sawModelInDictionaryDuringFind);
         Assert.True(concurrentUpdateSucceededDuringCallback);
-        Assert.Contains(dependent, renderContext.CalculatedTransformAssets);
+        Assert.Contains(dependentAdapter, renderContext.CalculatedTransformAdapters);
     }
 
     [Fact]
@@ -421,16 +434,16 @@ public class AssetRendererAndTextureBatchTests
         var assetRenderer = new AssetRenderer();
         var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 50f, isDrawingUI: false);
 
-        var farClickable = new FakeClickableRenderableAsset { assetID = 1, HitDistance = 20f, isSelected = false };
-        var nearSelected = new FakeClickableRenderableAsset { assetID = 2, HitDistance = 10f, isSelected = true };
-        var beyondFarPlane = new FakeClickableRenderableAsset { assetID = 3, HitDistance = 60f, isSelected = false };
-        var throwingAsset = new FakeRenderableAsset { assetID = 4, ThrowOnIntersection = true };
+        var farClickable = new FakeClickableRenderAdapter { assetID = 1, HitDistance = 20f, isSelected = false };
+        var nearSelected = new FakeClickableRenderAdapter { assetID = 2, HitDistance = 10f, isSelected = true };
+        var beyondFarPlane = new FakeClickableRenderAdapter { assetID = 3, HitDistance = 60f, isSelected = false };
+        var throwingAsset = new FakeRenderAdapter { assetID = 4, ThrowOnIntersection = true };
         var jsp = CreateFakeJsp(5);
 
-        assetRenderer.AddToRenderableAssets(farClickable);
-        assetRenderer.AddToRenderableAssets(nearSelected);
-        assetRenderer.AddToRenderableAssets(beyondFarPlane);
-        assetRenderer.AddToRenderableAssets(throwingAsset);
+        assetRenderer.AddRenderAdapter(farClickable, farClickable);
+        assetRenderer.AddRenderAdapter(nearSelected, nearSelected);
+        assetRenderer.AddRenderAdapter(beyondFarPlane, beyondFarPlane);
+        assetRenderer.AddRenderAdapter(throwingAsset, throwingAsset);
         assetRenderer.AddToRenderableAssets(jsp);
 
         var ray = new Ray(Vector3.Zero, new Vector3(0f, 0f, 2f)); // non-unit direction to verify normalization
@@ -1089,19 +1102,7 @@ public class AssetRendererAndTextureBatchTests
         }
     }
 
-    private sealed class FakeSetupableRenderableAsset : IRenderableAsset, ISetupableAsset
-    {
-        public uint assetID { get; init; }
-        public void Setup(SharpRenderer renderer) { }
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float GetDistanceFrom(Vector3 position) => 0f;
-        public bool ShouldDraw(SharpRenderer renderer) => true;
-        public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-    }
-
-    private sealed class FakeGpuOwningRenderAdapter(uint assetId, object targetAsset = null) : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
+    private sealed class FakeGpuOwningRenderAdapter(uint assetId, object targetAsset = null) : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner, ISetupableAdapter
     {
         public uint AssetID { get; } = assetId;
         public object TargetAsset { get; } = targetAsset;
@@ -1134,6 +1135,7 @@ public class AssetRendererAndTextureBatchTests
         }
 
         public void RebuildGpuResources(SharpRenderer renderer) { }
+        public void Setup(SharpRenderer renderer) { }
     }
 
     private sealed class CallbackShaderResourceView : ShaderResourceView
@@ -1154,11 +1156,12 @@ public class AssetRendererAndTextureBatchTests
     }
 
     [Fact]
-    public void AssetRenderer_RemoveFromRenderableAssets_ReleasesGpuResourceOwnerAdapterOutsideLocks()
+    public void AssetRenderer_RemoveRenderAdapter_ReleasesGpuResourceOwnerAdapterOutsideLocks()
     {
         using var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var renderable = new FakeRenderableAsset { assetID = 0x9001u };
-        var adapter = new FakeGpuOwningRenderAdapter(renderable.assetID, renderable);
+        var target = new object();
+        const uint assetId = 0x9001u;
+        var adapter = new FakeGpuOwningRenderAdapter(assetId, target);
         var probeAdapter = new FakeGpuOwningRenderAdapter(0x9002u);
 
         Assert.Null(typeof(AssetRenderer).GetField("renderableAssets", BindingFlags.Instance | BindingFlags.NonPublic));
@@ -1203,15 +1206,15 @@ public class AssetRendererAndTextureBatchTests
         };
 
         renderer.AddRenderAdapter(adapter, adapter);
-        Assert.True(renderer.TryGetRenderAdapter(renderable.assetID, out var registered));
+        Assert.True(renderer.TryGetRenderAdapter(assetId, out var registered));
         Assert.Same(adapter, registered);
 
-        renderer.RemoveFromRenderableAssets(renderable);
+        renderer.RemoveRenderAdapter(adapter);
 
         Assert.Equal(1, adapter.ReleaseCount);
         Assert.True(crossThreadProbeCompleted);
         Assert.Null(probeException);
-        Assert.False(renderer.TryGetRenderAdapter(renderable.assetID, out _));
+        Assert.False(renderer.TryGetRenderAdapter(assetId, out _));
         Assert.Empty(renderer.GetRenderAdaptersSnapshot());
         Assert.Empty(renderer.GetPickAdaptersSnapshot());
     }
@@ -1222,60 +1225,58 @@ public class AssetRendererAndTextureBatchTests
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
         const uint assetId = 0x9101u;
 
-        // 1. Replace via AddToRenderableAssets
-        var first = new FakeRenderableAsset { assetID = assetId };
-        var second = new FakeRenderableAsset { assetID = assetId };
+        // 1. Replace via AddRenderAdapter
+        var first = new FakeRenderAdapter { assetID = assetId };
+        var second = new FakeRenderAdapter { assetID = assetId };
 
-        renderer.AddToRenderableAssets(first);
-        Assert.Same(first, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
+        renderer.AddRenderAdapter(first);
+        Assert.Same(first, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
-        renderer.AddToRenderableAssets(second);
-        Assert.Same(second, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
+        renderer.AddRenderAdapter(second);
+        Assert.Same(second, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
-        // 2. Replace via AddRenderAdapter
-        var third = new FakeRenderableAsset { assetID = assetId };
-        var adapter3 = new FakeGpuOwningRenderAdapter(assetId, third);
+        // 2. Replace GPU-owning adapters via AddRenderAdapter
+        var adapter3 = new FakeGpuOwningRenderAdapter(assetId, new object());
         renderer.AddRenderAdapter(adapter3);
         Assert.Same(adapter3, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
-        var fourth = new FakeRenderableAsset { assetID = assetId };
-        var adapter4 = new FakeGpuOwningRenderAdapter(assetId, fourth);
+        var adapter4 = new FakeGpuOwningRenderAdapter(assetId, new object());
         renderer.AddRenderAdapter(adapter4);
         Assert.Equal(1, adapter3.ReleaseCount);
         Assert.Same(adapter4, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
 
-        // 3. Replace with an adapter whose TargetAsset does not implement IRenderableAsset
-        var nonRenderableAdapter = new FakeGpuOwningRenderAdapter(assetId, targetAsset: new object());
-        renderer.AddRenderAdapter(nonRenderableAdapter);
+        // 3. Replace with an adapter carrying an arbitrary TargetAsset
+        var replacementAdapter = new FakeGpuOwningRenderAdapter(assetId, targetAsset: new object());
+        renderer.AddRenderAdapter(replacementAdapter);
         Assert.Equal(1, adapter4.ReleaseCount);
-        Assert.Same(nonRenderableAdapter, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
+        Assert.Same(replacementAdapter, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference ReplaceViaAddToRenderableAssetsAndReturnWeakRef(AssetRenderer renderer, uint assetId)
+    private static WeakReference ReplacePickableViaAddRenderAdapterAndReturnWeakRef(AssetRenderer renderer, uint assetId)
     {
-        var original = new FakeClickableRenderableAsset { assetID = assetId };
-        renderer.AddToRenderableAssets(original);
+        var original = new FakeClickableRenderAdapter { assetID = assetId };
+        renderer.AddRenderAdapter(original, original);
         // Populate canonical and pick snapshots before replacement.
-        Assert.Same(original, Assert.Single(renderer.GetRenderAdaptersSnapshot()).TargetAsset);
+        Assert.Same(original, Assert.Single(renderer.GetRenderAdaptersSnapshot()));
         Assert.Single(renderer.GetPickAdaptersSnapshot());
 
         var weakRef = new WeakReference(original);
-        var replacement = new FakeClickableRenderableAsset { assetID = assetId };
-        renderer.AddToRenderableAssets(replacement);
+        var replacement = new FakeClickableRenderAdapter { assetID = assetId };
+        renderer.AddRenderAdapter(replacement, replacement);
         return weakRef;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference ReplaceViaAddRenderAdapterAndReturnWeakRef(AssetRenderer renderer, uint assetId)
     {
-        var original = new FakeRenderableAsset { assetID = assetId };
+        var original = new object();
         var originalAdapter = new FakeGpuOwningRenderAdapter(assetId, original);
         renderer.AddRenderAdapter(originalAdapter);
         Assert.Contains(originalAdapter, renderer.GetRenderAdaptersSnapshot());
 
         var weakRef = new WeakReference(original);
-        var replacement = new FakeRenderableAsset { assetID = assetId };
+        var replacement = new object();
         var replacementAdapter = new FakeGpuOwningRenderAdapter(assetId, replacement);
         renderer.AddRenderAdapter(replacementAdapter);
         return weakRef;
@@ -1286,17 +1287,17 @@ public class AssetRendererAndTextureBatchTests
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
 
-        WeakReference weakFromDirect = ReplaceViaAddToRenderableAssetsAndReturnWeakRef(renderer, 0x9201u);
+        WeakReference weakFromPickable = ReplacePickableViaAddRenderAdapterAndReturnWeakRef(renderer, 0x9201u);
         WeakReference weakFromAdapter = ReplaceViaAddRenderAdapterAndReturnWeakRef(renderer, 0x9202u);
 
-        for (int i = 0; i < 5 && (weakFromDirect.IsAlive || weakFromAdapter.IsAlive); i++)
+        for (int i = 0; i < 5 && (weakFromPickable.IsAlive || weakFromAdapter.IsAlive); i++)
         {
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
         }
 
-        Assert.False(weakFromDirect.IsAlive);
+        Assert.False(weakFromPickable.IsAlive);
         Assert.False(weakFromAdapter.IsAlive);
 
         var remaining = renderer.GetRenderAdaptersSnapshot();
@@ -1345,19 +1346,20 @@ public class AssetRendererAndTextureBatchTests
     {
         var renderContext = new FakeRenderContext
         {
-            OnSetupAsset = _ => throw new InvalidOperationException("Simulated setup failure")
+            OnSetupAction = _ => throw new InvalidOperationException("Simulated setup failure")
         };
         var renderer = new AssetRenderer(renderContext) { PauseMatrixRecalculation = true };
-        var setupable = new FakeSetupableRenderableAsset { assetID = 0x9002u };
-        var adapter = new FakeGpuOwningRenderAdapter(setupable.assetID, setupable);
+        const uint assetId = 0x9002u;
+        var targetAsset = new FakeTargetAsset(assetId);
+        var adapter = new FakeGpuOwningRenderAdapter(assetId, targetAsset);
 
         renderer.AddRenderAdapter(adapter);
-        Assert.True(renderer.TryGetRenderAdapter(setupable.assetID, out _));
+        Assert.True(renderer.TryGetRenderAdapter(assetId, out _));
 
-        renderer.SetupAsset(setupable);
+        renderer.SetupAssetById(targetAsset);
 
         Assert.Equal(1, adapter.ReleaseCount);
-        Assert.False(renderer.TryGetRenderAdapter(setupable.assetID, out _));
+        Assert.False(renderer.TryGetRenderAdapter(assetId, out _));
     }
 
     [Fact]
@@ -1555,9 +1557,7 @@ public class AssetRendererAndTextureBatchTests
         public List<Triangle> TorusTriangles { get; set; }
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 

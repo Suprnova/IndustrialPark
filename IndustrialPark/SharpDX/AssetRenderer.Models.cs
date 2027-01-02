@@ -32,7 +32,7 @@ public partial class AssetRenderer
             if (modlAdapter.HasPipelineState)
                 modlAdapter.ResetPipeline();
         }
-        else if (modelAdapter is not EvilHopMinfModelResourceAdapter and not DirectModelResourceBridge &&
+        else if (modelAdapter is not EvilHopMinfModelResourceAdapter &&
             modelAdapter.SpecialBlendMode(null))
         {
             modelAdapter.ResetPipeline();
@@ -72,8 +72,6 @@ public partial class AssetRenderer
 
                 if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
                     renderContext?.CalculateTransformation(userAdapter);
-                else if (user.LegacyAsset is IRenderableAsset ra)
-                    renderContext?.CalculateTransformation(ra);
             }
         }
         else if (renderContext != null)
@@ -113,18 +111,8 @@ public partial class AssetRenderer
             var modelAdapter = adapterFactory.CreateModelAdapter(concreteAsset, this);
             if (modelAdapter != null)
                 AddModelAdapter(modelAdapter, concreteAsset.game >= GameVersion.Incredibles);
-            return;
         }
-
-        if (asset is IAssetWithModel withModel)
-            AddModelAdapter(new DirectModelResourceBridge(withModel), false);
     }
-
-    public void RemoveFromRenderingDictionary(IAssetWithModel withModel) =>
-        modelRegistry.Remove(withModel);
-
-    public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>
-        modelRegistry.GetFromRenderingDictionary(assetID);
 
     public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID) =>
         GetModelFromRenderingDictionary(assetID, visited: null);
@@ -149,95 +137,4 @@ public partial class AssetRenderer
 
     internal void ResetModelBlendModes(IEnumerable<uint> assetIDs) =>
         modelRegistry.ResetModelBlendModes(assetIDs);
-
-    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter, IModelDependentRenderAdapter, ITrackedGpuResourceOwner
-    {
-        private readonly IRenderableAsset renderable;
-        private readonly IClickableAsset clickable;
-        private readonly Asset asset;
-
-        public DirectRenderableBridge(IRenderableAsset renderable)
-        {
-            this.renderable = renderable;
-            clickable = renderable as IClickableAsset;
-            asset = renderable as Asset;
-        }
-
-        public uint AssetID => renderable.assetID;
-        public object TargetAsset => renderable;
-        public bool IsSelected => asset?.isSelected ?? clickable?.isSelected ?? false;
-        public bool IsJsp => false;
-        public bool IsWidget => false;
-        public bool IsUI => false;
-        public float UiSortZ => 0f;
-        public bool IsUIAsset => asset != null && asset.assetType is AssetType.UI or AssetType.UIFont;
-        public Matrix World => Matrix.Identity;
-        public bool IsClickable => clickable != null;
-
-        public void CalculateTransformation(SharpRenderer renderer) => renderable.CalculateTransformation(renderer);
-        public bool ShouldDraw(SharpRenderer renderer) => renderable.ShouldDraw(renderer);
-        public void Draw(SharpRenderer renderer) => renderable.Draw(renderer);
-        public bool SpecialBlendMode(SharpRenderer renderer) => renderable.SpecialBlendMode(renderer);
-        public float GetDistanceFrom(Vector3 position) => renderable.GetDistanceFrom(position);
-        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => renderable.GetDistanceFrom(cameraPosition);
-        public void UpdateMovementPreview(double frames) { }
-        public void ResetMovementPreview() { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => renderable.GetIntersectionPosition(renderer, ray);
-        public BoundingBox GetBoundingBox() => clickable != null ? clickable.GetBoundingBox() : default;
-
-        public void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
-        {
-            uint modelId = 0;
-            if (renderable is EntityAsset entity)
-            {
-                modelId = entity.Model;
-            }
-            else if (renderable is DynaEnemy enemy)
-            {
-                modelId = enemy.Model;
-            }
-
-            if (modelId != 0)
-                modelIds.Add(modelId);
-        }
-
-        void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry)
-        {
-            if (renderable is ITrackedGpuResourceOwner trackedOwner)
-                trackedOwner.TrackCurrentGpuResourceIfUnset(fallbackRegistry);
-        }
-
-        void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources()
-        {
-            if (renderable is ITrackedGpuResourceOwner trackedOwner)
-                trackedOwner.ReleaseOwnedGpuResources();
-        }
-    }
-
-    private sealed class DirectModelResourceBridge : IModelResourceAdapter
-    {
-        private readonly IAssetWithModel modelAsset;
-
-        public DirectModelResourceBridge(IAssetWithModel modelAsset)
-        {
-            this.modelAsset = modelAsset;
-        }
-
-        public uint AssetID => modelAsset.assetID;
-        public object TargetAsset => modelAsset;
-        public string FileNameWithoutExtension => modelAsset.fileNameWithoutExtension;
-        public Matrix TransformMatrix => modelAsset.TransformMatrix;
-
-        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
-            modelAsset.Draw(renderer, worldViewProjection, color, uvAnimOffset, isSelected);
-
-        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
-            modelAsset.GetRenderWareModelFile(rendererA);
-
-        public bool SpecialBlendMode(SharpRenderer renderer) =>
-            modelAsset.SpecialBlendMode(renderer);
-
-        public void ApplyScale(Vector3 factor) =>
-            modelAsset.ApplyScale(factor);
-    }
 }

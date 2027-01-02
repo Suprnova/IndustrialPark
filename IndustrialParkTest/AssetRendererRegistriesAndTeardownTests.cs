@@ -41,14 +41,12 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         public List<IAssetRenderAdapter> CalculatedAdapters { get; } = [];
         public List<Action<SharpRenderer>> SetupActions { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
             if (adapter != null)
                 CalculatedAdapters.Add(adapter);
         }
 
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction)
         {
             if (setupAction != null)
@@ -81,17 +79,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             foreach (uint id in modelIdsProvider())
                 modelIds.Add(id);
         }
-    }
-
-    private sealed class StubAssetWithModel(uint id, string fileNameWithoutExtension = null) : IAssetWithModel
-    {
-        public uint assetID { get; } = id;
-        public string fileNameWithoutExtension { get; set; } = fileNameWithoutExtension;
-        public Matrix TransformMatrix => Matrix.Identity;
-        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
-        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-        public void ApplyScale(Vector3 factor) { }
     }
 
     private sealed class TrackingModelAdapter(
@@ -348,9 +335,8 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         const string aliasName = "registry_test_alias";
         uint aliasId = new AssetID(aliasName);
 
-        var legacyModel = new StubAssetWithModel(modelId, aliasName);
-        var adapter1 = new TrackingModelAdapter(modelId, aliasName, legacyModel);
-        var adapter2 = new TrackingModelAdapter(modelId, aliasName, legacyModel);
+        var adapter1 = new TrackingModelAdapter(modelId, aliasName);
+        var adapter2 = new TrackingModelAdapter(modelId, aliasName);
 
         uint returnedAlias = registry.Add(adapter1, registerNameAlias: true);
         Assert.Equal(aliasId, returnedAlias);
@@ -365,8 +351,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Same(adapter1, fetchedAlias);
         Assert.Same(adapter1, registry.GetModelAdapter(modelId));
         Assert.Equal(2, registry.LookupCount);
-        Assert.Same(legacyModel, registry.GetFromRenderingDictionary(modelId));
-        Assert.Same(legacyModel, registry.GetFromRenderingDictionary(aliasId));
 
         // Replacing adapter1 with adapter2 releases adapter1 GPU resources exactly once.
         registry.Add(adapter2, registerNameAlias: true);
@@ -383,14 +367,12 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Equal(1, adapter2.ResetPipelineCalls);
         Assert.Same(pipeList, Assert.Single(adapter2.AppliedPipelines));
 
-        // Removing via IAssetWithModel removes both primary and alias entries and releases GPU resources once.
-        registry.Remove(legacyModel);
+        // Removing via IModelResourceAdapter removes both primary and alias entries and releases GPU resources once.
+        registry.Remove(adapter2);
         Assert.Equal(1, adapter2.ReleaseCalls);
         Assert.Equal(3, registry.Version);
         Assert.False(registry.TryPeekModelAdapter(modelId, out _));
         Assert.False(registry.TryPeekModelAdapter(aliasId, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(modelId));
-        Assert.Null(registry.GetFromRenderingDictionary(aliasId));
     }
 
     [Theory]
@@ -406,14 +388,11 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         uint minfId = new AssetID($"{sharedStem}.MINF");
         uint aliasId = new AssetID(sharedStem);
 
-        var modlAsset = new StubAssetWithModel(modlId, sharedStem);
-        var minfAsset = new StubAssetWithModel(minfId, sharedStem);
-        var modlAdapter = new TrackingModelAdapter(modlId, sharedStem, modlAsset);
-        var minfAdapter = new TrackingModelAdapter(minfId, sharedStem, minfAsset);
+        var modlAdapter = new TrackingModelAdapter(modlId, sharedStem);
+        var minfAdapter = new TrackingModelAdapter(minfId, sharedStem);
 
         TrackingModelAdapter first = modlFirst ? modlAdapter : minfAdapter;
         TrackingModelAdapter second = modlFirst ? minfAdapter : modlAdapter;
-        StubAssetWithModel secondAsset = modlFirst ? minfAsset : modlAsset;
 
         Assert.Equal(aliasId, registry.Add(first, registerNameAlias: true));
         Assert.Equal(aliasId, registry.Add(second, registerNameAlias: true));
@@ -429,9 +408,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Same(minfAdapter, resolvedMinf);
         Assert.True(registry.TryPeekModelAdapter(aliasId, out var resolvedAlias));
         Assert.Same(second, resolvedAlias);
-        Assert.Same(modlAsset, registry.GetFromRenderingDictionary(modlId));
-        Assert.Same(minfAsset, registry.GetFromRenderingDictionary(minfId));
-        Assert.Same(secondAsset, registry.GetFromRenderingDictionary(aliasId));
 
         // Values contains primary adapters only (visited once each).
         Assert.Equal(2, registry.Values.Count);
@@ -447,14 +423,12 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Same(second, stillLiveSecond);
         Assert.True(registry.TryPeekModelAdapter(aliasId, out var stillLiveAlias));
         Assert.Same(second, stillLiveAlias);
-        Assert.Same(secondAsset, registry.GetFromRenderingDictionary(aliasId));
 
         // Removing the second adapter disposes it and clears the alias.
         registry.Remove(second);
         Assert.Equal(1, second.ReleaseCalls);
         Assert.False(registry.TryPeekModelAdapter(second.AssetID, out _));
         Assert.False(registry.TryPeekModelAdapter(aliasId, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(aliasId));
         Assert.Empty(registry.Values);
     }
 
@@ -520,37 +494,28 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         uint alias1 = new AssetID(stem1);
         uint alias2 = new AssetID(stem2);
 
-        var asset1 = new StubAssetWithModel(modelId, stem1);
-        var asset2 = new StubAssetWithModel(modelId, stem2);
-        var asset3 = new StubAssetWithModel(modelId, "unused_stem");
-
-        var adapter1 = new TrackingModelAdapter(modelId, stem1, asset1);
-        var adapter2 = new TrackingModelAdapter(modelId, stem2, asset2);
-        var adapter3 = new TrackingModelAdapter(modelId, "unused_stem", asset3);
+        var adapter1 = new TrackingModelAdapter(modelId, stem1);
+        var adapter2 = new TrackingModelAdapter(modelId, stem2);
+        var adapter3 = new TrackingModelAdapter(modelId, "unused_stem");
 
         registry.Add(adapter1, registerNameAlias: true);
         Assert.True(registry.TryPeekModelAdapter(alias1, out _));
-        Assert.Same(asset1, registry.GetFromRenderingDictionary(alias1));
 
         // Replace with different stem: old alias evicted, new alias registered, adapter1 disposed once.
         Assert.Equal(alias2, registry.Add(adapter2, registerNameAlias: true));
         Assert.Equal(1, adapter1.ReleaseCalls);
         Assert.Equal(0, adapter2.ReleaseCalls);
         Assert.False(registry.TryPeekModelAdapter(alias1, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(alias1));
         Assert.True(registry.TryPeekModelAdapter(alias2, out var resolvedAlias2));
         Assert.Same(adapter2, resolvedAlias2);
-        Assert.Same(asset2, registry.GetFromRenderingDictionary(alias2));
 
         // Replace with registerNameAlias: false: previous alias evicted, adapter2 disposed once.
         Assert.Equal(0u, registry.Add(adapter3, registerNameAlias: false));
         Assert.Equal(1, adapter2.ReleaseCalls);
         Assert.Equal(0, adapter3.ReleaseCalls);
         Assert.False(registry.TryPeekModelAdapter(alias2, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(alias2));
         Assert.True(registry.TryPeekModelAdapter(modelId, out var resolvedPrimary));
         Assert.Same(adapter3, resolvedPrimary);
-        Assert.Same(asset3, registry.GetFromRenderingDictionary(modelId));
     }
 
     [Fact]
@@ -565,38 +530,30 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         uint initialAlias = new AssetID(initialStem);
         uint renamedAlias = new AssetID(renamedStem);
 
-        var modelAsset = new StubAssetWithModel(modelId, initialStem);
-        var adapter = new TrackingModelAdapter(modelId, initialStem, modelAsset);
+        var adapter = new TrackingModelAdapter(modelId, initialStem);
 
         Assert.Equal(initialAlias, registry.Add(adapter, registerNameAlias: true));
         Assert.True(registry.TryPeekModelAdapter(initialAlias, out _));
-        Assert.Same(modelAsset, registry.GetFromRenderingDictionary(initialAlias));
 
         // Mutate name on same instance and re-register.
         adapter.FileNameWithoutExtension = renamedStem;
-        modelAsset.fileNameWithoutExtension = renamedStem;
         Assert.Equal(renamedAlias, registry.Add(adapter, registerNameAlias: true));
 
         Assert.Equal(0, adapter.ReleaseCalls);
         Assert.False(registry.TryPeekModelAdapter(initialAlias, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(initialAlias));
         Assert.True(registry.TryPeekModelAdapter(renamedAlias, out var resolvedRenamed));
         Assert.Same(adapter, resolvedRenamed);
-        Assert.Same(modelAsset, registry.GetFromRenderingDictionary(renamedAlias));
 
         // Re-registering same instance with registerNameAlias: false evicts the tracked alias without disposing.
         Assert.Equal(0u, registry.Add(adapter, registerNameAlias: false));
         Assert.Equal(0, adapter.ReleaseCalls);
         Assert.False(registry.TryPeekModelAdapter(renamedAlias, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(renamedAlias));
         Assert.True(registry.TryPeekModelAdapter(modelId, out var resolvedPrimary));
         Assert.Same(adapter, resolvedPrimary);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ModelAdapterRegistry_RemoveAfterRename_EvictsTrackedAliasSymmetrically(bool removeViaAdapter)
+    [Fact]
+    public void ModelAdapterRegistry_RemoveAfterRename_EvictsTrackedAliasSymmetrically()
     {
         using var gpuResources = new GpuResourceRegistry();
         var registry = new ModelAdapterRegistry(gpuResources);
@@ -607,25 +564,19 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         uint registeredAlias = new AssetID(registeredStem);
         uint mutatedAlias = new AssetID(mutatedStem);
 
-        var modelAsset = new StubAssetWithModel(modelId, registeredStem);
-        var adapter = new TrackingModelAdapter(modelId, registeredStem, modelAsset);
+        var adapter = new TrackingModelAdapter(modelId, registeredStem);
 
         // Add another adapter owning mutatedAlias to confirm Remove does not touch unrelated aliases.
-        var bystanderAsset = new StubAssetWithModel(0x52000099u, mutatedStem);
-        var bystanderAdapter = new TrackingModelAdapter(0x52000099u, mutatedStem, bystanderAsset);
+        var bystanderAdapter = new TrackingModelAdapter(0x52000099u, mutatedStem);
 
         registry.Add(adapter, registerNameAlias: true);
         registry.Add(bystanderAdapter, registerNameAlias: true);
 
         // Rename without re-registering, then remove.
         adapter.FileNameWithoutExtension = mutatedStem;
-        modelAsset.fileNameWithoutExtension = mutatedStem;
 
         int versionBeforeRemove = registry.Version;
-        if (removeViaAdapter)
-            registry.Remove(adapter);
-        else
-            registry.Remove(modelAsset);
+        registry.Remove(adapter);
 
         Assert.Equal(versionBeforeRemove + 1, registry.Version);
         Assert.Equal(1, adapter.ReleaseCalls);
@@ -633,20 +584,14 @@ public sealed class AssetRendererRegistriesAndTeardownTests
 
         Assert.False(registry.TryPeekModelAdapter(modelId, out _));
         Assert.False(registry.TryPeekModelAdapter(registeredAlias, out _));
-        Assert.Null(registry.GetFromRenderingDictionary(modelId));
-        Assert.Null(registry.GetFromRenderingDictionary(registeredAlias));
 
         // Bystander's alias and primary stay intact.
         Assert.True(registry.TryPeekModelAdapter(mutatedAlias, out var resolvedBystanderAlias));
         Assert.Same(bystanderAdapter, resolvedBystanderAlias);
-        Assert.Same(bystanderAsset, registry.GetFromRenderingDictionary(mutatedAlias));
 
         // Second removal is a safe no-op.
         int versionAfterFirstRemove = registry.Version;
-        if (removeViaAdapter)
-            registry.Remove(adapter);
-        else
-            registry.Remove(modelAsset);
+        registry.Remove(adapter);
 
         Assert.Equal(versionAfterFirstRemove, registry.Version);
         Assert.Equal(1, adapter.ReleaseCalls);
@@ -664,11 +609,8 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         uint collidingKey = new AssetID(collidingName);
         const uint otherPrimaryId = 0x52000010u;
 
-        var primaryAsset = new StubAssetWithModel(collidingKey, collidingName);
-        var aliasOwnerAsset = new StubAssetWithModel(otherPrimaryId, collidingName);
-
-        var primaryAdapter = new TrackingModelAdapter(collidingKey, collidingName, primaryAsset);
-        var aliasOwnerAdapter = new TrackingModelAdapter(otherPrimaryId, collidingName, aliasOwnerAsset);
+        var primaryAdapter = new TrackingModelAdapter(collidingKey, collidingName);
+        var aliasOwnerAdapter = new TrackingModelAdapter(otherPrimaryId, collidingName);
 
         if (primaryFirst)
         {
@@ -689,7 +631,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.True(registry.TryGetModelAdapter(collidingKey, out var fetched));
         Assert.Same(primaryAdapter, fetched);
         Assert.Same(primaryAdapter, registry.GetModelAdapter(collidingKey));
-        Assert.Same(primaryAsset, registry.GetFromRenderingDictionary(collidingKey));
 
         _ = registry.GetModelFromRenderingDictionary(collidingKey, renderer: null, visited: null);
         Assert.Equal(1, primaryAdapter.ModelLookupCalls);
@@ -701,7 +642,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Equal(0, aliasOwnerAdapter.ReleaseCalls);
         Assert.True(registry.TryPeekModelAdapter(collidingKey, out var fallback));
         Assert.Same(aliasOwnerAdapter, fallback);
-        Assert.Same(aliasOwnerAsset, registry.GetFromRenderingDictionary(collidingKey));
     }
 
     [Fact]
@@ -767,8 +707,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             {
                 string stem = "concurrent_stem_" + (i % 16);
                 uint id = 0x53000000u + (i % 32);
-                var asset = new StubAssetWithModel(id, stem);
-                var adapter = new TrackingModelAdapter(id, stem, asset);
+                var adapter = new TrackingModelAdapter(id, stem);
                 registry.Add(adapter, registerNameAlias: (i & 1) == 0);
                 if ((i % 3) == 0)
                     registry.Remove(adapter);
@@ -784,7 +723,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
                 _ = registry.TryPeekModelAdapter(primaryId, out _);
                 _ = registry.TryGetModelAdapter(aliasId, out _);
                 _ = registry.GetModelAdapter(primaryId);
-                _ = registry.GetFromRenderingDictionary(aliasId);
                 _ = registry.GetModelFromRenderingDictionary(aliasId, renderer: null, visited: null);
                 _ = registry.Values.Count;
             }
@@ -1362,9 +1300,16 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         }
     }
 
-    private sealed class TrackedDirectRenderableAsset(uint id) : IRenderableAsset, ITrackedGpuResourceOwner
+    private sealed class TrackedGpuRenderAdapter(uint id) : IAssetRenderAdapter, ITrackedGpuResourceOwner
     {
-        public uint assetID { get; } = id;
+        public uint AssetID { get; } = id;
+        public object TargetAsset => this;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
         public int TrackCalls { get; private set; }
         public GpuResourceRegistry LastTrackedRegistry { get; private set; }
         public int OwnedReleaseCalls { get; private set; }
@@ -1374,7 +1319,9 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         public void Draw(SharpRenderer renderer) { }
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
         public float GetDistanceFrom(Vector3 position) => 0f;
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
 
         void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry)
         {
@@ -1659,20 +1606,20 @@ public sealed class AssetRendererRegistriesAndTeardownTests
     }
 
     [Fact]
-    public void AssetRenderer_AddToRenderableAssets_TracksAndReleasesTrackedGpuResourceOwnerThroughDirectBridge()
+    public void AssetRenderer_AddRenderAdapter_TracksAndReleasesTrackedGpuResourceOwner()
     {
         using var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var renderable = new TrackedDirectRenderableAsset(0x57000001u);
+        var renderable = new TrackedGpuRenderAdapter(0x57000001u);
 
         int versionBefore = renderer.RenderAdaptersVersion;
-        renderer.AddToRenderableAssets(renderable);
+        renderer.AddRenderAdapter(renderable);
 
         Assert.Equal(versionBefore + 1, renderer.RenderAdaptersVersion);
         Assert.Equal(1, renderable.TrackCalls);
         Assert.Same(renderer.GpuResources, renderable.LastTrackedRegistry);
         Assert.Equal(0, renderable.OwnedReleaseCalls);
 
-        renderer.RemoveFromRenderableAssets(renderable);
+        renderer.RemoveRenderAdapter(renderable);
         Assert.Equal(versionBefore + 2, renderer.RenderAdaptersVersion);
         Assert.Equal(1, renderable.OwnedReleaseCalls);
         Assert.Empty(renderer.GetRenderAdaptersSnapshot());

@@ -48,13 +48,22 @@ public class PickingMathAndPruningTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    private sealed class InstrumentedClickableAsset : IRenderableAsset, IClickableAsset
+    private sealed class InstrumentedClickableAsset : IAssetRenderAdapter, IAssetPickAdapter, IPositionableAsset
     {
         public uint assetID { get; init; }
+        public uint AssetID => assetID;
+        public object TargetAsset => this;
         public AssetSingle PositionX { get; set; }
         public AssetSingle PositionY { get; set; }
         public AssetSingle PositionZ { get; set; }
         public bool isSelected { get; set; }
+        public bool IsSelected => isSelected;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public bool IsUIAsset => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
         public BoundingBox Bounds { get; set; }
         public float? HitDistance { get; set; }
         public int IntersectionCallCount { get; private set; }
@@ -62,9 +71,12 @@ public class PickingMathAndPruningTests
 
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float GetDistanceFrom(Vector3 position) => HitDistance ?? 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => HitDistance ?? 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
         public BoundingBox GetBoundingBox() => Bounds;
 
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
@@ -75,18 +87,19 @@ public class PickingMathAndPruningTests
         }
     }
 
-    private sealed class FakeModelAsset : IAssetWithModel
+    private sealed class FakeModelAdapter : IModelResourceAdapter
     {
         private readonly RenderWareModelFile model;
 
-        public FakeModelAsset(uint id, RenderWareModelFile model)
+        public FakeModelAdapter(uint id, RenderWareModelFile model)
         {
-            assetID = id;
+            AssetID = id;
             this.model = model;
         }
 
-        public uint assetID { get; }
-        public string fileNameWithoutExtension => "test_model";
+        public uint AssetID { get; }
+        public object TargetAsset => this;
+        public string FileNameWithoutExtension => "test_model";
         public Matrix TransformMatrix { get; set; } = Matrix.Identity;
 
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
@@ -203,7 +216,8 @@ public class PickingMathAndPruningTests
         jsp.assetID = assetId;
         jsp.isSelected = true; // bypass frustum culling inside ShouldDraw
         assetRenderer.GpuResources.SetModel(assetId, model);
-        assetRenderer.AddToRenderableAssets(jsp);
+        var createdAdapter = DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(jsp, assetRenderer, archiveContext: null);
+        assetRenderer.AddRenderAdapter(createdAdapter, createdAdapter as IAssetPickAdapter);
         if (assetRenderer.TryGetRenderAdapter(assetId, out var adapter) && adapter is JspRenderAdapter jspAdapter)
             typeof(JspRenderAdapter).GetField("boundingBox", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(jspAdapter, bounds);
         return jsp;
@@ -379,11 +393,11 @@ public class PickingMathAndPruningTests
         };
 
         // Register in deterministic order so nearAsset sets smallestDistance = 5f before distantAsset is evaluated.
-        assetRenderer.AddToRenderableAssets(nearAsset);
-        assetRenderer.AddToRenderableAssets(distantAsset);
-        assetRenderer.AddToRenderableAssets(missedAsset);
-        assetRenderer.AddToRenderableAssets(uninitializedBoundsAsset);
-        assetRenderer.AddToRenderableAssets(invertedBoundsAsset);
+        assetRenderer.AddRenderAdapter(nearAsset, nearAsset);
+        assetRenderer.AddRenderAdapter(distantAsset, distantAsset);
+        assetRenderer.AddRenderAdapter(missedAsset, missedAsset);
+        assetRenderer.AddRenderAdapter(uninitializedBoundsAsset, uninitializedBoundsAsset);
+        assetRenderer.AddRenderAdapter(invertedBoundsAsset, invertedBoundsAsset);
 
         // Non-unit ray along +Z (length = 5)
         var nonUnitRay = new Ray(Vector3.Zero, new Vector3(0f, 0f, 5f));
@@ -423,8 +437,8 @@ public class PickingMathAndPruningTests
         decoyJspModel.vertexListG = [new Vector3(0f, 0f, 30f)];
         decoyJspModel.triangleList = [new PickingTriangle(0, 9999, 9999, 9999)];
         decoyJspModel.atomicBounds = [];
-        assetRenderer.AddToRenderableAssets(nearAsset);
-        assetRenderer.AddToRenderableAssets(distantAsset);
+        assetRenderer.AddRenderAdapter(nearAsset, nearAsset);
+        assetRenderer.AddRenderAdapter(distantAsset, distantAsset);
         CreateJspWithBounds(
             assetRenderer,
             assetId: 100,
@@ -485,7 +499,7 @@ public class PickingMathAndPruningTests
         var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false, assets: assetRenderer);
 
         RenderWareModelFile multiAtomicModel = CreateMultiAtomicModelWithDecoys();
-        assetRenderer.AddToRenderingDictionary(new FakeModelAsset(modelId, multiAtomicModel));
+        assetRenderer.AddModelAdapter(new FakeModelAdapter(modelId, multiAtomicModel));
 
         var entity = new AssetSIMP("test_simp", new Vector3(0f, 0f, 10f), AssetTemplate.Null)
         {
@@ -535,7 +549,7 @@ public class PickingMathAndPruningTests
         var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false, assets: assetRenderer);
 
         RenderWareModelFile multiAtomicModel = CreateMultiAtomicModelWithDecoys();
-        assetRenderer.AddToRenderingDictionary(new FakeModelAsset(modelId, multiAtomicModel));
+        assetRenderer.AddModelAdapter(new FakeModelAdapter(modelId, multiAtomicModel));
 
         var enemy = new TestDynaEnemy("test_enemy", new Vector3(0f, 0f, 10f))
         {
@@ -782,7 +796,7 @@ public class PickingMathAndPruningTests
                 Bounds = new BoundingBox(new Vector3(-1f, -1f, minZ), new Vector3(1f, 1f, minZ + 1.5f)),
                 HitDistance = minZ + 0.5f,
             };
-            assetRenderer.AddToRenderableAssets(adapters[i]);
+            assetRenderer.AddRenderAdapter(adapters[i], adapters[i]);
         }
 
         var ray = new Ray(Vector3.Zero, Vector3.UnitZ);
@@ -825,9 +839,9 @@ public class PickingMathAndPruningTests
             HitDistance = 5f,
         };
 
-        assetRenderer.AddToRenderableAssets(firstRegistered);
-        assetRenderer.AddToRenderableAssets(secondRegistered);
-        assetRenderer.AddToRenderableAssets(thirdSameBox);
+        assetRenderer.AddRenderAdapter(firstRegistered, firstRegistered);
+        assetRenderer.AddRenderAdapter(secondRegistered, secondRegistered);
+        assetRenderer.AddRenderAdapter(thirdSameBox, thirdSameBox);
 
         var ray = new Ray(Vector3.Zero, Vector3.UnitZ);
         Assert.Same(firstRegistered, ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, ray, selectionFilter: null));
@@ -842,7 +856,7 @@ public class PickingMathAndPruningTests
             Bounds = default,
             HitDistance = 0.5f,
         };
-        assetRenderer.AddToRenderableAssets(invalidBoundsCloser);
+        assetRenderer.AddRenderAdapter(invalidBoundsCloser, invalidBoundsCloser);
 
         Assert.Same(invalidBoundsCloser, ScenePickingService.GetClickedAsset(assetRenderer, sharpRenderer, ray, selectionFilter: null));
         Assert.Equal(invalidBoundsCloser.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, sharpRenderer, ray, selectionFilter: null));
@@ -907,12 +921,13 @@ public class PickingMathAndPruningTests
         for (int i = 0; i < 32; i++)
         {
             float minZ = 4f + (31 - i) * 2f;
-            assetRenderer.AddToRenderableAssets(new InstrumentedClickableAsset
+            var pickable = new InstrumentedClickableAsset
             {
                 assetID = (uint)(200 + i),
                 Bounds = new BoundingBox(new Vector3(-1f, -1f, minZ), new Vector3(1f, 1f, minZ + 1.5f)),
                 HitDistance = minZ + 0.5f,
-            });
+            };
+            assetRenderer.AddRenderAdapter(pickable, pickable);
         }
 
         var sceneRay = new Ray(Vector3.Zero, Vector3.UnitZ);

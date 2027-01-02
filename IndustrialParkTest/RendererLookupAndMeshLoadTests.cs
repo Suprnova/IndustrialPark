@@ -46,8 +46,6 @@ namespace IndustrialParkTest
             public List<Triangle> TorusTriangles { get; set; }
             public List<Vector3> CubeVertices { get; set; }
             public List<Triangle> CubeTriangles { get; set; }
-            public void CalculateTransformation(IRenderableAsset asset) { }
-            public void SetupAsset(ISetupableAsset asset) { }
         }
 
         private static Frame CreateFrame(

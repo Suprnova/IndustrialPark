@@ -75,18 +75,6 @@ public class SharpDxCoreCollaboratorsTests
         Assert.Equal([2u, 4u, 3u, 1u], domes.Select(dome => dome.AssetID));
     }
 
-    private sealed class StubRenderableAsset : IRenderableAsset
-    {
-        public uint assetID { get; init; }
-        public bool isSelected { get; set; }
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-        public bool ShouldDraw(SharpRenderer renderer) => true;
-        public void Draw(SharpRenderer renderer) { }
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public float GetDistanceFrom(Vector3 cameraPosition) => 0f;
-    }
-
     private static AssetJSP CreateStubJsp(uint assetId)
     {
         var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
@@ -427,15 +415,6 @@ public class SharpDxCoreCollaboratorsTests
 
         RenderPassSorting.SortJspNodes(nodes);
         Assert.Equal(new[] { 2, 3, 1, 0 }, new[] { nodes[0].AtomicIndex, nodes[1].AtomicIndex, nodes[2].AtomicIndex, nodes[3].AtomicIndex });
-
-        var transparentEntries = new List<SharpRenderer.TransparentRenderEntry>
-        {
-            new(new StubRenderableAsset { assetID = 20 }, Depth: 5f),
-            new(new StubRenderableAsset { assetID = 10 }, Depth: 10f),
-            new(new StubRenderableAsset { assetID = 5 }, Depth: 10f),
-        };
-        RenderPassSorting.SortTransparentEntries(transparentEntries);
-        Assert.Equal(new uint[] { 5, 10, 20 }, new[] { transparentEntries[0].Asset.assetID, transparentEntries[1].Asset.assetID, transparentEntries[2].Asset.assetID });
 
         var transparentAdapters = new List<SharpRenderer.TransparentAdapterEntry>
         {

@@ -18,16 +18,26 @@ namespace IndustrialParkTest;
 
 public class RenderLoopOptimizationTests
 {
-    private sealed class DummyRenderableAsset(uint id) : IRenderableAsset
+    private sealed class DummyRenderAdapter(uint id) : IAssetRenderAdapter
     {
-        public uint assetID { get; } = id;
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
 
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;
         public void Draw(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
     }
 
     [Fact]
@@ -61,14 +71,14 @@ public class RenderLoopOptimizationTests
     }
 
     [Fact]
-    public void SortTransparentEntries_OrdersByDepthDescendingThenAssetIdAscending()
+    public void SortTransparentAdapterEntries_OrdersByDepthDescendingThenAssetIdAscending()
     {
-        var a1 = new DummyRenderableAsset(0x30);
-        var a2 = new DummyRenderableAsset(0x10);
-        var a3 = new DummyRenderableAsset(0x20);
-        var a4 = new DummyRenderableAsset(0x05);
+        var a1 = new DummyRenderAdapter(0x30);
+        var a2 = new DummyRenderAdapter(0x10);
+        var a3 = new DummyRenderAdapter(0x20);
+        var a4 = new DummyRenderAdapter(0x05);
 
-        var entries = new List<SharpRenderer.TransparentRenderEntry>
+        var entries = new List<SharpRenderer.TransparentAdapterEntry>
         {
             new(a1, 10f),
             new(a2, 25f),
@@ -76,9 +86,9 @@ public class RenderLoopOptimizationTests
             new(a4, 10f),
         };
 
-        SharpRenderer.SortTransparentEntries(entries);
+        RenderPassSorting.SortTransparentAdapterEntries(entries);
 
-        Assert.Equal(new uint[] { 0x10, 0x05, 0x20, 0x30 }, entries.Select(e => e.Asset.assetID).ToArray());
+        Assert.Equal(new uint[] { 0x10, 0x05, 0x20, 0x30 }, entries.Select(e => e.Adapter.AssetID).ToArray());
     }
 
     [Theory]
@@ -103,20 +113,20 @@ public class RenderLoopOptimizationTests
     public void AssetRenderer_SnapshotsReflectAddAndRemoveWithoutCopyingOnRead()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var a1 = new DummyRenderableAsset(1);
-        var a2 = new DummyRenderableAsset(2);
+        var a1 = new DummyRenderAdapter(1);
+        var a2 = new DummyRenderAdapter(2);
 
         Assert.Empty(renderer.GetRenderAdaptersSnapshot());
 
-        renderer.AddToRenderableAssets(a1);
-        renderer.AddToRenderableAssets(a2);
+        renderer.AddRenderAdapter(a1);
+        renderer.AddRenderAdapter(a2);
 
         var snap1 = renderer.GetRenderAdaptersSnapshot();
         var snap2 = renderer.GetRenderAdaptersSnapshot();
         Assert.Equal(2, snap1.Length);
         Assert.True(snap1.Equals(snap2));
 
-        renderer.RemoveFromRenderableAssets(a1);
+        renderer.RemoveRenderAdapter(a1);
         var snap3 = renderer.GetRenderAdaptersSnapshot();
         Assert.Single(snap3);
         Assert.Equal(2u, snap3[0].AssetID);
@@ -289,12 +299,12 @@ public class RenderLoopOptimizationTests
         Assert.Equal(gpuModelVer0, gpuResources.ModelVersion);
 
         // Render adapter add/remove bumps RenderAdaptersVersion.
-        var dummyRenderable = new DummyRenderableAsset(0x10u);
-        assetRenderer.AddToRenderableAssets(dummyRenderable);
+        var dummyRenderable = new DummyRenderAdapter(0x10u);
+        assetRenderer.AddRenderAdapter(dummyRenderable);
         int renderVer1 = assetRenderer.RenderAdaptersVersion;
         Assert.True(renderVer1 > renderVer0);
 
-        assetRenderer.RemoveFromRenderableAssets(dummyRenderable);
+        assetRenderer.RemoveRenderAdapter(dummyRenderable);
         int renderVer2 = assetRenderer.RenderAdaptersVersion;
         Assert.True(renderVer2 > renderVer1);
 

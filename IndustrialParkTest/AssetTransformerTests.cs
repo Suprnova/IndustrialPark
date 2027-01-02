@@ -280,15 +280,13 @@ public class AssetTransformerTests
         EvilHopHostLookups.SetMarkerHostLookup(teleportHost, id => id == markerId ? markerHost : null);
     }
 
-    private sealed class ThrowingPositionAsset(string name, float y) : IClickableAsset
+    private sealed class ThrowingPositionAsset(string name, float y) : IPositionableAsset
     {
         public AssetSingle PositionX { get => throw new InvalidOperationException(name); set => throw new NotSupportedException(); }
         public AssetSingle PositionY { get; set; } = y;
         public AssetSingle PositionZ { get; set; }
         public uint assetID => 0;
         public bool isSelected => false;
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => throw new NotSupportedException();
-        public BoundingBox GetBoundingBox() => throw new NotSupportedException();
     }
 
     private sealed class FakeRaycastProvider(Func<Ray, uint, Vector3> handler) : IRaycastProvider
