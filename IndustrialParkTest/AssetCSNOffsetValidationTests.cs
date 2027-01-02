@@ -7,7 +7,8 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using IndustrialPark.Other;
+using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;
 

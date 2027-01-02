@@ -4,7 +4,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;

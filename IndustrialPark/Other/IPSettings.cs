@@ -1,10 +1,10 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using static IndustrialPark.MainForm;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public class IPSettings
     {

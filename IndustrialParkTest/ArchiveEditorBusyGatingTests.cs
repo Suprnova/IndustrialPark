@@ -690,7 +690,7 @@ public class ArchiveEditorBusyGatingTests
     public async Task SearchDebounce_WhenBusy_GuardsTextChangedTickAndFilterExecution()
     {
         var editor = (ArchiveEditor)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
-        var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        var runner = new IndustrialPark.Other.Async.AsyncOperationRunner();
         var assetListController = new AssetListController();
         var archive = CreateHeadlessArchive();
 

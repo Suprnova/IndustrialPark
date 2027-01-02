@@ -4,7 +4,8 @@ using System.IO;
 using System.Text;
 using IndustrialPark;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using IndustrialPark.Other;
+using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;
 

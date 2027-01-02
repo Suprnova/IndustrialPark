@@ -1,8 +1,8 @@
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other.Updating
 {
     /// <summary>
     /// Creates WinForms <see cref="UpdatePromptCallbacks"/> that route <see cref="Control"/>

@@ -7,7 +7,7 @@ using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other.Updating
 {
     /// <summary>
     /// Downloads and extracts ZIP archives atomically into a target directory using

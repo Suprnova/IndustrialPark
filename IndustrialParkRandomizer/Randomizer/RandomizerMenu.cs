@@ -1,5 +1,5 @@
 using IndustrialPark.ArchiveEditors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialParkRandomizer.Helpers;
 using IndustrialParkRandomizer.Properties;
 using System;
@@ -8,6 +8,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using MessageBox = IndustrialPark.Other.MessageBox;
 
 namespace IndustrialPark.Randomizer;
 

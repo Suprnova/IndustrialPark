@@ -1,10 +1,11 @@
 using IndustrialPark.ArchiveEditors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Scripting;
 using IndustrialPark.SoundUtility;
 using System;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark;
 
@@ -52,7 +53,7 @@ public partial class MainForm
             MessageBoxIcon.Information))
         {
             TryRunOsAction(
-                () => FileAssociations.FileAssociations.EnsureAssociationsSet(),
+                () => FileAssociations.EnsureAssociationsSet(),
                 ex => MessageBox.Show(ModalOwnerResolver.Resolve(this), $"Failed to set file associations:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
     }

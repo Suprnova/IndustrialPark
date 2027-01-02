@@ -2,17 +2,17 @@ using System;
 using System.Buffers;
 using System.IO;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public static class Extensions
     {
         private const int StackAllocCharLimit = 128;
 
         public static Endianness Endianness(this Platform platform) =>
-            platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
+            platform == Platform.GameCube ? IndustrialPark.Other.Endianness.Big : IndustrialPark.Other.Endianness.Little;
 
         public static Endianness Endianness(this Platform? platform) =>
-            platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
+            platform == Platform.GameCube ? IndustrialPark.Other.Endianness.Big : IndustrialPark.Other.Endianness.Little;
 
         public static string ReadNullTerminatedString(BinaryReader reader)
         {

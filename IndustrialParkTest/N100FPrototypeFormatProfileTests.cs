@@ -16,6 +16,7 @@ using System.Linq;
 using System.Numerics;
 using Xunit;
 using IndustrialPark.Undo.Actions;
+using IndustrialPark.Other;
 using Archive = IndustrialPark.Archives.Archive;
 
 namespace IndustrialParkTest;

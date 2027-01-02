@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 /// <summary>
 /// Manages the shutdown <see cref="CancellationTokenSource"/> lifecycle with

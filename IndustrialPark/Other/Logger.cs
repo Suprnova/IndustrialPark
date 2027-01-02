@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public class Logger
 {

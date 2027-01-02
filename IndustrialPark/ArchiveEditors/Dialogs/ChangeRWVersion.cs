@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.ArchiveEditors
 {

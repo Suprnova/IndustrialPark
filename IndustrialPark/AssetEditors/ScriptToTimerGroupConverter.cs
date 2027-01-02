@@ -5,6 +5,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using IndustrialPark.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilScriptAsset = EvilHop.Assets.ScriptAsset;
 using LegacyLink = IndustrialPark.Assets.Link;

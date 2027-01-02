@@ -10,6 +10,7 @@ global using EndianWriter = EvilHop.Primitives.EndianWriter;
 global using GameEvents = EvilHop.Assets.GameEvents;
 global using IncrediblesEvent = EvilHop.Assets.IncrediblesEvent;
 global using LayerType = EvilHop.Common.LayerType;
+global using MessageBox = IndustrialPark.Other.MessageBox;
 global using N100FEvent = EvilHop.Assets.N100FEvent;
 global using PackFlags = EvilHop.Blocks.PackFlags;
 global using Platform = EvilHop.Common.Platform;

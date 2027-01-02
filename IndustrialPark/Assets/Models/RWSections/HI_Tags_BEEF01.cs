@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.Assets;
 

@@ -15,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
 using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
 
 namespace IndustrialParkTest;

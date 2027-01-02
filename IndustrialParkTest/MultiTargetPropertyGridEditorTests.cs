@@ -13,7 +13,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using Endianness = IndustrialPark.Other.Endianness;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;

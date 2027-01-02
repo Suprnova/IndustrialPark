@@ -2,7 +2,7 @@ using Assimp;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Models;
 using RenderWareFile;
 using RenderWareFile.Sections;

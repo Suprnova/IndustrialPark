@@ -2,6 +2,7 @@ using EvilHop.Assets;
 using IndustrialPark.Archives;
 using System;
 using System.ComponentModel;
+using IndustrialPark.Other;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 
 namespace IndustrialPark.Assets;

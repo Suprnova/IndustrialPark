@@ -5,6 +5,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using IndustrialPark.Other;
 using NumericsVector3 = System.Numerics.Vector3;
 
 namespace IndustrialPark.Randomizer

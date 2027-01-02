@@ -4,7 +4,7 @@ using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;

@@ -1149,7 +1149,7 @@ public class AutoDockAndEditorLifecycleTests
         var idleEditor = CreateHeadlessArchiveEditor(idleArchive);
         var closingEditor = CreateHeadlessArchiveEditor(closingArchive, markClosing: true);
         var busyEditor = CreateHeadlessArchiveEditor(busyArchive);
-        var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        var runner = new IndustrialPark.Other.Async.AsyncOperationRunner();
         typeof(ArchiveEditor).GetField("operationRunner", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(busyEditor, runner);
 

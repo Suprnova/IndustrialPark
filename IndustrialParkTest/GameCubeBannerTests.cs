@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using Xunit;
 using IndustrialPark;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest
 {

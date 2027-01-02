@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Other;
 using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;

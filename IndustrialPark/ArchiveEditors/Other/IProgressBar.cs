@@ -1,4 +1,4 @@
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System.Threading;
 
 namespace IndustrialPark;

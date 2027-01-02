@@ -1,8 +1,9 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
 using System.Linq;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.Assets
 {

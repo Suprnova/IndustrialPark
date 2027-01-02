@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 internal sealed class WinFormsProgressHost : IAsyncProgressHost
 {

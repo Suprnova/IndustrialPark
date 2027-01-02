@@ -1,6 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Undo;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.ArchiveEditors;
 

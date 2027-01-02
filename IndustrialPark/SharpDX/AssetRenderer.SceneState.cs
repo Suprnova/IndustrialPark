@@ -125,7 +125,7 @@ public partial class AssetRenderer
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress = null,
         CancellationToken cancellationToken = default) =>
         SceneExportService.ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
 
@@ -134,7 +134,7 @@ public partial class AssetRenderer
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress = null,
         CancellationToken cancellationToken = default) =>
         SceneExportService.ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
 
@@ -149,7 +149,7 @@ public partial class AssetRenderer
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress,
         CancellationToken cancellationToken) =>
         SceneExportService.ExportScene(this, modelRegistry, folderName, format, textureExtension, progress, cancellationToken);
 

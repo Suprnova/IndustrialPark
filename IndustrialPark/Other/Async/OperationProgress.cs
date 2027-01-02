@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 public sealed record OperationProgress
 {

@@ -8,6 +8,7 @@ using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 

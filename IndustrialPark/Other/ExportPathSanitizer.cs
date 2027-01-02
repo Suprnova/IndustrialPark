@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public static class ExportPathSanitizer
 {

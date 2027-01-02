@@ -1,10 +1,10 @@
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other.Updating
 {
     /// <summary>
     /// Coordinates form-close and manual check-for-updates workflows, routing WinForms

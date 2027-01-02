@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark;
 

@@ -1,7 +1,7 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using SharpDX;
 using System;
 using System.Collections;

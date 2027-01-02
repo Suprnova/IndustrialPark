@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public class OwnerFocusForm : Form
 {

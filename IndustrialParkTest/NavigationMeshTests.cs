@@ -3,6 +3,7 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 

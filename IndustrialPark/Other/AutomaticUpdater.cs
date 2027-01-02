@@ -1,4 +1,4 @@
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -7,8 +7,9 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Other.Updating;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public enum UpdateStatus
     {

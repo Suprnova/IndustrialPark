@@ -1,5 +1,5 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -8,6 +8,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 using static IndustrialPark.Archives.TextureIOHelper;
 
 namespace IndustrialPark.ArchiveEditors

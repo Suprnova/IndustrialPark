@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using IndustrialPark.Other;
 
 namespace IndustrialPark;
 
@@ -347,7 +348,7 @@ internal static class SceneExportService
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress,
         CancellationToken cancellationToken)
     {
         SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(owner, modelLookup);
@@ -359,7 +360,7 @@ internal static class SceneExportService
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress,
         CancellationToken cancellationToken,
         Action<string, RWSection[], Matrix> exportModel = null,
         Func<byte[], RWSection[]> readRenderWareFile = null)
@@ -373,7 +374,7 @@ internal static class SceneExportService
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
-        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        IProgress<IndustrialPark.Other.Async.OperationProgress> progress,
         CancellationToken cancellationToken,
         Action<string, RWSection[], Matrix> exportModel = null,
         Func<byte[], RWSection[]> readRenderWareFile = null)
@@ -402,7 +403,7 @@ internal static class SceneExportService
         {
             cancellationToken.ThrowIfCancellationRequested();
             string progressLabel = !string.IsNullOrEmpty(item.AssetName) ? item.AssetName : item.DisplayName;
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, progressLabel));
+            progress?.Report(IndustrialPark.Other.Async.OperationProgress.Create(completed, total, progressLabel));
             try
             {
                 foreach (string textureName in item.TextureNames)
@@ -449,7 +450,7 @@ internal static class SceneExportService
             }
 
             completed++;
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, progressLabel));
+            progress?.Report(IndustrialPark.Other.Async.OperationProgress.Create(completed, total, progressLabel));
         }
 
         if (skippedAssets.Count > 0)

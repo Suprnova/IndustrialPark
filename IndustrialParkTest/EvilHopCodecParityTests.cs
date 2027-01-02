@@ -12,6 +12,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Xunit;
+using IndustrialPark.Other;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilArchive = EvilHop.Archive;
 

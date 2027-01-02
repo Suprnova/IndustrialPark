@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     internal interface IManagedProcess : IDisposable
     {

@@ -1,5 +1,5 @@
 using IndustrialPark;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 
@@ -286,7 +287,7 @@ public class MainFormLifecycleCollaboratorsTests
         var activeChildWindow = new StubWin32Window(new IntPtr(2002));
         var capturedOwners = new List<IWin32Window>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, _, _, _, _, _) =>
             {
                 capturedOwners.Add(resolvedOwner);
@@ -298,7 +299,7 @@ public class MainFormLifecycleCollaboratorsTests
             IWin32Window explicitOwner = ModalOwnerResolver.Resolve(mainFormWindow, () => activeChildWindow, () => mainFormWindow);
             Assert.Same(mainFormWindow, explicitOwner);
 
-            DialogResult explicitResult = IndustrialPark.MessageBox.Show(
+            DialogResult explicitResult = IndustrialPark.Other.MessageBox.Show(
                 explicitOwner,
                 "Unsaved changes",
                 "Warning",
@@ -307,7 +308,7 @@ public class MainFormLifecycleCollaboratorsTests
             Assert.Equal(DialogResult.Yes, explicitResult);
 
             // Ownerless calls still fall back to the active child window before MainForm.
-            DialogResult ownerlessResult = IndustrialPark.MessageBox.Show(
+            DialogResult ownerlessResult = IndustrialPark.Other.MessageBox.Show(
                 "Ownerless prompt",
                 "Warning",
                 MessageBoxButtons.YesNoCancel,

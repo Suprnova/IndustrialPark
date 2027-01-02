@@ -1,6 +1,6 @@
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 
@@ -250,7 +251,7 @@ public class UserTemplateWorkflowLifecycleTests
         var mainWindow = new StubWindow(new IntPtr(3003));
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));

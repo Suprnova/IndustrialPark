@@ -14,11 +14,12 @@ using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Xunit;
+using IndustrialPark.Other;
 using EvilArchive = EvilHop.Archive;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;
-using Endianness = IndustrialPark.Endianness;
+using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;
 

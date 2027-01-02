@@ -11,6 +11,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using Xunit;
+using IndustrialPark.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 using LegacyLink = IndustrialPark.Assets.Link;
 

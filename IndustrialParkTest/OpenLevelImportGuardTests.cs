@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 
@@ -285,7 +286,7 @@ public class OpenLevelImportGuardTests
         MessageBoxIcon? capturedIcon = null;
         int importCalls = 0;
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 capturedOwner = resolvedOwner;

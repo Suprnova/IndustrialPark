@@ -1,5 +1,6 @@
 using RenderWareFile;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.ArchiveEditors
 {

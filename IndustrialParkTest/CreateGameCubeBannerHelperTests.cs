@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using IndustrialPark;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 
@@ -291,7 +292,7 @@ public class CreateGameCubeBannerHelperTests
         MessageBoxIcon? capturedIcon = null;
         int showCalls = 0;
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 capturedOwner = resolvedOwner;
@@ -331,7 +332,7 @@ public class CreateGameCubeBannerHelperTests
 
         try
         {
-            using (IndustrialPark.MessageBox.OverrideForTesting(
+            using (IndustrialPark.Other.MessageBox.OverrideForTesting(
                 (resolvedOwner, text, caption, buttons, icon, _) =>
                 {
                     capturedOwner = resolvedOwner;
@@ -373,7 +374,7 @@ public class CreateGameCubeBannerHelperTests
 
         try
         {
-            using (IndustrialPark.MessageBox.OverrideForTesting(
+            using (IndustrialPark.Other.MessageBox.OverrideForTesting(
                 (_, _, _, _, _, _) =>
                 {
                     alertCalls++;

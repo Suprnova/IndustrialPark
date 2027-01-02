@@ -9,7 +9,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public readonly record struct ArchiveSoakProgress(int Completed, int Total, string Message);
 

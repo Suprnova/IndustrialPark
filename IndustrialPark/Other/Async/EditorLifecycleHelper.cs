@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 public sealed class EditorLifecycleHelper : IDisposable
 {

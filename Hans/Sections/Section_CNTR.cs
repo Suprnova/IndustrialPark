@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using IndustrialPark.Other;
 using static IndustrialPark.SaveFile.SaveFileScene;
 
 namespace IndustrialPark.SaveFile;

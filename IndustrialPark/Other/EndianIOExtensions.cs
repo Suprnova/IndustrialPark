@@ -5,7 +5,7 @@ using System.Buffers;
 using System.IO;
 using System.Text;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public static class EndianIO
 {

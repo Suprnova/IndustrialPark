@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Xunit;
+using IndustrialPark.Other;
 using IpAsset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;

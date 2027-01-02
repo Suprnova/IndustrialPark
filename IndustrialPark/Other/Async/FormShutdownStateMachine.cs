@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 /// <summary>
 /// Owns two-phase form shutdown, unsaved-changes prompt gating, and deferred close

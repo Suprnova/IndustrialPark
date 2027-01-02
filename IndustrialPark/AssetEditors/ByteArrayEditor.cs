@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.Assets
 {

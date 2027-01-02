@@ -3,7 +3,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     /// <summary>
     /// Preserves legacy v7 ProjectJson integer Platform ordinals

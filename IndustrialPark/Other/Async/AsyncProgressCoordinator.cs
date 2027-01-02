@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 public interface IProgressDialog : IDisposable
 {
