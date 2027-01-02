@@ -2692,7 +2692,7 @@ public class EvilHopContainerAdapterTests : IDisposable
             hipb: new ArchiveHipbMetadata());
 
         byte[] mixedDetachedSaved = adapter.SaveToBytes(mixedDetachedContainer, includeHipb: false);
-        Assert.Equal(mixedDetachedSaved, mixedHostSaved);
+        Assert.Equal(ZeroPmodTimestamp(mixedDetachedSaved), ZeroPmodTimestamp(mixedHostSaved));
     }
 
     [Fact]
@@ -3112,5 +3112,27 @@ public class EvilHopContainerAdapterTests : IDisposable
         if (LegacyAssetNameTable.TryParse(ahdr.assetType.ToString(), out AssetKind kind))
             return kind.AssetType;
         throw new ArgumentOutOfRangeException(nameof(ahdr), ahdr.assetType, "Unsupported HipHopFile.AssetType.");
+    }
+
+    private static byte[] ZeroPmodTimestamp(byte[] archiveBytes)
+    {
+        byte[] copy = (byte[])archiveBytes.Clone();
+        // PMOD block: 4-byte tag 'P','M','O','D' + 4-byte length (4) + 4-byte Unix timestamp.
+        for (int i = 0; i <= copy.Length - 12; i++)
+        {
+            if (copy[i] == (byte)'P' &&
+                copy[i + 1] == (byte)'M' &&
+                copy[i + 2] == (byte)'O' &&
+                copy[i + 3] == (byte)'D')
+            {
+                copy[i + 8] = 0;
+                copy[i + 9] = 0;
+                copy[i + 10] = 0;
+                copy[i + 11] = 0;
+                break;
+            }
+        }
+
+        return copy;
     }
 }
