@@ -100,7 +100,6 @@ public sealed class HostFirstArchiveSessionTests
 
         public List<AssetHost> CalculatedHosts { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(AssetHost host)
         {
             if (host != null)
@@ -108,7 +107,6 @@ public sealed class HostFirstArchiveSessionTests
         }
 
         public void CalculateTransformation(LegacyAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
     }
 
     private static AssetHost CreateEvilHopMarkerHost(uint id, string name, Platform platform, float x = 0f, float y = 0f, float z = 0f)

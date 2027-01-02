@@ -236,38 +236,6 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         RemoveJsp(jsp);
     }
 
-    public void AddToRenderableAssets(IRenderableAsset renderable)
-    {
-        if (renderable == null)
-            return;
-
-        if (!PauseMatrixRecalculation)
-            renderContext?.CalculateTransformation(renderable);
-
-        if (renderable is AssetJSP jsp)
-        {
-            AddJsp(jsp, new JspRenderAdapter(jsp, GpuResources));
-            return;
-        }
-
-        var bridge = new DirectRenderableBridge(renderable);
-        renderRegistry.Add(bridge, bridge.IsClickable ? bridge : null, this);
-    }
-
-    public void RemoveFromRenderableAssets(IRenderableAsset ra)
-    {
-        if (ra == null)
-            return;
-
-        if (ra is AssetJSP jsp)
-        {
-            RemoveJsp(jsp);
-            return;
-        }
-
-        renderRegistry.Remove(ra.assetID);
-    }
-
     internal void RefreshRenderAdapterModelIndex(IAssetRenderAdapter adapter) =>
         renderRegistry.RefreshModelIndex(adapter, this);
 

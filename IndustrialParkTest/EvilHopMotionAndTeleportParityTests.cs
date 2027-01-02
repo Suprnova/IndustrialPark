@@ -108,8 +108,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         public List<uint> CalculatedAssetIds { get; } = [];
         public List<AssetHost> CalculatedHosts { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
-
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
             CalculatedAdapters.Add(adapter);
@@ -128,7 +126,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         }
 
         public void CalculateTransformation(LegacyAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> action) { }
     }
 

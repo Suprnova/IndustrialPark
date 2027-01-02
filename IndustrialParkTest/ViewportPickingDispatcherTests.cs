@@ -39,10 +39,8 @@ public class ViewportPickingDispatcherTests
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
         public void CalculateTransformation(IAssetRenderAdapter adapter) { }
         public void CalculateTransformation(Asset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> action) { }
     }
 

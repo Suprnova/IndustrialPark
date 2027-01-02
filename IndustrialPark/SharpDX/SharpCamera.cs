@@ -407,9 +407,6 @@ public class SharpCamera
     public void SetPositionFlyEntry(FlyFrame cam) =>
         ViewportCameraFramer.Default.SetPositionFlyEntry(this, cam);
 
-    public void ShowAssetOnViewport(IClickableAsset asset) =>
-        ViewportCameraFramer.Default.ShowAssetOnViewport(this, asset);
-
     public void ShowAssetOnViewport(IPositionableAsset asset, AssetRenderer assetRenderer = null) =>
         ViewportCameraFramer.Default.ShowAssetOnViewport(this, asset, assetRenderer);
 

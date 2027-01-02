@@ -41,15 +41,12 @@ public class SceneStateOwnershipTests
 
         public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
-
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
             CalculatedTransformAdapters.Add(adapter);
         }
 
         public void CalculateTransformation(Asset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> action) { }
     }
 

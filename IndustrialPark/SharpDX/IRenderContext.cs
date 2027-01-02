@@ -34,9 +34,6 @@ public interface IRenderContext
     List<Vector3> CubeVertices { get; }
     List<Triangle> CubeTriangles { get; }
 
-    void CalculateTransformation(IRenderableAsset asset);
-    void SetupAsset(ISetupableAsset asset);
-
     void CalculateTransformation(IAssetRenderAdapter adapter)
     {
     }
@@ -58,8 +55,6 @@ public interface IRenderContext
 
     void CalculateTransformation(Asset asset)
     {
-        if (asset is IRenderableAsset renderable)
-            CalculateTransformation(renderable);
     }
 
     void SetupAsset(Action<SharpRenderer> setupAction)

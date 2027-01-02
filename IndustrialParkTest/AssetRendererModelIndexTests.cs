@@ -38,7 +38,6 @@ public sealed class AssetRendererModelIndexTests
         public List<Triangle> CubeTriangles { get; set; }
 
         public List<IAssetRenderAdapter> RecalculatedAdapters { get; } = [];
-        public List<IRenderableAsset> RecalculatedLegacyAssets { get; } = [];
         public Action<IAssetRenderAdapter> OnCalculateTransformation { get; set; }
 
         public void CalculateTransformation(IAssetRenderAdapter adapter)
@@ -47,8 +46,6 @@ public sealed class AssetRendererModelIndexTests
             OnCalculateTransformation?.Invoke(adapter);
         }
 
-        public void CalculateTransformation(IRenderableAsset asset) => RecalculatedLegacyAssets.Add(asset);
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 
@@ -91,20 +88,6 @@ public sealed class AssetRendererModelIndexTests
         public IRaycastProvider Raycast => inner.Raycast;
         public IUndoTransactionHost Undo => inner.Undo;
         public IResourcePathProvider Resources => inner.Resources;
-    }
-
-    private sealed class LegacyRenderableStub : LegacyAsset, IRenderableAsset
-    {
-        public LegacyRenderableStub(string name) : base(name, AssetType.SimpleObject) { }
-        public override bool HasReference(uint assetID) => false;
-        public override void Verify(ref List<string> result) { }
-        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public float GetDistanceFrom(Vector3 cameraPosition) => 0f;
-        public bool ShouldDraw(SharpRenderer renderer) => false;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-        public void Draw(SharpRenderer renderer) { }
     }
 
     private static Archive CreateHeadlessArchive(GameVersion game = GameVersion.BFBB, Platform platform = Platform.GameCube)
@@ -298,7 +281,7 @@ public sealed class AssetRendererModelIndexTests
     }
 
     [Fact]
-    public void ReverseIndex_SynchronizesAcrossAddReplaceRemoveAndDirectRenderableBridge()
+    public void ReverseIndex_SynchronizesAcrossAddReplaceAndRemove()
     {
         const uint modelOld = 0x74000001u;
         const uint modelNew = 0x74000002u;
@@ -337,20 +320,6 @@ public sealed class AssetRendererModelIndexTests
         renderer.RemoveRenderAdapter(adapterNew);
         renderContext.RecalculatedAdapters.Clear();
         renderer.AddModelAdapter(new StubModelResourceAdapter(modelNew));
-        Assert.Empty(renderContext.RecalculatedAdapters);
-
-        // 4. DirectRenderableBridge with a non-model IRenderableAsset stub does not throw or corrupt index.
-        var nonModelStub = new LegacyRenderableStub("DIRECT_BRIDGE_STUB");
-        renderer.AddToRenderableAssets(nonModelStub);
-        renderContext.RecalculatedAdapters.Clear();
-
-        renderer.AddModelAdapter(new StubModelResourceAdapter(modelOld));
-        Assert.Empty(renderContext.RecalculatedAdapters);
-
-        renderer.RemoveFromRenderableAssets(nonModelStub);
-        renderContext.RecalculatedAdapters.Clear();
-
-        renderer.AddModelAdapter(new StubModelResourceAdapter(modelOld));
         Assert.Empty(renderContext.RecalculatedAdapters);
     }
 

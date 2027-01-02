@@ -132,8 +132,6 @@ public sealed class LegacyAssetTransformAdapter : IAssetTransformAdapter
 
     public BoundingBox GetFallbackBoundingBox()
     {
-        if (asset is IClickableAsset clickable)
-            return clickable.GetBoundingBox();
         if (asset is IVolumeAsset volume)
             return volume.GetBoundingBox();
 

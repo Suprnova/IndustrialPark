@@ -22,14 +22,6 @@ internal static class RenderPassSorting
         return a.Sequence.CompareTo(b.Sequence);
     });
 
-    public static readonly IComparer<SharpRenderer.TransparentRenderEntry> TransparentDepthComparer = Comparer<SharpRenderer.TransparentRenderEntry>.Create(static (a, b) =>
-    {
-        int depthComparison = b.Depth.CompareTo(a.Depth);
-        if (depthComparison != 0)
-            return depthComparison;
-        return a.Asset.assetID.CompareTo(b.Asset.assetID);
-    });
-
     public static readonly IComparer<SharpRenderer.TransparentAdapterEntry> TransparentAdapterDepthComparer = Comparer<SharpRenderer.TransparentAdapterEntry>.Create(static (a, b) =>
     {
         int passComparison = (a.Pass ?? DrawPasses.Default).CompareTo(b.Pass ?? DrawPasses.Default);
@@ -51,9 +43,6 @@ internal static class RenderPassSorting
 
     public static void SortJspNodes(List<SharpRenderer.JspRenderNode> nodes) =>
         nodes.Sort(JspNodeComparer);
-
-    public static void SortTransparentEntries(List<SharpRenderer.TransparentRenderEntry> entries) =>
-        entries.Sort(TransparentDepthComparer);
 
     public static void SortTransparentAdapterEntries(List<SharpRenderer.TransparentAdapterEntry> entries) =>
         entries.Sort(TransparentAdapterDepthComparer);

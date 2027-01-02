@@ -89,11 +89,8 @@ public sealed class AssetHostAndRendererUnificationTests
         public List<Triangle> CubeTriangles { get; set; }
 
         public List<IAssetRenderAdapter> RecalculatedAdapters { get; } = [];
-        public List<IRenderableAsset> RecalculatedLegacyAssets { get; } = [];
 
         public void CalculateTransformation(IAssetRenderAdapter adapter) => RecalculatedAdapters.Add(adapter);
-        public void CalculateTransformation(IRenderableAsset asset) => RecalculatedLegacyAssets.Add(asset);
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 
@@ -107,20 +104,6 @@ public sealed class AssetHostAndRendererUnificationTests
         public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
         public void ApplyScale(Vector3 factor) { }
-    }
-
-    private sealed class LegacyRenderableStub : LegacyAsset, IRenderableAsset
-    {
-        public LegacyRenderableStub(string name) : base(name, AssetType.SimpleObject) { }
-        public override bool HasReference(uint assetID) => false;
-        public override void Verify(ref List<string> result) { }
-        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
-        public void CalculateTransformation(SharpRenderer renderer) { }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-        public float GetDistanceFrom(Vector3 cameraPosition) => 0f;
-        public bool ShouldDraw(SharpRenderer renderer) => false;
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
-        public void Draw(SharpRenderer renderer) { }
     }
 
     private sealed class FakeDeleteArchive
@@ -432,7 +415,7 @@ public sealed class AssetHostAndRendererUnificationTests
     #region 3. AssetRenderer Host-Based Model Refresh
 
     [Fact]
-    public void AssetRenderer_AddModelAdapter_RefreshesEvilHopRenderAdapterAndFallsBackToLegacy()
+    public void AssetRenderer_AddModelAdapter_RefreshesEvilHopAndLegacyRenderAdapters()
     {
         const uint modelId = 0x55550001u;
 
@@ -445,8 +428,8 @@ public sealed class AssetHostAndRendererUnificationTests
         evilSimp.Physical.ModelId = new AssetId(modelId);
         var evilHost = AssetHost.FromEvilHop(evilSimp, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyFallback = new LegacyRenderableStub("RENDER_LEGACY_FALLBACK");
-        var legacyHost = AssetHost.FromLegacy(legacyFallback, Platform.GameCube);
+        var legacySimp = new AssetSIMP("RENDER_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { Model = modelId };
+        var legacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
 
         var renderContext = new RecordingRenderContext();
         var renderer = new AssetRenderer(
@@ -455,11 +438,13 @@ public sealed class AssetHostAndRendererUnificationTests
 
         var evilAdapter = EvilHopEntityRenderAdapter.Create(evilHost, evilSimp, renderer);
         renderer.AddRenderAdapter(evilAdapter);
+        renderer.AddHostToRenderable(legacyHost);
+        renderContext.RecalculatedAdapters.Clear();
 
         renderer.AddModelAdapter(new StubModelResourceAdapter(modelId));
 
         Assert.Contains(evilAdapter, renderContext.RecalculatedAdapters);
-        Assert.Contains(legacyFallback, renderContext.RecalculatedLegacyAssets);
+        Assert.Contains(renderContext.RecalculatedAdapters, a => a.AssetID == legacyHost.AssetID);
     }
 
     #endregion

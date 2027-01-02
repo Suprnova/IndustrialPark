@@ -60,8 +60,6 @@ public sealed class MinfPropertyPropagationTests
             OnCalculateTransformation?.Invoke(adapter);
         }
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
         public void SetupAsset(Action<SharpRenderer> setupAction) { }
     }
 

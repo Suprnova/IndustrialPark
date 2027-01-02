@@ -148,9 +148,6 @@ public static class AssetTransformer
         }
     }
 
-    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, List<IClickableAsset> assets) =>
-        DropAssets(raycastProvider, undoHost, (IEnumerable<IPositionableAsset>)assets);
-
     public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, IEnumerable<IPositionableAsset> assets)
     {
         var beganTransaction = new HashSet<object>();

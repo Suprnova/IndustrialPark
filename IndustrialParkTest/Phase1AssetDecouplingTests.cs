@@ -44,9 +44,6 @@ public class Phase1AssetDecouplingTests
         public List<IAssetRenderAdapter> CalculatedAdapters { get; } = new();
         public List<Action<SharpRenderer>> SetupActions { get; } = new();
 
-        public void CalculateTransformation(IRenderableAsset asset) { }
-        public void SetupAsset(ISetupableAsset asset) { }
-
         public void CalculateTransformation(IAssetRenderAdapter adapter) => CalculatedAdapters.Add(adapter);
         public void SetupAsset(Action<SharpRenderer> setupAction) => SetupActions.Add(setupAction);
     }
@@ -204,10 +201,8 @@ public class Phase1AssetDecouplingTests
     }
 
     [Fact]
-    public void EntityAsset_DoesNotImplementRenderableOrClickableInterfaces()
+    public void EntityAsset_ImplementsPositionableInterface()
     {
-        Assert.False(typeof(IRenderableAsset).IsAssignableFrom(typeof(EntityAsset)));
-        Assert.False(typeof(IClickableAsset).IsAssignableFrom(typeof(EntityAsset)));
         Assert.True(typeof(IPositionableAsset).IsAssignableFrom(typeof(EntityAsset)));
     }
 

@@ -36,15 +36,8 @@ public class RendererAndGizmoBoundaryTests
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
 
-        public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
         public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
         public List<Asset> CalculatedAssets { get; } = [];
-        public List<ISetupableAsset> SetupAssets { get; } = [];
-
-        public void CalculateTransformation(IRenderableAsset asset)
-        {
-            CalculatedTransformAssets.Add(asset);
-        }
 
         public void CalculateTransformation(IAssetRenderAdapter adapter)
         {
@@ -54,11 +47,6 @@ public class RendererAndGizmoBoundaryTests
         public void CalculateTransformation(Asset asset)
         {
             CalculatedAssets.Add(asset);
-        }
-
-        public void SetupAsset(ISetupableAsset asset)
-        {
-            SetupAssets.Add(asset);
         }
     }
 

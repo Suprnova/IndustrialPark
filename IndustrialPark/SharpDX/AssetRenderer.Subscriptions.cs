@@ -42,25 +42,6 @@ public partial class AssetRenderer
         return fallbackFactory();
     }
 
-    public void SetupAsset(ISetupableAsset setupable)
-    {
-        try
-        {
-            renderContext?.SetupAsset(setupable);
-            if (setupable is IRenderableAsset renderable)
-                AddToRenderableAssets(renderable);
-            if (setupable is IAssetWithModel withModel)
-                AddToRenderingDictionary(withModel);
-        }
-        catch
-        {
-            if (setupable is IRenderableAsset renderable)
-                RemoveFromRenderableAssets(renderable);
-            if (setupable is IAssetWithModel withModel)
-                RemoveFromRenderingDictionary(withModel);
-        }
-    }
-
     private void SetupAssetAdapter(
         Asset asset,
         Action<SharpRenderer> setupAction,

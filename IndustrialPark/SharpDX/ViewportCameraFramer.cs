@@ -37,14 +37,6 @@ public sealed class ViewportCameraFramer
             cam.CameraNormalizedUp);
     }
 
-    public void ShowAssetOnViewport(SharpCamera camera, IClickableAsset asset)
-    {
-        ArgumentNullException.ThrowIfNull(camera);
-
-        if (asset != null)
-            camera.FrameBoundingBox(asset.GetBoundingBox());
-    }
-
     public void ShowAssetOnViewport(
         SharpCamera camera,
         IPositionableAsset asset,
@@ -59,12 +51,6 @@ public sealed class ViewportCameraFramer
         if (bboxProvider != null && bboxProvider.TryGetBoundingBox(asset.assetID, out BoundingBox box))
         {
             camera.FrameBoundingBox(box);
-            return;
-        }
-
-        if (asset is IClickableAsset clickable)
-        {
-            camera.FrameBoundingBox(clickable.GetBoundingBox());
             return;
         }
 
@@ -94,12 +80,6 @@ public sealed class ViewportCameraFramer
         if (bboxProvider != null && bboxProvider.TryGetBoundingBox(host.AssetID, out BoundingBox box))
         {
             camera.FrameBoundingBox(box);
-            return;
-        }
-
-        if (host.LegacyAsset is IClickableAsset clickable)
-        {
-            camera.FrameBoundingBox(clickable.GetBoundingBox());
             return;
         }
 

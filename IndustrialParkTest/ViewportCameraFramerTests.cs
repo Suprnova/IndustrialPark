@@ -79,24 +79,6 @@ public class ViewportCameraFramerTests
         }
     }
 
-    private sealed class FakeClickableAsset(uint id, BoundingBox box) : IClickableAsset
-    {
-        public int BoundingBoxCallCount { get; private set; }
-        public AssetSingle PositionX { get; set; }
-        public AssetSingle PositionY { get; set; }
-        public AssetSingle PositionZ { get; set; }
-        public uint assetID => id;
-        public bool isSelected => false;
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-
-        public BoundingBox GetBoundingBox()
-        {
-            BoundingBoxCallCount++;
-            return box;
-        }
-    }
-
     private sealed class FakePositionableOnlyAsset(uint id, float x, float y, float z) : IPositionableAsset
     {
         public AssetSingle PositionX { get; set; } = x;
@@ -145,58 +127,30 @@ public class ViewportCameraFramerTests
     }
 
     [Fact]
-    public void ShowAssetOnViewport_IClickableAsset_FramesBoundingBoxAndHandlesNull()
-    {
-        var framer = new ViewportCameraFramer(new FakeTransformAdapterFactory());
-        var camera = new SharpCamera { Yaw = 25f, Pitch = -15f };
-
-        Assert.Throws<ArgumentNullException>(() => framer.ShowAssetOnViewport(null, (IClickableAsset)null));
-
-        int events = 0;
-        camera.CameraChangedEvent += _ => events++;
-
-        framer.ShowAssetOnViewport(camera, (IClickableAsset)null);
-        Assert.Equal(0, events);
-
-        var box = new BoundingBox(new Vector3(-20f, -2f, -4f), new Vector3(20f, 2f, 4f));
-        var clickable = new FakeClickableAsset(10, box);
-        framer.ShowAssetOnViewport(camera, (IClickableAsset)clickable);
-
-        Assert.Equal(1, clickable.BoundingBoxCallCount);
-        AssertFramedBox(camera, box);
-    }
-
-    [Fact]
-    public void ShowAssetOnViewport_IPositionableAsset_UsesAssetCamThenProviderThenClickableThenPointFallback()
+    public void ShowAssetOnViewport_IPositionableAsset_UsesProviderThenPointFallbackAndHandlesNull()
     {
         var providerBox = new BoundingBox(new Vector3(100f, 0f, 0f), new Vector3(110f, 10f, 10f));
         var provider = new FakeBoundingBoxProvider(new Dictionary<uint, BoundingBox> { [42] = providerBox });
         var framer = new ViewportCameraFramer(new FakeTransformAdapterFactory(), provider);
         var camera = new SharpCamera { Yaw = 10f, Pitch = -5f };
 
+        Assert.Throws<ArgumentNullException>(() => framer.ShowAssetOnViewport(null, (IPositionableAsset)null, provider));
+
         // Null asset is a no-op even when a bounding-box provider is present.
         framer.ShowAssetOnViewport(camera, (IPositionableAsset)null, provider);
         Assert.Equal(0, provider.LookupCount);
 
-        // Provider hit frames provider box and does not invoke IClickableAsset.GetBoundingBox().
-        var clickableHit = new FakeClickableAsset(42, new BoundingBox(new Vector3(-1f), new Vector3(1f)));
-        framer.ShowAssetOnViewport(camera, (IPositionableAsset)clickableHit);
+        // Provider hit frames provider box.
+        var providerHit = new FakePositionableOnlyAsset(42, 0f, 0f, 0f);
+        framer.ShowAssetOnViewport(camera, providerHit);
         Assert.Equal(1, provider.LookupCount);
-        Assert.Equal(0, clickableHit.BoundingBoxCallCount);
         AssertFramedBox(camera, providerBox);
-
-        // Provider miss on IClickableAsset falls back to IClickableAsset.GetBoundingBox().
-        var clickableBox = new BoundingBox(new Vector3(10f, 20f, 30f), new Vector3(14f, 24f, 34f));
-        var clickableMiss = new FakeClickableAsset(99, clickableBox);
-        framer.ShowAssetOnViewport(camera, (IPositionableAsset)clickableMiss);
-        Assert.Equal(2, provider.LookupCount);
-        Assert.Equal(1, clickableMiss.BoundingBoxCallCount);
-        AssertFramedBox(camera, clickableBox);
 
         // Provider miss on point-only IPositionableAsset frames sanitized position minus 10 * Forward.
         var pointAsset = new FakePositionableOnlyAsset(100, float.NaN, 25f, float.PositiveInfinity);
         Vector3 forward = camera.Forward;
-        framer.ShowAssetOnViewport(camera, (IPositionableAsset)pointAsset);
+        framer.ShowAssetOnViewport(camera, pointAsset);
+        Assert.Equal(2, provider.LookupCount);
         Assert.Equal(new Vector3(0f, 25f, 0f) - 10f * forward, camera.Position);
     }
 
