@@ -112,8 +112,8 @@ public sealed class AssetHostDisplayMetadataTests
     {
         var coordinator = new SettingsAndProjectCoordinator();
 
-        var legacyHidden = new AssetSCRP("HIDDEN_LEGACY_SCRP") { isInvisible = true };
-        var legacyVisible = new AssetSCRP("VISIBLE_LEGACY_SCRP") { isInvisible = false };
+        var legacyHidden = new AssetFOG("HIDDEN_LEGACY_FOG") { isInvisible = true };
+        var legacyVisible = new AssetFOG("VISIBLE_LEGACY_FOG") { isInvisible = false };
         var legacyHiddenHost = AssetHost.FromLegacy(legacyHidden, Platform.GameCube);
         var legacyVisibleHost = AssetHost.FromLegacy(legacyVisible, Platform.GameCube);
 
@@ -139,7 +139,7 @@ public sealed class AssetHostDisplayMetadataTests
         };
         hostSession.HostList.AddRange([legacyHiddenHost, legacyVisibleHost, evilHiddenHost, evilVisibleHost]);
 
-        var legacyOnlyHidden = new AssetSCRP("LEGACY_ONLY_HIDDEN_SCRP") { isInvisible = true };
+        var legacyOnlyHidden = new AssetFOG("LEGACY_ONLY_HIDDEN_FOG") { isInvisible = true };
         var legacyOnlySession = new LegacyBackedHostSession
         {
             CurrentFilePath = "/levels/legacy_only.hip",
@@ -289,16 +289,16 @@ public sealed class AssetHostDisplayMetadataTests
             AssetHost.FromEvilHop(vilp, GameVersion.BFBB, Platform.GameCube), FormatId));
 
         // Legacy host preserves exact AssetInfo, null host returns empty string.
-        var legacyScript = new AssetSCRP("LEGACY_SCRP");
-        Assert.Equal(legacyScript.AssetInfo, AssetHostDisplayMetadata.FormatInfo(
-            AssetHost.FromLegacy(legacyScript, Platform.GameCube), FormatId));
+        var legacyFog = new AssetFOG("LEGACY_FOG");
+        Assert.Equal(legacyFog.AssetInfo, AssetHostDisplayMetadata.FormatInfo(
+            AssetHost.FromLegacy(legacyFog, Platform.GameCube), FormatId));
         Assert.Equal(string.Empty, AssetHostDisplayMetadata.FormatInfo(null, FormatId));
     }
 
     [Fact]
     public void FormatLinkCount_HandlesLegacyEvilHopAndNullHosts()
     {
-        var legacyBase = new AssetSCRP("SCRP_WITH_LINKS")
+        var legacyBase = new AssetFOG("FOG_WITH_LINKS")
         {
             Links = [new LegacyLink(GameVersion.BFBB), new LegacyLink(GameVersion.BFBB)]
         };

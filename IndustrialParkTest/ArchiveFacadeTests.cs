@@ -199,11 +199,10 @@ public class ArchiveFacadeTests : IDisposable
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
         int layer = archive.AddLayer();
 
-        var original = new AssetTEXT("RECORD_TEXT") { Text = "initial" };
-        original.SetGame(GameVersion.BFBB);
-        var record = AssetService.BuildAssetRecord(original, Platform.GameCube);
+        var originalHost = WaveBTestFixtures.CreateTextHost("RECORD_TEXT", "initial");
+        var record = originalHost.ToAssetRecord();
 
-        Assert.Equal(original.assetID, record.AssetID);
+        Assert.Equal(originalHost.AssetID, record.AssetID);
         Assert.Equal(AssetType.Text, record.AssetType);
         Assert.Equal("RECORD_TEXT", record.AssetName);
         Assert.Equal(GameVersion.BFBB, record.Game);
@@ -220,9 +219,7 @@ public class ArchiveFacadeTests : IDisposable
         Assert.Equal("RECORD_TEXT", record.AssetName);
 
         // Import with overwrite should replace existing asset with updated data
-        var updatedText = new AssetTEXT("RECORD_TEXT") { Text = "updated" };
-        updatedText.SetGame(GameVersion.BFBB);
-        var updatedRecord = record with { Data = updatedText.Serialize(Platform.GameCube.Endianness()) };
+        var updatedRecord = WaveBTestFixtures.CreateTextHost("RECORD_TEXT", "updated").ToAssetRecord();
 
         var importedOverwrite = archive.ImportAssetHosts([updatedRecord], layer, overwrite: true);
         Assert.Single(importedOverwrite);

@@ -905,7 +905,6 @@ public class EvilHopRenderAndSceneAdapterTests
             Assert.Equal(testPickupModel, resolvedPickupModel);
             Assert.True(SceneStateService.Default.TryGetPickupType(testTpikHash, out PickupTypeRenderEntry resolvedTpik));
             Assert.Equal(testPickupModel, resolvedTpik.ModelAssetId);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
             Assert.Equal(123.5f, SceneStateService.Default.GetMaxDistance(testLodModel));
 
             // Property change updates global table
@@ -928,7 +927,6 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.False(EvilHopHostLookups.TryGetMarkerPosition(teleHost, mrkrHost.AssetID, out _));
         Assert.False(SceneStateService.Default.TryGetPickupModel(testPickupHash, out _));
         Assert.False(SceneStateService.Default.TryGetPickupType(testTpikHash, out _));
-        Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
         Assert.Equal(SharpRenderer.DefaultLODTDistance, SceneStateService.Default.GetMaxDistance(testLodModel));
     }
 

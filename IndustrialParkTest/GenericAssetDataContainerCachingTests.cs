@@ -170,16 +170,16 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < crdtCount; i++)
         {
-            var sgrp = new AssetSGRP($"SGRP_{i:D4}")
+            var cntr = new AssetFOG($"CNTR_{i:D4}")
             {
-                Entries =
+                Links =
                 [
-                    new SoundGroupInfo(sharedRefA),
-                    new SoundGroupInfo(0x30000000u + (uint)i),
-                    new SoundGroupInfo(sharedRefB),
+                    new Link(GameVersion.BFBB) { TargetAsset = sharedRefA },
+                    new Link(GameVersion.BFBB) { TargetAsset = 0x30000000u + (uint)i },
+                    new Link(GameVersion.BFBB) { TargetAsset = sharedRefB },
                 ],
             };
-            assets[idx++] = sgrp;
+            assets[idx++] = cntr;
         }
 
         return assets;
@@ -277,33 +277,33 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.False(jsp.HasReference(oldId));
         Assert.True(jsp.HasReference(newId));
 
-        // AssetSGRP (nested GenericAssetDataContainer array)
-        var sgrp = new AssetSGRP("SGRP_TEST")
+        // AssetFOG (nested GenericAssetDataContainer array via Links)
+        var cntr = new AssetFOG("CNTR_TEST")
         {
-            Entries =
+            Links =
             [
-                new SoundGroupInfo(oldId),
-                new SoundGroupInfo(otherId),
+                new Link(GameVersion.BFBB) { TargetAsset = oldId },
+                new Link(GameVersion.BFBB) { TargetAsset = otherId },
             ],
         };
 
-        sgrp.SetGame(GameVersion.Incredibles);
-        Assert.Equal(GameVersion.Incredibles, sgrp.game);
-        Assert.Equal(GameVersion.Incredibles, sgrp.Entries[0].game);
+        cntr.SetGame(GameVersion.Incredibles);
+        Assert.Equal(GameVersion.Incredibles, cntr.game);
+        Assert.Equal(GameVersion.Incredibles, cntr.Links[0].game);
 
-        Assert.True(sgrp.HasReference(oldId));
-        Assert.True(sgrp.HasReference(otherId));
-        Assert.False(sgrp.HasReference(missingId));
+        Assert.True(cntr.HasReference(oldId));
+        Assert.True(cntr.HasReference(otherId));
+        Assert.False(cntr.HasReference(missingId));
 
-        List<uint> sgrpHierarchy = sgrp.GetHierarchy();
-        Assert.Contains(oldId, sgrpHierarchy);
-        Assert.Contains(otherId, sgrpHierarchy);
-        Assert.Equal(sgrpHierarchy.Count, new HashSet<uint>(sgrpHierarchy).Count);
+        List<uint> cntrHierarchy = cntr.GetHierarchy();
+        Assert.Contains(oldId, cntrHierarchy);
+        Assert.Contains(otherId, cntrHierarchy);
+        Assert.Equal(cntrHierarchy.Count, new HashSet<uint>(cntrHierarchy).Count);
 
-        Assert.True(sgrp.ReplaceReferences(oldId, newId));
-        Assert.Equal(newId, (uint)sgrp.Entries[0].Sound);
-        Assert.False(sgrp.HasReference(oldId));
-        Assert.True(sgrp.HasReference(newId));
+        Assert.True(cntr.ReplaceReferences(oldId, newId));
+        Assert.Equal(newId, (uint)cntr.Links[0].TargetAsset);
+        Assert.False(cntr.HasReference(oldId));
+        Assert.True(cntr.HasReference(newId));
     }
 
     [Fact]
@@ -413,12 +413,12 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.True(composite.ReplaceReferences(multiChildId, replacementId));
         Assert.Equal(replacementId, (uint)multiChildLeaf.DirectRef);
 
-        // AssetTEXT nested inside a container must still invoke its GetHierarchy override
-        var textAsset = new AssetTEXT("TEXT_EMBEDDED") { Text = "Hello {i:ICON_TEX} world" };
-        var textHolder = new CompositeContainer { SingleChild = textAsset };
-        List<uint> textHolderHierarchy = textHolder.GetHierarchy();
-        Assert.Contains(BKDRHash.Calculate("ICON_TEX"), textHolderHierarchy);
-        Assert.Contains(BKDRHash.Calculate("ICON_TEX.RW3"), textHolderHierarchy);
+        // Nested container with GetHierarchy override must still invoke its override
+        const uint embeddedExtraId = 0x510000DDu;
+        var embeddedOverride = new CustomHierarchyOverrideContainer { ExtraHierarchyId = embeddedExtraId };
+        var embeddedHolder = new CompositeContainer { SingleChild = embeddedOverride };
+        List<uint> embeddedHolderHierarchy = embeddedHolder.GetHierarchy();
+        Assert.Contains(embeddedExtraId, embeddedHolderHierarchy);
     }
 
     [Fact]

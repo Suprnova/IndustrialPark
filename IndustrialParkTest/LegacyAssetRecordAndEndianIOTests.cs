@@ -129,21 +129,15 @@ public class LegacyAssetRecordAndEndianIOTests
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void AssetTEXT_RoundTrips_Windows1252Text_ViaAssetRecord(Platform platform)
+    public void TextAsset_RoundTrips_Windows1252Text_ViaAssetRecord(Platform platform)
     {
-        var original = new AssetTEXT("TEXT_TEST")
-        {
-            Text = "Caf\u00e9 \u20ac \u00f1 \u2014 Ready!"
-        };
-        original.SetGame(GameVersion.BFBB);
+        var originalHost = WaveBTestFixtures.CreateTextHost("TEXT_TEST", "Caf\u00e9 \u20ac \u00f1 \u2014 Ready!", GameVersion.BFBB, platform);
+        AssetRecord record = originalHost.ToAssetRecord();
+        AssetHost parsed = AssetHost.FromRecord(record, preferEvilHop: true);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        Asset parsed = AssetService.ConvertRecordToAsset(record, testBuild: true, out AssetError error);
-
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        var textAsset = Assert.IsType<AssetTEXT>(parsed);
-        Assert.Equal(original.Text, textAsset.Text);
-        Assert.Equal(record.Data, textAsset.Serialize(platform.Endianness()));
+        var textAsset = Assert.IsType<EvilHop.Assets.TextAsset>(parsed.EvilHopAsset);
+        Assert.Equal("Caf\u00e9 \u20ac \u00f1 \u2014 Ready!", textAsset.Text);
+        Assert.Equal(record.Data, parsed.ToAssetRecord().Data);
     }
 
     [Theory]
@@ -180,11 +174,10 @@ public class LegacyAssetRecordAndEndianIOTests
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void AssetFLY_RoundTrips_LittleEndianFrames_OnBothPlatforms(Platform platform)
+    public void FlyAsset_RoundTrips_LittleEndianFrames_OnBothPlatforms(Platform platform)
     {
-        var original = new AssetFLY("FLY_TEST")
-        {
-            Frames =
+        var host = WaveBTestFixtures.CreateFlyHost(
+            "FLY_TEST",
             [
                 new FlyFrame
                 {
@@ -197,20 +190,21 @@ public class LegacyAssetRecordAndEndianIOTests
                     ApertureY = 0.75f,
                     Focal = 50.0f
                 }
-            ]
-        };
-        original.SetGame(GameVersion.BFBB);
+            ],
+            GameVersion.BFBB,
+            platform);
 
-        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
-        Asset parsed = AssetService.ConvertRecordToAsset(record, testBuild: true, out AssetError error);
+        AssetRecord record = host.ToAssetRecord(GameVersion.BFBB, platform);
+        AssetHost parsedHost = Archive.CreateAssetHostForStorage(record, GameVersion.BFBB, platform, testBuild: true, out AssetError error);
 
         Assert.Equal(ErrorReason.NoError, error.reason);
-        var flyAsset = Assert.IsType<AssetFLY>(parsed);
-        Assert.Single(flyAsset.Frames);
-        Assert.Equal(1, flyAsset.Frames[0].FrameNumber);
-        Assert.Equal(10.5f, (float)flyAsset.Frames[0].CameraPosition.X);
-        Assert.Equal(50.0f, (float)flyAsset.Frames[0].Focal);
-        Assert.Equal(record.Data, flyAsset.Serialize(platform.Endianness()));
+        var flyAsset = Assert.IsType<EvilHop.Assets.FlyAsset>(parsedHost.EvilHopAsset);
+        FlyFrame[] frames = IndustrialPark.ArchiveEditors.FlyFrameHostCodec.GetFrames(parsedHost);
+        Assert.Single(frames);
+        Assert.Equal(1, frames[0].FrameNumber);
+        Assert.Equal(10.5f, (float)frames[0].CameraPosition.X);
+        Assert.Equal(50.0f, (float)frames[0].Focal);
+        Assert.Equal(record.Data, parsedHost.ToAssetRecord(GameVersion.BFBB, platform).Data);
     }
 
     [Fact]

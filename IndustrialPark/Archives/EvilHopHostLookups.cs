@@ -302,13 +302,6 @@ public static class EvilHopHostLookups
             return true;
         }
 
-        if (host.LegacyAsset is AssetSGRP legacySgrp)
-        {
-            innerRadius = legacySgrp.InnerRadius;
-            outerRadius = legacySgrp.OuterRadius;
-            return true;
-        }
-
         return false;
     }
 
@@ -372,27 +365,6 @@ public static class EvilHopHostLookups
             return new AssetMRKR(target.AssetName ?? string.Empty, new SharpDX.Vector3(position.X, position.Y, position.Z))
             {
                 assetID = target.AssetID
-            };
-        }
-
-        return null;
-    }
-
-    public static AssetSGRP ResolveLegacySoundGroup(AssetHost target)
-    {
-        if (target == null)
-            return null;
-
-        if (target.LegacyAsset is AssetSGRP legacySgrp)
-            return legacySgrp;
-
-        if (target.IsEvilHopBacked && TryExtractSoundGroupRadii(target, out float innerRadius, out float outerRadius))
-        {
-            return new AssetSGRP(target.AssetName ?? string.Empty)
-            {
-                assetID = target.AssetID,
-                InnerRadius = innerRadius,
-                OuterRadius = outerRadius
             };
         }
 

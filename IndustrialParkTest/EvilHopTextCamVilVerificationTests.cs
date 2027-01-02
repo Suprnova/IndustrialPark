@@ -118,16 +118,16 @@ public sealed class EvilHopTextCamVilVerificationTests
             ["INS_ASSET", "SHORT_ASSET", "ICON_TEX", "SPEAKER_NPC", "SFX_VOICE", "TIMER_A"],
             parsed);
 
-        var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = sample };
-        List<uint> legacyHierarchy = legacyText.GetHierarchy();
+        AssetHost textHost = WaveBTestFixtures.CreateTextHost("EVIL_TEXT", sample);
+        List<uint> textHierarchy = textHost.GetHierarchy();
         foreach (string name in parsed)
         {
             uint rawHash = BKDRHash.Calculate(name);
             uint rw3Hash = BKDRHash.Calculate(name + ".RW3");
-            Assert.True(legacyText.HasReference(rawHash), $"Legacy AssetTEXT should reference raw hash for {name}");
-            Assert.True(legacyText.HasReference(rw3Hash), $"Legacy AssetTEXT should reference .RW3 hash for {name}");
-            Assert.Contains(rawHash, legacyHierarchy);
-            Assert.Contains(rw3Hash, legacyHierarchy);
+            Assert.True(textHost.HasReference(rawHash), $"TextAsset should reference raw hash for {name}");
+            Assert.True(textHost.HasReference(rw3Hash), $"TextAsset should reference .RW3 hash for {name}");
+            Assert.Contains(rawHash, textHierarchy);
+            Assert.Contains(rw3Hash, textHierarchy);
         }
     }
 
@@ -178,7 +178,7 @@ public sealed class EvilHopTextCamVilVerificationTests
 
         Assert.False(host.HasReference(BKDRHash.Calculate("UNREFERENCED_ASSET")));
 
-        // ReplaceReferences must not alter TextAsset.Text (matching legacy AssetTEXT)
+        // ReplaceReferences must not alter TextAsset.Text
         string originalText = textAsset.Text;
         Assert.False(host.ReplaceReferences(BKDRHash.Calculate("TAG_INSERT"), BKDRHash.Calculate("TAG_REPLACED")));
         Assert.Equal(originalText, textAsset.Text);

@@ -1,6 +1,3 @@
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Drawing.Design;
 using System.IO;
 
 namespace IndustrialPark.Assets
@@ -67,39 +64,6 @@ namespace IndustrialPark.Assets
             writer.Write(ApertureX);
             writer.Write(ApertureY);
             writer.Write(Focal);
-        }
-    }
-
-    public class AssetFLY : Asset
-    {
-        public override string AssetInfo => $"{Frames.Length} frames";
-
-        [Category("Flythrough"), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
-        public FlyFrame[] Frames { get; set; }
-
-        public AssetFLY(string assetName) : base(assetName, AssetType.Fly)
-        {
-            Frames = new FlyFrame[0];
-        }
-
-        public AssetFLY(AssetRecord record, EndianReader reader) : base(record)
-        {
-            List<FlyFrame> entries = new List<FlyFrame>();
-
-            using var leReader = reader.WithEndianness(Endianness.Little);
-
-            while (leReader.BaseStream.Position < leReader.BaseStream.Length)
-                entries.Add(new FlyFrame(leReader));
-
-            Frames = entries.ToArray();
-        }
-
-        public override void Serialize(EndianWriter writer)
-        {
-            using var leWriter = writer.WithEndianness(Endianness.Little);
-
-            foreach (var f in Frames)
-                f.Serialize(leWriter);
         }
     }
 }

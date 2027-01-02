@@ -433,7 +433,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var sourceOnly = new CameraCurveAsset { Id = new AssetId(0x01000003), Name = "SRC_ONLY_CCRV" };
         var destOnly = new CameraCurveAsset { Id = new AssetId(0x01000004), Name = "DST_ONLY_CCRV" };
 
-        var legacyDestOnly = new AssetSCRP("LEGACY_SCRP") { ScriptStartTime = 2.0f };
+        var legacyDestOnly = new AssetFOG("LEGACY_FOG") { StartDistance = 2.0f };
         legacyDestOnly.SetGame(GameVersion.ROTU);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
@@ -614,7 +614,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         });
         var evilBaseHost = AssetHost.FromEvilHop(evilBase, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyScript = new AssetSCRP("LEGACY_LINKER_SCRP")
+        var legacyScript = new AssetFOG("LEGACY_LINKER_FOG")
         {
             Links =
             [
@@ -659,7 +659,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         plat.Physical.PlatformType = EvilHop.Assets.PlatformType.ExtendRetract;
         var task = new TaskBoxDynamicAsset { Id = new AssetId(0x02000002), Name = "EVIL_TASK" };
         var curve = new CameraCurveAsset { Id = new AssetId(0x02000003), Name = "EVIL_CCRV" };
-        var legacyScript = new AssetSCRP("LEGACY_SCRP");
+        var legacyScript = new AssetFOG("LEGACY_FOG");
         legacyScript.SetGame(GameVersion.BFBB);
 
         var hosts = new[]
@@ -830,7 +830,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             IsPersistent = false,
             MakesPersistent = true
         };
-        var legacyScript = new AssetSCRP("LEGACY_SCRP_PERSIST") { StateIsPersistent = true };
+        var legacyScript = new AssetFOG("LEGACY_FOG_PERSIST") { StateIsPersistent = true };
         legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPersistentTimer, GameVersion.BFBB, Platform.GameCube), layer);

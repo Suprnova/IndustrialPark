@@ -84,7 +84,7 @@ public sealed class DeferredArchiveVerificationAndReportTests
         public bool ContainsAssetInOpenArchives(uint assetID) => existing.Contains(assetID);
     }
 
-    private sealed class CountingReferenceAsset : AssetTEXT
+    private sealed class CountingReferenceAsset : AssetFOG
     {
         private readonly uint[] extraReferences;
         private readonly Action onGetHierarchy;

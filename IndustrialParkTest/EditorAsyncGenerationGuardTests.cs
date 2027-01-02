@@ -49,10 +49,10 @@ public sealed class EditorAsyncGenerationGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var initialAsset = new AssetTEXT("guarded_text") { Text = "v1" };
-            var replacement1 = new AssetTEXT("guarded_text") { Text = "v2" };
-            var replacement2 = new AssetTEXT("guarded_text") { Text = "v3" };
-            var replacement3 = new AssetTEXT("guarded_text") { Text = "v4" };
+            var initialAsset = new AssetFOG("guarded_fog");
+            var replacement1 = new AssetFOG("guarded_fog");
+            var replacement2 = new AssetFOG("guarded_fog");
+            var replacement3 = new AssetFOG("guarded_fog");
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new GuardedTestEditor(initialAsset, archiveEditor);
@@ -190,7 +190,7 @@ public sealed class EditorAsyncGenerationGuardTests
                 EditorModalContext preModalContext = editor.CaptureModalContext();
                 Assert.True(editor.CanContinueModalAction(preModalContext));
 
-                editor.SetAsset(new AssetTEXT("guarded_text") { Text = "v5" });
+                editor.SetAsset(new AssetFOG("guarded_fog"));
                 Assert.False(editor.CanContinueModalAction(preModalContext));
 
                 bool workExecuted = false;
@@ -221,7 +221,7 @@ public sealed class EditorAsyncGenerationGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var textAsset = new AssetTEXT("archive_guard_text") { Text = "v1" };
+            var textAsset = new AssetFOG("archive_guard_fog");
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             Archive originalArchive = archiveEditor.archive;

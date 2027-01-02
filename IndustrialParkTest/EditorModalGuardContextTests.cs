@@ -618,7 +618,7 @@ public class EditorModalGuardContextTests
     }
 
     private static AssetHost CreateTextHost(string name) =>
-        AssetHost.FromLegacy(new AssetTEXT(name), Platform.GameCube);
+        WaveBTestFixtures.CreateTextHost(name);
 
     private static Archive CreateArchive(string name) =>
         new(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, name, false, false, false);

@@ -67,14 +67,6 @@ namespace IndustrialPark.Randomizer
                     fly.Keys.Add(firstKey);
                     committed.Add(host);
                 }
-                else if (host.TryGetLegacyAsset(out AssetFLY legacyFly))
-                {
-                    if (legacyFly.Frames == null || legacyFly.Frames.Length <= 1)
-                        continue;
-
-                    legacyFly.Frames = [legacyFly.Frames[0]];
-                    committed.Add(host);
-                }
             }
 
             context.CommitAssetHosts(committed);

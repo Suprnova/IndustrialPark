@@ -80,7 +80,7 @@ public class AssetEditorManagerLifecycleTests
         var archiveB = CreateArchive("swap_archive_b");
         var hostA = CreateEvilTextHost(0x91000001u, "SWAP_A");
         var hostB = CreateEvilTextHost(0x91000002u, "SWAP_B");
-        var legacyA = new AssetTEXT("LEGACY_SWAP_A");
+        var legacyA = new AssetFOG("LEGACY_SWAP_A");
         legacyA.assetID = hostA.AssetID;
 
         Assert.False(rebinder.IsAssetDataSwap(archiveA, hostA));

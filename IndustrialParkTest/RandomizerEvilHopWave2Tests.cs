@@ -238,7 +238,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             DestinationAssetId = new EvilHop.Common.AssetId(0x12345678u),
         });
         var talkbox = CreateRawAssetFromEvilHop(talkboxModel, GameVersion.BFBB, Platform.GameCube, AssetType.Dynamic);
-        var exitText = new AssetTEXT("exit_hb05_text") { Text = "Enter Treedome?" };
+        var exitText = CreateRawAssetFromEvilHop(
+            new TextAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("exit_hb05_text")),
+                Name = "exit_hb05_text",
+                Text = "Enter Treedome?"
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Text);
         var musicDisp = CreateRawAssetFromEvilHop(
             new DispatcherAsset
             {
@@ -346,19 +355,18 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             DestinationAssetId = new EvilHop.Common.AssetId(0x11111111u),
         });
         var autoDisp = CreateRawAssetFromEvilHop(autoDispModel, GameVersion.TSSM, Platform.GameCube, AssetType.Dispatcher);
-        var deathScript = new AssetSCRP("BOSS_DEATH_HAVE_TOKEN_SCRIPT")
+        var deathScriptModel = new ScriptAsset
         {
-            TimedLinks =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.TSSM)
-                {
-                    LinkType = LinkType.Timed,
-                    Time = 1.0f,
-                    EventSendTSSM = TSSMEvent.Visible,
-                    TargetAsset = 0x22222222
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS_DEATH_HAVE_TOKEN_SCRIPT")),
+            Name = "BOSS_DEATH_HAVE_TOKEN_SCRIPT",
         };
+        deathScriptModel.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.0f,
+            ParamEvent = (uint)TSSMEvent.Visible,
+            WidgetId = new EvilHop.Common.AssetId(0x22222222u),
+        });
+        var deathScript = CreateRawAssetFromEvilHop(deathScriptModel, GameVersion.TSSM, Platform.GameCube, AssetType.Script);
         WriteSyntheticHip(b101Path, GameVersion.TSSM, Platform.GameCube, [autoDisp, deathScript]);
         var b101 = OpenRandomizable(b101Path, GameVersion.TSSM, Platform.GameCube, 7);
         var cutSettings = new RandomizerSettings();
@@ -395,8 +403,26 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             AssetType.Conditional);
         var num5 = new AssetPLAT("NUMBER_5_MECH_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
         var num7 = new AssetPLAT("NUMBER_7_MECH_01", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
-        var denialText = new AssetTEXT("exit_b301_denial_text") { Text = "Need 75 spatulas!" };
-        var descText = new AssetTEXT("exit_b301_description_text") { Text = "Requires 75 spatulas." };
+        var denialText = CreateRawAssetFromEvilHop(
+            new TextAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("exit_b301_denial_text")),
+                Name = "exit_b301_denial_text",
+                Text = "Need 75 spatulas!"
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Text);
+        var descText = CreateRawAssetFromEvilHop(
+            new TextAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("exit_b301_description_text")),
+                Name = "exit_b301_description_text",
+                Text = "Requires 75 spatulas."
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Text);
 
         WriteSyntheticHip(hb08Path, GameVersion.BFBB, Platform.GameCube, [tollCond, num5, num7, denialText, descText]);
         var hb08 = OpenRandomizable(hb08Path, GameVersion.BFBB, Platform.GameCube, 1);
@@ -440,7 +466,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var soCond = CreateRawAssetFromEvilHop(soCondModel, GameVersion.BFBB, Platform.GameCube, AssetType.Conditional);
         var mech4 = new AssetPLAT("SHINY_OBJ_MECH_04", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
         var mech3 = new AssetPLAT("SHINY_OBJ_MECH_03", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
-        var gateText = new AssetTEXT("SHINY_TEXT") { assetID = 0xB5FF7865, Text = "Pay 50 shiny objects." };
+        var gateText = CreateRawAssetFromEvilHop(
+            new TextAsset
+            {
+                Id = new EvilHop.Common.AssetId(0xB5FF7865u),
+                Name = "SHINY_TEXT",
+                Text = "Pay 50 shiny objects."
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Text);
 
         WriteSyntheticHip(hb02Path, GameVersion.BFBB, Platform.GameCube, [soCond, mech4, mech3, gateText]);
         var hb02 = OpenRandomizable(hb02Path, GameVersion.BFBB, Platform.GameCube, 2);

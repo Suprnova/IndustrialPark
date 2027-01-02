@@ -16,10 +16,8 @@ internal static class AssetEditorFactory
             {
                 AssetRenderWareModel model when model.IsCollisionModel => new InternalCollModelEditor(model, ae),
                 AssetRenderWareModel model => new InternalModelEditor(model, ae),
-                AssetFLY => new InternalFlyEditor(host, ae),
                 AssetRWTX rwtx => new InternalTextureEditor(rwtx, ae),
                 AssetSound sound => new InternalSoundEditor(sound, ae),
-                AssetTEXT => new InternalTextEditor(host, ae),
                 _ => new InternalAssetEditor(host, ae),
             };
         }

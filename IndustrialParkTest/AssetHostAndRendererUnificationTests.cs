@@ -387,7 +387,7 @@ public sealed class AssetHostAndRendererUnificationTests
     }
 
     [Fact]
-    public void TryResolveText_ResolvesBothEvilHopTextAssetAndLegacyAssetTEXT()
+    public void TryResolveText_ResolvesEvilHopTextAsset()
     {
         var evilText = new TextAsset
         {
@@ -397,17 +397,11 @@ public sealed class AssetHostAndRendererUnificationTests
         };
         var evilTextHost = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = "Hello from Legacy" };
-        legacyText.SetGame(GameVersion.BFBB);
-        var legacyTextHost = AssetHost.FromLegacy(legacyText, Platform.GameCube);
-
-        var context = new StubArchiveContext(evilTextHost, legacyTextHost);
+        var context = new StubArchiveContext(evilTextHost);
 
         Assert.True(EntityRenderAdapterHelpers.TryResolveText(context, evilTextHost.AssetID, out var resolvedEvil));
         Assert.Equal("Hello from EvilHop", resolvedEvil);
-
-        Assert.True(EntityRenderAdapterHelpers.TryResolveText(context, legacyTextHost.AssetID, out var resolvedLegacy));
-        Assert.Equal("Hello from Legacy", resolvedLegacy);
+        Assert.False(EntityRenderAdapterHelpers.TryResolveText(context, 0xDEADBEEFu, out _));
     }
 
     [Fact]

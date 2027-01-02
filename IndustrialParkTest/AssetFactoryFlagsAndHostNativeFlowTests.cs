@@ -297,16 +297,16 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
         int defaultLayer = archive.AddLayer(LayerType.Default);
 
-        var script = new AssetSCRP("promoted_script");
-        script.SetGame(GameVersion.BFBB);
+        var fog = new AssetFOG("promoted_fog");
+        fog.SetGame(GameVersion.BFBB);
 
-        Asset returned = archive.AddNewAsset(script, defaultLayer);
+        Asset returned = archive.AddNewAsset(fog, defaultLayer);
 
-        Assert.Same(script, returned);
-        Assert.True(archive.TryGetHost(script.assetID, out var storedHost));
+        Assert.Same(fog, returned);
+        Assert.True(archive.TryGetHost(fog.assetID, out var storedHost));
         Assert.True(storedHost.IsEvilHopBacked);
-        Assert.Equal(script.assetID, storedHost.AssetID);
-        Assert.Equal(AssetType.Script, storedHost.AssetType);
+        Assert.Equal(fog.assetID, storedHost.AssetID);
+        Assert.Equal(AssetType.Fog, storedHost.AssetType);
         Assert.Null(storedHost.LegacyAsset);
     }
 

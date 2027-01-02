@@ -157,44 +157,44 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
 
         // Warm index
         Assert.True(archive.ContainsAssetWithType(AssetType.Platform));
-        Assert.False(archive.ContainsAssetWithType(AssetType.Script));
+        Assert.False(archive.ContainsAssetWithType(AssetType.Fog));
         Assert.False(archive.ContainsAssetWithType(AssetType.Villain));
         Assert.False(archive.ContainsAssetWithType(AssetType.Boulder));
 
         // 1. AddNewAssetHost
-        var legacyScript = new AssetSCRP("SCRP_ADDED") { ScriptStartTime = 1.5f };
-        legacyScript.SetGame(GameVersion.BFBB);
-        var addedLegacyHost = AssetHost.FromLegacy(legacyScript, Platform.GameCube, legacyScript.alignment);
+        var legacyFog = new AssetFOG("FOG_ADDED") { StartDistance = 1.5f };
+        legacyFog.SetGame(GameVersion.BFBB);
+        var addedLegacyHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube, legacyFog.alignment);
         archive.AddNewAssetHost(addedLegacyHost, -1);
 
-        Assert.False(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
-        Assert.True(archive.ContainsAssetWithType(AssetType.Script));
+        Assert.False(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
+        Assert.True(archive.ContainsAssetWithType(AssetType.Fog));
         Assert.Equal(
-            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Script).Select(h => h.AssetID).ToArray(),
-            archive.GetHostsByType(AssetType.Script).Select(h => h.AssetID).ToArray());
+            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Fog).Select(h => h.AssetID).ToArray(),
+            archive.GetHostsByType(AssetType.Fog).Select(h => h.AssetID).ToArray());
 
         // 2. GetHostsByType promotes and caches the opted-in legacy host, and CommitAssetHost keeps it indexed
-        Assert.True(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
-        var promotedScriptHost = archive.GetAssetHost(legacyScript.assetID);
-        Assert.True(promotedScriptHost.IsEvilHopBacked);
-        archive.CommitAssetHost(promotedScriptHost);
+        Assert.True(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
+        var promotedFogHost = archive.GetAssetHost(legacyFog.assetID);
+        Assert.True(promotedFogHost.IsEvilHopBacked);
+        archive.CommitAssetHost(promotedFogHost);
 
-        Assert.True(archive.GetHost(legacyScript.assetID).IsEvilHopBacked);
-        var evilScripts = archive.GetEvilHopHostsByTypeInternal<ScriptAsset>(AssetType.Script);
-        Assert.Single(evilScripts);
-        Assert.Equal(legacyScript.assetID, evilScripts[0].Host.AssetID);
+        Assert.True(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
+        var evilFogs = archive.GetEvilHopHostsByTypeInternal<FogAsset>(AssetType.Fog);
+        Assert.Single(evilFogs);
+        Assert.Equal(legacyFog.assetID, evilFogs[0].Host.AssetID);
 
         // 3. CommitAssetHost (in-place EvilHop commit)
-        evilScripts[0].Asset.ScaleFactor = 9.25f;
-        archive.CommitAssetHost(evilScripts[0].Host);
-        var updatedScripts = archive.GetEvilHopHostsByTypeInternal<ScriptAsset>(AssetType.Script);
-        Assert.Single(updatedScripts);
-        Assert.Equal(9.25f, updatedScripts[0].Asset.ScaleFactor);
+        evilFogs[0].Asset.StartDistance = 9.25f;
+        archive.CommitAssetHost(evilFogs[0].Host);
+        var updatedFogs = archive.GetEvilHopHostsByTypeInternal<FogAsset>(AssetType.Fog);
+        Assert.Single(updatedFogs);
+        Assert.Equal(9.25f, updatedFogs[0].Asset.StartDistance);
 
         // 4. RemoveAsset
-        archive.RemoveAsset(legacyScript.assetID);
-        Assert.False(archive.ContainsAssetWithType(AssetType.Script));
-        Assert.Empty(archive.GetHostsByType(AssetType.Script));
+        archive.RemoveAsset(legacyFog.assetID);
+        Assert.False(archive.ContainsAssetWithType(AssetType.Fog));
+        Assert.Empty(archive.GetHostsByType(AssetType.Fog));
 
         // 5. PlaceTemplateHost
         var placedVillain = archive.PlaceTemplateHost(AssetTemplate.ArfDog, "PLACED_ARFDOG", new Vector3(10f, 20f, 30f));

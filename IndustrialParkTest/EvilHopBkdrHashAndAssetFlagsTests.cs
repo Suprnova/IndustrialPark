@@ -280,21 +280,21 @@ public class EvilHopBkdrHashAndAssetFlagsTests
     [Fact]
     public void AssetFlagsRoundTripThroughAssetServiceAndAssetRecord()
     {
-        var textAsset = new AssetTEXT("flags_roundtrip_text")
+        var counterAsset = new AssetFOG("flags_roundtrip_cntr")
         {
             flags = AssetFlags.SourceFile | AssetFlags.ReadTransform | AssetFlags.WriteTransform
         };
-        textAsset.SetGame(GameVersion.BFBB);
+        counterAsset.SetGame(GameVersion.BFBB);
 
-        var builtRecord = AssetService.BuildAssetRecord(textAsset, Platform.PlayStation2);
-        Assert.Equal(textAsset.flags, builtRecord.Flags);
+        var builtRecord = AssetService.BuildAssetRecord(counterAsset, Platform.PlayStation2);
+        Assert.Equal(counterAsset.flags, builtRecord.Flags);
 
-        var restoredAsset = Assert.IsType<AssetTEXT>(AssetService.ConvertRecordToAsset(builtRecord, testBuild: true, out AssetError error));
+        var restoredAsset = Assert.IsType<AssetFOG>(AssetService.ConvertRecordToAsset(builtRecord, testBuild: true, out AssetError error));
         Assert.Equal(ErrorReason.NoError, error.reason);
-        Assert.Equal(textAsset.flags, restoredAsset.flags);
+        Assert.Equal(counterAsset.flags, restoredAsset.flags);
 
         var rebuiltRecord = AssetService.BuildAssetRecord(restoredAsset, Platform.PlayStation2);
-        Assert.Equal(textAsset.flags, rebuiltRecord.Flags);
+        Assert.Equal(counterAsset.flags, rebuiltRecord.Flags);
     }
 
     [Fact]

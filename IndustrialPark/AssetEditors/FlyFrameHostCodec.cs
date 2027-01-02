@@ -58,13 +58,10 @@ public static class FlyFrameHostCodec
         return keys;
     }
 
-    public static FlyFrame[] GetFrames(AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
+    public static FlyFrame[] GetFrames(AssetHost assetHost)
     {
         if (assetHost?.EvilHopAsset is FlyAsset evilFly)
             return ToFlyFrames(evilFly.Keys);
-
-        if ((legacyAsset ?? assetHost?.LegacyAsset) is AssetFLY legacyFly)
-            return legacyFly.Frames ?? Array.Empty<FlyFrame>();
 
         return Array.Empty<FlyFrame>();
     }
@@ -87,7 +84,7 @@ public static class FlyFrameHostCodec
         return entries;
     }
 
-    public static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
+    public static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost)
     {
         if (assetHost?.EvilHopAsset is FlyAsset evilFly)
         {
@@ -96,28 +93,21 @@ public static class FlyFrameHostCodec
             foreach (var key in keys)
                 evilFly.Keys.Add(key);
         }
-        else if ((legacyAsset ?? assetHost?.LegacyAsset) is AssetFLY legacyFly)
-        {
-            legacyFly.Frames = entries is FlyFrame[] arr ? arr : entries != null ? [.. entries] : Array.Empty<FlyFrame>();
-        }
     }
 
     internal static void SyncFramesToHost(
         IList<FlyFrame> entries,
         AssetHost assetHost,
-        IndustrialPark.Assets.Asset legacyAsset,
         FlyPlaybackController playbackController)
     {
-        WriteFramesToHost(entries, assetHost, legacyAsset);
+        WriteFramesToHost(entries, assetHost);
         playbackController?.Rebuild(entries);
-        NotifyHostChanged(assetHost, legacyAsset);
+        NotifyHostChanged(assetHost);
     }
 
-    public static void NotifyHostChanged(AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
+    public static void NotifyHostChanged(AssetHost assetHost)
     {
         if (assetHost?.EvilHopAsset is FlyAsset)
             assetHost.NotifyAssetChanged(true);
-        else if ((legacyAsset ?? assetHost?.LegacyAsset) is AssetFLY legacyFly)
-            legacyFly.InvokePropertyChanged(true);
     }
 }

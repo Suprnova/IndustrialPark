@@ -46,7 +46,7 @@ public static class AssetEditorActionCoordinator
         EvilHopAddSelectedAdapter.CanSetupAddSelected(host);
 
     public static bool CanSetupScrp(AssetHost host) =>
-        host?.LegacyAsset is AssetSCRP || host?.EvilHopAsset is EvilScriptAsset;
+        host?.EvilHopAsset is EvilScriptAsset;
 
     public static bool CanSetupWire(AssetHost host) =>
         host?.EvilHopAsset is EvilWireframeAsset;

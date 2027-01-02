@@ -21,7 +21,6 @@ public class LegacyAssetCountTests
     public static TheoryData<string, AssetReader> Readers => new()
     {
         { nameof(AssetLKIT), (record, reader) => new AssetLKIT(record, reader) },
-        { nameof(AssetTPIK), (record, reader) => new AssetTPIK(record, reader) },
     };
 
     [Theory]

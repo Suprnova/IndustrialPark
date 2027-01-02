@@ -956,46 +956,7 @@ public class UiMarshalingAndEditorLifecycleTests
 
     #endregion
 
-    #region InternalFlyEditor legacy AssetFLY playback rebuild
-
-    [Fact]
-    public void InternalFlyEditor_SyncFramesToHost_RebuildsPlaybackControllerForLegacyAssetFlyEdits()
-    {
-        var legacyFly = (AssetFLY)RuntimeHelpers.GetUninitializedObject(typeof(AssetFLY));
-        legacyFly.assetID = 0x91000001u;
-        legacyFly.assetName = "LEGACY_FLY_EDIT";
-        legacyFly.assetType = EvilHop.Common.AssetType.Fly;
-
-        var frame0 = new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) };
-        var frame1 = new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(4f, 5f, 6f) };
-        legacyFly.Frames = [frame0, frame1];
-
-        var legacyHost = AssetHost.FromLegacy(legacyFly, Platform.GameCube);
-        var playbackController = new FlyPlaybackController();
-        playbackController.Rebuild(legacyFly.Frames);
-
-        Assert.Equal(1, playbackController.MaxFrame);
-        Assert.True(playbackController.TryGetFrame(1, out _));
-        Assert.False(playbackController.TryGetFrame(5, out _));
-
-        // Simulate propertyGridSpecific_PropertyValueChanged / buttonGetView_Click editing a frame.
-        frame1.FrameNumber = 5;
-        frame1.CameraPosition = new WireVector(10f, 20f, 30f);
-
-        int propertyChangedCount = 0;
-        legacyFly.PropertyChanged += _ => propertyChangedCount++;
-
-        InternalFlyEditor.SyncFramesToHost([frame0, frame1], legacyHost, (LegacyAsset)legacyFly, playbackController);
-
-        Assert.Equal(1, propertyChangedCount);
-        Assert.Equal(5, playbackController.MaxFrame);
-        Assert.False(playbackController.TryGetFrame(1, out _));
-        Assert.True(playbackController.TryGetFrame(5, out FlyFrame updated));
-        Assert.Same(frame1, updated);
-        Assert.Equal(10f, (float)updated.CameraPosition.X);
-        Assert.Equal(20f, (float)updated.CameraPosition.Y);
-        Assert.Equal(30f, (float)updated.CameraPosition.Z);
-    }
+    #region InternalFlyEditor EvilHop FlyAsset playback rebuild
 
     [Fact]
     public void InternalFlyEditor_SyncFramesToHost_RebuildsPlaybackControllerForEvilHopFlyAssetEdits()
@@ -1010,7 +971,7 @@ public class UiMarshalingAndEditorLifecycleTests
         int hostChangedCount = 0;
         evilHost.PropertyChanged += (_, _) => hostChangedCount++;
 
-        InternalFlyEditor.SyncFramesToHost([frame0, frame4], evilHost, null, playbackController);
+        InternalFlyEditor.SyncFramesToHost([frame0, frame4], evilHost, playbackController);
 
         Assert.Equal(1, hostChangedCount);
         Assert.Equal(2, evilFly.Keys.Count);

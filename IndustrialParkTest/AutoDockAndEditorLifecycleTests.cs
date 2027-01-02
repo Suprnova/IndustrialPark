@@ -1730,10 +1730,10 @@ public class AutoDockAndEditorLifecycleTests
             hostForm.Controls.Add(splitContainer2);
 
             var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
-            var closeFlyAsset = new AssetFLY("LEGACY_FLY_CLOSE");
-            var keepFlyAsset = new AssetFLY("LEGACY_FLY_KEEP");
-            var flyToClose = new InternalFlyEditor(closeFlyAsset, null) { Text = "LEGACY_FLY_CLOSE" };
-            var flyToKeep = new InternalFlyEditor(keepFlyAsset, null) { Text = "LEGACY_FLY_KEEP" };
+            var closeFlyHost = WaveBTestFixtures.CreateFlyHost("EVIL_FLY_CLOSE");
+            var keepFlyHost = WaveBTestFixtures.CreateFlyHost("EVIL_FLY_KEEP");
+            var flyToClose = new InternalFlyEditor(closeFlyHost, null) { Text = "EVIL_FLY_CLOSE" };
+            var flyToKeep = new InternalFlyEditor(keepFlyHost, null) { Text = "EVIL_FLY_KEEP" };
 
             try
             {
@@ -1743,7 +1743,7 @@ public class AutoDockAndEditorLifecycleTests
                 SetFlyEditorState(flyToClose, playing: false, recording: true);
                 SetFlyEditorState(flyToKeep, playing: true, recording: false);
 
-                mainForm.ClearDockedAssetEditors(new IndustrialPark.Assets.Asset[] { keepFlyAsset });
+                mainForm.ClearDockedAssetEditors(new[] { keepFlyHost });
                 Application.DoEvents();
 
                 Assert.True(flyToClose.IsDisposed);

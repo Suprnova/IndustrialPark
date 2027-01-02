@@ -30,27 +30,25 @@ public class FlySessionCoordinationTests
                 using var renderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var flyA = new AssetFLY("fly_a");
-                var flyB = new AssetFLY("fly_b")
-                {
-                    Frames =
-                    [
-                        new FlyFrame
-                        {
-                            FrameNumber = 0,
-                            CameraPosition = new WireVector(10f, 20f, 30f),
-                            CameraNormalizedRight = new WireVector(1f, 0f, 0f),
-                            CameraNormalizedUp = new WireVector(0f, 1f, 0f),
-                            CameraNormalizedBackward = new WireVector(0f, 0f, 1f),
-                            ApertureX = 0.98f,
-                            ApertureY = 0.735f,
-                            Focal = 26.69057f,
-                        }
-                    ]
-                };
+                var flyAHost = WaveBTestFixtures.CreateFlyHost("fly_a");
+                var flyA = Assert.IsType<EvilHop.Assets.FlyAsset>(flyAHost.EvilHopAsset);
+                var flyBHost = WaveBTestFixtures.CreateFlyHost("fly_b", FlyFrameHostCodec.ToFlyKeys(
+                [
+                    new FlyFrame
+                    {
+                        FrameNumber = 0,
+                        CameraPosition = new WireVector(10f, 20f, 30f),
+                        CameraNormalizedRight = new WireVector(1f, 0f, 0f),
+                        CameraNormalizedUp = new WireVector(0f, 1f, 0f),
+                        CameraNormalizedBackward = new WireVector(0f, 0f, 1f),
+                        ApertureX = 0.98f,
+                        ApertureY = 0.735f,
+                        Focal = 26.69057f,
+                    }
+                ]));
 
-                using var editorA = new InternalFlyEditor(flyA, null);
-                using var editorB = new InternalFlyEditor(flyB, null);
+                using var editorA = new InternalFlyEditor(flyAHost, null);
+                using var editorB = new InternalFlyEditor(flyBHost, null);
                 editorA.Show();
                 editorB.Show();
 
@@ -93,7 +91,7 @@ public class FlySessionCoordinationTests
                 Assert.True(buttonGetPosA.Enabled);
                 Assert.True(buttonPlayA.Enabled);
                 Assert.True(buttonViewA.Enabled);
-                Assert.Single(flyA.Frames);
+                Assert.Single(flyA.Keys);
 
                 // Stepping the renderer must play editor B and never record into editor B or editor A.
                 renderer.StepFlySession();
@@ -120,21 +118,18 @@ public class FlySessionCoordinationTests
                 using var renderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var flyA = new AssetFLY("fly_preview_a")
-                {
-                    Frames =
-                    [
-                        new FlyFrame
-                        {
-                            FrameNumber = 0,
-                            CameraPosition = new WireVector(5f, 6f, 7f),
-                            CameraNormalizedRight = new WireVector(1f, 0f, 0f),
-                            CameraNormalizedUp = new WireVector(0f, 1f, 0f),
-                            CameraNormalizedBackward = new WireVector(0f, 0f, 1f),
-                        }
-                    ]
-                };
-                var flyB = new AssetFLY("fly_record_b");
+                var flyA = WaveBTestFixtures.CreateFlyHost("fly_preview_a", FlyFrameHostCodec.ToFlyKeys(
+                [
+                    new FlyFrame
+                    {
+                        FrameNumber = 0,
+                        CameraPosition = new WireVector(5f, 6f, 7f),
+                        CameraNormalizedRight = new WireVector(1f, 0f, 0f),
+                        CameraNormalizedUp = new WireVector(0f, 1f, 0f),
+                        CameraNormalizedBackward = new WireVector(0f, 0f, 1f),
+                    }
+                ]));
+                var flyB = WaveBTestFixtures.CreateFlyHost("fly_record_b");
 
                 using var editorA = new InternalFlyEditor(flyA, null);
                 using var editorB = new InternalFlyEditor(flyB, null);
@@ -196,8 +191,8 @@ public class FlySessionCoordinationTests
                 using var renderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var flyA = new AssetFLY("fly_owner");
-                var flyB = new AssetFLY("fly_idle");
+                var flyA = WaveBTestFixtures.CreateFlyHost("fly_owner");
+                var flyB = WaveBTestFixtures.CreateFlyHost("fly_idle");
 
                 using var editorA = new InternalFlyEditor(flyA, null);
                 using var editorB = new InternalFlyEditor(flyB, null);
@@ -254,7 +249,7 @@ public class FlySessionCoordinationTests
                 using var unlinkedRenderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var fly = new AssetFLY("fly_dispose");
+                var fly = WaveBTestFixtures.CreateFlyHost("fly_dispose");
                 var editor = new InternalFlyEditor(fly, null);
                 editor.Show();
 
@@ -309,7 +304,7 @@ public class FlySessionCoordinationTests
                 using var renderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var fly = new AssetFLY("fly_reenter");
+                var fly = WaveBTestFixtures.CreateFlyHost("fly_reenter");
                 using var editorA = new InternalFlyEditor(fly, null);
                 editorA.Show();
 
@@ -422,20 +417,18 @@ public class FlySessionCoordinationTests
     }
 
     [Fact]
-    public void RefreshPropertyGrid_LegacyAssetFlyHost_ReloadsExternalEditsAndPreservesSelection()
+    public void RefreshPropertyGrid_EvilHopFlyHost_ReloadsExternalEditsAndPreservesSelection()
     {
         RunOnSta(() =>
         {
-            var fly = new AssetFLY("legacy_fly_refresh")
-            {
-                Frames =
-                [
-                    new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) },
-                    new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(4f, 5f, 6f) },
-                ]
-            };
+            var flyHost = WaveBTestFixtures.CreateFlyHost("evil_fly_refresh", FlyFrameHostCodec.ToFlyKeys(
+            [
+                new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) },
+                new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(4f, 5f, 6f) },
+            ]));
+            var fly = Assert.IsType<EvilHop.Assets.FlyAsset>(flyHost.EvilHopAsset);
 
-            using var editor = new InternalFlyEditor(fly, null);
+            using var editor = new InternalFlyEditor(flyHost, null);
             editor.Show();
 
             var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
@@ -445,18 +438,20 @@ public class FlySessionCoordinationTests
             listBox.SelectedIndex = 1;
             Assert.Equal(4f, (float)Assert.IsType<FlyFrame>(propertyGrid.SelectedObject).CameraPosition.X);
 
-            // Replace Frames externally and notify via InvokePropertyChanged(false).
+            // Replace Keys externally and notify via NotifyAssetChanged(false).
             var updatedFrame0 = new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(10f, 20f, 30f) };
             var updatedFrame1 = new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(40f, 50f, 60f) };
-            fly.Frames = [updatedFrame0, updatedFrame1];
-            fly.InvokePropertyChanged(false);
+            fly.Keys.Clear();
+            foreach (var key in FlyFrameHostCodec.ToFlyKeys([updatedFrame0, updatedFrame1]))
+                fly.Keys.Add(key);
+            flyHost.NotifyAssetChanged(false);
 
             Assert.Equal(2, editor.EditorFrameCount);
             Assert.Equal(1, listBox.SelectedIndex);
-            Assert.Same(updatedFrame1, listBox.SelectedItem);
-            Assert.Same(updatedFrame1, propertyGrid.SelectedObject);
+            Assert.Equal(40f, (float)Assert.IsType<FlyFrame>(listBox.SelectedItem).CameraPosition.X);
+            Assert.Equal(40f, (float)Assert.IsType<FlyFrame>(propertyGrid.SelectedObject).CameraPosition.X);
             Assert.True(playbackController.TryGetFrame(1, out FlyFrame playbackFrame));
-            Assert.Same(updatedFrame1, playbackFrame);
+            Assert.Equal(40f, (float)playbackFrame.CameraPosition.X);
         });
     }
 
@@ -471,8 +466,9 @@ public class FlySessionCoordinationTests
                 using var renderer = new SharpRenderer();
                 Program.Renderer = renderer;
 
-                var fly = new AssetFLY("legacy_fly_recording_refresh");
-                using var editor = new InternalFlyEditor(fly, null);
+                var flyHost = WaveBTestFixtures.CreateFlyHost("evil_fly_recording_refresh");
+                var fly = Assert.IsType<EvilHop.Assets.FlyAsset>(flyHost.EvilHopAsset);
+                using var editor = new InternalFlyEditor(flyHost, null);
                 editor.Show();
 
                 var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
@@ -482,10 +478,10 @@ public class FlySessionCoordinationTests
 
                 Assert.True(editor.IsRecording);
                 Assert.Equal(1, editor.EditorFrameCount);
-                Assert.Empty(fly.Frames);
+                Assert.Empty(fly.Keys);
 
                 // External refresh while recording must not discard uncommitted recorded frames.
-                fly.InvokePropertyChanged(false);
+                flyHost.NotifyAssetChanged(false);
                 editor.RefreshPropertyGrid();
 
                 Assert.True(editor.IsRecording);

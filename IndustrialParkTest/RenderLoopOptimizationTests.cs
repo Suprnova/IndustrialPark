@@ -202,42 +202,6 @@ public class RenderLoopOptimizationTests
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(existingModelId));
     }
 
-    [Fact]
-    public void AssetTPIK_UnsubscribedLoadDoesNotMutateGlobalDictionary()
-    {
-        const uint existingHash = 0x33333333u;
-        const uint existingModel = 0x44444444u;
-        const uint soakHash = 0x55555555u;
-
-        AssetTPIK.tpikEntries.Clear();
-
-        var activeTpik = new AssetTPIK("ACTIVE_TPIK")
-        {
-            Entries = [new EntryTPIK { PickupHash = existingHash, Model = existingModel }]
-        };
-        activeTpik.RegisterGlobalEntries();
-
-        try
-        {
-            var soakTpik = new AssetTPIK("SOAK_TPIK")
-            {
-                Entries = [new EntryTPIK { PickupHash = soakHash, Model = 0x77777777u }]
-            };
-
-            Assert.True(AssetTPIK.tpikEntries.TryGetValue(existingHash, out EntryTPIK tpikEntry));
-            Assert.Equal(existingModel, (uint)tpikEntry.Model);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(soakHash));
-
-            soakTpik.Dispose();
-            Assert.True(AssetTPIK.tpikEntries.ContainsKey(existingHash));
-        }
-        finally
-        {
-            activeTpik.Dispose();
-            AssetTPIK.tpikEntries.Clear();
-        }
-    }
-
     private sealed class InlineProgress(Action<ArchiveSoakProgress> callback) : IProgress<ArchiveSoakProgress>
     {
         public void Report(ArchiveSoakProgress value) => callback(value);

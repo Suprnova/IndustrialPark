@@ -429,9 +429,10 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.AddNewAssetHost(evilHost, layer);
 
             // 2. Legacy-backed asset
-            var legacyText = new AssetTEXT("legacy_blob") { Text = "legacy_payload" };
-            byte[] legacyBytes = legacyText.Serialize(Endianness.Little);
-            archive.AddNewAsset(legacyText, layer);
+            var legacyCounter = new AssetFOG("legacy_blob") { StartDistance = 7 };
+            legacyCounter.SetGame(GameVersion.BFBB);
+            byte[] legacyBytes = legacyCounter.Serialize(Endianness.Little);
+            archive.AddNewAsset(legacyCounter, layer);
 
             // 3. Custom FourCC asset
             var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
@@ -448,7 +449,7 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.Equal(AssetType.PickupTable, loadedPick.AssetType);
             Assert.Equal(expectedPickBytes, loadedPick.Data);
 
-            var loadedLegacy = Assert.Single(reloaded.Assets, a => a.AssetID == legacyText.assetID);
+            var loadedLegacy = Assert.Single(reloaded.Assets, a => a.AssetID == legacyCounter.assetID);
             Assert.Equal(legacyBytes, loadedLegacy.Data);
 
             var loadedCustom = Assert.Single(reloaded.Assets, a => a.AssetID == customRecord.AssetID);
@@ -478,9 +479,9 @@ public class AssetSessionLifecycleTests : IDisposable
         {
             int l0 = archive.AddLayer(LayerType.Default);
             archive.RenameLayer(l0, "FirstLayer");
-            var asset1 = new AssetTEXT("a1") { Text = "legacy_save_text" };
-            byte[] expectedAsset1Bytes = asset1.Serialize(Endianness.Little);
-            archive.AddNewAsset(asset1, l0);
+            var asset1 = WaveBTestFixtures.CreateTextHost("a1", "legacy_save_text", GameVersion.BFBB, Platform.PlayStation2);
+            byte[] expectedAsset1Bytes = asset1.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+            archive.AddNewAssetHost(asset1, l0);
 
             // 1. LegacySave = true omits HIPB block
             archive.LegacySave = true;
@@ -528,9 +529,9 @@ public class AssetSessionLifecycleTests : IDisposable
         try
         {
             int layer = seed.AddLayer(LayerType.Default);
-            var seedText = new AssetTEXT("seed_text") { Text = "auto_layers_seed" };
-            expectedSeedBytes = seedText.Serialize(Endianness.Little);
-            seed.AddNewAsset(seedText, layer);
+            var seedText = WaveBTestFixtures.CreateTextHost("seed_text", "auto_layers_seed", GameVersion.BFBB, Platform.PlayStation2);
+            expectedSeedBytes = seedText.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+            seed.AddNewAssetHost(seedText, layer);
             seed.Save(seedPath);
 
             // Switching to AutoLayers clears layers
@@ -706,9 +707,10 @@ public class AssetSessionLifecycleTests : IDisposable
         var paddleHost = CreateEvilPlatform("plat_paddle", PlatformType.Paddle, new PlatformMotion.Paddle());
         var conveyorHost = CreateEvilPlatform("plat_conveyor", PlatformType.ConveyorBelt, new PlatformMotion.ConveyorBelt());
         var extendHost = CreateEvilPlatform("plat_extend", PlatformType.ExtendRetract, new EntityMotion.ExtendRetract());
-        var legacyText = new AssetTEXT("legacy_order_text") { Text = "deferred_test" };
-        byte[] expectedLegacyBytes = legacyText.Serialize(Endianness.Little);
-        var legacyHost = AssetHost.FromLegacy(legacyText, Platform.PlayStation2);
+        var legacyCounter = new AssetFOG("legacy_order_cntr") { StartDistance = 3 };
+        legacyCounter.SetGame(GameVersion.BFBB);
+        byte[] expectedLegacyBytes = legacyCounter.Serialize(Endianness.Little);
+        var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.PlayStation2);
 
         byte[] expectedPaddleBytes = paddleHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
         byte[] expectedConveyorBytes = conveyorHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
@@ -766,20 +768,20 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.AddNewAssetHost(paddleHost, archiveLayer);
             archive.AddNewAssetHost(conveyorHost, archiveLayer);
             archive.AddNewAssetHost(extendHost, archiveLayer);
-            archive.AddNewAsset(legacyText, archiveLayer);
+            archive.AddNewAsset(legacyCounter, archiveLayer);
 
             string path = Path.Combine(directory, "deferred_platform_order.hip");
             archive.Save(path);
 
             var reloaded = ArchiveContainerAdapter.Default.Load(path);
             Assert.Equal(
-                [legacyText.assetID, extendHost.AssetID, conveyorHost.AssetID, paddleHost.AssetID],
+                [legacyCounter.assetID, extendHost.AssetID, conveyorHost.AssetID, paddleHost.AssetID],
                 reloaded.Layers[0].AssetIds.ToArray());
 
             Assert.Equal(expectedPaddleBytes, reloaded.Assets.Single(a => a.AssetID == paddleHost.AssetID).Data);
             Assert.Equal(expectedConveyorBytes, reloaded.Assets.Single(a => a.AssetID == conveyorHost.AssetID).Data);
             Assert.Equal(expectedExtendBytes, reloaded.Assets.Single(a => a.AssetID == extendHost.AssetID).Data);
-            Assert.Equal(expectedLegacyBytes, reloaded.Assets.Single(a => a.AssetID == legacyText.assetID).Data);
+            Assert.Equal(expectedLegacyBytes, reloaded.Assets.Single(a => a.AssetID == legacyCounter.assetID).Data);
         }
         finally
         {
@@ -828,7 +830,7 @@ public class AssetSessionLifecycleTests : IDisposable
 
         // Second distinct AssetHost referencing the same EvilHop.Assets.Asset instance with a distinct AssetID/Name
         // (via a separate legacy backing identity) so SyncSessionLayersAndAssets hits the deferred else-branch fallback.
-        var secondaryLegacy = new AssetTEXT("aliased_secondary");
+        var secondaryLegacy = new AssetFOG("aliased_secondary");
         var ctor = typeof(AssetHost).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Single();
         var aliasedHost = (AssetHost)ctor.Invoke([
             secondaryLegacy.assetID,
@@ -1545,7 +1547,7 @@ public class AssetSessionLifecycleTests : IDisposable
             int l0 = seed.AddLayer(LayerType.Default);
             seed.RenameLayer(l0, "Objects");
             seed.AddNewAssetHost(AssetHost.FromEvilHop(evilPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile), l0);
-            seed.AddNewAsset(new AssetTEXT("deferred_open_text") { Text = "hello" }, l0);
+            seed.AddNewAssetHost(WaveBTestFixtures.CreateTextHost("deferred_open_text", "hello", GameVersion.BFBB, Platform.PlayStation2), l0);
             seed.Save(seedPath);
         }
 

@@ -26,12 +26,10 @@ internal static class LinkEditContextResolver
         if (instance is AssetHost host)
         {
             bool isBigEndian = host.Platform.Endianness() == Endianness.Big;
-            if ((host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks)) ||
-                (host.EvilHopAsset is ScriptAsset && propertyName == nameof(ScriptAsset.Events)))
+            if (host.EvilHopAsset is ScriptAsset && propertyName == nameof(ScriptAsset.Events))
                 return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID, isBigEndian);
 
-            if ((host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks)) ||
-                (host.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events)))
+            if (host.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events))
                 return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID, isBigEndian);
 
             return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID, isBigEndian);
@@ -45,12 +43,6 @@ internal static class LinkEditContextResolver
 
         if (instance is EvilBaseAsset evilBase)
             return new LinkEditContext(GameVersion.BFBB, LinkType.Normal, evilBase.Id.Value);
-
-        if (instance is AssetSCRP scrp && propertyName == nameof(AssetSCRP.TimedLinks))
-            return new LinkEditContext(scrp.game, scrp.game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, scrp.assetID);
-
-        if (instance is AssetPGRS pgrs && propertyName == nameof(AssetPGRS.ProgressLinks))
-            return new LinkEditContext(pgrs.game, LinkType.Progress, pgrs.assetID);
 
         if (instance is BaseAsset baseAsset)
             return new LinkEditContext(baseAsset.game, LinkType.Normal, baseAsset.assetID);

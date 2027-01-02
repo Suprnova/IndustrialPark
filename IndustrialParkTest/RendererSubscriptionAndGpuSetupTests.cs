@@ -635,7 +635,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             PauseMatrixRecalculation = true
         };
 
-        var asset = Uninitialized<AssetSCRP>(0xEE000001u);
+        var asset = Uninitialized<AssetFOG>(0xEE000001u);
         renderer.SetupAssetById(asset);
 
         Assert.Equal(1, factory.FallbackSetupCalls);

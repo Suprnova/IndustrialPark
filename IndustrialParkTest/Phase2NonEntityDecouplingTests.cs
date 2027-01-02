@@ -415,9 +415,9 @@ public class Phase2NonEntityDecouplingTests
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetJSP_INFO>(34)));
 
         // Non-renderable asset returns null
-        Assert.Null(factory.CreateRenderAdapter(Uninitialized<AssetSCRP>(40), renderer, null));
-        Assert.Null(factory.CreateModelAdapter(Uninitialized<AssetSCRP>(40)));
-        Assert.Null(factory.CreateSceneDescriptor(Uninitialized<AssetSCRP>(40)));
+        Assert.Null(factory.CreateRenderAdapter(Uninitialized<AssetCSN>(40), renderer, null));
+        Assert.Null(factory.CreateModelAdapter(Uninitialized<AssetCSN>(40)));
+        Assert.Null(factory.CreateSceneDescriptor(Uninitialized<AssetCSN>(40)));
     }
 
     // -------------------------------------------------------------------------
@@ -515,10 +515,6 @@ public class Phase2NonEntityDecouplingTests
     [Fact]
     public void SdfxRenderAdapter_CachesSoundGroupRadiiInCalculateTransformation()
     {
-        var sgrp = (AssetSGRP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSGRP));
-        sgrp.InnerRadius = 4;
-        sgrp.OuterRadius = 12;
-
         int callbackCount = 0;
         var sdfx = Uninitialized<AssetSDFX>(0x5101u);
         sdfx.PositionX = 10f;
@@ -528,7 +524,7 @@ public class Phase2NonEntityDecouplingTests
         sdfx.GetSGRP = _ =>
         {
             callbackCount++;
-            return sgrp;
+            return (4f, 12f);
         };
 
         var adapter = new SdfxRenderAdapter(sdfx);

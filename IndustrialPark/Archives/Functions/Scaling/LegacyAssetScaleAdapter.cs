@@ -16,10 +16,8 @@ public sealed class LegacyAssetScaleAdapter
             return false;
 
         return asset is IPositionableAsset ||
-            asset is AssetSGRP ||
             (archive.Game == GameVersion.BFBB && asset is AssetJSP) ||
-            (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO) ||
-            asset is AssetFLY;
+            (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO);
     }
 
     public bool ApplyScale(
@@ -76,11 +74,6 @@ public sealed class LegacyAssetScaleAdapter
             BOUL.OuterRadius *= singleFactor;
             BOUL.InnerRadius *= singleFactor;
         }
-        else if (a is AssetSGRP SGRP)
-        {
-            SGRP.OuterRadius *= singleFactor;
-            SGRP.InnerRadius *= singleFactor;
-        }
         else if (a is AssetPKUP PKUP)
         {
             PKUP.PositionX *= factor.X;
@@ -136,17 +129,6 @@ public sealed class LegacyAssetScaleAdapter
         else if (a is AssetJSP_INFO jspinfo)
         {
             jspinfo.ApplyScale(factor);
-        }
-        else if (a is AssetFLY fly)
-        {
-            var entries = fly.Frames;
-            for (int i = 0; i < entries.Length; i++)
-            {
-                entries[i].CameraPosition.X *= factor.X;
-                entries[i].CameraPosition.Y *= factor.Y;
-                entries[i].CameraPosition.Z *= factor.Z;
-            }
-            fly.Frames = entries;
         }
         else
         {

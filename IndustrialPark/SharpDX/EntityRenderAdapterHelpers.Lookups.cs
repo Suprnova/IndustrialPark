@@ -176,18 +176,6 @@ public static partial class EntityRenderAdapterHelpers
                 text = evilText.Text;
                 return true;
             }
-
-            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetTEXT legacyFromHost)
-            {
-                text = legacyFromHost.Text;
-                return true;
-            }
-        }
-
-        if (context.TryGetAsset<AssetTEXT>(textId, out var legacyText) && legacyText != null)
-        {
-            text = legacyText.Text;
-            return true;
         }
 
         return false;
