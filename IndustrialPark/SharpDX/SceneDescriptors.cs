@@ -14,43 +14,6 @@ public interface ISceneDescriptor
     void OnRemoved(AssetRenderer renderer, bool isDisposing);
 }
 
-internal sealed class PiptSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetPIPT pipt;
-    private Action<bool> handler;
-
-    public PiptSceneDescriptor(AssetPIPT pipt)
-    {
-        this.pipt = pipt ?? throw new ArgumentNullException(nameof(pipt));
-    }
-
-    public uint AssetID => pipt.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        handler = isDisposing =>
-        {
-            if (isDisposing)
-                renderer.UnregisterPiptEntries(this);
-            else
-                renderer.RegisterPiptEntries(this, pipt.GetEntryDictionary());
-        };
-        pipt.PipeInfoUpdate += handler;
-        handler(false);
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        if (handler != null)
-        {
-            pipt.PipeInfoUpdate -= handler;
-            handler = null;
-        }
-
-        renderer.UnregisterPiptEntries(this);
-    }
-}
-
 internal sealed class FogSceneDescriptor : ISceneDescriptor
 {
     private readonly AssetFOG fog;
@@ -117,46 +80,14 @@ internal sealed class JspInfoSceneDescriptor : ISceneDescriptor
     }
 }
 
-internal sealed class LodtSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetLODT lodt;
-    private Action<bool> propertyChangedHandler;
-
-    public LodtSceneDescriptor(AssetLODT lodt)
-    {
-        this.lodt = lodt ?? throw new ArgumentNullException(nameof(lodt));
-    }
-
-    public uint AssetID => lodt.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        renderer.SceneState.RegisterLodEntries(this, lodt.Entries);
-        propertyChangedHandler = _ => renderer.SceneState.RegisterLodEntries(this, lodt.Entries);
-        lodt.PropertyChanged += propertyChangedHandler;
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        if (propertyChangedHandler != null)
-        {
-            lodt.PropertyChanged -= propertyChangedHandler;
-            propertyChangedHandler = null;
-        }
-        renderer.SceneState.UnregisterLodEntries(this);
-    }
-}
-
 public static class SceneDescriptorFactory
 {
     public static ISceneDescriptor Create(Asset asset) =>
         asset switch
         {
-            AssetPIPT pipt => new PiptSceneDescriptor(pipt),
             AssetFOG fog => new FogSceneDescriptor(fog),
             AssetLKIT lkit => new LkitSceneDescriptor(lkit),
             AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
-            AssetLODT lodt => new LodtSceneDescriptor(lodt),
             _ => null
         };
 

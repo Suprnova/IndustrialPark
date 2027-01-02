@@ -1,4 +1,6 @@
+using EvilHop.Assets;
 using IndustrialPark;
+using Asset = IndustrialPark.Assets.Asset;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -146,41 +148,58 @@ public class RenderLoopOptimizationTests
     }
 
     [Fact]
-    public void AssetLODT_UnsubscribedLoadDoesNotMutateGlobalDistances()
+    public void EvilHopLodt_UnsubscribedLoadDoesNotMutateActiveSceneStateDistances()
     {
         const uint existingModelId = 0x11111111u;
         const uint soakModelId = 0x22222222u;
 
-        var activeLodt = new AssetLODT("ACTIVE_LODT")
-        {
-            Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = existingModelId, MaxDistance = 123f }]
-        };
-        activeLodt.RegisterGlobalEntries();
-        try
-        {
-            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        using var activeArchive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UnixEpoch,
+            "ACTIVE_LODT_ARCHIVE",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        activeArchive.AddLayer(LayerType.Default);
+        renderer.RegisterSubscriptions(activeArchive);
 
-            var soakLodt = new AssetLODT("SOAK_LODT")
-            {
-                Entries =
+        var activeLodtHost = WaveATestFixtures.CreateEvilHopLodtHost(
+            "ACTIVE_LODT",
+            [new LODTableAsset.Entry { BaseModelId = new AssetId(existingModelId), NoRenderDistance = 123f }]);
+        activeArchive.AddNewAssetHost(activeLodtHost, 0);
+
+        Assert.Equal(123f, renderer.SceneState.GetMaxDistance(existingModelId));
+
+        using (var soakArchive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UnixEpoch,
+            "SOAK_LODT_ARCHIVE",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance))
+        {
+            soakArchive.AddLayer(LayerType.Default);
+            var soakLodtHost = WaveATestFixtures.CreateEvilHopLodtHost(
+                "SOAK_LODT",
                 [
-                    new EntryLODT(GameVersion.BFBB) { BaseModel = existingModelId, MaxDistance = 999f },
-                    new EntryLODT(GameVersion.BFBB) { BaseModel = soakModelId, MaxDistance = 456f }
-                ]
-            };
+                    new LODTableAsset.Entry { BaseModelId = new AssetId(existingModelId), NoRenderDistance = 999f },
+                    new LODTableAsset.Entry { BaseModelId = new AssetId(soakModelId), NoRenderDistance = 456f }
+                ]);
+            soakArchive.AddNewAssetHost(soakLodtHost, 0);
 
-            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
-            Assert.Equal(SharpRenderer.DefaultLODTDistance, AssetLODT.MaxDistanceTo(soakModelId));
-
-            soakLodt.Dispose();
-            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
-        }
-        finally
-        {
-            activeLodt.Dispose();
+            Assert.Equal(123f, renderer.SceneState.GetMaxDistance(existingModelId));
+            Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(soakModelId));
         }
 
-        Assert.Equal(SharpRenderer.DefaultLODTDistance, AssetLODT.MaxDistanceTo(existingModelId));
+        Assert.Equal(123f, renderer.SceneState.GetMaxDistance(existingModelId));
+
+        activeArchive.RemoveAsset(activeLodtHost.AssetID);
+        Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(existingModelId));
     }
 
     [Fact]

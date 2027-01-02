@@ -129,39 +129,6 @@ public class ArchiveModelBakeLocaleAndMinfTests
 
         Assert.Equal(expectedId, invariantHostId);
         Assert.Equal(expectedId, deDeHostId);
-
-        // 2. Legacy Asset overload under InvariantCulture vs de-DE
-        uint invariantLegacyId = WithCulture(CultureInfo.InvariantCulture, () =>
-        {
-            var archive = CreateArchive();
-            int layer = archive.AddLayer(LayerType.Default);
-            var legacyMinf = new AssetMINF("hero_minf");
-            archive.AddNewAsset(legacyMinf, layer);
-
-            uint bakedId = ArchiveModelBakeService.ApplyBakeScaleLocal(archive, legacyMinf, scale);
-            Assert.True(archive.TryGetHost(bakedId, out var bakedHost));
-            Assert.Equal(expectedName, bakedHost.AssetName);
-            return bakedId;
-        });
-
-        uint deDeLegacyId = WithCulture(CultureInfo.GetCultureInfo("de-DE"), () =>
-        {
-            var archive = CreateArchive();
-            int layer = archive.AddLayer(LayerType.Default);
-            var legacyMinf = new AssetMINF("hero_minf");
-            archive.AddNewAsset(legacyMinf, layer);
-
-            uint bakedId = ArchiveModelBakeService.ApplyBakeScaleLocal(archive, legacyMinf, scale);
-            Assert.True(archive.TryGetHost(bakedId, out var bakedHost));
-            Assert.Equal(expectedName, bakedHost.AssetName);
-            Assert.True(bakedHost.TryGetEvilHopAsset(out ModelInfoAsset bakedMinf));
-            var scaleParam = Assert.Single(bakedMinf.Parameters, p => p != null && (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
-            Assert.Equal("{ 1.5, .25, 2.75 }", scaleParam.Value);
-            return bakedId;
-        });
-
-        Assert.Equal(expectedId, invariantLegacyId);
-        Assert.Equal(expectedId, deDeLegacyId);
     }
 
     [Fact]

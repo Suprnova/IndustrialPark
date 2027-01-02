@@ -1,4 +1,6 @@
+using EvilHop.Assets;
 using IndustrialPark;
+using Asset = IndustrialPark.Assets.Asset;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -937,8 +939,14 @@ public class InternalEditorsAndWrappersTests
         RunOnSta(() =>
         {
             using var archiveEditor = CreateArchiveEditor(Platform.PlayStation2, GameVersion.BFBB);
-            var sndi = new AssetSNDI_PS2("sound_info");
-            archiveEditor.archive.AddNewAsset(sndi, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default));
+            var sndi = new SoundInfoAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("sound_info")),
+                Name = "sound_info"
+            };
+            archiveEditor.archive.AddNewAssetHost(
+                AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.PlayStation2),
+                archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default));
 
             var sound = new AssetSound("missing_entry_sound", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, new byte[64]);
             archiveEditor.archive.AddNewAsset(sound, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default));

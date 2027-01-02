@@ -318,22 +318,5 @@ public sealed class ArchiveHipImportService
             piptHost.NotifyAssetChanged(false);
             return;
         }
-
-        if (piptHost.TryGetLegacyAsset(out AssetPIPT pipt))
-        {
-            List<PipeInfo> entries = [.. pipt.Entries];
-
-            models = [.. models.OfType<AssetMODL>().Where(asset => entries.All(e => e.Model != asset.assetID))];
-
-            foreach (var asset in models)
-            {
-                var entry = PipeInfo.Create(session.Game);
-                entry.Model = asset.assetID;
-                entry.LightingMode = LightingMode.Prelight;
-                entries.Add(entry);
-            }
-            pipt.Entries = [.. entries];
-            piptHost.NotifyAssetChanged(false);
-        }
     }
 }

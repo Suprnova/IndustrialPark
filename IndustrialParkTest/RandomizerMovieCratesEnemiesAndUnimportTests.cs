@@ -40,7 +40,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
             .Single(h => h.AssetType == AssetType.Dynamic);
         var crate = CreateRawAssetFromHost(crateHost, game, Platform.GameCube);
         // Pre-populate MINF so ImportCrateType(..., unimport: false) does not require external EditorFiles.
-        var hoverMinf = new AssetMINF($"{EnemySupplyCrateType.crate_hover_bind}.MINF");
+        var hoverMinf = WaveATestFixtures.CreateSyntheticMinf($"{EnemySupplyCrateType.crate_hover_bind}.MINF", game);
 
         WriteSyntheticHip(sourcePath, game, Platform.GameCube, [crate, hoverMinf]);
 
@@ -75,7 +75,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
                 .Single(h => h.AssetType == AssetType.Dynamic),
             game,
             Platform.GameCube);
-        var spinnerMinf = new AssetMINF($"{EnemyStandardType.spinner_v1_bind}.MINF");
+        var spinnerMinf = WaveATestFixtures.CreateSyntheticMinf($"{EnemyStandardType.spinner_v1_bind}.MINF", game);
         WriteSyntheticHip(includePath, game, Platform.GameCube, [flinger1, spinnerMinf]);
 
         var includeArchive = OpenRandomizable(includePath, game, seed: 101);
@@ -110,7 +110,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
                 .Single(h => h.AssetType == AssetType.Dynamic),
             game,
             Platform.GameCube);
-        var flingerMinf = new AssetMINF($"{EnemyStandardType.flinger_v1_bind}.MINF");
+        var flingerMinf = WaveATestFixtures.CreateSyntheticMinf($"{EnemyStandardType.flinger_v1_bind}.MINF", game);
         WriteSyntheticHip(targetPath, game, Platform.GameCube, [fogger, flingerMinf]);
 
         var targetArchive = OpenRandomizable(targetPath, game, seed: 101);
@@ -130,7 +130,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
         // Guard path: .MINF already present -> skips without reading external .hip from disk.
         var presentPath = Path.Combine(tempRoot, "crate_import_present.hip");
-        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName)]);
+        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM)]);
 
         var emptyEditorFiles = Path.Combine(tempRoot, "missing_editor_files_crate_import");
         var presentArchive = OpenRandomizable(presentPath, GameVersion.TSSM, seed: 7, editorFilesFolder: emptyEditorFiles);
@@ -141,7 +141,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         var editorFiles = Path.Combine(tempRoot, "editor_files_crate_import");
         var companion = new AssetSCRP("CRATE_HOVER_COMPANION") { ScriptStartTime = 3.0f };
         var externalHipPath = Path.Combine(editorFiles, "MovieGame", "GameCube", "Utility", "crate_hover.hip");
-        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion]);
+        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion]);
 
         var absentPath = Path.Combine(tempRoot, "crate_import_absent.hip");
         var unrelated = new AssetSCRP("UNRELATED_SCRIPT") { ScriptStartTime = 1.0f };
@@ -179,10 +179,10 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         var editorFiles = Path.Combine(tempRoot, "editor_files_crate_unimport");
         var companion = new AssetSCRP("CRATE_HOVER_COMPANION") { ScriptStartTime = 3.0f };
         var externalHipPath = Path.Combine(editorFiles, "MovieGame", "GameCube", "Utility", "crate_hover.hip");
-        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion]);
+        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion]);
 
         var presentPath = Path.Combine(tempRoot, "crate_unimport_present.hip");
-        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion, unrelated]);
+        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion, unrelated]);
 
         var presentArchive = OpenRandomizable(presentPath, GameVersion.TSSM, seed: 8, editorFilesFolder: editorFiles);
         Assert.True(presentArchive.ContainsAsset(minfId));
@@ -203,7 +203,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
 
         // Guard path: .MINF already present -> skips without reading external .hip from disk.
         var presentPath = Path.Combine(tempRoot, "enemy_import_present.hip");
-        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName)]);
+        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM)]);
 
         var emptyEditorFiles = Path.Combine(tempRoot, "missing_editor_files_enemy_import");
         var presentArchive = OpenRandomizable(presentPath, GameVersion.TSSM, seed: 9, editorFilesFolder: emptyEditorFiles);
@@ -214,7 +214,7 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         var editorFiles = Path.Combine(tempRoot, "editor_files_enemy_import");
         var companion = new AssetSCRP("FLINGER_DESERT_COMPANION") { ScriptStartTime = 4.0f };
         var externalHipPath = Path.Combine(editorFiles, "MovieGame", "GameCube", "Enemies", "flinger_desert.hip");
-        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion]);
+        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion]);
 
         var absentPath = Path.Combine(tempRoot, "enemy_import_absent.hip");
         var unrelated = new AssetSCRP("UNRELATED_ENEMY_SCRIPT") { ScriptStartTime = 2.0f };
@@ -252,10 +252,10 @@ public sealed class RandomizerMovieCratesEnemiesAndUnimportTests : IDisposable
         var editorFiles = Path.Combine(tempRoot, "editor_files_enemy_unimport");
         var companion = new AssetSCRP("FLINGER_DESERT_COMPANION") { ScriptStartTime = 4.0f };
         var externalHipPath = Path.Combine(editorFiles, "MovieGame", "GameCube", "Enemies", "flinger_desert.hip");
-        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion]);
+        WriteSyntheticHip(externalHipPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion]);
 
         var presentPath = Path.Combine(tempRoot, "enemy_unimport_present.hip");
-        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [new AssetMINF(minfName), companion, unrelated]);
+        WriteSyntheticHip(presentPath, GameVersion.TSSM, Platform.GameCube, [WaveATestFixtures.CreateSyntheticMinf(minfName, GameVersion.TSSM), companion, unrelated]);
 
         var presentArchive = OpenRandomizable(presentPath, GameVersion.TSSM, seed: 10, editorFilesFolder: editorFiles);
         Assert.True(presentArchive.ContainsAsset(minfId));

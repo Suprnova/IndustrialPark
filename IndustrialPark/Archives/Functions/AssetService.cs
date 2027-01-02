@@ -66,8 +66,7 @@ public static class AssetService
         {
             var endianness = platform.Endianness();
             var built = newAsset.Serialize(endianness);
-            var isSndiV2 = newAsset is AssetSNDI_GCN_V2;
-            if (!BuiltDataMatches(record.Data, built, isSndiV2))
+            if (!BuiltDataMatches(record.Data, built))
             {
                 error.reason = ErrorReason.CannotBuild;
                 newAsset = new AssetGeneric(record);
@@ -93,17 +92,8 @@ public static class AssetService
         return newAsset;
     }
 
-    private static bool BuiltDataMatches(byte[] existingData, byte[] builtData, bool isSndiV2)
-    {
-        // A previous error in SNDI building causes correct SNDI's to show up as an error.
-        // This is caused by a wrong AssetID set in the first 4 bytes.
-        // When serializing, the correct id will be written but testing fails with the existing data.
-        // Happens with levels created before the fix commit (823f78662b1c4660c39d6dc6e8b8d71d9db8b033)
-        // Skip asset id and test remaining data.
-        if (isSndiV2)
-            return Enumerable.SequenceEqual(existingData.Skip(4), builtData.Skip(4));
-        return Enumerable.SequenceEqual(existingData, builtData);
-    }
+    private static bool BuiltDataMatches(byte[] existingData, byte[] builtData) =>
+        Enumerable.SequenceEqual(existingData, builtData);
 
     private static Asset ConvertRecordToAsset(AssetRecord record, GameVersion game, Platform platform, ref AssetError error)
     {
@@ -140,27 +130,18 @@ public static class AssetService
             AssetType.BSP or AssetType.JSP => new AssetJSP(record),
             AssetType.Model => new AssetMODL(record),
             AssetType.Texture or AssetType.StreamingTexture => new AssetRWTX(record, reader),
-            AssetType.SoundInfo when platform == Platform.GameCube && game < GameVersion.Incredibles => new AssetSNDI_GCN_V1(record, reader),
-            AssetType.SoundInfo when platform == Platform.GameCube => new AssetSNDI_GCN_V2(record, reader),
-            AssetType.SoundInfo when platform == Platform.Xbox => new AssetSNDI_XBOX(record, reader),
-            AssetType.SoundInfo when platform == Platform.PlayStation2 => new AssetSNDI_PS2(record, reader),
             AssetType.Boulder => new AssetBOUL(record, reader),
             AssetType.Camera => new AssetCAM(record, reader),
-            AssetType.CollisionTable => new AssetCOLL(record, reader),
             AssetType.Cutscene => new AssetCSN(record, reader),
             AssetType.Duplicator => new AssetDUPC(record, reader),
             AssetType.Fly => new AssetFLY(record, reader),
             AssetType.Fog => new AssetFOG(record, reader),
-            AssetType.JawDataTable => new AssetJAW(record, reader),
             AssetType.Light => new AssetLITE(record, reader),
             AssetType.LightKit => new AssetLKIT(record, reader),
-            AssetType.LODTable => new AssetLODT(record, reader),
-            AssetType.ModelInfo => new AssetMINF(record, reader),
             AssetType.Marker => new AssetMRKR(record, reader),
             AssetType.MovePoint => new AssetMVPT(record, reader),
             AssetType.NPC => new AssetNPC(record, reader),
             AssetType.ProgressScript => new AssetPGRS(record, reader),
-            AssetType.PipeInfoTable => new AssetPIPT(record, reader),
             AssetType.Pickup => new AssetPKUP(record, reader),
             AssetType.Platform => new AssetPLAT(record, reader),
             AssetType.Player => new AssetPLYR(record, reader),
@@ -169,7 +150,6 @@ public static class AssetService
             AssetType.SoundFX => new AssetSFX(record, reader),
             AssetType.SoundGroup => new AssetSGRP(record, reader),
             EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(record, reader),
-            AssetType.SimpleShadowTable => new AssetSHDW(record, reader),
             AssetType.Text => new AssetTEXT(record, reader),
             AssetType.Trigger => new AssetTRIG(record, reader),
             AssetType.PickupTypes => new AssetTPIK(record, reader),

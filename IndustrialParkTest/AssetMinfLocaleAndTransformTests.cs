@@ -1,20 +1,32 @@
+using EvilHop.Assets;
+using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
-using System;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace IndustrialParkTest;
 
 public class AssetMinfLocaleAndTransformTests
 {
-    [Fact]
-    public void NameConstructor_InitializesTransformMatrixToIdentity()
+    private static (ModelInfoAsset Minf, EvilHopMinfModelResourceAdapter Adapter) CreateMinfAdapter(string name)
     {
-        var minf = new AssetMINF("DEFAULT_MINF");
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name
+        };
+        var host = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+        return (minf, new EvilHopMinfModelResourceAdapter(host, minf));
+    }
 
-        Assert.Equal(Matrix.Identity, minf.TransformMatrix);
+    [Fact]
+    public void DefaultAdapter_InitializesTransformMatrixToIdentity()
+    {
+        var (minf, adapter) = CreateMinfAdapter("DEFAULT_MINF");
+
+        Assert.Equal(Matrix.Identity, adapter.TransformMatrix);
         Assert.NotNull(minf.Parameters);
         Assert.Empty(minf.Parameters);
     }
@@ -27,31 +39,28 @@ public class AssetMinfLocaleAndTransformTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
 
-            var minf = new AssetMINF("LOCALE_MINF");
-            minf.Parameters =
-            [
-                new MinfParam
-                {
-                    Type_Enum = EMinfParamType.ScaleModel,
-                    Value = "{ 1.5, 2.25, 0.5 }"
-                }
-            ];
+            var (minf, adapter) = CreateMinfAdapter("LOCALE_MINF");
+            minf.Parameters.Add(new ModelInfoParameter
+            {
+                HashId = (uint)EMinfParamType.ScaleModel,
+                Value = "{ 1.5, 2.25, 0.5 }"
+            });
 
-            Assert.Equal(Matrix.Scaling(1.5f, 2.25f, 0.5f), minf.TransformMatrix);
+            Assert.Equal(Matrix.Scaling(1.5f, 2.25f, 0.5f), adapter.TransformMatrix);
 
-            minf.ApplyScale(new Vector3(0.5f, 2.0f, 3.0f));
+            adapter.ApplyScale(new Vector3(0.5f, 2.0f, 3.0f));
 
-            var scaleParam = Assert.Single(minf.Parameters, p => p != null && p.Type_Enum == EMinfParamType.ScaleModel);
+            var scaleParam = Assert.Single(minf.Parameters, p => p != null && (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
             Assert.Equal("{ .75, 4.5, 1.5 }", scaleParam.Value);
-            Assert.Equal(Matrix.Scaling(0.75f, 4.5f, 1.5f), minf.TransformMatrix);
+            Assert.Equal(Matrix.Scaling(0.75f, 4.5f, 1.5f), adapter.TransformMatrix);
 
             // Creating a new ScaleModel parameter under de-DE also writes dot-decimal invariant syntax
-            var freshMinf = new AssetMINF("FRESH_LOCALE_MINF");
-            freshMinf.ApplyScale(new Vector3(1.25f, 2.5f, 0.5f));
+            var (freshMinf, freshAdapter) = CreateMinfAdapter("FRESH_LOCALE_MINF");
+            freshAdapter.ApplyScale(new Vector3(1.25f, 2.5f, 0.5f));
 
-            var freshParam = Assert.Single(freshMinf.Parameters, p => p != null && p.Type_Enum == EMinfParamType.ScaleModel);
+            var freshParam = Assert.Single(freshMinf.Parameters, p => p != null && (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
             Assert.Equal("{ 1.25, 2.5, .5 }", freshParam.Value);
-            Assert.Equal(Matrix.Scaling(1.25f, 2.5f, 0.5f), freshMinf.TransformMatrix);
+            Assert.Equal(Matrix.Scaling(1.25f, 2.5f, 0.5f), freshAdapter.TransformMatrix);
         }
         finally
         {
@@ -73,237 +82,81 @@ public class AssetMinfLocaleAndTransformTests
     [InlineData("{ 1.0, -1e40, 1.0 }")]
     public void MalformedOrNonFiniteScaleModel_FallsBackToOneAndRecoversOnApplyScale(string invalidScaleValue)
     {
-        var minf = new AssetMINF("BAD_SCALE_MINF")
+        var (minf, adapter) = CreateMinfAdapter("BAD_SCALE_MINF");
+        minf.Parameters.Add(new ModelInfoParameter
         {
-            Parameters =
-            [
-                new MinfParam
-                {
-                    Type_Enum = EMinfParamType.ScaleModel,
-                    Value = invalidScaleValue
-                }
-            ]
-        };
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = invalidScaleValue
+        });
 
-        Assert.Equal(Matrix.Identity, minf.TransformMatrix);
+        Assert.Equal(Matrix.Identity, adapter.TransformMatrix);
 
-        minf.ApplyScale(new Vector3(2f, 3f, 4f));
-        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), minf.TransformMatrix);
+        adapter.ApplyScale(new Vector3(2f, 3f, 4f));
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), adapter.TransformMatrix);
     }
 
     [Fact]
     public void ApplyScale_NonFiniteOrOverflowScaleFactor_FallsBackToIdentityTransform()
     {
-        var nanMinf = new AssetMINF("NAN_SCALE_MINF");
-        nanMinf.ApplyScale(new Vector3(float.NaN, 2f, 3f));
-        Assert.Equal(Matrix.Identity, nanMinf.TransformMatrix);
+        var (_, nanAdapter) = CreateMinfAdapter("NAN_SCALE_MINF");
+        nanAdapter.ApplyScale(new Vector3(float.NaN, 2f, 3f));
+        Assert.Equal(Matrix.Identity, nanAdapter.TransformMatrix);
 
-        var infMinf = new AssetMINF("INF_SCALE_MINF");
-        infMinf.ApplyScale(new Vector3(1f, float.PositiveInfinity, 3f));
-        Assert.Equal(Matrix.Identity, infMinf.TransformMatrix);
+        var (_, infAdapter) = CreateMinfAdapter("INF_SCALE_MINF");
+        infAdapter.ApplyScale(new Vector3(1f, float.PositiveInfinity, 3f));
+        Assert.Equal(Matrix.Identity, infAdapter.TransformMatrix);
 
-        var overflowMinf = new AssetMINF("OVERFLOW_SCALE_MINF")
+        var (overflowMinf, overflowAdapter) = CreateMinfAdapter("OVERFLOW_SCALE_MINF");
+        overflowMinf.Parameters.Add(new ModelInfoParameter
         {
-            Parameters =
-            [
-                new MinfParam
-                {
-                    Type_Enum = EMinfParamType.ScaleModel,
-                    Value = "{ 1e25, 1.0, 1.0 }"
-                }
-            ]
-        };
-        overflowMinf.ApplyScale(new Vector3(1e25f, 1f, 1f));
-        Assert.Equal(Matrix.Identity, overflowMinf.TransformMatrix);
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 1e25, 1.0, 1.0 }"
+        });
+        overflowAdapter.ApplyScale(new Vector3(1e25f, 1f, 1f));
+        Assert.Equal(Matrix.Identity, overflowAdapter.TransformMatrix);
 
         // Subsequent finite ApplyScale recovers cleanly from non-finite parameter value
-        overflowMinf.ApplyScale(new Vector3(2f, 3f, 4f));
-        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), overflowMinf.TransformMatrix);
+        overflowAdapter.ApplyScale(new Vector3(2f, 3f, 4f));
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), overflowAdapter.TransformMatrix);
     }
 
     [Fact]
-    public void NullParametersAndNullEntries_HandledSafely()
+    public void NullEntries_HandledSafely()
     {
-        // Assigning Parameters = null resets to empty array and identity transform
-        var minf = new AssetMINF("NULL_PARAMS_MINF");
-        minf.ApplyScale(new Vector3(2f, 3f, 4f));
-        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), minf.TransformMatrix);
-
-        minf.Parameters = null;
-        Assert.NotNull(minf.Parameters);
-        Assert.Empty(minf.Parameters);
-        Assert.Equal(Matrix.Identity, minf.TransformMatrix);
-
-        // Uninitialized AssetMINF with null _parameters
-        var uninitializedMinf = (AssetMINF)RuntimeHelpers.GetUninitializedObject(typeof(AssetMINF));
-        uninitializedMinf.CalculateTransformation();
-        Assert.Equal(Matrix.Identity, uninitializedMinf.TransformMatrix);
-
-        uninitializedMinf.ApplyScale(new Vector3(2f, 3f, 4f));
-        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), uninitializedMinf.TransformMatrix);
-
         // Null parameter entry before valid ScaleModel entry
-        var minfWithNullEntry = new AssetMINF("NULL_ENTRY_MINF")
+        var (minfWithNullEntry, adapterWithNullEntry) = CreateMinfAdapter("NULL_ENTRY_MINF");
+        minfWithNullEntry.Parameters.Add(null);
+        minfWithNullEntry.Parameters.Add(new ModelInfoParameter
         {
-            Parameters =
-            [
-                null,
-                new MinfParam
-                {
-                    Type_Enum = EMinfParamType.ScaleModel,
-                    Value = "{ 2.0, 3.0, 4.0 }"
-                }
-            ]
-        };
-        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), minfWithNullEntry.TransformMatrix);
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 2.0, 3.0, 4.0 }"
+        });
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), adapterWithNullEntry.TransformMatrix);
 
-        minfWithNullEntry.ApplyScale(new Vector3(0.5f, 2f, 0.25f));
-        Assert.Equal(Matrix.Scaling(1f, 6f, 1f), minfWithNullEntry.TransformMatrix);
+        adapterWithNullEntry.ApplyScale(new Vector3(0.5f, 2f, 0.25f));
+        Assert.Equal(Matrix.Scaling(1f, 6f, 1f), adapterWithNullEntry.TransformMatrix);
 
         // Only null entry with no ScaleModel -> appends new ScaleModel parameter
-        var minfOnlyNullEntry = new AssetMINF("ONLY_NULL_ENTRY_MINF")
-        {
-            Parameters = [null]
-        };
-        Assert.Equal(Matrix.Identity, minfOnlyNullEntry.TransformMatrix);
+        var (minfOnlyNullEntry, adapterOnlyNullEntry) = CreateMinfAdapter("ONLY_NULL_ENTRY_MINF");
+        minfOnlyNullEntry.Parameters.Add(null);
+        Assert.Equal(Matrix.Identity, adapterOnlyNullEntry.TransformMatrix);
 
-        minfOnlyNullEntry.ApplyScale(new Vector3(3f, 4f, 5f));
-        Assert.Equal(Matrix.Scaling(3f, 4f, 5f), minfOnlyNullEntry.TransformMatrix);
+        adapterOnlyNullEntry.ApplyScale(new Vector3(3f, 4f, 5f));
+        Assert.Equal(Matrix.Scaling(3f, 4f, 5f), adapterOnlyNullEntry.TransformMatrix);
     }
 
     [Fact]
-    public void MinfParam_TypeEnum_ResolvesAllDefinedMembersDuplicatesAndUnknownHashes()
+    public void EvilHopMinfAdapter_TransformMatrixHotPath_AllocatesZeroBytesInSteadyState()
     {
-        var param = new MinfParam();
+        var (minf, adapter) = CreateMinfAdapter("ZERO_ALLOC_MINF");
+        minf.Parameters.Add(null);
+        minf.Parameters.Add(new ModelInfoParameter { HashId = (uint)EMinfParamType.Acceleration, Value = "1.0" });
+        minf.Parameters.Add(new ModelInfoParameter { HashId = 0xE9413A39u, Value = "2" });
+        minf.Parameters.Add(new ModelInfoParameter { HashId = 0xDEADBEEFu, Value = "0.0" });
+        minf.Parameters.Add(new ModelInfoParameter { HashId = (uint)EMinfParamType.ScaleModel, Value = "{ 1.5, 2.0, 0.5 }" });
 
-        foreach (EMinfParamType expected in Enum.GetValues<EMinfParamType>())
-        {
-            param.Type_Hex = (uint)expected;
-            Assert.Equal(expected, param.Type_Enum);
+        _ = adapter.TransformMatrix;
 
-            param.Type_Enum = expected;
-            Assert.Equal((uint)expected, (uint)param.Type_Hex);
-        }
-
-        // Duplicate underlying value 0xE9413A39 (eyeBone and EyeBone)
-        const uint duplicateEyeBoneHash = 0xE9413A39u;
-        param.Type_Hex = duplicateEyeBoneHash;
-        Assert.Equal(EMinfParamType.eyeBone, param.Type_Enum);
-        Assert.Equal(EMinfParamType.EyeBone, param.Type_Enum);
-
-        // Unknown hashes including 0 return Unknown
-        foreach (uint unknownHash in new[] { 0u, 1u, 0xDEADBEEFu, uint.MaxValue })
-        {
-            param.Type_Hex = unknownHash;
-            Assert.Equal(EMinfParamType.Unknown, param.Type_Enum);
-        }
-    }
-
-    [Fact]
-    public void AssetMinf_BrainIdGetters_ResolveAllDefinedMembersAndUnknownHashes()
-    {
-        var minf = new AssetMINF("BRAIN_ID_PARITY_MINF");
-
-        foreach (EBrainID_BFBB expected in Enum.GetValues<EBrainID_BFBB>())
-        {
-            minf.BrainID = (uint)expected;
-            Assert.Equal(expected, minf.BrainID_BFBB);
-
-            minf.BrainID_BFBB = expected;
-            Assert.Equal((uint)expected, (uint)minf.BrainID);
-        }
-
-        foreach (EBrainID_Movie expected in Enum.GetValues<EBrainID_Movie>())
-        {
-            minf.BrainID = (uint)expected;
-            Assert.Equal(expected, minf.BrainID_Movie);
-
-            minf.BrainID_Movie = expected;
-            Assert.Equal((uint)expected, (uint)minf.BrainID);
-        }
-
-        foreach (EBrainID_Incredibles expected in Enum.GetValues<EBrainID_Incredibles>())
-        {
-            minf.BrainID = (uint)expected;
-            Assert.Equal(expected, minf.BrainID_Incredibles);
-
-            minf.BrainID_Incredibles = expected;
-            Assert.Equal((uint)expected, (uint)minf.BrainID);
-        }
-
-        foreach (EBrainID_ROTU expected in Enum.GetValues<EBrainID_ROTU>())
-        {
-            minf.BrainID = (uint)expected;
-            Assert.Equal(expected, minf.BrainID_ROTU);
-
-            minf.BrainID_ROTU = expected;
-            Assert.Equal((uint)expected, (uint)minf.BrainID);
-        }
-
-        foreach (EBrainID_RatProto expected in Enum.GetValues<EBrainID_RatProto>())
-        {
-            minf.BrainID = (uint)expected;
-            Assert.Equal(expected, minf.BrainID_RatProto);
-
-            minf.BrainID_RatProto = expected;
-            Assert.Equal((uint)expected, (uint)minf.BrainID);
-        }
-
-        foreach (uint unknownHash in new[] { 0u, 1u, 0xDEADBEEFu, uint.MaxValue })
-        {
-            minf.BrainID = unknownHash;
-            Assert.Equal(EBrainID_BFBB.Unknown, minf.BrainID_BFBB);
-            Assert.Equal(EBrainID_Movie.Unknown, minf.BrainID_Movie);
-            Assert.Equal(EBrainID_Incredibles.Unknown, minf.BrainID_Incredibles);
-            Assert.Equal(EBrainID_ROTU.Unknown, minf.BrainID_ROTU);
-            Assert.Equal(EBrainID_RatProto.Unknown, minf.BrainID_RatProto);
-        }
-
-        // Hash valid only in BFBB must return Unknown for other games
-        minf.BrainID = (uint)EBrainID_BFBB.NPC_TYPE_FODDER;
-        Assert.Equal(EBrainID_BFBB.NPC_TYPE_FODDER, minf.BrainID_BFBB);
-        Assert.Equal(EBrainID_Movie.Unknown, minf.BrainID_Movie);
-        Assert.Equal(EBrainID_Incredibles.Unknown, minf.BrainID_Incredibles);
-        Assert.Equal(EBrainID_ROTU.Unknown, minf.BrainID_ROTU);
-        Assert.Equal(EBrainID_RatProto.Unknown, minf.BrainID_RatProto);
-    }
-
-    [Fact]
-    public void AssetMinf_HotPaths_AllocateZeroBytesInSteadyState()
-    {
-        var minf = new AssetMINF("ZERO_ALLOC_MINF")
-        {
-            BrainID = (uint)EBrainID_BFBB.NPC_TYPE_FODDER,
-            Parameters =
-            [
-                null,
-                new MinfParam { Type_Hex = (uint)EMinfParamType.Acceleration, Value = "1.0" },
-                new MinfParam { Type_Hex = 0xE9413A39u, Value = "2" },
-                new MinfParam { Type_Hex = 0xDEADBEEFu, Value = "0.0" },
-                new MinfParam { Type_Hex = (uint)EMinfParamType.ScaleModel, Value = "{ 1.5, 2.0, 0.5 }" }
-            ]
-        };
-
-        var knownParam = minf.Parameters[1];
-        var duplicateParam = minf.Parameters[2];
-        var unknownParam = minf.Parameters[3];
-
-        AllocationAssert.ZeroBytes(() => minf.CalculateTransformation());
-
-        AllocationAssert.ZeroBytes(() =>
-        {
-            _ = knownParam.Type_Enum;
-            _ = duplicateParam.Type_Enum;
-            _ = unknownParam.Type_Enum;
-        });
-
-        AllocationAssert.ZeroBytes(() =>
-        {
-            _ = minf.BrainID_BFBB;
-            _ = minf.BrainID_Movie;
-            _ = minf.BrainID_Incredibles;
-            _ = minf.BrainID_ROTU;
-            _ = minf.BrainID_RatProto;
-        });
+        AllocationAssert.ZeroBytes(() => _ = adapter.TransformMatrix);
     }
 }

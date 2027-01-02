@@ -806,12 +806,12 @@ public sealed class AssetEditorHostMigrationTests
         Assert.Equal(1, ringControlNotifies);
 
         // 10. Legacy IAssetAddSelected fallback & unsupported EvilHop host
-        var legacyColl = new AssetCOLL("LEGACY_COLL");
-        var legacyCollHost = AssetHost.FromLegacy(legacyColl, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyCollHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(legacyCollHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(legacyCollHost, [0xA0000001u]));
-        Assert.Equal([0xA0000001u], AssetEditorActionCoordinator.GetAddSelectedItems(legacyCollHost));
+        var legacySgrp = new AssetSGRP("LEGACY_SGRP") { Entries = [] };
+        var legacySgrpHost = AssetHost.FromLegacy(legacySgrp, Platform.GameCube);
+        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacySgrpHost));
+        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(legacySgrpHost));
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(legacySgrpHost, [0xA0000001u]));
+        Assert.Equal([0xA0000001u], AssetEditorActionCoordinator.GetAddSelectedItems(legacySgrpHost));
 
         var timerHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x78000010u), Name = "EVIL_TIMR" }, GameVersion.BFBB, Platform.GameCube);
         Assert.False(AssetEditorActionCoordinator.CanSetupAddSelected(timerHost));

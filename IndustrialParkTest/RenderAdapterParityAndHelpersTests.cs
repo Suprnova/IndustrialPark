@@ -643,16 +643,11 @@ public class RenderAdapterParityAndHelpersTests
     {
         var renderer = CreateHeadlessRenderer();
 
-        // Mutual cycle: Legacy MINF A -> EvilHop MINF B -> Legacy MINF A
+        // Mutual cycle: EvilHop MINF A -> EvilHop MINF B -> EvilHop MINF A
         const uint idA = 0x92000060u;
         const uint idB = 0x92000061u;
 
-        var legacyMinf = new AssetMINF("CYCLE_A")
-        {
-            assetID = idA,
-            References = [new MinfReference { Model = idB }]
-        };
-        var adapterA = new MinfModelResourceAdapter(legacyMinf);
+        var adapterA = WaveATestFixtures.CreateMinfAdapter("CYCLE_A", id: idA, referencedModelIds: [idB]);
 
         var evilMinf = new ModelInfoAsset
         {

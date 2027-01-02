@@ -1353,12 +1353,9 @@ public class ModalOwnerAndSoundWarningTests
     #region SoundEditorCoordinator.BuildDisplaySnapshot Callback Threading
 
     [Theory]
-    [InlineData(true, AssetType.StreamingSound, true)]
-    [InlineData(true, AssetType.Sound, false)]
-    [InlineData(false, AssetType.StreamingSound, true)]
-    [InlineData(false, AssetType.Sound, false)]
+    [InlineData(AssetType.StreamingSound, true)]
+    [InlineData(AssetType.Sound, false)]
     public void SoundEditorCoordinator_BuildDisplaySnapshot_ThreadsStreamLoopWarningCallback(
-        bool useEvilHop,
         AssetType assetType,
         bool expectWarning)
     {
@@ -1372,14 +1369,6 @@ public class ModalOwnerAndSoundWarningTests
             false,
             HeadlessArchiveHost.Instance);
 
-        if (!useEvilHop)
-        {
-            int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
-            var legacySndi = new AssetSNDI_PS2("sound_info");
-            legacySndi.SetGame(GameVersion.BFBB);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(legacySndi, Platform.PlayStation2), sndiLayer);
-        }
-
         int soundLayer = archive.GetOrCreateLayerOfType(LayerType.SRAM);
         byte[] rawVag = BuildSyntheticPs2Vag(payloadLength: 80);
         var sound = new AssetSound("ps2_warning_test", assetType, GameVersion.BFBB, Platform.PlayStation2, rawVag);
@@ -1388,7 +1377,7 @@ public class ModalOwnerAndSoundWarningTests
 
         AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
         Assert.NotNull(sndiHost);
-        Assert.Equal(useEvilHop, sndiHost.IsEvilHopBacked);
+        Assert.True(sndiHost.IsEvilHopBacked);
 
         var warnings = new List<string>();
         var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, sound, warnings.Add);
@@ -1406,25 +1395,6 @@ public class ModalOwnerAndSoundWarningTests
         else
         {
             Assert.Empty(warnings);
-        }
-
-        // Also verify direct legacy Asset overload threads the callback.
-        if (!useEvilHop)
-        {
-            var legacyWarnings = new List<string>();
-            var legacySnapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost.LegacyAsset, sound, legacyWarnings.Add);
-            var legacyWrapper = Assert.IsType<SoundInfoPs2Wrapper>(legacySnapshot.SelectedObject);
-            legacyWrapper.IsLooped = false;
-
-            if (expectWarning)
-            {
-                Assert.Single(legacyWarnings);
-                Assert.Equal(SoundInfoPs2Wrapper.StreamLoopWarningMessage, legacyWarnings[0]);
-            }
-            else
-            {
-                Assert.Empty(legacyWarnings);
-            }
         }
     }
 

@@ -299,19 +299,8 @@ public class RenderHotPathOptimizationTests
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
 
-        var minfA = new AssetMINF("CYCLE_MINF_A")
-        {
-            assetID = 0x61000001u,
-            References = [new MinfReference { Model = 0x61000002u }]
-        };
-        var minfB = new AssetMINF("CYCLE_MINF_B")
-        {
-            assetID = 0x61000002u,
-            References = [new MinfReference { Model = 0x61000001u }]
-        };
-
-        var adapterA = new MinfModelResourceAdapter(minfA);
-        var adapterB = new MinfModelResourceAdapter(minfB);
+        var adapterA = WaveATestFixtures.CreateMinfAdapter("CYCLE_MINF_A", id: 0x61000001u, referencedModelIds: [0x61000002u]);
+        var adapterB = WaveATestFixtures.CreateMinfAdapter("CYCLE_MINF_B", id: 0x61000002u, referencedModelIds: [0x61000001u]);
         assetRenderer.AddModelAdapter(adapterA);
         assetRenderer.AddModelAdapter(adapterB);
 

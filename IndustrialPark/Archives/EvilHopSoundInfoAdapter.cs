@@ -904,7 +904,7 @@ internal static class EvilHopSoundInfoAdapter
         }
 
         if (sound.assetType == AssetType.StreamingSound)
-            EntrySoundInfo_PS2.ClearLoopingFlags(ref payload);
+            Ps2AdpcmHelper.ClearLoopingFlags(ref payload);
 
         var vagHeader = ReadPs2VagHeader(data.AsSpan(0, EntrySoundInfo_PS2.StructSize), sound.assetID, (uint)payload.Length);
         if (normalizeOrder)

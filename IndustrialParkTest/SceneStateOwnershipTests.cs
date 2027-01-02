@@ -155,49 +155,39 @@ public class SceneStateOwnershipTests
         renderer.RegisterSubscriptions(archiveA);
         renderer.RegisterSubscriptions(archiveB);
 
-        var piptA = new AssetPIPT("PIPT_A")
-        {
-            assetID = 0x1101u,
-            Entries =
-            [
-                CreateLegacyPipeInfo(model1.AssetID, BlendFactorType.SourceAlpha, BlendFactorType.InverseSourceAlpha),
-                CreateLegacyPipeInfo(model2.AssetID, BlendFactorType.One, BlendFactorType.One),
-            ]
-        };
-        var piptB = new AssetPIPT("PIPT_B")
-        {
-            assetID = 0x1102u,
-            Entries =
-            [
-                CreateLegacyPipeInfo(model2.AssetID, BlendFactorType.DestinationColor, BlendFactorType.Zero),
-            ]
-        };
+        var piptA = new PipeInfoTableAsset { Id = new AssetId(0x1101u), Name = "PIPT_A" };
+        piptA.Entries.Add(CreateEvilHopPipeEntry(model1.AssetID, BlendFactorType.SourceAlpha, BlendFactorType.InverseSourceAlpha));
+        piptA.Entries.Add(CreateEvilHopPipeEntry(model2.AssetID, BlendFactorType.One, BlendFactorType.One));
+        var piptAHost = AssetHost.FromEvilHop(piptA, GameVersion.BFBB, archiveA.Platform);
 
-        archiveA.AddNewAssetHost(AssetHost.FromLegacy(piptA, archiveA.Platform), 0);
+        var piptB = new PipeInfoTableAsset { Id = new AssetId(0x1102u), Name = "PIPT_B" };
+        piptB.Entries.Add(CreateEvilHopPipeEntry(model2.AssetID, BlendFactorType.DestinationColor, BlendFactorType.Zero));
+        var piptBHost = AssetHost.FromEvilHop(piptB, GameVersion.BFBB, archiveB.Platform);
+
+        archiveA.AddNewAssetHost(piptAHost, 0);
         Assert.NotNull(model1.ActivePipeline);
         Assert.Equal(BlendFactorType.SourceAlpha, Assert.Single(model1.ActivePipeline).SourceBlend);
         Assert.NotNull(model2.ActivePipeline);
         Assert.Equal(BlendFactorType.One, Assert.Single(model2.ActivePipeline).SourceBlend);
 
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(piptB, archiveB.Platform), 0);
+        archiveB.AddNewAssetHost(piptBHost, 0);
         Assert.Equal(BlendFactorType.DestinationColor, Assert.Single(model2.ActivePipeline).SourceBlend);
 
         // Edit piptA to remove model1 -> model1 must be reset, while model2 retains piptB's override.
-        piptA.Entries =
-        [
-            CreateLegacyPipeInfo(model2.AssetID, BlendFactorType.One, BlendFactorType.One),
-        ];
+        piptA.Entries.Clear();
+        piptA.Entries.Add(CreateEvilHopPipeEntry(model2.AssetID, BlendFactorType.One, BlendFactorType.One));
+        piptAHost.NotifyAssetChanged(false);
         Assert.Null(model1.ActivePipeline);
         Assert.Equal(1, model1.ResetPipelineCalls);
         Assert.Equal(BlendFactorType.DestinationColor, Assert.Single(model2.ActivePipeline).SourceBlend);
 
         // Delete piptB with isDisposing == false -> model2 must fall back to piptA's active entry.
-        archiveB.RemoveAsset(piptB.assetID);
+        archiveB.RemoveAsset(piptBHost.AssetID);
         Assert.NotNull(model2.ActivePipeline);
         Assert.Equal(BlendFactorType.One, Assert.Single(model2.ActivePipeline).SourceBlend);
 
         // Delete piptA with isDisposing == false -> model2 must now be reset completely.
-        archiveA.RemoveAsset(piptA.assetID);
+        archiveA.RemoveAsset(piptAHost.AssetID);
         Assert.Null(model2.ActivePipeline);
         Assert.Equal(1, model2.ResetPipelineCalls);
     }
@@ -390,38 +380,27 @@ public class SceneStateOwnershipTests
         renderer.RegisterSubscriptions(archiveA);
         renderer.RegisterSubscriptions(archiveB);
 
-        var lodtA = new AssetLODT("LODT_A")
-        {
-            assetID = 0x3101u,
-            Entries =
-            [
-                new EntryLODT(GameVersion.BFBB) { BaseModel = sharedModel, MaxDistance = 110f },
-                new EntryLODT(GameVersion.BFBB) { BaseModel = onlyAModel, MaxDistance = 220f },
-            ]
-        };
-        var lodtB = new AssetLODT("LODT_B")
-        {
-            assetID = 0x3102u,
-            Entries =
-            [
-                new EntryLODT(GameVersion.BFBB) { BaseModel = sharedModel, MaxDistance = 330f },
-                new EntryLODT(GameVersion.BFBB) { BaseModel = renamedOldModel, MaxDistance = 440f },
-            ]
-        };
+        var lodtA = new LODTableAsset { Id = new AssetId(0x3101u), Name = "LODT_A" };
+        lodtA.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(sharedModel), NoRenderDistance = 110f });
+        lodtA.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(onlyAModel), NoRenderDistance = 220f });
+        var lodtAHost = AssetHost.FromEvilHop(lodtA, GameVersion.BFBB, archiveA.Platform);
 
-        archiveA.AddNewAssetHost(AssetHost.FromLegacy(lodtA, archiveA.Platform), 0);
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(lodtB, archiveB.Platform), 0);
+        var lodtB = new LODTableAsset { Id = new AssetId(0x3102u), Name = "LODT_B" };
+        lodtB.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(sharedModel), NoRenderDistance = 330f });
+        lodtB.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(renamedOldModel), NoRenderDistance = 440f });
+        var lodtBHost = AssetHost.FromEvilHop(lodtB, GameVersion.BFBB, archiveB.Platform);
+
+        archiveA.AddNewAssetHost(lodtAHost, 0);
+        archiveB.AddNewAssetHost(lodtBHost, 0);
 
         Assert.Equal(330f, renderer.SceneState.GetMaxDistance(sharedModel));
         Assert.Equal(220f, renderer.SceneState.GetMaxDistance(onlyAModel));
         Assert.Equal(440f, renderer.SceneState.GetMaxDistance(renamedOldModel));
 
         // Edit lodtB: remove sharedModel and rename renamedOldModel -> renamedNewModel.
-        lodtB.Entries =
-        [
-            new EntryLODT(GameVersion.BFBB) { BaseModel = renamedNewModel, MaxDistance = 550f },
-        ];
-        lodtB.InvokePropertyChanged(false);
+        lodtB.Entries.Clear();
+        lodtB.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(renamedNewModel), NoRenderDistance = 550f });
+        lodtBHost.NotifyAssetChanged(false);
 
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(renamedOldModel));
         Assert.Equal(550f, renderer.SceneState.GetMaxDistance(renamedNewModel));
@@ -429,12 +408,12 @@ public class SceneStateOwnershipTests
         Assert.Equal(220f, renderer.SceneState.GetMaxDistance(onlyAModel));
 
         // Remove lodtB -> renamedNewModel clears, A's entries remain.
-        archiveB.RemoveAsset(lodtB.assetID);
+        archiveB.RemoveAsset(lodtBHost.AssetID);
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(renamedNewModel));
         Assert.Equal(110f, renderer.SceneState.GetMaxDistance(sharedModel));
 
         // Remove lodtA -> all clear.
-        archiveA.RemoveAsset(lodtA.assetID);
+        archiveA.RemoveAsset(lodtAHost.AssetID);
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(sharedModel));
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(onlyAModel));
     }
@@ -764,21 +743,16 @@ public class SceneStateOwnershipTests
 
         var camA = new AssetCAM("DUP_CAM_A", Vector3.Zero, AssetTemplate.Camera) { assetID = duplicateCamId };
         var camB = new AssetCAM("DUP_CAM_B", Vector3.One, AssetTemplate.Camera) { assetID = duplicateCamId };
-        var lodtA = new AssetLODT("DUP_LODT_A")
-        {
-            assetID = duplicateLodtId,
-            Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelA, MaxDistance = 150f }]
-        };
-        var lodtB = new AssetLODT("DUP_LODT_B")
-        {
-            assetID = duplicateLodtId,
-            Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelB, MaxDistance = 250f }]
-        };
+        var lodtA = new LODTableAsset { Id = new AssetId(duplicateLodtId), Name = "DUP_LODT_A" };
+        lodtA.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(modelA), NoRenderDistance = 150f });
+        var lodtB = new LODTableAsset { Id = new AssetId(duplicateLodtId), Name = "DUP_LODT_B" };
+        lodtB.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(modelB), NoRenderDistance = 250f });
 
         archiveA.AddNewAssetHost(AssetHost.FromLegacy(camA, archiveA.Platform), 0);
         archiveB.AddNewAssetHost(AssetHost.FromLegacy(camB, archiveB.Platform), 0);
-        archiveA.AddNewAssetHost(AssetHost.FromLegacy(lodtA, archiveA.Platform), 0);
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(lodtB, archiveB.Platform), 0);
+        archiveA.AddNewAssetHost(AssetHost.FromEvilHop(lodtA, GameVersion.BFBB, archiveA.Platform), 0);
+        var lodtHostB = AssetHost.FromEvilHop(lodtB, GameVersion.BFBB, archiveB.Platform);
+        archiveB.AddNewAssetHost(lodtHostB, 0);
 
         Assert.Equal(150f, renderer.SceneState.GetMaxDistance(modelA));
         Assert.Equal(250f, renderer.SceneState.GetMaxDistance(modelB));
@@ -804,8 +778,9 @@ public class SceneStateOwnershipTests
         Assert.Equal(calcsAfterRemoveA + 1, renderContext.CalculatedTransformAdapters.Count);
 
         // Archive B's descriptor still reacts to property edits.
-        lodtB.Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelB, MaxDistance = 275f }];
-        lodtB.InvokePropertyChanged(false);
+        lodtB.Entries.Clear();
+        lodtB.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(modelB), NoRenderDistance = 275f });
+        lodtHostB.NotifyAssetChanged(false);
         Assert.Equal(275f, renderer.SceneState.GetMaxDistance(modelB));
 
         // Removing Archive B cleans up B's handler and descriptor.

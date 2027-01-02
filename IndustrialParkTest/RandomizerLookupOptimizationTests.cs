@@ -1215,11 +1215,12 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             }
         }
 
-        var sndi = new AssetSNDI_GCN_V1("SOUND_INFO")
-        {
-            Entries_SND = effectEntries.ToArray(),
-            Entries_SNDS = streamEntries.ToArray()
-        };
+        var sndi = WaveATestFixtures.CreateSyntheticGcnV1Sndi(
+            "SOUND_INFO",
+            effectEntries.Select(e => ((uint)e.Sound, e.SoundHeader)),
+            streamEntries.Select(e => ((uint)e.Sound, e.SoundHeader)),
+            GameVersion.BFBB,
+            Platform.GameCube);
         assets.Add(sndi);
 
         return assets;
@@ -1276,11 +1277,12 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             });
         }
 
-        var sndi = new AssetSNDI_PS2("SOUND_INFO")
-        {
-            Entries_SND = effectEntries.ToArray(),
-            Entries_SNDS = streamEntries.ToArray()
-        };
+        var sndi = WaveATestFixtures.CreateSyntheticPs2Sndi(
+            "SOUND_INFO",
+            effectEntries,
+            streamEntries,
+            GameVersion.BFBB,
+            Platform.PlayStation2);
         assets.Add(sndi);
 
         return assets;

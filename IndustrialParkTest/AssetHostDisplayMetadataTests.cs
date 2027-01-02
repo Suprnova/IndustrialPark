@@ -304,7 +304,7 @@ public sealed class AssetHostDisplayMetadataTests
         };
         Assert.Equal("2", AssetHostDisplayMetadata.FormatLinkCount(AssetHost.FromLegacy(legacyBase, Platform.GameCube)));
 
-        var legacyNonBase = new AssetCOLL("LEGACY_COLL");
+        var legacyNonBase = new AssetMODL("LEGACY_MODL", []);
         Assert.Equal("-", AssetHostDisplayMetadata.FormatLinkCount(AssetHost.FromLegacy(legacyNonBase, Platform.GameCube)));
 
         var evilBase = new CameraCurveAsset { Id = new AssetId(100), Name = "EVIL_CCRV" };
@@ -380,11 +380,6 @@ public sealed class AssetHostDisplayMetadataTests
         Assert.True(AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(
             AssetHost.FromLegacy(legacyModl, Platform.GameCube), out string legacyModlAlias));
         Assert.Equal("hero_mesh", legacyModlAlias);
-
-        var legacyMinf = new AssetMINF("enemy_bind.MINF");
-        Assert.True(AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(
-            AssetHost.FromLegacy(legacyMinf, Platform.GameCube), out string legacyMinfAlias));
-        Assert.Equal("enemy_bind", legacyMinfAlias);
 
         var evilModel = new TestPayloadAsset(EvilHop.Common.AssetType.Model)
         {

@@ -197,26 +197,9 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.Equal(1, archive.AssetCount);
     }
 
-    [Fact]
-    public void TableAssetManager_GetTableHost_PreservesExistingLegacyHostFallback()
-    {
-        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
-        int layer = archive.AddLayer(LayerType.Default);
-
-        var legacyPipt = new AssetPIPT("legacy_pipt");
-        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), layer);
-
-        AssetHost host = archive.TableManager.GetPIPTHost(create: true);
-        Assert.NotNull(host);
-        Assert.False(host.IsEvilHopBacked);
-        Assert.Same(legacyPipt, host.LegacyAsset);
-        Assert.Same(host, archive.TableManager.GetPIPTHost(create: false));
-        Assert.Equal(1, archive.AssetCount);
-    }
-
     #endregion
 
-    #region SoundManager (EvilHop + Legacy Parity across PS2, Xbox, GCN V1, GCN V2)
+    #region SoundManager (EvilHop across PS2, Xbox, GCN V1, GCN V2)
 
     [Theory]
     [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound)]
@@ -227,7 +210,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound)]
     [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound)]
     [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound)]
-    public void SoundManager_EvilHopHost_MatchesLegacyParity_ForAddHeaderCompleteDataAndRemove(
+    public void SoundManager_EvilHopHost_SupportsAddHeaderCompleteDataAndRemove(
         GameVersion game,
         Platform platform,
         AssetType soundType)
@@ -241,7 +224,6 @@ public class TableAndSoundEvilHopHostTests : IDisposable
             _ => throw new NotSupportedException()
         };
 
-        // 1. EvilHop-backed archive (auto-creates EvilHop SoundInfoAsset via TableAssetManager)
         var evilArchive = CreateArchive(game, platform);
         int evilSram = evilArchive.GetOrCreateLayerOfType(LayerType.SRAM);
         var evilSound = new AssetSound("test_snd_01", soundType, game, platform, (byte[])rawSound.Clone());
@@ -262,64 +244,36 @@ public class TableAndSoundEvilHopHostTests : IDisposable
 
         byte[] evilHeader = evilArchive.SoundManager.GetHeaderFromSoundInfo(evilSound.assetID, soundType);
         byte[] evilComplete = evilArchive.SoundManager.GetCompleteSoundData(evilSound.assetID, soundType, evilSound.Data);
+        Assert.NotEmpty(evilHeader);
+        Assert.NotEmpty(evilComplete);
 
-        // 2. Legacy-backed archive for parity comparison
-        var legacyArchive = CreateArchive(game, platform);
-        int legacySram = legacyArchive.GetOrCreateLayerOfType(LayerType.SRAM);
-        int legacySndiLayer = legacyArchive.GetOrCreateLayerOfType(LayerType.SoundTable);
-        Asset legacySndi = (game, platform) switch
-        {
-            (_, Platform.PlayStation2) => new AssetSNDI_PS2("sound_info"),
-            (_, Platform.Xbox) => new AssetSNDI_XBOX("sound_info"),
-            (GameVersion.Incredibles, Platform.GameCube) => new AssetSNDI_GCN_V2("sound_info"),
-            _ => new AssetSNDI_GCN_V1("sound_info")
-        };
-        legacySndi.SetGame(game);
-        legacyArchive.AddNewAsset(legacySndi, legacySndiLayer);
-
-        var legacySound = new AssetSound("test_snd_01", soundType, game, platform, (byte[])rawSound.Clone());
-        legacyArchive.AddNewAsset(legacySound, legacySram);
-        legacyArchive.SoundManager.AddToSoundInfo(legacySound);
-
-        byte[] legacyHeader = legacyArchive.SoundManager.GetHeaderFromSoundInfo(legacySound.assetID, soundType);
-        byte[] legacyComplete = legacyArchive.SoundManager.GetCompleteSoundData(legacySound.assetID, soundType, legacySound.Data);
-
-        // Verify byte parity between EvilHop and legacy SoundManager outputs.
-        Assert.Equal(legacySound.Data, evilSound.Data);
-        Assert.Equal(legacyHeader, evilHeader);
-        Assert.Equal(legacyComplete, evilComplete);
-
-        // Add a JAW entry (EvilHop-backed where Typed, legacy fallback otherwise) and verify RemoveFromSoundInfo removes both SNDI and JAW entries and notifies both.
-        SoundEditorCoordinator.ApplyJawData(evilArchive.TableManager, evilSound, [1, 2, 3, 4]);
-        AssetHost evilJawHost = evilArchive.TableManager.GetJAWHost(create: false);
-        Assert.NotNull(evilJawHost);
+        // Add a JAW entry where JawDataTable is Typed in EvilHop and verify RemoveFromSoundInfo removes both SNDI and JAW entries and notifies both.
         bool expectEvilHopJaw = AssetSupport.Of(AssetType.JawDataTable, game) == SupportState.Typed;
-        Assert.Equal(expectEvilHopJaw, evilJawHost.IsEvilHopBacked);
+        AssetHost? evilJawHost = null;
+        int jawNotifications = 0;
         if (expectEvilHopJaw)
         {
+            SoundEditorCoordinator.ApplyJawData(evilArchive.TableManager, evilSound, [1, 2, 3, 4]);
+            evilJawHost = evilArchive.TableManager.GetJAWHost(create: false);
+            Assert.NotNull(evilJawHost);
+            Assert.True(evilJawHost.IsEvilHopBacked);
             var evilJaw = Assert.IsType<JawDataTableAsset>(evilJawHost.EvilHopAsset);
             Assert.Single(evilJaw.Entries);
-        }
-        else
-        {
-            var legacyJaw = Assert.IsType<AssetJAW>(evilJawHost.LegacyAsset);
-            Assert.Single(legacyJaw.Entries);
-        }
 
-        int jawNotifications = 0;
-        evilJawHost.AssetPropertyChanged += hard =>
-        {
-            Assert.False(hard);
-            jawNotifications++;
-        };
+            evilJawHost.AssetPropertyChanged += hard =>
+            {
+                Assert.False(hard);
+                jawNotifications++;
+            };
+        }
 
         evilArchive.SoundManager.RemoveFromSoundInfo(evilSound.assetID, soundType);
         Assert.Equal(2, evilNotifications);
-        Assert.Equal(1, jawNotifications);
         if (expectEvilHopJaw)
-            Assert.Empty(((JawDataTableAsset)evilJawHost.EvilHopAsset).Entries);
-        else
-            Assert.Empty(((AssetJAW)evilJawHost.LegacyAsset).Entries);
+        {
+            Assert.Equal(1, jawNotifications);
+            Assert.Empty(((JawDataTableAsset)evilJawHost!.EvilHopAsset).Entries);
+        }
         Assert.Throws<Exception>(() => evilArchive.SoundManager.GetHeaderFromSoundInfo(evilSound.assetID, soundType));
     }
 
@@ -429,56 +383,16 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.Equal(expectedFlags, added.Flags.Value);
     }
 
-    [Fact]
-    public void ArchiveTransformer_MakePiptVcolors_PreservesLegacyAssetPiptFallbackAndNotifies()
-    {
-        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
-        int layer = archive.AddLayer(LayerType.Default);
-
-        var legacyPipt = new AssetPIPT("legacy_pipt");
-        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), layer);
-        AssetHost piptHost = archive.GetHost(legacyPipt.assetID);
-
-        int notifications = 0;
-        piptHost.AssetPropertyChanged += hard =>
-        {
-            Assert.False(hard);
-            notifications++;
-        };
-
-        var model = new AssetMODL("legacy_vcolor_modl", []);
-        archive.Transformer.MakePiptVcolors([model]);
-
-        Assert.Equal(1, notifications);
-        Assert.Single(legacyPipt.Entries);
-        Assert.Equal(model.assetID, (uint)legacyPipt.Entries[0].Model);
-        Assert.Equal(LightingMode.Prelight, legacyPipt.Entries[0].LightingMode);
-    }
-
     #endregion
 
-    #region ModelTableControllers (EvilHop + Legacy)
+    #region ModelTableControllers (EvilHop)
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ModelTableControllers_CrudAndNotify_WorkOnEvilHopAndLegacyHosts(bool useEvilHop)
+    [Fact]
+    public void ModelTableControllers_CrudAndNotify_WorkOnEvilHopHosts()
     {
         var archive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
-        int layer = archive.AddLayer(LayerType.Default);
+        archive.AddLayer(LayerType.Default);
         const uint modelId = 0x12345678u;
-
-        if (!useEvilHop)
-        {
-            var p = new AssetPIPT("legacy_pipt"); p.SetGame(GameVersion.Incredibles);
-            var l = new AssetLODT("legacy_lodt"); l.SetGame(GameVersion.Incredibles);
-            var c = new AssetCOLL("legacy_coll"); c.SetGame(GameVersion.Incredibles);
-            var s = new AssetSHDW("legacy_shdw"); s.SetGame(GameVersion.Incredibles);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(p, archive.Platform), layer);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(l, archive.Platform), layer);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(c, archive.Platform), layer);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(s, archive.Platform), layer);
-        }
 
         // PIPT
         var piptAccess = new TableManagerPiptAccess(() => archive.TableManager);
@@ -486,7 +400,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         var piptState = piptController.CreateEntry(modelId, GameVersion.Incredibles);
         Assert.Equal(1, piptState.TotalCount);
         AssetHost piptHost = archive.TableManager.GetPIPTHost(false);
-        Assert.Equal(useEvilHop, piptHost.IsEvilHopBacked);
+        Assert.True(piptHost.IsEvilHopBacked);
 
         int piptNotifications = 0;
         piptHost.AssetPropertyChanged += _ => piptNotifications++;
@@ -517,7 +431,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.True(lodtState.HasEntry);
         Assert.Equal(250f, (float)lodtState.Entry.MaxDistance);
         AssetHost lodtHost = archive.TableManager.GetLODTHost(false);
-        Assert.Equal(useEvilHop, lodtHost.IsEvilHopBacked);
+        Assert.True(lodtHost.IsEvilHopBacked);
         int lodtNotifications = 0;
         lodtHost.AssetPropertyChanged += _ => lodtNotifications++;
         lodtState.Entry.MaxDistance = 500f;
@@ -533,7 +447,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         var collState = collController.ToggleCreateOrRemove(modelId, () => new EntryCOLL { Model = modelId, CollisionModel = 0x2222u });
         Assert.True(collState.HasEntry);
         AssetHost collHost = archive.TableManager.GetCOLLHost(false);
-        Assert.Equal(useEvilHop, collHost.IsEvilHopBacked);
+        Assert.True(collHost.IsEvilHopBacked);
         int collNotifications = 0;
         collHost.AssetPropertyChanged += _ => collNotifications++;
         var importResult = collController.ApplyImportedCollisionModel(modelId, 0x3333u);
@@ -544,20 +458,14 @@ public class TableAndSoundEvilHopHostTests : IDisposable
 
         // SHDW (SimpleShadowTable is Typed in BFBB)
         var shdwArchive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
-        int shdwLayer = shdwArchive.AddLayer(LayerType.Default);
-        if (!useEvilHop)
-        {
-            var s = new AssetSHDW("legacy_shdw");
-            s.SetGame(GameVersion.BFBB);
-            shdwArchive.AddNewAssetHost(AssetHost.FromLegacy(s, shdwArchive.Platform), shdwLayer);
-        }
+        shdwArchive.AddLayer(LayerType.Default);
 
         var shdwAccess = new TableManagerShdwAccess(() => shdwArchive.TableManager);
         var shdwController = new SingleEntryTableController<EntrySHDW>(shdwAccess);
         var shdwState = shdwController.ToggleCreateOrRemove(modelId, () => new EntrySHDW { Model = modelId, ShadowModel = 0x4444u, Unknown = 7 });
         Assert.True(shdwState.HasEntry);
         AssetHost shdwHost = shdwArchive.TableManager.GetSHDWHost(false);
-        Assert.Equal(useEvilHop, shdwHost.IsEvilHopBacked);
+        Assert.True(shdwHost.IsEvilHopBacked);
         int shdwNotifications = 0;
         shdwHost.AssetPropertyChanged += _ => shdwNotifications++;
         shdwState.Entry.ShadowModel = 0x5555u;
@@ -1077,27 +985,32 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         evilArchive.AddNewAsset(evilSound, evilSram);
         evilArchive.SoundManager.AddToSoundInfo(evilSound);
 
-        var legacyArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
-        int legacySram = legacyArchive.GetOrCreateLayerOfType(LayerType.SRAM);
-        int legacySndiLayer = legacyArchive.GetOrCreateLayerOfType(LayerType.SoundTable);
-        var legacySndi = new AssetSNDI_PS2("sound_info");
-        legacySndi.SetGame(GameVersion.BFBB);
-        legacyArchive.AddNewAsset(legacySndi, legacySndiLayer);
-        var legacySound = new AssetSound("edge_ps2", soundType, GameVersion.BFBB, Platform.PlayStation2, (byte[])rawVag.Clone());
-        legacyArchive.AddNewAsset(legacySound, legacySram);
-        legacyArchive.SoundManager.AddToSoundInfo(legacySound);
+        int alignedLen = (rawPayloadLength / 16) * 16;
+        int expectedLength = alignedLen == 0
+            ? 0
+            : (withLeadingNullBlock ? alignedLen : alignedLen + 16);
+        Assert.Equal(expectedLength, evilSound.Data.Length);
 
-        Assert.Equal(legacySound.Data, evilSound.Data);
-        Assert.Equal(
-            legacyArchive.SoundManager.GetHeaderFromSoundInfo(legacySound.assetID, soundType),
-            evilArchive.SoundManager.GetHeaderFromSoundInfo(evilSound.assetID, soundType));
-        Assert.Equal(
-            legacyArchive.SoundManager.GetCompleteSoundData(legacySound.assetID, soundType, legacySound.Data),
-            evilArchive.SoundManager.GetCompleteSoundData(evilSound.assetID, soundType, evilSound.Data));
+        if (expectedLength >= 16)
+        {
+            for (int i = 0; i < 16; i++)
+                Assert.Equal((byte)0, evilSound.Data[i]);
+        }
+
+        if (soundType == AssetType.StreamingSound)
+        {
+            for (int block = 0; block < evilSound.Data.Length / 16; block++)
+                Assert.Equal((byte)0, evilSound.Data[(block * 16) + 1]);
+        }
+
+        byte[] header = evilArchive.SoundManager.GetHeaderFromSoundInfo(evilSound.assetID, soundType);
+        byte[] complete = evilArchive.SoundManager.GetCompleteSoundData(evilSound.assetID, soundType, evilSound.Data);
+        Assert.Equal(Ps2AdpcmHelper.StructSize, header.Length);
+        Assert.Equal(Ps2AdpcmHelper.StructSize + evilSound.Data.Length, complete.Length);
     }
 
     [Fact]
-    public void EvilHopSoundInfoAdapter_GcnV1MinimalPayloadAndXboxAdpcm_MatchLegacyByteForByte()
+    public void EvilHopSoundInfoAdapter_GcnV1MinimalPayloadAndXboxAdpcm_RoundTripCleanly()
     {
         // GCN V1 with minimal 4-byte payload (EntrySoundInfo_GCN_V1(reader) reads 0x60 header + 4-byte Sound field)
         byte[] gcnMinimal = BuildSyntheticDspSound(payload: [0xDE, 0xAD, 0xBE, 0xEF]);
@@ -1107,18 +1020,8 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         var evilGcnSound = new AssetSound("gcn_min", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])gcnMinimal.Clone());
         evilGcnArchive.ImportSoundHosts([evilGcnSound], forceOverwrite: true);
         Assert.Equal([0xDE, 0xAD, 0xBE, 0xEF], evilGcnSound.Data);
-
-        var legacyGcnArchive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
-        var legacyGcnSndi = new AssetSNDI_GCN_V1("sound_info");
-        legacyGcnSndi.SetGame(GameVersion.BFBB);
-        legacyGcnArchive.AddNewAsset(legacyGcnSndi, legacyGcnArchive.GetOrCreateLayerOfType(LayerType.SoundTable));
-        var legacyGcnSound = new AssetSound("gcn_min", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])gcnMinimal.Clone());
-        legacyGcnArchive.ImportSoundHosts([legacyGcnSound], forceOverwrite: true);
-
-        Assert.Equal(legacyGcnSound.Data, evilGcnSound.Data);
-        Assert.Equal(
-            legacyGcnArchive.SoundManager.GetHeaderFromSoundInfo(legacyGcnSound.assetID, AssetType.Sound),
-            evilGcnArchive.SoundManager.GetHeaderFromSoundInfo(evilGcnSound.assetID, AssetType.Sound));
+        byte[] gcnHeader = evilGcnArchive.SoundManager.GetHeaderFromSoundInfo(evilGcnSound.assetID, AssetType.Sound);
+        Assert.Equal(0x60, gcnHeader.Length);
 
         // Xbox ADPCM (fmtLength == 0x14)
         byte[] xboxAdpcm = BuildSyntheticXboxWav(formatTag: (short)XboxFormat.XboxADPCM, sampleRate: 22050, payload: [0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
@@ -1126,18 +1029,9 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         var evilXboxArchive = CreateArchive(GameVersion.BFBB, Platform.Xbox);
         var evilXboxSound = new AssetSound("xbox_adpcm", AssetType.Sound, GameVersion.BFBB, Platform.Xbox, (byte[])xboxAdpcm.Clone());
         evilXboxArchive.ImportSoundHosts([evilXboxSound], forceOverwrite: true);
-
-        var legacyXboxArchive = CreateArchive(GameVersion.BFBB, Platform.Xbox);
-        var legacyXboxSndi = new AssetSNDI_XBOX("sound_info");
-        legacyXboxSndi.SetGame(GameVersion.BFBB);
-        legacyXboxArchive.AddNewAsset(legacyXboxSndi, legacyXboxArchive.GetOrCreateLayerOfType(LayerType.SoundTable));
-        var legacyXboxSound = new AssetSound("xbox_adpcm", AssetType.Sound, GameVersion.BFBB, Platform.Xbox, (byte[])xboxAdpcm.Clone());
-        legacyXboxArchive.ImportSoundHosts([legacyXboxSound], forceOverwrite: true);
-
-        Assert.Equal(legacyXboxSound.Data, evilXboxSound.Data);
-        Assert.Equal(
-            legacyXboxArchive.SoundManager.GetHeaderFromSoundInfo(legacyXboxSound.assetID, AssetType.Sound),
-            evilXboxArchive.SoundManager.GetHeaderFromSoundInfo(evilXboxSound.assetID, AssetType.Sound));
+        Assert.Equal([0x10, 0x20, 0x30, 0x40, 0x50, 0x60], evilXboxSound.Data);
+        byte[] xboxComplete = evilXboxArchive.SoundManager.GetCompleteSoundData(evilXboxSound.assetID, AssetType.Sound, evilXboxSound.Data);
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(xboxComplete, 0, 4));
     }
 
     [Fact]
@@ -1620,100 +1514,23 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         Assert.Empty(replacementSndi.Effects);
     }
 
-    [Fact]
-    public void SoundManagerBatch_OverwriteSameIdLegacySndiMidBatchAndAfterLastSound_UsesLiveLegacyHostOnly()
-    {
-        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
-        int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
-        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-
-        var initialLegacySndi = new AssetSNDI_GCN_V1("sound_info");
-        initialLegacySndi.SetGame(GameVersion.BFBB);
-        AssetHost initialLegacyHost = AssetHost.FromLegacy(initialLegacySndi, Platform.GameCube);
-        archive.AddNewAssetHost(initialLegacyHost, sndiLayer);
-        int oldNotifications = 0;
-        initialLegacyHost.AssetPropertyChanged += _ => oldNotifications++;
-
-        var replacementLegacySndi = new AssetSNDI_GCN_V1("sound_info") { assetID = initialLegacySndi.assetID };
-        replacementLegacySndi.SetGame(GameVersion.BFBB);
-        AssetHost replacementLegacyHost = AssetHost.FromLegacy(replacementLegacySndi, Platform.GameCube);
-        int replacementNotifications = 0;
-        replacementLegacyHost.AssetPropertyChanged += hard =>
-        {
-            Assert.False(hard);
-            replacementNotifications++;
-        };
-
-        byte[] beforeDsp = BuildSyntheticDspSound(sampleRate: 22050, payload: [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]);
-        byte[] afterDsp = BuildSyntheticDspSound(sampleRate: 32000, payload: [0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98]);
-
-        var soundBefore = new AssetSound("leg_before", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])beforeDsp.Clone()) { assetID = 0x10000001u };
-        var soundAfter = new AssetSound("leg_after", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, (byte[])afterDsp.Clone()) { assetID = 0x20000002u };
-        archive.AddNewAsset(soundBefore, sram);
-        archive.AddNewAsset(soundAfter, sram);
-
-        using (archive.SoundManager.BeginSoundInfoBatch())
-        {
-            archive.SoundManager.AddToSoundInfo(soundBefore);
-            archive.RemoveAsset(initialLegacySndi.assetID);
-            archive.AddNewAssetHost(replacementLegacyHost, sndiLayer);
-            archive.SoundManager.AddToSoundInfo(soundAfter);
-        }
-
-        Assert.Equal(0, oldNotifications);
-        Assert.Equal(1, replacementNotifications);
-        Assert.False(replacementLegacyHost.IsEvilHopBacked);
-        Assert.Same(replacementLegacyHost, archive.TableManager.GetSNDIHost(create: false));
-        Assert.Equal(afterDsp, archive.SoundManager.GetCompleteSoundData(soundAfter.assetID, soundAfter.assetType, soundAfter.Data));
-
-        // Now verify replacing a legacy SNDI after the last sound in a batch does not notify the removed host.
-        var finalLegacySndi = new AssetSNDI_GCN_V1("sound_info") { assetID = initialLegacySndi.assetID };
-        finalLegacySndi.SetGame(GameVersion.BFBB);
-        AssetHost finalLegacyHost = AssetHost.FromLegacy(finalLegacySndi, Platform.GameCube);
-        int finalNotifications = 0;
-        finalLegacyHost.AssetPropertyChanged += _ => finalNotifications++;
-
-        var soundThird = new AssetSound("leg_third", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, BuildSyntheticDspSound()) { assetID = 0x30000003u };
-        archive.AddNewAsset(soundThird, sram);
-
-        using (archive.SoundManager.BeginSoundInfoBatch())
-        {
-            archive.SoundManager.AddToSoundInfo(soundThird);
-            archive.RemoveAsset(replacementLegacySndi.assetID);
-            archive.AddNewAssetHost(finalLegacyHost, sndiLayer);
-        }
-
-        Assert.Equal(1, replacementNotifications);
-        Assert.Equal(0, finalNotifications);
-        Assert.Same(finalLegacyHost, archive.TableManager.GetSNDIHost(create: false));
-    }
-
     #endregion
 
     #region SoundHeaderIndex Parity, Precedence & Allocation Invariants
 
     [Theory]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.Sound, true, (short)XboxFormat.PCM)]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.StreamingSound, true, (short)XboxFormat.XboxADPCM)]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.Sound, false, (short)XboxFormat.PCM)]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.StreamingSound, false, (short)XboxFormat.XboxADPCM)]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound, true, 0)]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.StreamingSound, true, 0)]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound, false, 0)]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.StreamingSound, false, 0)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.Sound, true, 0)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound, true, 0)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.Sound, false, 0)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound, false, 0)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound, true, 0)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound, true, 0)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound, false, 0)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound, false, 0)]
-    public void SoundHeaderIndex_MatchesSingleSoundCompleteData_AcrossAllPlatformsAndLegacySndi(
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.Sound, (short)XboxFormat.PCM)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, AssetType.StreamingSound, (short)XboxFormat.XboxADPCM)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.Sound, 0)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, AssetType.StreamingSound, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.Sound, 0)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, AssetType.StreamingSound, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.Sound, 0)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, AssetType.StreamingSound, 0)]
+    public void SoundHeaderIndex_MatchesSingleSoundCompleteData_AcrossAllPlatforms(
         GameVersion game,
         Platform platform,
         AssetType soundType,
-        bool useEvilHop,
         short xboxFormatTag)
     {
         byte[] rawSound = (game, platform) switch
@@ -1727,20 +1544,6 @@ public class TableAndSoundEvilHopHostTests : IDisposable
 
         var archive = CreateArchive(game, platform);
         int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-
-        if (!useEvilHop)
-        {
-            int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
-            Asset legacySndi = (game, platform) switch
-            {
-                (_, Platform.PlayStation2) => new AssetSNDI_PS2("sound_info"),
-                (_, Platform.Xbox) => new AssetSNDI_XBOX("sound_info"),
-                (GameVersion.Incredibles, Platform.GameCube) => new AssetSNDI_GCN_V2("sound_info"),
-                _ => new AssetSNDI_GCN_V1("sound_info")
-            };
-            legacySndi.SetGame(game);
-            archive.AddNewAsset(legacySndi, sndiLayer);
-        }
 
         var sound = new AssetSound("idx_parity_snd", soundType, game, platform, (byte[])rawSound.Clone());
         archive.AddNewAsset(sound, sram);
@@ -1944,30 +1747,11 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         GameVersion game,
         Platform platform,
         int soundCount,
-        int extraNonSoundHosts = 0,
-        bool useLegacySndiAndJaw = false)
+        int extraNonSoundHosts = 0)
     {
         var archive = CreateArchive(game, platform);
         int defaultLayer = archive.AddLayer(LayerType.Default);
         int soundLayer = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-
-        if (useLegacySndiAndJaw)
-        {
-            int sndiLayer = archive.GetOrCreateLayerOfType(LayerType.SoundTable);
-            Asset legacySndi = (game, platform) switch
-            {
-                (_, Platform.PlayStation2) => new AssetSNDI_PS2("sound_info"),
-                (_, Platform.Xbox) => new AssetSNDI_XBOX("sound_info"),
-                (GameVersion.Incredibles, Platform.GameCube) => new AssetSNDI_GCN_V2("sound_info"),
-                _ => new AssetSNDI_GCN_V1("sound_info")
-            };
-            legacySndi.SetGame(game);
-            archive.AddNewAsset(legacySndi, sndiLayer);
-
-            var legacyJaw = new AssetJAW("jaw_data");
-            legacyJaw.SetGame(game);
-            archive.AddNewAsset(legacyJaw, defaultLayer);
-        }
 
         for (int i = 0; i < extraNonSoundHosts; i++)
         {
@@ -1992,26 +1776,22 @@ public class TableAndSoundEvilHopHostTests : IDisposable
             }
         }
 
-        AssetHost jawHost = archive.TableManager.GetJAWHost(create: true);
-        if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+        if (AssetSupport.Of(AssetType.JawDataTable, game) == SupportState.Typed)
         {
-            for (int i = 0; i < sounds.Count; i++)
+            AssetHost jawHost = archive.TableManager.GetJAWHost(create: true);
+            if (jawHost != null && jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
             {
-                var entry = new JawDataTableAsset.Entry
+                for (int i = 0; i < sounds.Count; i++)
                 {
-                    SoundId = new AssetId(sounds[i].Id)
-                };
-                entry.JawData.Add((byte)(i & 0xFF));
-                entry.JawData.Add((byte)((i + 1) & 0xFF));
-                evilJaw.Entries.Add(entry);
+                    var entry = new JawDataTableAsset.Entry
+                    {
+                        SoundId = new AssetId(sounds[i].Id)
+                    };
+                    entry.JawData.Add((byte)(i & 0xFF));
+                    entry.JawData.Add((byte)((i + 1) & 0xFF));
+                    evilJaw.Entries.Add(entry);
+                }
             }
-        }
-        else if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
-        {
-            var entries = new EntryJAW[sounds.Count];
-            for (int i = 0; i < sounds.Count; i++)
-                entries[i] = new EntryJAW(sounds[i].Id, [(byte)(i & 0xFF), (byte)((i + 1) & 0xFF)]);
-            legacyJaw.Entries = entries;
         }
 
         return (archive, sounds, soundLayer);
@@ -2057,42 +1837,28 @@ public class TableAndSoundEvilHopHostTests : IDisposable
 
         AssetHost expectedJawHost = expectedArchive.TableManager.GetJAWHost(create: false);
         AssetHost actualJawHost = actualArchive.TableManager.GetJAWHost(create: false);
-        Assert.NotNull(expectedJawHost);
-        Assert.NotNull(actualJawHost);
-
-        if (expectedJawHost.TryGetEvilHopAsset(out JawDataTableAsset expectedJaw))
+        if (expectedJawHost != null && expectedJawHost.TryGetEvilHopAsset(out JawDataTableAsset expectedJaw))
         {
+            Assert.NotNull(actualJawHost);
             var actualJaw = Assert.IsType<JawDataTableAsset>(actualJawHost.EvilHopAsset);
             Assert.Equal(
                 expectedJaw.Entries.Select(e => e.SoundId.Value).ToArray(),
                 actualJaw.Entries.Select(e => e.SoundId.Value).ToArray());
         }
-        else if (expectedJawHost.TryGetLegacyAsset(out AssetJAW expectedLegacyJaw))
-        {
-            var actualLegacyJaw = Assert.IsType<AssetJAW>(actualJawHost.LegacyAsset);
-            Assert.Equal(
-                expectedLegacyJaw.Entries.Select(e => (uint)e.Sound).ToArray(),
-                actualLegacyJaw.Entries.Select(e => (uint)e.Sound).ToArray());
-        }
     }
 
     [Theory]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, false)]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, false)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, false)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, false)]
-    [InlineData(GameVersion.BFBB, Platform.PlayStation2, true)]
-    [InlineData(GameVersion.BFBB, Platform.Xbox, true)]
-    [InlineData(GameVersion.BFBB, Platform.GameCube, true)]
-    [InlineData(GameVersion.Incredibles, Platform.GameCube, true)]
-    public void Archive_RemoveAssets_MatchesSequentialRemoveAssetParity_AcrossPlatformsAndLegacyHosts(
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2)]
+    [InlineData(GameVersion.BFBB, Platform.Xbox)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube)]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube)]
+    public void Archive_RemoveAssets_MatchesSequentialRemoveAssetParity_AcrossPlatforms(
         GameVersion game,
-        Platform platform,
-        bool useLegacy)
+        Platform platform)
     {
         const int totalSounds = 24;
-        var (sequentialArchive, seqSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds, useLegacySndiAndJaw: useLegacy);
-        var (batchedArchive, batchSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds, useLegacySndiAndJaw: useLegacy);
+        var (sequentialArchive, seqSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds);
+        var (batchedArchive, batchSounds, _) = CreateArchiveWithSoundsAndJaw(game, platform, totalSounds);
 
         // Remove an interleaved subset (mix of effects and streams) in non-sorted order.
         var idsToRemove = seqSounds
@@ -2111,12 +1877,14 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         int sndiNotifications = 0;
         int jawNotifications = 0;
         batchSndiHost.AssetPropertyChanged += hard => { Assert.False(hard); sndiNotifications++; };
-        batchJawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
+        if (batchJawHost != null)
+            batchJawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
 
         batchedArchive.RemoveAssets(idsToRemove);
 
         Assert.Equal(1, sndiNotifications);
-        Assert.Equal(1, jawNotifications);
+        if (batchJawHost != null)
+            Assert.Equal(1, jawNotifications);
         AssertSoundAndJawStateEqual(sequentialArchive, batchedArchive, surviving);
     }
 
@@ -2161,12 +1929,14 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         int sndiNotifications = 0;
         int jawNotifications = 0;
         batchSndiHost.AssetPropertyChanged += _ => sndiNotifications++;
-        batchJawHost.AssetPropertyChanged += _ => jawNotifications++;
+        if (batchJawHost != null)
+            batchJawHost.AssetPropertyChanged += _ => jawNotifications++;
 
         batchedArchive.RemoveLayer(batchLayer);
 
         Assert.Equal(1, sndiNotifications);
-        Assert.Equal(1, jawNotifications);
+        if (batchJawHost != null)
+            Assert.Equal(1, jawNotifications);
         AssertSoundAndJawStateEqual(sequentialArchive, batchedArchive, surviving);
     }
 
@@ -2272,7 +2042,8 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         int sndiNotifications = 0;
         int jawNotifications = 0;
         sndiHost.AssetPropertyChanged += hard => { Assert.False(hard); sndiNotifications++; };
-        jawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
+        if (jawHost != null)
+            jawHost.AssetPropertyChanged += hard => { Assert.False(hard); jawNotifications++; };
 
         // Overwrite the first 4 sounds with updated sample rates.
         var overwrittenIds = new HashSet<uint>();
@@ -2293,22 +2064,18 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         archive.ImportSoundHosts(replacements, forceOverwrite: true);
 
         Assert.Equal(1, sndiNotifications);
-        Assert.Equal(1, jawNotifications);
+        if (jawHost != null)
+            Assert.Equal(1, jawNotifications);
 
         // All 8 sounds must still have valid headers in SNDI, and the 4 overwritten ones must reflect the new data.
         foreach (var (id, type) in sounds)
             Assert.NotEmpty(archive.SoundManager.GetHeaderFromSoundInfo(id, type));
 
         // Stale JAW entries for the 4 overwritten sounds must be removed; the 4 untouched sounds keep their JAW entries.
-        if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+        if (jawHost != null && jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
         {
             Assert.Equal(4, evilJaw.Entries.Count);
             Assert.All(evilJaw.Entries, e => Assert.DoesNotContain(e.SoundId.Value, overwrittenIds));
-        }
-        else if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
-        {
-            Assert.Equal(4, legacyJaw.Entries.Length);
-            Assert.All(legacyJaw.Entries, e => Assert.DoesNotContain((uint)e.Sound, overwrittenIds));
         }
     }
 

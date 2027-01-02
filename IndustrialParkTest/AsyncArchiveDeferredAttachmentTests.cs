@@ -1,4 +1,6 @@
+using EvilHop.Assets;
 using IndustrialPark;
+using Asset = IndustrialPark.Assets.Asset;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -280,13 +282,15 @@ public class AsyncArchiveDeferredAttachmentTests
             {
                 Attach = marker.assetID
             };
-            var lodt = new AssetLODT("TEST_LODT")
+            var lodt = new LODTableAsset
             {
-                Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = 0x99AABBCC, MaxDistance = 250f }]
+                Id = new AssetId(BKDRHash.Calculate("TEST_LODT")),
+                Name = "TEST_LODT"
             };
+            lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x99AABBCC), NoRenderDistance = 250f });
             source.AddNewAsset(marker, defaultLayer);
             source.AddNewAsset(sfx, defaultLayer);
-            source.AddNewAsset(lodt, defaultLayer);
+            source.AddNewAssetHost(AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube), defaultLayer);
         }
 
         if (includeJspInfo)

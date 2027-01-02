@@ -126,9 +126,6 @@ public class ArchiveSubscriber
                 case AssetTPIK tpik:
                     tpik.RegisterGlobalEntries();
                     break;
-                case AssetLODT lodt:
-                    lodt.RegisterGlobalEntries();
-                    break;
             }
         });
 

@@ -157,15 +157,6 @@ public class SceneStateFogAndSettingsTests
         renderer.Assets.AddModelAdapter(modelA);
         renderer.Assets.AddModelAdapter(modelB);
 
-        var legacyMinf = (AssetMINF)RuntimeHelpers.GetUninitializedObject(typeof(AssetMINF));
-        legacyMinf.assetID = 0x72000010u;
-        legacyMinf.References =
-        [
-            new MinfReference { Model = modelA.AssetID },
-            new MinfReference { Model = modelB.AssetID }
-        ];
-        IModelResourceAdapter legacyAdapter = new MinfModelResourceAdapter(legacyMinf);
-
         var evilMinf = new ModelInfoAsset
         {
             Id = new AssetId(0x72000011u),
@@ -178,28 +169,18 @@ public class SceneStateFogAndSettingsTests
             evilMinf);
 
         // DrawOnlyFirstMinf == false (default): draws and resolves passes for both references.
-        legacyAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
+        evilAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
         Assert.Equal(1, modelA.DrawCalls);
         Assert.Equal(1, modelB.DrawCalls);
-        Assert.Equal((1UL << 1) | (1UL << 2), legacyAdapter.GetDrawPasses(renderer));
-
-        evilAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
-        Assert.Equal(2, modelA.DrawCalls);
-        Assert.Equal(2, modelB.DrawCalls);
         Assert.Equal((1UL << 1) | (1UL << 2), evilAdapter.GetDrawPasses(renderer));
 
         // DrawOnlyFirstMinf == true: draws and resolves passes for only the first reference without affecting other instances.
         sceneState.DrawOnlyFirstMinf = true;
         Assert.False(otherSceneState.DrawOnlyFirstMinf);
 
-        legacyAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
-        Assert.Equal(3, modelA.DrawCalls);
-        Assert.Equal(2, modelB.DrawCalls);
-        Assert.Equal(1UL << 1, legacyAdapter.GetDrawPasses(renderer));
-
         evilAdapter.Draw(renderer, Matrix.Identity, Vector4.One, Vector3.Zero, isSelected: false);
-        Assert.Equal(4, modelA.DrawCalls);
-        Assert.Equal(2, modelB.DrawCalls);
+        Assert.Equal(2, modelA.DrawCalls);
+        Assert.Equal(1, modelB.DrawCalls);
         Assert.Equal(1UL << 1, evilAdapter.GetDrawPasses(renderer));
     }
 
@@ -283,9 +264,8 @@ public class SceneStateFogAndSettingsTests
             Assert.Null(dontRenderProp);
         }
 
-        // 2. Legacy static settings removed from AssetMINF and AssetCAM.
-        Assert.Null(typeof(AssetMINF).GetField("drawOnlyFirst", AllStatic));
-        Assert.Null(typeof(AssetMINF).GetProperty("drawOnlyFirst", AllStatic));
+        // 2. Legacy AssetMINF retired and legacy static settings removed from AssetCAM.
+        Assert.Null(typeof(SceneStateService).Assembly.GetType("IndustrialPark.Assets.AssetMINF"));
         Assert.Null(typeof(AssetCAM).GetField("CameraWidgetDrawMinDistance", AllStatic));
         Assert.Null(typeof(AssetCAM).GetProperty("CameraWidgetDrawMinDistance", AllStatic));
 

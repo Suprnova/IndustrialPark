@@ -28,14 +28,6 @@ public class ModelTableSyncCoordinatorTests
         return archive;
     }
 
-    private static AssetHost AddLegacyTableHost(Archive archive, Asset tableAsset)
-    {
-        tableAsset.SetGame(archive.Game);
-        AssetHost host = AssetHost.FromLegacy(tableAsset, archive.Platform);
-        archive.AddNewAssetHost(host, 0);
-        return host;
-    }
-
     [Fact]
     public void Constructor_ThrowsOnNullArguments_AndIdentifiesTrackedTableTypes()
     {
@@ -55,15 +47,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.False(ModelTableSyncCoordinator.IsTrackedTableType(AssetType.SoundInfo));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Coordinator_TracksExistingAndAddedHosts_IgnoresNonTableHosts_AndForwardsPropertyChanges(bool useEvilHop)
+    [Fact]
+    public void Coordinator_TracksExistingAndAddedHosts_IgnoresNonTableHosts_AndForwardsPropertyChanges()
     {
         var archive = CreateHeadlessArchive();
-        AssetHost initialLodtHost = useEvilHop
-            ? archive.TableManager.GetLODTHost(create: true)
-            : AddLegacyTableHost(archive, new AssetLODT("initial_lodt"));
+        AssetHost initialLodtHost = archive.TableManager.GetLODTHost(create: true);
 
         var notifications = new List<AssetType>();
         using var coordinator = new ModelTableSyncCoordinator(archive, notifications.Add);
@@ -71,33 +59,21 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(1, coordinator.TrackedHostCount);
         Assert.Empty(notifications);
 
-        // Existing table host property change fires notification via dual-path wiring.
-        if (useEvilHop)
-            initialLodtHost.NotifyAssetChanged(true);
-        else
-            initialLodtHost.LegacyAsset.InvokePropertyChanged(true);
+        // Existing table host property change fires notification.
+        initialLodtHost.NotifyAssetChanged(true);
 
         Assert.Equal([AssetType.LODTable], notifications);
 
         // Adding a non-tracked host does not track or notify.
-        var jaw = new AssetJAW("ignored_jaw");
-        jaw.SetGame(archive.Game);
-        AssetHost jawHost = AssetHost.FromLegacy(jaw, archive.Platform);
-        archive.AddNewAssetHost(jawHost, 0);
-        jawHost.LegacyAsset.InvokePropertyChanged(true);
+        AssetHost jawHost = archive.TableManager.GetJAWHost(create: true);
+        jawHost.NotifyAssetChanged(true);
         Assert.Equal(1, coordinator.TrackedHostCount);
         Assert.Equal([AssetType.LODTable], notifications);
 
         // Adding PIPT, COLL, SHDW hosts tracks them and notifies on add and property change.
-        AssetHost piptHost = useEvilHop
-            ? archive.TableManager.GetPIPTHost(create: true)
-            : AddLegacyTableHost(archive, new AssetPIPT("added_pipt"));
-        AssetHost collHost = useEvilHop
-            ? archive.TableManager.GetCOLLHost(create: true)
-            : AddLegacyTableHost(archive, new AssetCOLL("added_coll"));
-        AssetHost shdwHost = useEvilHop
-            ? archive.TableManager.GetSHDWHost(create: true)
-            : AddLegacyTableHost(archive, new AssetSHDW("added_shdw"));
+        AssetHost piptHost = archive.TableManager.GetPIPTHost(create: true);
+        AssetHost collHost = archive.TableManager.GetCOLLHost(create: true);
+        AssetHost shdwHost = archive.TableManager.GetSHDWHost(create: true);
 
         Assert.Equal(4, coordinator.TrackedHostCount);
         Assert.Equal(
@@ -105,18 +81,9 @@ public class ModelTableSyncCoordinatorTests
             notifications);
 
         notifications.Clear();
-        if (useEvilHop)
-        {
-            piptHost.NotifyAssetChanged(false);
-            collHost.NotifyAssetChanged(true);
-            shdwHost.NotifyAssetChanged(false);
-        }
-        else
-        {
-            piptHost.LegacyAsset.InvokePropertyChanged(false);
-            collHost.LegacyAsset.InvokePropertyChanged(true);
-            shdwHost.LegacyAsset.InvokePropertyChanged(false);
-        }
+        piptHost.NotifyAssetChanged(false);
+        collHost.NotifyAssetChanged(true);
+        shdwHost.NotifyAssetChanged(false);
 
         Assert.Equal([AssetType.PipeInfoTable, AssetType.CollisionTable, AssetType.SimpleShadowTable], notifications);
 
@@ -127,10 +94,7 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal([AssetType.CollisionTable], notifications);
 
         notifications.Clear();
-        if (useEvilHop)
-            collHost.NotifyAssetChanged(true);
-        else
-            collHost.LegacyAsset.InvokePropertyChanged(true);
+        collHost.NotifyAssetChanged(true);
         Assert.Empty(notifications);
     }
 
@@ -159,37 +123,6 @@ public class ModelTableSyncCoordinatorTests
 
         // New host must be subscribed.
         replacedHost.NotifyAssetChanged(true);
-        Assert.Equal([AssetType.LODTable], notifications);
-    }
-
-    [Fact]
-    public void Coordinator_LegacyHostReplacement_RewiresAndDetachesOldLegacyAsset()
-    {
-        var archive = CreateHeadlessArchive();
-        var originalLegacy = new AssetLODT("legacy_lodt_replace");
-        AssetHost originalHost = AddLegacyTableHost(archive, originalLegacy);
-
-        var notifications = new List<AssetType>();
-        using var coordinator = new ModelTableSyncCoordinator(archive, notifications.Add);
-
-        var replacementLegacy = new AssetLODT("legacy_lodt_replace")
-        {
-            assetID = originalHost.AssetID
-        };
-        replacementLegacy.SetGame(archive.Game);
-        AssetHost replacementHost = AssetHost.FromLegacy(replacementLegacy, archive.Platform);
-        archive.AddNewAssetHost(replacementHost, 0);
-
-        Assert.Equal(1, coordinator.TrackedHostCount);
-        Assert.Contains(AssetType.LODTable, notifications);
-
-        // Old legacy asset must be unsubscribed.
-        notifications.Clear();
-        originalLegacy.InvokePropertyChanged(true);
-        Assert.Empty(notifications);
-
-        // Replacement legacy asset must be subscribed.
-        replacementLegacy.InvokePropertyChanged(true);
         Assert.Equal([AssetType.LODTable], notifications);
     }
 
@@ -244,15 +177,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal([AssetType.LODTable], notifications);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Coordinator_Dispose_UnsubscribesAllArchiveAndHostHandlers_AndIsIdempotent(bool useEvilHop)
+    [Fact]
+    public void Coordinator_Dispose_UnsubscribesAllArchiveAndHostHandlers_AndIsIdempotent()
     {
         var archive = CreateHeadlessArchive();
-        AssetHost piptHost = useEvilHop
-            ? archive.TableManager.GetPIPTHost(create: true)
-            : AddLegacyTableHost(archive, new AssetPIPT("pipt_dispose"));
+        AssetHost piptHost = archive.TableManager.GetPIPTHost(create: true);
 
         var notifications = new List<AssetType>();
         var coordinator = new ModelTableSyncCoordinator(archive, notifications.Add);
@@ -262,10 +191,7 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0, coordinator.TrackedHostCount);
 
         // No leaked callbacks on property changes, additions, replacements, or removals.
-        if (useEvilHop)
-            piptHost.NotifyAssetChanged(true);
-        else
-            piptHost.LegacyAsset.InvokePropertyChanged(true);
+        piptHost.NotifyAssetChanged(true);
 
         archive.TableManager.GetLODTHost(create: true);
         archive.RemoveAsset(piptHost.AssetID);
@@ -289,15 +215,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0, coordinator.TrackedHostCount);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_PiptController_ReloadsClampsAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_PiptController_ReloadsClampsAndPreventsStaleOverwrite()
     {
         const uint modelId = 0xAA110001u;
         var archive = CreateHeadlessArchive();
-        if (!useEvilHop)
-            AddLegacyTableHost(archive, new AssetPIPT("legacy_pipt"));
 
         var access = new TableManagerPiptAccess(() => archive.TableManager);
         var controller = new ModelPiptTableController(access);
@@ -324,7 +246,7 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0, reloadCount);
 
         AssetHost piptHost = archive.TableManager.GetPIPTHost(create: false);
-        Assert.Equal(useEvilHop, piptHost.IsEvilHopBacked);
+        Assert.True(piptHost.IsEvilHopBacked);
         byte[] oneEntrySnapshot = piptHost.ToAssetRecord().Data;
 
         // Self-initiated create of entry 1 (viewing index 1 of 2).
@@ -351,16 +273,9 @@ public class ModelTableSyncCoordinatorTests
         // External edit modifies SubObjectBits on the active table host.
         int reloadsBeforeExternal = reloadCount;
         AssetHost currentHost = archive.TableManager.GetPIPTHost(create: false);
-        if (currentHost.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
-        {
-            evilPipt.Entries[0].SubObjectBits = 77u;
-            currentHost.NotifyAssetChanged(true);
-        }
-        else if (currentHost.TryGetLegacyAsset(out AssetPIPT legacyPipt))
-        {
-            legacyPipt.Entries[0].SubObjectBits.FlagValueInt = 77u;
-            legacyPipt.InvokePropertyChanged(true);
-        }
+        Assert.True(currentHost.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt));
+        evilPipt.Entries[0].SubObjectBits = 77u;
+        currentHost.NotifyAssetChanged(true);
 
         Assert.Equal(reloadsBeforeExternal + 1, reloadCount);
         Assert.Equal(77u, lastState.CurrentEntry.SubObjectBits.FlagValueInt);
@@ -378,15 +293,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0x00030003u, persisted[0].PipeFlags);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_LodtController_ReloadsAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_LodtController_ReloadsAndPreventsStaleOverwrite()
     {
         const uint modelId = 0xBB220002u;
         var archive = CreateHeadlessArchive();
-        if (!useEvilHop)
-            AddLegacyTableHost(archive, new AssetLODT("legacy_lodt"));
 
         var access = new TableManagerLodtAccess(() => archive.TableManager);
         var controller = new SingleEntryTableController<EntryLODT>(access);
@@ -420,7 +331,7 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0, reloadCount);
 
         AssetHost lodtHost = archive.TableManager.GetLODTHost(create: false);
-        Assert.Equal(useEvilHop, lodtHost.IsEvilHopBacked);
+        Assert.True(lodtHost.IsEvilHopBacked);
         byte[] beforeEditSnapshot = lodtHost.ToAssetRecord().Data;
 
         // Edit MaxDistance to 500, then undo via Archive.SetAssetData.
@@ -454,15 +365,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.False(lastState.PropertyGridEnabled);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_CollController_ReloadsAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_CollController_ReloadsAndPreventsStaleOverwrite()
     {
         const uint modelId = 0xCC330003u;
         var archive = CreateHeadlessArchive();
-        if (!useEvilHop)
-            AddLegacyTableHost(archive, new AssetCOLL("legacy_coll"));
 
         var access = new TableManagerCollAccess(() => archive.TableManager);
         var controller = new ModelCollTableController(access);
@@ -515,15 +422,11 @@ public class ModelTableSyncCoordinatorTests
         Assert.Equal(0x3003u, (uint)persisted.CameraCollisionModel);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_ShdwController_ReloadsAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_ShdwController_ReloadsAndPreventsStaleOverwrite()
     {
         const uint modelId = 0xDD440004u;
         var archive = CreateHeadlessArchive();
-        if (!useEvilHop)
-            AddLegacyTableHost(archive, new AssetSHDW("legacy_shdw"));
 
         var access = new TableManagerShdwAccess(() => archive.TableManager);
         var controller = new SingleEntryTableController<EntrySHDW>(access);
@@ -554,18 +457,11 @@ public class ModelTableSyncCoordinatorTests
         byte[] beforeEditSnapshot = shdwHost.ToAssetRecord().Data;
 
         // External edit updates ShadowModel on live host directly.
-        if (shdwHost.TryGetEvilHopAsset(out SimpleShadowTableAsset evilShdw))
-        {
-            SimpleShadowTableAsset.Entry updated = evilShdw.Entries[0];
-            updated.ShadowModelId = new AssetId(0x6002u);
-            evilShdw.Entries[0] = updated;
-            shdwHost.NotifyAssetChanged(true);
-        }
-        else if (shdwHost.TryGetLegacyAsset(out AssetSHDW legacyShdw))
-        {
-            legacyShdw.Entries[0].ShadowModel = 0x6002u;
-            legacyShdw.InvokePropertyChanged(true);
-        }
+        Assert.True(shdwHost.TryGetEvilHopAsset(out SimpleShadowTableAsset evilShdw));
+        SimpleShadowTableAsset.Entry updated = evilShdw.Entries[0];
+        updated.ShadowModelId = new AssetId(0x6002u);
+        evilShdw.Entries[0] = updated;
+        shdwHost.NotifyAssetChanged(true);
 
         Assert.Equal(0x6002u, (uint)lastState.Entry.ShadowModel);
 

@@ -76,20 +76,18 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         };
         var plyr = new AssetPLYR("PLYR_01", new SharpVector3(7f, 8f, 9f), GameVersion.BFBB);
         var cam = new AssetCAM("CAM_01", new SharpVector3(10f, 20f, 30f), AssetTemplate.Camera);
-        var lodt = new AssetLODT("LODT_01")
-        {
-            Entries =
+        var lodt = WaveATestFixtures.CreateSyntheticLodt(
+            "LODT_01",
             [
-                new EntryLODT(GameVersion.BFBB)
+                new LODTableAsset.Entry
                 {
-                    BaseModel = 0x11111111,
-                    MaxDistance = 50f,
-                    LOD1_MinDistance = 10f,
-                    LOD2_MinDistance = 20f,
-                    LOD3_MinDistance = 30f
+                    BaseModelId = new AssetId(0x11111111),
+                    NoRenderDistance = 50f,
+                    Lod1Distance = 10f,
+                    Lod2Distance = 20f,
+                    Lod3Distance = 30f
                 }
-            ]
-        };
+            ]);
         var fly = new AssetFLY("FLY_01")
         {
             Frames =
@@ -226,7 +224,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bb01_bake.hip");
 
         var modl = new AssetMODL("BOX_MODL", BuildSyntheticClumpWithVerticesAndColors());
-        var minf = new AssetMINF("VIL_MINF");
+        var minf = WaveATestFixtures.CreateSyntheticMinf("VIL_MINF");
         var simp = new AssetSIMP("SIMP_UNPROP", new SharpVector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
         {
             Model = modl.assetID

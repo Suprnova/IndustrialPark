@@ -29,7 +29,7 @@ public class SoundInfoPs2Wrapper
 
     private void SyncLoopRange()
     {
-        if (SoundData == null || SoundData.Length < 32 || !EntrySoundInfo_PS2.GetLoopingRange(SoundData, out _startLoopBlock, out _endLoopBlock))
+        if (SoundData == null || SoundData.Length < 32 || !Ps2AdpcmHelper.GetLoopingRange(SoundData, out _startLoopBlock, out _endLoopBlock))
         {
             _startLoopBlock = -1;
             _endLoopBlock = -1;
@@ -87,7 +87,7 @@ public class SoundInfoPs2Wrapper
 
             _startLoopBlock = value;
             _endLoopBlock = endBlock;
-            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, value, endBlock);
+            Ps2AdpcmHelper.SetLoopingRange(ref SoundData, value, endBlock);
         }
     }
 
@@ -109,7 +109,7 @@ public class SoundInfoPs2Wrapper
 
             _startLoopBlock = startBlock;
             _endLoopBlock = value;
-            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, startBlock, value);
+            Ps2AdpcmHelper.SetLoopingRange(ref SoundData, startBlock, value);
         }
     }
 
@@ -117,13 +117,13 @@ public class SoundInfoPs2Wrapper
 
     public bool IsLooped
     {
-        get => SoundData != null && SoundData.Length >= 32 && EntrySoundInfo_PS2.GetLoopingRange(SoundData, out int _, out int _);
+        get => SoundData != null && SoundData.Length >= 32 && Ps2AdpcmHelper.GetLoopingRange(SoundData, out int _, out int _);
         set
         {
             if (SoundData == null || SoundData.Length < 32)
             {
                 if (!value && SoundData != null && SoundData.Length >= 16)
-                    EntrySoundInfo_PS2.ClearLoopingFlags(ref SoundData, isStream);
+                    Ps2AdpcmHelper.ClearLoopingFlags(ref SoundData, isStream);
                 _startLoopBlock = -1;
                 _endLoopBlock = -1;
                 return;
@@ -140,9 +140,9 @@ public class SoundInfoPs2Wrapper
                 streamLoopWarningReporter?.Invoke(StreamLoopWarningMessage);
 
             if (value)
-                EntrySoundInfo_PS2.SetLoopingRange(ref SoundData);
+                Ps2AdpcmHelper.SetLoopingRange(ref SoundData);
             else
-                EntrySoundInfo_PS2.ClearLoopingFlags(ref SoundData, isStream);
+                Ps2AdpcmHelper.ClearLoopingFlags(ref SoundData, isStream);
 
             SyncLoopRange();
         }

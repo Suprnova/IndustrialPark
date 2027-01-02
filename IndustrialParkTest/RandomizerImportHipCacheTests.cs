@@ -137,7 +137,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         var collidingAsset = new AssetSCRP("SHARED_COLLIDE_SCRP") { ScriptStartTime = 9.5f };
         var uniqueAsset1 = new AssetSCRP("SHARED_UNIQUE_SCRP_1") { ScriptStartTime = 3.25f };
         var uniqueAsset2 = new AssetSIMP("SHARED_UNIQUE_SIMP_2", new Vector3(4f, 5f, 6f), AssetTemplate.Simple_Object);
-        var sharedLodt = new AssetLODT("SHARED_LODT");
+        var sharedLodt = WaveATestFixtures.CreateSyntheticLodt("SHARED_LODT", []);
 
         WriteSyntheticHip(sharedHipPath, GameVersion.BFBB, Platform.GameCube, [collidingAsset, uniqueAsset1, uniqueAsset2, sharedLodt]);
 
@@ -180,7 +180,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
             bool overwrite = overwriteSequence[i];
             var targetPath = Path.Combine(tempRoot, $"target_ow_{i}.hip");
             var existingCollide = new AssetSCRP("SHARED_COLLIDE_SCRP") { ScriptStartTime = 1.25f };
-            var targetLodt = new AssetLODT("TARGET_LODT");
+            var targetLodt = WaveATestFixtures.CreateSyntheticLodt("TARGET_LODT", []);
             var targetKeep = new AssetSCRP($"TARGET_KEEP_{i}") { ScriptStartTime = 2.0f };
             WriteSyntheticHip(targetPath, GameVersion.BFBB, Platform.GameCube, [existingCollide, targetLodt, targetKeep]);
 
@@ -297,7 +297,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         Directory.CreateDirectory(destRun1);
         Directory.CreateDirectory(destRun2);
 
-        var tikiMinf = new AssetMINF("tiki_wooden_bind.MINF");
+        var tikiMinf = WaveATestFixtures.CreateSyntheticMinf("tiki_wooden_bind.MINF");
         var assetV1 = new AssetSCRP("TIKI_WOOD_V1") { ScriptStartTime = 1.0f };
         var assetV2 = new AssetSCRP("TIKI_WOOD_V2") { ScriptStartTime = 2.0f };
 
@@ -567,10 +567,10 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         string minfName = npcType + ".MINF";
         return
         [
-            new AssetMINF(minfName),
+            WaveATestFixtures.CreateSyntheticMinf(minfName),
             new AssetSCRP($"{prefix}_SCRP") { ScriptStartTime = 2.0f },
             new AssetSIMP($"{prefix}_SIMP", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object),
-            new AssetLODT($"{prefix}_LODT")
+            WaveATestFixtures.CreateSyntheticLodt($"{prefix}_LODT", [])
         ];
     }
 

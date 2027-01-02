@@ -19,7 +19,7 @@ public static class ArchiveModelBakeService
             return (candidate.AssetType == AssetType.Model && candidate.EvilHopAsset is PayloadAsset)
                 || candidate.EvilHopAsset is ModelInfoAsset;
 
-        return candidate.LegacyAsset is AssetMODL || candidate.LegacyAsset is AssetMINF || candidate.LegacyAsset is IAssetWithModel;
+        return candidate.LegacyAsset is AssetMODL || candidate.LegacyAsset is IAssetWithModel;
     }
 
     public static bool TryGetModelIdRequiringBake(
@@ -107,8 +107,6 @@ public static class ArchiveModelBakeService
             ApplyScaleToModelInfoAsset(evilMinf, scale);
         else if (legacyOrPromotedHost.LegacyAsset is AssetMODL modl)
             modl.ApplyScale(scale);
-        else if (legacyOrPromotedHost.LegacyAsset is AssetMINF minf)
-            minf.ApplyScale(scale);
         else if (legacyOrPromotedHost.LegacyAsset is IAssetWithModel withModel)
             withModel.ApplyScale(scale);
 
@@ -218,8 +216,6 @@ public static class ArchiveModelBakeService
             }
             else if (newHost.LegacyAsset is AssetMODL modl)
                 modl.ApplyScale(scale);
-            else if (newHost.LegacyAsset is AssetMINF minf)
-                minf.ApplyScale(scale);
             else if (newHost.LegacyAsset is IAssetWithModel withModel)
                 withModel.ApplyScale(scale);
         }
