@@ -229,10 +229,23 @@ public class SceneStateFogAndSettingsTests
         Assert.Null(assembly.GetType("IndustrialPark.Assets.IVolumeAsset"));
         Assert.Null(assembly.GetType("IndustrialPark.EntityRenderAdapter"));
 
-        // 2. Retired legacy codecs are removed from IndustrialPark assembly.
+        // 2. Retired legacy codecs and bridges are removed from IndustrialPark assembly.
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetANIM_V1"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMINF"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetCAM"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.CamSpecific_Generic"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetDUPC"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetLITE"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMRKR"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMVPT"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetSDFX"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetSFX"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetVOLU"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.VolumeSpecific_Generic"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetZLIN"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.DynaGObjectTeleport"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.IAssetAddSelected"));
+        Assert.Null(assembly.GetType("IndustrialPark.Archives.EvilHopMarkerProxy"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetFOG"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetLKIT"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetBOUL"));
