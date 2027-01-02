@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Numerics;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;

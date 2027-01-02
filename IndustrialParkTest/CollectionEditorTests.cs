@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

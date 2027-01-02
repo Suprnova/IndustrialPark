@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using IndustrialPark;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

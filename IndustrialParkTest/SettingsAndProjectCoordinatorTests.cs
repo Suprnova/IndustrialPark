@@ -11,6 +11,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

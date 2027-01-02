@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialParkTest;
 

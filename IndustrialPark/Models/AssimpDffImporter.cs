@@ -6,6 +6,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using IndustrialPark.Models.CollisionTree;
 
 namespace IndustrialPark.Models;
 

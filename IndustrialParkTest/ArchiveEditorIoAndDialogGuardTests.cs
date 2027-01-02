@@ -16,6 +16,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Models.CollisionTree;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

@@ -1,6 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile.Sections;
 using System;
 using System.Drawing;
@@ -9,8 +9,11 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class InternalTextureEditor : InternalEditor
     {

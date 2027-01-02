@@ -1,12 +1,12 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile.Sections;
 using System;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public sealed class TexturePreviewController : IDisposable
 {

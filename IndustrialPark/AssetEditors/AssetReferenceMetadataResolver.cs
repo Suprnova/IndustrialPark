@@ -4,7 +4,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Reflection;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class AssetReferenceMetadataResolver
 {

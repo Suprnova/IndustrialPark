@@ -15,6 +15,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using EvilLink = EvilHop.Assets.Link;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using LegacyLink = IndustrialPark.Assets.Link;

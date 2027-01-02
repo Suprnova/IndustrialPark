@@ -11,6 +11,8 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;
@@ -1191,12 +1193,12 @@ public sealed class FormatProfileFieldPolicyTests
         // Act & Assert 2: CollectionEditorContextResolver resolves BFBB for State.Effects
         PropertyDescriptor effectsProp = ((ICustomTypeDescriptor)stateDescriptor).GetProperties()[nameof(AnimationTableAsset.State.Effects)];
         Assert.NotNull(effectsProp);
-        FormatProfile resolvedForEffects = IndustrialPark.Assets.CollectionEditorContextResolver.ResolveFormatProfile(stateDescriptor, effectsProp);
+        FormatProfile resolvedForEffects = IndustrialPark.AssetEditors.CollectionEditorContextResolver.ResolveFormatProfile(stateDescriptor, effectsProp);
         Assert.Same(BaseProfile, resolvedForEffects);
 
         // Also verify fallback resolution from FormatProfilePropertyDescriptor when instance is unwrapped
         var wrappedEffectsProp = new FormatProfilePropertyDescriptor(effectsProp, BaseProfile);
-        Assert.Same(BaseProfile, IndustrialPark.Assets.CollectionEditorContextResolver.ResolveFormatProfile(state, wrappedEffectsProp));
+        Assert.Same(BaseProfile, IndustrialPark.AssetEditors.CollectionEditorContextResolver.ResolveFormatProfile(state, wrappedEffectsProp));
 
         // Act & Assert 3: Wrapping Effect with resolved BFBB profile hides Probability
         object wrappedEffect = CollectionEditorCoordinator.WrapItemIfNeeded(effect, isGenericAssetData: false, resolvedForEffects);

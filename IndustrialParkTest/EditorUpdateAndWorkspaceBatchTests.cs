@@ -7,6 +7,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Other;
 using IpAsset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;

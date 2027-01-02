@@ -2,7 +2,7 @@ using EvilHop.Assets;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialParkTest;
 

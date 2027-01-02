@@ -1,7 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using BlendFactorType = IndustrialPark.Assets.BlendFactorType;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 

@@ -1,8 +1,10 @@
 using RenderWareFile;
 using System;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using IndustrialPark.MainWindow;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal interface IRwAnalyzeWindow
 {

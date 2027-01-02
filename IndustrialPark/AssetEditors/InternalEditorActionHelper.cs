@@ -5,8 +5,10 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.Rendering;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public readonly record struct EditorModalContext(
     long Generation,

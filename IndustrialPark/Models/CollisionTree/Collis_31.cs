@@ -1,7 +1,7 @@
 using RenderWareFile;
 using RenderWareFile.Sections;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 public sealed class Collis_31 : Collis_Shared
 {

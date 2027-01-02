@@ -4,7 +4,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -15,6 +15,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;

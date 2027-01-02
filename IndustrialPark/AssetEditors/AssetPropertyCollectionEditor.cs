@@ -7,8 +7,11 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
+using IndustrialPark.Other;
+using IndustrialPark.Assets;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 public interface ICollectionEditorService
 {

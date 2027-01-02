@@ -9,6 +9,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using Color = SharpDX.Color;
 using Vector3 = SharpDX.Vector3;
 

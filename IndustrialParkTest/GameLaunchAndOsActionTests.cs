@@ -8,6 +8,8 @@ using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

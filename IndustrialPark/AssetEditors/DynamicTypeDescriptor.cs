@@ -7,6 +7,8 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Threading;
 
+namespace IndustrialPark.AssetEditors;
+
 [TypeConverter(typeof(ExpandableObjectConverter))]
 public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChanged
 {
@@ -21,7 +23,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (item == null)
             throw new ArgumentNullException(nameof(item));
 
-        IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
+        AssetMetadataRegistration.EnsureRegistered();
         Type itemType = item.GetType();
         DynamicTypeDescriptor dt = new DynamicTypeDescriptor(itemType)
         {
@@ -30,7 +32,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (item is GenericAssetDataContainer gadc)
             gadc.SetDynamicProperties(dt);
 
-        System.Collections.Frozen.FrozenSet<string> hiddenProperties = IndustrialPark.FormatProfileFieldPolicy.GetHiddenProperties(itemType, profile);
+        System.Collections.Frozen.FrozenSet<string> hiddenProperties = FormatProfileFieldPolicy.GetHiddenProperties(itemType, profile);
         if (hiddenProperties.Count > 0)
         {
             PropertyDescriptorCollection properties = dt.Properties;
@@ -60,11 +62,11 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         public ConcurrentDictionary<Type, TypeMetadata> Entries { get; } = new();
     }
 
-    private static TypeMetadataCache _typeMetadataCache = new(IndustrialPark.AssetMetadataRegistry.Default.Version);
+    private static TypeMetadataCache _typeMetadataCache = new(AssetMetadataRegistry.Default.Version);
 
     private static TypeMetadataCache GetTypeMetadataCache()
     {
-        long currentVersion = IndustrialPark.AssetMetadataRegistry.Default.Version;
+        long currentVersion = AssetMetadataRegistry.Default.Version;
         TypeMetadataCache current = Volatile.Read(ref _typeMetadataCache);
         if (current != null && current.Version == currentVersion)
             return current;
@@ -79,7 +81,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
 
     public static void ClearTypeMetadataCache()
     {
-        Volatile.Write(ref _typeMetadataCache, new TypeMetadataCache(IndustrialPark.AssetMetadataRegistry.Default.Version));
+        Volatile.Write(ref _typeMetadataCache, new TypeMetadataCache(AssetMetadataRegistry.Default.Version));
     }
 
     private readonly Type _type;
@@ -147,8 +149,8 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (type == null)
             throw new ArgumentNullException(nameof(type));
 
-        IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
-        IndustrialPark.AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
+        AssetMetadataRegistration.EnsureRegistered();
+        AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
         TypeMetadata metadata = GetTypeMetadataCache().Entries.GetOrAdd(type, static t => new TypeMetadata(t));
 
         _type = type;
@@ -212,7 +214,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
 
         public override void SetValue(object component, object value)
         {
-            if (_existing is IndustrialPark.MetadataOverlayPropertyDescriptor overlay)
+            if (_existing is MetadataOverlayPropertyDescriptor overlay)
                 overlay.SetValue(component, value, _descriptor.FormatProfile);
             else
                 _existing.SetValue(component, value);

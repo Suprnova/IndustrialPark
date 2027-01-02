@@ -1,7 +1,8 @@
 using System;
 using System.IO;
+using IndustrialPark.MainWindow.Other;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 /// <summary>
 /// Stages a downloaded update release file until form close and cleans up replaced,

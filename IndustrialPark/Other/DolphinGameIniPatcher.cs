@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     internal static class DolphinGameIniPatcher
     {

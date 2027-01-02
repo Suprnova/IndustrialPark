@@ -13,6 +13,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

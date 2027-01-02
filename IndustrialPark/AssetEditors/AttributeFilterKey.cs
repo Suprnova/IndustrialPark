@@ -1,7 +1,7 @@
 using System;
 using System.ComponentModel;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal readonly struct AttributeFilterKey : IEquatable<AttributeFilterKey>
 {

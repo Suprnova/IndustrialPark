@@ -10,6 +10,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilLink = EvilHop.Assets.Link;
 
 namespace IndustrialParkTest;

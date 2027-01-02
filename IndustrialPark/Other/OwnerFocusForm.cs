@@ -1,8 +1,9 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using IndustrialPark.MainWindow.Other;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public class OwnerFocusForm : Form
 {

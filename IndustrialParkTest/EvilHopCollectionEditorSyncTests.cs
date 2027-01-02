@@ -14,6 +14,8 @@ using System.Drawing.Design;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilLink = EvilHop.Assets.Link;

@@ -6,8 +6,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Wraps and unwraps primitive, <see cref="Vector3"/>, <see cref="AssetID"/>, and <see cref="AssetId"/>

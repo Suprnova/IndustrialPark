@@ -6,6 +6,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

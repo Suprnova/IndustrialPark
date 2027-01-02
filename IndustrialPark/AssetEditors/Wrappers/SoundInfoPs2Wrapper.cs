@@ -1,7 +1,7 @@
 using IndustrialPark.Assets;
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors.Wrappers;
 
 public class SoundInfoPs2Wrapper
 {

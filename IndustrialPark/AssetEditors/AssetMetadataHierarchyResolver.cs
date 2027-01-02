@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class AssetMetadataHierarchyResolver
 {

@@ -3,8 +3,9 @@ using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using IndustrialPark.Rendering;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public static class AssetEditorToolHelper
 {

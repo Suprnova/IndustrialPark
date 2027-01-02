@@ -1,4 +1,4 @@
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// One asset's row in an <see cref="AssetListView"/>.

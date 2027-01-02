@@ -8,7 +8,8 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using IndustrialPark.Other;
+using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;
 
@@ -202,7 +203,7 @@ public class LegacyAssetRecordAndEndianIOTests
 
         Assert.Equal(ErrorReason.NoError, error.reason);
         var flyAsset = Assert.IsType<EvilHop.Assets.FlyAsset>(parsedHost.EvilHopAsset);
-        FlyFrame[] frames = IndustrialPark.ArchiveEditors.FlyFrameHostCodec.GetFrames(parsedHost);
+        FlyFrame[] frames = IndustrialPark.AssetEditors.FlyFrameHostCodec.GetFrames(parsedHost);
         Assert.Single(frames);
         Assert.Equal(1, frames[0].FrameNumber);
         Assert.Equal(10.5f, (float)frames[0].CameraPosition.X);

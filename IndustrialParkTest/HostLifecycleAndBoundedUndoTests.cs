@@ -9,6 +9,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;

@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilMarkerAsset = EvilHop.Assets.MarkerAsset;
 using EvilSoundFXAsset = EvilHop.Assets.SoundFXAsset;

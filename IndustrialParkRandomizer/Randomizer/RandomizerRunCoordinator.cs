@@ -4,6 +4,9 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialPark.Randomizer
 {

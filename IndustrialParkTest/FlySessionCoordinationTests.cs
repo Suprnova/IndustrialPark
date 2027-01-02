@@ -11,6 +11,8 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 using NumVector2 = System.Numerics.Vector2;
 using NumVector3 = System.Numerics.Vector3;
 

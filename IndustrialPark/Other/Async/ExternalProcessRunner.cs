@@ -6,7 +6,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 public sealed class ExternalProcessRunner : IExternalProcessRunner
 {

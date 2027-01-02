@@ -1,7 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using RenderWareFile.Sections;
 using SharpDX;
 using SharpDX.Direct3D;
@@ -13,6 +13,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 using DxTextureAddressMode = SharpDX.Direct3D11.TextureAddressMode;
 using RwBlendFactorType = RenderWareFile.Sections.BlendFactorType;

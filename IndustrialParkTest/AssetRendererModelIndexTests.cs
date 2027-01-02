@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Rendering;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using Vector3 = SharpDX.Vector3;
 

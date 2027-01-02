@@ -1,7 +1,7 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using SharpDX;
 using System;
 using System.Collections;
@@ -12,6 +12,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilCollisionTableAsset = EvilHop.Assets.CollisionTableAsset;
 using EvilModelInfoAsset = EvilHop.Assets.ModelInfoAsset;

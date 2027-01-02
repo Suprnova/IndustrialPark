@@ -3,7 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Drawing.Design;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public sealed class PropertyMetadataOverride
 {

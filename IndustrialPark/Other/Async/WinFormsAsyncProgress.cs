@@ -1,8 +1,9 @@
 using System;
 using System.Threading;
 using System.Windows.Forms;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 internal sealed class WinFormsProgressHost : IAsyncProgressHost
 {

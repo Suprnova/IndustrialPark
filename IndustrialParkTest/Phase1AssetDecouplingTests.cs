@@ -14,6 +14,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 
@@ -429,7 +431,7 @@ public class Phase1AssetDecouplingTests
         var providerWithHost = new DictionaryServiceProvider()
             .Register<IAssetEditorService>(fakeEditorService)
             .Register<ILinkEditorService>(fakeLinkService)
-            .Register<ILinkContextProvider>(new IndustrialPark.ArchiveEditors.HostLinkContextProvider(scrpHost));
+            .Register<ILinkContextProvider>(new IndustrialPark.AssetEditors.HostLinkContextProvider(scrpHost));
         var timedProp = TypeDescriptor.GetProperties(evilScrp)["Events"];
         linkEditor.EditValue(new SimpleTypeDescriptorContext(evilScrp, timedProp), providerWithHost, evilScrp.Events);
         Assert.Equal(LinkType.Timed, fakeLinkService.LastContext.LinkType);

@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public static class ModalOwnerResolver
     {

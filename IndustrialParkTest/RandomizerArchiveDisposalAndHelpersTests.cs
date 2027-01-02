@@ -12,6 +12,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 using Archive = IndustrialPark.Archives.Archive;
 using Asset = IndustrialPark.Assets.Asset;
 using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;

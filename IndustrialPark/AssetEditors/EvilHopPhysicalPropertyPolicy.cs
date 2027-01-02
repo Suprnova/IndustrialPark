@@ -6,7 +6,7 @@ using System.ComponentModel;
 using System.Reflection;
 using EvilAsset = EvilHop.Assets.Asset;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Deterministic structural field classification and exposure policy for EvilHop

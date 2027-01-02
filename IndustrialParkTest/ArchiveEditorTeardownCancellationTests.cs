@@ -1,5 +1,5 @@
 using IndustrialPark.ArchiveEditors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
 
+namespace IndustrialPark.AssetEditors;
+
 [TypeConverter(typeof(ExpandableObjectConverter))]
 public sealed class FlagBitmask : ICustomTypeDescriptor
 {

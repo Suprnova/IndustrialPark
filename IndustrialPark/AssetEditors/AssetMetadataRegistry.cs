@@ -6,7 +6,7 @@ using System.Drawing.Design;
 using System.Reflection;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public sealed class AssetMetadataRegistry
 {

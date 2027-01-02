@@ -1,5 +1,5 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using static IndustrialPark.Archives.TextureIOHelper;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public readonly record struct TextureFilePartitionResult(
         IReadOnlyList<string> Accepted,

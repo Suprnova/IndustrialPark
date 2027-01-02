@@ -4,8 +4,9 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using IndustrialPark.AssetEditors;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public static class CollectionEditorCoordinator
     {

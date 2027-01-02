@@ -1,7 +1,7 @@
 using IndustrialPark.Undo;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal static class AssetEditorShortcutRouter
 {

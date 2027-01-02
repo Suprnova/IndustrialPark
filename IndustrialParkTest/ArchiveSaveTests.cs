@@ -5,6 +5,7 @@ using Newtonsoft.Json;
 using System;
 using System.IO;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 

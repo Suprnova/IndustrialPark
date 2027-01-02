@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.MainWindow;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public enum ExistingEditorAction
 {

@@ -1,13 +1,14 @@
 using Assimp;
 using IndustrialPark;
 using IndustrialPark.Assets;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

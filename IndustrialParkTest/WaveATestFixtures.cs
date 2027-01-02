@@ -6,6 +6,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
+using IndustrialPark.Rendering;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;

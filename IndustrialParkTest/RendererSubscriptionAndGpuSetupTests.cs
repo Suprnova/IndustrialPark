@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Xunit;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 using Buffer = SharpDX.Direct3D11.Buffer;
 using EvilAsset = EvilHop.Assets.Asset;

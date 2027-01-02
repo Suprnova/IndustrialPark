@@ -1,13 +1,16 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.Rendering;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public enum PropertyGridRefreshAction
     {

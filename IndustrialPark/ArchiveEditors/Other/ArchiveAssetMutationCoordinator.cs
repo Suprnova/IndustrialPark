@@ -6,8 +6,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.AssetEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public readonly record struct HeaderEditResult(uint OldAssetID, AssetHost UpdatedHost);
 

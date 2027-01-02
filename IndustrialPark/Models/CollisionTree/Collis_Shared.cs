@@ -1,7 +1,7 @@
 using SharpDX;
 using System;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 public abstract partial class Collis_Shared
 {

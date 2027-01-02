@@ -2,7 +2,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Models;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -18,6 +18,10 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

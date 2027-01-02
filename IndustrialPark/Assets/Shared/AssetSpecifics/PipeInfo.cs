@@ -1,6 +1,9 @@
 using SharpDX.Direct3D11;
 using System;
 using System.ComponentModel;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.Assets;
 

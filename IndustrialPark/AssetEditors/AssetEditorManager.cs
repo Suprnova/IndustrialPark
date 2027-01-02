@@ -3,8 +3,9 @@ using IndustrialPark.Assets;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.MainWindow;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public partial class AssetEditorManager
 {

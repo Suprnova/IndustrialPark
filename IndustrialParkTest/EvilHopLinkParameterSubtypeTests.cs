@@ -10,6 +10,8 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;

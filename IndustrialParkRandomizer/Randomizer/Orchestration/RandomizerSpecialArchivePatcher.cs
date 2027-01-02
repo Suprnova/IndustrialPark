@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialPark.Randomizer
 {

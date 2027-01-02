@@ -1,8 +1,9 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using IndustrialPark.ArchiveEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal static class AssetEditorFactory
 {

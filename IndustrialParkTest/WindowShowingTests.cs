@@ -7,6 +7,8 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

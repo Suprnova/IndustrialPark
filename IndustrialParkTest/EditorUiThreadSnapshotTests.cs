@@ -15,7 +15,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using Endianness = IndustrialPark.Other.Endianness;
 using IpAsset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 

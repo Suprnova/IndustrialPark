@@ -13,6 +13,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Xunit;
+using IndustrialPark.Models.CollisionTree;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

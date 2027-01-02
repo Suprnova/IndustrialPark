@@ -1,6 +1,7 @@
 using System;
+using IndustrialPark.MainWindow.Other;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 /// <summary>
 /// Narrow lifecycle contract required by update orchestration to stage, cancel, and

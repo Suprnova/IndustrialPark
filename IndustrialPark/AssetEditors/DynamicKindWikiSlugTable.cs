@@ -1,7 +1,7 @@
 using EvilHop.Assets;
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Maps canonical <see cref="DynamicKind"/> values to their exact Heavy Iron Modding Wiki

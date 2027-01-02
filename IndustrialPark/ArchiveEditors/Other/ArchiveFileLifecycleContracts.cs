@@ -1,9 +1,9 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Threading;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public enum UnsavedChangesChoice
 {

@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Adapts <see cref="IAssetAddSelected"/> toolbar operations ("Select ... assets" and

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     internal enum HeavyModManagerIpcStatus
     {

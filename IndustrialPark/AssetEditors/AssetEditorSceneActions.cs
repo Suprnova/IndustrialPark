@@ -4,6 +4,7 @@ using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using IndustrialPark.Rendering;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilCameraAsset = EvilHop.Assets.CameraAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;

@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public static class InternalEditorDockingHelper
 {

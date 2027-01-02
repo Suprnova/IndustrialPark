@@ -1,7 +1,7 @@
 using IndustrialPark.Archives;
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public sealed class ArchiveMediaTransferGuard
 {

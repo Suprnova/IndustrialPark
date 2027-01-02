@@ -216,11 +216,11 @@ public class EvilHopBkdrHashAndAssetFlagsTests
         Assert.NotEqual(AssetFlags.None, n100fFlags & n100fGameCubeBit);
         Assert.Equal(0x80000000u, (uint)(n100fFlags & n100fGameCubeBit));
 
-        AssetFlags preserved = IndustrialPark.ArchiveEditors.AssetHeader.ExtractPreservedFlags(n100fFlags);
+        AssetFlags preserved = IndustrialPark.ArchiveEditors.Dialogs.AssetHeader.ExtractPreservedFlags(n100fFlags);
         Assert.Equal(n100fGameCubeBit, preserved);
 
         // Recombining unchanged checkbox bits yields the exact original 32-bit flags.
-        AssetFlags recombined = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+        AssetFlags recombined = IndustrialPark.ArchiveEditors.Dialogs.AssetHeader.CombineFlags(
             sourceFile: (n100fFlags & AssetFlags.SourceFile) != 0,
             sourceVirtual: (n100fFlags & AssetFlags.SourceVirtual) != 0,
             readTransform: (n100fFlags & AssetFlags.ReadTransform) != 0,
@@ -229,7 +229,7 @@ public class EvilHopBkdrHashAndAssetFlagsTests
         Assert.Equal(n100fFlags, recombined);
 
         // Toggling checkboxes preserves the 0x80000000 bit while updating only the 4 checkbox bits.
-        AssetFlags toggled = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+        AssetFlags toggled = IndustrialPark.ArchiveEditors.Dialogs.AssetHeader.CombineFlags(
             sourceFile: false,
             sourceVirtual: true,
             readTransform: false,
@@ -241,7 +241,7 @@ public class EvilHopBkdrHashAndAssetFlagsTests
 
         // Arbitrary extra non-checkbox bits are preserved without leaking checkbox bits from preservedNonCheckboxFlags.
         var extraBits = (AssetFlags)0x80010010u;
-        AssetFlags combinedWithExtra = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+        AssetFlags combinedWithExtra = IndustrialPark.ArchiveEditors.Dialogs.AssetHeader.CombineFlags(
             sourceFile: true,
             sourceVirtual: false,
             readTransform: false,

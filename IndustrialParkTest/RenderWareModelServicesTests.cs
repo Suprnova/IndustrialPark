@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
 using Xunit;
-using CollTreeVersion = IndustrialPark.Models.CollTreeVersion;
+using CollTreeVersion = IndustrialPark.Models.CollisionTree.CollTreeVersion;
 using RwColor = RenderWareFile.Color;
 
 namespace IndustrialParkTest;

@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

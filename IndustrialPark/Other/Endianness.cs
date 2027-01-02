@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public enum Endianness
 {

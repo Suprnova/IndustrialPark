@@ -1,6 +1,7 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -8,6 +9,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
+using MessageBox = IndustrialPark.Other.MessageBox;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.Randomizer
 {

@@ -8,8 +8,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     internal static class CollectionEditorClipboardCodec
     {

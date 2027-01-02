@@ -4,6 +4,7 @@ using RenderWareFile.Sections;
 using SharpDX;
 using System.Collections.Generic;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

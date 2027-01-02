@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

@@ -1,6 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -8,8 +8,10 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Dialogs;
 
 public partial class ArchiveComparerForm : Form
 {

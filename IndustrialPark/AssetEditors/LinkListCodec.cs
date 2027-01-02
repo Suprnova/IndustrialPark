@@ -3,9 +3,11 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using IndustrialPark.Assets;
 using EvilLink = EvilHop.Assets.Link;
+using Link = IndustrialPark.Assets.Link;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Pure non-UI codecs for translating between EvilHop link/event models and legacy

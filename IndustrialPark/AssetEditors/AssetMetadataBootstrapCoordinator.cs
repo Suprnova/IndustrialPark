@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class AssetMetadataBootstrapCoordinator
 {

@@ -4,6 +4,8 @@ using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

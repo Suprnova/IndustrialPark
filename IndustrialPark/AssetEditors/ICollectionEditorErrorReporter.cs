@@ -1,7 +1,8 @@
+using IndustrialPark.Other;
 using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Injectable service for reporting collection editor validation and commit errors.

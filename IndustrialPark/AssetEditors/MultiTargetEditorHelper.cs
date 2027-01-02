@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Shared helper for custom <see cref="System.Drawing.Design.UITypeEditor"/> implementations

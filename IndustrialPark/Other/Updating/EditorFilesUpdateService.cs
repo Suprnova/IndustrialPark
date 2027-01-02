@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other.Updating
 {
     /// <summary>
     /// Handles version.json parsing, remote version comparison, and download orchestration

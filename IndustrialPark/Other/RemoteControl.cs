@@ -6,7 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public static class RemoteControl
     {

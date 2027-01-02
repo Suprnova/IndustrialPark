@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -8,8 +9,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using IndustrialPark.MainWindow.Forms;
 
-namespace IndustrialPark;
+namespace IndustrialPark.Other;
 
 public readonly record struct ArchiveSoakProgress(int Completed, int Total, string Message);
 

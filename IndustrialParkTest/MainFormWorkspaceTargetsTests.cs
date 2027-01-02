@@ -7,6 +7,9 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 
@@ -343,7 +346,7 @@ public class MainFormWorkspaceTargetsTests
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
         // Use identity ownerResolver so we capture the exact IWin32Window passed into MessageBox.Show(...).
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -387,7 +390,7 @@ public class MainFormWorkspaceTargetsTests
         IProjectWorkspaceTarget disposingProjectTarget = disposingForm.CreateProjectWorkspaceTarget();
 
         calls.Clear();
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));

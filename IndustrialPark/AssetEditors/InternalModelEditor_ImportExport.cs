@@ -1,7 +1,7 @@
 using Assimp;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Models;
 using RenderWareFile;
 using System;
@@ -11,9 +11,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
 using static IndustrialPark.Models.Assimp_IO;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class InternalModelEditor
     {

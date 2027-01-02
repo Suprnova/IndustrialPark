@@ -1,5 +1,5 @@
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public class AssetReferencePropertyGrid : PropertyGrid
 {

@@ -2,8 +2,10 @@ using EvilHop.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using IndustrialPark.Other;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Decodes and re-encodes EvilHop <see cref="ParticleSystemAsset"/> raw

@@ -3,7 +3,7 @@ using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using SharpDX;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 using DxTextureAddressMode = SharpDX.Direct3D11.TextureAddressMode;
 

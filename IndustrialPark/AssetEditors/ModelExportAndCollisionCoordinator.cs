@@ -2,7 +2,7 @@ using Assimp;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Models;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 using static IndustrialPark.Models.Assimp_IO;
 using static IndustrialPark.Models.BSP_IO;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public readonly record struct CollisionStatsDisplay(string VertexCountText, string TriangleCountText);
 

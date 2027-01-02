@@ -12,6 +12,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialParkTest;

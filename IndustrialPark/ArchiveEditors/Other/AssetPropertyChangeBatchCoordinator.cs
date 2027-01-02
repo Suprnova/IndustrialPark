@@ -3,7 +3,7 @@ using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// Tracks reentrant property-change batch scopes for an <see cref="ArchiveEditor"/>,

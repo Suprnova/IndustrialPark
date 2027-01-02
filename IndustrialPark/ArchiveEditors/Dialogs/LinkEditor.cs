@@ -5,8 +5,11 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow.Forms;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public partial class LinkEditor : Form
     {

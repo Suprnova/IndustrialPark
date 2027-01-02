@@ -4,7 +4,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using RenderWareFile.Textures;
@@ -17,6 +17,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

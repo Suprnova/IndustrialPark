@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public static class GameConfigIniDetector
 {

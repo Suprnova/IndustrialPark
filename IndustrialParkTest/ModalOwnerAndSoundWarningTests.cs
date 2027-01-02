@@ -16,6 +16,13 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.Other.Updating;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.AssetEditors.Wrappers;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialParkTest;
 
@@ -78,7 +85,7 @@ public class ModalOwnerAndSoundWarningTests
 
             // MessageBox.Show with a disposed Form owner falls back to a live owner via ModalOwnerResolver.
             IWin32Window capturedOwner = null;
-            using (IndustrialPark.MessageBox.OverrideForTesting(
+            using (IndustrialPark.Other.MessageBox.OverrideForTesting(
                 (resolvedOwner, _, _, _, _, _) =>
                 {
                     capturedOwner = resolvedOwner;
@@ -86,7 +93,7 @@ public class ModalOwnerAndSoundWarningTests
                 },
                 preferred => ModalOwnerResolver.Resolve(preferred, () => liveForm, () => liveFallback)))
             {
-                Assert.Equal(DialogResult.OK, IndustrialPark.MessageBox.Show(disposedForm, "disposed fallback"));
+                Assert.Equal(DialogResult.OK, IndustrialPark.Other.MessageBox.Show(disposedForm, "disposed fallback"));
                 Assert.Same(liveForm, capturedOwner);
             }
         });
@@ -254,7 +261,7 @@ public class ModalOwnerAndSoundWarningTests
         IWin32Window currentMain = main;
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon, MessageBoxDefaultButton? DefaultButton)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, defaultButton) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon, defaultButton));
@@ -263,10 +270,10 @@ public class ModalOwnerAndSoundWarningTests
             owner => ModalOwnerResolver.Resolve(owner, () => currentActive, () => currentMain)))
         {
             // Ownerless overloads resolve active form when live.
-            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t1"));
-            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t2", "c2", MessageBoxButtons.YesNo));
-            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t3", "c3", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning));
-            Assert.Equal(DialogResult.Yes, IndustrialPark.MessageBox.Show("t4", "c4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.Other.MessageBox.Show("t1"));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.Other.MessageBox.Show("t2", "c2", MessageBoxButtons.YesNo));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.Other.MessageBox.Show("t3", "c3", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning));
+            Assert.Equal(DialogResult.Yes, IndustrialPark.Other.MessageBox.Show("t4", "c4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3));
 
             Assert.Equal(4, calls.Count);
             Assert.All(calls, c => Assert.Same(active, c.Owner));
@@ -277,24 +284,24 @@ public class ModalOwnerAndSoundWarningTests
 
             // Owned overloads prefer a live preferred owner over active and main.
             calls.Clear();
-            IndustrialPark.MessageBox.Show(preferred, "o1");
-            IndustrialPark.MessageBox.Show(preferred, "o2", "oc2", MessageBoxButtons.OK);
-            IndustrialPark.MessageBox.Show(preferred, "o3", "oc3", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
-            IndustrialPark.MessageBox.Show(preferred, "o4", "oc4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            IndustrialPark.Other.MessageBox.Show(preferred, "o1");
+            IndustrialPark.Other.MessageBox.Show(preferred, "o2", "oc2", MessageBoxButtons.OK);
+            IndustrialPark.Other.MessageBox.Show(preferred, "o3", "oc3", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
+            IndustrialPark.Other.MessageBox.Show(preferred, "o4", "oc4", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             Assert.Equal(4, calls.Count);
             Assert.All(calls, c => Assert.Same(preferred, c.Owner));
 
             // Dead/throwing/null preferred owners fall back to active, and when active is dead fall back to main.
             calls.Clear();
-            IndustrialPark.MessageBox.Show(zeroHandle, "dead-preferred");
-            IndustrialPark.MessageBox.Show(throwingWindow, "throwing-preferred", "cap", MessageBoxButtons.OK);
+            IndustrialPark.Other.MessageBox.Show(zeroHandle, "dead-preferred");
+            IndustrialPark.Other.MessageBox.Show(throwingWindow, "throwing-preferred", "cap", MessageBoxButtons.OK);
             Assert.Equal(2, calls.Count);
             Assert.All(calls, c => Assert.Same(active, c.Owner));
 
             calls.Clear();
             currentActive = throwingWindow;
-            IndustrialPark.MessageBox.Show("fallback-main-1");
-            IndustrialPark.MessageBox.Show(zeroHandle, "fallback-main-2", "cap", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            IndustrialPark.Other.MessageBox.Show("fallback-main-1");
+            IndustrialPark.Other.MessageBox.Show(zeroHandle, "fallback-main-2", "cap", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Assert.Equal(2, calls.Count);
             Assert.All(calls, c => Assert.Same(main, c.Owner));
         }
@@ -308,7 +315,7 @@ public class ModalOwnerAndSoundWarningTests
         var throwingWindow = new ThrowingWindow();
 
         // Simulate startup before any Form.ActiveForm or Program.MainForm exists.
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, _, _, _, _, _) =>
             {
                 observedOwners.Add(resolvedOwner);
@@ -316,14 +323,14 @@ public class ModalOwnerAndSoundWarningTests
             },
             owner => ModalOwnerResolver.Resolve(owner, () => null, () => null)))
         {
-            IndustrialPark.MessageBox.Show("startup1");
-            IndustrialPark.MessageBox.Show(null, "startup2");
-            IndustrialPark.MessageBox.Show("startup3", "Startup", MessageBoxButtons.OK);
-            IndustrialPark.MessageBox.Show(zeroHandle, "startup4", "Startup", MessageBoxButtons.OK);
-            IndustrialPark.MessageBox.Show("startup5", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            IndustrialPark.MessageBox.Show(throwingWindow, "startup6", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            IndustrialPark.MessageBox.Show("startup7", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
-            IndustrialPark.MessageBox.Show(null, "startup8", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
+            IndustrialPark.Other.MessageBox.Show("startup1");
+            IndustrialPark.Other.MessageBox.Show(null, "startup2");
+            IndustrialPark.Other.MessageBox.Show("startup3", "Startup", MessageBoxButtons.OK);
+            IndustrialPark.Other.MessageBox.Show(zeroHandle, "startup4", "Startup", MessageBoxButtons.OK);
+            IndustrialPark.Other.MessageBox.Show("startup5", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            IndustrialPark.Other.MessageBox.Show(throwingWindow, "startup6", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            IndustrialPark.Other.MessageBox.Show("startup7", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
+            IndustrialPark.Other.MessageBox.Show(null, "startup8", "Startup", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1);
         }
 
         Assert.Equal(8, observedOwners.Count);
@@ -336,7 +343,7 @@ public class ModalOwnerAndSoundWarningTests
         var active = new StubWindow(new IntPtr(707));
         var capturedOwners = new List<IWin32Window>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, _, _, _, _, _) =>
             {
                 capturedOwners.Add(resolvedOwner);
@@ -366,7 +373,7 @@ public class ModalOwnerAndSoundWarningTests
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
         DialogResult nextResult = DialogResult.Yes;
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -413,7 +420,7 @@ public class ModalOwnerAndSoundWarningTests
         var main = new StubWindow(new IntPtr(813));
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -454,7 +461,7 @@ public class ModalOwnerAndSoundWarningTests
         var active = new StubWindow(new IntPtr(822));
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -485,7 +492,7 @@ public class ModalOwnerAndSoundWarningTests
         IWin32Window currentActive = activeOwner;
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -533,7 +540,7 @@ public class ModalOwnerAndSoundWarningTests
             disposedOwner.Dispose();
             IWin32Window capturedOwner = null;
 
-            using (IndustrialPark.MessageBox.OverrideForTesting(
+            using (IndustrialPark.Other.MessageBox.OverrideForTesting(
                 (resolvedOwner, _, _, _, _, _) =>
                 {
                     capturedOwner = resolvedOwner;
@@ -560,7 +567,7 @@ public class ModalOwnerAndSoundWarningTests
         IWin32Window currentActive = activeOwner;
         var calls = new List<(IWin32Window Owner, string Text, string Caption, MessageBoxButtons? Buttons, MessageBoxIcon? Icon)>();
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 calls.Add((resolvedOwner, text, caption, buttons, icon));
@@ -611,7 +618,7 @@ public class ModalOwnerAndSoundWarningTests
             disposedOwner.Dispose();
             IWin32Window capturedOwner = null;
 
-            using (IndustrialPark.MessageBox.OverrideForTesting(
+            using (IndustrialPark.Other.MessageBox.OverrideForTesting(
                 (resolvedOwner, _, _, _, _, _) =>
                 {
                     capturedOwner = resolvedOwner;
@@ -658,7 +665,7 @@ public class ModalOwnerAndSoundWarningTests
     public void MainFormSource_HasNoOwnerlessMessageBoxShowCalls()
     {
         string repoRoot = FindRepositoryRoot();
-        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainWindow");
         Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
 
         var violations = new List<string>();
@@ -668,7 +675,7 @@ public class ModalOwnerAndSoundWarningTests
 
         bool IsAllowedMainFormOwnerlessCall(string relativePath, List<string> args)
         {
-            if (string.Equals(relativePath, "IndustrialPark/MainForm/MainForm_Lifecycle.cs", StringComparison.OrdinalIgnoreCase) &&
+            if (string.Equals(relativePath, "IndustrialPark/MainWindow/MainForm_Lifecycle.cs", StringComparison.OrdinalIgnoreCase) &&
                 args.Count >= 2 &&
                 args[0].Contains("Failed to start the update:", StringComparison.Ordinal) &&
                 args[1].Contains("Update Error", StringComparison.Ordinal))
@@ -693,10 +700,10 @@ public class ModalOwnerAndSoundWarningTests
             violations.AddRange(fileViolations);
         }
 
-        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
-        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/MainForm.");
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainWindow.");
+        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/MainWindow.");
         Assert.Equal(1, allowlistedCalls);
-        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/MainForm:\n" + string.Join("\n", violations));
+        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/MainWindow:\n" + string.Join("\n", violations));
     }
 
     [Fact]
@@ -948,7 +955,7 @@ public class ModalOwnerAndSoundWarningTests
     public void MainFormSource_HasNoRawShowDialogThisCalls()
     {
         string repoRoot = FindRepositoryRoot();
-        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainWindow");
         Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
 
         var violations = new List<string>();
@@ -968,8 +975,8 @@ public class ModalOwnerAndSoundWarningTests
             violations.AddRange(fileViolations);
         }
 
-        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
-        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainForm.");
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainWindow.");
+        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainWindow.");
         Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/MainForm (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
     }
 

@@ -1,6 +1,6 @@
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -11,6 +11,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

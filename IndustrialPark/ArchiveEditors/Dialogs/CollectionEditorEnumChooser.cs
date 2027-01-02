@@ -5,7 +5,7 @@ using System.Collections;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     internal static class CollectionEditorEnumChooser
     {

@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
 
 namespace IndustrialParkTest;
 

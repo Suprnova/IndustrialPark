@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Rendering;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using Vector3 = SharpDX.Vector3;
 

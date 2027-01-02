@@ -10,8 +10,9 @@ using System.Windows.Forms;
 using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using IndustrialPark.Other;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors.Dialogs
 {
     public partial class ChangeRWVersion : Form
     {

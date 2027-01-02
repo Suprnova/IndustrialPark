@@ -6,7 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public static class DiscordRPCController
     {

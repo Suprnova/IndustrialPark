@@ -1,5 +1,5 @@
 using IndustrialPark;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Updater;
 using System;
 using System.Collections.Concurrent;
@@ -12,6 +12,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.Other.Updating;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

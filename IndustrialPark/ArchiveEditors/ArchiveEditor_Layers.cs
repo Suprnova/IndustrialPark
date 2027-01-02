@@ -1,10 +1,14 @@
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Undo;
 using System;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.ArchiveEditors;
 

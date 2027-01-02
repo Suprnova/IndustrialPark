@@ -2,8 +2,9 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Windows.Forms;
+using IndustrialPark.AssetEditors.Wrappers;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class InternalModelEditor
     {

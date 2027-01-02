@@ -1,14 +1,16 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 using Timer = System.Windows.Forms.Timer;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
 {

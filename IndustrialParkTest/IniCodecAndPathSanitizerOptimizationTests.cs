@@ -7,6 +7,7 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using Xunit;
+using IndustrialPark.Other;
 
 namespace IndustrialParkTest;
 

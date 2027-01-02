@@ -1,6 +1,6 @@
 using IndustrialPark.Assets;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class EvilHopReferenceMetadataRules
 {

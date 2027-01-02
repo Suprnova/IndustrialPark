@@ -1,4 +1,4 @@
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 /// <summary>
 /// Performs vertex clip classification, polygon clip statistics, active vertex collection,

@@ -14,6 +14,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.Other;
 using Archive = IndustrialPark.Archives.Archive;
 using Asset = IndustrialPark.Assets.Asset;
 

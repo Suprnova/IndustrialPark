@@ -11,6 +11,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors.Other;
 using EvilPickupTableAsset = EvilHop.Assets.PickupTableAsset;
 using RandomizerEngine = IndustrialPark.Randomizer.Randomizer;
 

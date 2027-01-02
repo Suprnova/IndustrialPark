@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 using LegacyLink = IndustrialPark.Assets.Link;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -202,7 +204,7 @@ public partial class AssetFactory
 
     private static NumVector3 ToNumerics(Vector3 v) => new(v.X, v.Y, v.Z);
     private static AssetId HashId(string name) => new(BKDRHash.Calculate(name));
-    private bool IsBigEndian => platform.Endianness() == Endianness.Big;
+    private bool IsBigEndian => platform.Endianness() == IndustrialPark.Other.Endianness.Big;
 
     private static void InitIdentity(EvilAsset asset, string assetName)
     {

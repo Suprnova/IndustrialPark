@@ -1,6 +1,8 @@
 using IndustrialPark;
 using SharpDX;
 using Xunit;
+using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

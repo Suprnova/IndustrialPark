@@ -9,7 +9,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public class EvilHopExpandableObjectConverter : ExpandableObjectConverter
 {

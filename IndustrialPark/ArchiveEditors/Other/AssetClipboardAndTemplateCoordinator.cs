@@ -1,5 +1,6 @@
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
+using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using SharpDX;
@@ -8,7 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 public enum OverwritePromptChoice
 {

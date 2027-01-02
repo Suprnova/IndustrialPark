@@ -1,5 +1,5 @@
 using HipHopFile;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
 using Microsoft.CodeAnalysis.Scripting;
 using RenderWareFile;
@@ -8,6 +8,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.Scripting;
 

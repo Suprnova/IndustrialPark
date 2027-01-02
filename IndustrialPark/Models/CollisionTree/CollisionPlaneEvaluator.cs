@@ -2,7 +2,7 @@ using SharpDX;
 using System;
 using System.Buffers;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 /// <summary>
 /// Evaluates candidate dividing planes, sweep statistics, and split scores for collision-tree construction.

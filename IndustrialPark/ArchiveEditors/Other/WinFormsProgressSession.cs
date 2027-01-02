@@ -1,8 +1,9 @@
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using System;
 using System.Windows.Forms;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 internal sealed class WinFormsProgressSession : IArchiveIoProgressSession
 {

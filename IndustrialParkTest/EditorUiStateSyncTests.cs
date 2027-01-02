@@ -12,6 +12,9 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.MainWindow;
 
 namespace IndustrialParkTest;
 

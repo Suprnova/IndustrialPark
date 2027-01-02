@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class AssetReferenceGridWindowLifecycleCoordinator : IDisposable
 {

@@ -7,7 +7,8 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using Xunit;
-using Endianness = IndustrialPark.Endianness;
+using IndustrialPark.Other;
+using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;
 

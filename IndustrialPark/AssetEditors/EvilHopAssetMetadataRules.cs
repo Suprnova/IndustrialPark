@@ -8,7 +8,7 @@ using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class EvilHopAssetMetadataRules
 {

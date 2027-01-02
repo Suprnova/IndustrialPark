@@ -15,6 +15,12 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 
@@ -1148,7 +1154,7 @@ public class AutoDockAndEditorLifecycleTests
         var idleEditor = CreateHeadlessArchiveEditor(idleArchive);
         var closingEditor = CreateHeadlessArchiveEditor(closingArchive, markClosing: true);
         var busyEditor = CreateHeadlessArchiveEditor(busyArchive);
-        var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        var runner = new IndustrialPark.Other.Async.AsyncOperationRunner();
         typeof(ArchiveEditor).GetField("operationRunner", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(busyEditor, runner);
 

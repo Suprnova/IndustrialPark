@@ -10,7 +10,7 @@ using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilDynamicAsset = EvilHop.Assets.DynamicAsset;
 using EvilPayloadAsset = EvilHop.Assets.PayloadAsset;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 {

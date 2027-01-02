@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialPark.Assets
 {

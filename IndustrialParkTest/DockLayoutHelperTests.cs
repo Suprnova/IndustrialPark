@@ -2,6 +2,8 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using System.Drawing;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

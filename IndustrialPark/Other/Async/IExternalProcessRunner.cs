@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.Async;
+namespace IndustrialPark.Other.Async;
 
 public sealed record ExternalProcessRequest(
     string FileName,

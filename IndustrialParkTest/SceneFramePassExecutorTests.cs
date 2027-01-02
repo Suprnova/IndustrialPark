@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

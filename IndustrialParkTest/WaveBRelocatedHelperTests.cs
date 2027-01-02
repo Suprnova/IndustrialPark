@@ -5,6 +5,7 @@ using IndustrialPark.Assets;
 using System.Collections.Generic;
 using System.IO;
 using Xunit;
+using IndustrialPark.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 
 namespace IndustrialParkTest;

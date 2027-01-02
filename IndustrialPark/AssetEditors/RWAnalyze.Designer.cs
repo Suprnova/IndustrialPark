@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     partial class RWAnalyze
     {

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal interface IPropertyGridRowBoundsProvider
 {

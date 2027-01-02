@@ -3,6 +3,8 @@ using IndustrialPark.ArchiveEditors;
 using System;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialParkTest;
 
@@ -97,7 +99,7 @@ public class ProgressBarClosePolicyTests
     [Theory]
     [InlineData(typeof(MainForm), false, false, false)]
     [InlineData(typeof(ArchiveEditor), false, false, false)]
-    [InlineData(typeof(IndustrialPark.ProgressBar), false, false, false)]
+    [InlineData(typeof(IndustrialPark.MainWindow.Forms.ProgressBar), false, false, false)]
     [InlineData(typeof(Form), false, false, true)]
     [InlineData(typeof(AssetIDGenerator), false, false, true)]
     [InlineData(typeof(Form), true, false, false)]

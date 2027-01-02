@@ -1,11 +1,13 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.ArchiveEditors.Dialogs;
 
 namespace IndustrialPark.ArchiveEditors;
 

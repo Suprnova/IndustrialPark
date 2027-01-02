@@ -3,6 +3,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 

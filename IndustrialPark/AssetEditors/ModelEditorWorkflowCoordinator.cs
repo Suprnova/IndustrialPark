@@ -1,7 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
@@ -9,8 +9,9 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using IndustrialPark.Rendering;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public readonly record struct ModelTransformWorkItem(
     string Title,

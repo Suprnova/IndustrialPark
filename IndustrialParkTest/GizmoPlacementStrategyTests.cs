@@ -8,6 +8,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using Xunit;
+using IndustrialPark.Rendering;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;

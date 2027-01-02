@@ -5,7 +5,7 @@ using System;
 using System.Collections.Generic;
 using EvilAsset = EvilHop.Assets.Asset;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal abstract class TableManagerAccessBase
 {

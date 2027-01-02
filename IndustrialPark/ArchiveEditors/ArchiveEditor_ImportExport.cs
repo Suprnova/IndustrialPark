@@ -1,12 +1,19 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Models.CollisionTree;
+using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -179,7 +186,7 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Import Multiple Assets", () =>
             importExportCoordinator.ImportMultipleAssetsAsync(
-                promptRecords: targetArchive => ArchiveEditors.AddMultipleAssets.GetAssets(targetArchive.Game, targetArchive.Platform, this),
+                promptRecords: targetArchive => Dialogs.AddMultipleAssets.GetAssets(targetArchive.Game, targetArchive.Platform, this),
                 confirmAssetTypes: ConfirmAssetTypes,
                 getSelectedLayerIndex: () => SelectedLayerIndex,
                 showError: message => MessageBox.Show(ModalOwnerResolver.Resolve(this), message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),

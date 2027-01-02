@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using IndustrialPark.Rendering;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;

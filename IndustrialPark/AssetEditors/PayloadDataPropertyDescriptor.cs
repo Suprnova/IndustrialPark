@@ -3,7 +3,7 @@ using IndustrialPark.Assets;
 using System;
 using System.ComponentModel;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class PayloadDataPropertyDescriptor : PropertyDescriptor
 {

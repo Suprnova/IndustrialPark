@@ -1,7 +1,7 @@
 using EvilHop.Assets;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
-using IndustrialPark.Async;
+using IndustrialPark.Other.Async;
 using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
@@ -9,6 +9,8 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Undo.Actions;
+using IndustrialPark.ArchiveEditors.Other;
 using EvilAssetId = EvilHop.Common.AssetId;
 
 namespace IndustrialParkTest;

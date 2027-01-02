@@ -7,9 +7,10 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using IndustrialPark.AssetEditors.Wrappers;
 using Asset = IndustrialPark.Assets.Asset;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public readonly record struct SoundEditorCapabilities(
         bool CompressEnabled,

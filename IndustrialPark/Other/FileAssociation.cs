@@ -1,8 +1,8 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 
-namespace IndustrialPark.FileAssociations
+namespace IndustrialPark.Other
 {
     public class FileAssociation
     {

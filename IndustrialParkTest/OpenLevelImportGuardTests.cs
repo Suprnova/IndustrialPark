@@ -7,6 +7,9 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Other;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 
@@ -285,7 +288,7 @@ public class OpenLevelImportGuardTests
         MessageBoxIcon? capturedIcon = null;
         int importCalls = 0;
 
-        using (IndustrialPark.MessageBox.OverrideForTesting(
+        using (IndustrialPark.Other.MessageBox.OverrideForTesting(
             (resolvedOwner, text, caption, buttons, icon, _) =>
             {
                 capturedOwner = resolvedOwner;
@@ -323,7 +326,7 @@ public class OpenLevelImportGuardTests
     public void OpenLevelSource_AllMessageBoxCallsPassModalOwnerResolver()
     {
         string repoRoot = FindRepositoryRoot();
-        string openLevelPath = Path.Combine(repoRoot, "IndustrialPark", "MainForm", "Forms", "OpenLevel.cs");
+        string openLevelPath = Path.Combine(repoRoot, "IndustrialPark", "MainWindow", "Forms", "OpenLevel.cs");
         string source = File.ReadAllText(openLevelPath);
 
         MatchCollection matches = Regex.Matches(source, @"MessageBox\.Show\s*\(([^;]+)\)");

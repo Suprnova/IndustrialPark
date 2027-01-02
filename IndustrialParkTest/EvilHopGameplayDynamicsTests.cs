@@ -13,6 +13,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 using EvilAsset = EvilHop.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 

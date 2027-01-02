@@ -5,8 +5,10 @@ using System.Drawing;
 using System.Drawing.Design;
 using System.Windows.Forms;
 using System.Windows.Forms.Design;
+using IndustrialPark.Other;
+using IndustrialPark.Assets.Colors;
 
-namespace IndustrialPark.Assets.Colors;
+namespace IndustrialPark.AssetEditors;
 
 internal interface IColorDialogService
 {

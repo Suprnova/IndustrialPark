@@ -1,6 +1,6 @@
-﻿using System.Windows.Forms;
+using System.Windows.Forms;
 
-namespace IndustrialPark
+namespace IndustrialPark.Other
 {
     public class IPversion
     {

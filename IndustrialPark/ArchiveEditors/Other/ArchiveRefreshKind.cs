@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.ArchiveEditors.Other;
 
 [Flags]
 public enum ArchiveRefreshKind

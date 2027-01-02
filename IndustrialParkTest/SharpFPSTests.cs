@@ -1,6 +1,7 @@
 using IndustrialPark;
 using System;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

@@ -4,6 +4,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System.Collections.Generic;
+using IndustrialPark.AssetEditors;
 using EvilAssetId = EvilHop.Common.AssetId;
 
 namespace IndustrialParkTest;
