@@ -75,6 +75,9 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
             _ => null
         };
 
+    protected bool UsesWorldSpaceMotionTranslation =>
+        ResolveMotion() is EntityMotion.ExtendRetract or EntityMotion.MovePoint;
+
     private void ConfigureMotionEvaluator()
     {
         switch (ResolveMotion())
@@ -161,18 +164,37 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
         out Matrix previewEntityWorld,
         out bool canCache)
     {
+        bool usesWorldSpaceMotion = UsesWorldSpaceMotionTranslation;
+        Matrix motionTranslation = usesWorldSpaceMotion ? PlatLocalTranslation() : default;
+
         bool cycleBroken = false;
         if (driverTracker.HasDriver)
         {
-            Matrix localTransform = Matrix.Scaling(ScaleVector)
-                * PlatLocalRotation() * PlatLocalTranslation()
-                * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z);
+            Matrix localTransform;
+            Vector3 entityPosition;
+            if (usesWorldSpaceMotion)
+            {
+                localTransform = scaleRotationCache.GetOrCompute(
+                    ScaleVector,
+                    entity.Angle.X,
+                    entity.Angle.Y,
+                    entity.Angle.Z);
+                entityPosition = motionTranslation.TranslationVector;
+            }
+            else
+            {
+                localTransform = Matrix.Scaling(ScaleVector)
+                    * PlatLocalRotation() * PlatLocalTranslation()
+                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z);
+                entityPosition = PositionVector;
+            }
+
             if (driverTracker.TryComputeDrivenLocalWorld(
                 host.AssetID,
                 renderer,
                 visited,
                 in localTransform,
-                PositionVector,
+                entityPosition,
                 out previewEntityWorld,
                 out cycleBroken,
                 driverAdapter))
@@ -182,14 +204,14 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
             }
         }
 
-        if (ResolveMotion() is EntityMotion.ExtendRetract)
+        if (usesWorldSpaceMotion)
         {
             previewEntityWorld = scaleRotationCache.GetOrCompute(
                     ScaleVector,
                     entity.Angle.X,
                     entity.Angle.Y,
                     entity.Angle.Z)
-                * PlatLocalTranslation();
+                * motionTranslation;
         }
         else
         {
@@ -259,15 +281,26 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
         out Matrix previewEntityWorld,
         out bool canCache)
     {
+        Matrix basePreview;
+        if (IsMovePointPlatform)
+        {
+            basePreview = scaleRotationCache.GetOrCompute(
+                    ScaleVector,
+                    plat.Angle.X,
+                    plat.Angle.Y,
+                    plat.Angle.Z)
+                * PlatLocalTranslation();
+            canCache = true;
+        }
+        else if (!base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out basePreview, out canCache))
+        {
+            previewEntityWorld = default;
+            canCache = false;
+            return false;
+        }
+
         if (skyDomeOrder != null && renderer?.Camera != null)
         {
-            if (!base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out Matrix basePreview, out _))
-            {
-                previewEntityWorld = default;
-                canCache = false;
-                return false;
-            }
-
             Vector3 skyTranslation = renderer.Camera.Position;
             if (!skyBoxUseY)
                 skyTranslation.Y = plat.Position.Y;
@@ -277,19 +310,8 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
             return true;
         }
 
-        if (IsMovePointPlatform)
-        {
-            previewEntityWorld = scaleRotationCache.GetOrCompute(
-                    ScaleVector,
-                    plat.Angle.X,
-                    plat.Angle.Y,
-                    plat.Angle.Z)
-                * PlatLocalTranslation();
-            canCache = true;
-            return true;
-        }
-
-        return base.TryComputePreviewLocalWorld(renderer, visited, driverAdapter, out previewEntityWorld, out canCache);
+        previewEntityWorld = basePreview;
+        return true;
     }
 
     private static float GetFloatParameter(ImmutableArray<Parameter> parameters, int index)
