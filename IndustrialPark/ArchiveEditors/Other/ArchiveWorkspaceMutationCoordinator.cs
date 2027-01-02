@@ -315,12 +315,47 @@ public static class ArchiveWorkspaceMutationCoordinator
         return true;
     }
 
+    public static void DeleteSelectedAssets<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, bool> hasSelectedAssets,
+        Action<TEditor> deleteSelectedAssets,
+        Func<IReadOnlyList<TEditor>, IDisposable> beginTransactionScope = null,
+        Func<TEditor, bool> isBusyOrClosing = null)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(hasSelectedAssets);
+        ArgumentNullException.ThrowIfNull(deleteSelectedAssets);
+
+        if (editors == null)
+            return;
+
+        var participatingEditors = new List<TEditor>();
+        foreach (var editor in editors)
+        {
+            if (editor == null || (isBusyOrClosing != null && isBusyOrClosing(editor)))
+                continue;
+
+            if (hasSelectedAssets(editor) && !participatingEditors.Contains(editor))
+                participatingEditors.Add(editor);
+        }
+
+        if (participatingEditors.Count == 0)
+            return;
+
+        using (beginTransactionScope?.Invoke(participatingEditors))
+        {
+            foreach (var editor in participatingEditors)
+                deleteSelectedAssets(editor);
+        }
+    }
+
     public static void DeleteHosts<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
         Action<TArchive, IReadOnlyList<uint>> removeAssets,
-        Func<TArchive, bool> isBusyOrClosing = null)
+        Func<TArchive, bool> isBusyOrClosing = null,
+        Func<IReadOnlyList<TArchive>, IDisposable> beginMultiArchiveTransactionScope = null)
         where TArchive : class
     {
         ArgumentNullException.ThrowIfNull(resolveArchive);
@@ -353,9 +388,16 @@ public static class ArchiveWorkspaceMutationCoordinator
                 batch.AssetIDs.Add(host.AssetID);
         }
 
+        if (archiveOrder.Count == 0)
+            return;
+
+        using var outerTransactionScope = archiveOrder.Count > 1
+            ? beginMultiArchiveTransactionScope?.Invoke(archiveOrder)
+            : null;
+
         foreach (var archive in archiveOrder)
         {
-            using (beginTransactionScope(archive))
+            using (outerTransactionScope == null ? beginTransactionScope(archive) : null)
             {
                 removeAssets(archive, batches[archive].AssetIDs);
             }
