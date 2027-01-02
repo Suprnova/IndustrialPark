@@ -219,6 +219,7 @@ public partial class ArchiveEditor
     {
         await RunGuardedAsyncHandlerAsync("Apply Scale", async () =>
         {
+            List<ArchiveEditor> scaleTransactionParticipants = null;
             IReadOnlyList<string> collectedMessages = Array.Empty<string>();
             AsyncOperationOutcome<bool> outcome = await bulkTransformCoordinator.ApplyScaleAsync(
                 promptScale: targetArchive =>
@@ -251,7 +252,16 @@ public partial class ArchiveEditor
                     notifyPerHost: false),
                 commitAssetPropertyChanges: mutatedHosts => CommitAssetPropertyChanges(mutatedHosts, hard: false),
                 recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer),
-                onCompleted: prepared => collectedMessages = prepared.Messages);
+                onCompleted: prepared => collectedMessages = prepared.Messages,
+                canCommitPrepared: (_, prepared) => ArchiveEditorBulkTransformCoordinator.TryResolveScaleTransactionParticipants(
+                    this,
+                    prepared,
+                    Program.ArchiveEditors,
+                    out scaleTransactionParticipants),
+                beginPreparedTransactionScope: (_, _) =>
+                    Program.UndoBuffer != null && scaleTransactionParticipants is { Count: > 0 }
+                        ? Program.UndoBuffer.BeginTransactionScope(scaleTransactionParticipants)
+                        : BeginTransactionScope());
 
             if (outcome.Succeeded && collectedMessages.Count > 0 && CanContinueAsyncOperation())
                 MessageBox.Show(ModalOwnerResolver.Resolve(this), string.Join("\n", collectedMessages));

@@ -129,7 +129,7 @@ public class AssetHistoryManager : IDisposable
         if (action == null)
             return;
 
-        if (action.archiveEditor != null && !ReferenceEquals(action.archiveEditor.archive, archive))
+        if (!action.TargetsArchive(archive))
             return;
 
         var actions = action.GetActions;
@@ -156,7 +156,7 @@ public class AssetHistoryManager : IDisposable
         if (action == null)
             return;
 
-        if (action.archiveEditor != null && !ReferenceEquals(action.archiveEditor.archive, archive))
+        if (!action.TargetsArchive(archive))
             return;
 
         foreach (var a in action.GetActions)

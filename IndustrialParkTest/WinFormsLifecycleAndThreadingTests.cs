@@ -290,33 +290,24 @@ public class WinFormsLifecycleAndThreadingTests
             editor.TransactionBegin += () => Program.UndoBuffer.BeginTransaction(editor);
             editor.TransactionEnd += () => Program.UndoBuffer.EndTransaction(editor);
 
-            var activeTransactionsField = typeof(UndoBuffer).GetField(
-                "currentArchiveTransactions",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.NotNull(activeTransactionsField);
-
             Assert.Throws<InvalidOperationException>((Action)(() =>
             {
                 using (editor.BeginTransactionScope())
                 {
-                    var activeDuring = (Dictionary<ArchiveEditor, List<IReversibleAction>>)activeTransactionsField.GetValue(Program.UndoBuffer);
-                    Assert.NotNull(activeDuring);
-                    Assert.True(activeDuring.ContainsKey(editor));
+                    Assert.True(Program.UndoBuffer.HasActiveTransaction(editor));
                     throw new InvalidOperationException("simulated mutation failure");
                 }
             }));
 
-            var activeAfter = (Dictionary<ArchiveEditor, List<IReversibleAction>>)activeTransactionsField.GetValue(Program.UndoBuffer);
-            Assert.NotNull(activeAfter);
-            Assert.False(activeAfter.ContainsKey(editor));
+            Assert.False(Program.UndoBuffer.HasActiveTransaction(editor));
 
             // Subsequent transaction must still open and close cleanly.
             using (editor.BeginTransactionScope())
             {
-                Assert.True(activeAfter.ContainsKey(editor));
+                Assert.True(Program.UndoBuffer.HasActiveTransaction(editor));
             }
 
-            Assert.False(activeAfter.ContainsKey(editor));
+            Assert.False(Program.UndoBuffer.HasActiveTransaction(editor));
         });
     }
 

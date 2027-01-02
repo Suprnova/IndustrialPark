@@ -223,6 +223,11 @@ public sealed class WinFormsArchiveHost : IArchiveHost
         public object GetTransactionOwner(AssetHost host) =>
             Program.ArchiveManager?.ArchiveEditorContainingAsset(host);
 
+        public object GetTransactionOwner(Archive archive) =>
+            archive == null
+                ? null
+                : Program.ArchiveManager?.ArchiveEditors.FirstOrDefault(ae => ae != null && ae.IsSameArchive(archive));
+
         public void BeginTransaction(object owner)
         {
             if (owner is ArchiveEditor ae)
@@ -233,6 +238,21 @@ public sealed class WinFormsArchiveHost : IArchiveHost
         {
             if (owner is ArchiveEditor ae)
                 ae.EndTransaction();
+        }
+
+        public IDisposable BeginMultiArchiveTransactionScope(IEnumerable<object> owners)
+        {
+            if (owners == null || Program.UndoBuffer == null)
+                return null;
+
+            var editors = new List<ArchiveEditor>();
+            foreach (var owner in owners)
+            {
+                if (owner is ArchiveEditor ae && !editors.Contains(ae))
+                    editors.Add(ae);
+            }
+
+            return editors.Count > 0 ? Program.UndoBuffer.BeginTransactionScope(editors) : null;
         }
 
         public void AddActionToTransaction(object owner, IReversibleAction action)

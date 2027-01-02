@@ -53,6 +53,44 @@ public sealed class ArchiveEditorBulkTransformCoordinator
         this.beginTransactionScope = beginTransactionScope;
     }
 
+    public static bool TryResolveScaleTransactionParticipants(
+        ArchiveEditor targetEditor,
+        ArchiveModelTransformer.PreparedApplyScale prepared,
+        IEnumerable<ArchiveEditor> openEditors,
+        out List<ArchiveEditor> participants,
+        Func<ArchiveEditor, bool> isBusyOrClosing = null)
+    {
+        participants = new List<ArchiveEditor>();
+        if (targetEditor == null)
+            return false;
+
+        var busyCheck = isBusyOrClosing ?? (static ae => ae.IsBusyOrClosing);
+        participants.Add(targetEditor);
+
+        if (prepared?.BakedModels == null || prepared.BakedModels.Count == 0)
+            return true;
+
+        var editors = openEditors?.Where(ae => ae != null).ToArray() ?? Array.Empty<ArchiveEditor>();
+        foreach (var baked in prepared.BakedModels)
+        {
+            Archive ownerArchive = baked?.OwnerArchive;
+            if (ownerArchive == null || targetEditor.IsSameArchive(ownerArchive))
+                continue;
+
+            ArchiveEditor ownerEditor = editors.FirstOrDefault(ae => ae.IsSameArchive(ownerArchive));
+            if (ownerEditor == null || busyCheck(ownerEditor))
+            {
+                participants.Clear();
+                return false;
+            }
+
+            if (!participants.Contains(ownerEditor))
+                participants.Add(ownerEditor);
+        }
+
+        return true;
+    }
+
     public async Task<AsyncOperationOutcome<bool>> ApplyScaleAsync<TSnapshot, TPrepared>(
         Func<Archive, ApplyScaleRequest> promptScale,
         Func<Archive, ApplyScaleRequest, TSnapshot> captureSnapshot,
@@ -60,7 +98,9 @@ public sealed class ArchiveEditorBulkTransformCoordinator
         Func<Archive, TPrepared, List<AssetHost>> applyPreparedScale,
         Action<IReadOnlyList<AssetHost>> commitAssetPropertyChanges,
         Action recalculateAllMatrices = null,
-        Action<TPrepared> onCompleted = null)
+        Action<TPrepared> onCompleted = null,
+        Func<Archive, TPrepared, bool> canCommitPrepared = null,
+        Func<Archive, TPrepared, IDisposable> beginPreparedTransactionScope = null)
     {
         ArgumentNullException.ThrowIfNull(promptScale);
         ArgumentNullException.ThrowIfNull(captureSnapshot);
@@ -133,7 +173,12 @@ public sealed class ArchiveEditorBulkTransformCoordinator
                 return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
             TPrepared prepared = prepareOutcome.Result;
-            using (beginTransactionScope())
+            if (canCommitPrepared != null && !canCommitPrepared(targetArchive, prepared))
+                return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
+
+            using (beginPreparedTransactionScope != null
+                ? beginPreparedTransactionScope(targetArchive, prepared)
+                : beginTransactionScope())
             {
                 mutatedHosts = applyPreparedScale(targetArchive, prepared) ?? [];
                 if (mutatedHosts.Count > 0 && CanContinue(targetArchive))

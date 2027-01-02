@@ -295,30 +295,83 @@ public static class AssetEditorActionCoordinator
         return true;
     }
 
+    private static bool TryBeginBakeTransactionScope(
+        AssetHost entityHost,
+        uint modelAssetId,
+        bool isRotation,
+        IArchiveHost archiveHost,
+        out IDisposable transactionScope)
+    {
+        transactionScope = null;
+        var effectiveHost = archiveHost ?? ArchiveHostDefaults.Current;
+        var undoHost = effectiveHost?.Undo;
+        if (undoHost == null)
+            return true;
+
+        object entityOwner = undoHost.GetTransactionOwner(entityHost);
+        if (entityOwner is ArchiveEditor entityEditor && entityEditor.IsBusyOrClosing)
+            return false;
+
+        object modelOwner = null;
+        bool resolvedModelArchive = isRotation
+            ? ArchiveModelBakeService.TryResolveBakeRotationTargetArchive(modelAssetId, effectiveHost, out Archive modelArchive)
+            : ArchiveModelBakeService.TryResolveBakeScaleTargetArchive(modelAssetId, effectiveHost, out modelArchive);
+
+        if (resolvedModelArchive && modelArchive != null)
+        {
+            modelOwner = undoHost.GetTransactionOwner(modelArchive);
+            if (modelOwner is ArchiveEditor modelEditor && modelEditor.IsBusyOrClosing)
+                return false;
+        }
+
+        var owners = new List<object>(2);
+        if (entityOwner != null)
+            owners.Add(entityOwner);
+        if (modelOwner != null && !ReferenceEquals(modelOwner, entityOwner))
+            owners.Add(modelOwner);
+
+        if (owners.Count > 0)
+            transactionScope = undoHost.BeginMultiArchiveTransactionScope(owners);
+
+        return true;
+    }
+
     public static bool ApplyHostBakeRotation(AssetHost host, IArchiveHost archiveHost = null)
     {
         if (host?.LegacyAsset is EntityAsset legacyEntity)
         {
-            legacyEntity.ApplyBakeRotation();
-            legacyEntity.InvokePropertyChanged(true);
+            if (!TryBeginBakeTransactionScope(host, legacyEntity.Model, isRotation: true, archiveHost, out var txScope))
+                return false;
+
+            using (txScope)
+            {
+                legacyEntity.ApplyBakeRotation();
+                legacyEntity.InvokePropertyChanged(txScope == null);
+            }
             return true;
         }
 
         if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
         {
             uint currentModel = evilEntity.Physical.ModelId.Value;
-            uint newValue = ArchiveModelTransformer.ApplyBakeRotation(
-                currentModel,
-                evilEntity.Angle.X,
-                evilEntity.Angle.Y,
-                evilEntity.Angle.Z,
-                archiveHost);
-            if (newValue != currentModel)
+            if (!TryBeginBakeTransactionScope(host, currentModel, isRotation: true, archiveHost, out var txScope))
+                return false;
+
+            using (txScope)
             {
-                evilEntity.Physical.ModelId = new EvilAssetId(newValue);
-                evilEntity.Angle = NumVector3.Zero;
+                uint newValue = ArchiveModelTransformer.ApplyBakeRotation(
+                    currentModel,
+                    evilEntity.Angle.X,
+                    evilEntity.Angle.Y,
+                    evilEntity.Angle.Z,
+                    archiveHost);
+                if (newValue != currentModel)
+                {
+                    evilEntity.Physical.ModelId = new EvilAssetId(newValue);
+                    evilEntity.Angle = NumVector3.Zero;
+                }
+                host.NotifyAssetChanged(txScope == null);
             }
-            host.NotifyAssetChanged(true);
             return true;
         }
 
@@ -329,25 +382,37 @@ public static class AssetEditorActionCoordinator
     {
         if (host?.LegacyAsset is EntityAsset legacyEntity)
         {
-            legacyEntity.ApplyBakeScale();
-            legacyEntity.InvokePropertyChanged(true);
+            if (!TryBeginBakeTransactionScope(host, legacyEntity.Model, isRotation: false, archiveHost, out var txScope))
+                return false;
+
+            using (txScope)
+            {
+                legacyEntity.ApplyBakeScale();
+                legacyEntity.InvokePropertyChanged(txScope == null);
+            }
             return true;
         }
 
         if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
         {
             uint currentModel = evilEntity.Physical.ModelId.Value;
-            uint newValue = ArchiveModelTransformer.ApplyBakeScale(
-                host.AssetName,
-                currentModel,
-                new Vector3(evilEntity.Scale.X, evilEntity.Scale.Y, evilEntity.Scale.Z),
-                archiveHost);
-            if (newValue != currentModel)
+            if (!TryBeginBakeTransactionScope(host, currentModel, isRotation: false, archiveHost, out var txScope))
+                return false;
+
+            using (txScope)
             {
-                evilEntity.Physical.ModelId = new EvilAssetId(newValue);
-                evilEntity.Scale = NumVector3.One;
+                uint newValue = ArchiveModelTransformer.ApplyBakeScale(
+                    host.AssetName,
+                    currentModel,
+                    new Vector3(evilEntity.Scale.X, evilEntity.Scale.Y, evilEntity.Scale.Z),
+                    archiveHost);
+                if (newValue != currentModel)
+                {
+                    evilEntity.Physical.ModelId = new EvilAssetId(newValue);
+                    evilEntity.Scale = NumVector3.One;
+                }
+                host.NotifyAssetChanged(txScope == null);
             }
-            host.NotifyAssetChanged(true);
             return true;
         }
 

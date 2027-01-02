@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace IndustrialPark.Undo;
@@ -13,11 +14,56 @@ public class UndoBuffer
 
     private readonly record struct UndoEntry(MultiAction Action, long SerializedBytes);
 
+    private sealed class ActiveTransaction
+    {
+        public List<IReversibleAction> Actions { get; } = [];
+        public List<ArchiveEditor> Participants { get; } = [];
+        public int Depth { get; set; }
+        public bool IncludesNull { get; set; }
+        public bool Invalidated { get; set; }
+        public ActiveTransaction MergedInto { get; set; }
+
+        public ActiveTransaction ResolveRoot()
+        {
+            var current = this;
+            while (current.MergedInto != null)
+                current = current.MergedInto;
+            return current;
+        }
+
+        public void AddParticipant(ArchiveEditor editor)
+        {
+            if (editor != null && !Participants.Contains(editor))
+                Participants.Add(editor);
+        }
+    }
+
+    private sealed class MultiArchiveTransactionScope(UndoBuffer owner, ActiveTransaction transaction) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            owner.EndTransactionHandle(transaction);
+        }
+    }
+
+    private sealed class CompositeDisposable(List<IDisposable> disposables) : IDisposable
+    {
+        public void Dispose()
+        {
+            for (int i = disposables.Count - 1; i >= 0; i--)
+                disposables[i]?.Dispose();
+        }
+    }
+
     private readonly List<UndoEntry> entries = [];
-    private readonly Dictionary<ArchiveEditor, List<IReversibleAction>> currentArchiveTransactions = new();
-    private readonly Dictionary<ArchiveEditor, int> currentArchiveTransactionDepths = new();
-    private List<IReversibleAction> nullArchiveTransactionActions;
-    private int nullArchiveTransactionDepth;
+    private readonly Dictionary<ArchiveEditor, ActiveTransaction> activeTransactions = new();
+    private ActiveTransaction nullActiveTransaction;
     private readonly Action<string> diagnosticCallback;
     private readonly Func<MultiAction, bool> isTargetBusyOrClosing;
     private int currentIndex = -1;
@@ -31,6 +77,9 @@ public class UndoBuffer
 
     public bool CanUndo => currentIndex >= 0 && !IsTargetBusyOrClosing(entries[currentIndex].Action);
     public bool CanRedo => currentIndex < entries.Count - 1 && !IsTargetBusyOrClosing(entries[currentIndex + 1].Action);
+
+    internal bool HasActiveTransaction(ArchiveEditor archive) =>
+        archive == null ? nullActiveTransaction != null : activeTransactions.ContainsKey(archive);
 
     /// <summary>
     /// Raised whenever CanUndo or CanRedo may have changed.
@@ -63,11 +112,60 @@ public class UndoBuffer
         this.isTargetBusyOrClosing = isTargetBusyOrClosing ?? DefaultIsTargetBusyOrClosing;
     }
 
-    private static bool DefaultIsTargetBusyOrClosing(MultiAction action) =>
-        action?.archiveEditor?.IsBusyOrClosing == true;
+    private static bool DefaultIsTargetBusyOrClosing(MultiAction action)
+    {
+        if (action == null)
+            return false;
+
+        var editors = action.ArchiveEditors;
+        for (int i = 0; i < editors.Count; i++)
+        {
+            if (editors[i].IsBusyOrClosing)
+                return true;
+        }
+
+        return false;
+    }
 
     private bool IsTargetBusyOrClosing(MultiAction action) =>
         isTargetBusyOrClosing(action);
+
+    private static IDisposable BeginMutationBatches(MultiAction action)
+    {
+        if (action == null)
+            return null;
+
+        var editors = action.ArchiveEditors;
+        if (editors.Count == 0)
+            return null;
+
+        if (editors.Count == 1)
+            return editors[0].BeginMutationBatch();
+
+        var batches = new List<IDisposable>(editors.Count);
+        try
+        {
+            for (int i = 0; i < editors.Count; i++)
+            {
+                var batch = editors[i].BeginMutationBatch();
+                if (batch != null)
+                    batches.Add(batch);
+            }
+        }
+        catch
+        {
+            for (int i = batches.Count - 1; i >= 0; i--)
+                batches[i].Dispose();
+            throw;
+        }
+
+        return batches.Count switch
+        {
+            0 => null,
+            1 => batches[0],
+            _ => new CompositeDisposable(batches)
+        };
+    }
 
     public void Undo()
     {
@@ -78,7 +176,7 @@ public class UndoBuffer
         try
         {
             var action = entries[currentIndex].Action;
-            using (action.archiveEditor?.BeginMutationBatch())
+            using (BeginMutationBatches(action))
             {
                 action.Undo();
             }
@@ -101,7 +199,7 @@ public class UndoBuffer
         try
         {
             var action = entries[currentIndex + 1].Action;
-            using (action.archiveEditor?.BeginMutationBatch())
+            using (BeginMutationBatches(action))
             {
                 action.Redo();
             }
@@ -119,7 +217,7 @@ public class UndoBuffer
     {
         for (int i = entries.Count - 1; i >= 0; i--)
         {
-            if (entries[i].Action.archiveEditor == archiveEditor)
+            if (entries[i].Action.TargetsArchiveEditor(archiveEditor))
             {
                 if (i <= currentIndex)
                     currentIndex--;
@@ -145,29 +243,124 @@ public class UndoBuffer
         return result.ToString();
     }
 
+    [OverloadResolutionPriority(1)]
     public void BeginTransaction(ArchiveEditor archive)
+    {
+        BeginTransactionInternal(archive);
+    }
+
+    public void BeginTransaction(IEnumerable<ArchiveEditor> archives)
+    {
+        BeginTransactionInternal(archives);
+    }
+
+    [OverloadResolutionPriority(1)]
+    public IDisposable BeginTransactionScope(ArchiveEditor archive) =>
+        new MultiArchiveTransactionScope(this, BeginTransactionInternal(archive));
+
+    public IDisposable BeginTransactionScope(IEnumerable<ArchiveEditor> archives) =>
+        new MultiArchiveTransactionScope(this, BeginTransactionInternal(archives));
+
+    private ActiveTransaction BeginTransactionInternal(ArchiveEditor archive)
     {
         if (archive == null)
         {
-            if (nullArchiveTransactionDepth > 0)
+            if (nullActiveTransaction != null && nullActiveTransaction.Depth > 0)
             {
-                nullArchiveTransactionDepth++;
-                return;
+                nullActiveTransaction.Depth++;
+                return nullActiveTransaction;
             }
 
-            nullArchiveTransactionActions = [];
-            nullArchiveTransactionDepth = 1;
-            return;
+            nullActiveTransaction = new ActiveTransaction { Depth = 1, IncludesNull = true };
+            return nullActiveTransaction;
         }
 
-        if (currentArchiveTransactionDepths.TryGetValue(archive, out int depth) && depth > 0)
+        if (activeTransactions.TryGetValue(archive, out var existing) && existing.Depth > 0)
         {
-            currentArchiveTransactionDepths[archive] = depth + 1;
-            return;
+            existing.Depth++;
+            return existing;
         }
 
-        currentArchiveTransactions[archive] = [];
-        currentArchiveTransactionDepths[archive] = 1;
+        var tx = new ActiveTransaction { Depth = 1 };
+        tx.AddParticipant(archive);
+        activeTransactions[archive] = tx;
+        return tx;
+    }
+
+    private ActiveTransaction BeginTransactionInternal(IEnumerable<ArchiveEditor> archives)
+    {
+        var distinctEditors = new List<ArchiveEditor>();
+        if (archives != null)
+        {
+            foreach (var editor in archives)
+            {
+                if (editor != null && !distinctEditors.Contains(editor))
+                    distinctEditors.Add(editor);
+            }
+        }
+
+        if (distinctEditors.Count == 0)
+            return BeginTransactionInternal((ArchiveEditor)null);
+
+        if (distinctEditors.Count == 1)
+            return BeginTransactionInternal(distinctEditors[0]);
+
+        ActiveTransaction primary = null;
+        for (int i = 0; i < distinctEditors.Count; i++)
+        {
+            var editor = distinctEditors[i];
+            if (!activeTransactions.TryGetValue(editor, out var existing) || existing.Depth <= 0)
+                continue;
+
+            if (primary == null)
+            {
+                primary = existing;
+            }
+            else if (!ReferenceEquals(primary, existing))
+            {
+                MergeTransactionInto(existing, primary);
+            }
+        }
+
+        if (primary == null)
+        {
+            primary = new ActiveTransaction { Depth = 1 };
+        }
+        else
+        {
+            primary.Depth++;
+        }
+
+        for (int i = 0; i < distinctEditors.Count; i++)
+        {
+            var editor = distinctEditors[i];
+            primary.AddParticipant(editor);
+            activeTransactions[editor] = primary;
+        }
+
+        return primary;
+    }
+
+    private void MergeTransactionInto(ActiveTransaction source, ActiveTransaction target)
+    {
+        target.Actions.AddRange(source.Actions);
+        target.Depth += source.Depth;
+        if (source.IncludesNull)
+        {
+            target.IncludesNull = true;
+            nullActiveTransaction = target;
+        }
+
+        for (int i = 0; i < source.Participants.Count; i++)
+        {
+            var participant = source.Participants[i];
+            target.AddParticipant(participant);
+            activeTransactions[participant] = target;
+        }
+
+        source.Actions.Clear();
+        source.Depth = 0;
+        source.MergedInto = target;
     }
 
     public void AddActionToTransaction(ArchiveEditor archive, IReversibleAction action)
@@ -177,53 +370,118 @@ public class UndoBuffer
 
         if (archive == null)
         {
-            nullArchiveTransactionActions?.Add(action);
+            nullActiveTransaction?.Actions.Add(action);
             return;
         }
 
-        if (currentArchiveTransactions.TryGetValue(archive, out var actions))
-            actions.Add(action);
+        if (activeTransactions.TryGetValue(archive, out var tx))
+            tx.Actions.Add(action);
     }
 
+    [OverloadResolutionPriority(1)]
     public void EndTransaction(ArchiveEditor archive)
     {
-        if (archive == null)
-        {
-            if (nullArchiveTransactionDepth > 0 && nullArchiveTransactionActions != null)
-            {
-                nullArchiveTransactionDepth--;
-                if (nullArchiveTransactionDepth > 0)
-                    return;
+        ActiveTransaction tx = archive == null
+            ? nullActiveTransaction
+            : (activeTransactions.TryGetValue(archive, out var found) ? found : null);
 
-                var actions = nullArchiveTransactionActions;
-                nullArchiveTransactionActions = null;
-                AddAction(new MultiAction(null, actions));
-            }
-            else
-            {
-                diagnosticCallback?.Invoke("You are trying to finish a transaction that has not started.");
-            }
+        if (tx == null || tx.Depth <= 0)
+        {
+            diagnosticCallback?.Invoke("You are trying to finish a transaction that has not started.");
             return;
         }
 
-        if (currentArchiveTransactionDepths.TryGetValue(archive, out int depth)
-            && depth > 0
-            && currentArchiveTransactions.TryGetValue(archive, out var archiveActions))
-        {
-            depth--;
-            if (depth > 0)
-            {
-                currentArchiveTransactionDepths[archive] = depth;
-                return;
-            }
+        CommitOrDecrementTransaction(tx);
+    }
 
-            currentArchiveTransactionDepths.Remove(archive);
-            currentArchiveTransactions.Remove(archive);
-            AddAction(new MultiAction(archive, archiveActions));
+    public void EndTransaction(IEnumerable<ArchiveEditor> archives)
+    {
+        var distinctEditors = new List<ArchiveEditor>();
+        if (archives != null)
+        {
+            foreach (var editor in archives)
+            {
+                if (editor != null && !distinctEditors.Contains(editor))
+                    distinctEditors.Add(editor);
+            }
         }
-        else
+
+        if (distinctEditors.Count == 0)
+        {
+            EndTransaction((ArchiveEditor)null);
+            return;
+        }
+
+        if (distinctEditors.Count == 1)
+        {
+            EndTransaction(distinctEditors[0]);
+            return;
+        }
+
+        ActiveTransaction tx = null;
+        for (int i = 0; i < distinctEditors.Count; i++)
+        {
+            if (activeTransactions.TryGetValue(distinctEditors[i], out var found) && found.Depth > 0)
+            {
+                tx = found;
+                break;
+            }
+        }
+
+        if (tx == null)
         {
             diagnosticCallback?.Invoke("You are trying to finish a transaction that has not started.");
+            return;
+        }
+
+        CommitOrDecrementTransaction(tx);
+    }
+
+    private void EndTransactionHandle(ActiveTransaction handle)
+    {
+        if (handle == null)
+            return;
+
+        var tx = handle.ResolveRoot();
+        if (tx.Invalidated)
+            return;
+
+        if (tx.Depth <= 0)
+        {
+            diagnosticCallback?.Invoke("You are trying to finish a transaction that has not started.");
+            return;
+        }
+
+        CommitOrDecrementTransaction(tx);
+    }
+
+    private void CommitOrDecrementTransaction(ActiveTransaction tx)
+    {
+        tx.Depth--;
+        if (tx.Depth > 0)
+            return;
+
+        DetachTransaction(tx);
+
+        MultiAction multiAction = tx.Participants.Count switch
+        {
+            0 => new MultiAction((ArchiveEditor)null, tx.Actions),
+            1 => new MultiAction(tx.Participants[0], tx.Actions),
+            _ => new MultiAction(tx.Participants, tx.Actions)
+        };
+        AddAction(multiAction);
+    }
+
+    private void DetachTransaction(ActiveTransaction tx)
+    {
+        if (tx.IncludesNull && ReferenceEquals(nullActiveTransaction, tx))
+            nullActiveTransaction = null;
+
+        for (int i = 0; i < tx.Participants.Count; i++)
+        {
+            var participant = tx.Participants[i];
+            if (activeTransactions.TryGetValue(participant, out var current) && ReferenceEquals(current, tx))
+                activeTransactions.Remove(participant);
         }
     }
 
@@ -274,15 +532,16 @@ public class UndoBuffer
 
     private void RemoveTransaction(ArchiveEditor archive)
     {
-        if (archive == null)
-        {
-            nullArchiveTransactionActions = null;
-            nullArchiveTransactionDepth = 0;
-        }
-        else
-        {
-            currentArchiveTransactions.Remove(archive);
-            currentArchiveTransactionDepths.Remove(archive);
-        }
+        ActiveTransaction tx = archive == null
+            ? nullActiveTransaction
+            : (activeTransactions.TryGetValue(archive, out var found) ? found : null);
+
+        if (tx == null)
+            return;
+
+        DetachTransaction(tx);
+        tx.Actions.Clear();
+        tx.Depth = 0;
+        tx.Invalidated = true;
     }
 }
