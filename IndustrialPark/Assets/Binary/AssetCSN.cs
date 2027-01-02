@@ -62,9 +62,11 @@ namespace IndustrialPark.Assets
                     _audioTracks[i] = new CutsceneAudioTrackV2(reader, soundStrLen);
             }
 
+            long remainingPayloadBudget = reader.BaseStream.Length;
+
             CutsceneData = new CutsceneData[reader.RequireEntries(numData, 16)];
             for (int i = 0; i < CutsceneData.Length; i++)
-                CutsceneData[i] = new CutsceneData(reader, game);
+                CutsceneData[i] = new CutsceneData(reader, game, inTimeChunk: false, reader.BaseStream.Length, ref remainingPayloadBudget);
 
             uint[] CutsceneTime = new uint[reader.RequireEntries(numTime, 4)];
             for (int i = 0; i < CutsceneTime.Length; i++)
@@ -86,11 +88,26 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < CutsceneBreaks.Length; i++)
                 CutsceneBreaks[i] = new CutsceneBreak(reader);
 
-            TimeChunks = new TimeChunk[numTime];
+            long headerEnd = reader.BaseStream.Position;
+            if (timeChunksEnd > reader.BaseStream.Length)
+                throw new InvalidDataException($"Time chunks end offset {timeChunksEnd} exceeds stream length {reader.BaseStream.Length}.");
+
+            long previousOffset = headerEnd;
+            for (int i = 0; i < CutsceneTime.Length; i++)
+            {
+                long start = CutsceneTime[i];
+                long end = i + 1 < CutsceneTime.Length ? CutsceneTime[i + 1] : timeChunksEnd;
+                if (start < previousOffset || start >= end || end > timeChunksEnd)
+                    throw new InvalidDataException($"Time chunk {i} has invalid or overlapping range [{start}, {end}) (expected within [{previousOffset}, {timeChunksEnd}]).");
+                previousOffset = end;
+            }
+
+            TimeChunks = new TimeChunk[CutsceneTime.Length];
             for (int i = 0; i < TimeChunks.Length; i++)
             {
                 reader.BaseStream.Position = CutsceneTime[i];
-                TimeChunks[i] = new TimeChunk(reader, game, i + 1 < CutsceneTime.Length ? CutsceneTime[i + 1] : timeChunksEnd);
+                long end = i + 1 < CutsceneTime.Length ? CutsceneTime[i + 1] : timeChunksEnd;
+                TimeChunks[i] = new TimeChunk(reader, game, end, ref remainingPayloadBudget);
             }
         }
 
