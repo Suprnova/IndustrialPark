@@ -414,7 +414,7 @@ public class MainFormHardeningTests
             using var tabControl = new TabControl { Dock = DockStyle.Fill };
             hostForm.Controls.Add(tabControl);
 
-            var failingEditor = new TestDockedInternalEditor(new AssetFOG("failing_show_test"))
+            var failingEditor = new TestDockedInternalEditor(new AssetSIMP("failing_show_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object))
             {
                 TopLevel = false,
                 FormBorderStyle = FormBorderStyle.None,
