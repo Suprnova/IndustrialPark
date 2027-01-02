@@ -5,6 +5,13 @@
 - CI (`.github/workflows/build.yml`) runs on `windows-2022` with `dotnet build IndustrialPark.sln --configuration Release --no-restore -m:1` and executes `IndustrialParkTest.exe` (xUnit v3, parallel by default across test classes).
 - Git submodules (`HipHopTool`, `RenderWareFile`) are required for building (`git submodule update --init --recursive`).
 
+## `IndustrialParkTest` Organization and Naming
+- Place every test and test-helper `.cs` file inside its matching domain subfolder under `IndustrialParkTest/`: `Rendering/`, `Gizmos/`, `MainWindow/`, `ArchiveEditors/`, `AssetEditors/`, `Archives/`, `Assets/`, `Audio/`, `SaveFiles/`, `Randomizer/`, `Undo/`, `Scripting/`, `Hans/`, `Updater/`, `Infrastructure/`, or `TestInfrastructure/`.
+- Keep only `GlobalUsings.cs` at the `IndustrialParkTest/` root and `Properties/AssemblyInfo.cs` in `Properties/`.
+- Declare a matching child namespace (`namespace IndustrialParkTest.<Folder>;`) in every file inside a domain subfolder. This is enforced by `.editorconfig` (`IDE0130`) and `TestInfrastructure/TestSuiteLayoutGuardTests.cs`.
+- Shared test fixtures and assertion helpers live in `TestInfrastructure/` (`IndustrialParkTest.TestInfrastructure`) and are globally imported via `IndustrialParkTest/GlobalUsings.cs`.
+- Name test files and classes after the domain behavior under test; avoid historical pass names (`Wave*`, `Phase*`, `*Migration*`, `*Optimization*`, `*HotPath*`, `*RelocatedHelper*`).
+
 ## Writing Deterministic, Non-Flaky Tests in `IndustrialParkTest`
 CI runs 200+ test classes in parallel on 2–4 core Windows runners. Follow these rules strictly so tests stay fast and never flake under load:
 

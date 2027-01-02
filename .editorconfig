@@ -7,3 +7,7 @@ dotnet_diagnostic.IDE0130.severity = warning
 # Deferred until EvilHop v0.12.0 asset migration completes.
 [IndustrialPark/{Assets,Archives}/**/*.cs]
 dotnet_diagnostic.IDE0130.severity = none
+
+# Enforce folder-aligned C# namespaces (IDE0130) across IndustrialParkTest.
+[IndustrialParkTest/**/*.cs]
+dotnet_diagnostic.IDE0130.severity = warning

@@ -1,4 +1,5 @@
 global using EvilHop.Common;
+global using IndustrialParkTest.TestInfrastructure;
 global using AssetFlags = EvilHop.Blocks.AssetFlags;
 global using AssetType = EvilHop.Common.AssetType;
 global using BFBBEvent = EvilHop.Assets.BFBBEvent;

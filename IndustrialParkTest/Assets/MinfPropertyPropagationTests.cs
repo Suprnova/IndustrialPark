@@ -1,0 +1,355 @@
+using EvilHop.Assets;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using RenderWareFile;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Xunit;
+using IndustrialPark.Rendering;
+using Vector3 = SharpDX.Vector3;
+
+namespace IndustrialParkTest.Assets;
+
+[Collection("Asset reference display")]
+public sealed class MinfPropertyPropagationTests
+{
+    private static readonly List<Vector3> UnitCubeVertices =
+    [
+        new(-0.5f, -0.5f, -0.5f),
+        new(0.5f, -0.5f, -0.5f),
+        new(-0.5f, 0.5f, -0.5f),
+        new(0.5f, 0.5f, -0.5f),
+        new(-0.5f, -0.5f, 0.5f),
+        new(0.5f, -0.5f, 0.5f),
+        new(-0.5f, 0.5f, 0.5f),
+        new(0.5f, 0.5f, 0.5f)
+    ];
+
+    private sealed class RecordingRenderContext : IRenderContext
+    {
+        public SharpDevice Device => null;
+        public ShaderResourceView WhiteDefault => null;
+        public ITextureProvider TextureProvider => null;
+        public SceneFogState? ActiveFogState { get; set; }
+        public SharpMesh Cone => null;
+        public SharpMesh Pyramid => null;
+        public SharpMesh Torus => null;
+        public SharpMesh Cube => null;
+        public List<Vector3> ConeVertices => [];
+        public List<Triangle> ConeTriangles => [];
+        public List<Vector3> PyramidVertices => [];
+        public List<Triangle> PyramidTriangles => [];
+        public List<Vector3> TorusVertices => [];
+        public List<Triangle> TorusTriangles => [];
+        public List<Vector3> CubeVertices => UnitCubeVertices;
+        public List<Triangle> CubeTriangles => [];
+
+        public List<IAssetRenderAdapter> RecalculatedAdapters { get; } = [];
+        public Action<IAssetRenderAdapter> OnCalculateTransformation { get; set; }
+
+        public void CalculateTransformation(IAssetRenderAdapter adapter)
+        {
+            if (adapter == null)
+                return;
+
+            RecalculatedAdapters.Add(adapter);
+            OnCalculateTransformation?.Invoke(adapter);
+        }
+
+        public void SetupAsset(Action<SharpRenderer> setupAction) { }
+    }
+
+    private static (Archive Archive, AssetRenderer Renderer, RecordingRenderContext Context, SharpRenderer SharpRenderer) CreateHarness(
+        GameVersion game = GameVersion.BFBB,
+        Func<uint, IEnumerable<AssetHost>> findWhoTargets = null)
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            game,
+            DateTime.UtcNow,
+            "MINF_PROPAGATION_TEST",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+        archive.AddLayer(LayerType.Default);
+
+        var context = new RecordingRenderContext();
+        var renderer = new AssetRenderer(context, findWhoTargets: findWhoTargets);
+        var sharpRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        sharpRenderer.Assets = renderer;
+        typeof(SharpRenderer)
+            .GetField("_widgetRenderer", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(sharpRenderer, new WidgetMeshRenderer { CubeVertices = UnitCubeVertices });
+        context.OnCalculateTransformation = adapter => adapter.CalculateTransformation(sharpRenderer);
+
+        renderer.RegisterSubscriptions(archive);
+        return (archive, renderer, context, sharpRenderer);
+    }
+
+    private static ModelInfoAsset CreateEvilHopMinf(string name, string scaleValue)
+    {
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name
+        };
+        minf.Parameters.Add(new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = scaleValue
+        });
+        return minf;
+    }
+
+    private static SimpleObjectAsset CreateEvilHopSimpleObject(string name, uint modelId)
+    {
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Scale = new System.Numerics.Vector3(1f, 1f, 1f)
+        };
+        simp.Physical.ModelId = new AssetId(modelId);
+        return simp;
+    }
+
+    [Fact]
+    public void EvilHopMinf_PropertyEdit_RecalculatesDependentEntityTransformAndBoundingBox()
+    {
+        var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
+        using var _r = renderer;
+        using var _a = archive;
+
+        var evilMinf = CreateEvilHopMinf("HERO_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
+        var minfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
+        var evilEntityHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("EVIL_DEP_SIMP", minfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(minfHost, 0);
+        archive.AddNewAssetHost(evilEntityHost, 0);
+
+        Assert.Equal(1, renderer.GetActiveSubscriptionCount(minfHost.AssetID));
+        Assert.True(renderer.TryGetRenderAdapter(evilEntityHost.AssetID, out var evilAdapter));
+        Assert.True(renderer.TryGetPickAdapter(evilEntityHost.AssetID, out var evilPick));
+
+        Assert.Equal(1f, evilAdapter.World.M11, 4);
+        Assert.Equal(0.25f, evilPick.GetBoundingBox().Maximum.X, 4);
+
+        context.RecalculatedAdapters.Clear();
+
+        evilMinf.Parameters[0].Value = "{ 2.0, 5.0, 3.0 }";
+        minfHost.NotifyAssetChanged();
+
+        Assert.Contains(evilAdapter, context.RecalculatedAdapters);
+
+        Assert.Equal(2f, evilAdapter.World.M11, 4);
+        Assert.Equal(5f, evilAdapter.World.M22, 4);
+        Assert.Equal(3f, evilAdapter.World.M33, 4);
+
+        BoundingBox updatedEvilBox = evilPick.GetBoundingBox();
+        Assert.Equal(0.50f, updatedEvilBox.Maximum.X, 4);
+        Assert.Equal(1.25f, updatedEvilBox.Maximum.Y, 4);
+        Assert.Equal(0.75f, updatedEvilBox.Maximum.Z, 4);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.Incredibles, true)]
+    [InlineData(GameVersion.ROTU, true)]
+    [InlineData(GameVersion.BFBB, false)]
+    public void Minf_NameAliasMatching_RespectsGameVersion(GameVersion game, bool expectAliasMatch)
+    {
+        var (archive, renderer, context, _) = CreateHarness(game);
+        using var _r = renderer;
+        using var _a = archive;
+
+        const string minfName = "ALIAS_HERO.MINF";
+        uint aliasId = new AssetID("ALIAS_HERO");
+
+        var evilMinf = CreateEvilHopMinf(minfName, "{ 1.0, 1.0, 1.0 }");
+        var minfHost = AssetHost.FromEvilHop(evilMinf, game, Platform.GameCube);
+        Assert.NotEqual(minfHost.AssetID, aliasId);
+
+        var aliasDependentHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("ALIAS_DEP_SIMP", aliasId),
+            game,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(minfHost, 0);
+        archive.AddNewAssetHost(aliasDependentHost, 0);
+
+        Assert.True(renderer.TryGetRenderAdapter(aliasDependentHost.AssetID, out var dependentAdapter));
+        context.RecalculatedAdapters.Clear();
+
+        evilMinf.Parameters[0].Value = "{ 4.0, 4.0, 4.0 }";
+        minfHost.NotifyAssetChanged();
+
+        if (expectAliasMatch)
+        {
+            Assert.Contains(dependentAdapter, context.RecalculatedAdapters);
+            Assert.Equal(4f, dependentAdapter.World.M11, 4);
+        }
+        else
+        {
+            Assert.Empty(context.RecalculatedAdapters);
+            Assert.Equal(1f, dependentAdapter.World.M11, 4);
+        }
+    }
+
+    [Fact]
+    public void Minf_PauseMatrixRecalculation_SuppressesRecalculationDuringBulkLoads()
+    {
+        var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
+        using var _r = renderer;
+        using var _a = archive;
+
+        var evilMinf = CreateEvilHopMinf("PAUSE_TEST.MINF", "{ 1.0, 1.0, 1.0 }");
+        var minfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
+        var entityHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("PAUSE_DEP_SIMP", minfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(minfHost, 0);
+        archive.AddNewAssetHost(entityHost, 0);
+
+        Assert.True(renderer.TryGetRenderAdapter(entityHost.AssetID, out var adapter));
+        context.RecalculatedAdapters.Clear();
+
+        renderer.PauseMatrixRecalculation = true;
+        evilMinf.Parameters[0].Value = "{ 5.0, 5.0, 5.0 }";
+        minfHost.NotifyAssetChanged();
+
+        Assert.Empty(context.RecalculatedAdapters);
+        Assert.Equal(1f, adapter.World.M11, 4);
+
+        renderer.PauseMatrixRecalculation = false;
+        minfHost.NotifyAssetChanged();
+
+        Assert.Single(context.RecalculatedAdapters, a => ReferenceEquals(a, adapter));
+        Assert.Equal(5f, adapter.World.M11, 4);
+    }
+
+    [Fact]
+    public void Minf_CustomFindWhoTargets_InvokedOnPropertyEdit()
+    {
+        AssetHost targetHost = null;
+        var queriedIds = new List<uint>();
+
+        var (archive, renderer, context, _) = CreateHarness(
+            GameVersion.BFBB,
+            findWhoTargets: id =>
+            {
+                queriedIds.Add(id);
+                return targetHost != null ? [targetHost] : [];
+            });
+        using var _r = renderer;
+        using var _a = archive;
+
+        var evilMinf = CreateEvilHopMinf("CUSTOM_FIND.MINF", "{ 1.0, 1.0, 1.0 }");
+        var minfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
+        targetHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("CUSTOM_FIND_SIMP", minfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(minfHost, 0);
+        archive.AddNewAssetHost(targetHost, 0);
+
+        Assert.True(renderer.TryGetRenderAdapter(targetHost.AssetID, out var adapter));
+        queriedIds.Clear();
+        context.RecalculatedAdapters.Clear();
+
+        evilMinf.Parameters[0].Value = "{ 2.5, 2.5, 2.5 }";
+        minfHost.NotifyAssetChanged();
+
+        Assert.Single(queriedIds, id => id == minfHost.AssetID);
+        Assert.Single(context.RecalculatedAdapters, a => ReferenceEquals(a, adapter));
+        Assert.Equal(2.5f, adapter.World.M11, 4);
+    }
+
+    [Fact]
+    public void Minf_HostRemoval_UnsubscribesPropertyListeners()
+    {
+        var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
+        using var _r = renderer;
+        using var _a = archive;
+
+        var evilMinf = CreateEvilHopMinf("REMOVE_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
+        var evilMinfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
+        var evilDepHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("REMOVE_EVIL_SIMP", evilMinfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(evilMinfHost, 0);
+        archive.AddNewAssetHost(evilDepHost, 0);
+
+        Assert.Equal(1, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
+
+        archive.RemoveAsset(evilMinfHost.AssetID);
+
+        Assert.Equal(0, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
+
+        context.RecalculatedAdapters.Clear();
+
+        evilMinf.Parameters[0].Value = "{ 9.0, 9.0, 9.0 }";
+        evilMinfHost.NotifyAssetChanged();
+
+        Assert.Empty(context.RecalculatedAdapters);
+    }
+
+    [Fact]
+    public void Minf_ArchiveUnregisterAndRendererDispose_DetachPropertyListeners()
+    {
+        var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
+        using var _a = archive;
+
+        var evilMinf = CreateEvilHopMinf("UNREG_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
+        var evilMinfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
+        var depHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("UNREG_DEP_SIMP", evilMinfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(evilMinfHost, 0);
+        archive.AddNewAssetHost(depHost, 0);
+
+        Assert.Equal(1, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
+
+        renderer.UnregisterSubscriptions(archive);
+
+        Assert.Equal(0, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
+
+        context.RecalculatedAdapters.Clear();
+        evilMinfHost.NotifyAssetChanged();
+        Assert.Empty(context.RecalculatedAdapters);
+
+        // Re-register, add another MINF, and verify Dispose also detaches cleanly.
+        renderer.RegisterSubscriptions(archive);
+        var disposeMinf = CreateEvilHopMinf("DISPOSE_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
+        var disposeMinfHost = AssetHost.FromEvilHop(disposeMinf, GameVersion.BFBB, Platform.GameCube);
+        var disposeDepHost = AssetHost.FromEvilHop(
+            CreateEvilHopSimpleObject("DISPOSE_DEP_SIMP", disposeMinfHost.AssetID),
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        archive.AddNewAssetHost(disposeMinfHost, 0);
+        archive.AddNewAssetHost(disposeDepHost, 0);
+        Assert.Equal(1, renderer.GetActiveSubscriptionCount(disposeMinfHost.AssetID));
+
+        renderer.Dispose();
+        Assert.Equal(0, renderer.GetActiveSubscriptionCount(disposeMinfHost.AssetID));
+
+        context.RecalculatedAdapters.Clear();
+        disposeMinf.Parameters[0].Value = "{ 7.0, 7.0, 7.0 }";
+        disposeMinfHost.NotifyAssetChanged();
+        Assert.Empty(context.RecalculatedAdapters);
+    }
+}
