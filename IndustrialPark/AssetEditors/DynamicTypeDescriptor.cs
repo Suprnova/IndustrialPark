@@ -212,7 +212,10 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
 
         public override void SetValue(object component, object value)
         {
-            _existing.SetValue(component, value);
+            if (_existing is IndustrialPark.MetadataOverlayPropertyDescriptor overlay)
+                overlay.SetValue(component, value, _descriptor.FormatProfile);
+            else
+                _existing.SetValue(component, value);
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(Name));
             _descriptor.OnValueChanged(this);
         }

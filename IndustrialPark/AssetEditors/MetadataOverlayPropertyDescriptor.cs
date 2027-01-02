@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -206,7 +207,13 @@ internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
     public override object GetValue(object component) => inner.GetValue(component);
     public override void ResetValue(object component) => inner.ResetValue(component);
 
-    public override void SetValue(object component, object value)
+    public override void SetValue(object component, object value) =>
+        SetValueCore(component, value, (component as DynamicTypeDescriptor)?.FormatProfile);
+
+    internal void SetValue(object component, object value, FormatProfile formatProfile) =>
+        SetValueCore(component, value, formatProfile ?? (component as DynamicTypeDescriptor)?.FormatProfile);
+
+    private void SetValueCore(object component, object value, FormatProfile formatProfile)
     {
         object effectiveValue = value;
         if (effectiveValue != null && Converter is IEvilHopPolymorphicSubtypeConverter polymorphicConverter)
@@ -218,6 +225,7 @@ internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
         inner.SetValue(component, effectiveValue);
         object target = component is ICustomTypeDescriptor ctd ? ctd.GetPropertyOwner(this) ?? component : component;
         propOverride?.AfterSetValue?.Invoke(target, effectiveValue);
+        propOverride?.AfterSetValueWithProfile?.Invoke(target, effectiveValue, formatProfile);
     }
 
     public override bool ShouldSerializeValue(object component) => inner.ShouldSerializeValue(component);

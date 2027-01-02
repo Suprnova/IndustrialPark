@@ -112,7 +112,10 @@ namespace IndustrialPark.ArchiveEditors
                 AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(item.GetType());
             }
 
-            return item != null && (isGenericAssetData || FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), formatProfile))
+            return item != null && (
+                isGenericAssetData ||
+                FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), formatProfile) ||
+                (formatProfile != null && item is AnimationTableAsset.Effect))
                 ? DynamicTypeDescriptor.Create(item, formatProfile)
                 : item;
         }

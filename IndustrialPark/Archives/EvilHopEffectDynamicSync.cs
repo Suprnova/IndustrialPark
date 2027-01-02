@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Common;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialPark.Archives;
@@ -350,10 +351,39 @@ internal static class EvilHopEffectDynamicSync
             laserBeam.Physical.ColorAnimType = colorAnimType;
     }
 
+    internal static bool UsesLegacyAnimationTableSoundEffect(GameVersion game) =>
+        game is GameVersion.BFBB or GameVersion.N100F;
+
     internal static bool IsCompatibleAnimationTableEffectKind(
         AnimationTableAsset.EffectKind kind,
-        AnimationTableAsset.EffectData data) =>
-        (kind, data) switch
+        AnimationTableAsset.EffectData data,
+        GameVersion? game = null)
+    {
+        if (game.HasValue)
+        {
+            if (UsesLegacyAnimationTableSoundEffect(game.Value))
+            {
+                return (kind, data) switch
+                {
+                    (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.Sound) => true,
+                    (AnimationTableAsset.EffectKind.SoundGroup, AnimationTableAsset.EffectData.Raw) => true,
+                    (AnimationTableAsset.EffectKind.None, AnimationTableAsset.EffectData.Raw) => true,
+                    (_, AnimationTableAsset.EffectData.Raw) when kind is not AnimationTableAsset.EffectKind.Sound => true,
+                    _ => false
+                };
+            }
+
+            return (kind, data) switch
+            {
+                (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.SoundGroup) => true,
+                (AnimationTableAsset.EffectKind.SoundGroup, AnimationTableAsset.EffectData.SoundGroup) => true,
+                (AnimationTableAsset.EffectKind.None, AnimationTableAsset.EffectData.Raw) => true,
+                (_, AnimationTableAsset.EffectData.Raw) when kind is not (AnimationTableAsset.EffectKind.Sound or AnimationTableAsset.EffectKind.SoundGroup) => true,
+                _ => false
+            };
+        }
+
+        return (kind, data) switch
         {
             (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.Sound) => true,
             (AnimationTableAsset.EffectKind.Sound, AnimationTableAsset.EffectData.SoundGroup) => true,
@@ -362,6 +392,7 @@ internal static class EvilHopEffectDynamicSync
             (_, AnimationTableAsset.EffectData.Raw) when kind is not (AnimationTableAsset.EffectKind.Sound or AnimationTableAsset.EffectKind.SoundGroup) => true,
             _ => false
         };
+    }
 
     internal static bool TryGetDefaultAnimationTableEffectKind(
         AnimationTableAsset.EffectData data,
@@ -386,8 +417,25 @@ internal static class EvilHopEffectDynamicSync
 
     internal static bool TryCreateAnimationTableEffectDataForKind(
         AnimationTableAsset.EffectKind kind,
-        out AnimationTableAsset.EffectData data)
+        out AnimationTableAsset.EffectData data,
+        GameVersion? game = null)
     {
+        if (game.HasValue)
+        {
+            bool usesLegacySound = UsesLegacyAnimationTableSoundEffect(game.Value);
+            data = kind switch
+            {
+                AnimationTableAsset.EffectKind.Sound => usesLegacySound
+                    ? new AnimationTableAsset.EffectData.Sound()
+                    : new AnimationTableAsset.EffectData.SoundGroup(),
+                AnimationTableAsset.EffectKind.SoundGroup => usesLegacySound
+                    ? new AnimationTableAsset.EffectData.Raw()
+                    : new AnimationTableAsset.EffectData.SoundGroup(),
+                _ => new AnimationTableAsset.EffectData.Raw()
+            };
+            return true;
+        }
+
         switch (kind)
         {
             case AnimationTableAsset.EffectKind.Sound:
@@ -402,31 +450,37 @@ internal static class EvilHopEffectDynamicSync
         }
     }
 
-    internal static void SyncAnimationTableEffectKindFromData(AnimationTableAsset.Effect effect)
+    internal static void SyncAnimationTableEffectKindFromData(
+        AnimationTableAsset.Effect effect,
+        GameVersion? game = null)
     {
         if (effect?.Data == null)
             return;
 
-        if (!IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data) &&
+        if (!IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data, game) &&
             TryGetDefaultAnimationTableEffectKind(effect.Data, out AnimationTableAsset.EffectKind defaultKind))
         {
             effect.Kind = defaultKind;
         }
     }
 
-    internal static void SyncAnimationTableEffectDataFromKind(AnimationTableAsset.Effect effect)
+    internal static void SyncAnimationTableEffectDataFromKind(
+        AnimationTableAsset.Effect effect,
+        GameVersion? game = null)
     {
         if (effect == null)
             return;
 
-        if (effect.Data != null && IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data))
+        if (effect.Data != null && IsCompatibleAnimationTableEffectKind(effect.Kind, effect.Data, game))
             return;
 
-        if (TryCreateAnimationTableEffectDataForKind(effect.Kind, out AnimationTableAsset.EffectData data))
+        if (TryCreateAnimationTableEffectDataForKind(effect.Kind, out AnimationTableAsset.EffectData data, game))
             effect.Data = data;
     }
 
-    internal static void SyncAnimationTableDiscriminators(AnimationTableAsset animTable)
+    internal static void SyncAnimationTableDiscriminators(
+        AnimationTableAsset animTable,
+        GameVersion? game = null)
     {
         if (animTable?.States == null)
             return;
@@ -437,7 +491,7 @@ internal static class EvilHopEffectDynamicSync
                 continue;
 
             foreach (AnimationTableAsset.Effect effect in state.Effects)
-                SyncAnimationTableEffectKindFromData(effect);
+                SyncAnimationTableEffectKindFromData(effect, game);
         }
     }
 
@@ -448,7 +502,7 @@ internal static class EvilHopEffectDynamicSync
     /// <see cref="AnimationTableAsset"/>) from their active concrete subtypes before serialization.
     /// Null polymorphic properties leave their corresponding discriminators unchanged.
     /// </summary>
-    internal static void SyncPolymorphicDiscriminators(EvilAsset asset)
+    internal static void SyncPolymorphicDiscriminators(EvilAsset asset, GameVersion? game = null)
     {
         switch (asset)
         {
@@ -465,7 +519,7 @@ internal static class EvilHopEffectDynamicSync
                 SyncLaserBeamDiscriminator(laserBeam);
                 break;
             case AnimationTableAsset animTable:
-                SyncAnimationTableDiscriminators(animTable);
+                SyncAnimationTableDiscriminators(animTable, game);
                 break;
         }
     }

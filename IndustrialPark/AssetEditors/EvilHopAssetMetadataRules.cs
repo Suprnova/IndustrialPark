@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -100,16 +101,16 @@ internal static class EvilHopAssetMetadataRules
                 EvilHopEffectDynamicSync.SyncParticleEmitterShapeFromKind(emitter);
         }
 
-        static void SyncAnimationTableEffectKindFromData(object component, object _)
+        static void SyncAnimationTableEffectKindFromData(object component, object _, FormatProfile profile)
         {
             if (component is EvilHop.Assets.AnimationTableAsset.Effect effect)
-                EvilHopEffectDynamicSync.SyncAnimationTableEffectKindFromData(effect);
+                EvilHopEffectDynamicSync.SyncAnimationTableEffectKindFromData(effect, profile?.Game);
         }
 
-        static void SyncAnimationTableEffectDataFromKind(object component, object _)
+        static void SyncAnimationTableEffectDataFromKind(object component, object _, FormatProfile profile)
         {
             if (component is EvilHop.Assets.AnimationTableAsset.Effect effect)
-                EvilHopEffectDynamicSync.SyncAnimationTableEffectDataFromKind(effect);
+                EvilHopEffectDynamicSync.SyncAnimationTableEffectDataFromKind(effect, profile?.Game);
         }
 
         var refreshAllAttributes = new Attribute[] { new RefreshPropertiesAttribute(RefreshProperties.All) };
@@ -209,7 +210,7 @@ internal static class EvilHopAssetMetadataRules
             {
                 TypeConverterType = typeof(EvilHopAnimationTableEffectDataConverter),
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncAnimationTableEffectKindFromData
+                AfterSetValueWithProfile = SyncAnimationTableEffectKindFromData
             });
         registry.RegisterProperty(
             typeof(EvilHop.Assets.AnimationTableAsset.Effect),
@@ -217,7 +218,7 @@ internal static class EvilHopAssetMetadataRules
             new PropertyMetadataOverride
             {
                 AdditionalAttributes = refreshAllAttributes,
-                AfterSetValue = SyncAnimationTableEffectDataFromKind
+                AfterSetValueWithProfile = SyncAnimationTableEffectDataFromKind
             });
 
         // Guard ParticleSystemAsset.Flags so N100F/BFBB single-byte flag constraints are enforced in PropertyGrid
