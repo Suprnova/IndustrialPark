@@ -69,6 +69,14 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
         }
     }
 
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        trigger.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere
+            ? ShouldDrawSphereWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingSphere)
+            : ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
+
+    internal static bool ShouldDrawPivotCube(bool isSelected, bool isDrawingSelectionMask) =>
+        isSelected && !isDrawingSelectionMask;
+
     public override void Draw(SharpRenderer renderer)
     {
         if (trigger.Kind == TriggerAsset.Shape.Box)
@@ -78,7 +86,7 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
         else
             renderer.DrawCylinder(world, host.IsSelected, renderer.trigColor);
 
-        if (host.IsSelected)
+        if (ShouldDrawPivotCube(host.IsSelected, renderer.isDrawingSelectionMask))
             renderer.DrawCube(pivotWorld, host.IsSelected);
     }
 
