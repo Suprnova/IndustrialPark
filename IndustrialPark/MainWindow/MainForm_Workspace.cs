@@ -323,7 +323,7 @@ public partial class MainForm
 
         return !typeof(MainForm).IsAssignableFrom(formType)
             && !typeof(ArchiveEditor).IsAssignableFrom(formType)
-            && !typeof(ProgressBar).IsAssignableFrom(formType);
+            && !typeof(IndustrialPark.MainWindow.Forms.ProgressBar).IsAssignableFrom(formType);
     }
 
     internal static bool ShouldCloseFormInCloseMostForms(Form form) =>
