@@ -891,4 +891,73 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     }
 
     #endregion
+
+    #region ReferenceGridWindow
+
+    [Fact]
+    public void ReferenceGridWindow_ResolveShouldSerializeComponent_HandlesSingleAndMultiSelectMergedDescriptors()
+    {
+        var asset1 = new AssetSIMP("multi_simp_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var asset2 = new AssetSIMP("multi_simp_2", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
+        var desc1 = DynamicTypeDescriptor.Create(asset1);
+        var desc2 = DynamicTypeDescriptor.Create(asset2);
+        var selectedObjects = new object[] { desc1, desc2 };
+
+        var rootItem = new StubGridItem(GridItemType.Root, parent: null, value: null);
+        var categoryItem = new StubGridItem(GridItemType.Category, parent: rootItem, value: null);
+        var nestedPropertyItem = new StubGridItem(GridItemType.Property, parent: rootItem, value: asset1);
+
+        // Single-select unwraps ICustomTypeDescriptor to the underlying asset
+        PropertyDescriptor modelProp = ((ICustomTypeDescriptor)desc1).GetProperties()[nameof(IndustrialPark.Assets.EntityAsset.Model)];
+        Assert.NotNull(modelProp);
+        object singleTarget = ReferenceGridWindow.ResolveShouldSerializeComponent(
+            modelProp,
+            selectedObject: desc1,
+            selectedObjects: [desc1],
+            parent: categoryItem);
+        Assert.Same(asset1, singleTarget);
+
+        // Multi-select passes the SelectedObjects array so MergePropertyDescriptor.ShouldSerializeValue does not throw InvalidCastException
+        var mergedProp = new ArrayExpectingPropertyDescriptor(nameof(IndustrialPark.Assets.EntityAsset.Model));
+        object multiTarget = ReferenceGridWindow.ResolveShouldSerializeComponent(
+            mergedProp,
+            selectedObject: desc1,
+            selectedObjects: selectedObjects,
+            parent: categoryItem);
+        Assert.Same(selectedObjects, multiTarget);
+        Assert.True(mergedProp.ShouldSerializeValue(multiTarget));
+
+        // Multi-select nested property with non-Array parent value returns null instead of throwing InvalidCastException
+        object incompatibleNestedTarget = ReferenceGridWindow.ResolveShouldSerializeComponent(
+            mergedProp,
+            selectedObject: desc1,
+            selectedObjects: selectedObjects,
+            parent: nestedPropertyItem);
+        Assert.Null(incompatibleNestedTarget);
+    }
+
+    private sealed class StubGridItem(GridItemType type, GridItem parent, object value) : GridItem
+    {
+        public override GridItemCollection GridItems => GridItemCollection.Empty;
+        public override GridItemType GridItemType => type;
+        public override string Label => string.Empty;
+        public override GridItem Parent => parent;
+        public override PropertyDescriptor PropertyDescriptor => null;
+        public override object Value => value;
+        public override bool Select() => false;
+    }
+
+    private sealed class ArrayExpectingPropertyDescriptor(string name) : PropertyDescriptor(name, null)
+    {
+        public override Type ComponentType => typeof(Array);
+        public override bool IsReadOnly => false;
+        public override Type PropertyType => typeof(AssetID);
+        public override bool CanResetValue(object component) => false;
+        public override object GetValue(object component) => ((Array)component).GetValue(0);
+        public override void ResetValue(object component) { }
+        public override void SetValue(object component, object value) { }
+        public override bool ShouldSerializeValue(object component) => ((Array)component).Length > 1;
+    }
+
+    #endregion
 }
