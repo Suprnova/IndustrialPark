@@ -42,7 +42,8 @@ internal static class WorkspaceToolWorkflowCoordinator
         Func<StageLaunchTarget, Task> launchGameAsync,
         Action onNoStageFound = null,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onSaveError = null)
+        Action<Exception> onSaveError = null,
+        Action<bool> setActionEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
 
@@ -60,7 +61,8 @@ internal static class WorkspaceToolWorkflowCoordinator
             launchGameAsync: launchGameAsync,
             onNoStageFound: onNoStageFound,
             isUiDisposed: isUiDisposed,
-            onSaveError: onSaveError);
+            onSaveError: onSaveError,
+            setActionEnabled: setActionEnabled);
     }
 
     internal static async Task<SaveAllAndRunOutcome> RunSaveAllAndLaunchAsync<TArchive>(
@@ -74,7 +76,8 @@ internal static class WorkspaceToolWorkflowCoordinator
         Func<StageLaunchTarget, Task> launchGameAsync,
         Action onNoStageFound = null,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onSaveError = null)
+        Action<Exception> onSaveError = null,
+        Action<bool> setActionEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(runWorkspaceActionAsync);
         ArgumentNullException.ThrowIfNull(isClosingOrShuttingDown);
@@ -84,52 +87,74 @@ internal static class WorkspaceToolWorkflowCoordinator
         ArgumentNullException.ThrowIfNull(captureLaunchTarget);
         ArgumentNullException.ThrowIfNull(launchGameAsync);
 
+        if (isUiDisposed?.Invoke() == true || isClosingOrShuttingDown())
+            return new SaveAllAndRunOutcome(
+                WorkspaceActionStatus.RejectedShuttingDown,
+                AllSavesSucceeded: false,
+                LaunchAttempted: false,
+                MissingStageTarget: false);
+
         bool allSavesSucceeded = false;
         StageLaunchTarget? launchTarget = null;
+        bool actionDisabled = false;
 
-        WorkspaceActionStatus gateStatus = await runWorkspaceActionAsync(
-            async ct =>
-            {
-                IReadOnlyList<TArchive> archives = snapshotArchives() ?? Array.Empty<TArchive>();
-                foreach (var archive in archives)
+        try
+        {
+            WorkspaceActionStatus gateStatus = await runWorkspaceActionAsync(
+                async ct =>
                 {
                     if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
                         return;
 
-                    if (hasUnsavedChanges(archive))
+                    setActionEnabled?.Invoke(false);
+                    actionDisabled = true;
+
+                    IReadOnlyList<TArchive> archives = snapshotArchives() ?? Array.Empty<TArchive>();
+                    foreach (var archive in archives)
                     {
-                        bool saved = await saveArchiveAsync(archive, ct);
-                        if (!saved)
-                        {
-                            if (isUiDisposed?.Invoke() != true && !ct.IsCancellationRequested && !isClosingOrShuttingDown())
-                                onArchiveSaveFailed?.Invoke(archive);
+                        if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
                             return;
+
+                        if (hasUnsavedChanges(archive))
+                        {
+                            bool saved = await saveArchiveAsync(archive, ct);
+                            if (!saved)
+                            {
+                                if (isUiDisposed?.Invoke() != true && !ct.IsCancellationRequested && !isClosingOrShuttingDown())
+                                    onArchiveSaveFailed?.Invoke(archive);
+                                return;
+                            }
                         }
                     }
-                }
 
-                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
-                    return;
+                    if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
+                        return;
 
-                launchTarget = captureLaunchTarget();
-                allSavesSucceeded = true;
-            },
-            onSaveError);
+                    launchTarget = captureLaunchTarget();
+                    allSavesSucceeded = true;
+                },
+                onSaveError);
 
-        if (gateStatus != WorkspaceActionStatus.Completed || !allSavesSucceeded)
-            return new SaveAllAndRunOutcome(gateStatus, allSavesSucceeded, LaunchAttempted: false, MissingStageTarget: false);
+            if (gateStatus != WorkspaceActionStatus.Completed || !allSavesSucceeded)
+                return new SaveAllAndRunOutcome(gateStatus, allSavesSucceeded, LaunchAttempted: false, MissingStageTarget: false);
 
-        if (isUiDisposed?.Invoke() == true || isClosingOrShuttingDown())
-            return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: false);
+            if (isUiDisposed?.Invoke() == true || isClosingOrShuttingDown())
+                return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: false);
 
-        if (!launchTarget.HasValue)
-        {
-            onNoStageFound?.Invoke();
-            return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: true);
+            if (!launchTarget.HasValue)
+            {
+                onNoStageFound?.Invoke();
+                return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: true);
+            }
+
+            await launchGameAsync(launchTarget.Value);
+            return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: true, MissingStageTarget: false);
         }
-
-        await launchGameAsync(launchTarget.Value);
-        return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: true, MissingStageTarget: false);
+        finally
+        {
+            if (actionDisabled && isUiDisposed?.Invoke() != true)
+                setActionEnabled?.Invoke(true);
+        }
     }
 
     internal static Task<SceneExportWorkflowOutcome> RunSceneExportAsync(

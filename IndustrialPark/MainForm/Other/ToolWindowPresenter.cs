@@ -10,6 +10,47 @@ namespace IndustrialPark;
 /// </summary>
 internal static class ToolWindowPresenter
 {
+    private static TWindow PresentCreatedWithRollback<TWindow>(
+        TWindow created,
+        Func<TWindow, bool> presentNew)
+        where TWindow : class
+    {
+        if (created == null)
+            return null;
+
+        bool presented = false;
+        try
+        {
+            presented = presentNew(created);
+        }
+        finally
+        {
+            if (!presented && created is IDisposable disposable)
+                disposable.Dispose();
+        }
+
+        return presented ? created : null;
+    }
+
+    internal static TWindow ShowOrActivateSingleton<TWindow>(
+        TWindow current,
+        Func<TWindow, bool> isWindowLive,
+        Func<TWindow> factory,
+        Func<TWindow, bool> present)
+        where TWindow : class
+    {
+        ArgumentNullException.ThrowIfNull(isWindowLive);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(present);
+
+        if (current != null && isWindowLive(current))
+            return present(current) && isWindowLive(current) ? current : null;
+
+        return PresentCreatedWithRollback(
+            factory(),
+            created => present(created) && isWindowLive(created));
+    }
+
     internal static TForm ShowOrActivateSingleton<TForm>(
         TForm current,
         Func<TForm> factory,
@@ -19,12 +60,11 @@ internal static class ToolWindowPresenter
     {
         ArgumentNullException.ThrowIfNull(factory);
 
-        TForm instance = LiveFormGuard.IsLive(current)
-            ? current
-            : factory();
-
-        ShowOrActivateExisting(instance, owner, restoreIfMinimized);
-        return instance;
+        return ShowOrActivateSingleton(
+            current,
+            isWindowLive: LiveFormGuard.IsLive,
+            factory: factory,
+            present: instance => ShowOrActivateExisting(instance, owner, restoreIfMinimized));
     }
 
     internal static TWindow TryLaunchOwned<TWindow>(
@@ -39,8 +79,7 @@ internal static class ToolWindowPresenter
         if (!isOwnerLive)
             return null;
 
-        TWindow created = factory();
-        return created != null && presentNew(created) ? created : null;
+        return PresentCreatedWithRollback(factory(), presentNew);
     }
 
     internal static TForm TryShowNewOwned<TForm>(
@@ -85,8 +124,7 @@ internal static class ToolWindowPresenter
             }
         }
 
-        TWindow created = factory();
-        return created != null && presentNew(created) ? created : null;
+        return PresentCreatedWithRollback(factory(), presentNew);
     }
 
     internal static TForm TryShowOrActivateOwned<TForm>(

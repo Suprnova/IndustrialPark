@@ -16,10 +16,19 @@ public partial class MainForm
         UpdateUserTemplateComboBox();
 
         ApplyIPSettings(settings);
-        Program.AboutBox.ApplySettings(settings);
+        if (LiveFormGuard.IsLive(Program.AboutBox))
+            Program.AboutBox.ApplySettings(settings);
 
         if (settings.ShowAboutOnStartup)
-            Program.AboutBox.Show(this);
+            Program.AboutBox = ToolWindowPresenter.ShowOrActivateSingleton(
+                Program.AboutBox,
+                () =>
+                {
+                    var aboutBox = new AboutBox();
+                    aboutBox.ApplySettings(settings);
+                    return aboutBox;
+                },
+                this);
 
         SetProjectToolStripStatusLabel();
         StartRenderer();
