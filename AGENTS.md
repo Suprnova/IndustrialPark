@@ -1,41 +1,63 @@
 # Repository Guidance for Agents and Contributors
 
-## Building and Testing
-- Solution: `IndustrialPark.sln` (targets `net10.0-windows`).
-- CI (`.github/workflows/build.yml`) runs on `windows-2022` with `dotnet build IndustrialPark.sln --configuration Release --no-restore -m:1` and executes `IndustrialParkTest.exe` (xUnit v3, parallel by default across test classes).
-- Git submodules (`HipHopTool`, `RenderWareFile`) are required for building (`git submodule update --init --recursive`).
+## Repository & Solution Overview
+- **Solution:** `IndustrialPark.sln` targeting `net10.0-windows` (`LangVersion=preview`).
+- **Core app (`IndustrialPark/`):** WinForms + Direct3D 11 (`SharpDX`) level and archive editor for Heavy Iron Studios HIP/HOP games (`Scooby`, `BFBB`, `TSSM`, `Incredibles`, `ROTU`, `Ratatouille`).
+- **Companion projects:**
+  - `IndustrialParkRandomizer/` (`Randomizer.csproj`): game randomizer WinForms front-end and headless pass pipeline.
+  - `IndustrialParkTest/`: xUnit v3 test suite (`IndustrialParkTest.exe`).
+  - `Hans/` (save-file editor) and `Updater/` (GitHub release self-updater).
+  - Required git submodules: `HipHopTool` (`HipHopFile`, `HipHopTool`) and `RenderWareFile` (`git submodule update --init --recursive`).
+- **Build layout & global aliases:** `Directory.Build.targets` stages WinExe dependency DLLs into `Library/` and prunes satellite resource folders. `IndustrialPark/GlobalUsings.cs` aliases core `EvilHop` types (`AssetType`, `LayerType`, `Platform`, `DynamicKind`, `AssetFlags`, `PackFlags`, `EndianReader`/`EndianWriter`, game event enums), `AssetRecord`, and `MessageBox = IndustrialPark.Other.MessageBox`.
 
-## `IndustrialParkTest` Organization and Naming
-- Place every test and test-helper `.cs` file inside its matching domain subfolder under `IndustrialParkTest/`: `Rendering/`, `Gizmos/`, `MainWindow/`, `ArchiveEditors/`, `AssetEditors/`, `Archives/`, `Assets/`, `Audio/`, `SaveFiles/`, `Randomizer/`, `Undo/`, `Scripting/`, `Hans/`, `Updater/`, `Infrastructure/`, or `TestInfrastructure/`.
-- Keep only `GlobalUsings.cs` at the `IndustrialParkTest/` root and `Properties/AssemblyInfo.cs` in `Properties/`.
-- Declare a matching child namespace (`namespace IndustrialParkTest.<Folder>;`) in every file inside a domain subfolder. This is enforced by `.editorconfig` (`IDE0130`) and `TestInfrastructure/TestSuiteLayoutGuardTests.cs`.
-- Shared test fixtures and assertion helpers live in `TestInfrastructure/` (`IndustrialParkTest.TestInfrastructure`) and are globally imported via `IndustrialParkTest/GlobalUsings.cs`.
-- Name test files and classes after the domain behavior under test; avoid historical pass names (`Wave*`, `Phase*`, `*Migration*`, `*Optimization*`, `*HotPath*`, `*RelocatedHelper*`).
+## EvilHop v0.12.0 Migration & Asset Architecture
+- **Composition over inheritance:** `AssetHost` (`IndustrialPark/Archives/AssetHost.cs`) wraps either a sealed `EvilHop.Assets.Asset` (`EvilHopAsset`) or a transitional legacy `IndustrialPark.Assets.Asset` (`LegacyAsset`) without subclassing EvilHop types or taking WinForms/SharpDX dependencies.
+- **Opt-in storage policy:** `EvilHopStoragePolicy` (`Archives/EvilHopStoragePolicy.cs`) governs which assets are stored natively in `AssetRepository` as EvilHop-backed hosts: 82 `SupportState.Typed` asset types, 124 `DynamicKind` values, and opted-in `SupportState.Payload` (`AssetType.BinkVideo`).
+- **EvilHop vs. IndustrialPark boundaries:**
+  - `EvilHop` (`0.12.0`) owns typed/payload asset models, `AssetCodec`, `AssetSession`, `FormatProfile`, `PayloadAsset`, and container serialization (bridged via `Archives/Container/EvilHopContainerAdapter.cs` and `EvilHopSerializerCache.cs`).
+  - `IndustrialPark` owns `Archive`, `ArchiveSession`, `AssetRepository`, `AssetHost`, `AssetService` (legacy codec/build-test path), `TableAssetManager`, `SoundManager`, `AssetFactory`, and `EvilHopPayloadAsset` / `IPayloadBackedAsset` (zero-copy `PayloadAsset` backing for transitional payload wrappers).
+  - **Do not propose or assume upstream `EvilHop` package changes** in this repository; implement fixes and workarounds against the pinned `EvilHop` `0.12.0` API surface.
+- **`FormatProfile` handling:** `ArchiveSession` and `AssetHost` carry a resolved `FormatProfile`. `FormatProfileDetector` (`Archives/Container/FormatProfileDetector.cs`) detects pre-release/prototype BFBB and Incredibles archive layouts whose headers match retail builds, and `AssetEditors/FormatProfileFieldPolicy.cs` controls profile-conditional inspector fields.
+- **Remaining legacy / deferred boundaries:** `AssetCSN` (`AssetType.Cutscene`, unmodeled chunked media in EvilHop), remaining legacy DYNA types under `Assets/DYNA/DynaTypes/` (e.g., `DynaEffectBossBrain`, `DynaEnemyIN2Rat`, `DynaInteractionIceBridge`, `DynaSceneProperties`), `AssetKind.IsJspInfo` (`AssetJSP_INFO`), RenderWare model/texture types (`AssetMODL`, `AssetJSP`, `AssetRWTX`), `AssetSound`, and non-opt-in `PayloadAsset` types stay on transitional legacy models.
 
-## Writing Deterministic, Non-Flaky Tests in `IndustrialParkTest`
-CI runs 200+ test classes in parallel on 2–4 core Windows runners. Follow these rules strictly so tests stay fast and never flake under load:
+## 3D Renderer, Gizmos & Scene State
+- **Renderer pipeline (`IndustrialPark/Rendering/`):**
+  - `SharpRenderer` (`SharpRenderer.*.cs`) and `SharpDevice` (`SharpDevice.*.cs`) own the D3D11 device, swap chain, shaders (`ShaderPipelineManager`, `Resources/SharpDX/*.hlsl`), selection outlines (`SelectionOutlinePass`), frame passes (`SceneFramePassExecutor`), and device-loss recovery (`DeviceRecoveryCoordinator`).
+  - `AssetRenderer` (`AssetRenderer.*.cs`) translates archive assets into `IAssetRenderAdapter` / `IAssetPickAdapter` (`AssetRenderAdapters.cs`, EvilHop + legacy adapters) indexed by `RenderAdapterRegistry` and `ModelAdapterRegistry`.
+  - `SceneStateService` centralizes shared scene state across dedicated stores (`LightKitSceneStore`, `FogSceneStore`, `PickupTableSceneStore`, `PickupTypesSceneStore`, `LodTableSceneStore`, `PiptDiffSceneStore`).
+- **GPU resource lifecycle & teardown:** Track D3D11 buffers, meshes, and models through `GpuResourceRegistry` and `IGpuResourceOwner` / `ITrackedGpuResourceOwner`; textures go through `TextureManager` (`TextureCatalog`, `TextureRetirementTracker` refcounting/retirement, `TextureSubsetIndex`, `TextureUpdateBatcher`). Always release/retire GPU resources on adapter replacement, archive close, and device reset/teardown.
+- **Gizmos (`IndustrialPark/Gizmos/`):** `GizmoManager`, `GizmoTransformEngine`, `GizmoDragSession`, `GizmoDragTransactionCommitter`, placement strategies, and `AssetTransformAdapters` (EvilHop + legacy) handle viewport transforms.
+- **Headless boundaries:** Keep math, picking, motion preview, and adapter logic (`PickingMath`, `BoundingBoxMath`, `CameraBasisMath`, `RenderGeometryMath`, `GizmoTransformMath`, `MotionPreviewEvaluator`, scene stores) decoupled from live D3D11 handles so they remain unit-testable without a GPU.
 
-1. **Never use `Thread.Sleep`, `Task.Delay`, or `SpinWait.SpinUntil` for synchronization or polling.**
-   - Use deterministic synchronization primitives instead: `TaskCompletionSource` (with `TaskCreationOptions.RunContinuationsAsynchronously`), `ManualResetEventSlim`, `CountdownEvent`, or `CancellationToken.WaitHandle.WaitOne(...)`.
-   - Do not add `await Task.Delay(50)` or `Thread.Sleep(80)` "just to let work settle" — wait on an explicit signal or use `await Task.Yield()` when checking a deterministically blocked state.
+## WinForms UI, Threading & Undo
+- **UI modules & coordinator decomposition:**
+  - `MainWindow/` (`MainForm.*.cs` + coordinators in `MainWindow/Other/`): workspace, viewport input/picking, docking, keybinds, templates, game launch.
+  - `ArchiveEditors/` (`ArchiveEditor.*.cs`, `ArchiveEditorManager`, `WinFormsArchiveHost`, `IArchiveSession`, coordinators in `ArchiveEditors/Other/`): asset list, search, layers, file open/save, import/export, selection, visibility.
+  - `AssetEditors/` (`InternalEditor`, `InternalAssetEditor`, `InternalMultiAssetEditor`, specialized model/texture/sound/fly/text editors, `AssetMetadataRegistry`, `AssetEditorManager`): property-grid reflection/metadata overlays and asset tools.
+  - Keep WinForms forms thin; put workflow state, planning, and async coordination in headless coordinators/helpers.
+- **Modal-owner `MessageBox` routing:** `IndustrialPark/GlobalUsings.cs` routes `MessageBox` to `IndustrialPark.Other.MessageBox` (`ModalOwnerResolver`) so dialogs resolve a live top-level owner instead of detaching behind windows and can be intercepted in tests. Use `ModalOwnerResolver.ShowDialog(...)` for `CommonDialog` instances.
+- **UI-thread marshaling & async lifecycle guards:**
+  - Use `UiThreadMarshaler` (`Other/Async/UiThreadMarshaler.cs`) for safe cross-thread UI dispatch and `AsyncOperationRunner` / `AsyncProgressCoordinator` / `ShutdownCancellationController` / `FormShutdownStateMachine` for cancellable work and shutdown.
+  - Guard post-`await` UI and archive mutations with disposal/closing/busy/generation checks (`ArchiveEditorAsyncGuard`, `InternalEditorAsyncGuardRunner`) so stale continuations never mutate a closed form or replaced archive/asset.
+- **Transaction-batched undo (`IndustrialPark/Undo/`):** `UndoBuffer` tracks `IReversibleAction` / `MultiAction` entries (bounded by `DefaultMaxActionCount = 200` and `DefaultMaxSerializedBytes = 256 MiB`). Group multi-step mutations via `TransactionScope` (`ArchiveEditors/TransactionScope.cs`) and `GizmoDragTransactionCommitter`.
 
-2. **Never block ThreadPool threads synchronously.**
-   - Never write `await Task.Run(() => manualResetEvent.Wait(...))`, `Task.Wait()`, or `.GetAwaiter().GetResult()` inside async workflows, and never spawn many `Task.Run` tasks that all block on locks or wait handles.
-   - Blocking ThreadPool threads starves parallel xUnit workers and causes cascading 30s timeouts in unrelated tests.
-   - For async gates, await `TaskCompletionSource.Task.WaitAsync(timeout, ct)`. When a test genuinely needs to verify synchronous lock contention across threads, use a small number (e.g., 2–3) of dedicated background `Thread`s with a `finally` block that always releases the gate.
+## Randomizer & Binary/Import/Export Workflows
+- **Randomizer (`IndustrialParkRandomizer/Randomizer/`):** `RandomizerMenu` is a thin WinForms shell over headless orchestration (`Orchestration/`: `RandomizerDirectoryScanner`, `RandomizerLevelBatchRunner`, `RandomizerWarpGraphPlanner`, `RandomizerIniBuilder`, `RandomizerSpecialArchivePatcher`), domain passes (`Passes/`: warp, pickup, transform, visual, texture/model, sound, villain/enemy, progression, cutscene), and `RandomizableArchive` (`RandomizableArchive.EvilHop.cs`).
+- **Binary & media I/O pipelines:**
+  - **RenderWare & 3D models:** `RenderWareFile` submodule, `Rendering/RenderWare*` (native GC/PS2 decoders & mesh assembly), `Assets/Models/`, `Models/Assimp*` (`AssimpNetter` DFF/BSP/scene import/export), `Models/BSP_IO.cs`, and `Rendering/SceneExportService.cs`.
+  - **Textures & audio:** `Archives/Functions/TextureConverter.cs` (`Resources/txdgen_1.0/`), `Archives/SoundManager.cs` and `Archives/Functions/SoundService.cs` (`Resources/vgmstream_ip_fix.zip`, `Resources/FSBank.zip`).
+  - **ISO, scripting & emulator tools:** `Ps2IsoTools` (PS2 ISO access), `Scripting/` (Roslyn C# scripting over archives), `Other/Dolphin*` and `Other/GameCubeBanner.cs`.
 
-3. **Never use tight wall-clock timeouts as safety upper bounds.**
-   - Avoid 1–5 second upper-bound timeouts (`TimeSpan.FromSeconds(2)`, `TimeSpan.FromSeconds(3)`, `TimeSpan.FromSeconds(5)`) for async/threading waits — under Windows CI contention, legitimate operations can briefly stall.
-   - Use generous upper bounds (e.g., `TimeSpan.FromSeconds(30)` or `TimeSpan.FromSeconds(60)`) paired with `TestContext.Current.CancellationToken`.
-
-4. **Avoid unnecessary WinForms STA threads, `Form.Show()`, and `Application.DoEvents()` polling loops.**
-   - Test coordinators, state machines, and pure logic directly without creating WinForms `Form`/`Control` instances.
-   - When verifying `SynchronizationContext` UI-thread marshaling, use a lightweight single-thread `SynchronizationContext` backed by a `BlockingCollection` and complete the message loop with `TaskContinuationOptions.ExecuteSynchronously` (avoiding an extra `TaskScheduler.Default` ThreadPool hop) instead of `Application.DoEvents(); Thread.Sleep(5);` loops.
-   - Reserve `RunOnSta` strictly for tests that directly exercise WinForms controls, dialogs, or handles.
-
-5. **Avoid redundant E2E and duplicate threading/timer tests.**
-   - If fast, deterministic unit tests already cover a behavior or threading contract, do not add duplicate E2E tests that spin up extra OS threads, message loops, or real timers for the same contract.
-   - Keep at most one focused threading-contract test per coordinator and run data-flow/edge-case tests as plain `async Task` or synchronous unit tests.
-
-6. **Always clean up resources and pass `TestContext.Current.CancellationToken`.**
-   - Dispose `Archive`, `Form`, `CancellationTokenSource`, `ManualResetEventSlim`, and coordinators in `using`/`finally` blocks so failed assertions never leak handles or leave background threads running.
+## Build, CI & Testing Conventions
+- **Windows CI (`.github/workflows/build.yml`, `build-release.yml`):** Runs on `windows-2022` (.NET 10.0.x, recursive submodules) with:
+  - `dotnet build IndustrialPark.sln --configuration Release --no-restore -m:1`
+  - `.\IndustrialParkTest\bin\Release\net10.0-windows\IndustrialParkTest.exe -notrait "Category=Benchmark" -notrait "Category=Allocation"`
+- **Linux sandbox limitations:** `net10.0-windows` WinForms/D3D11 UI cannot execute live on Linux. Keep new logic in headless, testable helpers/coordinators so behavior can be verified cleanly on Windows CI and in unit tests.
+- **Namespaces & test layout:**
+  - `.editorconfig` enforces folder-aligned namespaces (`IDE0130`) across `IndustrialPark/` and `IndustrialParkTest/`, except `IndustrialPark/{Assets,Archives}/**/*.cs` (deferred until EvilHop migration completes).
+  - Place every `IndustrialParkTest/` `.cs` file in a matching domain subfolder (`Rendering/`, `Gizmos/`, `MainWindow/`, `ArchiveEditors/`, `AssetEditors/`, `Archives/`, `Assets/`, `Audio/`, `SaveFiles/`, `Randomizer/`, `Undo/`, `Hans/`, `Updater/`, `Infrastructure/`, `TestInfrastructure/`) with `namespace IndustrialParkTest.<Folder>;` (only `GlobalUsings.cs` at root and `Properties/AssemblyInfo.cs` in `Properties/`). Name test files/classes after domain behavior, not historical pass names (`Wave*`, `Phase*`, `*Migration*`, `*Optimization*`, `*HotPath*`, `*RelocatedHelper*`). Shared helpers live in `TestInfrastructure/` (globally imported via `IndustrialParkTest/GlobalUsings.cs`). Enforced by `TestInfrastructure/TestSuiteLayoutGuardTests.cs`.
+- **Traits & deterministic xUnit v3 tests (parallel by default across 200+ classes):**
+  - Tag timing/allocation tests with `[Trait("Category", "Benchmark")]` or `[Trait("Category", "Allocation")]` without `Skip` or `Explicit = true` (enforced by `BenchmarkAndAllocationTraitConventionTests.cs`).
+  - Never use `Thread.Sleep`, `Task.Delay`, or `SpinWait.SpinUntil` for synchronization/polling—use `TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)`, `ManualResetEventSlim`, `CountdownEvent`, or `WaitHandle`.
+  - Never block ThreadPool threads synchronously (`Task.Wait()`, `.GetAwaiter().GetResult()`, or `Task.Run(() => waitHandle.Wait())`); use generous upper-bound timeouts (30–60s, not 1–5s) with `TestContext.Current.CancellationToken`.
+  - Avoid unnecessary WinForms STA threads (`RunOnSta`), `Form.Show()`, or `Application.DoEvents()` loops—test coordinators directly and reserve STA for tests exercising actual WinForms controls/handles. Always dispose archives, forms, CTS, and coordinators in `using`/`finally` blocks.
