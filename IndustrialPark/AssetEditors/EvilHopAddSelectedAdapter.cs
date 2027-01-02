@@ -10,9 +10,8 @@ using System.Linq;
 namespace IndustrialPark.AssetEditors;
 
 /// <summary>
-/// Adapts <see cref="IAssetAddSelected"/> toolbar operations ("Select ... assets" and
-/// "Add selected to ...") for EvilHop-backed <see cref="AssetHost"/> instances while
-/// preserving legacy <see cref="IAssetAddSelected"/> behavior and fallback semantics.
+/// Adapts toolbar "Select ... assets" and "Add selected to ..." operations for
+/// EvilHop-backed <see cref="AssetHost"/> instances.
 /// </summary>
 internal static class EvilHopAddSelectedAdapter
 {
@@ -22,9 +21,6 @@ internal static class EvilHopAddSelectedAdapter
     {
         if (host == null)
             return false;
-
-        if (host.LegacyAsset is IAssetAddSelected)
-            return true;
 
         return host.EvilHopAsset is
             GroupAsset or
@@ -41,9 +37,6 @@ internal static class EvilHopAddSelectedAdapter
 
     internal static string GetItemsText(AssetHost host)
     {
-        if (host?.LegacyAsset is IAssetAddSelected legacy)
-            return legacy.GetItemsText;
-
         return host?.EvilHopAsset switch
         {
             GroupAsset => "group",
@@ -62,9 +55,6 @@ internal static class EvilHopAddSelectedAdapter
 
     internal static List<uint> GetItems(AssetHost host)
     {
-        if (host?.LegacyAsset is IAssetAddSelected legacy)
-            return legacy.GetItems();
-
         return host?.EvilHopAsset switch
         {
             GroupAsset group => group.Items
@@ -125,13 +115,6 @@ internal static class EvilHopAddSelectedAdapter
     {
         if (host == null)
             return false;
-
-        if (host.LegacyAsset is IAssetAddSelected legacy)
-        {
-            legacy.AddItems(selectedIds != null ? [.. selectedIds] : []);
-            ((IndustrialPark.Assets.Asset)legacy).InvokePropertyChanged(true);
-            return true;
-        }
 
         var ids = selectedIds ?? [];
 

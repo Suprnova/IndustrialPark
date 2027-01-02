@@ -801,7 +801,7 @@ public sealed class AssetEditorHostDispatchTests
         Assert.Equal([0x90000001u, 0x90000002u], EvilHopAddSelectedAdapter.GetItems(ringControlHost));
         Assert.Equal(1, ringControlNotifies);
 
-        // 10. EvilHop SoundGroupAsset IAssetAddSelected support
+        // 10. EvilHop SoundGroupAsset add-selected support
         var evilSgrpHost = LogicAssetHostTestFixtures.CreateSoundGroupHost("EVIL_SGRP");
         Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(evilSgrpHost));
         Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(evilSgrpHost));

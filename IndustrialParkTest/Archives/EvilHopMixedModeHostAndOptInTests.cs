@@ -143,7 +143,7 @@ public class EvilHopMixedModeHostAndOptInTests : IDisposable
     [Fact]
     public void MixedModeLookups_ResolveEvilHopAttachEntitySoundGroupAndWriteThroughMarker()
     {
-        // BFBB: AssetSFX.GetAttach -> EvilHop SimpleObjectAsset; DynaGObjectTeleport.GetMRKR -> EvilHop MarkerAsset (write-through).
+        // BFBB: SoundFXAsset attach lookup -> EvilHop SimpleObjectAsset; TeleportDynamicAsset marker lookup -> EvilHop MarkerAsset (write-through).
         var bfbbArchive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube, subscriptions: true);
         int bfbbLayer = bfbbArchive.AddLayer(LayerType.Default);
 

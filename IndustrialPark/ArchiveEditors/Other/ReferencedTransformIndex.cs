@@ -9,8 +9,8 @@ namespace IndustrialPark.ArchiveEditors.Other;
 
 /// <summary>
 /// Editor-layer reverse-reference index mapping referenced asset IDs to dependent
-/// <see cref="SoundFXAsset"/> / <see cref="AssetSFX"/> hosts and referenced marker IDs to
-/// dependent <see cref="TeleportDynamicAsset"/> / <see cref="DynaGObjectTeleport"/> hosts.
+/// <see cref="SoundFXAsset"/> hosts and referenced marker IDs to
+/// dependent <see cref="TeleportDynamicAsset"/> hosts.
 /// </summary>
 public sealed class ReferencedTransformIndex
 {
