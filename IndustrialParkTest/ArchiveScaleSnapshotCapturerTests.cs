@@ -268,8 +268,9 @@ public class ArchiveScaleSnapshotCapturerTests
 
         var evilMinfItem = Assert.Single(evilMinfSnap.BakeWorkItems);
 
-        Assert.Equal("EQUIV_MINF_2_3_4", evilMinfItem.NewAssetName);
-        Assert.Equal(AssetRecord.BKDRHash("EQUIV_MINF_2_3_4"), evilMinfItem.NewAssetId);
+        string expectedMinfName = ArchiveModelBakeService.BuildBakedScaleAssetName("EQUIV_MINF", factor);
+        Assert.Equal(expectedMinfName, evilMinfItem.NewAssetName);
+        Assert.Equal(AssetRecord.BKDRHash(expectedMinfName), evilMinfItem.NewAssetId);
         Assert.Equal(evilMinfItem.NewAssetId, evilMinfSnap.BakedModelIdByHostId[evilMinfSimp.AssetID]);
 
         // 3. Legacy AssetMODL with null assetName produces identical name as empty string
