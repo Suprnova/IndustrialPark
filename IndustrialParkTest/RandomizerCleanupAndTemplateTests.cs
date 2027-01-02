@@ -237,27 +237,11 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
                 InnerRadius = 2f,
                 OuterRadius = 8f
             };
-            var lodt = new AssetLODT("SCOOBY_LODT_01")
-            {
-                Entries =
-                [
-                    new EntryLODT(GameVersion.N100F)
-                    {
-                        BaseModel = 0x12345678,
-                        MaxDistance = 40f,
-                        LOD1_MinDistance = 10f,
-                        LOD2_MinDistance = 20f,
-                        LOD3_MinDistance = 30f
-                    }
-                ]
-            };
-
-            WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [fly, boul, lodt]);
+            WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [fly, boul]);
             var archive = OpenRandomizable(scoobyPath, GameVersion.N100F, Platform.GameCube, 101);
 
             Assert.Equal(SupportState.Untyped, archive.GetAssetHost(fly.assetID).SupportState);
             Assert.Equal(SupportState.Untyped, archive.GetAssetHost(boul.assetID).SupportState);
-            Assert.Equal(SupportState.Untyped, archive.GetAssetHost(lodt.assetID).SupportState);
 
             var scale = new SharpVector3(2f, 2f, 2f);
             ArchiveModelTransformer.ApplyScale(archive, scale);
@@ -269,8 +253,6 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.True(reloaded.GetAssetHost(boul.assetID).TryGetLegacyAsset<AssetBOUL>(out var reloadedBoul));
             Assert.Equal(6f, reloadedBoul.PositionX, 3);
             Assert.Equal(2f, reloadedBoul.ScaleX, 3);
-            Assert.True(reloaded.GetAssetHost(lodt.assetID).TryGetLegacyAsset<AssetLODT>(out var reloadedLodt));
-            Assert.Equal(80f, reloadedLodt.Entries[0].MaxDistance, 3);
         }
 
         // 6. TSSM: DestructibleObject (untyped raw preservation after legacy AssetDSTR retirement)
@@ -315,29 +297,20 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
         var sndsA = new AssetWithData("STRM_A", AssetType.StreamingSound, [0x11, 0x12, 0x13, 0x14]);
         var sndsB = new AssetWithData("STRM_B", AssetType.StreamingSound, [0x15, 0x16, 0x17, 0x18]);
 
-        // 1. Legacy AssetSNDI_GCN_V1 promoted to EvilHop SoundInfoAsset
+        // 1. EvilHop SoundInfoAsset (GCN V1)
         {
             var gcn1Path = Path.Combine(tempRoot, "snd_fallback_gcn1.hip");
             WriteSyntheticHip(gcn1Path, GameVersion.BFBB, Platform.GameCube, [sndA, sndB, sndsA, sndsB]);
             var archive = OpenRandomizable(gcn1Path, GameVersion.BFBB, Platform.GameCube, 301);
-            var sndi = new AssetSNDI_GCN_V1("LEGACY_SNDI_GCN1")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_GCN_V1 { Sound = sndA.assetID, SoundHeader = CreateGcnHeader(22050) },
-                    new EntrySoundInfo_GCN_V1 { Sound = sndB.assetID, SoundHeader = CreateGcnHeader(44100) }
-                ],
-                Entries_SNDS =
-                [
-                    new EntrySoundInfo_GCN_V1 { Sound = sndsA.assetID, SoundHeader = CreateGcnHeader(32000) },
-                    new EntrySoundInfo_GCN_V1 { Sound = sndsB.assetID, SoundHeader = CreateGcnHeader(48000) }
-                ]
-            };
-            sndi.SetGame(GameVersion.BFBB);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(sndi, Platform.GameCube), -1);
+            var sndi = new SoundInfoAsset { Id = new AssetId(new AssetID("LEGACY_SNDI_GCN1")), Name = "LEGACY_SNDI_GCN1" };
+            sndi.Effects.Add(new SoundInfoAsset.DspHeader { SoundAssetId = new AssetId(sndA.assetID), SampleRate = 22050 });
+            sndi.Effects.Add(new SoundInfoAsset.DspHeader { SoundAssetId = new AssetId(sndB.assetID), SampleRate = 44100 });
+            sndi.Streams.Add(new SoundInfoAsset.DspHeader { SoundAssetId = new AssetId(sndsA.assetID), SampleRate = 32000 });
+            sndi.Streams.Add(new SoundInfoAsset.DspHeader { SoundAssetId = new AssetId(sndsB.assetID), SampleRate = 48000 });
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.GameCube), -1);
 
             Assert.True(archive.RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: false));
-            var promotedHost = archive.GetHost(sndi.assetID);
+            var promotedHost = archive.GetHost(sndi.Id.Value);
             Assert.True(promotedHost.IsEvilHopBacked);
             Assert.True(promotedHost.TryGetEvilHopAsset<SoundInfoAsset>(out var evilSndi));
             Assert.Equal([sndA.assetID, sndB.assetID], evilSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
@@ -348,7 +321,7 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(1, notifications);
         }
 
-        // 2. Legacy AssetSNDI_GCN_V2 promoted to EvilHop SoundInfoAsset
+        // 2. EvilHop SoundInfoAsset (GCN V2)
         {
             var gcn2Path = Path.Combine(tempRoot, "snd_fallback_gcn2.hip");
             WriteSyntheticHip(gcn2Path, GameVersion.Incredibles, Platform.GameCube, [sndA, sndB, sndsA, sndsB]);
@@ -396,14 +369,10 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             seedSndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(sndsA.assetID), SoundBankIndex = 1, SampleIndex = 0, Flags = SoundInfoAsset.Sound.Identity.Streaming });
             seedSndi.Sounds.Add(new SoundInfoAsset.Sound { SoundAssetId = new AssetId(sndsB.assetID), SoundBankIndex = 2, SampleIndex = 0, Flags = SoundInfoAsset.Sound.Identity.Streaming });
 
-            var record = AssetHost.FromEvilHop(seedSndi, GameVersion.Incredibles, Platform.GameCube).ToAssetRecord();
-            using var ms = new MemoryStream(record.Data);
-            var sndi = new AssetSNDI_GCN_V2(record, new EvilHop.Primitives.EndianReader(ms, EvilHop.Primitives.Endianness.Big));
-            sndi.SetGame(GameVersion.Incredibles);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(sndi, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(seedSndi, GameVersion.Incredibles, Platform.GameCube), -1);
 
             Assert.True(archive.RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: false));
-            var promotedHost = archive.GetHost(sndi.assetID);
+            var promotedHost = archive.GetHost(seedSndi.Id.Value);
             Assert.True(promotedHost.IsEvilHopBacked);
             Assert.True(promotedHost.TryGetEvilHopAsset<SoundInfoAsset>(out var evilSndi));
             var soundSet = evilSndi.Sounds
@@ -418,29 +387,20 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(1, notifications);
         }
 
-        // 3. Legacy AssetSNDI_PS2 promoted to EvilHop SoundInfoAsset
+        // 3. EvilHop SoundInfoAsset (PS2)
         {
             var ps2Path = Path.Combine(tempRoot, "snd_fallback_ps2.hip");
             WriteSyntheticHip(ps2Path, GameVersion.BFBB, Platform.PlayStation2, [sndA, sndB, sndsA, sndsB]);
             var archive = OpenRandomizable(ps2Path, GameVersion.BFBB, Platform.PlayStation2, 303);
-            var sndi = new AssetSNDI_PS2("LEGACY_SNDI_PS2")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_PS2 { SoundAssetID = sndA.assetID, SampleRate = 22050 },
-                    new EntrySoundInfo_PS2 { SoundAssetID = sndB.assetID, SampleRate = 44100 }
-                ],
-                Entries_SNDS =
-                [
-                    new EntrySoundInfo_PS2 { SoundAssetID = sndsA.assetID, SampleRate = 32000 },
-                    new EntrySoundInfo_PS2 { SoundAssetID = sndsB.assetID, SampleRate = 48000 }
-                ]
-            };
-            sndi.SetGame(GameVersion.BFBB);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(sndi, Platform.PlayStation2), -1);
+            var sndi = new SoundInfoAsset { Id = new AssetId(new AssetID("LEGACY_SNDI_PS2")), Name = "LEGACY_SNDI_PS2" };
+            sndi.Effects.Add(new SoundInfoAsset.VagHeader { SoundAssetId = new AssetId(sndA.assetID), SampleRate = 22050 });
+            sndi.Effects.Add(new SoundInfoAsset.VagHeader { SoundAssetId = new AssetId(sndB.assetID), SampleRate = 44100 });
+            sndi.Streams.Add(new SoundInfoAsset.VagHeader { SoundAssetId = new AssetId(sndsA.assetID), SampleRate = 32000 });
+            sndi.Streams.Add(new SoundInfoAsset.VagHeader { SoundAssetId = new AssetId(sndsB.assetID), SampleRate = 48000 });
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.PlayStation2), -1);
 
             Assert.True(archive.RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: false));
-            var promotedHost = archive.GetHost(sndi.assetID);
+            var promotedHost = archive.GetHost(sndi.Id.Value);
             Assert.True(promotedHost.IsEvilHopBacked);
             Assert.True(promotedHost.TryGetEvilHopAsset<SoundInfoAsset>(out var evilSndi));
             Assert.Equal([sndA.assetID, sndB.assetID], evilSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
@@ -451,29 +411,20 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(1, notifications);
         }
 
-        // 4. Legacy AssetSNDI_XBOX promoted to EvilHop SoundInfoAsset
+        // 4. EvilHop SoundInfoAsset (Xbox)
         {
             var xboxPath = Path.Combine(tempRoot, "snd_fallback_xbox.hip");
             WriteSyntheticHip(xboxPath, GameVersion.BFBB, Platform.Xbox, [sndA, sndB, sndsA, sndsB]);
             var archive = OpenRandomizable(xboxPath, GameVersion.BFBB, Platform.Xbox, 304);
-            var sndi = new AssetSNDI_XBOX("LEGACY_SNDI_XBOX")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_XBOX { Sound = sndA.assetID, nSamplesPerSec = 22050 },
-                    new EntrySoundInfo_XBOX { Sound = sndB.assetID, nSamplesPerSec = 44100 }
-                ],
-                Entries_SNDS =
-                [
-                    new EntrySoundInfo_XBOX { Sound = sndsA.assetID, nSamplesPerSec = 32000 },
-                    new EntrySoundInfo_XBOX { Sound = sndsB.assetID, nSamplesPerSec = 48000 }
-                ]
-            };
-            sndi.SetGame(GameVersion.BFBB);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(sndi, Platform.Xbox), -1);
+            var sndi = new SoundInfoAsset { Id = new AssetId(new AssetID("LEGACY_SNDI_XBOX")), Name = "LEGACY_SNDI_XBOX" };
+            sndi.Effects.Add(new SoundInfoAsset.WaveHeader { SoundAssetId = new AssetId(sndA.assetID), SampleRate = 22050 });
+            sndi.Effects.Add(new SoundInfoAsset.WaveHeader { SoundAssetId = new AssetId(sndB.assetID), SampleRate = 44100 });
+            sndi.Streams.Add(new SoundInfoAsset.WaveHeader { SoundAssetId = new AssetId(sndsA.assetID), SampleRate = 32000 });
+            sndi.Streams.Add(new SoundInfoAsset.WaveHeader { SoundAssetId = new AssetId(sndsB.assetID), SampleRate = 48000 });
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.Xbox), -1);
 
             Assert.True(archive.RandomizeSounds(mixTypes: false, scoobyBoot: false, limited: false));
-            var promotedHost = archive.GetHost(sndi.assetID);
+            var promotedHost = archive.GetHost(sndi.Id.Value);
             Assert.True(promotedHost.IsEvilHopBacked);
             Assert.True(promotedHost.TryGetEvilHopAsset<SoundInfoAsset>(out var evilSndi));
             Assert.Equal([sndA.assetID, sndB.assetID], evilSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
@@ -528,16 +479,15 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
         WriteSyntheticHip(ps2Path, GameVersion.BFBB, Platform.PlayStation2, [.. effects, .. streams]);
 
         var archive = OpenRandomizable(ps2Path, GameVersion.BFBB, Platform.PlayStation2, 303);
-        var sndi = new AssetSNDI_PS2("LEGACY_SNDI_PS2")
-        {
-            Entries_SND = effectEntries.ToArray(),
-            Entries_SNDS = streamEntries.ToArray()
-        };
-        sndi.SetGame(GameVersion.BFBB);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(sndi, Platform.PlayStation2), -1);
+        var sndi = new SoundInfoAsset { Id = new AssetId(new AssetID("LEGACY_SNDI_PS2")), Name = "LEGACY_SNDI_PS2" };
+        foreach (var e in effectEntries)
+            sndi.Effects.Add(WaveATestFixtures.ToVagHeader(e));
+        foreach (var e in streamEntries)
+            sndi.Streams.Add(WaveATestFixtures.ToVagHeader(e));
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.PlayStation2), -1);
 
-        var originalEffectIds = sndi.Entries_SND.Select(e => (uint)e.SoundAssetID).ToArray();
-        var originalStreams = sndi.Entries_SNDS
+        var originalEffectIds = effectEntries.Select(e => (uint)e.SoundAssetID).ToArray();
+        var originalStreams = streamEntries
             .Select(e => (
                 SoundAssetID: (uint)e.SoundAssetID,
                 e.DataSize,
@@ -546,7 +496,7 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
 
         Assert.True(archive.RandomizeSounds(mixTypes: true, scoobyBoot: false, limited: false));
 
-        var promotedHost = archive.GetHost(sndi.assetID);
+        var promotedHost = archive.GetHost(sndi.Id.Value);
         Assert.True(promotedHost.IsEvilHopBacked);
         Assert.True(promotedHost.TryGetEvilHopAsset<SoundInfoAsset>(out var evilSndi));
 

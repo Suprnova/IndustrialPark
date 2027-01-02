@@ -99,20 +99,18 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Dynamic);
-        var lodt = new AssetLODT("PORT_LODT")
-        {
-            Entries =
+        var lodt = WaveATestFixtures.CreateSyntheticLodt(
+            "PORT_LODT",
             [
-                new EntryLODT(GameVersion.BFBB)
+                new LODTableAsset.Entry
                 {
-                    BaseModel = new AssetID("MODEL_A"),
-                    MaxDistance = 100f,
-                    LOD1_MinDistance = 20f,
-                    LOD2_MinDistance = 40f,
-                    LOD3_MinDistance = 60f
+                    BaseModelId = new EvilHop.Common.AssetId(new AssetID("MODEL_A")),
+                    NoRenderDistance = 100f,
+                    Lod1Distance = 20f,
+                    Lod2Distance = 40f,
+                    Lod3Distance = 60f
                 }
-            ]
-        };
+            ]);
         var portal = CreateRawAssetFromEvilHop(
             new PortalAsset
             {
@@ -253,8 +251,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             AssetType.Dynamic);
 
         // Pre-populate MINF markers so ImportCrateType / ImportDynaEnemyTypes do not require external EditorFiles.
-        var crateMinf = new AssetMINF("crate_explode_bind.MINF");
-        var enemyMinf = new AssetMINF("spinner_v1_bind.MINF");
+        var crateMinf = WaveATestFixtures.CreateSyntheticMinf("crate_explode_bind.MINF", GameVersion.TSSM);
+        var enemyMinf = WaveATestFixtures.CreateSyntheticMinf("spinner_v1_bind.MINF", GameVersion.TSSM);
 
         var counters = new[]
         {
@@ -523,22 +521,7 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             KillTimer = 15.0f
         };
 
-        var lodt = new AssetLODT("SCOOBY_LODT")
-        {
-            Entries =
-            [
-                new EntryLODT(GameVersion.N100F)
-                {
-                    BaseModel = new AssetID("MODEL_SCOOBY"),
-                    MaxDistance = 100f,
-                    LOD1_MinDistance = 20f,
-                    LOD2_MinDistance = 40f,
-                    LOD3_MinDistance = 60f
-                }
-            ]
-        };
-
-        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [fly, boulder, lodt]);
+        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [fly, boulder]);
 
         var archive = RandomizableArchive.Open(
             sourcePath,
@@ -552,8 +535,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(777),
             tempRoot);
 
-        // Confirm Fly, Boulder, and LODTable fall back to legacy models on N100F.
-        foreach (var id in new[] { fly.assetID, boulder.assetID, lodt.assetID })
+        // Confirm Fly and Boulder fall back to legacy models on N100F.
+        foreach (var id in new[] { fly.assetID, boulder.assetID })
         {
             var host = archive.GetAssetHost(id);
             Assert.False(host.IsEvilHopBacked);
@@ -578,9 +561,6 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         settings.boulderMax = 2.0f;
 
         Assert.True(archive.Randomize(settings));
-        Assert.True(archive.MultiplyLODT(2.5f));
-        // Second call sees AssetFileName == "lodt_doubled" and must return false.
-        Assert.False(archive.MultiplyLODT(2.5f));
 
         archive.Save(outputPath);
 
@@ -609,13 +589,6 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         Assert.Equal(0.4f, (float)savedBoulder.Stickiness, 3);
         Assert.Equal(0.2f, (float)savedBoulder.BounceDamp, 3);
         Assert.Equal(30.0f, (float)savedBoulder.KillTimer, 3);
-
-        var savedLodt = Assert.IsType<AssetLODT>(reopened.GetAsset(lodt.assetID));
-        Assert.Equal("lodt_doubled", savedLodt.assetFileName);
-        Assert.Equal(250f, (float)savedLodt.Entries[0].MaxDistance, 3);
-        Assert.Equal(50f, (float)savedLodt.Entries[0].LOD1_MinDistance, 3);
-        Assert.Equal(100f, (float)savedLodt.Entries[0].LOD2_MinDistance, 3);
-        Assert.Equal(150f, (float)savedLodt.Entries[0].LOD3_MinDistance, 3);
     }
 
     [Fact]
@@ -649,18 +622,16 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         Assert.False(emptyArchive.MultiplyLODT(2.0f));
 
         var doubledSourcePath = Path.Combine(tempRoot, "already_doubled.hip");
-        var doubledLodt = new AssetLODT("ALREADY_DOUBLED")
-        {
-            assetFileName = "lodt_doubled",
-            Entries =
+        var doubledLodt = WaveATestFixtures.CreateSyntheticLodt(
+            "ALREADY_DOUBLED",
             [
-                new EntryLODT(GameVersion.BFBB)
+                new LODTableAsset.Entry
                 {
-                    BaseModel = new AssetID("MODEL_X"),
-                    MaxDistance = 100f
+                    BaseModelId = new EvilHop.Common.AssetId(new AssetID("MODEL_X")),
+                    NoRenderDistance = 100f
                 }
-            ]
-        };
+            ]);
+        doubledLodt.assetFileName = "lodt_doubled";
         WriteSyntheticHip(doubledSourcePath, GameVersion.BFBB, Platform.GameCube, [doubledLodt]);
 
         var doubledArchive = RandomizableArchive.Open(

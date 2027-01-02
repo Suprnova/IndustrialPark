@@ -468,11 +468,15 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         const string sharedStem = "incredibles_paired_model";
         var modl = new AssetMODL($"{sharedStem}.dff", []);
         modl.SetGame(GameVersion.Incredibles);
-        var minf = new AssetMINF($"{sharedStem}.MINF");
-        minf.SetGame(GameVersion.Incredibles);
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate($"{sharedStem}.MINF")),
+            Name = $"{sharedStem}.MINF"
+        };
+        var minfHost = AssetHost.FromEvilHop(minf, GameVersion.Incredibles, Platform.GameCube);
 
         var modlAdapter = new ModlModelResourceAdapter(modl, renderer.GpuResources);
-        var minfAdapter = new MinfModelResourceAdapter(minf);
+        var minfAdapter = new EvilHopMinfModelResourceAdapter(minfHost, minf);
 
         var gpuModel = (RenderWareModelFile)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
         renderer.GpuResources.SetModel(modl.assetID, gpuModel);
@@ -492,7 +496,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         Assert.Same(gpuModel, renderer.GpuResources.PeekModel(modl.assetID));
         Assert.True(renderer.TryGetModelAdapter(modl.assetID, out var resolvedModl));
         Assert.Same(modlAdapter, resolvedModl);
-        Assert.True(renderer.TryGetModelAdapter(minf.assetID, out var resolvedMinf));
+        Assert.True(renderer.TryGetModelAdapter(minfHost.AssetID, out var resolvedMinf));
         Assert.Same(minfAdapter, resolvedMinf);
 
         // Removing the MINF must not dispose the MODL's GPU model.

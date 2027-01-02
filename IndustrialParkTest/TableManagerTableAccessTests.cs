@@ -64,47 +64,29 @@ public class TableManagerTableAccessTests
         shdw.NotifyChanged(false);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void SingleEntryTableAccessBase_LodtCollShdw_SupportsCreateLookupDeduplicateRemoveAndNotify(bool useEvilHop)
+    [Fact]
+    public void SingleEntryTableAccessBase_LodtCollShdw_SupportsCreateLookupDeduplicateRemoveAndNotify()
     {
         const uint modelA = 0xAA000001u;
         const uint modelB = 0xAA000002u;
 
         var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
-        if (!useEvilHop)
-        {
-            var legacyLodt = new AssetLODT("legacy_lodt");
-            legacyLodt.SetGame(GameVersion.BFBB);
-            var legacyColl = new AssetCOLL("legacy_coll");
-            legacyColl.SetGame(GameVersion.BFBB);
-            var legacyShdw = new AssetSHDW("legacy_shdw");
-            legacyShdw.SetGame(GameVersion.BFBB);
-
-            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyLodt, archive.Platform), 0);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyColl, archive.Platform), 0);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyShdw, archive.Platform), 0);
-        }
 
         // LODT
         var lodtAccess = new TableManagerLodtAccess(() => archive.TableManager);
-        Assert.Equal(!useEvilHop, lodtAccess.HasTable);
-        if (useEvilHop)
-        {
-            // createTableIfMissing: false must not create a missing table.
-            lodtAccess.AddOrUpdateEntry(new EntryLODT(GameVersion.BFBB) { BaseModel = modelA, MaxDistance = 100f }, createTableIfMissing: false);
-            Assert.False(lodtAccess.HasTable);
-        }
+        Assert.False(lodtAccess.HasTable);
+        // createTableIfMissing: false must not create a missing table.
+        lodtAccess.AddOrUpdateEntry(new EntryLODT(GameVersion.BFBB) { BaseModel = modelA, MaxDistance = 100f }, createTableIfMissing: false);
+        Assert.False(lodtAccess.HasTable);
 
         lodtAccess.AddOrUpdateEntry(new EntryLODT(GameVersion.BFBB) { BaseModel = modelA, MaxDistance = 120f }, createTableIfMissing: true);
         lodtAccess.AddOrUpdateEntry(new EntryLODT(GameVersion.BFBB) { BaseModel = modelB, MaxDistance = 240f }, createTableIfMissing: false);
         Assert.True(lodtAccess.HasTable);
 
         AssetHost lodtHost = archive.TableManager.GetLODTHost(false);
-        Assert.Equal(useEvilHop, lodtHost.IsEvilHopBacked);
+        Assert.True(lodtHost.IsEvilHopBacked);
 
-        if (useEvilHop && lodtHost.TryGetEvilHopAsset(out LODTableAsset evilLodt))
+        if (lodtHost.TryGetEvilHopAsset(out LODTableAsset evilLodt))
         {
             // Inject duplicate modelA entry to verify shared reverse-loop removal cleans all duplicates.
             evilLodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(modelA), NoRenderDistance = 999f });
@@ -128,7 +110,7 @@ public class TableManagerTableAccessTests
         var collAccess = new TableManagerCollAccess(() => archive.TableManager);
         collAccess.AddOrUpdateEntry(new EntryCOLL { Model = modelA, CollisionModel = 0xC001u, CameraCollisionModel = 0xC002u }, createTableIfMissing: true);
         AssetHost collHost = archive.TableManager.GetCOLLHost(false);
-        Assert.Equal(useEvilHop, collHost.IsEvilHopBacked);
+        Assert.True(collHost.IsEvilHopBacked);
         Assert.Equal(0xC001u, (uint)collAccess.FindEntry(modelA).CollisionModel);
         Assert.Equal(0xC002u, (uint)collAccess.FindEntry(modelA).CameraCollisionModel);
 
@@ -141,7 +123,7 @@ public class TableManagerTableAccessTests
         var shdwAccess = new TableManagerShdwAccess(() => archive.TableManager);
         shdwAccess.AddOrUpdateEntry(new EntrySHDW { Model = modelA, ShadowModel = 0x5001u, Unknown = -3 }, createTableIfMissing: true);
         AssetHost shdwHost = archive.TableManager.GetSHDWHost(false);
-        Assert.Equal(useEvilHop, shdwHost.IsEvilHopBacked);
+        Assert.True(shdwHost.IsEvilHopBacked);
 
         EntrySHDW foundShdw = shdwAccess.FindEntry(modelA);
         Assert.NotNull(foundShdw);
@@ -152,21 +134,13 @@ public class TableManagerTableAccessTests
         Assert.Null(shdwAccess.FindEntry(modelA));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TableManagerPiptAccess_ReplacesOnlyTargetModelEntriesAndNotifies(bool useEvilHop)
+    [Fact]
+    public void TableManagerPiptAccess_ReplacesOnlyTargetModelEntriesAndNotifies()
     {
         const uint modelA = 0xBB000001u;
         const uint modelB = 0xBB000002u;
 
         var archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
-        if (!useEvilHop)
-        {
-            var legacyPipt = new AssetPIPT("legacy_pipt");
-            legacyPipt.SetGame(GameVersion.Incredibles);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), 0);
-        }
 
         var piptAccess = new TableManagerPiptAccess(() => archive.TableManager);
 
@@ -188,7 +162,7 @@ public class TableManagerTableAccessTests
         piptAccess.AddEntry(b1);
 
         AssetHost piptHost = archive.TableManager.GetPIPTHost(false);
-        Assert.Equal(useEvilHop, piptHost.IsEvilHopBacked);
+        Assert.True(piptHost.IsEvilHopBacked);
         Assert.Equal(2, piptAccess.GetEntriesForModel(modelA).Count);
         Assert.Single(piptAccess.GetEntriesForModel(modelB));
 

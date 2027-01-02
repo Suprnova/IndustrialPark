@@ -326,13 +326,11 @@ public class JspAndModelOptimizationTests
     {
         var mixed = new CountingAssetMODL("mixed.dff", SerializeClumpBytes(AtomicFlags.Render, AtomicFlags.Render)) { assetID = 0x7101u };
         var plain = new CountingAssetMODL("plain.dff", SerializeClumpBytes(AtomicFlags.Render)) { assetID = 0x7102u };
-        var minf = new AssetMINF("MIXED_AND_PLAIN") { assetID = 0x7103u };
-        minf.References = [new MinfReference { Model = plain.assetID }, new MinfReference { Model = mixed.assetID }];
         var entry = new PipeInfoMovie(GameVersion.TSSM) { SourceBlend = BlendFactorType.SourceAlpha, Layer = PIPTLayerType.PREFX };
         entry.SubObjectBits.FlagValueInt = 0b01;
         IModelResourceAdapter mixedAdapter = new ModlModelResourceAdapter(mixed);
         IModelResourceAdapter plainAdapter = new ModlModelResourceAdapter(plain);
-        IModelResourceAdapter minfAdapter = new MinfModelResourceAdapter(minf);
+        IModelResourceAdapter minfAdapter = WaveATestFixtures.CreateMinfAdapter("MIXED_AND_PLAIN", id: 0x7103u, referencedModelIds: [plain.assetID, mixed.assetID]);
         var assets = new AssetRenderer { PauseMatrixRecalculation = true };
         assets.AddModelAdapter(mixedAdapter);
         assets.AddModelAdapter(plainAdapter);

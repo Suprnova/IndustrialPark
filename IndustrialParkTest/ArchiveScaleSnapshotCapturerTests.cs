@@ -248,7 +248,7 @@ public class ArchiveScaleSnapshotCapturerTests
         legacyModl.Data[0] ^= 0xFF;
         Assert.Equal(originalByte, legacyModlItem.DetachedRecord.Data[0]);
 
-        // 2. EvilHop ModelInfoAsset vs Legacy AssetMINF
+        // 2. EvilHop ModelInfoAsset
         var evilMinfArchive = CreateArchive("evil_minf");
         int evilMinfLayer = evilMinfArchive.AddLayer(LayerType.Default);
         var evilMinf = new ModelInfoAsset
@@ -261,33 +261,17 @@ public class ArchiveScaleSnapshotCapturerTests
         var evilMinfSimp = CreateEvilHopSimpHost("SIMP_EQUIV_MINF", evilMinfHost.AssetID);
         evilMinfArchive.AddNewAssetHost(evilMinfSimp, evilMinfLayer);
 
-        var legacyMinfArchive = CreateArchive("legacy_minf");
-        int legacyMinfLayer = legacyMinfArchive.AddLayer(LayerType.Default);
-        var legacyMinf = new AssetMINF("EQUIV_MINF");
-        var legacyMinfHost = AssetHost.FromLegacy(legacyMinf, Platform.GameCube);
-        Assert.False(legacyMinfHost.IsEvilHopBacked);
-        legacyMinfArchive.AddNewAssetHost(legacyMinfHost, legacyMinfLayer);
-        var legacyMinfSimp = new AssetSIMP("SIMP_EQUIV_MINF", Vector3.Zero, AssetTemplate.Simple_Object)
-        {
-            Model = legacyMinfHost.AssetID
-        };
-        legacyMinfArchive.AddNewAsset(legacyMinfSimp, legacyMinfLayer);
-
         var evilMinfSnap = ArchiveScaleSnapshotCapturer.Capture(
             evilMinfArchive,
             factor,
             host: new HeadlessArchiveHost(workspace: new OpenArchivesWorkspaceHost(evilMinfArchive)));
-        var legacyMinfSnap = ArchiveScaleSnapshotCapturer.Capture(
-            legacyMinfArchive,
-            factor,
-            host: new HeadlessArchiveHost(workspace: new OpenArchivesWorkspaceHost(legacyMinfArchive)));
 
         var evilMinfItem = Assert.Single(evilMinfSnap.BakeWorkItems);
-        var legacyMinfItem = Assert.Single(legacyMinfSnap.BakeWorkItems);
 
-        Assert.Equal(evilMinfItem.NewAssetName, legacyMinfItem.NewAssetName);
-        Assert.Equal(evilMinfItem.NewAssetId, legacyMinfItem.NewAssetId);
-        Assert.Equal(evilMinfSnap.BakedModelIdByHostId[evilMinfSimp.AssetID], legacyMinfSnap.BakedModelIdByHostId[legacyMinfSimp.assetID]);
+        string expectedMinfName = ArchiveModelBakeService.BuildBakedScaleAssetName("EQUIV_MINF", factor);
+        Assert.Equal(expectedMinfName, evilMinfItem.NewAssetName);
+        Assert.Equal(AssetRecord.BKDRHash(expectedMinfName), evilMinfItem.NewAssetId);
+        Assert.Equal(evilMinfItem.NewAssetId, evilMinfSnap.BakedModelIdByHostId[evilMinfSimp.AssetID]);
 
         // 3. Legacy AssetMODL with null assetName produces identical name as empty string
         var nullNameArchive = CreateArchive("null_name_modl");

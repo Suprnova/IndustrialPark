@@ -19,7 +19,6 @@ public sealed class LegacyAssetScaleAdapter
             asset is AssetSGRP ||
             (archive.Game == GameVersion.BFBB && asset is AssetJSP) ||
             (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO) ||
-            asset is AssetLODT ||
             asset is AssetFLY;
     }
 
@@ -137,18 +136,6 @@ public sealed class LegacyAssetScaleAdapter
         else if (a is AssetJSP_INFO jspinfo)
         {
             jspinfo.ApplyScale(factor);
-        }
-        else if (a is AssetLODT lodt && singleFactor > 1.0)
-        {
-            var entries = lodt.Entries;
-            for (int i = 0; i < entries.Length; i++)
-            {
-                entries[i].MaxDistance *= singleFactor;
-                entries[i].LOD1_MinDistance *= singleFactor;
-                entries[i].LOD2_MinDistance *= singleFactor;
-                entries[i].LOD3_MinDistance *= singleFactor;
-            }
-            lodt.Entries = entries;
         }
         else if (a is AssetFLY fly)
         {

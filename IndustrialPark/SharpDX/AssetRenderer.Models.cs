@@ -32,7 +32,7 @@ public partial class AssetRenderer
             if (modlAdapter.HasPipelineState)
                 modlAdapter.ResetPipeline();
         }
-        else if (modelAdapter is not MinfModelResourceAdapter and not EvilHopMinfModelResourceAdapter and not DirectModelResourceBridge &&
+        else if (modelAdapter is not EvilHopMinfModelResourceAdapter and not DirectModelResourceBridge &&
             modelAdapter.SpecialBlendMode(null))
         {
             modelAdapter.ResetPipeline();

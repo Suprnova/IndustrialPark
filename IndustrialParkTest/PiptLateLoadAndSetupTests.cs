@@ -118,34 +118,6 @@ public class PiptLateLoadAndSetupTests
     }
 
     [Fact]
-    public void AddModelAdapter_AfterLegacyPiptRegistration_HydratesEffectiveEntriesImmediately()
-    {
-        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        Archive archive = CreateHeadlessArchive();
-        renderer.RegisterSubscriptions(archive);
-
-        const uint modelId = 0x2001u;
-        var pipt = new AssetPIPT("LATE_PIPT_LEGACY")
-        {
-            assetID = 0x2101u,
-            Entries =
-            [
-                CreateLegacyPipeInfo(modelId, BlendFactorType.SourceAlpha, BlendFactorType.InverseSourceAlpha),
-            ]
-        };
-        archive.AddNewAssetHost(AssetHost.FromLegacy(pipt, archive.Platform), 0);
-
-        var lateModel = new TrackingModelAdapter(modelId);
-        renderer.AddModelAdapter(lateModel);
-
-        Assert.Equal(1, lateModel.SetPipelineCalls);
-        Assert.Equal(0, lateModel.ResetPipelineCalls);
-        PipeInfo applied = Assert.Single(lateModel.ActivePipeline);
-        Assert.Equal(BlendFactorType.SourceAlpha, applied.SourceBlend);
-        Assert.Equal(BlendFactorType.InverseSourceAlpha, applied.DestinationBlend);
-    }
-
-    [Fact]
     public void AddModelAdapter_AfterEvilHopPiptRegistration_HydratesEffectiveEntriesImmediately()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -179,15 +151,9 @@ public class PiptLateLoadAndSetupTests
         uint distinctAliasId = new AssetID(aliasName);
         Assert.NotEqual(primaryId, distinctAliasId);
 
-        var aliasPipt = new AssetPIPT("ALIAS_PIPT")
-        {
-            assetID = 0x2103u,
-            Entries =
-            [
-                CreateLegacyPipeInfo(distinctAliasId, BlendFactorType.DestinationColor, BlendFactorType.Zero),
-            ]
-        };
-        archive.AddNewAssetHost(AssetHost.FromLegacy(aliasPipt, archive.Platform), 0);
+        var aliasPipt = new PipeInfoTableAsset { Id = new AssetId(0x2103u), Name = "ALIAS_PIPT" };
+        aliasPipt.Entries.Add(CreateEvilHopPipeEntry(distinctAliasId, BlendFactorType.DestinationColor, BlendFactorType.Zero));
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(aliasPipt, GameVersion.Incredibles, archive.Platform), 0);
 
         var aliasedModel = new TrackingModelAdapter(primaryId, aliasName);
         renderer.AddModelAdapter(aliasedModel, registerNameAlias: true);
@@ -196,15 +162,9 @@ public class PiptLateLoadAndSetupTests
         Assert.Equal(BlendFactorType.DestinationColor, Assert.Single(aliasedModel.ActivePipeline).SourceBlend);
 
         // When both primary and alias rules exist, primary AssetID lookup takes precedence.
-        var primaryPipt = new AssetPIPT("PRIMARY_PIPT")
-        {
-            assetID = 0x2104u,
-            Entries =
-            [
-                CreateLegacyPipeInfo(primaryId, BlendFactorType.SourceAlpha, BlendFactorType.One),
-            ]
-        };
-        archive.AddNewAssetHost(AssetHost.FromLegacy(primaryPipt, archive.Platform), 0);
+        var primaryPipt = new PipeInfoTableAsset { Id = new AssetId(0x2104u), Name = "PRIMARY_PIPT" };
+        primaryPipt.Entries.Add(CreateEvilHopPipeEntry(primaryId, BlendFactorType.SourceAlpha, BlendFactorType.One));
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(primaryPipt, GameVersion.Incredibles, archive.Platform), 0);
 
         var replacementModel = new TrackingModelAdapter(primaryId, aliasName);
         renderer.AddModelAdapter(replacementModel, registerNameAlias: true);

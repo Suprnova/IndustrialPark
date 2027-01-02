@@ -6,8 +6,8 @@ using System.Collections.Generic;
 namespace IndustrialPark;
 
 /// <summary>
-/// Shared versioned model-adapter cache and cycle-guarded traversal helper used by both
-/// <see cref="MinfModelResourceAdapter"/> and <see cref="EvilHopMinfModelResourceAdapter"/>.
+/// Shared versioned model-adapter cache and cycle-guarded traversal helper used by
+/// <see cref="EvilHopMinfModelResourceAdapter"/>.
 /// </summary>
 internal sealed class MinfModelAdapterCache
 {

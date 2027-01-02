@@ -204,28 +204,14 @@ public class TableAssetManager
             }
             else
             {
-                Asset detachedTarget = AssetService.ConvertRecordToAsset(group.TargetRecord, false, out _);
-                if (IsTypedLegacyTable(detachedTarget))
-                {
-                    foreach (var dup in group.Duplicates)
-                    {
-                        Asset detachedIncoming = AssetService.ConvertRecordToAsset(dup.Record, false, out _);
-                        if (IsTypedLegacyTable(detachedIncoming)
-                            && MergeLegacyTable(detachedTarget, detachedIncoming))
-                        {
-                            mergedDuplicateIds.Add(dup.AssetId);
-                        }
-                    }
-                }
-
                 preparedGroups.Add(new PreparedTableMergeGroup(
                     group.AssetType,
                     group.TargetAssetId,
                     duplicateIds,
                     mergedDuplicateIds,
                     MergedEvilHopAsset: null,
-                    detachedTarget,
-                    mergedDuplicateIds.Count > 0));
+                    MergedLegacyAsset: null,
+                    MergedAny: false));
             }
         }
 
@@ -248,10 +234,6 @@ public class TableAssetManager
             if (targetHost.EvilHopAsset != null && group.MergedEvilHopAsset != null)
             {
                 applied = CopyEvilHopTableContents(targetHost.EvilHopAsset, group.MergedEvilHopAsset);
-            }
-            else if (targetHost.LegacyAsset != null && group.MergedLegacyAsset != null)
-            {
-                applied = MergeLegacyTable(targetHost.LegacyAsset, group.MergedLegacyAsset);
             }
 
             if (!applied)
@@ -334,7 +316,7 @@ public class TableAssetManager
     }
 
     private static bool IsTypedTableHost(AssetHost host) =>
-        host != null && (IsTypedEvilHopTable(host.EvilHopAsset) || IsTypedLegacyTable(host.LegacyAsset));
+        host != null && IsTypedEvilHopTable(host.EvilHopAsset);
 
     private static bool IsTypedEvilHopTable(EvilAsset asset) =>
         asset is CollisionTableAsset
@@ -343,17 +325,6 @@ public class TableAssetManager
             or PipeInfoTableAsset
             or SimpleShadowTableAsset
             or SoundInfoAsset;
-
-    private static bool IsTypedLegacyTable(Asset asset) =>
-        asset is AssetCOLL
-            or AssetJAW
-            or AssetLODT
-            or AssetPIPT
-            or AssetSHDW
-            or AssetSNDI_GCN_V1
-            or AssetSNDI_GCN_V2
-            or AssetSNDI_XBOX
-            or AssetSNDI_PS2;
 
     private static bool IsMergeableTableType(AssetType assetType) =>
         assetType is AssetType.CollisionTable
@@ -381,56 +352,7 @@ public class TableAssetManager
             return false;
         }
 
-        if (targetHost.LegacyAsset != null)
-        {
-            var incomingLegacy = incomingHost.LegacyAsset
-                ?? AssetService.ConvertRecordToAsset(incomingHost.ToAssetRecord(session.Game, session.Platform), false, out _);
-
-            if (incomingLegacy != null && MergeLegacyTable(targetHost.LegacyAsset, incomingLegacy))
-            {
-                targetHost.NotifyAssetChanged(false);
-                return true;
-            }
-            return false;
-        }
-
         return false;
-    }
-
-    private static bool MergeLegacyTable(Asset target, Asset incoming)
-    {
-        switch (target, incoming)
-        {
-            case (AssetCOLL t, AssetCOLL s):
-                t.Merge(s);
-                return true;
-            case (AssetJAW t, AssetJAW s):
-                t.Merge(s);
-                return true;
-            case (AssetLODT t, AssetLODT s):
-                t.Merge(s);
-                return true;
-            case (AssetPIPT t, AssetPIPT s):
-                t.Merge(s);
-                return true;
-            case (AssetSHDW t, AssetSHDW s):
-                t.Merge(s);
-                return true;
-            case (AssetSNDI_GCN_V1 t, AssetSNDI_GCN_V1 s):
-                t.Merge(s);
-                return true;
-            case (AssetSNDI_GCN_V2 t, AssetSNDI_GCN_V2 s):
-                t.Merge(s);
-                return true;
-            case (AssetSNDI_XBOX t, AssetSNDI_XBOX s):
-                t.Merge(s);
-                return true;
-            case (AssetSNDI_PS2 t, AssetSNDI_PS2 s):
-                t.Merge(s);
-                return true;
-            default:
-                return false;
-        }
     }
 
     private static bool MergeEvilHopTable(

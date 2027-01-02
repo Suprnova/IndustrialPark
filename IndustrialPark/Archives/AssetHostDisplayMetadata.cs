@@ -257,9 +257,6 @@ public static class AssetHostDisplayMetadata
                 case AssetMODL modl:
                     alias = modl.fileNameWithoutExtension;
                     return !string.IsNullOrEmpty(alias);
-                case AssetMINF minf:
-                    alias = minf.fileNameWithoutExtension;
-                    return !string.IsNullOrEmpty(alias);
                 case IAssetWithModel iawm:
                     alias = iawm.fileNameWithoutExtension;
                     return !string.IsNullOrEmpty(alias);

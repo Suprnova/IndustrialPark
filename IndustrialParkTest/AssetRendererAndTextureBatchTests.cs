@@ -696,10 +696,7 @@ public class AssetRendererAndTextureBatchTests
         var sharpRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
         sharpRenderer.Assets = assetRenderer;
 
-        var minf = (AssetMINF)RuntimeHelpers.GetUninitializedObject(typeof(AssetMINF));
-        minf.assetID = 0x7202u;
-        minf.References = [new MinfReference { Model = refModelId }];
-        var minfAdapter = new MinfModelResourceAdapter(minf);
+        var minfAdapter = WaveATestFixtures.CreateMinfAdapter("CACHE_MINF", id: 0x7202u, referencedModelIds: [refModelId]);
 
         // 1. Negative lookup cached across repeated SpecialBlendMode / GetRenderWareModelFile calls.
         int lookups0 = assetRenderer.ModelAdapterLookupCount;

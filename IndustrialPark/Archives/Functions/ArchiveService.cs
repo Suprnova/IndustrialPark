@@ -77,8 +77,6 @@ public static class ArchiveService
             if (host.LegacyAsset != null)
             {
                 host.LegacyAsset.SetGame(session.Game);
-                if (host.LegacyAsset is AssetSNDI_PS2 sndips2)
-                    sndips2.OrderEntries(layerPositions);
             }
             else if (host.EvilHopAsset is EvilHop.Assets.SoundInfoAsset evilSndi)
             {

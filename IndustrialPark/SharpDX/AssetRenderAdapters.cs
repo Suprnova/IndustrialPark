@@ -323,7 +323,6 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         asset switch
         {
             AssetMODL modl => new ModlModelResourceAdapter(modl, assetRenderer?.GpuResources),
-            AssetMINF minf => new MinfModelResourceAdapter(minf),
             _ => null
         };
 

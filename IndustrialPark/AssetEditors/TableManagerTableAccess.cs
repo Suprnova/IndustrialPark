@@ -3,9 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using EvilAsset = EvilHop.Assets.Asset;
-using LegacyAssetModel = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -37,10 +35,9 @@ internal abstract class TableManagerAccessBase
     }
 }
 
-internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHopEntry, TLegacyAsset, TEntry>
+internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHopEntry, TEntry>
     : TableManagerAccessBase, ISingleEntryTableAccess<TEntry>
     where TEvilHopAsset : EvilAsset
-    where TLegacyAsset : LegacyAssetModel
     where TEntry : class
 {
     protected SingleEntryTableManagerAccessBase(Func<TableAssetManager> getTableManager) : base(getTableManager) { }
@@ -58,12 +55,9 @@ internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHo
             foreach (TEvilHopEntry entry in GetEvilHopEntries(evilAsset))
                 if (GetEvilHopModelId(entry) == modelAssetId)
                     return ToLegacyEntry(entry, host.Game);
-            return null;
         }
 
-        return host.TryGetLegacyAsset(out TLegacyAsset legacyAsset)
-            ? FindLegacyEntry(legacyAsset, modelAssetId)
-            : null;
+        return null;
     }
 
     public void AddOrUpdateEntry(TEntry entry, bool createTableIfMissing = false)
@@ -79,10 +73,6 @@ internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHo
             RemoveMatching(entries, e => GetEvilHopModelId(e) == modelId);
             entries.Add(FromLegacyEntry(entry));
         }
-        else if (host.TryGetLegacyAsset(out TLegacyAsset legacyAsset))
-        {
-            AddLegacyEntry(legacyAsset, entry);
-        }
     }
 
     public void RemoveEntry(uint modelAssetId)
@@ -93,8 +83,6 @@ internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHo
 
         if (host.TryGetEvilHopAsset(out TEvilHopAsset evilAsset))
             RemoveMatching(GetEvilHopEntries(evilAsset), e => GetEvilHopModelId(e) == modelAssetId);
-        else if (host.TryGetLegacyAsset(out TLegacyAsset legacyAsset))
-            RemoveLegacyEntry(legacyAsset, modelAssetId);
     }
 
     protected abstract IList<TEvilHopEntry> GetEvilHopEntries(TEvilHopAsset asset);
@@ -102,9 +90,6 @@ internal abstract class SingleEntryTableManagerAccessBase<TEvilHopAsset, TEvilHo
     protected abstract uint GetEntryModelId(TEntry entry);
     protected abstract TEntry ToLegacyEntry(TEvilHopEntry entry, GameVersion game);
     protected abstract TEvilHopEntry FromLegacyEntry(TEntry entry);
-    protected abstract TEntry FindLegacyEntry(TLegacyAsset asset, uint modelAssetId);
-    protected abstract void AddLegacyEntry(TLegacyAsset asset, TEntry entry);
-    protected abstract void RemoveLegacyEntry(TLegacyAsset asset, uint modelAssetId);
 }
 
 internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTableAccess
@@ -129,15 +114,6 @@ internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTabl
             return result;
         }
 
-        if (host.TryGetLegacyAsset(out AssetPIPT pipt))
-        {
-            var result = new List<PipeInfo>();
-            foreach (PipeInfo pipeInfo in pipt.Entries)
-                if (pipeInfo.Model == modelAssetId)
-                    result.Add(pipeInfo);
-            return result;
-        }
-
         return Array.Empty<PipeInfo>();
     }
 
@@ -149,8 +125,6 @@ internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTabl
 
         if (host.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
             evilPipt.Entries.Add(FromLegacyPipeInfo(entry));
-        else if (host.TryGetLegacyAsset(out AssetPIPT pipt))
-            pipt.AddEntry(entry);
     }
 
     public void ReplaceEntriesForModel(uint modelAssetId, IReadOnlyList<PipeInfo> entries)
@@ -164,11 +138,6 @@ internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTabl
             RemoveMatching(evilPipt.Entries, e => e.ModelId.Value == modelAssetId);
             foreach (PipeInfo entry in entries)
                 evilPipt.Entries.Add(FromLegacyPipeInfo(entry));
-        }
-        else if (host.TryGetLegacyAsset(out AssetPIPT pipt))
-        {
-            pipt.RemoveEntry(modelAssetId);
-            pipt.AddEntries(entries is List<PipeInfo> list ? list : [.. entries]);
         }
     }
 
@@ -204,7 +173,7 @@ internal sealed class TableManagerPiptAccess : TableManagerAccessBase, IPiptTabl
 }
 
 internal sealed class TableManagerLodtAccess
-    : SingleEntryTableManagerAccessBase<LODTableAsset, LODTableAsset.Entry, AssetLODT, EntryLODT>
+    : SingleEntryTableManagerAccessBase<LODTableAsset, LODTableAsset.Entry, EntryLODT>
 {
     public TableManagerLodtAccess(Func<TableAssetManager> getTableManager) : base(getTableManager) { }
 
@@ -212,9 +181,6 @@ internal sealed class TableManagerLodtAccess
     protected override IList<LODTableAsset.Entry> GetEvilHopEntries(LODTableAsset asset) => asset.Entries;
     protected override uint GetEvilHopModelId(LODTableAsset.Entry entry) => entry.BaseModelId.Value;
     protected override uint GetEntryModelId(EntryLODT entry) => entry.BaseModel;
-    protected override EntryLODT FindLegacyEntry(AssetLODT asset, uint modelAssetId) => asset.Entries.FirstOrDefault(e => e.BaseModel == modelAssetId);
-    protected override void AddLegacyEntry(AssetLODT asset, EntryLODT entry) => asset.AddEntry(entry);
-    protected override void RemoveLegacyEntry(AssetLODT asset, uint modelAssetId) => asset.RemoveEntry(modelAssetId);
 
     protected override EntryLODT ToLegacyEntry(LODTableAsset.Entry entry, GameVersion game)
     {
@@ -248,7 +214,7 @@ internal sealed class TableManagerLodtAccess
 }
 
 internal sealed class TableManagerCollAccess
-    : SingleEntryTableManagerAccessBase<CollisionTableAsset, CollisionTableAsset.Entry, AssetCOLL, EntryCOLL>
+    : SingleEntryTableManagerAccessBase<CollisionTableAsset, CollisionTableAsset.Entry, EntryCOLL>
 {
     public TableManagerCollAccess(Func<TableAssetManager> getTableManager) : base(getTableManager) { }
 
@@ -256,9 +222,6 @@ internal sealed class TableManagerCollAccess
     protected override IList<CollisionTableAsset.Entry> GetEvilHopEntries(CollisionTableAsset asset) => asset.Entries;
     protected override uint GetEvilHopModelId(CollisionTableAsset.Entry entry) => entry.ModelId.Value;
     protected override uint GetEntryModelId(EntryCOLL entry) => entry.Model;
-    protected override EntryCOLL FindLegacyEntry(AssetCOLL asset, uint modelAssetId) => asset.Entries.FirstOrDefault(e => e.Model == modelAssetId);
-    protected override void AddLegacyEntry(AssetCOLL asset, EntryCOLL entry) => asset.AddEntry(entry);
-    protected override void RemoveLegacyEntry(AssetCOLL asset, uint modelAssetId) => asset.RemoveEntry(modelAssetId);
 
     protected override EntryCOLL ToLegacyEntry(CollisionTableAsset.Entry entry, GameVersion game) => new()
     {
@@ -276,7 +239,7 @@ internal sealed class TableManagerCollAccess
 }
 
 internal sealed class TableManagerShdwAccess
-    : SingleEntryTableManagerAccessBase<SimpleShadowTableAsset, SimpleShadowTableAsset.Entry, AssetSHDW, EntrySHDW>
+    : SingleEntryTableManagerAccessBase<SimpleShadowTableAsset, SimpleShadowTableAsset.Entry, EntrySHDW>
 {
     public TableManagerShdwAccess(Func<TableAssetManager> getTableManager) : base(getTableManager) { }
 
@@ -284,9 +247,6 @@ internal sealed class TableManagerShdwAccess
     protected override IList<SimpleShadowTableAsset.Entry> GetEvilHopEntries(SimpleShadowTableAsset asset) => asset.Entries;
     protected override uint GetEvilHopModelId(SimpleShadowTableAsset.Entry entry) => entry.ModelId.Value;
     protected override uint GetEntryModelId(EntrySHDW entry) => entry.Model;
-    protected override EntrySHDW FindLegacyEntry(AssetSHDW asset, uint modelAssetId) => asset.Entries.FirstOrDefault(e => e.Model == modelAssetId);
-    protected override void AddLegacyEntry(AssetSHDW asset, EntrySHDW entry) => asset.AddEntry(entry);
-    protected override void RemoveLegacyEntry(AssetSHDW asset, uint modelAssetId) => asset.RemoveEntry(modelAssetId);
 
     protected override EntrySHDW ToLegacyEntry(SimpleShadowTableAsset.Entry entry, GameVersion game) => new()
     {

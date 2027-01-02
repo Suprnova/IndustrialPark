@@ -62,20 +62,6 @@ namespace IndustrialPark.Randomizer
 
                     committed.Add(host);
                 }
-                else if (host.TryGetLegacyAsset(out AssetLODT legacyLodt))
-                {
-                    host.AssetFileName = "lodt_doubled";
-
-                    foreach (var entry in legacyLodt.Entries)
-                    {
-                        entry.MaxDistance *= value;
-                        entry.LOD1_MinDistance *= value;
-                        entry.LOD2_MinDistance *= value;
-                        entry.LOD3_MinDistance *= value;
-                    }
-
-                    committed.Add(host);
-                }
             }
 
             context.CommitAssetHosts(committed);

@@ -534,16 +534,17 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
     }
 
     [Fact]
-    public void ArchiveModelTransformer_ApplyBakeScaleLocal_LegacyOverload_ScalesEvilHopModelInfoAssetAndSkipsDuplicates()
+    public void ArchiveModelTransformer_ApplyBakeScaleLocal_HostOverload_ScalesEvilHopModelInfoAssetAndSkipsDuplicates()
     {
         var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
         int defaultLayer = archive.AddLayer(LayerType.Default);
 
-        var minf = new AssetMINF("hero_minf");
-        archive.AddNewAsset(minf, defaultLayer);
+        var minf = new ModelInfoAsset { Id = new AssetId(BKDRHash.Calculate("hero_minf")), Name = "hero_minf" };
+        var minfHost = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(minfHost, defaultLayer);
 
         var scale = new Vector3(2f, 3f, 4f);
-        uint scaledId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minf, scale);
+        uint scaledId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minfHost, scale);
 
         Assert.True(archive.TryGetHost(scaledId, out var scaledHost));
         Assert.True(scaledHost.IsEvilHopBacked);
@@ -556,26 +557,22 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         int countAfterFirstBake = archive.AssetCount;
 
         // Re-running with the same scale returns the existing asset ID without duplicating or rescaling.
-        uint duplicateId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minf, scale);
+        uint duplicateId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minfHost, scale);
         Assert.Equal(scaledId, duplicateId);
         Assert.Equal(countAfterFirstBake, archive.AssetCount);
         Assert.Equal("{ 2.0, 3.0, 4.0 }", scaleParam.Value);
 
         // Existing ScaleModel parameter is multiplied rather than overwritten.
-        var prescaledMinf = new AssetMINF("prescaled_minf")
+        var prescaledMinf = new ModelInfoAsset { Id = new AssetId(BKDRHash.Calculate("prescaled_minf")), Name = "prescaled_minf" };
+        prescaledMinf.Parameters.Add(new ModelInfoParameter
         {
-            Parameters =
-            [
-                new MinfParam
-                {
-                    Type_Enum = EMinfParamType.ScaleModel,
-                    Value = "{ 2.0, 0.5, 4.0 }"
-                }
-            ]
-        };
-        archive.AddNewAsset(prescaledMinf, defaultLayer);
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 2.0, 0.5, 4.0 }"
+        });
+        var prescaledHost = AssetHost.FromEvilHop(prescaledMinf, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(prescaledHost, defaultLayer);
 
-        uint multipliedId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, prescaledMinf, new Vector3(1.5f, 4f, 0.25f));
+        uint multipliedId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, prescaledHost, new Vector3(1.5f, 4f, 0.25f));
         Assert.True(archive.TryGetHost(multipliedId, out var multipliedHost));
         Assert.True(multipliedHost.IsEvilHopBacked);
         Assert.True(multipliedHost.TryGetEvilHopAsset(out ModelInfoAsset multipliedEvilMinf));

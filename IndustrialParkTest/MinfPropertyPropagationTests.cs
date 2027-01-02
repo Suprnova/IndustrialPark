@@ -92,21 +92,6 @@ public sealed class MinfPropertyPropagationTests
         return (archive, renderer, context, sharpRenderer);
     }
 
-    private static AssetMINF CreateLegacyMinf(string name, GameVersion game, string scaleValue)
-    {
-        var minf = new AssetMINF(name);
-        minf.SetGame(game);
-        minf.Parameters =
-        [
-            new MinfParam
-            {
-                Type_Enum = EMinfParamType.ScaleModel,
-                Value = scaleValue
-            }
-        ];
-        return minf;
-    }
-
     private static ModelInfoAsset CreateEvilHopMinf(string name, string scaleValue)
     {
         var minf = new ModelInfoAsset
@@ -140,71 +125,6 @@ public sealed class MinfPropertyPropagationTests
         };
         simp.Physical.ModelId = new AssetId(modelId);
         return simp;
-    }
-
-    [Fact]
-    public void LegacyMinf_PropertyEdit_RecalculatesDependentEntityTransformAndBoundingBox()
-    {
-        var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
-        using var _r = renderer;
-        using var _a = archive;
-
-        var legacyMinf = CreateLegacyMinf("HERO_LEGACY.MINF", GameVersion.BFBB, "{ 1.0, 1.0, 1.0 }");
-        var minfHost = AssetHost.FromLegacy(legacyMinf, Platform.GameCube);
-        var legacyEntity = CreateLegacySimpleObject("HERO_LEGACY_SIMP", minfHost.AssetID);
-        var legacyEntityHost = AssetHost.FromLegacy(legacyEntity, Platform.GameCube);
-        var evilEntityHost = AssetHost.FromEvilHop(
-            CreateEvilHopSimpleObject("HERO_EVIL_SIMP", minfHost.AssetID),
-            GameVersion.BFBB,
-            Platform.GameCube);
-
-        archive.AddNewAssetHost(minfHost, 0);
-        archive.AddNewAssetHost(legacyEntityHost, 0);
-        archive.AddNewAssetHost(evilEntityHost, 0);
-
-        Assert.Equal(1, renderer.GetActiveSubscriptionCount(minfHost.AssetID));
-        Assert.True(renderer.TryGetRenderAdapter(legacyEntityHost.AssetID, out var legacyAdapter));
-        Assert.True(renderer.TryGetPickAdapter(legacyEntityHost.AssetID, out var legacyPick));
-        Assert.True(renderer.TryGetRenderAdapter(evilEntityHost.AssetID, out var evilAdapter));
-        Assert.True(renderer.TryGetPickAdapter(evilEntityHost.AssetID, out var evilPick));
-
-        Assert.Equal(1f, legacyAdapter.World.M11, 4);
-        Assert.Equal(1f, evilAdapter.World.M11, 4);
-        BoundingBox initialLegacyBox = legacyPick.GetBoundingBox();
-        BoundingBox initialEvilBox = evilPick.GetBoundingBox();
-        Assert.Equal(0.25f, initialLegacyBox.Maximum.X, 4);
-        Assert.Equal(0.25f, initialEvilBox.Maximum.X, 4);
-
-        context.RecalculatedAdapters.Clear();
-
-        legacyMinf.Parameters =
-        [
-            new MinfParam
-            {
-                Type_Enum = EMinfParamType.ScaleModel,
-                Value = "{ 3.0, 2.0, 4.0 }"
-            }
-        ];
-        legacyMinf.InvokePropertyChanged(false);
-
-        Assert.Contains(legacyAdapter, context.RecalculatedAdapters);
-        Assert.Contains(evilAdapter, context.RecalculatedAdapters);
-
-        Assert.Equal(3f, legacyAdapter.World.M11, 4);
-        Assert.Equal(2f, legacyAdapter.World.M22, 4);
-        Assert.Equal(4f, legacyAdapter.World.M33, 4);
-        Assert.Equal(3f, evilAdapter.World.M11, 4);
-        Assert.Equal(2f, evilAdapter.World.M22, 4);
-        Assert.Equal(4f, evilAdapter.World.M33, 4);
-
-        BoundingBox updatedLegacyBox = legacyPick.GetBoundingBox();
-        BoundingBox updatedEvilBox = evilPick.GetBoundingBox();
-        Assert.Equal(0.75f, updatedLegacyBox.Maximum.X, 4);
-        Assert.Equal(0.50f, updatedLegacyBox.Maximum.Y, 4);
-        Assert.Equal(1.00f, updatedLegacyBox.Maximum.Z, 4);
-        Assert.Equal(0.75f, updatedEvilBox.Maximum.X, 4);
-        Assert.Equal(0.50f, updatedEvilBox.Maximum.Y, 4);
-        Assert.Equal(1.00f, updatedEvilBox.Maximum.Z, 4);
     }
 
     [Fact]
@@ -378,17 +298,11 @@ public sealed class MinfPropertyPropagationTests
     }
 
     [Fact]
-    public void Minf_HostRemoval_UnsubscribesPropertyListenersForLegacyAndEvilHop()
+    public void Minf_HostRemoval_UnsubscribesPropertyListeners()
     {
         var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
         using var _r = renderer;
         using var _a = archive;
-
-        var legacyMinf = CreateLegacyMinf("REMOVE_LEG.MINF", GameVersion.BFBB, "{ 1.0, 1.0, 1.0 }");
-        var legacyMinfHost = AssetHost.FromLegacy(legacyMinf, Platform.GameCube);
-        var legacyDepHost = AssetHost.FromLegacy(
-            CreateLegacySimpleObject("REMOVE_LEG_SIMP", legacyMinfHost.AssetID),
-            Platform.GameCube);
 
         var evilMinf = CreateEvilHopMinf("REMOVE_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
         var evilMinfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
@@ -397,24 +311,17 @@ public sealed class MinfPropertyPropagationTests
             GameVersion.BFBB,
             Platform.GameCube);
 
-        archive.AddNewAssetHost(legacyMinfHost, 0);
-        archive.AddNewAssetHost(legacyDepHost, 0);
         archive.AddNewAssetHost(evilMinfHost, 0);
         archive.AddNewAssetHost(evilDepHost, 0);
 
-        Assert.Equal(1, renderer.GetActiveSubscriptionCount(legacyMinfHost.AssetID));
         Assert.Equal(1, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
 
-        archive.RemoveAsset(legacyMinfHost.AssetID);
         archive.RemoveAsset(evilMinfHost.AssetID);
 
-        Assert.Equal(0, renderer.GetActiveSubscriptionCount(legacyMinfHost.AssetID));
         Assert.Equal(0, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
 
         context.RecalculatedAdapters.Clear();
 
-        legacyMinf.Parameters = [new MinfParam { Type_Enum = EMinfParamType.ScaleModel, Value = "{ 9.0, 9.0, 9.0 }" }];
-        legacyMinf.InvokePropertyChanged(false);
         evilMinf.Parameters[0].Value = "{ 9.0, 9.0, 9.0 }";
         evilMinfHost.NotifyAssetChanged();
 
@@ -427,8 +334,6 @@ public sealed class MinfPropertyPropagationTests
         var (archive, renderer, context, _) = CreateHarness(GameVersion.BFBB);
         using var _a = archive;
 
-        var legacyMinf = CreateLegacyMinf("UNREG_LEG.MINF", GameVersion.BFBB, "{ 1.0, 1.0, 1.0 }");
-        var legacyMinfHost = AssetHost.FromLegacy(legacyMinf, Platform.GameCube);
         var evilMinf = CreateEvilHopMinf("UNREG_EVIL.MINF", "{ 1.0, 1.0, 1.0 }");
         var evilMinfHost = AssetHost.FromEvilHop(evilMinf, GameVersion.BFBB, Platform.GameCube);
         var depHost = AssetHost.FromEvilHop(
@@ -436,20 +341,16 @@ public sealed class MinfPropertyPropagationTests
             GameVersion.BFBB,
             Platform.GameCube);
 
-        archive.AddNewAssetHost(legacyMinfHost, 0);
         archive.AddNewAssetHost(evilMinfHost, 0);
         archive.AddNewAssetHost(depHost, 0);
 
-        Assert.Equal(1, renderer.GetActiveSubscriptionCount(legacyMinfHost.AssetID));
         Assert.Equal(1, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
 
         renderer.UnregisterSubscriptions(archive);
 
-        Assert.Equal(0, renderer.GetActiveSubscriptionCount(legacyMinfHost.AssetID));
         Assert.Equal(0, renderer.GetActiveSubscriptionCount(evilMinfHost.AssetID));
 
         context.RecalculatedAdapters.Clear();
-        legacyMinf.InvokePropertyChanged(false);
         evilMinfHost.NotifyAssetChanged();
         Assert.Empty(context.RecalculatedAdapters);
 

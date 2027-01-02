@@ -116,19 +116,12 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
         var snds1 = new AssetWithData("STRM_ONE", AssetType.StreamingSound, sndsData1);
         var snds2 = new AssetWithData("STRM_TWO", AssetType.StreamingSound, sndsData2);
 
-        var sndi = new AssetSNDI_GCN_V1("SOUND_INFO")
-        {
-            Entries_SND =
-            [
-                new EntrySoundInfo_GCN_V1 { Sound = snd1.assetID, SoundHeader = CreateGcnHeader(22050) },
-                new EntrySoundInfo_GCN_V1 { Sound = snd2.assetID, SoundHeader = CreateGcnHeader(44100) }
-            ],
-            Entries_SNDS =
-            [
-                new EntrySoundInfo_GCN_V1 { Sound = snds1.assetID, SoundHeader = CreateGcnHeader(32000) },
-                new EntrySoundInfo_GCN_V1 { Sound = snds2.assetID, SoundHeader = CreateGcnHeader(48000) }
-            ]
-        };
+        var sndi = WaveATestFixtures.CreateSyntheticGcnV1Sndi(
+            "SOUND_INFO",
+            [(snd1.assetID, CreateGcnHeader(22050)), (snd2.assetID, CreateGcnHeader(44100))],
+            [(snds1.assetID, CreateGcnHeader(32000)), (snds2.assetID, CreateGcnHeader(48000))],
+            GameVersion.BFBB,
+            Platform.GameCube);
 
         WriteSyntheticHip(bfbbPath, GameVersion.BFBB, Platform.GameCube, [snd1, snd2, snds1, snds2, sndi]);
         var bfbb = OpenRandomizable(bfbbPath, GameVersion.BFBB, Platform.GameCube, 77);
@@ -158,16 +151,12 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
         var thera = new AssetWithData("music_thera_loop", AssetType.StreamingSound, theraData);
         var other1 = new AssetWithData("music_lobby_1", AssetType.StreamingSound, [0x21, 0x22, 0x23, 0x24]);
         var other2 = new AssetWithData("music_lobby_2", AssetType.StreamingSound, [0x31, 0x32, 0x33, 0x34]);
-        var scoobySndi = new AssetSNDI_GCN_V1("SB_SNDI")
-        {
-            Entries_SND = [],
-            Entries_SNDS =
-            [
-                new EntrySoundInfo_GCN_V1 { Sound = thera.assetID, SoundHeader = CreateGcnHeader(22050) },
-                new EntrySoundInfo_GCN_V1 { Sound = other1.assetID, SoundHeader = CreateGcnHeader(32000) },
-                new EntrySoundInfo_GCN_V1 { Sound = other2.assetID, SoundHeader = CreateGcnHeader(44100) }
-            ]
-        };
+        var scoobySndi = WaveATestFixtures.CreateSyntheticGcnV1Sndi(
+            "SB_SNDI",
+            [],
+            [(thera.assetID, CreateGcnHeader(22050)), (other1.assetID, CreateGcnHeader(32000)), (other2.assetID, CreateGcnHeader(44100))],
+            GameVersion.N100F,
+            Platform.GameCube);
 
         WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [thera, other1, other2, scoobySndi]);
         var scooby = OpenRandomizable(scoobyPath, GameVersion.N100F, Platform.GameCube, 88);

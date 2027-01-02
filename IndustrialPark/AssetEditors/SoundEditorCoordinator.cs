@@ -274,57 +274,7 @@ namespace IndustrialPark.ArchiveEditors
                 return new SoundInfoDisplaySnapshot(null, sizeText, null);
             }
 
-            return BuildDisplaySnapshot(sndiHost.LegacyAsset, asset, onStreamLoopWarning);
-        }
-
-        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(
-            Asset sndi,
-            AssetSound asset,
-            Action<string> onStreamLoopWarning = null)
-        {
-            ArgumentNullException.ThrowIfNull(asset);
-            string sizeText = ArchiveSizeFormatter.FormatSize(asset.Data?.Length ?? 0);
-
-            if (sndi == null)
-                return new SoundInfoDisplaySnapshot(null, sizeText, null);
-
-            switch (sndi)
-            {
-                case AssetSNDI_PS2 ps2:
-                {
-                    var entry = ps2.GetEntry(asset.assetID, asset.assetType);
-                    return new SoundInfoDisplaySnapshot(
-                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound, onStreamLoopWarning),
-                        sizeText,
-                        CalculateSoundDuration(entry));
-                }
-                case AssetSNDI_XBOX xbox:
-                {
-                    var entry = xbox.GetEntry(asset.assetID, asset.assetType);
-                    return new SoundInfoDisplaySnapshot(
-                        new SoundInfoXboxWrapper(entry),
-                        sizeText,
-                        CalculateSoundDuration(entry));
-                }
-                case AssetSNDI_GCN_V1 gcn1:
-                {
-                    var entry = gcn1.GetEntry(asset.assetID, asset.assetType);
-                    return new SoundInfoDisplaySnapshot(
-                        new SoundInfoGcn1Wrapper(entry),
-                        sizeText,
-                        CalculateSoundDuration(entry));
-                }
-                case AssetSNDI_GCN_V2 gcn2:
-                {
-                    var entry = gcn2.GetEntry(asset.assetID);
-                    return new SoundInfoDisplaySnapshot(
-                        entry.Clone(),
-                        ArchiveSizeFormatter.FormatSize(entry.LengthCompressedBytes),
-                        CalculateSoundDuration(entry));
-                }
-                default:
-                    return new SoundInfoDisplaySnapshot(null, sizeText, null);
-            }
+            return new SoundInfoDisplaySnapshot(null, sizeText, null);
         }
 
         public static void ApplySoundInfoEdit(AssetHost sndiHost, AssetSound asset, object selectedObject)
@@ -356,62 +306,6 @@ namespace IndustrialPark.ArchiveEditors
                     EvilHopSoundInfoAdapter.SetGcnV2Entry(evilSndi, sampleHeader);
                     sndiHost.NotifyAssetChanged(false);
                 }
-                return;
-            }
-
-            if (sndiHost.LegacyAsset != null)
-            {
-                if (sndiHost.LegacyAsset is AssetSNDI_PS2 ps2 && selectedObject is SoundInfoPs2Wrapper ps2Wrapper)
-                {
-                    ps2.SetEntry(ps2Wrapper.Entry, asset.assetType);
-                    asset.Data = ps2Wrapper.SoundData;
-                    sndiHost.NotifyAssetChanged(false);
-                    asset.InvokePropertyChanged(false);
-                }
-                else if (sndiHost.LegacyAsset is AssetSNDI_XBOX xbox && selectedObject is SoundInfoXboxWrapper xboxWrapper)
-                {
-                    xbox.SetEntry(xboxWrapper.Entry, asset.assetType);
-                    sndiHost.NotifyAssetChanged(false);
-                }
-                else if (sndiHost.LegacyAsset is AssetSNDI_GCN_V1 gcn1 && selectedObject is SoundInfoGcn1Wrapper gcn1Wrapper)
-                {
-                    gcn1.SetEntry(gcn1Wrapper.Entry, asset.assetType);
-                    sndiHost.NotifyAssetChanged(false);
-                }
-                else if (sndiHost.LegacyAsset is AssetSNDI_GCN_V2 gcn2 && selectedObject is FSB3_SampleHeader sampleHeader)
-                {
-                    gcn2.SetEntry(sampleHeader);
-                    sndiHost.NotifyAssetChanged(false);
-                }
-            }
-        }
-
-        public static void ApplySoundInfoEdit(Asset sndi, AssetSound asset, object selectedObject)
-        {
-            if (sndi == null || asset == null || selectedObject == null)
-                return;
-
-            if (sndi is AssetSNDI_PS2 ps2 && selectedObject is SoundInfoPs2Wrapper ps2Wrapper)
-            {
-                ps2.SetEntry(ps2Wrapper.Entry, asset.assetType);
-                asset.Data = ps2Wrapper.SoundData;
-                sndi.InvokePropertyChanged(false);
-                asset.InvokePropertyChanged(false);
-            }
-            else if (sndi is AssetSNDI_XBOX xbox && selectedObject is SoundInfoXboxWrapper xboxWrapper)
-            {
-                xbox.SetEntry(xboxWrapper.Entry, asset.assetType);
-                xbox.InvokePropertyChanged(false);
-            }
-            else if (sndi is AssetSNDI_GCN_V1 gcn1 && selectedObject is SoundInfoGcn1Wrapper gcn1Wrapper)
-            {
-                gcn1.SetEntry(gcn1Wrapper.Entry, asset.assetType);
-                gcn1.InvokePropertyChanged(false);
-            }
-            else if (sndi is AssetSNDI_GCN_V2 gcn2 && selectedObject is FSB3_SampleHeader sampleHeader)
-            {
-                gcn2.SetEntry(sampleHeader);
-                gcn2.InvokePropertyChanged(false);
             }
         }
 
@@ -441,14 +335,6 @@ namespace IndustrialPark.ArchiveEditors
 
                 evilJaw.Entries.Add(entry);
 
-                asset.InvokePropertyChanged(false);
-                jawHost.NotifyAssetChanged(false);
-                return true;
-            }
-
-            if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
-            {
-                legacyJaw.AddEntry(jawData, asset.assetID);
                 asset.InvokePropertyChanged(false);
                 jawHost.NotifyAssetChanged(false);
                 return true;

@@ -67,7 +67,7 @@ public static class SoundTransferWorkflowCoordinator
                     var data = asset.Data;
                     if (ps2Looping && data != null && data.Length >= 32)
                     {
-                        EntrySoundInfo_PS2.SetLoopingRange(ref data);
+                        Ps2AdpcmHelper.SetLoopingRange(ref data);
                         asset.Data = data;
                     }
                 }

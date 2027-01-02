@@ -185,20 +185,16 @@ public class SharpDxFixesTests
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
 
-        var emptyMinf = new AssetMINF("EMPTY_MINF") { assetID = 0x1000 };
-        renderer.AddToRenderingDictionary(emptyMinf);
-        var entityWithEmptyMinf = new DummyEntityAsset("OBJ_EMPTY_MINF", emptyMinf.assetID);
+        var emptyMinf = WaveATestFixtures.CreateMinfAdapter("EMPTY_MINF", id: 0x1000u);
+        renderer.AddModelAdapter(emptyMinf);
+        var entityWithEmptyMinf = new DummyEntityAsset("OBJ_EMPTY_MINF", emptyMinf.AssetID);
 
         Assert.False(renderer.TryResolveExportableModel(entityWithEmptyMinf, out _, out _, out _, out var skippedEmpty));
         Assert.Equal("OBJ_EMPTY_MINF", skippedEmpty);
 
-        var danglingMinf = new AssetMINF("DANGLING_MINF")
-        {
-            assetID = 0x1001,
-            References = new[] { new MinfReference { Model = 0x9999 } }
-        };
-        renderer.AddToRenderingDictionary(danglingMinf);
-        var entityWithDanglingMinf = new DummyEntityAsset("OBJ_DANGLING_MINF", danglingMinf.assetID);
+        var danglingMinf = WaveATestFixtures.CreateMinfAdapter("DANGLING_MINF", id: 0x1001u, referencedModelIds: [0x9999u]);
+        renderer.AddModelAdapter(danglingMinf);
+        var entityWithDanglingMinf = new DummyEntityAsset("OBJ_DANGLING_MINF", danglingMinf.AssetID);
 
         Assert.False(renderer.TryResolveExportableModel(entityWithDanglingMinf, out _, out _, out _, out var skippedDangling));
         Assert.Equal("OBJ_DANGLING_MINF", skippedDangling);
@@ -230,14 +226,10 @@ public class SharpDxFixesTests
         Assert.Equal("DIRECT_OBJ", directName);
         Assert.Null(directSkipped);
 
-        var minf = new AssetMINF("VALID_MINF")
-        {
-            assetID = 0x2001,
-            References = new[] { new MinfReference { Model = modl.assetID } }
-        };
-        renderer.AddToRenderingDictionary(minf);
+        var minf = WaveATestFixtures.CreateMinfAdapter("VALID_MINF", id: 0x2001u, referencedModelIds: [modl.assetID]);
+        renderer.AddModelAdapter(minf);
 
-        var minfEntity = new DummyEntityAsset("MINF_OBJ", minf.assetID);
+        var minfEntity = new DummyEntityAsset("MINF_OBJ", minf.AssetID);
         Assert.True(renderer.TryResolveExportableModel(minfEntity, out var minfModl, out var minfName, out _, out var minfSkipped));
         Assert.Same(modl, minfModl);
         Assert.Equal("MINF_OBJ", minfName);

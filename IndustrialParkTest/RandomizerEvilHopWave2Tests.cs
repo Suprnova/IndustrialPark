@@ -169,8 +169,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         };
 
         // Pre-populate MINF markers so ImportNpcFile does not require external EditorFiles.
-        var arfMinf = new AssetMINF("robot_arf_bind.MINF");
-        var fodderMinf = new AssetMINF("robot_0a_fodder_bind.MINF");
+        var arfMinf = WaveATestFixtures.CreateSyntheticMinf("robot_arf_bind.MINF");
+        var fodderMinf = WaveATestFixtures.CreateSyntheticMinf("robot_0a_fodder_bind.MINF");
         // Intentionally leave ham_bind.MINF absent to test GetEnemyTypes().
         var hammer = new AssetVIL("HAM_NPC_01", new SharpDX.Vector3(30f, 2f, 3f), AssetTemplate.Hammer, 0u)
         {

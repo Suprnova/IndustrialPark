@@ -34,15 +34,6 @@ public class SoundTableSyncCoordinatorTests
         return host;
     }
 
-    private static Asset CreateLegacySndi(Platform platform, GameVersion game, string name) =>
-        platform switch
-        {
-            Platform.Xbox => new AssetSNDI_XBOX(name),
-            Platform.PlayStation2 => new AssetSNDI_PS2(name),
-            Platform.GameCube when game >= GameVersion.Incredibles => new AssetSNDI_GCN_V2(name),
-            _ => new AssetSNDI_GCN_V1(name),
-        };
-
     [Fact]
     public void Constructor_ThrowsOnNullArguments_AndIdentifiesTrackedTableTypes()
     {
@@ -63,23 +54,17 @@ public class SoundTableSyncCoordinatorTests
     }
 
     [Theory]
-    [InlineData(true, Platform.Xbox, GameVersion.BFBB)]
-    [InlineData(false, Platform.Xbox, GameVersion.BFBB)]
-    [InlineData(true, Platform.GameCube, GameVersion.BFBB)]
-    [InlineData(false, Platform.GameCube, GameVersion.BFBB)]
-    [InlineData(true, Platform.PlayStation2, GameVersion.BFBB)]
-    [InlineData(false, Platform.PlayStation2, GameVersion.BFBB)]
+    [InlineData(Platform.Xbox, GameVersion.BFBB)]
+    [InlineData(Platform.GameCube, GameVersion.BFBB)]
+    [InlineData(Platform.PlayStation2, GameVersion.BFBB)]
     public void Coordinator_TracksExistingAndAddedSndiHosts_IgnoresNonSndiHosts_AndForwardsPropertyChanges(
-        bool useEvilHop,
         Platform platform,
         GameVersion game)
     {
         var archive = CreateHeadlessArchive(game, platform);
-        AssetHost initialSndiHost = useEvilHop
-            ? archive.TableManager.GetSNDIHost(create: true)
-            : AddLegacyHost(archive, CreateLegacySndi(platform, game, "initial_sndi"));
+        AssetHost initialSndiHost = archive.TableManager.GetSNDIHost(create: true);
 
-        Assert.Equal(useEvilHop, initialSndiHost.IsEvilHopBacked);
+        Assert.True(initialSndiHost.IsEvilHopBacked);
 
         int notificationCount = 0;
         using var coordinator = new SoundTableSyncCoordinator(archive, () => notificationCount++);
@@ -87,11 +72,8 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(1, coordinator.TrackedHostCount);
         Assert.Equal(0, notificationCount);
 
-        // Existing SNDI host property change fires notification via dual-path wiring.
-        if (useEvilHop)
-            initialSndiHost.NotifyAssetChanged(false);
-        else
-            initialSndiHost.LegacyAsset.InvokePropertyChanged(false);
+        // Existing SNDI host property change fires notification.
+        initialSndiHost.NotifyAssetChanged(false);
 
         Assert.Equal(1, notificationCount);
 
@@ -110,24 +92,16 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(0, coordinator.TrackedHostCount);
         Assert.Equal(2, notificationCount);
 
-        if (useEvilHop)
-            initialSndiHost.NotifyAssetChanged(true);
-        else
-            initialSndiHost.LegacyAsset.InvokePropertyChanged(true);
+        initialSndiHost.NotifyAssetChanged(true);
         Assert.Equal(2, notificationCount);
 
         // Adding a new SNDI host tracks it and forwards subsequent property changes.
-        AssetHost addedSndiHost = useEvilHop
-            ? archive.TableManager.GetSNDIHost(create: true)
-            : AddLegacyHost(archive, CreateLegacySndi(platform, game, "added_sndi"));
+        AssetHost addedSndiHost = archive.TableManager.GetSNDIHost(create: true);
 
         Assert.Equal(1, coordinator.TrackedHostCount);
         Assert.Equal(3, notificationCount);
 
-        if (useEvilHop)
-            addedSndiHost.NotifyAssetChanged(false);
-        else
-            addedSndiHost.LegacyAsset.InvokePropertyChanged(false);
+        addedSndiHost.NotifyAssetChanged(false);
         Assert.Equal(4, notificationCount);
     }
 
@@ -158,38 +132,6 @@ public class SoundTableSyncCoordinatorTests
 
         // Replacement host must be subscribed.
         replacedHost.NotifyAssetChanged(false);
-        Assert.Equal(countBefore + 1, notificationCount);
-    }
-
-    [Theory]
-    [InlineData(Platform.Xbox, GameVersion.BFBB)]
-    [InlineData(Platform.GameCube, GameVersion.BFBB)]
-    [InlineData(Platform.PlayStation2, GameVersion.BFBB)]
-    public void Coordinator_LegacyHostReplacement_RewiresAndDetachesOldLegacyAsset(Platform platform, GameVersion game)
-    {
-        var archive = CreateHeadlessArchive(game, platform);
-        Asset originalLegacy = CreateLegacySndi(platform, game, "legacy_sndi_replace");
-        AssetHost originalHost = AddLegacyHost(archive, originalLegacy);
-
-        int notificationCount = 0;
-        using var coordinator = new SoundTableSyncCoordinator(archive, () => notificationCount++);
-
-        Asset replacementLegacy = CreateLegacySndi(platform, game, "legacy_sndi_replace");
-        replacementLegacy.assetID = originalHost.AssetID;
-        replacementLegacy.SetGame(archive.Game);
-        AssetHost replacementHost = AssetHost.FromLegacy(replacementLegacy, archive.Platform);
-        archive.AddNewAssetHost(replacementHost, 0);
-
-        Assert.Equal(1, coordinator.TrackedHostCount);
-        Assert.True(notificationCount > 0);
-
-        // Old legacy asset must be unsubscribed.
-        int countBefore = notificationCount;
-        originalLegacy.InvokePropertyChanged(true);
-        Assert.Equal(countBefore, notificationCount);
-
-        // Replacement legacy asset must be subscribed.
-        replacementLegacy.InvokePropertyChanged(false);
         Assert.Equal(countBefore + 1, notificationCount);
     }
 
@@ -226,15 +168,11 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(1, notificationCount);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Coordinator_Dispose_UnsubscribesAllArchiveAndHostHandlers_AndIsIdempotent(bool useEvilHop)
+    [Fact]
+    public void Coordinator_Dispose_UnsubscribesAllArchiveAndHostHandlers_AndIsIdempotent()
     {
         var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.Xbox);
-        AssetHost sndiHost = useEvilHop
-            ? archive.TableManager.GetSNDIHost(create: true)
-            : AddLegacyHost(archive, new AssetSNDI_XBOX("sndi_dispose"));
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
 
         int notificationCount = 0;
         var coordinator = new SoundTableSyncCoordinator(archive, () => notificationCount++);
@@ -249,10 +187,7 @@ public class SoundTableSyncCoordinatorTests
         }
 
         // No leaked callbacks on property changes, removals, or additions.
-        if (useEvilHop)
-            sndiHost.NotifyAssetChanged(true);
-        else
-            sndiHost.LegacyAsset.InvokePropertyChanged(true);
+        sndiHost.NotifyAssetChanged(true);
 
         archive.RemoveAsset(sndiHost.AssetID);
         archive.TableManager.GetSNDIHost(create: true);
@@ -260,16 +195,11 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(0, notificationCount);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Coordinator_ArchiveDispose_UntracksWithoutEmittingRemovalNotification(bool useEvilHop)
+    [Fact]
+    public void Coordinator_ArchiveDispose_UntracksWithoutEmittingRemovalNotification()
     {
         var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.Xbox);
-        if (useEvilHop)
-            archive.TableManager.GetSNDIHost(create: true);
-        else
-            AddLegacyHost(archive, new AssetSNDI_XBOX("sndi_archive_dispose"));
+        archive.TableManager.GetSNDIHost(create: true);
 
         int notificationCount = 0;
         using var coordinator = new SoundTableSyncCoordinator(archive, () => notificationCount++);
@@ -282,54 +212,27 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(0, coordinator.TrackedHostCount);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_XboxSoundInfo_ReloadsSnapshotDurationAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_XboxSoundInfo_ReloadsSnapshotDurationAndPreventsStaleOverwrite()
     {
         var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.Xbox);
         var sound = new AssetSound("xbox_sfx", AssetType.Sound, GameVersion.BFBB, Platform.Xbox, new byte[88200]);
         AddLegacyHost(archive, sound);
 
-        AssetHost sndiHost;
-        if (useEvilHop)
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
+        Assert.True(sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi));
+        evilSndi.Effects.Add(new SoundInfoAsset.WaveHeader
         {
-            sndiHost = archive.TableManager.GetSNDIHost(create: true);
-            Assert.True(sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi));
-            evilSndi.Effects.Add(new SoundInfoAsset.WaveHeader
-            {
-                SoundAssetId = new AssetId(sound.assetID),
-                Format = (SoundInfoAsset.WaveHeader.WaveFormat)1,
-                ChannelCount = 1,
-                SampleRate = 44100,
-                AverageBytesPerSecond = 44100,
-                BlockAlign = 2,
-                BitsPerSample = 16,
-                DataSize = 88200,
-                Playback = (SoundInfoAsset.WaveHeader.PlaybackMode)0,
-            });
-        }
-        else
-        {
-            var legacySndi = new AssetSNDI_XBOX("legacy_xbox_sndi")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_XBOX
-                    {
-                        Sound = sound.assetID,
-                        wFormatTag = XboxFormat.PCM,
-                        nChannels = 1,
-                        nSamplesPerSec = 44100,
-                        nAvgBytesPerSec = 44100,
-                        nBlockAlign = 2,
-                        wBitsPerSample = 16,
-                        dataSize = 88200,
-                    }
-                ]
-            };
-            sndiHost = AddLegacyHost(archive, legacySndi);
-        }
+            SoundAssetId = new AssetId(sound.assetID),
+            Format = (SoundInfoAsset.WaveHeader.WaveFormat)1,
+            ChannelCount = 1,
+            SampleRate = 44100,
+            AverageBytesPerSecond = 44100,
+            BlockAlign = 2,
+            BitsPerSample = 16,
+            DataSize = 88200,
+            Playback = (SoundInfoAsset.WaveHeader.PlaybackMode)0,
+        });
 
         SoundInfoDisplaySnapshot currentSnapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, sound);
         Assert.Equal(TimeSpan.FromSeconds(2.0), currentSnapshot.Duration);
@@ -381,49 +284,24 @@ public class SoundTableSyncCoordinatorTests
         Assert.Equal(TimeSpan.FromSeconds(2.0), finalSnapshot.Duration);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RoundTripUndoAndExternalEdit_GcnV1SoundInfo_ReloadsSnapshotDurationAndPreventsStaleOverwrite(bool useEvilHop)
+    [Fact]
+    public void RoundTripUndoAndExternalEdit_GcnV1SoundInfo_ReloadsSnapshotDurationAndPreventsStaleOverwrite()
     {
         var archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
         var sound = new AssetSound("gcn_sfx", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, new byte[4096]);
         AddLegacyHost(archive, sound);
 
-        AssetHost sndiHost;
-        if (useEvilHop)
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
+        Assert.True(sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi));
+        evilSndi.Effects.Add(new SoundInfoAsset.DspHeader
         {
-            sndiHost = archive.TableManager.GetSNDIHost(create: true);
-            Assert.True(sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi));
-            evilSndi.Effects.Add(new SoundInfoAsset.DspHeader
-            {
-                SoundAssetId = new AssetId(sound.assetID),
-                SampleCount = 32000,
-                NibbleCount = 64000,
-                SampleRate = 32000,
-                IsLooped = false,
-                Format = 0,
-            });
-        }
-        else
-        {
-            var legacySndi = new AssetSNDI_GCN_V1("legacy_gcn1_sndi")
-            {
-                Entries_SND =
-                [
-                    new EntrySoundInfo_GCN_V1
-                    {
-                        Sound = sound.assetID,
-                        num_samples = 32000,
-                        num_adpcm_nibbles = 64000,
-                        sample_rate = 32000,
-                        Loop = false,
-                        format = 0,
-                    }
-                ]
-            };
-            sndiHost = AddLegacyHost(archive, legacySndi);
-        }
+            SoundAssetId = new AssetId(sound.assetID),
+            SampleCount = 32000,
+            NibbleCount = 64000,
+            SampleRate = 32000,
+            IsLooped = false,
+            Format = 0,
+        });
 
         SoundInfoDisplaySnapshot currentSnapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, sound);
         Assert.Equal(TimeSpan.FromSeconds(1.0), currentSnapshot.Duration);

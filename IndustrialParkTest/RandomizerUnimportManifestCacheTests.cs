@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
@@ -471,18 +472,18 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
     private static Asset[] CreateRemovableTemplateAssets(string prefix) =>
     [
         new AssetSCRP($"{prefix}_SCRP_01") { ScriptStartTime = 1.0f },
-        new AssetMINF($"{prefix}_MINF_01"),
+        WaveATestFixtures.CreateSyntheticMinf($"{prefix}_MINF_01"),
         new AssetSIMP($"{prefix}_SIMP_01", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
     ];
 
     private static Asset[] CreateAllSixPreservedAssets(string prefix) =>
     [
-        new AssetCOLL($"{prefix}_COLL"),
-        new AssetJAW($"{prefix}_JAW"),
-        new AssetLODT($"{prefix}_LODT"),
-        new AssetSHDW($"{prefix}_SHDW"),
-        new AssetPIPT($"{prefix}_PIPT"),
-        new AssetSNDI_GCN_V1($"{prefix}_SNDI")
+        WaveATestFixtures.ToSyntheticAsset(new CollisionTableAsset { Id = new AssetId(BKDRHash.Calculate($"{prefix}_COLL")), Name = $"{prefix}_COLL" }),
+        WaveATestFixtures.ToSyntheticAsset(new JawDataTableAsset { Id = new AssetId(BKDRHash.Calculate($"{prefix}_JAW")), Name = $"{prefix}_JAW" }),
+        WaveATestFixtures.CreateSyntheticLodt($"{prefix}_LODT", []),
+        WaveATestFixtures.ToSyntheticAsset(new SimpleShadowTableAsset { Id = new AssetId(BKDRHash.Calculate($"{prefix}_SHDW")), Name = $"{prefix}_SHDW" }),
+        WaveATestFixtures.ToSyntheticAsset(new PipeInfoTableAsset { Id = new AssetId(BKDRHash.Calculate($"{prefix}_PIPT")), Name = $"{prefix}_PIPT" }),
+        WaveATestFixtures.CreateSyntheticGcnV1Sndi($"{prefix}_SNDI", [], [])
     ];
 
     private static List<Asset> BuildSyntheticCharacterArchiveAssets(string prefix, int removableCount, int payloadSize)

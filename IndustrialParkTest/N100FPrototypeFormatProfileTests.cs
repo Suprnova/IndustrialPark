@@ -1100,41 +1100,38 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.True(targetSndiHost.IsEvilHopBacked);
             Assert.Equal(profile, targetSndiHost.FormatProfile);
 
-            // Merging a legacy-backed incoming SNDI host exercises MergeHostIntoTarget's AssetHost.FromRecord path
-            // and forwards incomingHost.FormatProfile ?? session.FormatProfile.
-            var incomingLegacySndi = new AssetSNDI_PS2("INCOMING_SNDI");
-            incomingLegacySndi.SetGame(GameVersion.N100F);
-            incomingLegacySndi.Entries_SND =
-            [
-                new EntrySoundInfo_PS2
-                {
-                    SoundAssetID = 0x11111111u,
-                    DataSize = 16,
-                    SampleRate = 22050,
-                    TrackName = "PROTO_SFX_1"
-                }
-            ];
+            // Merging an incoming SNDI host preserves FormatProfile and merges its entries.
+            var incomingSndi = new SoundInfoAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("INCOMING_SNDI")),
+                Name = "INCOMING_SNDI"
+            };
+            incomingSndi.Effects.Add(new SoundInfoAsset.VagHeader
+            {
+                SoundAssetId = new AssetId(0x11111111u),
+                DataSize = 16,
+                SampleRate = 22050
+            });
 
-            var incomingHost = AssetHost.FromLegacy(incomingLegacySndi, Platform.PlayStation2, incomingLegacySndi.alignment, profile);
+            var incomingHost = AssetHost.FromEvilHop(incomingSndi, GameVersion.N100F, Platform.PlayStation2, formatProfile: profile);
             Assert.True(archive.TableManager.TryMergeHost(incomingHost));
             Assert.Equal(profile, targetSndiHost.FormatProfile);
             Assert.True(targetSndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var mergedSndi));
             Assert.Contains(mergedSndi.Effects, e => e.SoundAssetId.Value == 0x11111111u);
 
-            // Merging an incoming legacy host without an explicit FormatProfile falls back to session.FormatProfile.
-            var incomingLegacySndi2 = new AssetSNDI_PS2("INCOMING_SNDI_2");
-            incomingLegacySndi2.SetGame(GameVersion.N100F);
-            incomingLegacySndi2.Entries_SND =
-            [
-                new EntrySoundInfo_PS2
-                {
-                    SoundAssetID = 0x22222222u,
-                    DataSize = 16,
-                    SampleRate = 22050,
-                    TrackName = "PROTO_SFX_2"
-                }
-            ];
-            var incomingHostNoProfile = AssetHost.FromLegacy(incomingLegacySndi2, Platform.PlayStation2, incomingLegacySndi2.alignment);
+            // Merging an incoming host without an explicit FormatProfile falls back to session.FormatProfile.
+            var incomingSndi2 = new SoundInfoAsset
+            {
+                Id = new AssetId(BKDRHash.Calculate("INCOMING_SNDI_2")),
+                Name = "INCOMING_SNDI_2"
+            };
+            incomingSndi2.Effects.Add(new SoundInfoAsset.VagHeader
+            {
+                SoundAssetId = new AssetId(0x22222222u),
+                DataSize = 16,
+                SampleRate = 22050
+            });
+            var incomingHostNoProfile = AssetHost.FromEvilHop(incomingSndi2, GameVersion.N100F, Platform.PlayStation2);
             Assert.True(archive.TableManager.TryMergeHost(incomingHostNoProfile));
             Assert.Contains(mergedSndi.Effects, e => e.SoundAssetId.Value == 0x22222222u);
         }

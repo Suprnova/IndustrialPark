@@ -152,7 +152,7 @@ public class EvilHopTemplateHostTests
             AssetTemplate.Jaw_Data_Table));
 
         Assert.False(jawIncredibles.IsEvilHopBacked);
-        Assert.IsType<AssetJAW>(jawIncredibles.LegacyAsset);
+        Assert.IsType<AssetGeneric>(jawIncredibles.LegacyAsset);
 
         AssetHost gustBfbb = Assert.Single(AssetFactory.GenerateTemplateHosts(
             GameVersion.BFBB,

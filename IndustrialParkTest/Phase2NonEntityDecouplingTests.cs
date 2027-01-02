@@ -275,11 +275,8 @@ public class Phase2NonEntityDecouplingTests
         };
         var pick = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x3003u), Name = "TEST_PICK" };
         pick.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = 0x5555u, ModelId = new EvilHop.Common.AssetId(0x6666u) });
-        var lodt = new AssetLODT("TEST_LODT")
-        {
-            assetID = 0x3004u,
-            Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = 0x6666u, MaxDistance = 123.0f }]
-        };
+        var lodt = new EvilHop.Assets.LODTableAsset { Id = new EvilHop.Common.AssetId(0x3004u), Name = "TEST_LODT" };
+        lodt.Entries.Add(new EvilHop.Assets.LODTableAsset.Entry { BaseModelId = new EvilHop.Common.AssetId(0x6666u), NoRenderDistance = 123.0f });
         var cam = new AssetCAM("TEST_CAM", Vector3.Zero, AssetTemplate.Camera) { assetID = 0x3005u };
         var gpuHandle = new TrackingDisposable();
         renderer.GpuResources.SetResource(cam.assetID, gpuHandle);
@@ -287,7 +284,7 @@ public class Phase2NonEntityDecouplingTests
         archive.AddNewAssetHost(AssetHost.FromLegacy(lkit, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromLegacy(fog, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(pick, archive.Game, archive.Platform), layer);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(lodt, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(lodt, archive.Game, archive.Platform), layer);
         archive.AddNewAsset(cam, layer);
 
         Assert.Same(lkit, renderer.SceneState.SceneLightKit);
@@ -300,7 +297,7 @@ public class Phase2NonEntityDecouplingTests
         archive.RemoveAsset(lkit.assetID);
         archive.RemoveAsset(fog.assetID);
         archive.RemoveAsset(pick.Id.Value);
-        archive.RemoveAsset(lodt.assetID);
+        archive.RemoveAsset(lodt.Id.Value);
         archive.RemoveAsset(cam.assetID);
 
         Assert.Null(renderer.SceneState.SceneLightKit);
@@ -315,19 +312,15 @@ public class Phase2NonEntityDecouplingTests
     {
         var renderer = new AssetRenderer(visibility: new AssetVisibilityState()) { PauseMatrixRecalculation = true };
         var modl = new AssetMODL("EXPORT_MODL", Array.Empty<byte>()) { assetID = 0x4001u };
-        var minf = new AssetMINF("EXPORT_MINF")
-        {
-            assetID = 0x4002u,
-            References = [new MinfReference { Model = modl.assetID }]
-        };
+        var minf = WaveATestFixtures.CreateMinfAdapter("EXPORT_MINF", id: 0x4002u, referencedModelIds: [modl.assetID]);
         renderer.AddToRenderingDictionary(modl);
-        renderer.AddToRenderingDictionary(minf);
+        renderer.AddModelAdapter(minf);
 
         // 1) AssetSIMP via MINF
         var simp = new AssetSIMP("EXPORT_SIMP", Vector3.Zero, AssetTemplate.Simple_Object)
         {
             assetID = 0x4010u,
-            Model = minf.assetID
+            Model = minf.AssetID
         };
         Assert.True(renderer.TryResolveExportableModel(simp, out var simpModl, out var simpName, out _, out var simpSkipped));
         Assert.Same(modl, simpModl);
@@ -389,6 +382,9 @@ public class Phase2NonEntityDecouplingTests
         Assert.Null(assembly.GetType("IndustrialPark.DynaInPickupRenderAdapter"));
         Assert.Null(assembly.GetType("IndustrialPark.DynaPyramidRenderAdapter"));
         Assert.Null(assembly.GetType("IndustrialPark.DynaOrientedPyramidRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.MinfModelResourceAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.PiptSceneDescriptor"));
+        Assert.Null(assembly.GetType("IndustrialPark.LodtSceneDescriptor"));
 
         var factory = new DefaultAssetAdapterFactory();
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -412,14 +408,11 @@ public class Phase2NonEntityDecouplingTests
 
         // Model adapters
         Assert.IsType<ModlModelResourceAdapter>(factory.CreateModelAdapter(Uninitialized<AssetMODL>(21)));
-        Assert.IsType<MinfModelResourceAdapter>(factory.CreateModelAdapter(Uninitialized<AssetMINF>(22)));
 
         // Scene descriptors
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetPIPT>(30)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetFOG>(32)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLKIT>(33)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetJSP_INFO>(34)));
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLODT>(36)));
 
         // Non-renderable asset returns null
         Assert.Null(factory.CreateRenderAdapter(Uninitialized<AssetSCRP>(40), renderer, null));
@@ -439,7 +432,6 @@ public class Phase2NonEntityDecouplingTests
             typeof(AssetRenderWareModel),
             typeof(AssetMODL),
             typeof(AssetJSP),
-            typeof(AssetMINF),
             typeof(AssetCAM),
             typeof(AssetMVPT),
             typeof(AssetMRKR),
@@ -757,9 +749,7 @@ public class Phase2NonEntityDecouplingTests
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer);
 
-        var minf = Uninitialized<AssetMINF>(0x6302u);
-        minf.References = [new MinfReference { Model = modelId }];
-        var minfAdapter = new MinfModelResourceAdapter(minf);
+        var minfAdapter = WaveATestFixtures.CreateMinfAdapter("BLEND_MINF", id: 0x6302u, referencedModelIds: [modelId]);
 
         // Missing model adapter must return false (not true).
         Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
