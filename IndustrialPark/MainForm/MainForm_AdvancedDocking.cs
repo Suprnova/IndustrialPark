@@ -34,7 +34,12 @@ public partial class MainForm
     private bool leftOpenFirst = false;
     private bool rightOpenFirst = false;
 
-    public Panel PanelLeft => splitContainer1.Panel1;
+    public Panel PanelLeft =>
+        LiveFormGuard.IsLive(this) &&
+        LiveFormGuard.IsLive(splitContainer1) &&
+        LiveFormGuard.IsLive(splitContainer1.Panel1)
+            ? splitContainer1.Panel1
+            : null;
     public bool AutoDockArchiveEditors;
 
     public void InitAdvancedDocking()
@@ -280,26 +285,89 @@ public partial class MainForm
 
     public void UndockEditor(int index)
     {
+        bool formLive = LiveFormGuard.IsLive(this);
+        bool tabControlLive = LiveFormGuard.IsLive(tabControlRight);
+        if (!DockLayoutHelper.CanBeginUndock(formLive, tabControlLive))
+            return;
+
         if (!TryGetDockedEditor(tabControlRight, index, out TabPage page, out InternalEditor editor))
             return;
 
-        page.Controls.Remove(editor);
-        tabControlRight.TabPages.RemoveAt(index);
-        page.Dispose();
+        DockLayoutHelper.TryUndockEditor(
+            formLive: formLive,
+            tabControlLive: tabControlLive,
+            collapseEnabled: collapse,
+            detachFromTab: () =>
+            {
+                page.Controls.Remove(editor);
+                tabControlRight.TabPages.RemoveAt(index);
+            },
+            showFloatingEditor: () =>
+            {
+                editor.FormBorderStyle = FormBorderStyle.Sizable;
+                editor.Dock = DockStyle.None;
+                editor.IsDocked = false;
+                editor.Location = DockLayoutHelper.ComputeUndockedWindowLocation(Cursor.Position, editor.Width);
+                editor.TopLevel = true;
+                editor.Visible = false;
 
-        editor.FormBorderStyle = FormBorderStyle.Sizable;
-        editor.Dock = DockStyle.None;
-        editor.IsDocked = false;
-        editor.Location = DockLayoutHelper.ComputeUndockedWindowLocation(Cursor.Position, editor.Width);
-        editor.TopLevel = true;
-        editor.Visible = false;
-        editor.Show(this);
+                IWin32Window owner = ModalOwnerResolver.Resolve(this);
+                if (owner != null)
+                    editor.Show(owner);
+                else
+                    editor.Show();
+            },
+            restoreToTab: () => RestoreUndockedEditorToTab(page, editor, index),
+            disposeTabPage: () =>
+            {
+                if (page != null && !page.IsDisposed)
+                    page.Dispose();
+            },
+            collapseDockPanelIfEmpty: CloseDockPanelIfEmpty,
+            isFormLiveAfterShow: () => LiveFormGuard.IsLive(this),
+            isEditorHandleReadyAfterShow: () => LiveFormGuard.IsHandleReady(editor),
+            beginNativeWindowDrag: () =>
+            {
+                ReleaseCapture();
+                SendMessage(editor.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            });
+    }
 
-        ReleaseCapture();
-        SendMessage(editor.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    private void RestoreUndockedEditorToTab(TabPage page, InternalEditor editor, int index)
+    {
+        bool canRehostInTabControl =
+            LiveFormGuard.IsLive(this) &&
+            LiveFormGuard.IsLive(tabControlRight) &&
+            LiveFormGuard.IsLive(page) &&
+            LiveFormGuard.IsLive(editor);
 
-        if (collapse)
-            CloseDockPanelIfEmpty();
+        if (!canRehostInTabControl)
+        {
+            if (page != null && !page.IsDisposed &&
+                (tabControlRight == null || tabControlRight.IsDisposed || !tabControlRight.TabPages.Contains(page)))
+            {
+                page.Dispose();
+            }
+            return;
+        }
+
+        editor.TopLevel = false;
+        editor.FormBorderStyle = FormBorderStyle.None;
+        editor.Dock = DockStyle.Fill;
+        editor.IsDocked = true;
+
+        if (!page.Controls.Contains(editor))
+            page.Controls.Add(editor);
+        if (!editor.Visible)
+            editor.Visible = true;
+
+        if (!tabControlRight.TabPages.Contains(page))
+        {
+            int insertIndex = Math.Clamp(index, 0, tabControlRight.TabPages.Count);
+            tabControlRight.TabPages.Insert(insertIndex, page);
+        }
+
+        tabControlRight.SelectedTab = page;
     }
 
     public void CloseTab(InternalEditor editor)
@@ -439,14 +507,38 @@ public partial class MainForm
 
     public void DockAssetList(ArchiveEditor archiveEditor = null)
     {
-        foreach (var ae in ArchiveEditors.Where(ae => ae.AssetListDocked))
-            ae.MoveAssetListBack(PanelLeft);
+        Panel panelLeft = PanelLeft;
+        if (!DockLayoutHelper.CanMutateAssetListDock(
+            LiveFormGuard.IsLive(this),
+            LiveFormGuard.IsLive(splitContainer1),
+            LiveFormGuard.IsLive(panelLeft)))
+        {
+            return;
+        }
 
-        archiveEditor ??= Program.ArchiveManager.GetTargetArchiveEditor();
-        if (archiveEditor == null)
+        if (Program.ArchiveManager != null)
+        {
+            foreach (var ae in ArchiveEditors.Where(ae => ae != null && ae.AssetListDocked).ToList())
+                ae.MoveAssetListBack(panelLeft);
+        }
+
+        archiveEditor ??= Program.ArchiveManager?.GetTargetArchiveEditor();
+        if (!LiveFormGuard.IsLive(archiveEditor))
             return;
 
-        archiveEditor.MoveAssetListToControl(PanelLeft);
+        panelLeft = PanelLeft;
+        if (!DockLayoutHelper.CanMutateAssetListDock(
+            LiveFormGuard.IsLive(this),
+            LiveFormGuard.IsLive(splitContainer1),
+            LiveFormGuard.IsLive(panelLeft)))
+        {
+            return;
+        }
+
+        archiveEditor.MoveAssetListToControl(panelLeft);
+
+        if (!LiveFormGuard.IsLive(this) || !LiveFormGuard.IsLive(splitContainer1))
+            return;
 
         if (splitContainer1.Panel1Collapsed)
             splitContainer1.Panel1Collapsed = false;
@@ -461,15 +553,35 @@ public partial class MainForm
 
     public void UndockAssetList()
     {
-        foreach (var ae in ArchiveEditors.Where(ae => ae.AssetListDocked))
-            ae.MoveAssetListBack(PanelLeft);
+        Panel panelLeft = PanelLeft;
+        if (!DockLayoutHelper.CanMutateAssetListDock(
+            LiveFormGuard.IsLive(this),
+            LiveFormGuard.IsLive(splitContainer1),
+            LiveFormGuard.IsLive(panelLeft)))
+        {
+            return;
+        }
 
-        if (!splitContainer1.Panel1Collapsed)
+        if (Program.ArchiveManager != null)
+        {
+            foreach (var ae in ArchiveEditors.Where(ae => ae != null && ae.AssetListDocked).ToList())
+                ae.MoveAssetListBack(panelLeft);
+        }
+
+        if (LiveFormGuard.IsLive(this) && LiveFormGuard.IsLive(splitContainer1) && !splitContainer1.Panel1Collapsed)
             splitContainer1.Panel1Collapsed = true;
     }
 
     public void RefreshAssetListDock()
     {
+        if (!DockLayoutHelper.CanMutateAssetListDock(
+            LiveFormGuard.IsLive(this),
+            LiveFormGuard.IsLive(splitContainer1),
+            LiveFormGuard.IsLive(PanelLeft)))
+        {
+            return;
+        }
+
         if (AutoDockArchiveEditors && ShowToolbar)
             DockAssetList();
         else

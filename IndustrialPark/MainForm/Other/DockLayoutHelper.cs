@@ -87,6 +87,61 @@ internal static class DockLayoutHelper
         int dockedEditorsCount) =>
         formLive && tabControlLive && splitContainerLive && dockedEditorsCount == 0;
 
+    internal static bool CanBeginUndock(bool formLive, bool tabControlLive) =>
+        formLive && tabControlLive;
+
+    internal static bool CanBeginUndockedWindowDrag(bool formLive, bool editorHandleReady) =>
+        formLive && editorHandleReady;
+
+    internal static bool CanMutateAssetListDock(
+        bool formLive,
+        bool splitContainerLive,
+        bool panelLeftLive) =>
+        formLive && splitContainerLive && panelLeftLive;
+
+    internal static bool TryUndockEditor(
+        bool formLive,
+        bool tabControlLive,
+        bool collapseEnabled,
+        Action detachFromTab,
+        Action showFloatingEditor,
+        Action restoreToTab,
+        Action disposeTabPage,
+        Action collapseDockPanelIfEmpty,
+        Func<bool> isFormLiveAfterShow,
+        Func<bool> isEditorHandleReadyAfterShow,
+        Action beginNativeWindowDrag)
+    {
+        if (!CanBeginUndock(formLive, tabControlLive))
+            return false;
+
+        detachFromTab?.Invoke();
+
+        try
+        {
+            showFloatingEditor?.Invoke();
+        }
+        catch
+        {
+            restoreToTab?.Invoke();
+            return false;
+        }
+
+        disposeTabPage?.Invoke();
+
+        if (collapseEnabled)
+            collapseDockPanelIfEmpty?.Invoke();
+
+        if (CanBeginUndockedWindowDrag(
+            isFormLiveAfterShow?.Invoke() ?? false,
+            isEditorHandleReadyAfterShow?.Invoke() ?? false))
+        {
+            beginNativeWindowDrag?.Invoke();
+        }
+
+        return true;
+    }
+
     internal static bool TryCaptureEmptyDockPanelBounds(
         bool formLive,
         bool tabControlHandleReady,

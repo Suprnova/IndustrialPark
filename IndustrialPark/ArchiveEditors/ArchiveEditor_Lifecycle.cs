@@ -227,10 +227,15 @@ public partial class ArchiveEditor
         referencedTransformIndex?.Clear();
         Program.UndoBuffer?.RemoveActionsOfArchive(this);
 
-        if (listViewAssets != null && !listViewAssets.IsDisposed)
+        if (LiveFormGuard.IsLive(listViewAssets))
             listViewAssets.SetSmallImageList(null);
         if (AssetListDocked)
-            Program.MainForm?.UndockAssetList();
+        {
+            if (LiveFormGuard.TryGetLiveMainForm(out MainForm mainForm))
+                mainForm.UndockAssetList();
+            if (AssetListDocked)
+                MoveAssetListBack(null);
+        }
         CloseAndDisposeReportDialog(ref verifyResult);
         CloseAndDisposeReportDialog(ref convertResult);
         dockingController?.Dispose();
