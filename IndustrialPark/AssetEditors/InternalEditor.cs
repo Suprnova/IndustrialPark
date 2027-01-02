@@ -6,8 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public abstract partial class InternalEditor : OwnerFocusForm
 {

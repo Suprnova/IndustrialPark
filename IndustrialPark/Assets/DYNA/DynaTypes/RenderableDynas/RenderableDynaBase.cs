@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialPark.Assets
 {

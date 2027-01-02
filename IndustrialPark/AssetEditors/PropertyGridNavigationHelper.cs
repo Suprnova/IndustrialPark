@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public static class PropertyGridNavigationHelper
 {

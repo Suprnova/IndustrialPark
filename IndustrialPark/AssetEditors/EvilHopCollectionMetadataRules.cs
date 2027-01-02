@@ -1,7 +1,7 @@
 using IndustrialPark.Assets;
 using System.Drawing.Design;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class EvilHopCollectionMetadataRules
 {

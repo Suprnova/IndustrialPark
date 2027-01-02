@@ -2,7 +2,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class SingleAssetPropertyChangeNotifier(
     Func<AssetHost> getHost,

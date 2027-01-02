@@ -8,7 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class InternalSoundEditor
     {

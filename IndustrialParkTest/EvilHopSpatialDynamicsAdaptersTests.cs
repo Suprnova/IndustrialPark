@@ -16,6 +16,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilPhysical = EvilHop.Assets.Physical;
 using NumVector3 = System.Numerics.Vector3;

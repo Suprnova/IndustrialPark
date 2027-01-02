@@ -11,9 +11,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors;
 using static IndustrialPark.Models.Assimp_IO;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class InternalModelEditor
     {

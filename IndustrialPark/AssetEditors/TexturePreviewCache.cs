@@ -2,7 +2,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Drawing;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class TexturePreviewCache : IDisposable
 {

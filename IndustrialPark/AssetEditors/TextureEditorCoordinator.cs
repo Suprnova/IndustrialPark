@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 using IndustrialPark.Other;
 using static IndustrialPark.Archives.TextureIOHelper;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public readonly record struct TexturePreviewQuickKey(
         TextureNative_0015 Native,

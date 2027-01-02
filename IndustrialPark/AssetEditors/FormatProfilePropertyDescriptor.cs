@@ -2,7 +2,7 @@ using EvilHop.Serialization;
 using System;
 using System.ComponentModel;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Lightweight <see cref="PropertyDescriptor"/> wrapper that carries active <see cref="FormatProfile"/>

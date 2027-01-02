@@ -14,6 +14,7 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;

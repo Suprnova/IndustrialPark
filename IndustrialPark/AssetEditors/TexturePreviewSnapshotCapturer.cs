@@ -2,7 +2,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Threading.Tasks;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal readonly record struct TexturePreviewSnapshot(
     TexturePreviewQuickKey QuickKey,

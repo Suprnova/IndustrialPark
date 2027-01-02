@@ -4,8 +4,9 @@ using System.Drawing.Design;
 using System.IO;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets
+namespace IndustrialPark.AssetEditors
 {
     public interface IByteArrayTransferTarget
     {

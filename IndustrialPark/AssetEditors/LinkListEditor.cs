@@ -4,9 +4,11 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Windows.Forms.Design;
+using IndustrialPark.Assets;
 using EvilLink = EvilHop.Assets.Link;
+using Link = IndustrialPark.Assets.Link;
 
-namespace IndustrialPark.Assets
+namespace IndustrialPark.AssetEditors
 {
     public class LinkListEditor : UITypeEditor
     {

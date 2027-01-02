@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilLink = EvilHop.Assets.Link;
 using IpAsset = IndustrialPark.Assets.Asset;
 

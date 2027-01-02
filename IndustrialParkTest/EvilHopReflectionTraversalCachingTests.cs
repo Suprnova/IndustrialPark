@@ -11,6 +11,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilLink = EvilHop.Assets.Link;
 
 namespace IndustrialParkTest;

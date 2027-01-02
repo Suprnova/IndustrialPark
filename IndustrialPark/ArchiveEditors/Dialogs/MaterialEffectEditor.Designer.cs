@@ -1,4 +1,6 @@
-﻿namespace IndustrialPark.ArchiveEditors
+using IndustrialPark.AssetEditors;
+
+namespace IndustrialPark.ArchiveEditors
 {
     partial class MaterialEffectEditor
     {

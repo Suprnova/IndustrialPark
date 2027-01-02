@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using Xunit;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 

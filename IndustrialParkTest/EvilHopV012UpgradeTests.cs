@@ -14,6 +14,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 using Endianness = IndustrialPark.Other.Endianness;
 
 namespace IndustrialParkTest;

@@ -9,6 +9,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;
 

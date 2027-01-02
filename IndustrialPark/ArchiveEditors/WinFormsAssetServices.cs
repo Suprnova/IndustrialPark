@@ -4,6 +4,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialPark.ArchiveEditors;
 

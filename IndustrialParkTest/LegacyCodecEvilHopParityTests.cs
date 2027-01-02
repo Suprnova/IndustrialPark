@@ -15,6 +15,7 @@ using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 using EvilArchive = EvilHop.Archive;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;

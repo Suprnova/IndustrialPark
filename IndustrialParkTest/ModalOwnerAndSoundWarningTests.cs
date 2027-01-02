@@ -18,6 +18,8 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.Other.Updating;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.AssetEditors.Wrappers;
 
 namespace IndustrialParkTest;
 

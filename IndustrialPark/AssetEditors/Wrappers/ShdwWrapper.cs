@@ -1,6 +1,6 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors.Wrappers;
 
 public class ShdwWrapper
 {

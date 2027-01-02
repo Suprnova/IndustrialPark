@@ -12,6 +12,7 @@ using System.Drawing.Design;
 using System.Linq;
 using System.Numerics;
 using Xunit;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 

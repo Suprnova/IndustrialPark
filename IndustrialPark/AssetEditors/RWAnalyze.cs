@@ -2,7 +2,7 @@ using RenderWareFile;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public partial class RWAnalyze : OwnerFocusForm
     {

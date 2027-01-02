@@ -8,8 +8,9 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
 using IndustrialPark.Other;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 public interface ICollectionEditorService
 {

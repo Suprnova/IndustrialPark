@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 using static IndustrialPark.Models.Assimp_IO;
 using static IndustrialPark.Models.BSP_IO;
 
-namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.AssetEditors
 {
     public readonly record struct CollisionStatsDisplay(string VertexCountText, string TriangleCountText);
 

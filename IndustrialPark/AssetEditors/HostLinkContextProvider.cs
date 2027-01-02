@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using IndustrialPark.Other;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class HostLinkContextProvider : ILinkContextProvider
 {

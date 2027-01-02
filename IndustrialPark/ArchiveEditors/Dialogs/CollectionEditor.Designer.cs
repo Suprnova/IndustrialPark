@@ -1,3 +1,5 @@
+using IndustrialPark.AssetEditors;
+
 namespace IndustrialPark.ArchiveEditors
 {
     partial class CollectionEditor

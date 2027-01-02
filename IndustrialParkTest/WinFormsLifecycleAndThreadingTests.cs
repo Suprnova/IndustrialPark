@@ -16,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;

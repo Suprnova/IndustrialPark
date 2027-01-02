@@ -5,8 +5,9 @@ using IndustrialPark.Archives;
 using System;
 using System.ComponentModel;
 using IndustrialPark.Other;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Resolves <see cref="GameVersion"/>, <see cref="Endianness"/>, and <see cref="Platform"/>

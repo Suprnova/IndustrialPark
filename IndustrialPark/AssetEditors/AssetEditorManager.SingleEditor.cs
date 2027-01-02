@@ -6,8 +6,9 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using IndustrialPark.Other;
+using IndustrialPark.ArchiveEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public partial class AssetEditorManager
 {

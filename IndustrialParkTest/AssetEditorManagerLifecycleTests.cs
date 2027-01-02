@@ -10,6 +10,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 

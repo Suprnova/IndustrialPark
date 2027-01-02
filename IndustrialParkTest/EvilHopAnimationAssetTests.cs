@@ -11,6 +11,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Numerics;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;

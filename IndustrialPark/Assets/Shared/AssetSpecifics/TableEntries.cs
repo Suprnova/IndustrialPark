@@ -1,3 +1,5 @@
+using IndustrialPark.AssetEditors;
+
 namespace IndustrialPark.Assets;
 
 public class EntryCOLL : GenericAssetDataContainer

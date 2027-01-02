@@ -3,9 +3,11 @@ using IndustrialPark.Archives;
 using System;
 using System.ComponentModel;
 using IndustrialPark.Other;
+using IndustrialPark.Assets;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using BaseAsset = IndustrialPark.Assets.BaseAsset;
 
-namespace IndustrialPark.Assets;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Resolves <see cref="LinkEditContext"/> (<see cref="GameVersion"/>, <see cref="LinkType"/>,

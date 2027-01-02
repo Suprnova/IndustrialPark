@@ -10,7 +10,7 @@ using EvilAssetId = EvilHop.Common.AssetId;
 using EvilScriptAsset = EvilHop.Assets.ScriptAsset;
 using LegacyLink = IndustrialPark.Assets.Link;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public static class ScriptToTimerGroupConverter
 {

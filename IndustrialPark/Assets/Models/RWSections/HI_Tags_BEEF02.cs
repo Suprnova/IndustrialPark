@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Runtime.InteropServices;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialPark.Assets;

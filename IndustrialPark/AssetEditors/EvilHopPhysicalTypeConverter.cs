@@ -7,7 +7,7 @@ using System.Globalization;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
 {

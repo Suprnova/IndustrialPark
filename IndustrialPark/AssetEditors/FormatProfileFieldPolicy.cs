@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Reflection;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Determines which asset, physical, and nested collection item properties are absent from a given

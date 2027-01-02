@@ -6,7 +6,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Numerics;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal static class LegacyAssetMetadataRules
 {

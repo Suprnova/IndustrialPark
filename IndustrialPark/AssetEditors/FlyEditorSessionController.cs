@@ -2,7 +2,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public readonly record struct FlyEditorButtonState(
     bool AddEnabled,

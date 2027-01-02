@@ -9,6 +9,7 @@ using System.Linq;
 using System.Windows.Forms;
 using IndustrialPark.Models.CollisionTree;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialPark.ArchiveEditors;
 

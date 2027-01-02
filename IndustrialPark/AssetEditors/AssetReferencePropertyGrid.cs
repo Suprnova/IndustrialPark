@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 public class AssetReferencePropertyGrid : PropertyGrid
 {

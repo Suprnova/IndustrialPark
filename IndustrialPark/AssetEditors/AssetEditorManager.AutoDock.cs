@@ -2,8 +2,9 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System.Collections.Generic;
 using System.Linq;
+using IndustrialPark.ArchiveEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public partial class AssetEditorManager
 {

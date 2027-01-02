@@ -5,6 +5,8 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using Xunit;
+using IndustrialPark.AssetEditors;
+using IndustrialPark.AssetEditors.Wrappers;
 using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;

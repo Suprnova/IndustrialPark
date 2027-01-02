@@ -16,6 +16,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Undo.Actions;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 

@@ -7,7 +7,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Threading;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// <see cref="EnumConverter"/> for <see cref="ParticleSystemAsset.Behavior"/> that enforces

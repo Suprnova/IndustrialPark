@@ -1,7 +1,7 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System.ComponentModel;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors.Wrappers;
 
 public class LodtWrapper
 {

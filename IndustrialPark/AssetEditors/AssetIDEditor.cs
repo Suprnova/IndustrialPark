@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using IndustrialPark.Assets;
 
-namespace IndustrialPark.Assets
+namespace IndustrialPark.AssetEditors
 {
     public class AssetIDEditor : UITypeEditor
     {

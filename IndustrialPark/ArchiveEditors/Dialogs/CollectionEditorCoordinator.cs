@@ -4,6 +4,7 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialPark.ArchiveEditors
 {

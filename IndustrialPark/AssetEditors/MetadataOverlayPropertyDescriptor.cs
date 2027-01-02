@@ -6,7 +6,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Reflection;
 
-namespace IndustrialPark;
+namespace IndustrialPark.AssetEditors;
 
 internal sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
 {

@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public readonly record struct WireframeEdge(ushort Start, ushort End);
 

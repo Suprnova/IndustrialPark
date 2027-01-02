@@ -1,7 +1,7 @@
 using System;
 using System.Windows.Forms;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public abstract partial class InternalEditor
 {

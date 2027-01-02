@@ -5,8 +5,9 @@ using IndustrialPark.Other.Async;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
+using IndustrialPark.ArchiveEditors;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 public partial class InternalAssetEditor : InternalEditor
 {

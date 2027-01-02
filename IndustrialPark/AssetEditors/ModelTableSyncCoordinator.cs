@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using Asset = IndustrialPark.Assets.Asset;
 
-namespace IndustrialPark.ArchiveEditors;
+namespace IndustrialPark.AssetEditors;
 
 /// <summary>
 /// Headless coordinator that subscribes to archive lifecycle and property-change events

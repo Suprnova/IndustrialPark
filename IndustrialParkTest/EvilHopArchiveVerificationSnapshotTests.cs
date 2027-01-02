@@ -12,6 +12,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Xunit;
+using IndustrialPark.AssetEditors;
 using EvilLink = EvilHop.Assets.Link;
 
 namespace IndustrialParkTest;

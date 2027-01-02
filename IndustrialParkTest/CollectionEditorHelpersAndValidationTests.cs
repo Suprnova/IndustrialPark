@@ -13,6 +13,7 @@ using System.Numerics;
 using System.Reflection;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.AssetEditors;
 
 namespace IndustrialParkTest;
 
