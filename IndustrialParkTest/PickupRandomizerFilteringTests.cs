@@ -537,6 +537,7 @@ public sealed class PickupRandomizerFilteringTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ShouldRemoveBfbbHb02RedPickup_SteadyState_AllocatesZeroBytes()
     {
         string[] samples =
@@ -565,6 +566,7 @@ public sealed class PickupRandomizerFilteringTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void VerifyPickups_BfbbHb02_Hb01_Jf01_Movie_Scooby_SteadyState_AllocatesZeroBytes()
     {
         // BFBB hb02 with 4,000 red pickups (half removed, half kept) -> 0 bytes allocated!
@@ -674,6 +676,7 @@ public sealed class PickupRandomizerFilteringTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_Hb02Filtering_4000Hosts_ComparesLegacyVsOptimized()
     {
         const int hostCount = 4000;

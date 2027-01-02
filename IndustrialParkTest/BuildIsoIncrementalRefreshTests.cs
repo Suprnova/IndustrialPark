@@ -426,6 +426,7 @@ public class BuildIsoIncrementalRefreshTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void BuildIsoRefreshMicrobenchmark_SyntheticTree_VerifiesIncrementalKeyCountAndAllocations()
     {
         // Use a smaller tree in default CI test execution to stay fast while verifying the microbenchmark helper

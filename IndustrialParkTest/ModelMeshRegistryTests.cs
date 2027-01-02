@@ -302,6 +302,42 @@ public class ModelMeshRegistryTests
     }
 
     [Fact]
+    public void ModelMeshRegistry_NoOpMutations_PreserveEnumeratedCount()
+    {
+        using var registry = new ModelMeshRegistry();
+        const int meshCount = 1000;
+        var meshes = new SharpMesh[meshCount];
+        for (int i = 0; i < meshCount; i++)
+        {
+            var (mesh, _) = CreateTrackedTestMesh(20000 + i);
+            meshes[i] = mesh;
+            registry.Track(mesh);
+        }
+
+        int initialCount = 0;
+        foreach (SharpMesh _ in registry)
+            initialCount++;
+        Assert.Equal(meshCount, initialCount);
+
+        // No-op mutations must not alter tracked entries.
+        Assert.False(registry.Track(meshes[0]));
+        var (untrackedMesh, _) = CreateTrackedTestMesh(30000);
+        Assert.False(registry.Untrack(untrackedMesh));
+        registry.ExceptWith([untrackedMesh]);
+        registry.IntersectWith(meshes);
+        registry.UnionWith([meshes[0]]);
+
+        int afterCount = 0;
+        foreach (SharpMesh _ in registry)
+            afterCount++;
+        Assert.Equal(meshCount, afterCount);
+
+        untrackedMesh.Dispose();
+        registry.DisposeAll();
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
     public void ModelMeshRegistry_RepeatedEnumerations_ReuseCachedSnapshotWithoutPerEnumerationArrayAllocations()
     {
         using var registry = new ModelMeshRegistry();
@@ -546,6 +582,7 @@ public class ModelMeshRegistryTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ModelMeshRegistry_GetSnapshot_ReusesCachedArrayWithZeroAllocation()
     {
         using var registry = new ModelMeshRegistry();

@@ -421,6 +421,7 @@ public sealed class AssetHostTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void EvilHopSerializerCache_And_FromRecord_MeetSteadyStateAllocationInvariants()
     {
         var sourceTimer = new TimerAsset

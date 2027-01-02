@@ -442,37 +442,38 @@ public class GizmoTransformHelperTests
     }
 
     [Fact]
-    public void ReferencedTransformIndex_DeduplicatesWithoutAllocatingHashSetForSetsDeduplicatingAndEmptyLists()
+    public void ReferencedTransformIndex_DeduplicatesForPrePopulatedListsSetsAndDeduplicatingCollections()
     {
-        const uint movedAssetA = 0x62000001u;
-        const uint movedMarkerA = 0x62000002u;
-
-        var evilSfxHost = AssetHost.FromEvilHop(new SoundFXAsset
-        {
-            Id = new AssetId(0x62000010u),
-            Name = "ALLOC_EVIL_SFX",
-            Positional = true,
-            PlayFromEntity = true,
-            AttachId = new AssetId(movedAssetA),
-        }, GameVersion.BFBB, Platform.GameCube);
-
-        var evilTeleportAlloc = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
-            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
-        evilTeleportAlloc.Id = new AssetId(0x62000011u);
-        evilTeleportAlloc.Name = "ALLOC_EVIL_TELEPORT";
-        evilTeleportAlloc.MarkerId = new AssetId(movedMarkerA);
-        var legacyTeleportHost = AssetHost.FromEvilHop(evilTeleportAlloc, GameVersion.BFBB, Platform.GameCube);
-
-        var index = new ReferencedTransformIndex();
-        index.Reset([evilSfxHost, legacyTeleportHost]);
-
-        var movedAssets = new HashSet<uint> { movedAssetA, movedMarkerA };
-        var movedMarkers = new HashSet<uint> { movedMarkerA };
+        (ReferencedTransformIndex index, AssetHost evilSfxHost, AssetHost legacyTeleportHost, HashSet<uint> movedAssets, HashSet<uint> movedMarkers) =
+            BuildDeduplicationIndexFixture();
 
         // Pre-populated List<AssetHost> deduplicates pre-existing entries while preserving order
         var prePopulatedList = new List<AssetHost> { evilSfxHost };
         index.CollectReferencedTransformHosts(movedAssets, movedMarkers, prePopulatedList);
         Assert.Equal([evilSfxHost, legacyTeleportHost], prePopulatedList);
+
+        var setDest = new HashSet<AssetHost>(4, ReferenceEqualityComparer.Instance);
+        var dedupDest = new TestDeduplicatingCollection();
+        var emptyListDest = new List<AssetHost>(4);
+
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, setDest);
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, dedupDest);
+        index.CollectReferencedTransformHosts(movedAssets, movedMarkers, emptyListDest);
+        Assert.Equal(2, setDest.Count);
+        Assert.Equal(2, dedupDest.Count);
+        Assert.Equal(2, emptyListDest.Count);
+
+        int refreshedCount = 0;
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedAssets, movedMarkers, _ => refreshedCount++);
+        Assert.Equal(2, refreshedCount);
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void ReferencedTransformIndex_DeduplicatesWithoutAllocatingHashSetForSetsDeduplicatingAndEmptyLists()
+    {
+        (ReferencedTransformIndex index, _, _, HashSet<uint> movedAssets, HashSet<uint> movedMarkers) =
+            BuildDeduplicationIndexFixture();
 
         // Warm up zero-allocation paths
         var setDest = new HashSet<AssetHost>(4, ReferenceEqualityComparer.Instance);
@@ -516,16 +517,144 @@ public class GizmoTransformHelperTests
         Assert.Equal(0, allocRefresh);
     }
 
+    private static (ReferencedTransformIndex Index, AssetHost EvilSfxHost, AssetHost LegacyTeleportHost, HashSet<uint> MovedAssets, HashSet<uint> MovedMarkers)
+        BuildDeduplicationIndexFixture()
+    {
+        const uint movedAssetA = 0x62000001u;
+        const uint movedMarkerA = 0x62000002u;
+
+        var evilSfxHost = AssetHost.FromEvilHop(new SoundFXAsset
+        {
+            Id = new AssetId(0x62000010u),
+            Name = "ALLOC_EVIL_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        }, GameVersion.BFBB, Platform.GameCube);
+
+        var evilTeleportAlloc = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleportAlloc.Id = new AssetId(0x62000011u);
+        evilTeleportAlloc.Name = "ALLOC_EVIL_TELEPORT";
+        evilTeleportAlloc.MarkerId = new AssetId(movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromEvilHop(evilTeleportAlloc, GameVersion.BFBB, Platform.GameCube);
+
+        var index = new ReferencedTransformIndex();
+        index.Reset([evilSfxHost, legacyTeleportHost]);
+
+        var movedAssets = new HashSet<uint> { movedAssetA, movedMarkerA };
+        var movedMarkers = new HashSet<uint> { movedMarkerA };
+        return (index, evilSfxHost, legacyTeleportHost, movedAssets, movedMarkers);
+    }
+
     [Fact]
     public void ReferencedTransformIndex_InspectsOnlyIndexedEntriesForMovedIdInFiveThousandHostArchive()
     {
-        const int totalHosts = 5000;
+        const uint hotTargetAssetId = 0x70000001u;
+        const uint unreferencedAssetId = 0x7FFFFFFFu;
         const int dependentCount = 50;
+
+        (List<AssetHost> hosts, ReferencedTransformIndex index) = BuildFiveThousandHostArchiveFixture(
+            totalHosts: 5000,
+            dependentCount: dependentCount,
+            hotTargetAssetId: hotTargetAssetId,
+            hotTargetMarkerId: 0x70000002u);
+
+        Assert.Equal(dependentCount, index.IndexedHostCount);
+
+        var movedSingleAsset = new HashSet<uint> { hotTargetAssetId };
+        var noMovedMarkers = new HashSet<uint>();
+        var movedUnreferenced = new HashSet<uint> { unreferencedAssetId };
+        var dedupCollector = new TestDeduplicatingCollection();
+
+        // O(M) lookup invariant: 1 moved asset inspects only 1 bucket and its 2 indexed entries (not 5,000 hosts)
+        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
+        Assert.Equal(2, dedupCollector.Count);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(2, index.LastLookupInspectedHostCount);
+
+        // Unreferenced ID inspects 1 bucket and 0 hosts
+        dedupCollector.Clear();
+        index.CollectReferencedTransformHosts(movedUnreferenced, noMovedMarkers, dedupCollector);
+        Assert.Empty(dedupCollector);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(0, index.LastLookupInspectedHostCount);
+
+        // Parity check against full scan
+        var baselineDependents = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, baselineDependents);
+        dedupCollector.Clear();
+        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
+        Assert.Equal(baselineDependents.Count, dedupCollector.Count);
+        Assert.Equal(
+            new HashSet<AssetHost>(baselineDependents, ReferenceEqualityComparer.Instance),
+            new HashSet<AssetHost>(dedupCollector.Items, ReferenceEqualityComparer.Instance));
+    }
+
+    [Fact]
+    [Trait("Category", "Benchmark")]
+    public void ReferencedTransformIndex_FiveThousandHostArchive_OneThousandMoves_Microbenchmark()
+    {
         const int moveEvents = 1000;
         const uint hotTargetAssetId = 0x70000001u;
-        const uint hotTargetMarkerId = 0x70000002u;
-        const uint unreferencedAssetId = 0x7FFFFFFFu;
 
+        (List<AssetHost> hosts, ReferencedTransformIndex index) = BuildFiveThousandHostArchiveFixture(
+            totalHosts: 5000,
+            dependentCount: 50,
+            hotTargetAssetId: hotTargetAssetId,
+            hotTargetMarkerId: 0x70000002u);
+
+        var movedSingleAsset = new HashSet<uint> { hotTargetAssetId };
+        var noMovedMarkers = new HashSet<uint>();
+
+        // Headless microbenchmark across 1,000 move events (asserts allocation & count invariants, not brittle wall-clock)
+        int baselineHits = 0;
+        int indexedHits = 0;
+        Action<uint> countHit = _ => indexedHits++;
+
+        // Warmup
+        var warmupList = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, warmupList);
+        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+        indexedHits = 0;
+
+        long beforeBaselineAlloc = GC.GetAllocatedBytesForCurrentThread();
+        long baselineStart = Stopwatch.GetTimestamp();
+        for (int i = 0; i < moveEvents; i++)
+        {
+            var dependents = new List<AssetHost>();
+            GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, dependents);
+            baselineHits += dependents.Count;
+        }
+        TimeSpan baselineElapsed = Stopwatch.GetElapsedTime(baselineStart);
+        long baselineAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBaselineAlloc;
+
+        long beforeIndexedAlloc = GC.GetAllocatedBytesForCurrentThread();
+        long indexedStart = Stopwatch.GetTimestamp();
+        for (int i = 0; i < moveEvents; i++)
+        {
+            ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
+        }
+        TimeSpan indexedElapsed = Stopwatch.GetElapsedTime(indexedStart);
+        long indexedAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeIndexedAlloc;
+
+        Assert.Equal(moveEvents * 2, baselineHits);
+        Assert.Equal(baselineHits, indexedHits);
+        Assert.Equal(0, indexedAlloc);
+        Assert.True(baselineAlloc > 0);
+        Assert.Equal(1, index.LastLookupBucketProbes);
+        Assert.Equal(2, index.LastLookupInspectedHostCount);
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"5000 hosts / 50 dependents / 1000 moves -> Baseline: {baselineElapsed.TotalMilliseconds:F3} ms ({baselineAlloc} B), Indexed: {indexedElapsed.TotalMilliseconds:F3} ms ({indexedAlloc} B)");
+    }
+
+    private static (List<AssetHost> Hosts, ReferencedTransformIndex Index) BuildFiveThousandHostArchiveFixture(
+        int totalHosts,
+        int dependentCount,
+        uint hotTargetAssetId,
+        uint hotTargetMarkerId)
+    {
         var hosts = new List<AssetHost>(totalHosts);
 
         // 2 dependents on hotTargetAssetId (1 EvilHop SFX + 1 Legacy SFX)
@@ -602,76 +731,6 @@ public class GizmoTransformHelperTests
 
         var index = new ReferencedTransformIndex();
         index.Reset(hosts);
-
-        Assert.Equal(dependentCount, index.IndexedHostCount);
-
-        var movedSingleAsset = new HashSet<uint> { hotTargetAssetId };
-        var noMovedMarkers = new HashSet<uint>();
-        var movedUnreferenced = new HashSet<uint> { unreferencedAssetId };
-        var dedupCollector = new TestDeduplicatingCollection();
-
-        // O(M) lookup invariant: 1 moved asset inspects only 1 bucket and its 2 indexed entries (not 5,000 hosts)
-        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
-        Assert.Equal(2, dedupCollector.Count);
-        Assert.Equal(1, index.LastLookupBucketProbes);
-        Assert.Equal(2, index.LastLookupInspectedHostCount);
-
-        // Unreferenced ID inspects 1 bucket and 0 hosts
-        dedupCollector.Clear();
-        index.CollectReferencedTransformHosts(movedUnreferenced, noMovedMarkers, dedupCollector);
-        Assert.Empty(dedupCollector);
-        Assert.Equal(1, index.LastLookupBucketProbes);
-        Assert.Equal(0, index.LastLookupInspectedHostCount);
-
-        // Parity check against full scan
-        var baselineDependents = new List<AssetHost>();
-        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, baselineDependents);
-        dedupCollector.Clear();
-        index.CollectReferencedTransformHosts(movedSingleAsset, noMovedMarkers, dedupCollector);
-        Assert.Equal(baselineDependents.Count, dedupCollector.Count);
-        Assert.Equal(
-            new HashSet<AssetHost>(baselineDependents, ReferenceEqualityComparer.Instance),
-            new HashSet<AssetHost>(dedupCollector.Items, ReferenceEqualityComparer.Instance));
-
-        // Headless microbenchmark across 1,000 move events (asserts allocation & count invariants, not brittle wall-clock)
-        int baselineHits = 0;
-        int indexedHits = 0;
-        Action<uint> countHit = _ => indexedHits++;
-
-        // Warmup
-        var warmupList = new List<AssetHost>();
-        GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, warmupList);
-        ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
-        indexedHits = 0;
-
-        long beforeBaselineAlloc = GC.GetAllocatedBytesForCurrentThread();
-        long baselineStart = Stopwatch.GetTimestamp();
-        for (int i = 0; i < moveEvents; i++)
-        {
-            var dependents = new List<AssetHost>();
-            GizmoTransformMath.CollectReferencedTransformHosts(hosts, movedSingleAsset, noMovedMarkers, dependents);
-            baselineHits += dependents.Count;
-        }
-        TimeSpan baselineElapsed = Stopwatch.GetElapsedTime(baselineStart);
-        long baselineAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBaselineAlloc;
-
-        long beforeIndexedAlloc = GC.GetAllocatedBytesForCurrentThread();
-        long indexedStart = Stopwatch.GetTimestamp();
-        for (int i = 0; i < moveEvents; i++)
-        {
-            ReferencedTransformRefreshCoordinator.RefreshReferencedTransformMatrices(index, movedSingleAsset, noMovedMarkers, countHit);
-        }
-        TimeSpan indexedElapsed = Stopwatch.GetElapsedTime(indexedStart);
-        long indexedAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeIndexedAlloc;
-
-        Assert.Equal(moveEvents * 2, baselineHits);
-        Assert.Equal(baselineHits, indexedHits);
-        Assert.Equal(0, indexedAlloc);
-        Assert.True(baselineAlloc > 0);
-        Assert.Equal(1, index.LastLookupBucketProbes);
-        Assert.Equal(2, index.LastLookupInspectedHostCount);
-
-        TestContext.Current.TestOutputHelper?.WriteLine(
-            $"5000 hosts / 50 dependents / 1000 moves -> Baseline: {baselineElapsed.TotalMilliseconds:F3} ms ({baselineAlloc} B), Indexed: {indexedElapsed.TotalMilliseconds:F3} ms ({indexedAlloc} B)");
+        return (hosts, index);
     }
 }

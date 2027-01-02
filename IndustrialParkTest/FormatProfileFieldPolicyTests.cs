@@ -914,6 +914,7 @@ public sealed class FormatProfileFieldPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void FormatProfileFieldPolicyAndConverter_SteadyState_AllocateZeroManagedBytes()
     {
         // Arrange

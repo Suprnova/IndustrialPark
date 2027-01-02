@@ -941,6 +941,7 @@ public sealed class EvilHopPhysicalExposureTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void PolicyCaches_SteadyStateQueriesAllocateZeroManagedBytes()
     {
         AssetMetadataRegistration.EnsureRegistered();

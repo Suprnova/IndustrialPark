@@ -2616,6 +2616,7 @@ public class AssimpIOTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void BuildExportScene_SyntheticWorkloads_StaysWithinAllocationBudget()
     {
         SharpDX.Matrix transform = SharpDX.Matrix.Scaling(2f, 1f, 1.5f) * SharpDX.Matrix.RotationY(0.5f) * SharpDX.Matrix.Translation(10f, -5f, 3f);
@@ -2919,6 +2920,7 @@ public class AssimpIOTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ComputeBoundingBoxAndSphere_AfterWarmup_AllocateZeroBytes()
     {
         var array = new Vertex3[10_000];
@@ -3241,6 +3243,35 @@ public class AssimpIOTests
     }
 
     [Fact]
+    public void SceneBuilders_LargeMultiMaterialWorkload_PreSizeAllActiveChannels()
+    {
+        RWSection[] worldWorkload = CreateSyntheticWorldBspWorkload(vertexCount: 15_000, materialCount: 12);
+        RWSection[] binWorkload = CreateSyntheticBinMeshWorkload(vertexCount: 12_000, materialCount: 8);
+
+        Scene worldScene = Assimp_IO.BuildExportScene(worldWorkload, ".png", SharpDX.Matrix.Identity);
+        Assert.Equal(12, worldScene.MeshCount);
+        foreach (Mesh mesh in worldScene.Meshes)
+        {
+            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
+        }
+
+        Scene binScene = Assimp_IO.BuildExportScene(binWorkload, ".png", SharpDX.Matrix.Identity);
+        Assert.Equal(8, binScene.MeshCount);
+        foreach (Mesh mesh in binScene.Meshes)
+        {
+            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.Normals.Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
+            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
     public void SceneBuilders_LargeMultiMaterialWorkload_PreSizeAllActiveChannelsWithoutResizeChurn()
     {
         RWSection[] worldWorkload = CreateSyntheticWorldBspWorkload(vertexCount: 15_000, materialCount: 12);
@@ -3253,29 +3284,12 @@ public class AssimpIOTests
         long beforeWorld = GC.GetAllocatedBytesForCurrentThread();
         Scene worldScene = Assimp_IO.BuildExportScene(worldWorkload, ".png", SharpDX.Matrix.Identity);
         long worldAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeWorld;
-
         Assert.Equal(12, worldScene.MeshCount);
-        foreach (Mesh mesh in worldScene.Meshes)
-        {
-            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
-        }
 
         long beforeBin = GC.GetAllocatedBytesForCurrentThread();
         Scene binScene = Assimp_IO.BuildExportScene(binWorkload, ".png", SharpDX.Matrix.Identity);
         long binAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBin;
-
         Assert.Equal(8, binScene.MeshCount);
-        foreach (Mesh mesh in binScene.Meshes)
-        {
-            Assert.Equal(mesh.FaceCount, mesh.Faces.Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.Vertices.Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.Normals.Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.TextureCoordinateChannels[0].Capacity);
-            Assert.Equal(mesh.VertexCount, mesh.VertexColorChannels[0].Capacity);
-        }
 
         // Deterministic allocation ceilings (well below unsized resize-churn baselines)
         Assert.InRange(worldAlloc, 1L, 6_000_000L);

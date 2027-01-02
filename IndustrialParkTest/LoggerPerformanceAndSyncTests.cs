@@ -430,6 +430,7 @@ public class LoggerPerformanceAndSyncTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void Logger_HiddenWindowScaling_AllocatesLinearlyWithZeroGen2CollectionsAndZeroUiFlushes()
     {
         string payload = new string('x', 100);

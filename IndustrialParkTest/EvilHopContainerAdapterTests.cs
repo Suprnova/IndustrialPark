@@ -2870,6 +2870,7 @@ public class EvilHopContainerAdapterTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void NonClosingStream_ReadByteWriteByteAndCopyTo_AllocateZeroBytesOnMemoryStream()
     {
         byte[] payload = new byte[256];

@@ -434,14 +434,126 @@ public sealed class EvilHopSelectiveLoadTests : IDisposable
     }
 
     [Fact]
-    public void SelectiveAndManifestLoadsSkipUnmatchedDpakBytesAndAvoidPayloadAllocations()
+    public void SelectiveAndManifestLoadsSkipUnmatchedDpakBytes()
     {
-        // Build a synthetic 4+ MiB BFBB GameCube archive:
-        // 10 PORT warps (240 bytes total) + 64 large 65,536-byte RWTX/MODL assets (4,194,304 bytes).
         const int largeAssetCount = 64;
         const int largeAssetSize = 65536;
         const long totalLargePayloadBytes = (long)largeAssetCount * largeAssetSize; // 4,194,304 bytes
 
+        (byte[] archiveBytes, string path) = BuildLargeDpakRegressionArchive(largeAssetCount, largeAssetSize, "large_regression_bytes.HIP");
+        var adapter = new EvilHopContainerAdapter();
+        var pass1WarpsFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
+            needsWarps: true, needsTokens: false, needsScoobyPowerups: false);
+        var metadataOnlyFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
+            needsWarps: false, needsTokens: false, needsScoobyPowerups: false);
+
+        // 1. Payload-free load (InspectManifest adapter path) via byte-counting stream
+        long manifestBytesRead;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            var manifestContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
+            manifestBytesRead = counting.TotalBytesRead;
+
+            Assert.Equal(10 + largeAssetCount, manifestContainer.Assets.Count);
+            Assert.All(manifestContainer.Assets, a => Assert.Empty(a.Data));
+        }
+
+        // 2. MetadataOnlyFilter via byte-counting stream
+        long metaBytesRead;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            var metaContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = metadataOnlyFilter });
+            metaBytesRead = counting.TotalBytesRead;
+
+            Assert.Empty(metaContainer.Assets);
+        }
+
+        // 3. Pass1WarpsOnlyFilter via byte-counting stream
+        long warpBytesRead;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            var warpContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = pass1WarpsFilter });
+            warpBytesRead = counting.TotalBytesRead;
+
+            Assert.Equal(10, warpContainer.Assets.Count);
+            Assert.All(warpContainer.Assets, a => Assert.Equal(24, a.Data.Length));
+        }
+
+        // 4. Archive.InspectManifest(path) count check
+        var manifest = Archive.InspectManifest(path);
+        Assert.Equal(10 + largeAssetCount, manifest.Count);
+
+        // Deterministic invariants: bytes read must be far below the 4 MiB DPAK payload size
+        long maxExpectedBytesRead = totalLargePayloadBytes / 20; // < 5% of DPAK payload
+        Assert.True(manifestBytesRead < maxExpectedBytesRead, $"Expected manifest bytes read ({manifestBytesRead}) < {maxExpectedBytesRead}.");
+        Assert.True(metaBytesRead < maxExpectedBytesRead, $"Expected MetadataOnlyFilter bytes read ({metaBytesRead}) < {maxExpectedBytesRead}.");
+        Assert.True(warpBytesRead < maxExpectedBytesRead, $"Expected Pass1WarpsOnlyFilter bytes read ({warpBytesRead}) < {maxExpectedBytesRead}.");
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void SelectiveAndManifestLoadsAvoidUnmatchedPayloadAllocations()
+    {
+        const int largeAssetCount = 64;
+        const int largeAssetSize = 65536;
+        const long totalLargePayloadBytes = (long)largeAssetCount * largeAssetSize; // 4,194,304 bytes
+
+        (byte[] archiveBytes, string path) = BuildLargeDpakRegressionArchive(largeAssetCount, largeAssetSize, "large_regression_alloc.HIP");
+        var adapter = new EvilHopContainerAdapter();
+        var pass1WarpsFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
+            needsWarps: true, needsTokens: false, needsScoobyPowerups: false);
+        var metadataOnlyFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
+            needsWarps: false, needsTokens: false, needsScoobyPowerups: false);
+
+        // Warmup once to avoid one-time JIT/type-init allocations in measurement
+        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
+        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { AssetTypeFilter = metadataOnlyFilter });
+        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { AssetTypeFilter = pass1WarpsFilter });
+        _ = Archive.InspectManifest(path);
+
+        long manifestAlloc;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            var manifestContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
+            manifestAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Assert.Equal(10 + largeAssetCount, manifestContainer.Assets.Count);
+        }
+
+        long metaAlloc;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            var metaContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = metadataOnlyFilter });
+            metaAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Assert.Empty(metaContainer.Assets);
+        }
+
+        long warpAlloc;
+        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
+        {
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            var warpContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = pass1WarpsFilter });
+            warpAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Assert.Equal(10, warpContainer.Assets.Count);
+        }
+
+        long inspectAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var manifest = Archive.InspectManifest(path);
+        long inspectAlloc = GC.GetAllocatedBytesForCurrentThread() - inspectAllocBefore;
+        Assert.Equal(10 + largeAssetCount, manifest.Count);
+
+        long maxExpectedAllocBytes = totalLargePayloadBytes / 10; // < 10% of DPAK payload
+        Assert.True(manifestAlloc < maxExpectedAllocBytes, $"Expected manifest alloc ({manifestAlloc}) < {maxExpectedAllocBytes}.");
+        Assert.True(metaAlloc < maxExpectedAllocBytes, $"Expected MetadataOnlyFilter alloc ({metaAlloc}) < {maxExpectedAllocBytes}.");
+        Assert.True(warpAlloc < maxExpectedAllocBytes, $"Expected Pass1WarpsOnlyFilter alloc ({warpAlloc}) < {maxExpectedAllocBytes}.");
+        Assert.True(inspectAlloc < maxExpectedAllocBytes, $"Expected Archive.InspectManifest alloc ({inspectAlloc}) < {maxExpectedAllocBytes}.");
+    }
+
+    private (byte[] ArchiveBytes, string Path) BuildLargeDpakRegressionArchive(int largeAssetCount, int largeAssetSize, string fileName)
+    {
+        // Build a synthetic 4+ MiB BFBB GameCube archive:
+        // 10 PORT warps (240 bytes total) + 64 large 65,536-byte RWTX/MODL assets (4,194,304 bytes).
         var assets = new List<AssetRecord>(10 + largeAssetCount);
         var layerIds = new List<uint>(10 + largeAssetCount);
         uint nextId = 0x40000001u;
@@ -501,80 +613,9 @@ public sealed class EvilHopSelectiveLoadTests : IDisposable
             formatProfile: Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile);
 
         byte[] archiveBytes = ArchiveContainerAdapter.Default.SaveToBytes(container, includeHipb: false);
-        string path = Path.Combine(tempDir, "large_regression.HIP");
+        string path = Path.Combine(tempDir, fileName);
         File.WriteAllBytes(path, archiveBytes);
-
-        var adapter = new EvilHopContainerAdapter();
-        var pass1WarpsFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
-            needsWarps: true, needsTokens: false, needsScoobyPowerups: false);
-        var metadataOnlyFilter = RandomizerWarpGraphPlanner.SelectPass1Filter(
-            needsWarps: false, needsTokens: false, needsScoobyPowerups: false);
-
-        // Warmup once to avoid one-time JIT/type-init allocations in measurement
-        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
-        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { AssetTypeFilter = metadataOnlyFilter });
-        _ = adapter.Load(new MemoryStream(archiveBytes), new ArchiveContainerLoadOptions { AssetTypeFilter = pass1WarpsFilter });
-        _ = Archive.InspectManifest(path);
-
-        // 1. Payload-free load (InspectManifest adapter path) via byte-counting stream
-        long manifestBytesRead;
-        long manifestAlloc;
-        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
-        {
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            var manifestContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { LoadAssetPayloads = false });
-            manifestAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-            manifestBytesRead = counting.TotalBytesRead;
-
-            Assert.Equal(10 + largeAssetCount, manifestContainer.Assets.Count);
-            Assert.All(manifestContainer.Assets, a => Assert.Empty(a.Data));
-        }
-
-        // 2. MetadataOnlyFilter via byte-counting stream
-        long metaBytesRead;
-        long metaAlloc;
-        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
-        {
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            var metaContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = metadataOnlyFilter });
-            metaAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-            metaBytesRead = counting.TotalBytesRead;
-
-            Assert.Empty(metaContainer.Assets);
-        }
-
-        // 3. Pass1WarpsOnlyFilter via byte-counting stream
-        long warpBytesRead;
-        long warpAlloc;
-        using (var counting = new ByteCountingStream(new MemoryStream(archiveBytes)))
-        {
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            var warpContainer = adapter.Load(counting, new ArchiveContainerLoadOptions { AssetTypeFilter = pass1WarpsFilter });
-            warpAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-            warpBytesRead = counting.TotalBytesRead;
-
-            Assert.Equal(10, warpContainer.Assets.Count);
-            Assert.All(warpContainer.Assets, a => Assert.Equal(24, a.Data.Length));
-        }
-
-        // 4. Archive.InspectManifest(path) allocation check
-        long inspectAllocBefore = GC.GetAllocatedBytesForCurrentThread();
-        var manifest = Archive.InspectManifest(path);
-        long inspectAlloc = GC.GetAllocatedBytesForCurrentThread() - inspectAllocBefore;
-        Assert.Equal(10 + largeAssetCount, manifest.Count);
-
-        // Deterministic invariants: bytes read and allocations must be far below the 4 MiB DPAK payload size
-        long maxExpectedBytesRead = totalLargePayloadBytes / 20; // < 5% of DPAK payload
-        long maxExpectedAllocBytes = totalLargePayloadBytes / 10; // < 10% of DPAK payload
-
-        Assert.True(manifestBytesRead < maxExpectedBytesRead, $"Expected manifest bytes read ({manifestBytesRead}) < {maxExpectedBytesRead}.");
-        Assert.True(metaBytesRead < maxExpectedBytesRead, $"Expected MetadataOnlyFilter bytes read ({metaBytesRead}) < {maxExpectedBytesRead}.");
-        Assert.True(warpBytesRead < maxExpectedBytesRead, $"Expected Pass1WarpsOnlyFilter bytes read ({warpBytesRead}) < {maxExpectedBytesRead}.");
-
-        Assert.True(manifestAlloc < maxExpectedAllocBytes, $"Expected manifest alloc ({manifestAlloc}) < {maxExpectedAllocBytes}.");
-        Assert.True(metaAlloc < maxExpectedAllocBytes, $"Expected MetadataOnlyFilter alloc ({metaAlloc}) < {maxExpectedAllocBytes}.");
-        Assert.True(warpAlloc < maxExpectedAllocBytes, $"Expected Pass1WarpsOnlyFilter alloc ({warpAlloc}) < {maxExpectedAllocBytes}.");
-        Assert.True(inspectAlloc < maxExpectedAllocBytes, $"Expected Archive.InspectManifest alloc ({inspectAlloc}) < {maxExpectedAllocBytes}.");
+        return (archiveBytes, path);
     }
 
     private static byte[] BuildMultiAssetArchiveBytes(GameVersion game, Platform platform)

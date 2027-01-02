@@ -590,6 +590,7 @@ public sealed class EvilHopReferenceTraversalCompiledPlanTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SteadyStateAllocations_StayWithinTightCeilings_AcrossAllEightAssetTypes()
     {
         const int hostCount = 200;
@@ -911,6 +912,7 @@ public sealed class EvilHopReferenceTraversalCompiledPlanTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void BatchReplaceReferences_SteadyStateAllocations_AreZeroForMutableFields_AndSingleCopyForImmutableArray()
     {
         const int hostCount = 128;

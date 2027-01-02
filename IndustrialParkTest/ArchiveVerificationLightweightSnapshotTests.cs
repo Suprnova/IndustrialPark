@@ -287,81 +287,13 @@ public class ArchiveVerificationLightweightSnapshotTests
     }
 
     [Fact]
-    public void CaptureVerificationSnapshot_MediaHeavyArchive_SkipsMediaPayloadsAndStaysWithinAllocationBudget()
+    public void CaptureVerificationSnapshot_MediaHeavyArchive_SkipsMediaPayloads()
     {
-        var archive = CreateHeadlessArchive();
+        var (archive, _) = BuildMediaHeavyVerificationArchive();
         try
         {
-            long totalRawMediaPayloadBytes = 0;
-
-            // 16 textures x 256x256 RGBA (~256 KB each = ~4 MB)
-            for (int i = 0; i < 16; i++)
-            {
-                AssetRWTX tex = CreateSyntheticTextureAsset($"HEAVY_TEX_{i:D2}.RW3", width: 256, height: 256);
-                totalRawMediaPayloadBytes += 256L * 256L * 4L;
-                archive.AddNewAsset(tex, 0);
-            }
-
-            // 8 models with ~128 KB payload each (~1 MB)
-            byte[] validModelBase = CreateWorldPayloadWithTextureReferences("HEAVY_TEX_00");
-            for (int i = 0; i < 8; i++)
-            {
-                byte[] padded = new byte[Math.Max(validModelBase.Length, 128 * 1024)];
-                Buffer.BlockCopy(validModelBase, 0, padded, 0, validModelBase.Length);
-                var modl = new AssetMODL($"HEAVY_MODL_{i:D2}", padded) { assetID = 0x72000000u + (uint)i };
-                // Prime cached metadata as happens during archive load/render
-                _ = modl.Textures;
-                totalRawMediaPayloadBytes += padded.Length;
-                archive.AddNewAsset(modl, 0);
-            }
-
-            // 8 sounds x 256 KB (~2 MB)
-            for (int i = 0; i < 8; i++)
-            {
-                byte[] soundBytes = new byte[256 * 1024];
-                soundBytes[0] = (byte)(i + 1);
-                var snd = new AssetSound($"HEAVY_SND_{i:D2}", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, soundBytes)
-                {
-                    assetID = 0x72001000u + (uint)i
-                };
-                totalRawMediaPayloadBytes += soundBytes.Length;
-                archive.AddNewAsset(snd, 0);
-            }
-
-            // 4 AssetWithData x 128 KB (~512 KB)
-            for (int i = 0; i < 4; i++)
-            {
-                byte[] rawBytes = new byte[128 * 1024];
-                rawBytes[0] = (byte)(i + 10);
-                var raw = new AssetWithData($"HEAVY_RAW_{i:D2}", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, rawBytes)
-                {
-                    assetID = 0x72002000u + (uint)i
-                };
-                totalRawMediaPayloadBytes += rawBytes.Length;
-                archive.AddNewAsset(raw, 0);
-            }
-
-            // Plus fallback AssetGeneric and EvilHop asset
-            var genericAsset = new AssetGeneric("FALLBACK_GENERIC", AssetType.RawImage, [1, 2, 3, 4])
-            {
-                assetID = 0x72003001u
-            };
-            archive.AddNewAsset(genericAsset, 0);
-
-            var evilPlat = new PlatformAsset
-            {
-                Id = new AssetId(0x72003002u),
-                Name = "FALLBACK_PLAT"
-            };
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube), 0);
-
-            // Warm up caches/JIT
-            ArchiveVerificationSnapshot warmup = ArchiveTransformer.CaptureVerificationSnapshot(archive);
-            Assert.Equal(38, warmup.OrderedEntries.Count);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
             ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
-            long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(38, snapshot.OrderedEntries.Count);
 
             // Structural assertions: lightweight media and EvilHop entries carry no serialized byte[] payload
             Assert.Equal(16, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.Texture && e.Record == null));
@@ -370,6 +302,29 @@ public class ArchiveVerificationLightweightSnapshotTests
             Assert.Equal(1, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.EvilHop && e.Record == null));
             Assert.Equal(1, snapshot.OrderedEntries.Count(e => e.Kind == VerificationEntryKind.Record && e.Record?.Data != null));
             Assert.Single(snapshot.OrderedRecords);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void CaptureVerificationSnapshot_MediaHeavyArchive_StaysWithinAllocationBudget()
+    {
+        var (archive, totalRawMediaPayloadBytes) = BuildMediaHeavyVerificationArchive();
+        try
+        {
+            // Warm up caches/JIT
+            ArchiveVerificationSnapshot warmup = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            Assert.Equal(38, warmup.OrderedEntries.Count);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(38, snapshot.OrderedEntries.Count);
 
             // Deterministic allocation budget: capture allocations must be strictly below 10% of raw media payload bytes
             long budgetBytes = totalRawMediaPayloadBytes / 10;
@@ -381,5 +336,74 @@ public class ArchiveVerificationLightweightSnapshotTests
         {
             archive.Dispose();
         }
+    }
+
+    private static (Archive Archive, long TotalRawMediaPayloadBytes) BuildMediaHeavyVerificationArchive()
+    {
+        var archive = CreateHeadlessArchive();
+        long totalRawMediaPayloadBytes = 0;
+
+        // 16 textures x 256x256 RGBA (~256 KB each = ~4 MB)
+        for (int i = 0; i < 16; i++)
+        {
+            AssetRWTX tex = CreateSyntheticTextureAsset($"HEAVY_TEX_{i:D2}.RW3", width: 256, height: 256);
+            totalRawMediaPayloadBytes += 256L * 256L * 4L;
+            archive.AddNewAsset(tex, 0);
+        }
+
+        // 8 models with ~128 KB payload each (~1 MB)
+        byte[] validModelBase = CreateWorldPayloadWithTextureReferences("HEAVY_TEX_00");
+        for (int i = 0; i < 8; i++)
+        {
+            byte[] padded = new byte[Math.Max(validModelBase.Length, 128 * 1024)];
+            Buffer.BlockCopy(validModelBase, 0, padded, 0, validModelBase.Length);
+            var modl = new AssetMODL($"HEAVY_MODL_{i:D2}", padded) { assetID = 0x72000000u + (uint)i };
+            // Prime cached metadata as happens during archive load/render
+            _ = modl.Textures;
+            totalRawMediaPayloadBytes += padded.Length;
+            archive.AddNewAsset(modl, 0);
+        }
+
+        // 8 sounds x 256 KB (~2 MB)
+        for (int i = 0; i < 8; i++)
+        {
+            byte[] soundBytes = new byte[256 * 1024];
+            soundBytes[0] = (byte)(i + 1);
+            var snd = new AssetSound($"HEAVY_SND_{i:D2}", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, soundBytes)
+            {
+                assetID = 0x72001000u + (uint)i
+            };
+            totalRawMediaPayloadBytes += soundBytes.Length;
+            archive.AddNewAsset(snd, 0);
+        }
+
+        // 4 AssetWithData x 128 KB (~512 KB)
+        for (int i = 0; i < 4; i++)
+        {
+            byte[] rawBytes = new byte[128 * 1024];
+            rawBytes[0] = (byte)(i + 10);
+            var raw = new AssetWithData($"HEAVY_RAW_{i:D2}", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, rawBytes)
+            {
+                assetID = 0x72002000u + (uint)i
+            };
+            totalRawMediaPayloadBytes += rawBytes.Length;
+            archive.AddNewAsset(raw, 0);
+        }
+
+        // Plus fallback AssetGeneric and EvilHop asset
+        var genericAsset = new AssetGeneric("FALLBACK_GENERIC", AssetType.RawImage, [1, 2, 3, 4])
+        {
+            assetID = 0x72003001u
+        };
+        archive.AddNewAsset(genericAsset, 0);
+
+        var evilPlat = new PlatformAsset
+        {
+            Id = new AssetId(0x72003002u),
+            Name = "FALLBACK_PLAT"
+        };
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube), 0);
+
+        return (archive, totalRawMediaPayloadBytes);
     }
 }

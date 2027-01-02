@@ -1063,6 +1063,7 @@ public class ArchiveEditorHelpersTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void AssetHostSearchAndDiffHelper_Microbenchmark_SearchAndInvalidHexParsing()
     {
         AssetType[] distinctTypes =

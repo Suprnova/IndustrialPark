@@ -69,7 +69,7 @@ public class ArchiveContainerModelTests : IDisposable
     }
 
     [Fact]
-    public void ArchiveContainerPreservesReferencesAndAvoidsCloningWhenMetadataMatches()
+    public void ArchiveContainerPreservesReferencesWhenMetadataMatches()
     {
         uint dynaId = AssetRecord.BKDRHash("matching_textbox");
         using var writer = new EndianBinaryWriter(Endianness.Big);
@@ -115,8 +115,27 @@ public class ArchiveContainerModelTests : IDisposable
         Assert.Same(textRecord, container.Assets[0]);
         Assert.Same(dynaRecord, container.Assets[1]);
         Assert.Same(shortDynaRecord, container.Assets[2]);
+    }
 
-        // Deterministic allocation check: constructing and reassigning with 500 matching assets must not clone AssetRecords
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void ArchiveContainerAvoidsCloningAllocationsWhenMetadataMatches()
+    {
+        uint dynaId = AssetRecord.BKDRHash("matching_textbox");
+        using var writer = new EndianBinaryWriter(Endianness.Big);
+        writer.Write(dynaId);
+        writer.Write((byte)0x1D);
+        writer.Write((byte)0);
+        writer.Write((ushort)0x1D);
+        writer.Write((uint)DynamicKind.TextBox);
+        writer.Write((short)3);
+        writer.Write((short)0);
+        byte[] dynaPayload = writer.ToArray();
+
+        var package = ArchiveService.GeneratePackage(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var profile = EvilHop.Serialization.Serializer.Create(GameVersion.BFBB).Profile with { Platform = Platform.GameCube };
+        var layers = new List<ArchiveLayerEntry>();
+
         var bulkAssets = new List<AssetRecord>(500);
         for (int i = 0; i < 500; i++)
         {

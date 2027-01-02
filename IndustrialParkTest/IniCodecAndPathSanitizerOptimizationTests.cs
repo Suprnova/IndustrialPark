@@ -322,6 +322,7 @@ public sealed class IniCodecAndPathSanitizerOptimizationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ExportPathSanitizer_PreCanonicalizedBaseDirectory_AllocatesLessThanRepeatedStringCalls()
     {
         string root = Path.Combine(_tempRoot, "alloc_compare", "nested_level_one", "nested_level_two");

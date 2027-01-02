@@ -567,6 +567,7 @@ public class TextureConverterSnapshotTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void CaptureSnapshots_AvoidBinaryRoundTripAllocationBlowup()
     {
         // 32 synthetic 256x256 RGBA8888 9-mipmap textures:

@@ -291,6 +291,7 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ContainsAssetWithType_SteadyState_AllocatesZeroBytes()
     {
         var sourcePath = Path.Combine(tempRoot, "bb01_zero_alloc.hip");
@@ -320,6 +321,7 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void HeadlessMicrobenchmark_38QueriesAcross500_2000_5000Hosts()
     {
         const int warmupTrials = 1;

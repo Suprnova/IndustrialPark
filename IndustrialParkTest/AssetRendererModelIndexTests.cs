@@ -183,7 +183,60 @@ public sealed class AssetRendererModelIndexTests
     }
 
     [Fact]
-    public void AddModelAdapter_DefaultConstructor_DoesNotInvokeFindWhoTargetsHostsAndHasBoundedAllocations()
+    public void AddModelAdapter_DefaultConstructor_DoesNotInvokeFindWhoTargetsHosts()
+    {
+        const uint usedModelId = 0x72000001u;
+        const uint unusedModelId1 = 0x72000002u;
+        const uint unusedModelId2 = 0x72000003u;
+
+        var archive = CreateHeadlessArchive();
+        var simp = CreateEvilHopSimpleObject("NO_SCAN_SIMP", usedModelId);
+        var host = AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(host, 0);
+
+        for (int i = 0; i < 50; i++)
+        {
+            var unrelated = CreateEvilHopSimpleObject($"NO_SCAN_UNRELATED_{i}", 0x72100000u + (uint)i);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(unrelated, GameVersion.BFBB, Platform.GameCube), 0);
+        }
+
+        var previousHost = ArchiveHostDefaults.Current;
+        var countingWorkspace = new CountingWorkspaceHost(previousHost.Workspace, [archive]);
+        ArchiveHostDefaults.Current = new CountingArchiveHost(previousHost, countingWorkspace);
+
+        try
+        {
+            var renderContext = new RecordingRenderContext();
+            var renderer = new AssetRenderer(renderContext);
+            renderer.AddHostToRenderable(host);
+            renderContext.RecalculatedAdapters.Clear();
+
+            renderer.AddModelAdapter(new StubModelResourceAdapter(usedModelId));
+            Assert.Single(renderContext.RecalculatedAdapters);
+            Assert.Equal(host.AssetID, renderContext.RecalculatedAdapters[0].AssetID);
+
+            var unusedAdapter1 = new StubModelResourceAdapter(unusedModelId1);
+            var unusedAdapter2 = new StubModelResourceAdapter(unusedModelId2);
+            renderer.AddModelAdapter(unusedAdapter1);
+            renderer.AddModelAdapter(unusedAdapter2);
+
+            renderContext.RecalculatedAdapters.Clear();
+
+            renderer.AddModelAdapter(unusedAdapter1);
+            renderer.AddModelAdapter(unusedAdapter2);
+
+            Assert.Equal(0, countingWorkspace.OpenArchivesAccessCount);
+            Assert.Empty(renderContext.RecalculatedAdapters);
+        }
+        finally
+        {
+            ArchiveHostDefaults.Current = previousHost;
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AddModelAdapter_DefaultConstructor_HasBoundedAllocations()
     {
         const uint usedModelId = 0x72000001u;
         const uint unusedModelId1 = 0x72000002u;
@@ -211,11 +264,7 @@ public sealed class AssetRendererModelIndexTests
             renderer.AddHostToRenderable(host);
             renderContext.RecalculatedAdapters.Clear();
 
-            // Warm up pools/dictionaries before measuring allocations.
             renderer.AddModelAdapter(new StubModelResourceAdapter(usedModelId));
-            Assert.Single(renderContext.RecalculatedAdapters);
-            Assert.Equal(host.AssetID, renderContext.RecalculatedAdapters[0].AssetID);
-
             var unusedAdapter1 = new StubModelResourceAdapter(unusedModelId1);
             var unusedAdapter2 = new StubModelResourceAdapter(unusedModelId2);
             renderer.AddModelAdapter(unusedAdapter1);
@@ -223,8 +272,6 @@ public sealed class AssetRendererModelIndexTests
 
             renderContext.RecalculatedAdapters.Clear();
 
-            // Re-adding models with zero dependent render adapters must not scan open archives
-            // and must stay strictly bounded in allocations regardless of archive host count.
             long allocBefore = GC.GetAllocatedBytesForCurrentThread();
             renderer.AddModelAdapter(unusedAdapter1);
             renderer.AddModelAdapter(unusedAdapter2);

@@ -579,6 +579,7 @@ public class ArchiveSnapshotReferenceIndexTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SnapshotCapture_DoublingArchiveSize_ScalesAllocationsSubQuadratically()
     {
         var (archive250, _) = BuildSyntheticArchive(250);
@@ -756,7 +757,7 @@ public class ArchiveSnapshotReferenceIndexTests
     }
 
     [Fact]
-    public void LiveVerifyArchive_BuildsReferenceIndexOncePerRun_AndScalesAllocationsLinearly()
+    public void LiveVerifyArchive_BuildsReferenceIndexOncePerRun()
     {
         var (archive200, workspace200) = BuildSyntheticArchive(200);
         var (archive1000, workspace1000) = BuildSyntheticArchive(1000);
@@ -778,7 +779,23 @@ public class ArchiveSnapshotReferenceIndexTests
             string report1000 = archive1000.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
             Assert.Equal(1, workspace1000.OpenArchivesEnumerationCount - before1000);
             Assert.NotEmpty(report1000);
+        }
+        finally
+        {
+            archive200.Dispose();
+            archive1000.Dispose();
+        }
+    }
 
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void LiveVerifyArchive_ScalesAllocationsLinearly()
+    {
+        var (archive200, _) = BuildSyntheticArchive(200);
+        var (archive1000, _) = BuildSyntheticArchive(1000);
+
+        try
+        {
             // Verify linear GC allocation scaling from N=200 to N=1000 (5x size)
             long alloc200 = MeasureMedianAllocatedBytes(() =>
             {

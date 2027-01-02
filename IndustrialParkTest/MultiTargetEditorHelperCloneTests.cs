@@ -360,6 +360,7 @@ public sealed class MultiTargetEditorHelperCloneTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void CloneElement_WarmedLinkFastPath_ExcludesPerCallDictionaryAndReflectionAllocations()
     {
         const int Iterations = 1_000;
@@ -468,6 +469,7 @@ public sealed class MultiTargetEditorHelperCloneTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void MultiTargetValueCloner_CloneElement_WarmedLinkFastPath_ExcludesPerCallDictionaryAndReflectionAllocations()
     {
         const int Iterations = 1_000;

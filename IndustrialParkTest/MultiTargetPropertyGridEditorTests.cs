@@ -1153,6 +1153,7 @@ public sealed class MultiTargetPropertyGridEditorTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void TryResolvePropertyDescriptorForTarget_MergePropertyDescriptor_SteadyStateAllocationsRemainBounded()
     {
         AssetMetadataRegistration.EnsureRegistered();

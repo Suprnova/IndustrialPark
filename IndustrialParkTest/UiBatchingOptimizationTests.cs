@@ -639,6 +639,7 @@ public class UiBatchingOptimizationTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void TemplatePlacementBatchBenchmark_EnforcesDeterministicCallCountInvariants()
     {
         TemplatePlacementBatchBenchmarkReport report = RunMultiPositionTemplatePlacementBenchmark(

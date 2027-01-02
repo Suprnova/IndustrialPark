@@ -146,6 +146,7 @@ public class AssetMinfLocaleAndTransformTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void EvilHopMinfAdapter_TransformMatrixHotPath_AllocatesZeroBytesInSteadyState()
     {
         var (minf, adapter) = CreateMinfAdapter("ZERO_ALLOC_MINF");

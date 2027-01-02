@@ -342,6 +342,7 @@ public sealed class MovieEnemyDynaPassOptimizationTests
     }
 
     [Theory]
+    [Trait("Category", "Allocation")]
     [InlineData(false)]
     [InlineData(true)]
     public void ShuffleEnemyDynaTypes_5000Hosts_MaintainsBoundedAllocations(bool veryRandom)
@@ -385,7 +386,8 @@ public sealed class MovieEnemyDynaPassOptimizationTests
             $"Expected ShuffleEnemyDynaTypes(5000 hosts, veryRandom={veryRandom}) to allocate < 260,000 bytes, got {minAllocated:N0} bytes.");
     }
 
-    [Fact(Skip = "Opt-in headless microbenchmark; remove Skip to run locally when profiling.")]
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_ShuffleEnemyDynaTypes_5000Hosts()
     {
         const int hostCount = 5000;

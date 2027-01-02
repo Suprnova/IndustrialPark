@@ -870,6 +870,7 @@ public class BuildIsoExtractedComponentsTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void BuildIsoTreeNodeHelper_TraversalHelpers_AvoidPerFolderThrowawayListAllocations()
     {
         const int topDirCount = 10;

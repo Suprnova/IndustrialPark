@@ -1168,6 +1168,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void UnregisterSubscriptions_AllocationScalesWithTargetArchiveNotUnrelatedOpenArchives()
     {
         static Archive PopulateArchive(AssetRenderer renderer, string prefix, int simpCount, int fogCount)

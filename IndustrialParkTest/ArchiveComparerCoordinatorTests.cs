@@ -829,6 +829,7 @@ public class ArchiveComparerCoordinatorTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ArchiveComparerSession_LightweightInputCaptureAndCachedSaveDelta_AvoidUiSerializationAndRepeatAllocations()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1477,6 +1478,7 @@ public class ArchiveComparerCoordinatorTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ArchiveComparer_CompareSnapshots_AvoidsKeyUnionDeduplicationAllocations()
     {
         const int identicalCount = 800;

@@ -284,6 +284,7 @@ public class UserTemplateManagerPerformanceTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void TryExtractTemplateFileNameFromJson_AllocatesSignificantlyLessThanFullDeserialization()
     {
         // 20 assets * 64 KB binary payloads (~1.7 MB base64 JSON)

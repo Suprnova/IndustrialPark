@@ -462,6 +462,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_VerifyAsset_2000MixedEvilHopAssets_AllocatesNearZeroPerAsset()
     {
         const int assetCount = 2000;

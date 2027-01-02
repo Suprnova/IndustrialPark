@@ -1448,6 +1448,7 @@ public class ArchiveEventSyncCoordinatorTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ReferencedTransformRefreshCoordinator_PreservesZeroAllocationFastPath()
     {
         const uint targetAssetId = 0x88000001u;

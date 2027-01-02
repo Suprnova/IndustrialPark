@@ -528,6 +528,7 @@ public class RenderWareMetadataCachingTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Microbenchmark_SyntheticLargeModl_100Calls_Textures_HasReference_GetHierarchy()
     {
         string[] textureNames = Enumerable.Range(0, 16).Select(i => $"bench_tex_{i:D2}").ToArray();

@@ -393,6 +393,7 @@ public class JspNodeTreeBuildTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void NodeTreeBuild_MorphTargetAndGameCube_AvoidPerVertexHeapAllocations()
     {
         // 4 clumps * 50 atomics * 500 vertices = 100,000 vertices.

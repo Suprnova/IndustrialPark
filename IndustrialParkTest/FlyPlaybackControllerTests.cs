@@ -59,6 +59,7 @@ public class FlyPlaybackControllerTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void StepPlayback_PerformsZeroManagedAllocationsOnHotPath()
     {
         var frames = new FlyFrame[128];

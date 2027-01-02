@@ -809,6 +809,7 @@ public class RenderWareTriangleHelpersTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void AddGameCubeNativeData_HeadlessDecode_AvoidsGpuVertexAndAttributeCopyAllocations()
     {
         const int uniqueVertices = 4_000;
@@ -1017,6 +1018,7 @@ public class RenderWareTriangleHelpersTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void AddGeometry_HeadlessBinMesh_AvoidsTemporaryAttributeAndIndexAllocations()
     {
         const int vertexCount = 4_000;
@@ -1074,7 +1076,7 @@ public class RenderWareTriangleHelpersTests
     }
 
     [Fact]
-    public void AppendBinMeshIndices_MatchesFilterHelpers_AndAllocatesZeroBytesIntoPresizedTargets()
+    public void AppendBinMeshIndices_MatchesFilterHelpers()
     {
         var stripMeshes = new List<BinMesh>
         {
@@ -1115,8 +1117,12 @@ public class RenderWareTriangleHelpersTests
         Assert.Equal(expectedListTris, actualListTris);
         Assert.Equal(expectedListTris, actualListTrisNullIdx);
         Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], listIndices);
+    }
 
-        // Allocation invariant: 200 strips appended into pre-sized targets must allocate 0 bytes.
+    [Fact]
+    [Trait("Category", "Allocation")]
+    public void AppendBinMeshIndices_AllocatesZeroBytesIntoPresizedTargets()
+    {
         var manyStrips = new List<BinMesh>(200);
         for (int s = 0; s < 200; s++)
         {

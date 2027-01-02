@@ -118,6 +118,7 @@ public sealed class EvilHopReflectionTraversalCachingTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_PlatformAssetTraversals_StayWellBelowBaselineAllocations()
     {
         const int hostCount = 500;

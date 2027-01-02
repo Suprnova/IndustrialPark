@@ -402,6 +402,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
     }
 
     [Fact]
+    [Trait("Category", "Benchmark")]
     public void Benchmark_VerifyArchive_1500EvilHopAssets_EliminatesBinaryRoundTripAndAllocations()
     {
         const int assetCount = 1500;

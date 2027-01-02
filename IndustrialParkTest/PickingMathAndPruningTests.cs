@@ -914,6 +914,7 @@ public class PickingMathAndPruningTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void ScenePickingService_And_PickingMath_AllocateZeroBytesAfterWarmup()
     {
         var assetRenderer = new AssetRenderer();

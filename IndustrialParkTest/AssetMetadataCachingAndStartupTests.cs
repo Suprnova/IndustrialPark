@@ -653,6 +653,7 @@ public sealed class AssetMetadataCachingAndStartupTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void CreateOverlayPropertyDescriptor_RepeatedCalls_StayWithinReducedAllocationBudget()
     {
         var registry = new AssetMetadataRegistry(_ => { });

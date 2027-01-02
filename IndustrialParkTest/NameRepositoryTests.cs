@@ -299,6 +299,7 @@ public sealed class NameRepositoryTests
     }
 
     [Fact]
+    [Trait("Category", "Allocation")]
     public void SaveAndLoad_StreamJsonWithBoundedAllocations()
     {
         const int entryCount = 10_000;
