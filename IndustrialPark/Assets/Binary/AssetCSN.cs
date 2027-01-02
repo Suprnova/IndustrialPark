@@ -72,10 +72,15 @@ namespace IndustrialPark.Assets
 
             uint timeChunksEnd = reader.ReadUInt32();
 
-            int visBytesCount = visCount != 0 ? (int)(visSize * 4 / visCount) : 0;
+            long visBytesCount = visCount != 0 ? (long)visSize * 4 / visCount : 0;
+            long totalVisBytes = visCount * visBytesCount;
+            long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (visBytesCount > int.MaxValue || totalVisBytes > remaining)
+                throw new InvalidDataException($"The data declares {totalVisBytes} visibility bytes, but only {remaining} bytes are left.");
+
             Visibility = new byte[reader.RequireEntries(visCount, 1)][];
             for (int i = 0; i < Visibility.Length; i++)
-                Visibility[i] = reader.ReadBytes(visBytesCount);
+                Visibility[i] = reader.ReadBytesChecked(visBytesCount);
 
             CutsceneBreaks = new CutsceneBreak[reader.RequireEntries(breakCount, 8)];
             for (int i = 0; i < CutsceneBreaks.Length; i++)

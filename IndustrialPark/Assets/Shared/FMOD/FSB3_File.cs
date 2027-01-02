@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -56,7 +56,7 @@ namespace IndustrialPark.Assets
 
             }
             for (int i = 0; i < Header.NumSamples; i++)
-                SampleHeader[i].Data = reader.ReadBytes(SampleHeader[i].LengthCompressedBytes);
+                SampleHeader[i].Data = reader.ReadBytesChecked(SampleHeader[i].LengthCompressedBytes);
         }
 
         public int TotalFSBSize => 0x18 + Header.TotalHeadersSize + Header.TotalDataSize;

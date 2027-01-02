@@ -225,7 +225,7 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
                 stripVecList[i] = new Vertex3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
 
             if (VertDataFlags != 0)
-                VertData = reader.ReadBytes(VertDataStride * stripVecCount);
+                VertData = reader.ReadBytesChecked((long)VertDataStride * stripVecCount);
         }
 
     }

@@ -200,7 +200,7 @@ namespace IndustrialPark.Assets
 
         public CutsceneDataGeneric(EndianReader reader, int length)
         {
-            Data = reader.ReadBytes(length);
+            Data = reader.ReadBytesChecked(length);
         }
 
         public override void Serialize(EndianWriter writer)
