@@ -280,7 +280,7 @@ public class DeferredExportPayloadCloningTests
         _ = TextureConverter.CaptureArchiveTextureReferences([archive]);
         _ = TextureConverter.CapturePngReferenceSnapshot(textureAssets);
         _ = TextureConverter.CaptureTxdReferenceSnapshot(textureAssets);
-        _ = ArchiveMediaTransferCoordinator.CaptureRawAssetExportReferences(hosts);
+        _ = ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(hosts);
         _ = renderer.CaptureSceneExportReferenceSnapshot();
 
         // 1. MainForm scene texture export UI capture
@@ -300,8 +300,8 @@ public class DeferredExportPayloadCloningTests
 
         // 4. Archive bulk raw export UI capture
         long before4 = GC.GetAllocatedBytesForCurrentThread();
-        List<ArchiveMediaTransferCoordinator.RawAssetExportReferenceItem> rawRefs =
-            ArchiveMediaTransferCoordinator.CaptureRawAssetExportReferences(hosts);
+        List<ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem> rawRefs =
+            ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(hosts);
         long alloc4 = GC.GetAllocatedBytesForCurrentThread() - before4;
 
         // 5. MainForm scene export UI capture
@@ -421,8 +421,8 @@ public class DeferredExportPayloadCloningTests
         var bTxd = Measure(() => _ = TextureConverter.CaptureTxdExportSnapshot(archive.Assets.OfType<AssetRWTX>()), warmup: 2, iterations: 5);
         var aTxd = Measure(() => _ = TextureConverter.CaptureTxdReferenceSnapshot(archive.Assets.OfType<AssetRWTX>()), warmup: 35, iterations: 200);
 
-        var bRaw = Measure(() => _ = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(allHosts, archive.Game, archive.Platform), warmup: 2, iterations: 5);
-        var aRaw = Measure(() => _ = ArchiveMediaTransferCoordinator.CaptureRawAssetExportReferences(allHosts), warmup: 35, iterations: 200);
+        var bRaw = Measure(() => _ = allHosts.Select(h => (h.AssetName, h.ToAssetRecord(archive.Game, archive.Platform).Data)).ToList(), warmup: 2, iterations: 5);
+        var aRaw = Measure(() => _ = ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(allHosts), warmup: 35, iterations: 200);
 
         var bScene = Measure(() => _ = renderer.CaptureSceneExportSnapshot(), warmup: 2, iterations: 5);
         var aScene = Measure(() => _ = renderer.CaptureSceneExportReferenceSnapshot(), warmup: 35, iterations: 200);

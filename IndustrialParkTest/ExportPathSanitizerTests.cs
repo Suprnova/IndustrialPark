@@ -195,26 +195,38 @@ public class ExportPathSanitizerTests
     }
 
     [Fact]
-    public void ExportRawAssetSnapshot_ConfinesCraftedFileNamesAndAvoidsCollisions()
+    public void ExportRawAssetReferences_ConfinesCraftedFileNamesAndAvoidsCollisions()
     {
         string root = Path.Combine(Path.GetTempPath(), "ip-raw-export-" + Guid.NewGuid().ToString("N"));
         string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
 
+        using var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "", true, false);
         var items = new[]
         {
-            new ArchiveEditor.RawAssetExportItem(@"..\..\escape.bin", [1]),
-            new ArchiveEditor.RawAssetExportItem("../escape.bin", [2]),
-            new ArchiveEditor.RawAssetExportItem("CON", [3]),
-            new ArchiveEditor.RawAssetExportItem("/tmp/evil", [4])
+            new ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem(
+                AssetHost.FromLegacy(new AssetGeneric("a", AssetType.Texture, [1]) { assetID = 1 }, Platform.GameCube),
+                @"..\..\escape.bin"),
+            new ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem(
+                AssetHost.FromLegacy(new AssetGeneric("b", AssetType.Texture, [2]) { assetID = 2 }, Platform.GameCube),
+                "../escape.bin"),
+            new ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem(
+                AssetHost.FromLegacy(new AssetGeneric("c", AssetType.Texture, [3]) { assetID = 3 }, Platform.GameCube),
+                "CON"),
+            new ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem(
+                AssetHost.FromLegacy(new AssetGeneric("d", AssetType.Texture, [4]) { assetID = 4 }, Platform.GameCube),
+                "/tmp/evil")
         };
 
         var writtenPaths = new List<string>();
-        var errors = ArchiveMediaTransferCoordinator.ExportRawAssetSnapshot(
+        var errors = ArchiveRawAssetExportCoordinator.ExportRawAssetReferences(
             items,
-            root,
-            cancellationToken: TestContext.Current.CancellationToken,
-            writeBytes: (path, _) => writtenPaths.Add(path));
+            new ArchiveRawAssetExportCoordinator.RawAssetExportOptions(
+                archive.Game,
+                archive.Platform,
+                root,
+                new FakeRawAssetExportWriter((path, _) => writtenPaths.Add(path))),
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(errors);
         Assert.Equal(4, writtenPaths.Count);
@@ -243,27 +255,31 @@ public class ExportPathSanitizerTests
             archive.ImportSoundHosts([sound1, sound2, sound3], true);
 
             using var host = new AsyncProgressOperationHost();
-            var coordinator = new ArchiveMediaTransferCoordinator(
-                host,
-                isDisposed: () => false,
-                isDisposing: () => false,
-                isClosing: () => false,
-                getCurrentArchive: () => archive,
-                beginTransactionScope: () => new NoopDisposable());
+            var guard = ArchiveMediaTransferTestSupport.CreateGuard(host, () => archive);
+            var editorHost = new FakeArchiveMediaEditorHost();
 
             var wavPaths = new List<string>();
-            bool wavOk = await coordinator.ExportAllSoundsWavAsync(
-                selectOutputFolder: _ => (true, root),
-                confirmVgmstream: (_, _) => true,
-                showError: msg => Assert.Fail(msg),
-                showWarnings: warnings => Assert.Fail(string.Join("; ", warnings)),
-                exportSoundToWavAsync: (_, path, _, _) =>
+            var rawPaths = new List<string>();
+            var coordinator = new ArchiveSoundTransferCoordinator(
+                guard,
+                editorHost,
+                new FakeSoundTransferBackend
                 {
-                    wavPaths.Add(path);
-                    return Task.CompletedTask;
+                    ExportSoundToWavFunc = (_, path, _, _) =>
+                    {
+                        wavPaths.Add(path);
+                        return Task.CompletedTask;
+                    },
+                    WriteRawSoundBytesAction = (path, _) => rawPaths.Add(path)
                 });
 
+            bool wavOk = await coordinator.ExportAllSoundsWavAsync(
+                selectOutputFolder: _ => (true, root),
+                confirmVgmstream: (_, _) => true);
+
             Assert.True(wavOk);
+            Assert.Empty(editorHost.Errors);
+            Assert.Empty(editorHost.Warnings);
             Assert.Equal(3, wavPaths.Count);
             Assert.Equal(3, wavPaths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
             foreach (string path in wavPaths)
@@ -273,14 +289,12 @@ public class ExportPathSanitizerTests
                 Assert.False(ExportPathSanitizer.IsReservedWindowsDeviceName(Path.GetFileName(path)));
             }
 
-            var rawPaths = new List<string>();
             bool rawOk = await coordinator.ExportAllSoundsRawAsync(
-                selectOutputFolder: _ => (true, root),
-                showError: msg => Assert.Fail(msg),
-                showWarnings: warnings => Assert.Fail(string.Join("; ", warnings)),
-                writeBytes: (path, _) => rawPaths.Add(path));
+                selectOutputFolder: _ => (true, root));
 
             Assert.True(rawOk);
+            Assert.Empty(editorHost.Errors);
+            Assert.Empty(editorHost.Warnings);
             Assert.Equal(3, rawPaths.Count);
             Assert.Equal(3, rawPaths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
             foreach (string path in rawPaths)

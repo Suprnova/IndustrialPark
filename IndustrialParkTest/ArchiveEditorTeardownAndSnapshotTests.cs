@@ -653,23 +653,27 @@ public class ArchiveEditorTeardownAndSnapshotTests
         archive.AddNewAsset(generic, 0);
         AssetHost host = archive.GetHost(0x10101010u);
 
-        List<ArchiveEditor.RawAssetExportItem> snapshot = ArchiveEditor.CaptureRawAssetExportSnapshot([host], archive.Game, archive.Platform);
-
-        // Mutate live asset after snapshot capture
-        generic.Data[0] = 0xFF;
-        generic.Data[1] = 0xEE;
-        generic.assetName = "MUTATED_RAW";
+        List<ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem> references =
+            ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences([host]);
 
         string tempDir = Path.Combine(Path.GetTempPath(), "ip_raw_snapshot_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
             List<string> errors = await Task.Run(
-                () => ArchiveEditor.ExportRawAssetSnapshot(snapshot, tempDir, cancellationToken: TestContext.Current.CancellationToken),
+                () => ArchiveRawAssetExportCoordinator.ExportRawAssetReferences(
+                    references,
+                    new ArchiveRawAssetExportCoordinator.RawAssetExportOptions(archive.Game, archive.Platform, tempDir),
+                    cancellationToken: TestContext.Current.CancellationToken),
                 TestContext.Current.CancellationToken);
 
+            // Mutate live asset after export completes
+            generic.Data[0] = 0xFF;
+            generic.Data[1] = 0xEE;
+            generic.assetName = "MUTATED_RAW";
+
             Assert.Empty(errors);
-            string exportedPath = Path.Combine(tempDir, snapshot[0].FileName);
+            string exportedPath = Path.Combine(tempDir, references[0].FileName);
             Assert.True(File.Exists(exportedPath));
             Assert.Equal(new byte[] { 0x10, 0x20, 0x30, 0x40 }, File.ReadAllBytes(exportedPath));
         }
@@ -1009,10 +1013,17 @@ public class ArchiveEditorTeardownAndSnapshotTests
             h => (byte[])h.ToAssetRecord(archive.Game, archive.Platform).Data.Clone());
 
         ArchiveComparisonSnapshot comparisonSnapshot = ArchiveComparisonSnapshot.Capture(archive);
-        List<ArchiveEditor.RawAssetExportItem> rawSnapshot = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(
-            archive.Hosts,
-            archive.Game,
-            archive.Platform);
+        List<ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem> rawRefs =
+            ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(archive.Hosts);
+        var exportedRawBytes = new List<byte[]>(rawRefs.Count);
+        List<string> rawExportErrors = ArchiveRawAssetExportCoordinator.ExportRawAssetReferences(
+            rawRefs,
+            new ArchiveRawAssetExportCoordinator.RawAssetExportOptions(
+                archive.Game,
+                archive.Platform,
+                "/tmp/raw_isolate",
+                new FakeRawAssetExportWriter((_, bytes) => exportedRawBytes.Add(bytes))),
+            cancellationToken: TestContext.Current.CancellationToken);
 
         // Mutate every live EvilHop and legacy host after capture
         evilCurve.TransitionTime = 99.5f;
@@ -1034,12 +1045,12 @@ public class ArchiveEditorTeardownAndSnapshotTests
                 Assert.Equal(expectedById[record.AssetID], record.Data);
             }
 
-            Assert.Equal(expectedById.Count, rawSnapshot.Count);
+            Assert.Empty(rawExportErrors);
+            Assert.Equal(expectedById.Count, exportedRawBytes.Count);
             var hosts = archive.Hosts.ToList();
             for (int i = 0; i < hosts.Count; i++)
             {
-                Assert.Null(rawSnapshot[i].CaptureError);
-                Assert.Equal(expectedById[hosts[i].AssetID], rawSnapshot[i].Data);
+                Assert.Equal(expectedById[hosts[i].AssetID], exportedRawBytes[i]);
             }
         }
         finally
@@ -1210,7 +1221,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
             ArchiveComparisonSnapshot warmDst = ArchiveComparisonSnapshot.Capture(destination);
             ArchiveComparisonResult warmCmp = ArchiveComparer.CompareSnapshots(warmSrc, warmDst);
             ArchiveComparer.CreateDeltaArchive(warmDst, warmCmp).Dispose();
-            _ = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(destination.Hosts, destination.Game, destination.Platform);
+            _ = ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(destination.Hosts);
 
             long totalDestPayloadBytes = warmDst.Records.Sum(r => (long)(r.Data?.Length ?? 0));
             long deltaPayloadBytes = warmCmp.AssetsOnlyInDestination.Concat(warmCmp.ModifiedAssets)
@@ -1243,19 +1254,17 @@ public class ArchiveEditorTeardownAndSnapshotTests
                 deltaAlloc < deltaPayloadBytes,
                 $"Expected CreateDeltaArchive (reusing comparison without payload clones) to allocate strictly less than {deltaPayloadBytes:N0} B, but allocated {deltaAlloc:N0} B.");
 
-            // 3. ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot:
-            //    Same ~3x payload serialization cost without a redundant +1x Clone().
+            // 3. ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences:
+            //    Lightweight streaming reference capture avoids eager payload serialization.
             long beforeRaw = GC.GetAllocatedBytesForCurrentThread();
-            List<ArchiveEditor.RawAssetExportItem> rawItems = ArchiveMediaTransferCoordinator.CaptureRawAssetExportSnapshot(
-                destination.Hosts,
-                destination.Game,
-                destination.Platform);
+            List<ArchiveRawAssetExportCoordinator.RawAssetExportReferenceItem> rawItems = ArchiveRawAssetExportCoordinator.CaptureRawAssetExportReferences(
+                destination.Hosts);
             long rawAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeRaw;
 
             Assert.Equal(dstSnap.Records.Count, rawItems.Count);
             Assert.True(
                 rawAlloc < totalDestPayloadBytes * 3 + totalDestPayloadBytes / 2,
-                $"Expected CaptureRawAssetExportSnapshot to stay below redundant-clone threshold (allocated {rawAlloc:N0} B for {totalDestPayloadBytes:N0} B of payloads).");
+                $"Expected CaptureRawAssetExportReferences to stay below redundant-clone threshold (allocated {rawAlloc:N0} B for {totalDestPayloadBytes:N0} B of payloads).");
         }
         finally
         {

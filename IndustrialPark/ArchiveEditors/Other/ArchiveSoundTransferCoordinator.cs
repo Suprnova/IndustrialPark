@@ -4,93 +4,96 @@ using IndustrialPark.Async;
 using IndustrialPark.SoundUtility;
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace IndustrialPark.ArchiveEditors;
 
-public sealed partial class ArchiveMediaTransferCoordinator
+public sealed class ArchiveSoundTransferCoordinator
 {
+    private readonly ArchiveMediaTransferGuard guard;
+    private readonly IArchiveMediaEditorHost editorHost;
+    private readonly ISoundTransferBackend backend;
+
+    public ArchiveSoundTransferCoordinator(
+        ArchiveMediaTransferGuard guard,
+        IArchiveMediaEditorHost editorHost,
+        ISoundTransferBackend backend = null)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        ArgumentNullException.ThrowIfNull(editorHost);
+
+        this.guard = guard;
+        this.editorHost = editorHost;
+        this.backend = backend ?? SoundServiceTransferBackend.Instance;
+    }
+
     public async Task<bool> ImportSoundsAsync(
         bool raw,
         AssetType assetType,
         Func<Archive, (bool Confirmed, string[] FileNames)> selectSoundFiles,
         Func<Archive, string[], bool> confirmTools,
-        Func<bool> getOverwrite,
-        Func<int> getLayerComboItemCount,
-        Action populateLayerComboBox,
-        Action<int> setRequestedAndSelectedLayerIndex,
-        Action<EditorUpdateKind> onEditorUpdate,
-        Action<List<AssetHost>> setSelectedHosts,
-        Action<bool> setSkipNextSelectionRefresh,
-        Action<string> showError,
-        Func<GameVersion, Platform, AssetType, bool, string[], IProgress<OperationProgress>, CancellationToken, Task<List<AssetSound>>> createSoundsAsync = null)
+        Func<bool> getOverwrite)
     {
         ArgumentNullException.ThrowIfNull(selectSoundFiles);
         ArgumentNullException.ThrowIfNull(getOverwrite);
 
-        if (!TryPromptWithGuard(selectSoundFiles, confirmTools, out Archive targetArchive, out string[] fileNames))
+        if (!guard.TryPromptWithGuard(selectSoundFiles, confirmTools, out Archive targetArchive, out string[] fileNames))
             return false;
 
-        createSoundsAsync ??= SoundService.CreateSoundsAsync;
-        GameVersion game = targetArchive.Game;
-        Platform platform = targetArchive.Platform;
+        var request = new SoundImportRequest(targetArchive.Game, targetArchive.Platform, assetType, raw, fileNames);
         bool overwrite = getOverwrite();
 
-        AsyncOperationOutcome<List<AssetSound>> outcome = await asyncOperationHost.RunWithProgressAsync(
+        AsyncOperationOutcome<List<AssetSound>> outcome = await guard.AsyncOperationHost.RunWithProgressAsync(
             "Import Sounds",
-            (progress, ct) => createSoundsAsync(game, platform, assetType, raw, fileNames, progress, ct),
+            (progress, ct) => backend.CreateSoundsAsync(request, progress, ct),
             cancellable: true,
             initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
 
-        if (!CanContinue(targetArchive))
-            return false;
-
-        if (outcome.Error != null)
+        if (!guard.TryCompleteOutcome(
+                targetArchive,
+                outcome,
+                "Error importing sounds: ",
+                message => editorHost.ShowError(message),
+                out List<AssetSound> createdSounds))
         {
-            showError?.Invoke($"Error importing sounds: {outcome.Error.Message}");
             return false;
         }
-
-        if (!outcome.Succeeded || !CanContinue(targetArchive))
-            return false;
 
         try
         {
             List<AssetHost> hosts;
-            using (beginTransactionScope())
+            using (editorHost.BeginTransactionScope())
             {
-                hosts = targetArchive.ImportSoundHosts(outcome.Result, overwrite);
+                hosts = targetArchive.ImportSoundHosts(createdSounds, overwrite);
             }
 
-            if (hosts.Count > 0 && CanContinue(targetArchive))
+            if (hosts.Count > 0 && guard.CanContinue(targetArchive))
             {
-                onEditorUpdate?.Invoke(EditorUpdateKind.WorkspaceUi);
+                editorHost.OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
                 if (!targetArchive.AutoLayers)
                 {
                     int sramLayerIndex = targetArchive.GetOrCreateLayerOfType(LayerType.SRAM);
-                    if ((getLayerComboItemCount?.Invoke() ?? 0) != targetArchive.LayerCount)
-                        populateLayerComboBox?.Invoke();
+                    if (editorHost.LayerComboItemCount != targetArchive.LayerCount)
+                        editorHost.PopulateLayerComboBox();
                     if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
                         targetArchive.AutoLayers,
                         sramLayerIndex,
-                        getLayerComboItemCount?.Invoke() ?? 0,
+                        editorHost.LayerComboItemCount,
                         out int safeLayerIndex))
                     {
-                        setRequestedAndSelectedLayerIndex?.Invoke(safeLayerIndex);
+                        editorHost.SetRequestedAndSelectedLayerIndex(safeLayerIndex);
                     }
                 }
-                setSelectedHosts?.Invoke(hosts);
-                setSkipNextSelectionRefresh?.Invoke(true);
+                editorHost.SetSelectedHosts(hosts);
+                editorHost.SetSkipNextSelectionRefresh(true);
             }
             return true;
         }
         catch (Exception ex)
         {
-            if (CanContinue(targetArchive))
-                showError?.Invoke($"Error importing sounds: {ex.Message}");
+            if (guard.CanContinue(targetArchive))
+                editorHost.ShowError($"Error importing sounds: {ex.Message}");
             return false;
         }
     }
@@ -172,15 +175,14 @@ public sealed partial class ArchiveMediaTransferCoordinator
     internal static async Task<List<string>> ExportSoundWavSnapshotAsync(
         SoundWavExportSnapshot snapshot,
         string outputFolder,
+        ISoundTransferBackend backend = null,
         IProgress<OperationProgress> progress = null,
-        CancellationToken cancellationToken = default,
-        Func<byte[], string, IProgress<OperationProgress>, CancellationToken, Task> exportSoundToWavAsync = null,
-        List<string> errors = null)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        exportSoundToWavAsync ??= SoundUtility_vgmstream.ExportToFileAsync;
-        errors ??= [];
+        ISoundTransferBackend transferBackend = backend ?? SoundServiceTransferBackend.Instance;
+        var errors = new List<string>();
         var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < snapshot.Items.Count; i++)
@@ -197,7 +199,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
                     item.AssetName,
                     usedFileNames,
                     ".wav");
-                await exportSoundToWavAsync(
+                await transferBackend.ExportSoundToWavAsync(
                     soundData,
                     destinationPath,
                     progress,
@@ -221,15 +223,14 @@ public sealed partial class ArchiveMediaTransferCoordinator
     internal static List<string> ExportSoundRawSnapshot(
         SoundRawExportSnapshot snapshot,
         string outputFolder,
+        ISoundTransferBackend backend = null,
         IProgress<OperationProgress> progress = null,
-        CancellationToken cancellationToken = default,
-        Action<string, byte[]> writeBytes = null,
-        List<string> errors = null)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        writeBytes ??= File.WriteAllBytes;
-        errors ??= [];
+        ISoundTransferBackend transferBackend = backend ?? SoundServiceTransferBackend.Instance;
+        var errors = new List<string>();
         var usedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < snapshot.Items.Count; i++)
@@ -242,7 +243,7 @@ public sealed partial class ArchiveMediaTransferCoordinator
             {
                 byte[] soundData = snapshot.HeaderIndex.GetCompleteSoundData(item.AssetId, item.AssetType, item.Payload);
                 string destinationPath = ExportPathSanitizer.CombineSafeUniquePath(outputFolder, item.FileName, usedFileNames);
-                writeBytes(destinationPath, soundData);
+                transferBackend.WriteRawSoundBytes(destinationPath, soundData);
             }
             catch (OperationCanceledException)
             {
@@ -261,79 +262,58 @@ public sealed partial class ArchiveMediaTransferCoordinator
 
     public async Task<bool> ExportAllSoundsWavAsync(
         Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder,
-        Func<Archive, string, bool> confirmVgmstream,
-        Action<string> showError,
-        Action<IReadOnlyList<string>> showWarnings,
-        Func<byte[], string, IProgress<OperationProgress>, CancellationToken, Task> exportSoundToWavAsync = null)
+        Func<Archive, string, bool> confirmVgmstream)
     {
         ArgumentNullException.ThrowIfNull(selectOutputFolder);
 
-        if (!TryPromptWithGuard(selectOutputFolder, confirmVgmstream, out Archive targetArchive, out string outputFolder))
+        if (!guard.TryPromptWithGuard(selectOutputFolder, confirmVgmstream, out Archive targetArchive, out string outputFolder))
             return false;
-
-        exportSoundToWavAsync ??= SoundUtility_vgmstream.ExportToFileAsync;
 
         SoundWavExportSnapshot snapshot = CaptureSoundWavExportSnapshot(targetArchive);
 
-        var errors = new List<string>();
-        AsyncOperationOutcome<List<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
+        AsyncOperationOutcome<List<string>> outcome = await guard.AsyncOperationHost.RunWithProgressAsync(
             "Export All (Wav)",
-            (progress, ct) => ExportSoundWavSnapshotAsync(snapshot, outputFolder, progress, ct, exportSoundToWavAsync, errors),
+            (progress, ct) => ExportSoundWavSnapshotAsync(snapshot, outputFolder, backend, progress, ct),
             cancellable: true,
             initialProgress: OperationProgress.Create(0, snapshot.Items.Count, "Exporting sounds..."));
 
-        if (!CanContinue(targetArchive))
-            return false;
-
-        if (outcome.Error != null)
-        {
-            showError?.Invoke($"Error exporting sounds: {outcome.Error.Message}");
-            return false;
-        }
-
-        if (outcome.Succeeded && errors.Count > 0)
-            showWarnings?.Invoke(errors);
-
-        return outcome.Succeeded;
+        return guard.CompleteOutcome(
+            targetArchive,
+            outcome,
+            "Error exporting sounds: ",
+            message => editorHost.ShowError(message),
+            warnings =>
+            {
+                if (warnings is { Count: > 0 })
+                    editorHost.ShowWarnings("Export Warnings", warnings);
+            });
     }
 
     public async Task<bool> ExportAllSoundsRawAsync(
-        Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder,
-        Action<string> showError,
-        Action<IReadOnlyList<string>> showWarnings,
-        Action<string, byte[]> writeBytes = null)
+        Func<Archive, (bool Confirmed, string Folder)> selectOutputFolder)
     {
         ArgumentNullException.ThrowIfNull(selectOutputFolder);
 
-        if (!TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
+        if (!guard.TryPromptWithGuard(selectOutputFolder, out Archive targetArchive, out string outputFolder))
             return false;
 
-        writeBytes ??= File.WriteAllBytes;
         SoundRawExportSnapshot snapshot = CaptureSoundRawExportSnapshot(targetArchive);
 
-        var errors = new List<string>();
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+        AsyncOperationOutcome<List<string>> outcome = await guard.AsyncOperationHost.RunWithProgressAsync(
             "Export All (Raw)",
-            (progress, ct) =>
-            {
-                ExportSoundRawSnapshot(snapshot, outputFolder, progress, ct, writeBytes, errors);
-                return Task.CompletedTask;
-            },
+            (progress, ct) => Task.FromResult(ExportSoundRawSnapshot(snapshot, outputFolder, backend, progress, ct)),
             cancellable: true,
             initialProgress: OperationProgress.Create(0, snapshot.Items.Count, "Exporting raw sounds..."));
 
-        if (!CanContinue(targetArchive))
-            return false;
-
-        if (outcome.Error != null)
-        {
-            showError?.Invoke($"Error exporting raw sounds: {outcome.Error.Message}");
-            return false;
-        }
-
-        if (outcome.Succeeded && errors.Count > 0)
-            showWarnings?.Invoke(errors);
-
-        return outcome.Succeeded;
+        return guard.CompleteOutcome(
+            targetArchive,
+            outcome,
+            "Error exporting raw sounds: ",
+            message => editorHost.ShowError(message),
+            warnings =>
+            {
+                if (warnings is { Count: > 0 })
+                    editorHost.ShowWarnings("Export Warnings", warnings);
+            });
     }
 }

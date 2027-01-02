@@ -25,7 +25,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AsyncProgressOperationHost asyncOperationHost;
     private readonly ArchiveEditorBulkTransformCoordinator bulkTransformCoordinator;
     private readonly ArchiveImportExportCoordinator importExportCoordinator;
-    private readonly ArchiveMediaTransferCoordinator mediaTransferCoordinator;
+    private readonly ArchiveRawAssetExportCoordinator rawAssetExportCoordinator;
+    private readonly ArchiveTextureTransferCoordinator textureTransferCoordinator;
+    private readonly ArchiveSoundTransferCoordinator soundTransferCoordinator;
     private readonly ArchiveFileLifecycleCoordinator fileLifecycleCoordinator;
     private readonly ArchiveSelectionCoordinator selectionCoordinator = new();
     private readonly ArchiveListViewBatchAdapter listViewBatchAdapter;
@@ -221,8 +223,12 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             asyncOperationHost, null, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
         importExportCoordinator = new ArchiveImportExportCoordinator(
             asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
-        mediaTransferCoordinator = new ArchiveMediaTransferCoordinator(
-            asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive, BeginTransactionScope);
+        var mediaTransferGuard = new ArchiveMediaTransferGuard(
+            asyncOperationHost, isDisposed, isDisposing, isClosing, getCurrentArchive);
+        IArchiveMediaEditorHost mediaEditorHost = new MediaEditorHost(this);
+        rawAssetExportCoordinator = new ArchiveRawAssetExportCoordinator(mediaTransferGuard, mediaEditorHost);
+        textureTransferCoordinator = new ArchiveTextureTransferCoordinator(mediaTransferGuard, mediaEditorHost);
+        soundTransferCoordinator = new ArchiveSoundTransferCoordinator(mediaTransferGuard, mediaEditorHost);
         fileLifecycleCoordinator = new ArchiveFileLifecycleCoordinator(
             asyncOperationHost, disposalCoordinator, isDisposed, isDisposing, isClosing, getCurrentArchive, value => archive = value);
         listViewAssets.IsRowChecked = IsAssetShown;
