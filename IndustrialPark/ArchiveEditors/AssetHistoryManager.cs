@@ -34,7 +34,10 @@ public class AssetHistoryManager : IDisposable
     public void AddAsset(AssetHost host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        history[host.AssetID] = SerializeHost(host);
+        if (TrySerializeHost(host, out byte[] data))
+            history[host.AssetID] = data;
+        else
+            history.Remove(host.AssetID);
     }
 
     public void AddAsset(uint assetID, byte[] data)
@@ -58,14 +61,8 @@ public class AssetHistoryManager : IDisposable
             if (host == null)
                 continue;
 
-            try
-            {
-                history[host.AssetID] = SerializeHost(host);
-            }
-            catch (NotSupportedException)
-            {
-                // Skip hosts that cannot be serialized under the new target game/platform.
-            }
+            if (TrySerializeHost(host, out byte[] data))
+                history[host.AssetID] = data;
         }
     }
 
@@ -88,12 +85,27 @@ public class AssetHistoryManager : IDisposable
         if (!history.TryGetValue(host.AssetID, out byte[] previous))
             return;
 
-        var next = SerializeHost(host);
+        if (!TrySerializeHost(host, out byte[] next))
+            return;
 
         if (Enumerable.SequenceEqual(previous, next))
             return;
 
         RecordSwapAction(archiveEditor, host.AssetID, previous, next, host.Game, hard);
+    }
+
+    private bool TrySerializeHost(AssetHost host, out byte[] data)
+    {
+        try
+        {
+            data = SerializeHost(host);
+            return true;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or OverflowException)
+        {
+            data = null;
+            return false;
+        }
     }
 
     private byte[] SerializeHost(AssetHost host) =>

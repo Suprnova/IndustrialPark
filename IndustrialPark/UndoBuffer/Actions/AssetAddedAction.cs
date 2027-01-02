@@ -33,6 +33,29 @@ public class AssetAddedAction : IReversibleAction
     {
     }
 
+    public static bool TryCreate(
+        ArchiveSession session,
+        AssetRepository assetRepository,
+        AssetHost host,
+        out AssetAddedAction action,
+        bool assetRemoved = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(assetRepository);
+        ArgumentNullException.ThrowIfNull(host);
+
+        try
+        {
+            action = new AssetAddedAction(session, assetRepository, host, assetRemoved);
+            return true;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or OverflowException)
+        {
+            action = null;
+            return false;
+        }
+    }
+
     public void Undo()
     {
         if (assetRemoved)

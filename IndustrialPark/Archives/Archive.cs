@@ -695,6 +695,13 @@ public class Archive : IDisposable
             bool replaceInPlace = false;
             try
             {
+                if (current.EvilHopAsset is EvilHop.Assets.ParticleSystemAsset particleSystem &&
+                    !ParticleSystemAssetWriteValidator.TryValidateFlags(particleSystem.Flags, Game, out string flagsError))
+                {
+                    Host.Prompts.ShowMessage($"Unable to add asset [{current.AssetID:X8}] {current.AssetName}: {flagsError}");
+                    continue;
+                }
+
                 if (ContainsAsset(current.AssetID))
                 {
                     if (overwrite)

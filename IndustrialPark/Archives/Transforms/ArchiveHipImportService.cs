@@ -91,6 +91,14 @@ public sealed class ArchiveHipImportService
                     continue;
                 }
 
+                if (assetHost.EvilHopAsset is EvilHop.Assets.ParticleSystemAsset particleSystem &&
+                    !ParticleSystemAssetWriteValidator.TryValidateFlags(particleSystem.Flags, session.Game, out string flagsError))
+                {
+                    host.Prompts.ShowMessage($"Unable to import asset [{assetHost.AssetID:X8}] {assetHost.AssetName}: {flagsError}");
+                    (excludedAssetIds ??= new HashSet<uint>()).Add(assetHost.AssetID);
+                    continue;
+                }
+
                 if (assetRepository.Contains(assetHost.AssetID))
                 {
                     bool shouldOverwrite = forceOverwrite ||

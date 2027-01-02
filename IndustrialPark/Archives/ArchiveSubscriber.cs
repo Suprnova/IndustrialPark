@@ -266,10 +266,15 @@ public class ArchiveSubscriber
         // TODO: SubscribeToArchiveHeaderSet
         // TODO: SubscribeToModDateSet
 
-        SubscribeToHostAdded((host) => undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, host)));
-        SubscribeToHostRemoved((host, isDisposing) => {
-            if (!isDisposing)
-                undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, host, true));
+        SubscribeToHostAdded((host) =>
+        {
+            if (AssetAddedAction.TryCreate(session, assetRepository, host, out var action))
+                undoHost.AddActionToTransaction(owner, action);
+        });
+        SubscribeToHostRemoved((host, isDisposing) =>
+        {
+            if (!isDisposing && AssetAddedAction.TryCreate(session, assetRepository, host, out var action, assetRemoved: true))
+                undoHost.AddActionToTransaction(owner, action);
         });
 
         SubscribeToAutoLayersChanged((value) => undoHost.AddActionToTransaction(owner, new AutoLayersChangedAction(layerRepository, value)));
