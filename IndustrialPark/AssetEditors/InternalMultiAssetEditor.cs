@@ -132,7 +132,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
-        Func<TArchive, IDisposable> beginPropertyChangeBatch = null)
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null,
+        Func<IReadOnlyList<TArchive>, IDisposable> beginMultiArchiveTransactionScope = null)
         where TArchive : class
     {
         if (hosts == null)
@@ -164,17 +165,24 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
             list.Add(host);
         }
 
-        foreach (var archive in archiveOrder)
+        if (archiveOrder.Count > 0)
         {
-            using (beginTransactionScope?.Invoke(archive))
-            using (beginPropertyChangeBatch?.Invoke(archive))
+            using var outerTransactionScope = archiveOrder.Count > 1
+                ? beginMultiArchiveTransactionScope?.Invoke(archiveOrder)
+                : null;
+
+            foreach (var archive in archiveOrder)
             {
-                foreach (var host in groupedHosts[archive])
+                using (outerTransactionScope == null ? beginTransactionScope?.Invoke(archive) : null)
+                using (beginPropertyChangeBatch?.Invoke(archive))
                 {
-                    if (host.LegacyAsset != null)
-                        host.LegacyAsset.InvokePropertyChanged(false);
-                    else
-                        host.NotifyAssetChanged(false);
+                    foreach (var host in groupedHosts[archive])
+                    {
+                        if (host.LegacyAsset != null)
+                            host.LegacyAsset.InvokePropertyChanged(false);
+                        else
+                            host.NotifyAssetChanged(false);
+                    }
                 }
             }
         }
@@ -245,7 +253,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
                     propertyGridAsset.Refresh();
             },
             session.SuppressNotifications,
-            ae => ae.BeginPropertyChangeBatch());
+            ae => ae.BeginPropertyChangeBatch(),
+            archives => Program.UndoBuffer?.BeginTransactionScope(archives));
 
     internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
@@ -254,7 +263,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         Action invalidatePlacementCache = null,
         Action refreshGrid = null,
         Func<IDisposable> suppressSelfRefresh = null,
-        Func<TArchive, IDisposable> beginPropertyChangeBatch = null)
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null,
+        Func<IReadOnlyList<TArchive>, IDisposable> beginMultiArchiveTransactionScope = null)
         where TArchive : class =>
         new MultiAssetPropertyChangeNotifier<TArchive>(
             hosts,
@@ -263,7 +273,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
             invalidatePlacementCache,
             refreshGrid,
             suppressSelfRefresh,
-            beginPropertyChangeBatch);
+            beginPropertyChangeBatch,
+            beginMultiArchiveTransactionScope);
 
     private sealed class MultiAssetPropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
@@ -272,7 +283,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         Action invalidatePlacementCache,
         Action refreshGrid,
         Func<IDisposable> suppressSelfRefresh,
-        Func<TArchive, IDisposable> beginPropertyChangeBatch = null) : IAssetPropertyChangeNotifier
+        Func<TArchive, IDisposable> beginPropertyChangeBatch = null,
+        Func<IReadOnlyList<TArchive>, IDisposable> beginMultiArchiveTransactionScope = null) : IAssetPropertyChangeNotifier
         where TArchive : class
     {
         public void NotifyPropertyChanged()
@@ -280,7 +292,12 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
             var resolveArchive = createArchiveResolver?.Invoke();
             using (suppressSelfRefresh?.Invoke())
             {
-                NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope, beginPropertyChangeBatch);
+                NotifyAssetsChanged(
+                    hosts,
+                    resolveArchive,
+                    beginTransactionScope,
+                    beginPropertyChangeBatch,
+                    beginMultiArchiveTransactionScope);
             }
 
             invalidatePlacementCache?.Invoke();
@@ -297,7 +314,8 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
                 session.AssetHosts,
                 resolveArchive,
                 ae => ae.BeginTransactionScope(),
-                ae => ae.BeginPropertyChangeBatch());
+                ae => ae.BeginPropertyChangeBatch(),
+                archives => Program.UndoBuffer?.BeginTransactionScope(archives));
         }
 
         Program.MainForm?.gizmoManager?.InvalidatePlacementCache();

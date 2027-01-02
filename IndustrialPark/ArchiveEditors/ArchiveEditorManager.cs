@@ -9,6 +9,7 @@ using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.ArchiveEditors.Other;
 using IndustrialPark.MainWindow;
+using IndustrialPark.Undo;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -222,12 +223,43 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         where TEditor : class =>
         ArchiveWorkspaceMutationCoordinator.OpenHeaderEditor(editors, hasSelectedAssets, getSelectedHosts, editHeader, isBusyOrClosing);
 
-    public void DeleteSelectedAssets()
+    private static IDisposable BeginMultiArchiveTransactionScope(IReadOnlyList<ArchiveEditor> archives) =>
+        BeginMultiArchiveTransactionScope(archives, Program.UndoBuffer);
+
+    internal static IDisposable BeginMultiArchiveTransactionScope(
+        IReadOnlyList<ArchiveEditor> archives,
+        UndoBuffer undoBuffer)
     {
-        foreach (ArchiveEditor ae in ArchiveEditors)
-            if (!ae.IsBusyOrClosing)
-                ae.DeleteSelectedAssets();
+        if (archives == null || archives.Count == 0)
+            return null;
+
+        if (archives.Count == 1)
+            return archives[0]?.BeginTransactionScope();
+
+        return undoBuffer?.BeginTransactionScope(archives);
     }
+
+    public void DeleteSelectedAssets() =>
+        ArchiveWorkspaceMutationCoordinator.DeleteSelectedAssets(
+            ArchiveEditors,
+            ae => ae.HasSelectedAssets,
+            ae => ae.DeleteSelectedAssets(),
+            BeginMultiArchiveTransactionScope,
+            ae => ae.IsBusyOrClosing);
+
+    internal static void DeleteSelectedAssets<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, bool> hasSelectedAssets,
+        Action<TEditor> deleteSelectedAssets,
+        Func<IReadOnlyList<TEditor>, IDisposable> beginTransactionScope = null,
+        Func<TEditor, bool> isBusyOrClosing = null)
+        where TEditor : class =>
+        ArchiveWorkspaceMutationCoordinator.DeleteSelectedAssets(
+            editors,
+            hasSelectedAssets,
+            deleteSelectedAssets,
+            beginTransactionScope,
+            isBusyOrClosing);
 
     public void DeleteHosts(IEnumerable<AssetHost> hosts) =>
         ArchiveWorkspaceMutationCoordinator.DeleteHosts(
@@ -235,16 +267,24 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
             ArchiveEditorContainingAsset,
             ae => ae.BeginTransactionScope(),
             (ae, assetIDs) => ae.RemoveAssets(assetIDs),
-            ae => ae.IsBusyOrClosing);
+            ae => ae.IsBusyOrClosing,
+            BeginMultiArchiveTransactionScope);
 
     internal static void DeleteHosts<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
         Action<TArchive, IReadOnlyList<uint>> removeAssets,
-        Func<TArchive, bool> isBusyOrClosing = null)
+        Func<TArchive, bool> isBusyOrClosing = null,
+        Func<IReadOnlyList<TArchive>, IDisposable> beginMultiArchiveTransactionScope = null)
         where TArchive : class =>
-        ArchiveWorkspaceMutationCoordinator.DeleteHosts(hosts, resolveArchive, beginTransactionScope, removeAssets, isBusyOrClosing);
+        ArchiveWorkspaceMutationCoordinator.DeleteHosts(
+            hosts,
+            resolveArchive,
+            beginTransactionScope,
+            removeAssets,
+            isBusyOrClosing,
+            beginMultiArchiveTransactionScope);
 
     public void DropSelectedAssets()
     {
