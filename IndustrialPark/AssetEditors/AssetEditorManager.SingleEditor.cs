@@ -7,6 +7,7 @@ using System.Linq;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.MainWindow;
 
 namespace IndustrialPark.AssetEditors;
 

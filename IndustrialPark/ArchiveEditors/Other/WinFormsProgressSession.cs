@@ -1,6 +1,7 @@
 using IndustrialPark.Other.Async;
 using System;
 using System.Windows.Forms;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.ArchiveEditors.Other;
 

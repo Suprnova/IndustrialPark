@@ -13,6 +13,9 @@ using System.Runtime.Loader;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialPark;
 

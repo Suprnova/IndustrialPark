@@ -1,5 +1,7 @@
 using System;
 using System.Windows.Forms;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialPark.AssetEditors;
 

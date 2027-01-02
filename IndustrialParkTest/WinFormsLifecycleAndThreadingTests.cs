@@ -18,6 +18,7 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow.Forms;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;

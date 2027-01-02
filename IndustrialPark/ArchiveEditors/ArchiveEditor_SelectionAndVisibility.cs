@@ -8,6 +8,8 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialPark.ArchiveEditors;
 

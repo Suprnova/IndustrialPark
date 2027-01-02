@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.MainWindow.Other;
 using Asset = IndustrialPark.Assets.Asset;
 using Vector3 = SharpDX.Vector3;
 

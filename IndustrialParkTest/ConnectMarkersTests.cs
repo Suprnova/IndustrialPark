@@ -5,6 +5,8 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using Xunit;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;

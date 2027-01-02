@@ -3,6 +3,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Xunit;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

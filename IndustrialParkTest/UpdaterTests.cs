@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.Other.Updating;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

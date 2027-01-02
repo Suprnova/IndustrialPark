@@ -8,6 +8,8 @@ using System.Windows.Forms;
 using IndustrialPark;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow;
 
 namespace IndustrialParkTest;
 
@@ -412,7 +414,7 @@ public class CreateGameCubeBannerHelperTests
     public void CreateGameCubeBannerSource_AllMessageBoxCallsPassModalOwnerResolver()
     {
         string repoRoot = FindRepositoryRoot();
-        string formPath = Path.Combine(repoRoot, "IndustrialPark", "MainForm", "Forms", "CreateGameCubeBanner.cs");
+        string formPath = Path.Combine(repoRoot, "IndustrialPark", "MainWindow", "Forms", "CreateGameCubeBanner.cs");
         string source = File.ReadAllText(formPath);
 
         MatchCollection matches = Regex.Matches(source, @"MessageBox\.Show\s*\(([^;]+)\)");

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

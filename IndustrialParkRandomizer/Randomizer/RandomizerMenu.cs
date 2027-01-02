@@ -10,7 +10,10 @@ using System.Threading;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.MainWindow.Other;
+using IndustrialPark.MainWindow;
 using MessageBox = IndustrialPark.Other.MessageBox;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.Randomizer;
 

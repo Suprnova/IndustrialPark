@@ -1,5 +1,6 @@
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
+using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using SharpDX;

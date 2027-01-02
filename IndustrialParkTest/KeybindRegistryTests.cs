@@ -2,7 +2,9 @@ using IndustrialPark;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using Xunit;
-using KeyBinding = IndustrialPark.MainForm.KeyBinding;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
+using KeyBinding = IndustrialPark.MainWindow.MainForm.KeyBinding;
 
 namespace IndustrialParkTest;
 

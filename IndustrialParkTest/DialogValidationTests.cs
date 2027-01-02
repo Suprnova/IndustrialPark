@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.IO;
 using Xunit;
 using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialParkTest;
 

@@ -7,6 +7,8 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

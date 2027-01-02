@@ -2,7 +2,9 @@ using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
-using static IndustrialPark.MainForm;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
+using static IndustrialPark.MainWindow.MainForm;
 
 namespace IndustrialPark.Other
 {

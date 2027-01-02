@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

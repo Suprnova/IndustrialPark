@@ -11,6 +11,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

@@ -12,6 +12,7 @@ using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors.Other;
 using MessageBox = IndustrialPark.Other.MessageBox;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.Randomizer
 {

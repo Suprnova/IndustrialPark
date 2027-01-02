@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Windows.Forms;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.Other.Async;
 

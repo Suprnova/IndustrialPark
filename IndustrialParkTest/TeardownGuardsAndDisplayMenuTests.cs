@@ -12,6 +12,9 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.MainWindow.Other;
 using Color = System.Drawing.Color;
 
 namespace IndustrialParkTest;

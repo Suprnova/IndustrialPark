@@ -15,6 +15,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 using EvilLink = EvilHop.Assets.Link;
 using LegacyLink = IndustrialPark.Assets.Link;
 using NumVector3 = System.Numerics.Vector3;

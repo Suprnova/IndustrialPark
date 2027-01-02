@@ -20,6 +20,8 @@ using IndustrialPark.Models.CollisionTree;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors.Dialogs;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

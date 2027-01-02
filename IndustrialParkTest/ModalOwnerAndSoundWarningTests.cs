@@ -21,6 +21,8 @@ using IndustrialPark.Other.Updating;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.AssetEditors.Wrappers;
 using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialParkTest;
 
@@ -663,7 +665,7 @@ public class ModalOwnerAndSoundWarningTests
     public void MainFormSource_HasNoOwnerlessMessageBoxShowCalls()
     {
         string repoRoot = FindRepositoryRoot();
-        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainWindow");
         Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
 
         var violations = new List<string>();
@@ -673,7 +675,7 @@ public class ModalOwnerAndSoundWarningTests
 
         bool IsAllowedMainFormOwnerlessCall(string relativePath, List<string> args)
         {
-            if (string.Equals(relativePath, "IndustrialPark/MainForm/MainForm_Lifecycle.cs", StringComparison.OrdinalIgnoreCase) &&
+            if (string.Equals(relativePath, "IndustrialPark/MainWindow/MainForm_Lifecycle.cs", StringComparison.OrdinalIgnoreCase) &&
                 args.Count >= 2 &&
                 args[0].Contains("Failed to start the update:", StringComparison.Ordinal) &&
                 args[1].Contains("Update Error", StringComparison.Ordinal))
@@ -698,10 +700,10 @@ public class ModalOwnerAndSoundWarningTests
             violations.AddRange(fileViolations);
         }
 
-        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
-        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/MainForm.");
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainWindow.");
+        Assert.True(totalCalls > 0, "Source scan did not find any MessageBox.Show calls in IndustrialPark/MainWindow.");
         Assert.Equal(1, allowlistedCalls);
-        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/MainForm:\n" + string.Join("\n", violations));
+        Assert.True(violations.Count == 0, "Ownerless MessageBox.Show calls found in IndustrialPark/MainWindow:\n" + string.Join("\n", violations));
     }
 
     [Fact]
@@ -953,7 +955,7 @@ public class ModalOwnerAndSoundWarningTests
     public void MainFormSource_HasNoRawShowDialogThisCalls()
     {
         string repoRoot = FindRepositoryRoot();
-        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainForm");
+        string mainFormDir = Path.Combine(repoRoot, "IndustrialPark", "MainWindow");
         Assert.True(Directory.Exists(mainFormDir), $"Expected directory to exist: {mainFormDir}");
 
         var violations = new List<string>();
@@ -973,8 +975,8 @@ public class ModalOwnerAndSoundWarningTests
             violations.AddRange(fileViolations);
         }
 
-        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainForm.");
-        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainForm.");
+        Assert.True(scannedFiles > 0, "Source scan did not inspect any C# files in IndustrialPark/MainWindow.");
+        Assert.True(totalCalls > 0, "Source scan did not find any ShowDialog calls in IndustrialPark/MainWindow.");
         Assert.True(violations.Count == 0, "Raw ShowDialog(this) calls found in IndustrialPark/MainForm (use ModalOwnerResolver.Resolve(this)):\n" + string.Join("\n", violations));
     }
 

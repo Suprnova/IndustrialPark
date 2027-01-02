@@ -3,6 +3,7 @@ using IndustrialPark.Assets;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.MainWindow;
 
 namespace IndustrialPark.AssetEditors;
 

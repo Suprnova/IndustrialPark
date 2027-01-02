@@ -3,6 +3,7 @@ using SharpDX;
 using System.Drawing;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.MainWindow.Other;
 
 namespace IndustrialParkTest;
 

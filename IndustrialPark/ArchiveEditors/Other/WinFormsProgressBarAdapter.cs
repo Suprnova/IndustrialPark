@@ -8,6 +8,7 @@ using System.Threading;
 using System.Windows.Forms;
 using IndustrialPark.Other;
 using Timer = System.Windows.Forms.Timer;
+using ProgressBar = IndustrialPark.MainWindow.Forms.ProgressBar;
 
 namespace IndustrialPark.ArchiveEditors.Other;
 

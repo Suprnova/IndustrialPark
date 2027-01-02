@@ -12,6 +12,8 @@ using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.ArchiveEditors.Dialogs;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.MainWindow;
+using IndustrialPark.MainWindow.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
