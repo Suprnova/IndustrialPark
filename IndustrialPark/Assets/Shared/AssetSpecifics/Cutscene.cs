@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 
 namespace IndustrialPark.Assets
@@ -87,8 +88,26 @@ namespace IndustrialPark.Assets
 
         public CutsceneData(EndianReader reader, GameVersion game, bool inTimeChunk = false)
         {
+            long remainingPayloadBudget = reader.BaseStream.Length;
+            ReadFrom(reader, game, inTimeChunk, reader.BaseStream.Length, ref remainingPayloadBudget);
+        }
+
+        internal CutsceneData(EndianReader reader, GameVersion game, bool inTimeChunk, long chunkEnd, ref long remainingPayloadBudget)
+        {
+            ReadFrom(reader, game, inTimeChunk, chunkEnd, ref remainingPayloadBudget);
+        }
+
+        private void ReadFrom(EndianReader reader, GameVersion game, bool inTimeChunk, long chunkEnd, ref long remainingPayloadBudget)
+        {
             _game = game;
             this.inTimeChunk = inTimeChunk;
+
+            long streamLength = reader.BaseStream.Length;
+            if (this.inTimeChunk)
+            {
+                if (chunkEnd < reader.BaseStream.Position || chunkEnd > streamLength || chunkEnd - reader.BaseStream.Position < 16)
+                    throw new InvalidDataException($"Time chunk entry header exceeds chunk end {chunkEnd}.");
+            }
 
             _dataType = (CutsceneDataType)reader.ReadUInt32();
             AssetID = reader.ReadUInt32();
@@ -97,8 +116,26 @@ namespace IndustrialPark.Assets
 
             if (this.inTimeChunk)
             {
-                reader.BaseStream.Position += fileOffset;
+                if (chunkSize < 0)
+                    throw new InvalidDataException($"Cutscene data chunk size {chunkSize} cannot be negative.");
+
+                long remainingInChunk = chunkEnd - reader.BaseStream.Position;
+                if (fileOffset > remainingInChunk)
+                    throw new InvalidDataException($"Cutscene data relative offset {fileOffset} exceeds remaining chunk size {remainingInChunk}.");
+
+                long dataStart = reader.BaseStream.Position + fileOffset;
+                long availableAfterSeek = chunkEnd - dataStart;
+                if (chunkSize > availableAfterSeek)
+                    throw new InvalidDataException($"Cutscene data size {chunkSize} at offset {dataStart} exceeds chunk end {chunkEnd}.");
+
+                if (chunkSize > remainingPayloadBudget)
+                    throw new InvalidDataException($"Cutscene data size {chunkSize} exceeds remaining payload budget {remainingPayloadBudget}.");
+
+                remainingPayloadBudget -= chunkSize;
+                reader.BaseStream.Position = dataStart;
                 Data = ReadCutsceneData(reader, chunkSize);
+                if (reader.BaseStream.Position > chunkEnd)
+                    throw new InvalidDataException($"Cutscene data read past chunk end {chunkEnd}.");
                 return;
             }
             else if (chunkSize == 0 && fileOffset == 0)
@@ -106,6 +143,20 @@ namespace IndustrialPark.Assets
                 Data = new CutsceneDataGeneric(reader, 0);
                 return;
             }
+
+            if (chunkSize < 0)
+                throw new InvalidDataException($"Cutscene data chunk size {chunkSize} cannot be negative.");
+
+            if (fileOffset > streamLength)
+                throw new InvalidDataException($"Cutscene data offset {fileOffset} exceeds stream length {streamLength}.");
+
+            if (chunkSize > streamLength - fileOffset)
+                throw new InvalidDataException($"Cutscene data range [{fileOffset}, {(long)fileOffset + chunkSize}) exceeds stream length {streamLength}.");
+
+            if (chunkSize > remainingPayloadBudget)
+                throw new InvalidDataException($"Cutscene data size {chunkSize} exceeds remaining payload budget {remainingPayloadBudget}.");
+
+            remainingPayloadBudget -= chunkSize;
 
             var pos = reader.BaseStream.Position;
             reader.BaseStream.Position = fileOffset;
@@ -432,18 +483,48 @@ namespace IndustrialPark.Assets
         /// <param name="end">Where the chunk ends. Entries counted past it were never written, and are empty.</param>
         public TimeChunk(EndianReader reader, GameVersion game, long end)
         {
+            long remainingPayloadBudget = reader.BaseStream.Length;
+            ReadFrom(reader, game, end, ref remainingPayloadBudget);
+        }
+
+        internal TimeChunk(EndianReader reader, GameVersion game, long end, ref long remainingPayloadBudget)
+        {
+            ReadFrom(reader, game, end, ref remainingPayloadBudget);
+        }
+
+        private void ReadFrom(EndianReader reader, GameVersion game, long end, ref long remainingPayloadBudget)
+        {
             _game = game;
+
+            long streamLength = reader.BaseStream.Length;
+            long chunkStart = reader.BaseStream.Position;
+            if (end < chunkStart || end > streamLength)
+                throw new InvalidDataException($"Time chunk end {end} is outside valid stream range [{chunkStart}, {streamLength}].");
+            if (end - chunkStart < 16)
+                throw new InvalidDataException($"Time chunk range [{chunkStart}, {end}) is too small for its 16-byte header.");
+
             StartTime = reader.ReadSingle();
             EndTime = reader.ReadSingle();
             uint numData = reader.ReadUInt32();
             reader.ReadUInt32();
 
-            CutsceneData = new CutsceneData[reader.RequireEntries(numData, 16)];
+            long chunkRemaining = end - reader.BaseStream.Position;
+            if (numData > int.MaxValue || (long)numData * 16 > chunkRemaining)
+                throw new InvalidDataException($"The time chunk declares {numData} entries, but only {chunkRemaining} bytes remain in the chunk.");
+
+            CutsceneData = new CutsceneData[numData];
             for (int i = 0; i < CutsceneData.Length; i++)
             {
-                CutsceneData[i] = reader.BaseStream.Position < end ? new CutsceneData(reader, game, true) : new CutsceneData(game);
-                while (reader.BaseStream.Position % 16 != 0)
-                    reader.BaseStream.Position++;
+                if (reader.BaseStream.Position < end)
+                {
+                    CutsceneData[i] = new CutsceneData(reader, game, inTimeChunk: true, end, ref remainingPayloadBudget);
+                    while (reader.BaseStream.Position < end && reader.BaseStream.Position % 16 != 0)
+                        reader.BaseStream.Position++;
+                }
+                else
+                {
+                    CutsceneData[i] = new CutsceneData(game);
+                }
             }
         }
 
