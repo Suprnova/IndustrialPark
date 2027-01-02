@@ -7,6 +7,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using Xunit;
+using IndustrialPark.Rendering;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;

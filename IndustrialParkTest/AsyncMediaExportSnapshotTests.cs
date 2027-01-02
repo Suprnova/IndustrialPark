@@ -21,6 +21,7 @@ using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

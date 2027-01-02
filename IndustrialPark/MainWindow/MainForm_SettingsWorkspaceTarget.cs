@@ -10,6 +10,7 @@ using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.MainWindow;
 

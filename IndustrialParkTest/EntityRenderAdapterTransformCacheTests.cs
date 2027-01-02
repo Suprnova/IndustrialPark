@@ -10,6 +10,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using LegacyLink = IndustrialPark.Assets.Link;
 using Vector3 = SharpDX.Vector3;
 

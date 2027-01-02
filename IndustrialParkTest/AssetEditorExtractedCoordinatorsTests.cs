@@ -24,6 +24,7 @@ using IndustrialPark.AssetEditors;
 using IndustrialPark.MainWindow;
 using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using NumVector2 = System.Numerics.Vector2;
 using NumVector3 = System.Numerics.Vector3;

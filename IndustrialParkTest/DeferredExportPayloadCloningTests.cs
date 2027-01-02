@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

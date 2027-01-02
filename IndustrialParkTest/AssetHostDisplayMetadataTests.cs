@@ -13,6 +13,7 @@ using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors.Other;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 using EvilLink = EvilHop.Assets.Link;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using LegacyLink = IndustrialPark.Assets.Link;

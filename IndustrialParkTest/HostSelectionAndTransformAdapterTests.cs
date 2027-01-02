@@ -14,6 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 

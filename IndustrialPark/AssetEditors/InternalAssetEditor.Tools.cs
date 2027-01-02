@@ -5,6 +5,7 @@ using IndustrialPark.Properties;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.AssetEditors;
 

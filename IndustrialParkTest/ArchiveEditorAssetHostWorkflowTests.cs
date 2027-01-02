@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Xunit;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.Rendering;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;
 using LegacyAsset = IndustrialPark.Assets.Asset;

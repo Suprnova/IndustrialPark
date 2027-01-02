@@ -3,6 +3,7 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.IO;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.Models.CollisionTree;
 

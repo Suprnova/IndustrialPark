@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Rendering;
 using EvilCameraAsset = EvilHop.Assets.FollowCameraAsset;
 using EvilMarkerAsset = EvilHop.Assets.MarkerAsset;
 using EvilSfxAsset = EvilHop.Assets.SoundFXAsset;

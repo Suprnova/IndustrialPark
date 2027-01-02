@@ -21,6 +21,7 @@ using System.Windows.Forms;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.Rendering;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;

@@ -1,10 +1,11 @@
 using IndustrialPark;
 using IndustrialPark.Assets;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using SharpDX;
 using System;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

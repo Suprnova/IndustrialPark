@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.AssetEditors;
 

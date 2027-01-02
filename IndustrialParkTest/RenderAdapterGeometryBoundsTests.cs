@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 using Link = IndustrialPark.Assets.Link;
 

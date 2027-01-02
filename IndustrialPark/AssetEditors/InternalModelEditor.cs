@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.ArchiveEditors.Dialogs;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.AssetEditors
 {

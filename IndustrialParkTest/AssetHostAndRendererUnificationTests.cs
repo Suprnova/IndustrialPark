@@ -15,6 +15,7 @@ using System.Linq;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.Rendering;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 using LegacyLink = IndustrialPark.Assets.Link;
 using Vector3 = SharpDX.Vector3;

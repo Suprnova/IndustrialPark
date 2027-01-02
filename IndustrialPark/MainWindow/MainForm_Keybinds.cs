@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using IndustrialPark.Other;
 using IndustrialPark.MainWindow.Other;
 using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.MainWindow;
 

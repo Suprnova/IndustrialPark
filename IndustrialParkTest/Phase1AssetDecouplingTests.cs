@@ -15,6 +15,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

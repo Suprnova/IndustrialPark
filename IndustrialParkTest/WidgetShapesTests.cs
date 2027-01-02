@@ -3,6 +3,7 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

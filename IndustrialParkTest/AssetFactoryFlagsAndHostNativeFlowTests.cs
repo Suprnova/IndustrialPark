@@ -14,6 +14,7 @@ using System.Linq;
 using System.Text;
 using Xunit;
 using IndustrialPark.ArchiveEditors.Other;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;

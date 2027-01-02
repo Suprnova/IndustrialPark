@@ -2,6 +2,7 @@ using IndustrialPark;
 using SharpDX;
 using System.Drawing;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

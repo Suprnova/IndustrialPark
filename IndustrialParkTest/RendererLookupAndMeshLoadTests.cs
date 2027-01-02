@@ -9,6 +9,7 @@ using RenderWareFile.Sections;
 using SharpDX;
 using SharpDX.Direct3D11;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest
 {

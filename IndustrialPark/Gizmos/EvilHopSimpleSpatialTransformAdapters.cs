@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.Gizmos;
 

@@ -5,6 +5,7 @@ using IndustrialPark.Assets;
 using SharpDX;
 using System.Globalization;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

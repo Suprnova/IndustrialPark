@@ -23,6 +23,7 @@ using IndustrialPark.ArchiveEditors.Other;
 using IndustrialPark.MainWindow;
 using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

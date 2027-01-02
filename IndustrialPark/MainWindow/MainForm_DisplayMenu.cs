@@ -7,6 +7,7 @@ using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
 using IndustrialPark.MainWindow.Other;
 using IndustrialPark.MainWindow.Forms;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.MainWindow;
 

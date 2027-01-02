@@ -12,6 +12,7 @@ using IndustrialPark.Other;
 using IndustrialPark.ArchiveEditors.Other;
 using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.MainWindow;
 

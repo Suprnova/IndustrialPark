@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Windows.Forms;
 using IndustrialPark.MainWindow;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 using static IndustrialPark.MainWindow.MainForm;
 
 namespace IndustrialPark.Other

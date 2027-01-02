@@ -19,6 +19,7 @@ using System.Threading.Tasks;
 using Xunit;
 using IndustrialPark.Other;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest;
 

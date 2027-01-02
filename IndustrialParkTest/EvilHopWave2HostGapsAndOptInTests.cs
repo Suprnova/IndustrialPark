@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
+using IndustrialPark.Rendering;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 using NumVector3 = System.Numerics.Vector3;

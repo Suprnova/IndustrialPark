@@ -1,6 +1,7 @@
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using IndustrialPark.Rendering;
 
 namespace IndustrialPark.Gizmos
 {
@@ -126,7 +127,7 @@ namespace IndustrialPark.Gizmos
         protected virtual bool drawLine => true;
         public bool HasLine => drawLine;
 
-        protected RenderData.DefaultRenderData renderData;
+        protected Rendering.RenderData.DefaultRenderData renderData;
 
         public virtual void DrawMesh(SharpRenderer renderer, bool isMoving)
         {

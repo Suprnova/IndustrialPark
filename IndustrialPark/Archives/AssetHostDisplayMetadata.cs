@@ -2,6 +2,7 @@ using EvilHop.Assets;
 using IndustrialPark.Assets;
 using System;
 using System.Linq;
+using IndustrialPark.Rendering;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 using LegacyAsset = IndustrialPark.Assets.Asset;

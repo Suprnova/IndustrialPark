@@ -12,6 +12,7 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.Rendering;
 using EvilArchive = EvilHop.Archive;
 using NumVector3 = System.Numerics.Vector3;
 using SharpVector3 = SharpDX.Vector3;

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using IndustrialPark.Undo.Actions;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.Archives;

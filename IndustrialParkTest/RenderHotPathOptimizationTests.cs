@@ -12,6 +12,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Rendering;
 using Asset = IndustrialPark.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;
 using Link = IndustrialPark.Assets.Link;

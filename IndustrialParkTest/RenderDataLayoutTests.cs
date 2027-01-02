@@ -6,12 +6,13 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using IndustrialPark;
 using IndustrialPark.Assets;
-using IndustrialPark.RenderData;
+using IndustrialPark.Rendering.RenderData;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using SharpDX.Direct3D11;
 using Xunit;
+using IndustrialPark.Rendering;
 
 namespace IndustrialParkTest
 {

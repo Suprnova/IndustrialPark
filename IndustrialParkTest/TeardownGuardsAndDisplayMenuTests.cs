@@ -15,6 +15,7 @@ using IndustrialPark.Other;
 using IndustrialPark.MainWindow;
 using IndustrialPark.MainWindow.Forms;
 using IndustrialPark.MainWindow.Other;
+using IndustrialPark.Rendering;
 using Color = System.Drawing.Color;
 
 namespace IndustrialParkTest;
