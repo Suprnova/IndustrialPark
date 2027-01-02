@@ -43,7 +43,8 @@ public class EvilHopRenderAdapterGeometryTests
     private static SharpRenderer CreateHeadlessRenderer(
         AssetVisibilityState visibility = null,
         SceneStateService sceneState = null,
-        BoundingFrustum? frustum = null)
+        BoundingFrustum? frustum = null,
+        Vector3? cameraPosition = null)
     {
         var renderer = CreateStub<SharpRenderer>();
 
@@ -51,6 +52,10 @@ public class EvilHopRenderAdapterGeometryTests
         var cube = WidgetShapes.Box();
         widgetRenderer.CubeVertices = cube.Vertices;
         widgetRenderer.CubeTriangles = cube.Triangles;
+
+        var cylinder = WidgetShapes.Cylinder();
+        widgetRenderer.CylinderVertices = cylinder.Vertices;
+        widgetRenderer.CylinderTriangles = cylinder.Triangles;
 
         var pyramid = WidgetShapes.Pyramid();
         widgetRenderer.PyramidVertices = pyramid.Vertices;
@@ -78,6 +83,8 @@ public class EvilHopRenderAdapterGeometryTests
         SetAutoPropertyBackingField(renderer, nameof(SharpRenderer.SceneState), sceneState ?? new SceneStateService());
         renderer.Assets = new AssetRenderer { PauseMatrixRecalculation = true };
         renderer.frustum = frustum ?? new BoundingFrustum(Matrix.OrthoLH(200f, 200f, -200f, 200f));
+        renderer.Camera = new SharpCamera();
+        renderer.Camera.SetPosition(cameraPosition ?? Vector3.Zero);
         return renderer;
     }
 
@@ -438,6 +445,183 @@ public class EvilHopRenderAdapterGeometryTests
         float? hit = adapter.GetIntersectionPosition(renderer, rotatedRay);
         Assert.NotNull(hit);
         Assert.InRange(hit.Value, 10f - radius - 0.1f, 10f - radius + 0.1f);
+    }
+
+    private static (AssetHost Host, EvilHopTriggerEntityRenderAdapter Adapter, Ray HitRay) CreateTriggerAdapterForCulling(
+        TriggerAsset.Shape shape,
+        Vector3 center,
+        float extent = 2f,
+        uint modelId = 0x910000A0u)
+    {
+        var trigger = new TriggerAsset
+        {
+            Id = new AssetId(0x91000090u + (uint)shape),
+            Name = $"TEST_CULL_{shape}",
+            Kind = shape,
+            Position = new System.Numerics.Vector3(center.X, center.Y, center.Z),
+            Angle = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One,
+            TriggerPosition0 = shape == TriggerAsset.Shape.Box
+                ? new System.Numerics.Vector3(center.X - extent, center.Y - extent, center.Z - extent)
+                : new System.Numerics.Vector3(center.X, center.Y, center.Z),
+            TriggerPosition1 = shape == TriggerAsset.Shape.Box
+                ? new System.Numerics.Vector3(center.X + extent, center.Y + extent, center.Z + extent)
+                : new System.Numerics.Vector3(extent, extent, 0f)
+        };
+        trigger.Physical.ModelId = new AssetId(modelId);
+
+        var host = AssetHost.FromEvilHop(trigger, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopTriggerEntityRenderAdapter(host, trigger);
+        var hitRay = new Ray(center + new Vector3(0f, 0f, -(extent + 10f)), Vector3.UnitZ);
+        return (host, adapter, hitRay);
+    }
+
+    [Theory]
+    [InlineData(TriggerAsset.Shape.Box)]
+    [InlineData(TriggerAsset.Shape.Sphere)]
+    [InlineData(TriggerAsset.Shape.VSphere)]
+    [InlineData(TriggerAsset.Shape.Cylinder)]
+    public void EvilHopTriggerEntityRenderAdapter_ShouldDrawAndRaycast_CullOutOfFrustumDuringMovementPreview(TriggerAsset.Shape shape)
+    {
+        // Frustum covers [-20, 20] on X/Y/Z; place trigger well outside at X = 500
+        var frustum = new BoundingFrustum(Matrix.OrthoLH(40f, 40f, -20f, 20f));
+        var renderer = CreateHeadlessRenderer(frustum: frustum, cameraPosition: Vector3.Zero);
+        var (host, adapter, hitRay) = CreateTriggerAdapterForCulling(shape, new Vector3(500f, 0f, 0f));
+        adapter.CalculateTransformation(renderer);
+
+        bool previousMovementPreview = EntityRenderAdapterHelpers.MovementPreview;
+        try
+        {
+            EntityRenderAdapterHelpers.MovementPreview = true;
+
+            Assert.False(adapter.ShouldDraw(renderer));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, hitRay));
+            Assert.Null(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+            // Selected trigger bypasses frustum culling and stays pickable
+            host.IsSelected = true;
+            Assert.True(adapter.ShouldDraw(renderer));
+            Assert.NotNull(adapter.GetIntersectionPosition(renderer, hitRay));
+            Assert.NotNull(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+        }
+        finally
+        {
+            EntityRenderAdapterHelpers.MovementPreview = previousMovementPreview;
+        }
+    }
+
+    [Theory]
+    [InlineData(TriggerAsset.Shape.Box)]
+    [InlineData(TriggerAsset.Shape.Sphere)]
+    [InlineData(TriggerAsset.Shape.VSphere)]
+    [InlineData(TriggerAsset.Shape.Cylinder)]
+    public void EvilHopTriggerEntityRenderAdapter_ShouldDrawAndRaycast_UseDefaultLodDistanceAndIgnoreModelLodOverrides(TriggerAsset.Shape shape)
+    {
+        const uint modelId = 0x910000A5u;
+        var sceneState = new SceneStateService { RenderBasedOnLodt = true };
+        sceneState.SetLodMaxDistance(modelId, 1f);
+        sceneState.SetLodMaxDistance(0u, 1f);
+
+        var frustum = new BoundingFrustum(Matrix.OrthoLH(400f, 400f, -400f, 400f));
+        var renderer = CreateHeadlessRenderer(sceneState: sceneState, frustum: frustum, cameraPosition: new Vector3(0f, 0f, -100f));
+        var (host, adapter, hitRay) = CreateTriggerAdapterForCulling(shape, Vector3.Zero, extent: 2f, modelId: modelId);
+        adapter.CalculateTransformation(renderer);
+
+        // Distance (~100) exceeds the 1.0 model LOD override, but is well within SharpRenderer.DefaultLODTDistance
+        Assert.True(adapter.ShouldDraw(renderer));
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.NotNull(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+        // Beyond SharpRenderer.DefaultLODTDistance -> culled and raycasts gated
+        renderer.Camera.SetPosition(new Vector3(0f, 0f, -(SharpRenderer.DefaultLODTDistance + 100f)));
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.Null(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+        // Selection bypasses LOD culling
+        host.IsSelected = true;
+        Assert.True(adapter.ShouldDraw(renderer));
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.NotNull(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+    }
+
+    [Theory]
+    [InlineData(TriggerAsset.Shape.Sphere)]
+    [InlineData(TriggerAsset.Shape.VSphere)]
+    public void EvilHopTriggerEntityRenderAdapter_SphereAndVSphere_UseBoundingSphereInsteadOfBoundingBoxForFrustumCulling(TriggerAsset.Shape shape)
+    {
+        // Perspective frustum (90 deg FOV, z in [1, 100]) has right plane x = z (outward normal (1, 0, -1) / sqrt(2)).
+        // Sphere at (25, 0, 10) with radius 10 has distance (25 - 10) / sqrt(2) ~= 10.61 > 10 outside the right plane,
+        // while its AABB [15..35, -10..10, 0..20] has corner (15, 0, 20) strictly inside the frustum (x < z).
+        var frustum = new BoundingFrustum(Matrix.PerspectiveFovLH(MathUtil.PiOverTwo, 1f, 1f, 100f));
+        var renderer = CreateHeadlessRenderer(frustum: frustum, cameraPosition: Vector3.Zero);
+        var (_, adapter, hitRay) = CreateTriggerAdapterForCulling(shape, new Vector3(25f, 0f, 10f), extent: 10f);
+        adapter.CalculateTransformation(renderer);
+
+        BoundingBox box = adapter.GetBoundingBox();
+        Assert.True(renderer.frustum.Intersects(ref box));
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.Null(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+        // Moving the sphere into the frustum enables both drawing and raycast picking
+        var (_, visibleAdapter, visibleHitRay) = CreateTriggerAdapterForCulling(shape, new Vector3(0f, 0f, 10f), extent: 2f);
+        visibleAdapter.CalculateTransformation(renderer);
+        Assert.True(visibleAdapter.ShouldDraw(renderer));
+        Assert.NotNull(visibleAdapter.GetIntersectionPosition(renderer, visibleHitRay));
+        Assert.NotNull(visibleAdapter.GetIntersectionPositionAfterBoxCheck(renderer, visibleHitRay));
+    }
+
+    [Theory]
+    [InlineData(TriggerAsset.Shape.Box)]
+    [InlineData(TriggerAsset.Shape.Sphere)]
+    [InlineData(TriggerAsset.Shape.VSphere)]
+    [InlineData(TriggerAsset.Shape.Cylinder)]
+    public void EvilHopTriggerEntityRenderAdapter_ShouldDrawAndRaycast_HonorInvisibleHiddenAndSelectedStates(TriggerAsset.Shape shape)
+    {
+        var visibility = new AssetVisibilityState();
+        var renderer = CreateHeadlessRenderer(visibility: visibility);
+        var (host, adapter, hitRay) = CreateTriggerAdapterForCulling(shape, Vector3.Zero);
+        adapter.CalculateTransformation(renderer);
+
+        Assert.True(adapter.ShouldDraw(renderer));
+
+        // Invisible trigger stays culled and unpickable unless selected
+        host.IsInvisible = true;
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.Null(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+        host.IsSelected = true;
+        Assert.True(adapter.ShouldDraw(renderer));
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.NotNull(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+        host.IsSelected = false;
+        host.IsInvisible = false;
+
+        // Hidden trigger type stays culled and unpickable unless selected
+        visibility.SetHidden(host.AssetKind, true);
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.Null(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+
+        host.IsSelected = true;
+        Assert.True(adapter.ShouldDraw(renderer));
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, hitRay));
+        Assert.NotNull(adapter.GetIntersectionPositionAfterBoxCheck(renderer, hitRay));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void EvilHopTriggerEntityRenderAdapter_ShouldDrawPivotCube_ExcludesSelectionMaskPass(
+        bool isSelected,
+        bool isDrawingSelectionMask,
+        bool expected)
+    {
+        Assert.Equal(expected, EvilHopTriggerEntityRenderAdapter.ShouldDrawPivotCube(isSelected, isDrawingSelectionMask));
     }
 
     // 4. EvilHopUiEntityRenderAdapter 2D UI guard
