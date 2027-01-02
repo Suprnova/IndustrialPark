@@ -118,6 +118,27 @@ public static class EndianIOExtensions
             throw new InvalidDataException("Binary data is truncated or contains an invalid array count.");
     }
 
+    /// <summary>
+    /// Validates that <paramref name="count"/> bytes fit in the remaining stream before reading them, so a crafted or
+    /// truncated length fails before allocating a buffer.
+    /// </summary>
+    /// <param name="reader">The reader, positioned at the start of the byte range.</param>
+    /// <param name="count">The number of bytes to read.</param>
+    /// <returns>The <paramref name="count"/> bytes read from <paramref name="reader"/>.</returns>
+    /// <exception cref="InvalidDataException">
+    /// <paramref name="count"/> is negative, exceeds <see cref="int.MaxValue"/>, or exceeds the remaining stream bytes.
+    /// </exception>
+    public static byte[] ReadBytesChecked(this BinaryReader reader, long count)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+
+        long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+        if (count < 0 || count > int.MaxValue || count > remaining)
+            throw new InvalidDataException($"The data declares {count} bytes, but only {remaining} bytes are left.");
+
+        return reader.ReadBytes((int)count);
+    }
+
     public static byte[] ReadPadding(this EndianReader reader, long start, long end)
     {
         int length = (int)((4 - (reader.BaseStream.Position - start) % 4) % 4);
