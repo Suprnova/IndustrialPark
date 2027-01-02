@@ -273,7 +273,7 @@ namespace IndustrialPark.ArchiveEditors
                 DialogResult = DialogResult.None;
                 return;
             }
-            if (state.IsCustomType && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
+            if (state.IsCustomType && !AssetTypeCodeValidator.IsValidCustomTypeCode(customTypeText.Text))
             {
                 MessageBox.Show(ModalOwnerResolver.Resolve(this), "Enter a custom asset type code of 1 to 4 single byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
