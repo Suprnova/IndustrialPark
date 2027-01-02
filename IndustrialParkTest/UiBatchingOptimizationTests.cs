@@ -19,20 +19,19 @@ namespace IndustrialParkTest;
 [Collection("Asset reference display")]
 public class UiBatchingOptimizationTests
 {
-    private static List<Asset> CreateTestAssets(int count)
+    private static List<AssetHost> CreateTestHosts(int count)
     {
-        var assets = new List<Asset>(count);
+        var hosts = new List<AssetHost>(count);
         for (int i = 0; i < count; i++)
-            assets.Add(new DynaEnemyIN2Rat($"trig_batch_{i}", new Vector3(i, 0f, 0f)));
-        return assets;
+            hosts.Add(WaveCTestFixtures.CreateSimpleObjectHost($"trig_batch_{i}", new Vector3(i, 0f, 0f)));
+        return hosts;
     }
 
     [Fact]
     public void AssetSelectionManager_SetSelected_FiresSelectionChangedOncePerBatch()
     {
         var manager = new AssetSelectionManager();
-        var assets = CreateTestAssets(200);
-        var hosts = assets.Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)).ToList();
+        var hosts = CreateTestHosts(200);
         int notifications = 0;
         manager.SelectionChanged += () => notifications++;
 
@@ -40,7 +39,7 @@ public class UiBatchingOptimizationTests
 
         Assert.Equal(1, notifications);
         Assert.Equal(200, manager.SelectedAssetCount);
-        Assert.All(assets, a => Assert.True(a.isSelected));
+        Assert.All(hosts, h => Assert.True(h.IsSelected));
 
         // Selecting the exact same set again should be a no-op
         manager.SetSelected(hosts);
@@ -52,16 +51,15 @@ public class UiBatchingOptimizationTests
         manager.SetSelected(subset);
         Assert.Equal(2, notifications);
         Assert.Equal(50, manager.SelectedAssetCount);
-        Assert.All(assets.Take(50), a => Assert.True(a.isSelected));
-        Assert.All(assets.Skip(50), a => Assert.False(a.isSelected));
+        Assert.All(hosts.Take(50), h => Assert.True(h.IsSelected));
+        Assert.All(hosts.Skip(50), h => Assert.False(h.IsSelected));
     }
 
     [Fact]
     public void AssetSelectionManager_UnselectAndUnselectAll_FireOncePerBatch()
     {
         var manager = new AssetSelectionManager();
-        var assets = CreateTestAssets(100);
-        var hosts = assets.Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)).ToList();
+        var hosts = CreateTestHosts(100);
         manager.SetSelected(hosts);
 
         int notifications = 0;
@@ -78,7 +76,7 @@ public class UiBatchingOptimizationTests
         manager.UnselectAll();
         Assert.Equal(2, notifications);
         Assert.Equal(0, manager.SelectedAssetCount);
-        Assert.All(assets, a => Assert.False(a.isSelected));
+        Assert.All(hosts, h => Assert.False(h.IsSelected));
 
         // UnselectAll on empty selection should not fire
         manager.UnselectAll();
@@ -143,9 +141,9 @@ public class UiBatchingOptimizationTests
                     archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
                 };
                 _ = archiveEditor.Handle;
-                var asset = new DynaEnemyIN2Rat("trig_old_name", Vector3.Zero);
-                archiveEditor.archive.AddNewAsset(asset, archiveEditor.archive.AddLayer());
-                var host = archiveEditor.archive.GetHost(asset.assetID);
+                var host = archiveEditor.archive.AddNewAssetHost(
+                    WaveCTestFixtures.CreateSimpleObjectHost("trig_old_name", Vector3.Zero),
+                    archiveEditor.archive.AddLayer());
                 manager.ArchiveEditors.Add(archiveEditor);
 
                 var beforeRename = LinkEditor.GetAutocompleteSources();
@@ -249,10 +247,7 @@ public class UiBatchingOptimizationTests
     [Fact]
     public void ArchiveEditorManager_PlaceTemplatesAt_DelegatesFullBatchAndClearsNonTargetEditorsOnly()
     {
-        var placedHost = Archive.CreateAssetHostForStorage(
-            new DynaEnemyIN2Rat("BATCH_PLACED_01", Vector3.Zero),
-            GameVersion.BFBB,
-            Platform.GameCube);
+        var placedHost = WaveCTestFixtures.CreateSimpleObjectHost("BATCH_PLACED_01", Vector3.Zero);
 
         var target = new FakeBatchEditor { ResultToReturn = [placedHost] };
         var otherLoaded = new FakeBatchEditor { HasArchive = true };
@@ -296,11 +291,11 @@ public class UiBatchingOptimizationTests
             Program.UndoBuffer = new UndoBuffer();
             ArchiveEditor.AlwaysListAllAssets = true;
 
-            var trigTemplate = new DynaEnemyIN2Rat("USER_TEMPLATE_TRIG", Vector3.Zero);
-            trigTemplate.SetGame(GameVersion.BFBB);
+            var simpTemplateHost = WaveCTestFixtures.CreateSimpleObjectHost("USER_TEMPLATE_TRIG", Vector3.Zero);
+            Assert.Null(ArchiveEditor.GetAssetTypeWarning(GameVersion.BFBB, [simpTemplateHost.AssetKind]));
             string userTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetHostsToClipboard(
-                    [AssetHost.FromLegacy(trigTemplate, Platform.GameCube)],
+                    [simpTemplateHost],
                     Platform.GameCube,
                     (_, d) => d),
                 Formatting.None);
@@ -324,8 +319,7 @@ public class UiBatchingOptimizationTests
                 var existingHosts = new List<AssetHost>(existingRowCount);
                 for (int i = 0; i < existingRowCount; i++)
                 {
-                    var asset = new DynaEnemyIN2Rat($"existing_trig_{i:D4}", new Vector3(i, 0f, 0f));
-                    existingHosts.Add(Archive.CreateAssetHostForStorage(asset, GameVersion.BFBB, Platform.GameCube));
+                    existingHosts.Add(WaveCTestFixtures.CreateSimpleObjectHost($"existing_trig_{i:D4}", new Vector3(i, 0f, 0f)));
                 }
                 targetEditor.archive.AddMultipleAssetHosts(existingHosts, targetLayer, overwrite: false);
                 targetEditor.PopulateLayerComboBox();
@@ -334,12 +328,13 @@ public class UiBatchingOptimizationTests
                 EnableActiveSort(targetEditor, column: 0);
 
                 int otherLayer = otherEditor.archive.AddLayer();
-                var otherAsset = new DynaEnemyIN2Rat("other_editor_trig", Vector3.Zero);
-                otherEditor.archive.AddNewAsset(otherAsset, otherLayer);
+                var otherHost = otherEditor.archive.AddNewAssetHost(
+                    WaveCTestFixtures.CreateSimpleObjectHost("other_editor_trig", Vector3.Zero),
+                    otherLayer);
                 otherEditor.PopulateLayerComboBox();
                 otherEditor.SelectedLayerIndex = otherLayer;
                 otherEditor.PopulateAssetListAndComboBox();
-                otherEditor.SetSelectedHosts([otherEditor.archive.GetHost(otherAsset.assetID)]);
+                otherEditor.SetSelectedHosts([otherHost]);
                 Assert.True(otherEditor.HasSelectedAssets);
 
                 int transactionBeginCount = 0;
@@ -351,6 +346,8 @@ public class UiBatchingOptimizationTests
                 targetEditor.TransactionEnd += () => Program.UndoBuffer.EndTransaction(targetEditor);
                 targetEditor.archive.Subscriber.SetupUndoBuffer(targetEditor, WinFormsArchiveHost.Instance.Undo);
 
+                targetEditor.ShowPlacementErrorOverride = (message, title) =>
+                    throw new InvalidOperationException($"Unexpected placement error dialog ({title}): {message}");
                 targetEditor.ClipboardAndTemplateCoordinatorOverride = new AssetClipboardAndTemplateCoordinator(
                     getClipboardText: () => string.Empty,
                     setClipboardText: _ => { },
@@ -416,11 +413,10 @@ public class UiBatchingOptimizationTests
             Program.ArchiveManager = manager;
             Program.UndoBuffer = new UndoBuffer();
 
-            var trigTemplate = new DynaEnemyIN2Rat("DECLINE_TRIG", Vector3.Zero);
-            trigTemplate.SetGame(GameVersion.BFBB);
+            var simpTemplateHost = WaveCTestFixtures.CreateSimpleObjectHost("DECLINE_TRIG", Vector3.Zero);
             string validTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetHostsToClipboard(
-                    [AssetHost.FromLegacy(trigTemplate, Platform.GameCube)],
+                    [simpTemplateHost],
                     Platform.GameCube,
                     (_, d) => d),
                 Formatting.None);
@@ -517,11 +513,10 @@ public class UiBatchingOptimizationTests
         int existingRowCount = 1000,
         int placementCount = 100)
     {
-        var templateAsset = new DynaEnemyIN2Rat("BENCH_TEMPLATE_TRIG", Vector3.Zero);
-        templateAsset.SetGame(GameVersion.BFBB);
+        var templateHost = WaveCTestFixtures.CreateSimpleObjectHost("BENCH_TEMPLATE_TRIG", Vector3.Zero);
         string templateJson = JsonConvert.SerializeObject(
             AssetService.AssetHostsToClipboard(
-                [AssetHost.FromLegacy(templateAsset, Platform.GameCube)],
+                [templateHost],
                 Platform.GameCube,
                 (_, d) => d),
             Formatting.None);
@@ -664,7 +659,10 @@ public class UiBatchingOptimizationTests
         {
             try { action(); }
             catch (Exception exception) { failure = exception; }
-        });
+        })
+        {
+            IsBackground = true,
+        };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "UI batching optimization test did not complete.");
