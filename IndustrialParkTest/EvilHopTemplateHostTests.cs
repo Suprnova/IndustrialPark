@@ -346,8 +346,14 @@ public class EvilHopTemplateHostTests
 
     [Theory]
     [InlineData(AssetType.AnimationList, GameVersion.BFBB)]
+    [InlineData(AssetType.Fly, GameVersion.BFBB)]
     [InlineData(AssetType.Gust, GameVersion.Incredibles)]
+    [InlineData(AssetType.PickupTypes, GameVersion.Incredibles)]
+    [InlineData(AssetType.ProgressScript, GameVersion.BFBB)]
+    [InlineData(AssetType.Script, GameVersion.BFBB)]
+    [InlineData(AssetType.SoundGroup, GameVersion.Incredibles)]
     [InlineData(AssetType.SurfaceMapper, GameVersion.BFBB)]
+    [InlineData(AssetType.Text, GameVersion.BFBB)]
     [InlineData(AssetType.ThrowableTable, GameVersion.Incredibles)]
     public void RetiredLegacyAssetTypes_FallBackToAssetGenericWithNotImplemented(
         AssetType assetType,

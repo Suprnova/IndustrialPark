@@ -515,12 +515,12 @@ public class EvilHopCodecParityTests
     {
         var game = GameVersion.TSSM;
         var platform = Platform.GameCube;
-        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Script, game, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Fog, game, platform);
         byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
         AssetRecord record = CreateAssetRecordForIndustrialPark(
             fixture.Name,
             fixture.Id.Value,
-            AssetType.Script,
+            AssetType.Fog,
             dynamicKind: null,
             evilHopBytes,
             game,
