@@ -217,8 +217,8 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
 
         // Verify the mutation made to the cached promoted host persisted on save.
         using var reloaded = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 303);
-        var reloadedFog = Assert.IsType<FogAsset>(reloaded.GetAssetHost(counterById.assetID).EvilHopAsset);
-        Assert.Equal(12.25f, reloadedFog.StartDistance);
+        var reloadedSimp = Assert.IsType<SimpleObjectAsset>(reloaded.GetAssetHost(counterById.assetID).EvilHopAsset);
+        Assert.Equal(12.25f, reloadedSimp.Position.X);
     }
 
     private static void WriteSyntheticHip(

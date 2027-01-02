@@ -645,7 +645,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Contains("MorphTarget", report);
         Assert.Contains("EVIL_LINKER_CCRV: 1 links", report);
         Assert.Contains("Enable => SceneBegin => EVIL_TARGET_MORP", report);
-        Assert.Contains("LEGACY_LINKER_FOG: 1 links", report);
+        Assert.Contains("LEGACY_LINKER_SIMP: 1 links", report);
         Assert.Contains("Run => SceneBegin => EVIL_TARGET_MORP", report);
     }
 

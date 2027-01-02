@@ -178,10 +178,11 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
         Assert.True(EvilHopHostLookups.TryGetMarkerPosition(teleHost, evilMarker.Id.Value, out var resolvedMarkerPos));
         Assert.Equal(new NumVector3(4f, 5f, 6f), resolvedMarkerPos);
 
-        // Mutating via EvilHopHostLookups writes through to the underlying EvilHop MarkerAsset.
+        // Mutating via EvilHopHostLookups writes through to the underlying EvilHop MarkerAsset without firing AssetPropertyChanged.
         Assert.True(EvilHopHostLookups.TrySetMarkerPosition(teleHost, evilMarker.Id.Value, new NumVector3(100f, 200f, 300f)));
         Assert.Equal(new NumVector3(100f, 200f, 300f), evilMarker.Position);
-        Assert.True(markerNotified >= 1);
+        Assert.True(markerHost.IsInvisible);
+        Assert.Equal(0, markerNotified);
 
         // Incredibles: SoundEffectDynamicAsset -> EvilHop SoundGroupAsset.
         var incArchive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube, subscriptions: true);

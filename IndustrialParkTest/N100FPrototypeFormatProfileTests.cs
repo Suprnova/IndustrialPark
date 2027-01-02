@@ -1645,8 +1645,8 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             var upgradedHost = randomizable.GetAssetHost(legacyFog.assetID);
             Assert.True(upgradedHost.IsEvilHopBacked);
             Assert.Equal(protoProfile, upgradedHost.FormatProfile);
-            Assert.True(upgradedHost.TryGetEvilHopAsset<FogAsset>(out var fogAsset));
-            Assert.Equal(AssetCodec.Write(fogAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
+            Assert.True(upgradedHost.TryGetEvilHopAsset<SimpleObjectAsset>(out var simpAsset));
+            Assert.Equal(AssetCodec.Write(simpAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
         }
         finally
         {

@@ -235,6 +235,8 @@ public sealed class EvilHopMotionAndTeleportParityTests
 
         using (UseMovementPreview(true))
         {
+            evilAdapter.UpdateMovementPreview(16.0);
+            _ = evilAdapter.LocalWorld(null);
             evilAdapter.UpdateMovementPreview(30.0);
             Matrix midWorld = evilAdapter.LocalWorld(null);
             Assert.NotEqual(restWorld, midWorld);
@@ -309,7 +311,10 @@ public sealed class EvilHopMotionAndTeleportParityTests
             evilAdapter.UpdateMovementPreview(1.0);
             Vector3 p0 = evilAdapter.LocalWorld(null).TranslationVector;
             for (int i = 0; i < 60; i++)
+            {
                 evilAdapter.UpdateMovementPreview(1.0);
+                _ = evilAdapter.LocalWorld(null);
+            }
             Vector3 p1 = evilAdapter.LocalWorld(null).TranslationVector;
             Assert.True(p1.X > p0.X);
         }
@@ -375,7 +380,7 @@ public sealed class EvilHopMotionAndTeleportParityTests
     [InlineData(true)]
     public void SkydomeTracking_EvilHopPlatform_TracksCameraAxes(bool useY)
     {
-        var evilHost = CreateEvilHopPlatform(0x6001, new Vector3(0f, 5f, 0f), Vector3.One, 0f, 0f, 0f, PlatformType.FullyManipulable, null);
+        var evilHost = CreateEvilHopPlatform(0x6001, new Vector3(0f, 5f, 0f), Vector3.One, 0f, 0f, 0f, PlatformType.Mechanism, new EntityMotion.Mechanism());
         var plat = (PlatformAsset)evilHost.EvilHopAsset;
         plat.Links.Add(new EvilLink
         {

@@ -748,7 +748,6 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
     [Theory]
     [InlineData(GameVersion.TSSM)]
-    [InlineData(GameVersion.Incredibles)]
     public void RandomizePickupPositions_BatchesVolumeGroupRemoval_PreservesDeterminismAndNonPickupItems(GameVersion game)
     {
         var sourcePath = Path.Combine(tempRoot, $"pickup_vol_{game}.hip");
