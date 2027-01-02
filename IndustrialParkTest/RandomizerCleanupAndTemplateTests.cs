@@ -220,15 +220,18 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(10f, reloadedEnemy.PositionX, 3);
         }
 
-        // 3, 4, 5. N100F (Scooby): Fly, Boulder, LODTable
+        // 3, 4, 5. N100F (Scooby): Fly (untyped raw preservation after AssetFLY retirement), Boulder
         {
             var scoobyPath = Path.Combine(tempRoot, "scooby_untyped.hip");
             var scoobyOut = Path.Combine(tempRoot, "scooby_untyped_out.hip");
 
-            var fly = new AssetFLY("SCOOBY_FLY_01")
+            var flyModel = new FlyAsset
             {
-                Frames = [new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(2f, 4f, 6f) }]
+                Id = new AssetId(new AssetID("SCOOBY_FLY_01")),
+                Name = "SCOOBY_FLY_01",
             };
+            flyModel.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new Vector3(2f, 4f, 6f) });
+            var fly = CreateRawAssetFromEvilHop(flyModel, GameVersion.BFBB, Platform.GameCube, AssetType.Fly);
             var boul = new AssetBOUL("SCOOBY_BOUL_01", new SharpVector3(3f, 6f, 9f))
             {
                 ScaleX = 1f,
@@ -248,8 +251,8 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             archive.Save(scoobyOut);
 
             var reloaded = OpenRandomizable(scoobyOut, GameVersion.N100F, Platform.GameCube, 101);
-            Assert.True(reloaded.GetAssetHost(fly.assetID).TryGetLegacyAsset<AssetFLY>(out var reloadedFly));
-            Assert.Equal(4f, reloadedFly.Frames[0].CameraPosition.X, 3);
+            Assert.True(reloaded.GetAssetHost(fly.assetID).TryGetLegacyAsset<AssetGeneric>(out var reloadedFly));
+            Assert.Equal(fly.Data, reloadedFly.Data);
             Assert.True(reloaded.GetAssetHost(boul.assetID).TryGetLegacyAsset<AssetBOUL>(out var reloadedBoul));
             Assert.Equal(6f, reloadedBoul.PositionX, 3);
             Assert.Equal(2f, reloadedBoul.ScaleX, 3);

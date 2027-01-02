@@ -91,14 +91,6 @@ public sealed class AssetEditorHostMigrationTests
                 Platform.GameCube);
             using (var editor = AssetEditorFactory.CreateAssetEditor(evilMarkerHost, null))
                 Assert.IsType<InternalAssetEditor>(editor);
-
-            var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = "Legacy" };
-            using (var editor = AssetEditorFactory.CreateAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube), null))
-                Assert.IsType<InternalTextEditor>(editor);
-
-            var legacyFly = new AssetFLY("LEGACY_FLY");
-            using (var editor = AssetEditorFactory.CreateAssetEditor(AssetHost.FromLegacy(legacyFly, Platform.GameCube), null))
-                Assert.IsType<InternalFlyEditor>(editor);
         });
     }
 
@@ -805,13 +797,12 @@ public sealed class AssetEditorHostMigrationTests
         Assert.Equal([0x90000001u, 0x90000002u], AssetEditorActionCoordinator.GetAddSelectedItems(ringControlHost));
         Assert.Equal(1, ringControlNotifies);
 
-        // 10. Legacy IAssetAddSelected fallback & unsupported EvilHop host
-        var legacySgrp = new AssetSGRP("LEGACY_SGRP") { Entries = [] };
-        var legacySgrpHost = AssetHost.FromLegacy(legacySgrp, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacySgrpHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(legacySgrpHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(legacySgrpHost, [0xA0000001u]));
-        Assert.Equal([0xA0000001u], AssetEditorActionCoordinator.GetAddSelectedItems(legacySgrpHost));
+        // 10. EvilHop SoundGroupAsset IAssetAddSelected support
+        var evilSgrpHost = WaveBTestFixtures.CreateSoundGroupHost("EVIL_SGRP");
+        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(evilSgrpHost));
+        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(evilSgrpHost));
+        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(evilSgrpHost, [0xA0000001u]));
+        Assert.Equal([0xA0000001u], AssetEditorActionCoordinator.GetAddSelectedItems(evilSgrpHost));
 
         var timerHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x78000010u), Name = "EVIL_TIMR" }, GameVersion.BFBB, Platform.GameCube);
         Assert.False(AssetEditorActionCoordinator.CanSetupAddSelected(timerHost));

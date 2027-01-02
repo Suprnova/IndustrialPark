@@ -17,15 +17,10 @@ namespace IndustrialPark.ArchiveEditors
         internal bool IsRecording => sessionController.IsRecording;
         internal void SetSessionState(bool playing, bool recording) => sessionController.SetState(playing, recording);
 
-        public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive)
-            : this(ResolveAssetHost(asset, archive), archive)
-        {
-        }
-
         public InternalFlyEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
         {
-            if (this.assetHost.EvilHopAsset is not FlyAsset && this.asset is not AssetFLY)
-                throw new ArgumentException("InternalFlyEditor requires a FlyAsset or AssetFLY host.", nameof(assetHost));
+            if (this.assetHost.EvilHopAsset is not FlyAsset)
+                throw new ArgumentException("InternalFlyEditor requires a FlyAsset host.", nameof(assetHost));
 
             InitializeComponent();
             Lifecycle.OnConfirmedClose(() => Program.Renderer?.StopFly(this));
@@ -58,7 +53,7 @@ namespace IndustrialPark.ArchiveEditors
             FlyFrameHostCodec.ToFlyKeys(frames);
 
         internal FlyFrame[] GetFrames() =>
-            FlyFrameHostCodec.GetFrames(assetHost, base.asset);
+            FlyFrameHostCodec.GetFrames(assetHost);
 
         internal void SaveFrames(IEnumerable<FlyFrame> frames, bool renumber = true)
         {
@@ -68,8 +63,8 @@ namespace IndustrialPark.ArchiveEditors
             suppressHostRefresh = true;
             try
             {
-                FlyFrameHostCodec.WriteFramesToHost(entries, assetHost, base.asset);
-                FlyFrameHostCodec.NotifyHostChanged(assetHost, base.asset);
+                FlyFrameHostCodec.WriteFramesToHost(entries, assetHost);
+                FlyFrameHostCodec.NotifyHostChanged(assetHost);
             }
             finally
             {
@@ -79,8 +74,8 @@ namespace IndustrialPark.ArchiveEditors
 
         internal int EditorFrameCount => listBoxFlyEntries.Items.Count + playbackController.BufferedRecordingCount;
 
-        internal static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset) =>
-            FlyFrameHostCodec.WriteFramesToHost(entries, assetHost, legacyAsset);
+        internal static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost) =>
+            FlyFrameHostCodec.WriteFramesToHost(entries, assetHost);
 
         private void SyncListBoxFramesToHost()
         {
@@ -92,7 +87,7 @@ namespace IndustrialPark.ArchiveEditors
             suppressHostRefresh = true;
             try
             {
-                FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, base.asset, playbackController);
+                FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, playbackController);
             }
             finally
             {
@@ -103,9 +98,8 @@ namespace IndustrialPark.ArchiveEditors
         internal static void SyncFramesToHost(
             IList<FlyFrame> entries,
             AssetHost assetHost,
-            IndustrialPark.Assets.Asset legacyAsset,
             FlyPlaybackController playbackController) =>
-            FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, legacyAsset, playbackController);
+            FlyFrameHostCodec.SyncFramesToHost(entries, assetHost, playbackController);
 
         protected override void OnAssetReplaced()
         {

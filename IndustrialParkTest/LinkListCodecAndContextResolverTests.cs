@@ -376,23 +376,6 @@ public sealed class LinkListCodecAndContextResolverTests
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Progress, 0x50000002u, IsBigEndian: true), hostEvilProgressEvents);
 
-        // AssetHost wrapping legacy AssetSCRP and AssetPGRS
-        var legacyRotuScrp = new AssetSCRP("LEGACY_ROTU_SCRP") { assetID = 0x50000003u };
-        legacyRotuScrp.SetGame(GameVersion.ROTU);
-        var legacyRotuScrpHost = AssetHost.FromLegacy(legacyRotuScrp, Platform.GameCube);
-        LinkEditContext hostLegacyScrpTimed = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyRotuScrpHost, new NamedPropertyDescriptor(nameof(AssetSCRP.TimedLinks))),
-            null);
-        Assert.Equal(new LinkEditContext(GameVersion.ROTU, LinkType.TimedRotu, 0x50000003u, IsBigEndian: true), hostLegacyScrpTimed);
-
-        var legacyPgrs = new AssetPGRS("LEGACY_PGRS") { assetID = 0x50000004u };
-        legacyPgrs.SetGame(GameVersion.Incredibles);
-        var legacyPgrsHost = AssetHost.FromLegacy(legacyPgrs, Platform.PlayStation2);
-        LinkEditContext hostLegacyPgrsProgress = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyPgrsHost, new NamedPropertyDescriptor(nameof(AssetPGRS.ProgressLinks))),
-            null);
-        Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Progress, 0x50000004u, IsBigEndian: false), hostLegacyPgrsProgress);
-
         // Direct EvilHop assets (without AssetHost)
         LinkEditContext directEvilScript = LinkEditContextResolver.ResolveLinkContext(
             new StubTypeDescriptorContext(rotuEvilScript, new NamedPropertyDescriptor(nameof(ScriptAsset.Events))),
@@ -416,23 +399,6 @@ public sealed class LinkListCodecAndContextResolverTests
         Assert.Equal(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0x50000005u, IsBigEndian: false), directEvilBase);
 
         // Direct legacy assets (without AssetHost)
-        LinkEditContext directLegacyRotuScrp = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyRotuScrp, new NamedPropertyDescriptor(nameof(AssetSCRP.TimedLinks))),
-            null);
-        Assert.Equal(new LinkEditContext(GameVersion.ROTU, LinkType.TimedRotu, 0x50000003u, IsBigEndian: false), directLegacyRotuScrp);
-
-        var legacyBfbbScrp = new AssetSCRP("LEGACY_BFBB_SCRP") { assetID = 0x50000006u };
-        legacyBfbbScrp.SetGame(GameVersion.BFBB);
-        LinkEditContext directLegacyBfbbScrp = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyBfbbScrp, new NamedPropertyDescriptor(nameof(AssetSCRP.TimedLinks))),
-            null);
-        Assert.Equal(new LinkEditContext(GameVersion.BFBB, LinkType.Timed, 0x50000006u, IsBigEndian: false), directLegacyBfbbScrp);
-
-        LinkEditContext directLegacyPgrs = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyPgrs, new NamedPropertyDescriptor(nameof(AssetPGRS.ProgressLinks))),
-            null);
-        Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Progress, 0x50000004u, IsBigEndian: false), directLegacyPgrs);
-
         var legacyFog = new AssetFOG("LEGACY_FOG") { assetID = 0x50000007u };
         legacyFog.SetGame(GameVersion.Incredibles);
         LinkEditContext directLegacyBase = LinkEditContextResolver.ResolveLinkContext(

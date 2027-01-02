@@ -428,32 +428,29 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
     }
 
     [Fact]
-    public void ScriptToTimerGroupConverter_DelegatesLegacyAssetScrpAndHandlesUnsupportedHosts()
+    public void ScriptToTimerGroupConverter_ConvertsEvilHopScriptAndHandlesUnsupportedHosts()
     {
-        var legacyScript = new AssetSCRP("LEGACY_SCRP")
+        var evilScript = new ScriptAsset
         {
-            TimedLinks =
-            [
-                new IpLink(GameVersion.BFBB)
-                {
-                    Time = 1.25f,
-                    EventSendID = (ushort)BFBBEvent.Visible,
-                    TargetAsset = 0x88880001u
-                }
-            ],
-            Links =
-            [
-                new IpLink(GameVersion.BFBB)
-                {
-                    EventReceiveID = (ushort)BFBBEvent.SceneBegin,
-                    EventSendID = (ushort)BFBBEvent.Run,
-                    TargetAsset = 0x88880002u
-                }
-            ]
+            Id = new AssetId(0x82000001u),
+            Name = "EVIL_SCRP",
+            ScaleFactor = 1.0f
         };
+        evilScript.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.25f,
+            WidgetId = new AssetId(0x88880001u),
+            ParamEvent = (uint)BFBBEvent.Visible
+        });
+        evilScript.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Run,
+            DestinationAssetId = new AssetId(0x88880002u)
+        });
 
-        var legacyHost = AssetHost.FromLegacy(legacyScript, Platform.GameCube);
-        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(legacyHost, Platform.GameCube, _ => false);
+        var scriptHost = AssetHost.FromEvilHop(evilScript, GameVersion.BFBB, Platform.GameCube);
+        var result = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(scriptHost, Platform.GameCube, _ => false);
 
         Assert.Equal(2, result.Count);
         var group = Assert.IsType<GroupAsset>(result[0].EvilHopAsset);
@@ -485,14 +482,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // Legacy hosts
         var legacyCamHost = AssetHost.FromLegacy(new AssetCAM("L_CAM", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var legacyScrpHost = AssetHost.FromLegacy(new AssetSCRP("L_SCRP"), Platform.GameCube);
+        var evilScrpHost = WaveBTestFixtures.CreateScriptHost("E_SCRP");
         var legacyFogHost = AssetHost.FromLegacy(new AssetFOG("L_FOG"), Platform.GameCube);
         var legacyMvptHost = AssetHost.FromLegacy(new AssetMVPT("L_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint), Platform.GameCube);
         var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var legacyTrigHost = AssetHost.FromLegacy(new AssetTRIG("L_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
 
         Assert.True(AssetEditorActionCoordinator.CanSetupCam(legacyCamHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupScrp(legacyScrpHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupScrp(evilScrpHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupFog(legacyFogHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyMvptHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacySimpHost));

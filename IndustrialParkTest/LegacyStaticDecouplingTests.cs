@@ -129,11 +129,10 @@ public class LegacyStaticDecouplingTests
         {
             archive.AddNewAssetHost(tpikHost, 0);
 
-            // Registered in SceneStateService.Default without writing AssetTPIK.tpikEntries
+            // Registered in SceneStateService.Default
             Assert.True(SceneStateService.Default.TryGetPickupType(initialHash, out var entry));
             Assert.Equal(initialModel, entry.ModelAssetId);
             Assert.Equal(initialPulse, entry.PulseModelAssetId);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(initialHash));
 
             // Render adapter and display metadata both resolve through SceneStateService.Default
             var referencedModels = new List<uint>();
@@ -155,7 +154,6 @@ public class LegacyStaticDecouplingTests
             Assert.True(SceneStateService.Default.TryGetPickupType(updatedHash, out var updatedEntry));
             Assert.Equal(updatedModel, updatedEntry.ModelAssetId);
             Assert.Equal(updatedPulse, updatedEntry.PulseModelAssetId);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(updatedHash));
 
             // Fallback when initialHash was removed, resolved when TypeHash switches to updatedHash
             Assert.Equal($"game_object:IN_pickup [0x{initialHash:X8}]", AssetHostDisplayMetadata.FormatInfo(inPickupHost, FormatId));
@@ -263,49 +261,5 @@ public class LegacyStaticDecouplingTests
         {
             AssetFactory.PersistentShinies = previous;
         }
-    }
-
-    [Fact]
-    public void LegacyAssetTPIK_RegisterGlobalEntriesAndDispose_SyncSceneStateServiceDefault()
-    {
-        const uint legacyHash = 0x7E200001u;
-        const uint legacyModel = 0x7E200002u;
-        const uint legacyPulse = 0x7E200003u;
-
-        var legacyTpik = new AssetTPIK("LEGACY_TPIK")
-        {
-            Entries =
-            [
-                new EntryTPIK
-                {
-                    PickupHash = legacyHash,
-                    Model = legacyModel,
-                    PulseModel = legacyPulse,
-                    ColorRed = 0.2f,
-                    ColorGreen = 0.4f,
-                    ColorBlue = 0.6f
-                }
-            ]
-        };
-
-        try
-        {
-            legacyTpik.RegisterGlobalEntries();
-
-            Assert.True(SceneStateService.Default.TryGetPickupType(legacyHash, out var entry));
-            Assert.Equal(legacyModel, entry.ModelAssetId);
-            Assert.Equal(legacyPulse, entry.PulseModelAssetId);
-            Assert.Equal(0.2f, entry.ColorRed);
-            Assert.Equal(0.4f, entry.ColorGreen);
-            Assert.Equal(0.6f, entry.ColorBlue);
-            Assert.True(AssetTPIK.tpikEntries.ContainsKey(legacyHash));
-        }
-        finally
-        {
-            legacyTpik.Dispose();
-        }
-
-        Assert.False(SceneStateService.Default.TryGetPickupType(legacyHash, out _));
-        Assert.False(AssetTPIK.tpikEntries.ContainsKey(legacyHash));
     }
 }

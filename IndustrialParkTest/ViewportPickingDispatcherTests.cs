@@ -173,50 +173,50 @@ public class ViewportPickingDispatcherTests
     }
 
     [Fact]
-    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetFOG_And_AssetSCRP()
+    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetFOG_And_AssetCSN()
     {
         var fog = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
         fog.assetID = 0x20000001u;
         fog.assetType = AssetType.Fog;
         fog.assetName = "TEST_FOG";
-        var scrp = (AssetSCRP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSCRP));
-        scrp.assetID = 0x20000002u;
-        scrp.assetType = AssetType.Script;
-        scrp.assetName = "TEST_SCRP";
+        var csn = (AssetCSN)RuntimeHelpers.GetUninitializedObject(typeof(AssetCSN));
+        csn.assetID = 0x20000002u;
+        csn.assetType = AssetType.Cutscene;
+        csn.assetName = "TEST_CSN";
 
         Assert.False(fog is IPositionableAsset);
-        Assert.False(scrp is IPositionableAsset);
+        Assert.False(csn is IPositionableAsset);
 
         AssetHost fogHost = AssetHost.FromLegacy(fog, Platform.GameCube);
-        AssetHost scrpHost = AssetHost.FromLegacy(scrp, Platform.GameCube);
+        AssetHost csnHost = AssetHost.FromLegacy(csn, Platform.GameCube);
 
         var distances = new Dictionary<uint, float?>
         {
             [fog.assetID] = 8.0f,
-            [scrp.assetID] = 3.5f
+            [csn.assetID] = 3.5f
         };
         var factory = new StubPickAdapterFactory(host =>
             new StubTargetPickAdapter(host.AssetID, host.LegacyAsset, distances[host.AssetID]));
         var assetRenderer = new AssetRenderer(new HeadlessRenderContext(), findWhoTargets: null, adapterFactory: factory);
         assetRenderer.AddHostToRenderable(fogHost);
-        assetRenderer.AddHostToRenderable(scrpHost);
+        assetRenderer.AddHostToRenderable(csnHost);
 
-        // Nearest is AssetSCRP
-        bool scrpHit = assetRenderer.TryGetClickedHost(
+        // Nearest is AssetCSN
+        bool csnHit = assetRenderer.TryGetClickedHost(
             null,
             new Ray(Vector3.Zero, Vector3.UnitZ),
             selectionFilter: null,
-            out uint scrpId,
-            out AssetHost scrpClickedHost,
-            out Asset scrpLegacy);
+            out uint csnId,
+            out AssetHost csnClickedHost,
+            out Asset csnLegacy);
 
-        Assert.True(scrpHit);
-        Assert.Equal(scrp.assetID, scrpId);
-        Assert.Null(scrpClickedHost);
-        Assert.Same(scrp, scrpLegacy);
+        Assert.True(csnHit);
+        Assert.Equal(csn.assetID, csnId);
+        Assert.Null(csnClickedHost);
+        Assert.Same(csn, csnLegacy);
 
-        // Removing SCRP leaves AssetFOG pickable
-        assetRenderer.RemoveHostFromRenderable(scrpHost);
+        // Removing CSN leaves AssetFOG pickable
+        assetRenderer.RemoveHostFromRenderable(csnHost);
         bool fogHit = assetRenderer.TryGetClickedHost(
             null,
             new Ray(Vector3.Zero, Vector3.UnitZ),

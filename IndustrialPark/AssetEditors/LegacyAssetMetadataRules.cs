@@ -131,19 +131,5 @@ internal static class LegacyAssetMetadataRules
         // AssetWithMotion
         registry.RegisterProperty(typeof(AssetWithMotion), nameof(AssetWithMotion.MotionDescriptor), new PropertyMetadataOverride { Category = "\tMotion", DisplayName = "Motion" });
         registry.RegisterProperty(typeof(AssetWithMotion), nameof(AssetWithMotion.Motion), new PropertyMetadataOverride { IsBrowsable = false });
-
-        // AssetSCRP & AssetPGRS
-        registry.RegisterProperty(typeof(AssetSCRP), nameof(AssetSCRP.TimedLinks), new PropertyMetadataOverride
-        {
-            Category = "Timed Script",
-            EditorType = typeof(LinkListEditor),
-            EditorBaseType = typeof(UITypeEditor)
-        });
-        registry.RegisterProperty(typeof(AssetPGRS), nameof(AssetPGRS.ProgressLinks), new PropertyMetadataOverride
-        {
-            Category = "Progress Script",
-            EditorType = typeof(LinkListEditor),
-            EditorBaseType = typeof(UITypeEditor)
-        });
     }
 }

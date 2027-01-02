@@ -426,12 +426,9 @@ public class ArchiveSnapshotReferenceIndexTests
             var rwModelReferencer = new AssetMODL("RW_MODEL_REFERENCER", CreateWorldPayloadWithTextureReference("rw_model_tex"));
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(rwModelReferencer, Platform.GameCube), 0);
 
-            // Legacy override with GetHierarchy: AssetTEXT
-            var textReferencer = new AssetTEXT("TEST_TEXT")
-            {
-                Text = "Hello {insert:TEXT_INSERT_TARGET} world"
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(textReferencer, Platform.GameCube), 0);
+            // EvilHop TextAsset with text markup reference
+            var textReferencer = WaveBTestFixtures.CreateTextHost("TEST_TEXT", "Hello {insert:TEXT_INSERT_TARGET} world");
+            otherArchive.AddNewAssetHost(textReferencer, 0);
 
             // Legacy override returning false: AssetANIM_V1
             var animV1 = CreateSyntheticAnimV1();
@@ -713,11 +710,8 @@ public class ArchiveSnapshotReferenceIndexTests
             var rwModelReferencer = new AssetMODL("RW_MODEL_REFERENCER", CreateWorldPayloadWithTextureReference("rw_model_tex"));
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(rwModelReferencer, Platform.GameCube), 0);
 
-            var textReferencer = new AssetTEXT("TEST_TEXT")
-            {
-                Text = "Hello {insert:TEXT_INSERT_TARGET} world"
-            };
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(textReferencer, Platform.GameCube), 0);
+            var textReferencer = WaveBTestFixtures.CreateTextHost("TEST_TEXT", "Hello {insert:TEXT_INSERT_TARGET} world");
+            otherArchive.AddNewAssetHost(textReferencer, 0);
 
             var animV1 = CreateSyntheticAnimV1();
             otherArchive.AddNewAssetHost(AssetHost.FromLegacy(animV1, Platform.GameCube), 0);

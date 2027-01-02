@@ -32,11 +32,6 @@ public static class ScriptToTimerGroupConverter
             timedLinks = LinkListCodec.ToIndustrialParkScriptLinks(evilScript.Events, host.Game, linkType, isBigEndian);
             normalLinks = LinkListCodec.ToIndustrialParkLinks(evilScript.Links, host.Game, LinkType.Normal, isBigEndian);
         }
-        else if (host.LegacyAsset is AssetSCRP legacyScript)
-        {
-            timedLinks = legacyScript.TimedLinks ?? [];
-            normalLinks = legacyScript.Links ?? [];
-        }
         else
         {
             return [];

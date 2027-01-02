@@ -60,16 +60,16 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor((AssetHost)null));
 
         var legacySound = new AssetSound("LEGACY_SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []);
-        var legacyText = new AssetTEXT("LEGACY_TEXT");
+        var legacyFog = new AssetFOG("LEGACY_FOG");
         var legacySfx3d = new AssetSFX("LEGACY_SFX_3D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = true };
         var legacySfx2d = new AssetSFX("LEGACY_SFX_2D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = false };
         var legacyJspInfo = new AssetJSP_INFO("LEGACY_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
 
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor(legacySound));
-        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(legacyText));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(legacyFog));
         Assert.True(InternalEditorActionHelper.CanDockAssetEditor(legacyJspInfo));
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacySound, Platform.GameCube)));
-        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube)));
+        Assert.True(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacyFog, Platform.GameCube)));
         Assert.True(InternalEditorActionHelper.CanDockAssetEditor(AssetHost.FromLegacy(legacyJspInfo, Platform.GameCube)));
 
         var evilTextHost = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x91000001u), Name = "EVIL_TEXT" }, GameVersion.BFBB, Platform.GameCube);
@@ -397,19 +397,19 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     [Fact]
     public void AssetEditorFactory_ResolvesAndMatchesEvilHopAndLegacyHosts()
     {
-        var legacyText = new AssetTEXT("LEGACY_TEXT");
-        var legacyHost1 = AssetHost.FromLegacy(legacyText, Platform.GameCube);
-        var legacyHost2 = AssetHost.FromLegacy(legacyText, Platform.GameCube);
-        var otherLegacyHost = AssetHost.FromLegacy(new AssetTEXT("OTHER_TEXT"), Platform.GameCube);
+        var legacyFog = new AssetFOG("LEGACY_FOG");
+        var legacyHost1 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
+        var legacyHost2 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
+        var otherLegacyHost = AssetHost.FromLegacy(new AssetFOG("OTHER_FOG"), Platform.GameCube);
 
         var evilText = new TextAsset { Id = new AssetId(0x92000001u), Name = "EVIL_TEXT" };
         var evilHost1 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
         var evilHost2 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
         var otherEvilHost = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x92000002u), Name = "OTHER_EVIL" }, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, legacyHost1));
-        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, legacyHost2));
-        Assert.False(AssetEditorFactory.MatchesHost(legacyHost1, legacyText, otherLegacyHost));
+        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyFog, legacyHost1));
+        Assert.True(AssetEditorFactory.MatchesHost(legacyHost1, legacyFog, legacyHost2));
+        Assert.False(AssetEditorFactory.MatchesHost(legacyHost1, legacyFog, otherLegacyHost));
 
         Assert.True(AssetEditorFactory.MatchesHost(evilHost1, null, evilHost1));
         Assert.True(AssetEditorFactory.MatchesHost(evilHost1, null, evilHost2));
@@ -417,8 +417,8 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.False(AssetEditorFactory.MatchesHost((InternalEditor)null, evilHost1));
         Assert.False(AssetEditorFactory.MatchesHost(evilHost1, null, null));
 
-        var resolvedFallback = AssetEditorFactory.ResolveHostForAsset(legacyText, _ => null);
-        Assert.Same(legacyText, resolvedFallback.LegacyAsset);
+        var resolvedFallback = AssetEditorFactory.ResolveHostForAsset(legacyFog, _ => null);
+        Assert.Same(legacyFog, resolvedFallback.LegacyAsset);
         Assert.Equal(Platform.GameCube, resolvedFallback.Platform);
 
         Assert.Throws<ArgumentNullException>((Action)(() => AssetEditorFactory.CreateAssetEditor(null, null)));
@@ -429,9 +429,9 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     {
         var evilA = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x93000001u), Name = "EVIL_A" }, GameVersion.BFBB, Platform.GameCube);
         var evilADup = AssetHost.FromEvilHop(evilA.EvilHopAsset, GameVersion.BFBB, Platform.GameCube);
-        var legacyText = new AssetTEXT("LEGACY_B");
-        var legacyB = AssetHost.FromLegacy(legacyText, Platform.GameCube);
-        var legacyBDup = AssetHost.FromLegacy(legacyText, Platform.GameCube);
+        var legacyFog = new AssetFOG("LEGACY_B");
+        var legacyB = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
+        var legacyBDup = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacySound = AssetHost.FromLegacy(new AssetSound("SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []), Platform.GameCube);
         var evilC = AssetHost.FromEvilHop(new MarkerAsset { Id = new AssetId(0x93000002u), Name = "EVIL_C" }, GameVersion.BFBB, Platform.GameCube);
 
@@ -840,22 +840,11 @@ public sealed class AssetEditorExtractedCoordinatorsTests
 
         bool evilNotified = false;
         evilHost.AssetPropertyChanged += _ => evilNotified = true;
-        FlyFrameHostCodec.SyncFramesToHost(prepared, evilHost, null, playback);
+        FlyFrameHostCodec.SyncFramesToHost(prepared, evilHost, playback);
         Assert.True(evilNotified);
         Assert.Equal(2, evilFly.Keys.Count);
         Assert.Equal(2, playback.IndexedFrameCount);
-        Assert.Equal(2, FlyFrameHostCodec.GetFrames(evilHost, null).Length);
-
-        // Legacy AssetFLY persistence + playback controller rebuild
-        var legacyFly = new AssetFLY("LEGACY_FLY");
-        var legacyHost = AssetHost.FromLegacy(legacyFly, Platform.GameCube);
-        bool legacyNotified = false;
-        legacyFly.PropertyChanged += _ => legacyNotified = true;
-
-        FlyFrameHostCodec.SyncFramesToHost(prepared, legacyHost, (LegacyAsset)legacyFly, playback);
-        Assert.True(legacyNotified);
-        Assert.Equal(2, legacyFly.Frames.Length);
-        Assert.Equal(2, FlyFrameHostCodec.GetFrames(legacyHost, (LegacyAsset)legacyFly).Length);
+        Assert.Equal(2, FlyFrameHostCodec.GetFrames(evilHost).Length);
     }
 
     [Fact]

@@ -62,11 +62,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             InnerRadius = 2f,
             OuterRadius = 8f
         };
-        var sgrp = new AssetSGRP("SGRP_01")
-        {
-            InnerRadius = 4f,
-            OuterRadius = 16f
-        };
+        var sgrpHost = WaveBTestFixtures.CreateSoundGroupHost("SGRP_01", 4f, 16f, game: GameVersion.Incredibles, platform: Platform.GameCube);
+        var sgrp = new AssetGeneric(sgrpHost.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube));
         var pkup = new AssetPKUP("PKUP_01", GameVersion.BFBB, new SharpVector3(5f, 10f, 15f), AssetTemplate.Shiny_Red);
         var simp = new AssetSIMP("SIMP_01", new SharpVector3(3f, 6f, 9f), AssetTemplate.Simple_Object)
         {
@@ -88,13 +85,12 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
                     Lod3Distance = 30f
                 }
             ]);
-        var fly = new AssetFLY("FLY_01")
-        {
-            Frames =
-            [
-                new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) }
-            ]
-        };
+        var flyHost = WaveBTestFixtures.CreateFlyHost(
+            "FLY_01",
+            [new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) }],
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var fly = new AssetGeneric(flyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube));
         var jsp = new AssetJSP("LEVEL_JSP", AssetType.JSP, BuildSyntheticClumpWithVerticesAndColors());
         var jspInfo = new AssetJSP_INFO("LEVEL_JSP_INFO", GameVersion.BFBB, Platform.GameCube)
         {
@@ -136,7 +132,9 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.Contains(AssetType.MovePoint, scalableTypes);
         Assert.Contains(AssetType.SoundFX, scalableTypes);
         Assert.Contains(AssetType.Boulder, scalableTypes);
-        Assert.Contains(AssetType.SoundGroup, scalableTypes);
+        // SoundGroup is Untyped in BFBB and raw-preserved as AssetGeneric after AssetSGRP retirement;
+        // EvilHop SoundGroupAsset scaling for supported games (TSSM/Incredibles) is verified in EvilHopScaleHandlerTests.
+        Assert.DoesNotContain(AssetType.SoundGroup, scalableTypes);
         Assert.Contains(AssetType.Pickup, scalableTypes);
         Assert.Contains(AssetType.SimpleObject, scalableTypes);
         Assert.Contains(AssetType.Camera, scalableTypes);
@@ -199,15 +197,14 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var savedFly = saved.OfType<FlyAsset>().Single(a => a.Id.Value == fly.assetID);
         Assert.Equal(new Vector3(2f, 4f, 6f), savedFly.Keys[0].Position);
 
-        // Verify Volume and SoundGroup (both Untyped in BFBB -> legacy) scaled and round-tripped too.
+        // Verify Volume scaled and SoundGroup (Untyped in BFBB, raw-preserved after AssetSGRP retirement) round-tripped too.
         var reopened = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 101);
         var savedVolu = Assert.IsType<AssetVOLU>(reopened.GetHost(volu.assetID).LegacyAsset);
         Assert.Equal(20f, (float)savedVolu.PositionX);
         Assert.Equal(40f, (float)savedVolu.PositionY);
         Assert.Equal(60f, (float)savedVolu.PositionZ);
-        var savedSgrp = Assert.IsType<AssetSGRP>(reopened.GetHost(sgrp.assetID).LegacyAsset);
-        Assert.Equal(8f, (float)savedSgrp.InnerRadius);
-        Assert.Equal(32f, (float)savedSgrp.OuterRadius);
+        var savedSgrp = Assert.IsType<AssetGeneric>(reopened.GetHost(sgrp.assetID).LegacyAsset);
+        Assert.Equal(sgrp.Data, savedSgrp.Data);
 
         // JSP payload vertices scaled by 2x.
         var savedJspBytes = ReadPayloadBytes(saved.Single(a => a.Id.Value == jsp.assetID));

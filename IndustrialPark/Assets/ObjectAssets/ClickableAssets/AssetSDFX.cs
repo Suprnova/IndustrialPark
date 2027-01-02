@@ -46,7 +46,7 @@ public class AssetSDFX : BaseAsset, IPositionableAsset, IAssetCopyPasteTransform
         null,
         "Play from Entity");
 
-    public Func<uint, AssetSGRP> GetSGRP;
+    public Func<uint, (float InnerRadius, float OuterRadius)?> GetSGRP;
 
     public AssetSDFX(string assetName, Vector3 position) : base(assetName, AssetType.SoundEffect, BaseAssetType.SDFX)
     {

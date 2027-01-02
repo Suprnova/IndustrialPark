@@ -37,7 +37,7 @@ public sealed class AssetHostTests
         Assert.Equal(new AssetKind(AssetType.Timer), host.AssetKind);
         Assert.True(host.TryGetEvilHopAsset<TimerAsset>(out var hostedTimer));
         Assert.Same(timer, hostedTimer);
-        Assert.False(host.TryGetLegacyAsset<AssetSCRP>(out _));
+        Assert.False(host.TryGetLegacyAsset<AssetFOG>(out _));
 
         var changedProperties = new List<string>();
         host.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
@@ -149,7 +149,7 @@ public sealed class AssetHostTests
     [Fact]
     public void FromLegacy_SyncsSelectionVisibilityAndMetadata()
     {
-        var legacy = new AssetSCRP("LEGACY_SCRIPT") { ScriptStartTime = 3.0f };
+        var legacy = new AssetFOG("LEGACY_FOG") { StartDistance = 3.0f };
         legacy.SetGame(GameVersion.BFBB);
 
         var host = AssetHost.FromLegacy(legacy, Platform.GameCube);
@@ -157,7 +157,7 @@ public sealed class AssetHostTests
         Assert.False(host.IsEvilHopBacked);
         Assert.True(host.IsTransitionalLegacyBacked);
         Assert.Equal(SupportState.Untyped, host.SupportState);
-        Assert.True(host.TryGetLegacyAsset<AssetSCRP>(out var hostedLegacy));
+        Assert.True(host.TryGetLegacyAsset<AssetFOG>(out var hostedLegacy));
         Assert.Same(legacy, hostedLegacy);
 
         var notified = new List<string>();
@@ -256,14 +256,14 @@ public sealed class AssetHostTests
     [Fact]
     public void Alignment_PreservedAcrossAssetServiceAndAssetHostRoundTrip()
     {
-        var legacyScript = new AssetSCRP("ALIGN_SCRIPT")
+        var legacyFog = new AssetFOG("ALIGN_FOG")
         {
-            ScriptStartTime = 5.5f,
+            StartDistance = 5.5f,
             alignment = 128
         };
-        legacyScript.SetGame(GameVersion.BFBB);
+        legacyFog.SetGame(GameVersion.BFBB);
 
-        var record = AssetService.BuildAssetRecord(legacyScript, Platform.GameCube);
+        var record = AssetService.BuildAssetRecord(legacyFog, Platform.GameCube);
         Assert.Equal(128, record.Alignment);
 
         var converted = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);

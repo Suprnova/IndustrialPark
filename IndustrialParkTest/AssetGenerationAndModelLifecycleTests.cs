@@ -185,8 +185,8 @@ public class ModelEditorLifecycleGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var initialAsset = new AssetTEXT("gen_test_text") { Text = "v1" };
-            var replacementAsset = new AssetTEXT("gen_test_text") { Text = "v2" };
+            var initialAsset = new AssetFOG("gen_test_fog") { StartDistance = 1f };
+            var replacementAsset = new AssetFOG("gen_test_fog") { StartDistance = 2f };
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new GenerationTestEditor(initialAsset, archiveEditor);
@@ -216,7 +216,7 @@ public class ModelEditorLifecycleGuardTests
                         return;
 
                     staleCallbackApplied = true;
-                    ((AssetTEXT)editor.GetAsset()).Text = value;
+                    ((AssetFOG)editor.GetAsset()).StartDistance = value.Length;
                 });
 
             Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
@@ -232,7 +232,7 @@ public class ModelEditorLifecycleGuardTests
             AsyncProgressResult<string> result = WaitWithDoEvents(runTask, TimeSpan.FromSeconds(5));
             Assert.True(result.Canceled);
             Assert.False(staleCallbackApplied);
-            Assert.Equal("v2", replacementAsset.Text);
+            Assert.Equal(2f, (float)replacementAsset.StartDistance);
 
             // Coordinator remains usable after SetAsset.
             AsyncProgressResult<string> followUp = WaitWithDoEvents(

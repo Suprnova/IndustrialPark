@@ -144,7 +144,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
         const uint missingSurfaceId = 0x7A00BEEFu;
         const uint missingLinkTargetId = 0x7A00CAFEu;
 
-        var archive = CreateHeadlessArchive(GameVersion.TSSM, Platform.GameCube);
+        var archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
         try
         {
             // Valid EvilHop asset with no warnings
@@ -158,11 +158,11 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
             };
             validPortal.Links.Add(new EvilLink
             {
-                SourceEvent = (short)TSSMEvent.SceneBegin,
-                DestinationEvent = (short)TSSMEvent.Enable,
+                SourceEvent = (short)IncrediblesEvent.SceneBegin,
+                DestinationEvent = (short)IncrediblesEvent.Enable,
                 DestinationAssetId = new AssetId(fallbackLinkTargetId)
             });
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(validPortal, GameVersion.TSSM, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(validPortal, GameVersion.Incredibles, Platform.GameCube), 0);
 
             // EvilHop PlatformAsset with broken ModelId, SurfaceId, broken Link target, and unknown event IDs
             var brokenPlat = new PlatformAsset
@@ -175,10 +175,10 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
             brokenPlat.Links.Add(new EvilLink
             {
                 SourceEvent = 9999,
-                DestinationEvent = 803,
+                DestinationEvent = 818,
                 DestinationAssetId = new AssetId(missingLinkTargetId)
             });
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenPlat, GameVersion.TSSM, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenPlat, GameVersion.Incredibles, Platform.GameCube), 0);
 
             // EvilHop TaskBoxDynamicAsset with required-zero TalkBoxId
             var zeroTaskBox = new TaskBoxDynamicAsset
@@ -186,7 +186,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
                 Id = new AssetId(0x7A000003u),
                 Name = "C_ZERO_TASKBOX"
             };
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(zeroTaskBox, GameVersion.TSSM, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(zeroTaskBox, GameVersion.Incredibles, Platform.GameCube), 0);
 
             // EvilHop ScriptAsset with invalid event ID and missing WidgetId
             var brokenScript = new ScriptAsset
@@ -198,9 +198,9 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
             {
                 Time = 0.5f,
                 WidgetId = new AssetId(missingLinkTargetId),
-                ParamEvent = 803u
+                ParamEvent = 818u
             });
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenScript, GameVersion.TSSM, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenScript, GameVersion.Incredibles, Platform.GameCube), 0);
 
             // EvilHop ProgressScriptAsset with invalid event ID (0)
             var brokenProgress = new ProgressScriptAsset
@@ -214,7 +214,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
                 WidgetId = new AssetId(existingPortalId),
                 ParamEvent = 0u
             });
-            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenProgress, GameVersion.TSSM, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(brokenProgress, GameVersion.Incredibles, Platform.GameCube), 0);
 
             var fallbackContext = new StubArchiveContext(fallbackLinkTargetId);
 
@@ -248,7 +248,7 @@ public sealed class EvilHopArchiveVerificationSnapshotTests
             Assert.Contains($"0x{missingSurfaceId:X8}", actual, StringComparison.Ordinal);
             Assert.Contains($"0x{missingLinkTargetId:X8}", actual, StringComparison.Ordinal);
             Assert.Contains("Link receives event of unknown type: 9999", actual, StringComparison.Ordinal);
-            Assert.Contains("Link sends event of unknown type: 803", actual, StringComparison.Ordinal);
+            Assert.Contains("Link sends event of unknown type: 818", actual, StringComparison.Ordinal);
             Assert.Contains("Link sends event of unknown type: 0", actual, StringComparison.Ordinal);
             Assert.Contains("TalkBoxId is 0", actual, StringComparison.Ordinal);
         }

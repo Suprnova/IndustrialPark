@@ -215,9 +215,9 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
 
         Assert.NotNull(legacySdfx.GetSGRP);
         var resolvedSgrp = legacySdfx.GetSGRP(evilSgrp.Id.Value);
-        Assert.NotNull(resolvedSgrp);
-        Assert.Equal(7.5f, (float)resolvedSgrp.InnerRadius);
-        Assert.Equal(42.25f, (float)resolvedSgrp.OuterRadius);
+        Assert.True(resolvedSgrp.HasValue);
+        Assert.Equal(7.5f, resolvedSgrp.Value.InnerRadius);
+        Assert.Equal(42.25f, resolvedSgrp.Value.OuterRadius);
     }
 
     // -------------------------------------------------------------------------

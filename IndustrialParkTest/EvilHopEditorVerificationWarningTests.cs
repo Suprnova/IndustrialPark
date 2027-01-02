@@ -120,7 +120,7 @@ public class EvilHopEditorVerificationWarningTests
 
         public NestedVerificationPoco Nested { get; set; }
         public List<NestedVerificationPoco> NestedList { get; set; }
-        public AssetTEXT NestedContainer { get; set; }
+        public AssetFOG NestedContainer { get; set; }
 
         public string WriteOnly { set { } }
         public AssetId this[int index] => new((uint)(0xDEAD0000u + index));
@@ -309,7 +309,7 @@ public class EvilHopEditorVerificationWarningTests
     public void AssetPropertyCollectionEditor_Helpers_SupportEvilHopPocosAndAssetIdArrays()
     {
         // ResolveGameVersion handles GenericAssetDataContainer, DynamicTypeDescriptor, EvilHop POCOs, and null
-        var legacy = new AssetSCRP("test_scrp");
+        var legacy = new AssetFOG("test_cntr");
         legacy.SetGame(GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));
@@ -421,6 +421,7 @@ public class EvilHopEditorVerificationWarningTests
         const uint missing4 = 0x50000040u;
         const uint missing5 = 0x50000050u;
         const uint missing6 = 0x50000060u;
+        const uint missingNestedContainerRef = 0x50000070u;
 
         var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
 
@@ -436,7 +437,7 @@ public class EvilHopEditorVerificationWarningTests
             RequiredLegacyList = [existingId, 0u],
             Nested = new NestedVerificationPoco { ChildRef = new AssetId(missing5), RequiredChildRef = AssetId.None },
             NestedList = [new NestedVerificationPoco { ChildRef = new AssetId(missing6), RequiredChildRef = new AssetId(existingId) }],
-            NestedContainer = new AssetTEXT("NESTED_TEXT") { Text = "Broken {i:MISSING_TEXT_REF}" },
+            NestedContainer = new AssetFOG("NESTED_CNTR") { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
         };
 
         var results = new List<string>();
@@ -451,7 +452,7 @@ public class EvilHopEditorVerificationWarningTests
         Assert.Contains(results, r => r.Contains($"0x{missing5:X8}") && r.Contains(nameof(NestedVerificationPoco.ChildRef)));
         Assert.Contains(results, r => r == $"{nameof(NestedVerificationPoco.RequiredChildRef)} is 0");
         Assert.Contains(results, r => r.Contains($"0x{missing6:X8}") && r.Contains(nameof(NestedVerificationPoco.ChildRef)));
-        Assert.Contains(results, r => r.Contains("MISSING_TEXT_REF"));
+        Assert.Contains(results, r => r.Contains($"0x{missingNestedContainerRef:X8}"));
 
         // Ignored and existing/optional-zero properties must not be reported
         Assert.DoesNotContain(results, r => r.Contains("0xBAD00001"));

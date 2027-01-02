@@ -9,15 +9,10 @@ namespace IndustrialPark.ArchiveEditors
     {
         private bool suppressTextChanged;
 
-        public InternalTextEditor(AssetTEXT asset, ArchiveEditor archive)
-            : this(ResolveAssetHost(asset, archive), archive)
-        {
-        }
-
         public InternalTextEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
         {
-            if (this.assetHost.EvilHopAsset is not TextAsset && this.asset is not AssetTEXT)
-                throw new ArgumentException("InternalTextEditor requires a TextAsset or AssetTEXT host.", nameof(assetHost));
+            if (this.assetHost.EvilHopAsset is not TextAsset)
+                throw new ArgumentException("InternalTextEditor requires a TextAsset host.", nameof(assetHost));
 
             InitializeComponent();
             SetTextBoxValue(GetText());
@@ -34,9 +29,6 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (assetHost?.EvilHopAsset is TextAsset evilText)
                 return evilText.Text ?? string.Empty;
-
-            if (base.asset is AssetTEXT legacyText)
-                return legacyText.Text ?? string.Empty;
 
             return string.Empty;
         }
@@ -55,24 +47,6 @@ namespace IndustrialPark.ArchiveEditors
                 try
                 {
                     assetHost.NotifyAssetChanged(true);
-                }
-                finally
-                {
-                    suppressTextChanged = false;
-                }
-                return;
-            }
-
-            if (base.asset is AssetTEXT legacyText)
-            {
-                if (legacyText.Text == newText)
-                    return;
-
-                legacyText.Text = newText;
-                suppressTextChanged = true;
-                try
-                {
-                    legacyText.InvokePropertyChanged(true);
                 }
                 finally
                 {

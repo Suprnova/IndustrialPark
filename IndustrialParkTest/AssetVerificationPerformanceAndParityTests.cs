@@ -89,7 +89,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
         public Collection<NestedNode> NestedCollection { get; set; }
         public IEnumerable NonGenericEnumerable => YieldMixedItems();
 
-        public AssetTEXT NestedContainer { get; set; }
+        public AssetFOG NestedContainer { get; set; }
 
         [IgnoreVerification]
         public AssetId IgnoredId { get; set; }
@@ -270,6 +270,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
         const uint missingNestedImm = 0x81000020u;
         const uint missingNestedCol = 0x81000021u;
         const uint missingMixedNonGen = 0x81000022u;
+        const uint missingNestedContainerRef = 0x81000023u;
 
         var sample = new ValueTypesAndCollectionsSample
         {
@@ -301,7 +302,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
             DefaultNestedImmutableArray = default,
             NestedCollection = [new NestedNode { NodeRef = new AssetId(missingNestedCol), RequiredNodeRef = new AssetId(existingId) }],
             MixedNonGenericMissingId = missingMixedNonGen,
-            NestedContainer = new AssetTEXT("SAMPLE_TEXT") { Text = "Ref {i:MISSING_SAMPLE_TEXT}" },
+            NestedContainer = new AssetFOG("SAMPLE_CNTR") { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
             IgnoredId = new AssetId(0xDEAD9999u),
         };
 
@@ -331,7 +332,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
         Assert.Contains(warnings, w => w.Contains($"0x{missingNestedImm:X8}") && w.Contains(nameof(NestedNode.NodeRef)));
         Assert.Contains(warnings, w => w.Contains($"0x{missingNestedCol:X8}") && w.Contains(nameof(NestedNode.NodeRef)));
         Assert.Contains(warnings, w => w.Contains($"0x{missingMixedNonGen:X8}") && w.Contains(nameof(ValueTypesAndCollectionsSample.NonGenericEnumerable)));
-        Assert.Contains(warnings, w => w.Contains("MISSING_SAMPLE_TEXT"));
+        Assert.Contains(warnings, w => w.Contains($"0x{missingNestedContainerRef:X8}"));
 
         Assert.DoesNotContain(warnings, w => w.Contains("0xDEAD0001"));
         Assert.DoesNotContain(warnings, w => w.Contains("0xDEAD9999"));

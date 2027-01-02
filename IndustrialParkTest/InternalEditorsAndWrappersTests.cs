@@ -286,7 +286,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTEXT("cancel_close_text") { Text = "initial" };
+            var asset = new AssetFOG("cancel_close_fog");
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new CancelableTestEditor(asset, archiveEditor);
 
@@ -379,9 +379,9 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var initialAsset = new AssetTEXT("header_guard_text") { Text = "v1" };
-            var reboundAsset = new AssetTEXT("header_guard_text") { Text = "v2" };
-            var editedHost = AssetHost.FromLegacy(new AssetTEXT("header_guard_text_edited"), Platform.GameCube);
+            var initialAsset = new AssetFOG("header_guard_fog");
+            var reboundAsset = new AssetFOG("header_guard_fog");
+            var editedHost = AssetHost.FromLegacy(new AssetFOG("header_guard_fog_edited"), Platform.GameCube);
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new BusyGuardTestEditor(initialAsset, archiveEditor);
@@ -561,7 +561,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTEXT("clipboard_guard_text") { Text = "hello" };
+            var asset = new AssetFOG("clipboard_guard_fog");
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new BusyGuardTestEditor(asset, archiveEditor);
 
@@ -758,17 +758,18 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTEXT("text_editor_test") { Text = "hello" };
+            var host = WaveBTestFixtures.CreateTextHost("text_editor_test", "hello");
+            var asset = Assert.IsType<EvilHop.Assets.TextAsset>(host.EvilHopAsset);
             int changedCount = 0;
             bool lastHard = false;
-            asset.PropertyChanged += hard =>
+            host.AssetPropertyChanged += hard =>
             {
                 changedCount++;
                 lastHard = hard;
             };
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
-            using var editor = new InternalTextEditor(asset, archiveEditor);
+            using var editor = new InternalTextEditor(host, archiveEditor);
             editor.Show();
             var textBox = GetPrivateField<RichTextBox>(editor, "richTextBoxAssetText");
 
@@ -789,9 +790,9 @@ public class InternalEditorsAndWrappersTests
             Assert.Equal(1, changedCount);
 
             // Replacing the asset via SetAsset should suppress TextChanged and not raise PropertyChanged on either asset.
-            var replacement = new AssetTEXT("text_editor_test") { Text = "replaced text" };
+            var replacement = WaveBTestFixtures.CreateTextHost("text_editor_test", "replaced text");
             int replacementChangedCount = 0;
-            replacement.PropertyChanged += _ => replacementChangedCount++;
+            replacement.AssetPropertyChanged += _ => replacementChangedCount++;
 
             editor.SetAsset(replacement);
             Assert.Equal("replaced text", textBox.Text);
@@ -996,9 +997,9 @@ public class InternalEditorsAndWrappersTests
             {
                 Program.Renderer = null;
 
-                var fly = new AssetFLY("fly_test");
+                var fly = WaveBTestFixtures.CreateFlyHost("fly_test");
                 int changedCount = 0;
-                fly.PropertyChanged += _ => changedCount++;
+                fly.AssetPropertyChanged += _ => changedCount++;
 
                 using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
                 using var editor = new InternalFlyEditor(fly, archiveEditor);

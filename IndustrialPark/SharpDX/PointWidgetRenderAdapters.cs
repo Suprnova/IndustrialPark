@@ -297,8 +297,8 @@ public sealed class SdfxRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     {
         Vector3 position = new Vector3(sdfx.PositionX, sdfx.PositionY, sdfx.PositionZ);
         var soundGroup = sdfx.GetSGRP?.Invoke(sdfx.SoundGroup);
-        innerRadius = soundGroup == null ? 1f : (float)soundGroup.InnerRadius;
-        outerRadius = soundGroup == null ? 1f : (float)soundGroup.OuterRadius;
+        innerRadius = soundGroup?.InnerRadius ?? 1f;
+        outerRadius = soundGroup?.OuterRadius ?? 1f;
         world = Matrix.Scaling(innerRadius * 2f) * Matrix.Translation(position);
         boundingSphere = new BoundingSphere(position, innerRadius);
         outerBoundingSphere = new BoundingSphere(position, outerRadius);

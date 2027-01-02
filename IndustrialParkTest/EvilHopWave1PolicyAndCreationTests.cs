@@ -396,13 +396,13 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         Assert.Null(triggerHost.LegacyAsset);
 
         // Passing legacy-wrapped opted-in assets directly to Archive.AddMultipleAssetHosts also upgrades them to EvilHop.
-        var legacyScript = new AssetSCRP("UPGRADED_LEGACY_SCRP") { ScriptStartTime = 12f };
-        legacyScript.SetGame(GameVersion.BFBB);
-        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacyScript, Platform.GameCube)], layer, overwrite: false);
+        var legacyFog = new AssetFOG("UPGRADED_LEGACY_FOG") { StartDistance = 12f };
+        legacyFog.SetGame(GameVersion.BFBB);
+        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacyFog, Platform.GameCube)], layer, overwrite: false);
         AssetHost upgraded = Assert.Single(upgradedHosts);
         Assert.True(upgraded.IsEvilHopBacked);
         Assert.Null(upgraded.LegacyAsset);
-        Assert.Equal(12f, Assert.IsType<ScriptAsset>(upgraded.EvilHopAsset).ScaleFactor);
+        Assert.Equal(12f, Assert.IsType<FogAsset>(upgraded.EvilHopAsset).StartDistance);
 
         // Save and reload the entire template archive to verify clean round-trip.
         string savedPath = Path.Combine(tempRoot, "wave1_templates.hip");
@@ -544,8 +544,6 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         uint testTpikHash = 0x71727374u;
         uint testTpikModel = 0x81828384u;
 
-        AssetTPIK.tpikEntries.Clear();
-        try
         {
             var archive = new Archive(
                 Platform.GameCube,
@@ -640,14 +638,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             Assert.Null(tpikHost.LegacyAsset);
             Assert.True(SceneStateService.Default.TryGetPickupType(testTpikHash, out PickupTypeRenderEntry registeredTpik));
             Assert.Equal(testTpikModel, registeredTpik.ModelAssetId);
-            Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
 
             incArchive.RemoveAsset(tpikHost.AssetID);
             Assert.False(SceneStateService.Default.TryGetPickupType(testTpikHash, out _));
-        }
-        finally
-        {
-            AssetTPIK.tpikEntries.Clear();
         }
     }
 

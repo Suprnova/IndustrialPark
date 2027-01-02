@@ -184,7 +184,7 @@ public class ModalOwnerAndSoundWarningTests
             using var hostForm = new Form();
             var tabControl = new TabControl();
             var tabPage = new TabPage("DockedEditor");
-            using var dockedEditor = new TestModalInternalEditor(new AssetTEXT("modal_owner_test"))
+            using var dockedEditor = new TestModalInternalEditor(new AssetFOG("modal_owner_test"))
             {
                 TopLevel = false,
                 FormBorderStyle = FormBorderStyle.None,

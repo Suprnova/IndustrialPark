@@ -1066,15 +1066,15 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         try
         {
             // Legacy asset added via Archive.AddNewAsset
-            var legacyScript = new AssetSCRP("PROTO_SCRIPT");
-            legacyScript.SetGame(GameVersion.N100F);
-            archive.AddNewAsset(legacyScript, 0);
+            var legacyCounter = new AssetFOG("PROTO_FOG");
+            legacyCounter.SetGame(GameVersion.N100F);
+            archive.AddNewAsset(legacyCounter, 0);
 
-            Assert.True(archive.TryGetHost(legacyScript.assetID, out var scriptHost));
-            Assert.Equal(profile, scriptHost.FormatProfile);
+            Assert.True(archive.TryGetHost(legacyCounter.assetID, out var counterHost));
+            Assert.Equal(profile, counterHost.FormatProfile);
 
             // Direct CreateAssetHostForStorage(Asset, GameVersion, Platform, FormatProfile)
-            var createdHost = Archive.CreateAssetHostForStorage(legacyScript, GameVersion.N100F, Platform.PlayStation2, profile);
+            var createdHost = Archive.CreateAssetHostForStorage(legacyCounter, GameVersion.N100F, Platform.PlayStation2, profile);
             Assert.Equal(profile, createdHost.FormatProfile);
 
             // ArchiveEditor.CreateGroupHost forwards archive.FormatProfile
@@ -1268,11 +1268,11 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(AssetCodec.Write(retailPlayer, protoProfile), pastedHost.ToAssetRecord().Data);
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
-            var legacyScript = new AssetSCRP("PASTED_LEGACY_SCRIPT");
-            legacyScript.SetGame(GameVersion.N100F);
-            archive.AddMultipleAssets([legacyScript], 0, overwrite: true);
-            Assert.True(archive.TryGetHost(legacyScript.assetID, out var pastedScriptHost));
-            Assert.Equal(protoProfile, pastedScriptHost.FormatProfile);
+            var legacyCounter = new AssetFOG("PASTED_LEGACY_FOG");
+            legacyCounter.SetGame(GameVersion.N100F);
+            archive.AddMultipleAssets([legacyCounter], 0, overwrite: true);
+            Assert.True(archive.TryGetHost(legacyCounter.assetID, out var pastedCounterHost));
+            Assert.Equal(protoProfile, pastedCounterHost.FormatProfile);
         }
         finally
         {
@@ -1389,9 +1389,9 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(protoProfile, hostContainer.FormatProfile);
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
-        var legacyScript = new AssetSCRP("BUILD_LEGACY_SCRIPT");
-        legacyScript.SetGame(GameVersion.N100F);
-        var legacyContainer = ArchiveService.BuildContainer(session, [legacyScript], layers);
+        var legacyCounter = new AssetFOG("BUILD_LEGACY_FOG");
+        legacyCounter.SetGame(GameVersion.N100F);
+        var legacyContainer = ArchiveService.BuildContainer(session, [legacyCounter], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
         Assert.All(legacyContainer.AssetHosts, h => Assert.Equal(protoProfile, h.FormatProfile));
 
@@ -1637,16 +1637,16 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(platProtoBytes, placedPlat.ToAssetRecord().Data);
 
             // 2. CreateAssetHost (exercised via GetAssetHost -> EnsurePreferredHost on a legacy-backed host) preserves FormatProfile.
-            var legacyScrp = new AssetSCRP("RANDO_LEGACY_SCRP");
-            legacyScrp.SetGame(GameVersion.N100F);
-            var legacyHost = AssetHost.FromLegacy(legacyScrp, Platform.PlayStation2, legacyScrp.alignment);
+            var legacyFog = new AssetFOG("RANDO_LEGACY_FOG");
+            legacyFog.SetGame(GameVersion.N100F);
+            var legacyHost = AssetHost.FromLegacy(legacyFog, Platform.PlayStation2, legacyFog.alignment);
             randomizable.AddNewAssetHost(legacyHost, -1);
 
-            var upgradedHost = randomizable.GetAssetHost(legacyScrp.assetID);
+            var upgradedHost = randomizable.GetAssetHost(legacyFog.assetID);
             Assert.True(upgradedHost.IsEvilHopBacked);
             Assert.Equal(protoProfile, upgradedHost.FormatProfile);
-            Assert.True(upgradedHost.TryGetEvilHopAsset<ScriptAsset>(out var scrpAsset));
-            Assert.Equal(AssetCodec.Write(scrpAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
+            Assert.True(upgradedHost.TryGetEvilHopAsset<FogAsset>(out var fogAsset));
+            Assert.Equal(AssetCodec.Write(fogAsset, protoProfile), upgradedHost.ToAssetRecord().Data);
         }
         finally
         {

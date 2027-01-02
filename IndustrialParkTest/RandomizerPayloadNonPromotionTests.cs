@@ -53,11 +53,11 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializeScriptAsset : AssetSCRP
+    private sealed class CountingSerializeFogAsset : AssetFOG
     {
         public int SerializeCallCount { get; private set; }
 
-        public CountingSerializeScriptAsset(string assetName)
+        public CountingSerializeFogAsset(string assetName)
             : base(assetName)
         {
         }
@@ -164,61 +164,61 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         var seed = new AssetWithData("SEED_TEX", AssetType.Texture, [0x01, 0x02, 0x03, 0x04]);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [seed]);
 
-        var scriptById = new CountingSerializeScriptAsset("SCRIPT_BY_ID") { ScriptStartTime = 3.5f };
-        var scriptByAll = new CountingSerializeScriptAsset("SCRIPT_BY_ALL") { ScriptStartTime = 4.5f };
-        var scriptByWhere = new CountingSerializeScriptAsset("SCRIPT_BY_WHERE") { ScriptStartTime = 5.5f };
+        var counterById = new CountingSerializeFogAsset("FOG_BY_ID") { StartDistance = 3.5f };
+        var counterByAll = new CountingSerializeFogAsset("FOG_BY_ALL") { StartDistance = 4.5f };
+        var counterByWhere = new CountingSerializeFogAsset("FOG_BY_WHERE") { StartDistance = 5.5f };
 
         using (var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 303))
         {
-            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptById, Platform.GameCube), -1);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptByAll, Platform.GameCube), -1);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(scriptByWhere, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(counterById, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(counterByAll, Platform.GameCube), -1);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(counterByWhere, Platform.GameCube), -1);
 
             // 1. GetAssetHost promotes once and caches in assetRepository.
-            var promoted1 = archive.GetAssetHost(scriptById.assetID);
+            var promoted1 = archive.GetAssetHost(counterById.assetID);
             Assert.True(promoted1.IsEvilHopBacked);
-            Assert.Same(promoted1, archive.GetHost(scriptById.assetID));
-            Assert.Equal(1, scriptById.SerializeCallCount);
+            Assert.Same(promoted1, archive.GetHost(counterById.assetID));
+            Assert.Equal(1, counterById.SerializeCallCount);
 
             // Subsequent reads hit the cached EvilHop host with zero additional serialization.
-            var promoted1Again = archive.GetAssetHost(scriptById.assetID);
+            var promoted1Again = archive.GetAssetHost(counterById.assetID);
             Assert.Same(promoted1, promoted1Again);
-            Assert.Equal(1, scriptById.SerializeCallCount);
+            Assert.Equal(1, counterById.SerializeCallCount);
 
             // Mutating the promoted host without an explicit CommitAssetHost still persists because it is cached in assetRepository.
-            var evilScript1 = Assert.IsType<ScriptAsset>(promoted1.EvilHopAsset);
-            evilScript1.ScaleFactor = 12.25f;
+            var evilFog1 = Assert.IsType<FogAsset>(promoted1.EvilHopAsset);
+            evilFog1.StartDistance = 12.25f;
 
             // 2. GetHostsWhere promotes and caches without throwing InvalidOperationException during enumeration.
-            var whereHosts = archive.GetHostsWhere(h => h.AssetID == scriptByWhere.assetID);
+            var whereHosts = archive.GetHostsWhere(h => h.AssetID == counterByWhere.assetID);
             var promotedWhere = Assert.Single(whereHosts);
             Assert.True(promotedWhere.IsEvilHopBacked);
-            Assert.Same(promotedWhere, archive.GetHost(scriptByWhere.assetID));
-            Assert.Equal(1, scriptByWhere.SerializeCallCount);
+            Assert.Same(promotedWhere, archive.GetHost(counterByWhere.assetID));
+            Assert.Equal(1, counterByWhere.SerializeCallCount);
 
             // 3. GetAssetHosts promotes remaining opted-in legacy hosts without throwing during enumeration.
             var allHosts = archive.GetAssetHosts();
-            var promotedAll = Assert.Single(allHosts, h => h.AssetID == scriptByAll.assetID);
+            var promotedAll = Assert.Single(allHosts, h => h.AssetID == counterByAll.assetID);
             Assert.True(promotedAll.IsEvilHopBacked);
-            Assert.Same(promotedAll, archive.GetHost(scriptByAll.assetID));
-            Assert.Equal(1, scriptByAll.SerializeCallCount);
+            Assert.Same(promotedAll, archive.GetHost(counterByAll.assetID));
+            Assert.Equal(1, counterByAll.SerializeCallCount);
 
             // Repeated GetHostsByType returns the exact cached instances with zero extra serialization.
-            var scriptsByType = archive.GetHostsByType(AssetType.Script);
-            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promoted1));
-            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promotedAll));
-            Assert.Contains(scriptsByType, h => ReferenceEquals(h, promotedWhere));
-            Assert.Equal(1, scriptById.SerializeCallCount);
-            Assert.Equal(1, scriptByAll.SerializeCallCount);
-            Assert.Equal(1, scriptByWhere.SerializeCallCount);
+            var countersByType = archive.GetHostsByType(AssetType.Fog);
+            Assert.Contains(countersByType, h => ReferenceEquals(h, promoted1));
+            Assert.Contains(countersByType, h => ReferenceEquals(h, promotedAll));
+            Assert.Contains(countersByType, h => ReferenceEquals(h, promotedWhere));
+            Assert.Equal(1, counterById.SerializeCallCount);
+            Assert.Equal(1, counterByAll.SerializeCallCount);
+            Assert.Equal(1, counterByWhere.SerializeCallCount);
 
             archive.Save(outputPath);
         }
 
         // Verify the mutation made to the cached promoted host persisted on save.
         using var reloaded = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 303);
-        var reloadedScript = Assert.IsType<ScriptAsset>(reloaded.GetAssetHost(scriptById.assetID).EvilHopAsset);
-        Assert.Equal(12.25f, reloadedScript.ScaleFactor);
+        var reloadedFog = Assert.IsType<FogAsset>(reloaded.GetAssetHost(counterById.assetID).EvilHopAsset);
+        Assert.Equal(12.25f, reloadedFog.StartDistance);
     }
 
     private static void WriteSyntheticHip(

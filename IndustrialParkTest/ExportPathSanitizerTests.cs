@@ -447,18 +447,20 @@ public class ExportPathSanitizerTests
         string canaryToken = "canary_traversal_" + Guid.NewGuid().ToString("N");
         string traversalAssetName = $@"\..\..\{canaryToken}";
 
-        // Valid AssetTEXT payload ("ab") with non-zero trailing padding bytes so re-serialization mismatches.
-        byte[] mismatchedTextData = [2, 0, 0, 0, (byte)'a', (byte)'b', 0xFF, 0xFF];
-        byte[] expectedBuiltData = [2, 0, 0, 0, (byte)'a', (byte)'b', 0x00, 0x00];
+        // Valid AssetFOG payload with trailing padding bytes so re-serialization mismatches.
+        var fog = new AssetFOG(traversalAssetName);
+        fog.SetGame(GameVersion.BFBB);
+        byte[] expectedBuiltData = AssetService.BuildAssetRecord(fog, Platform.PlayStation2).Data;
+        byte[] mismatchedCounterData = [.. expectedBuiltData, 0xFF, 0xFF];
         var record = new AssetRecord
         {
             AssetID = AssetRecord.BKDRHash(traversalAssetName),
-            AssetType = AssetType.Text,
+            AssetType = AssetType.Fog,
             AssetName = traversalAssetName,
-            Data = mismatchedTextData,
+            Data = mismatchedCounterData,
             Game = GameVersion.BFBB,
             Platform = Platform.PlayStation2,
-            FileSize = mismatchedTextData.Length
+            FileSize = mismatchedCounterData.Length
         };
 
         string assemblyDir = Path.GetDirectoryName(typeof(AssetService).Assembly.Location);
@@ -484,7 +486,7 @@ public class ExportPathSanitizerTests
             Assert.True(File.Exists(expectedIncorrectPath));
             Assert.False(File.Exists(escapedCorrectPath));
             Assert.False(File.Exists(escapedIncorrectPath));
-            Assert.Equal(mismatchedTextData, File.ReadAllBytes(expectedCorrectPath));
+            Assert.Equal(mismatchedCounterData, File.ReadAllBytes(expectedCorrectPath));
             Assert.Equal(expectedBuiltData, File.ReadAllBytes(expectedIncorrectPath));
         }
         finally

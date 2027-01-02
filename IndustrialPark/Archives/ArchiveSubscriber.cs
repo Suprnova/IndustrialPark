@@ -114,17 +114,14 @@ public class ArchiveSubscriber
                         : null;
                     break;
                 case AssetSDFX sdfx:
-                    sdfx.GetSGRP = sgrp => archive.TryGetHost(sgrp, out AssetHost target)
-                        ? EvilHopHostLookups.ResolveLegacySoundGroup(target)
+                    sdfx.GetSGRP = sgrp => archive.TryGetHost(sgrp, out AssetHost target) && EvilHopHostLookups.TryExtractSoundGroupRadii(target, out float inner, out float outer)
+                        ? (inner, outer)
                         : null;
                     break;
                 case DynaGObjectTeleport teleport:
                     teleport.GetMRKR = mrkr => archive.TryGetHost(mrkr, out AssetHost target)
                         ? EvilHopHostLookups.ResolveLegacyMarker(target)
                         : null;
-                    break;
-                case AssetTPIK tpik:
-                    tpik.RegisterGlobalEntries();
                     break;
             }
         });

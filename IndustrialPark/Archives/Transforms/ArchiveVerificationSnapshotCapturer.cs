@@ -153,16 +153,6 @@ public static class ArchiveVerificationSnapshotCapturer
                     foreach (var link in legacyBase.Links)
                         TryCaptureFallbackAsset(link.TargetAsset, fallbackContext, knownAssetIds, knownAssetNames);
                 }
-                else if (host.LegacyAsset is AssetTEXT legacyText && !string.IsNullOrEmpty(legacyText.Text))
-                {
-                    IReadOnlyList<string> assetNames = TextMarkupReferenceParser.ExtractAssetNames(legacyText.Text);
-                    for (int i = 0; i < assetNames.Count; i++)
-                    {
-                        string name = assetNames[i];
-                        TryCaptureFallbackAsset(BKDRHash.Calculate(name), fallbackContext, knownAssetIds, knownAssetNames);
-                        TryCaptureFallbackAsset(BKDRHash.Calculate(name + ".RW3"), fallbackContext, knownAssetIds, knownAssetNames);
-                    }
-                }
                 else if (host.EvilHopAsset is EvilHop.Assets.BaseAsset evilBase)
                 {
                     foreach (var link in evilBase.Links)

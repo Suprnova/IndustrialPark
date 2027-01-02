@@ -55,14 +55,15 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         surfModel.Uvfxs[0].TranslationSpeed = new Vector3(2.0f, 3.0f, 0f);
         var surf = CreateRawAssetFromEvilHop(surfModel, GameVersion.BFBB, Platform.GameCube, AssetType.Surface);
 
-        var fly = new AssetFLY("PORT_FLY")
-        {
-            Frames =
+        var flyHost = WaveBTestFixtures.CreateFlyHost(
+            "PORT_FLY",
             [
                 new FlyFrame { FrameNumber = 0 },
                 new FlyFrame { FrameNumber = 1 }
-            ]
-        };
+            ],
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var fly = new AssetGeneric(flyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube));
 
         var boulder = new AssetBOUL("PORT_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
         {
@@ -499,14 +500,15 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "f001.hip");
         var outputPath = Path.Combine(tempRoot, "f001_out.hip");
 
-        var fly = new AssetFLY("SCOOBY_FLY")
-        {
-            Frames =
+        var flyHost = WaveBTestFixtures.CreateFlyHost(
+            "SCOOBY_FLY",
             [
                 new FlyFrame { FrameNumber = 0 },
                 new FlyFrame { FrameNumber = 1 }
-            ]
-        };
+            ],
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var fly = new AssetGeneric(flyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube));
 
         var boulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
         {
@@ -544,12 +546,12 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         }
 
         // Verify CommitAssetHost notifies listeners for legacy-backed hosts.
-        var legacyFlyHost = archive.GetAssetHost(fly.assetID);
+        var legacyBoulderHost = archive.GetAssetHost(boulder.assetID);
         int hostNotified = 0;
         int legacyNotified = 0;
-        legacyFlyHost.AssetPropertyChanged += _ => hostNotified++;
-        legacyFlyHost.LegacyAsset.PropertyChanged += _ => legacyNotified++;
-        archive.CommitAssetHost(legacyFlyHost);
+        legacyBoulderHost.AssetPropertyChanged += _ => hostNotified++;
+        legacyBoulderHost.LegacyAsset.PropertyChanged += _ => legacyNotified++;
+        archive.CommitAssetHost(legacyBoulderHost);
         Assert.Equal(1, hostNotified);
         Assert.Equal(1, legacyNotified);
 
@@ -576,8 +578,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(1),
             tempRoot);
 
-        var savedFly = Assert.IsType<AssetFLY>(reopened.GetAsset(fly.assetID));
-        Assert.Single(savedFly.Frames);
+        var savedFly = Assert.IsType<AssetGeneric>(reopened.GetAsset(fly.assetID));
+        Assert.Equal(fly.Data, savedFly.Data);
 
         var savedBoulder = Assert.IsType<AssetBOUL>(reopened.GetAsset(boulder.assetID));
         Assert.Equal(19.6f, (float)savedBoulder.Gravity, 3);

@@ -322,8 +322,8 @@ public class Phase1AssetDecouplingTests
     public void VerificationService_VerifiesAssetsWithoutProgramGlobals()
     {
         var fakeContext = new FakeArchiveContext();
-        var existing = new AssetTEXT("EXISTING_TEXT") { assetID = 0x3001u, Text = "Hello" };
-        fakeContext.AddAsset(existing, "EXISTING_TEXT");
+        var existing = new AssetFOG("EXISTING_CNTR") { assetID = 0x3001u };
+        fakeContext.AddAsset(existing, "EXISTING_CNTR");
 
         var verificationService = new DefaultAssetVerificationService(fakeContext);
 
@@ -335,15 +335,18 @@ public class Phase1AssetDecouplingTests
 
         // Existing reference produces no error
         var okResults = new List<string>();
-        verificationService.VerifyAssetReference(existing.assetID, "Text", validReferenceRequired: true, okResults);
+        verificationService.VerifyAssetReference(existing.assetID, "Counter", validReferenceRequired: true, okResults);
         Assert.Empty(okResults);
 
-        // AssetTEXT.Verify with injected service checks embedded asset references cleanly
-        var badText = new AssetTEXT("BAD_TEXT") { assetID = 0x3002u, Text = "Missing ref {i:MISSING_ASSET}" };
-        var textResults = new List<string>();
-        badText.Verify(verificationService, textResults);
-        Assert.Single(textResults);
-        Assert.Contains("MISSING_ASSET", textResults[0]);
+        // AssetFOG.Verify with injected service checks link references cleanly
+        var badCounter = new AssetFOG("BAD_CNTR")
+        {
+            assetID = 0x3002u,
+            Links = [new Link(GameVersion.BFBB) { TargetAsset = 0xCAFE1234u }]
+        };
+        var counterResults = new List<string>();
+        badCounter.Verify(verificationService, counterResults);
+        Assert.Contains(counterResults, r => r.Contains("0xCAFE1234"));
     }
 
     [Fact]
@@ -431,11 +434,15 @@ public class Phase1AssetDecouplingTests
         Assert.Equal(0x5001u, fakeLinkService.LastContext.OwnerAssetID);
         Assert.Equal(plat.game, fakeLinkService.LastContext.Game);
 
-        // LinkListEditor with AssetSCRP resolves LinkType.Timed from property name
-        var scrp = new AssetSCRP("LINK_SCRP") { assetID = 0x5002u };
-        var wrappedScrp = DynamicTypeDescriptor.Create(scrp);
-        var timedProp = TypeDescriptor.GetProperties(wrappedScrp)["TimedLinks"];
-        linkEditor.EditValue(new SimpleTypeDescriptorContext(wrappedScrp, timedProp), provider, scrp.TimedLinks);
+        // LinkListEditor with ScriptAsset resolves LinkType.Timed via EvilHop metadata
+        var evilScrp = new EvilHop.Assets.ScriptAsset { Id = new AssetId(0x5002u), Name = "LINK_SCRP" };
+        var scrpHost = AssetHost.FromEvilHop(evilScrp, GameVersion.BFBB, Platform.GameCube);
+        var providerWithHost = new DictionaryServiceProvider()
+            .Register<IAssetEditorService>(fakeEditorService)
+            .Register<ILinkEditorService>(fakeLinkService)
+            .Register<ILinkContextProvider>(new IndustrialPark.ArchiveEditors.HostLinkContextProvider(scrpHost));
+        var timedProp = TypeDescriptor.GetProperties(evilScrp)["Events"];
+        linkEditor.EditValue(new SimpleTypeDescriptorContext(evilScrp, timedProp), providerWithHost, evilScrp.Events);
         Assert.Equal(LinkType.Timed, fakeLinkService.LastContext.LinkType);
         Assert.Equal(0x5002u, fakeLinkService.LastContext.OwnerAssetID);
     }

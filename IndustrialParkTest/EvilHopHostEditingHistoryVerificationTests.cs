@@ -333,16 +333,18 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         const uint existingTargetId = 0x80000001u;
         const uint missingEvilRefId = 0x8000DEADu;
 
+        const uint missingLegacyRefId = 0x8000BEEFu;
+
         int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
 
         // Legacy asset (also acts as existing target for the EvilHop portal's CameraId)
-        var legacyText = new AssetTEXT("LEGACY_TEXT")
+        var legacyCounter = new AssetFOG("LEGACY_CNTR")
         {
             assetID = existingTargetId,
-            Text = "Broken {i:MISSING_LEGACY_TAG}"
+            Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingLegacyRefId }]
         };
-        legacyText.SetGame(GameVersion.BFBB);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyText, archive.Platform), layer);
+        legacyCounter.SetGame(GameVersion.BFBB);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyCounter, archive.Platform), layer);
 
         // EvilHop-backed asset referencing one existing asset and one missing asset
         var evilPortal = new PortalAsset
@@ -363,8 +365,8 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         Assert.DoesNotContain($"0x{existingTargetId:X8}", report);
 
         // Legacy asset verification still runs alongside EvilHop verification
-        Assert.Contains("LEGACY_TEXT", report);
-        Assert.Contains("MISSING_LEGACY_TAG", report);
+        Assert.Contains("LEGACY_CNTR", report);
+        Assert.Contains($"0x{missingLegacyRefId:X8}", report);
     }
 
     private sealed class SimpleTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor = null) : ITypeDescriptorContext

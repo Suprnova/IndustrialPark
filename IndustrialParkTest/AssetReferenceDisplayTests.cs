@@ -32,17 +32,17 @@ public class AssetReferenceDisplayTests
             Program.ArchiveEditors.Add(second);
             AssetID knownMissing = "saved_name";
             Program.NameRepository.Add(knownMissing, "saved_name");
-            var present = new AssetSCRP("present");
-            second.archive.AddNewAsset(present, second.archive.AddLayer());
+            var present = WaveBTestFixtures.CreateScriptHost("present");
+            second.archive.AddNewAssetHost(present, second.archive.AddLayer());
 
             Assert.True(AssetReferenceDisplay.IsMissing(knownMissing));
             Assert.True(AssetReferenceDisplay.IsMissing((AssetID)0x12345678));
-            Assert.False(AssetReferenceDisplay.IsMissing(present.assetID));
+            Assert.False(AssetReferenceDisplay.IsMissing(present.AssetID));
             Assert.False(AssetReferenceDisplay.IsMissing((AssetID)0));
 
             Program.ArchiveEditors.Remove(second);
-            Program.NameRepository.Add(present.assetID, present.assetName);
-            Assert.True(AssetReferenceDisplay.IsMissing(present.assetID));
+            Program.NameRepository.Add(present.AssetID, present.AssetName);
+            Assert.True(AssetReferenceDisplay.IsMissing(present.AssetID));
         });
     }
 
@@ -56,9 +56,9 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var missing = new AssetSCRP("missing");
-            Program.NameRepository.Add(missing.assetID, missing.assetName);
-            var properties = new ReferenceProperties { Reference = missing.assetID };
+            var missing = WaveBTestFixtures.CreateScriptHost("missing");
+            Program.NameRepository.Add(missing.AssetID, missing.AssetName);
+            var properties = new ReferenceProperties { Reference = missing.AssetID };
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
             form.Controls.Add(grid);
@@ -77,7 +77,7 @@ public class AssetReferenceDisplayTests
             AssertGridToolTip(grid, nameof(ReferenceProperties.Ignored), "");
             AssertGridToolTip(grid, nameof(ReferenceProperties.Reference), "Asset not found in open archives.");
 
-            archiveEditor.archive.AddNewAsset(missing, archiveEditor.archive.AddLayer());
+            archiveEditor.archive.AddNewAssetHost(missing, archiveEditor.archive.AddLayer());
             Program.ArchiveManager.NotifyAssetReferencesChanged();
             Application.DoEvents();
             Assert.NotEqual(expected.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
@@ -125,8 +125,8 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetSCRP("present");
-            archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
+            var present = WaveBTestFixtures.CreateScriptHost("present");
+            archiveEditor.archive.AddNewAssetHost(present, archiveEditor.archive.AddLayer());
             var properties = new RequiredReferenceProperties();
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
@@ -149,7 +149,7 @@ public class AssetReferenceDisplayTests
                 ValueBackground(grid, nameof(RequiredReferenceProperties.Required)).ToArgb());
             AssertGridToolTip(grid, nameof(RequiredReferenceProperties.Required), "Asset not found in open archives.", movePointer: false);
 
-            properties.Required = present.assetID;
+            properties.Required = present.AssetID;
             grid.Refresh();
             Color normal = ValueBackground(grid, nameof(RequiredReferenceProperties.Optional));
             Assert.Equal(normal.ToArgb(), ValueBackground(grid, nameof(RequiredReferenceProperties.Required)).ToArgb());
@@ -268,14 +268,14 @@ public class AssetReferenceDisplayTests
         {
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetSCRP("present");
-            archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
+            var present = WaveBTestFixtures.CreateScriptHost("present");
+            archiveEditor.archive.AddNewAssetHost(present, archiveEditor.archive.AddLayer());
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
             form.Controls.Add(grid);
             grid.SelectedObjects =
             [
-                DynamicTypeDescriptor.Create(new ReferenceProperties { Reference = present.assetID, Ignored = present.assetID }),
+                DynamicTypeDescriptor.Create(new ReferenceProperties { Reference = present.AssetID, Ignored = present.AssetID }),
                 DynamicTypeDescriptor.Create(new ReferenceProperties { Reference = "missing" }),
             ];
             form.Show();
@@ -296,12 +296,12 @@ public class AssetReferenceDisplayTests
         {
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetSCRP("present");
-            archiveEditor.archive.AddNewAsset(present, archiveEditor.archive.AddLayer());
+            var present = WaveBTestFixtures.CreateScriptHost("present");
+            archiveEditor.archive.AddNewAssetHost(present, archiveEditor.archive.AddLayer());
             var first = new NestedProperties
             {
-                Nested = new NestedReference { NestedAsset = present.assetID },
-                References = [present.assetID, 0],
+                Nested = new NestedReference { NestedAsset = present.AssetID },
+                References = [present.AssetID, 0],
             };
             var second = new NestedProperties
             {
@@ -326,7 +326,7 @@ public class AssetReferenceDisplayTests
             Assert.NotEqual(Color.Yellow.ToArgb(), ValueBackground(grid, "[1]").ToArgb());
             AssertGridToolTip(grid, "[0]", "Asset not found in open archives.");
 
-            second.References[0] = present.assetID;
+            second.References[0] = present.AssetID;
             grid.Refresh();
             Assert.NotEqual(Color.Yellow.ToArgb(), ValueBackground(grid, "[0]").ToArgb());
             AssertGridToolTip(grid, "[0]", "", movePointer: false);
@@ -346,22 +346,22 @@ public class AssetReferenceDisplayTests
             Program.IsDarkMode = darkMode;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
-            var present = new AssetSCRP("present");
-            var missing = new AssetSCRP("saved_missing");
+            var present = WaveBTestFixtures.CreateScriptHost("present");
+            var missing = WaveBTestFixtures.CreateScriptHost("saved_missing");
             int layer = archiveEditor.archive.AddLayer();
-            archiveEditor.archive.AddNewAsset(present, layer);
-            Program.NameRepository.Add(present.assetID, present.assetName);
-            Program.NameRepository.Add(missing.assetID, missing.assetName);
+            archiveEditor.archive.AddNewAssetHost(present, layer);
+            Program.NameRepository.Add(present.AssetID, present.AssetName);
+            Program.NameRepository.Add(missing.AssetID, missing.AssetName);
             var link = new Link(GameVersion.BFBB)
             {
-                TargetAsset = missing.assetID,
-                ArgumentAsset = present.assetID,
-                SourceCheckAsset = missing.assetID,
-                Parameter1 = missing.assetID,
+                TargetAsset = missing.AssetID,
+                ArgumentAsset = present.AssetID,
+                SourceCheckAsset = missing.AssetID,
+                Parameter1 = missing.AssetID,
             };
             var constructor = typeof(LinkEditor).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
                 [typeof(GameVersion), typeof(Link[]), typeof(LinkType), typeof(uint)], null);
-            using var editor = (LinkEditor)constructor.Invoke([GameVersion.BFBB, new[] { link }, LinkType.Normal, present.assetID]);
+            using var editor = (LinkEditor)constructor.Invoke([GameVersion.BFBB, new[] { link }, LinkType.Normal, present.AssetID]);
             var links = (ListBox)editor.Controls.Find("listBoxLinks", true).Single();
             var target = (TextBox)editor.Controls.Find("textBoxTargetAsset", true).Single();
             var argument = (TextBox)editor.Controls.Find("textBoxArgumentAsset", true).Single();
@@ -387,10 +387,10 @@ public class AssetReferenceDisplayTests
             assetMode.Checked = false;
             Assert.Equal(normal, parameter.BackColor);
             Assert.Equal(originalParameterToolTip, toolTip.GetToolTip(parameter));
-            target.Text = HexUIntTypeConverter.StringFromAssetID(present.assetID);
+            target.Text = HexUIntTypeConverter.StringFromAssetID(present.AssetID);
             Assert.Equal(normal, target.BackColor);
             Assert.Equal(originalTargetToolTip, toolTip.GetToolTip(target));
-            target.Text = HexUIntTypeConverter.StringFromAssetID(missing.assetID);
+            target.Text = HexUIntTypeConverter.StringFromAssetID(missing.AssetID);
             Assert.Equal(expected, target.BackColor);
             target.Text = "0xINVALID";
             Assert.Equal(Color.Red, target.BackColor);

@@ -57,6 +57,7 @@ public class EvilHopCodecParityTests
         AssetType.Dispatcher,
         AssetType.ElectricArcGenerator,
         AssetType.Environment,
+        AssetType.Fly,
         AssetType.GrassMesh,
         AssetType.Group,
         AssetType.Gust,
@@ -74,20 +75,25 @@ public class EvilHopCodecParityTests
         AssetType.ParticleSystem,
         AssetType.Pendulum,
         AssetType.PickupTable,
+        AssetType.PickupTypes,
         AssetType.PipeInfoTable,
         AssetType.Portal,
+        AssetType.ProgressScript,
         AssetType.Projectile,
         AssetType.ReactiveAnimation,
         AssetType.SceneSettings,
+        AssetType.Script,
         AssetType.Shrapnel,
         AssetType.SimpleShadowTable,
         AssetType.SlideProperty,
+        AssetType.SoundGroup,
         AssetType.SoundInfo,
         AssetType.Spline,
         AssetType.SplinePath,
         AssetType.Subtitles,
         AssetType.Surface,
         AssetType.SurfaceMapper,
+        AssetType.Text,
         AssetType.ThrowableTable,
         AssetType.Timer,
         AssetType.UIMotion,
@@ -509,12 +515,12 @@ public class EvilHopCodecParityTests
     {
         var game = GameVersion.TSSM;
         var platform = Platform.GameCube;
-        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Script, game, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Fog, game, platform);
         byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
         AssetRecord record = CreateAssetRecordForIndustrialPark(
             fixture.Name,
             fixture.Id.Value,
-            AssetType.Script,
+            AssetType.Fog,
             dynamicKind: null,
             evilHopBytes,
             game,
