@@ -10,8 +10,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using EvilCameraAsset = EvilHop.Assets.FollowCameraAsset;
 using EvilMarkerAsset = EvilHop.Assets.MarkerAsset;
+using EvilSfxAsset = EvilHop.Assets.SoundFXAsset;
 using EvilTeleportDynamicAsset = EvilHop.Assets.TeleportDynamicAsset;
+using EvilTriggerAsset = EvilHop.Assets.TriggerAsset;
+using EvilVolumeAsset = EvilHop.Assets.VolumeAsset;
+using EvilAssetId = EvilHop.Common.AssetId;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
@@ -176,7 +181,7 @@ public class GizmoDecompositionTests
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
         var simp = new AssetSIMP("noop_simp", new Vector3(1.25f, 2.5f, 3.75f), AssetTemplate.Null);
-        var dependentSfx = new AssetSFX("noop_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        var dependentSfx = new AssetSIMP("noop_dep_sfx", Vector3.Zero, AssetTemplate.Null);
         session.SelectedAssetList.Add(simp);
         session.RegisterAssetId(simp.assetID);
         session.DependentAssetsToReturn.Add(dependentSfx);
@@ -257,8 +262,12 @@ public class GizmoDecompositionTests
     [Fact]
     public void ScaleMode_MixedVolumeBoxFirstAndRotatedScalable_AlignsCenterAndRotationToVolumeBox()
     {
-        var volu = new AssetVOLU("volu_primary", new Vector3(20f, 5f, -10f), AssetTemplate.Volume_Box);
-        volu.VolumeShape.boundingBox = new BoundingBox(new Vector3(18f, 3f, -12f), new Vector3(22f, 7f, -8f));
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_primary")),
+            Name = "volu_primary",
+            Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(18f, 3f, -12f), Upper = new NumVector3(22f, 7f, -8f) }
+        };
 
         var rotatedSimp = new AssetSIMP("simp_rotated", new Vector3(-50f, 10f, 30f), AssetTemplate.Null)
         {
@@ -267,7 +276,7 @@ public class GizmoDecompositionTests
             Roll = 35f
         };
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(volu, Platform.GameCube), AssetHost.FromLegacy(rotatedSimp, Platform.GameCube) };
+        var selected = new List<AssetHost> { AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube), AssetHost.FromLegacy(rotatedSimp, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -278,7 +287,7 @@ public class GizmoDecompositionTests
 
         var scaleAll = gizmos[3];
         Assert.Equal(GizmoType.ScaleAll, scaleAll.Type);
-        Assert.Equal(volu.VolumeShape.GetBoundingBox().Center, scaleAll.Position);
+        Assert.Equal(new Vector3(20f, 5f, -10f), scaleAll.Position);
         AssertMatrixEqual(Matrix.Identity, scaleAll.Rotation);
     }
 
@@ -292,10 +301,14 @@ public class GizmoDecompositionTests
             Roll = 35f
         };
 
-        var volu = new AssetVOLU("volu_secondary", new Vector3(20f, 5f, -10f), AssetTemplate.Volume_Box);
-        volu.VolumeShape.boundingBox = new BoundingBox(new Vector3(18f, 3f, -12f), new Vector3(22f, 7f, -8f));
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_secondary")),
+            Name = "volu_secondary",
+            Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(18f, 3f, -12f), Upper = new NumVector3(22f, 7f, -8f) }
+        };
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(rotatedSimp, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
+        var selected = new List<AssetHost> { AssetHost.FromLegacy(rotatedSimp, Platform.GameCube), AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -317,12 +330,17 @@ public class GizmoDecompositionTests
     [Fact]
     public void PositionLocalBox_DraggingMaxFacePastMinFaceAndBack_TracksDraggedFaceContinuously()
     {
-        var trig = new AssetTRIG("trig_cross_max", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = 0f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 4f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_cross_max")),
+            Name = "trig_cross_max",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(0f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(4f, 1f, 1f)
         };
-        var manager = new GizmoManager(() => [AssetHost.FromLegacy(trig, Platform.GameCube)], Vector3.One)
+        var trigHost = AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube);
+        var manager = new GizmoManager(() => [trigHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -338,29 +356,33 @@ public class GizmoDecompositionTests
 
         // Step 1: drag MaxX from 4 by -5 (deltaX = -50 * 0.1 = -5) -> dragged face at -1, anchor stays at 0 -> [-1, 0]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: -50, deltaY: 0, grid: false);
-        Assert.Equal(-1f, (float)trig.MinimumX, 3);
-        Assert.Equal(0f, (float)trig.MaximumX, 3);
+        Assert.Equal(-1f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(0f, trig.TriggerPosition1.X, 3);
 
         // Step 2: continue dragging by -2 (total -7) -> dragged face at -3, anchor STILL at 0 -> [-3, 0]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: -20, deltaY: 0, grid: false);
-        Assert.Equal(-3f, (float)trig.MinimumX, 3);
-        Assert.Equal(0f, (float)trig.MaximumX, 3);
+        Assert.Equal(-3f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(0f, trig.TriggerPosition1.X, 3);
 
         // Step 3: drag back by +10 (total +3) -> dragged face at +7, anchor STILL at 0 -> [0, 7]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 100, deltaY: 0, grid: false);
-        Assert.Equal(0f, (float)trig.MinimumX, 3);
-        Assert.Equal(7f, (float)trig.MaximumX, 3);
+        Assert.Equal(0f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(7f, trig.TriggerPosition1.X, 3);
     }
 
     [Fact]
     public void PositionLocalBox_DraggingMinFacePastMaxFace_TracksDraggedFaceContinuouslyOnVolumeBox()
     {
-        var volu = new AssetVOLU("volu_cross_min", Vector3.Zero, AssetTemplate.Volume_Box);
-        var vbox = (VolumeBox)volu.VolumeShape;
-        vbox.SetPositions(-2f, -1f, -1f, 2f, 1f, 1f);
-        vbox.boundingBox = new BoundingBox(new Vector3(-2f, -1f, -1f), new Vector3(2f, 1f, 1f));
+        var vbox = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(-2f, -1f, -1f), Upper = new NumVector3(2f, 1f, 1f) };
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_cross_min")),
+            Name = "volu_cross_min",
+            Shape = vbox
+        };
+        var voluHost = AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube);
 
-        var manager = new GizmoManager(() => [AssetHost.FromLegacy(volu, Platform.GameCube)], Vector3.One)
+        var manager = new GizmoManager(() => [voluHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -375,13 +397,13 @@ public class GizmoDecompositionTests
 
         // Drag MinX from -2 by +6 -> dragged face at +4, stationary anchor stays at +2 -> [2, 4]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 60, deltaY: 0, grid: false);
-        Assert.Equal(2f, (float)vbox.MinimumX, 3);
-        Assert.Equal(4f, (float)vbox.MaximumX, 3);
+        Assert.Equal(2f, vbox.Lower.X, 3);
+        Assert.Equal(4f, vbox.Upper.X, 3);
 
         // Continue dragging by +3 -> dragged face at +7, stationary anchor stays at +2 -> [2, 7]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 30, deltaY: 0, grid: false);
-        Assert.Equal(2f, (float)vbox.MinimumX, 3);
-        Assert.Equal(7f, (float)vbox.MaximumX, 3);
+        Assert.Equal(2f, vbox.Lower.X, 3);
+        Assert.Equal(7f, vbox.Upper.X, 3);
     }
 
     // -------------------------------------------------------------------------
@@ -392,32 +414,59 @@ public class GizmoDecompositionTests
     public void PositionMode_MidDragGridToggle_ProducesDriftFreeResultsForEntitiesAndBoxes()
     {
         var simpToggle = new AssetSIMP("simp_pos_toggle", new Vector3(0.2f, 0f, 0f), AssetTemplate.Null);
-        var trigToggle = new AssetTRIG("trig_pos_toggle", new Vector3(0.2f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trigToggle = new EvilTriggerAsset
         {
-            MinimumX = -0.8f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1.2f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_pos_toggle")),
+            Name = "trig_pos_toggle",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(0.2f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(-0.8f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1.2f, 1f, 1f)
         };
-        var voluToggle = new AssetVOLU("volu_pos_toggle", new Vector3(0.2f, 0f, 0f), AssetTemplate.Volume_Box);
-        var vboxToggle = (VolumeBox)voluToggle.VolumeShape;
-        vboxToggle.SetPositions(-0.8f, -1f, -1f, 1.2f, 1f, 1f);
-        vboxToggle.CenterX = 0.2f;
+        var vboxToggle = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(-0.8f, -1f, -1f), Upper = new NumVector3(1.2f, 1f, 1f) };
+        var voluToggle = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_pos_toggle")),
+            Name = "volu_pos_toggle",
+            Shape = vboxToggle
+        };
 
         var simpRef = new AssetSIMP("simp_pos_ref", new Vector3(0.2f, 0f, 0f), AssetTemplate.Null);
-        var trigRef = new AssetTRIG("trig_pos_ref", new Vector3(0.2f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trigRef = new EvilTriggerAsset
         {
-            MinimumX = -0.8f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1.2f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_pos_ref")),
+            Name = "trig_pos_ref",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(0.2f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(-0.8f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1.2f, 1f, 1f)
         };
-        var voluRef = new AssetVOLU("volu_pos_ref", new Vector3(0.2f, 0f, 0f), AssetTemplate.Volume_Box);
-        var vboxRef = (VolumeBox)voluRef.VolumeShape;
-        vboxRef.SetPositions(-0.8f, -1f, -1f, 1.2f, 1f, 1f);
-        vboxRef.CenterX = 0.2f;
+        var vboxRef = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(-0.8f, -1f, -1f), Upper = new NumVector3(1.2f, 1f, 1f) };
+        var voluRef = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_pos_ref")),
+            Name = "volu_pos_ref",
+            Shape = vboxRef
+        };
 
-        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(simpToggle, Platform.GameCube), AssetHost.FromLegacy(trigToggle, Platform.GameCube), AssetHost.FromLegacy(voluToggle, Platform.GameCube)], Vector3.One)
+        var toggleHosts = new List<AssetHost>
+        {
+            AssetHost.FromLegacy(simpToggle, Platform.GameCube),
+            AssetHost.FromEvilHop(trigToggle, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(voluToggle, GameVersion.BFBB, Platform.GameCube)
+        };
+        var refHosts = new List<AssetHost>
+        {
+            AssetHost.FromLegacy(simpRef, Platform.GameCube),
+            AssetHost.FromEvilHop(trigRef, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(voluRef, GameVersion.BFBB, Platform.GameCube)
+        };
+
+        var toggleManager = new GizmoManager(() => toggleHosts, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
-        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(simpRef, Platform.GameCube), AssetHost.FromLegacy(trigRef, Platform.GameCube), AssetHost.FromLegacy(voluRef, Platform.GameCube)], Vector3.One)
+        var refManager = new GizmoManager(() => refHosts, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -438,30 +487,40 @@ public class GizmoDecompositionTests
         refManager.MouseMoveGizmos(Matrix.Identity, deltaX: 23, deltaY: 0, grid: false);
 
         Assert.Equal((float)simpRef.PositionX, (float)simpToggle.PositionX, 3);
-        Assert.Equal((float)trigRef.PositionX, (float)trigToggle.PositionX, 3);
-        Assert.Equal((float)trigRef.MinimumX, (float)trigToggle.MinimumX, 3);
-        Assert.Equal((float)trigRef.MaximumX, (float)trigToggle.MaximumX, 3);
-        Assert.Equal((float)vboxRef.CenterX, (float)vboxToggle.CenterX, 3);
-        Assert.Equal((float)vboxRef.MinimumX, (float)vboxToggle.MinimumX, 3);
-        Assert.Equal((float)vboxRef.MaximumX, (float)vboxToggle.MaximumX, 3);
+        Assert.Equal(trigRef.Position.X, trigToggle.Position.X, 3);
+        Assert.Equal(trigRef.TriggerPosition0.X, trigToggle.TriggerPosition0.X, 3);
+        Assert.Equal(trigRef.TriggerPosition1.X, trigToggle.TriggerPosition1.X, 3);
+        Assert.Equal((vboxRef.Lower.X + vboxRef.Upper.X) * 0.5f, (vboxToggle.Lower.X + vboxToggle.Upper.X) * 0.5f, 3);
+        Assert.Equal(vboxRef.Lower.X, vboxToggle.Lower.X, 3);
+        Assert.Equal(vboxRef.Upper.X, vboxToggle.Upper.X, 3);
     }
 
     [Fact]
     public void PositionLocalBoxMode_MidDragGridToggle_ProducesDriftFreeResults()
     {
-        var trigToggle = new AssetTRIG("trig_local_toggle", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trigToggle = new EvilTriggerAsset
         {
-            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1.2f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_local_toggle")),
+            Name = "trig_local_toggle",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-1f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1.2f, 1f, 1f)
         };
-        var trigRef = new AssetTRIG("trig_local_ref", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trigRef = new EvilTriggerAsset
         {
-            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1.2f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_local_ref")),
+            Name = "trig_local_ref",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-1f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1.2f, 1f, 1f)
         };
 
-        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(trigToggle, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
-        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(trigRef, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
+        var trigToggleHost = AssetHost.FromEvilHop(trigToggle, GameVersion.BFBB, Platform.GameCube);
+        var trigRefHost = AssetHost.FromEvilHop(trigRef, GameVersion.BFBB, Platform.GameCube);
+        var toggleManager = new GizmoManager(() => [trigToggleHost], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
+        var refManager = new GizmoManager(() => [trigRefHost], Vector3.One) { CurrentGizmoMode = GizmoMode.PositionLocal };
 
         var toggleGizmos = toggleManager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
         var refGizmos = refManager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
@@ -477,13 +536,13 @@ public class GizmoDecompositionTests
 
         refManager.MouseMoveGizmos(Matrix.Identity, deltaX: 17, deltaY: 0, grid: false);
 
-        Assert.Equal((float)trigRef.MinimumX, (float)trigToggle.MinimumX, 3);
-        Assert.Equal((float)trigRef.MaximumX, (float)trigToggle.MaximumX, 3);
-        Assert.Equal(2.9f, (float)trigToggle.MaximumX, 3);
+        Assert.Equal(trigRef.TriggerPosition0.X, trigToggle.TriggerPosition0.X, 3);
+        Assert.Equal(trigRef.TriggerPosition1.X, trigToggle.TriggerPosition1.X, 3);
+        Assert.Equal(2.9f, trigToggle.TriggerPosition1.X, 3);
 
         // Toggling grid back on at zero delta snaps cleanly to 3.0
         toggleManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
-        Assert.Equal(3f, (float)trigToggle.MaximumX, 3);
+        Assert.Equal(3f, trigToggle.TriggerPosition1.X, 3);
     }
 
     [Fact]
@@ -527,19 +586,29 @@ public class GizmoDecompositionTests
     [Fact]
     public void ScaleBoxesMode_MidDragGridToggle_ProducesDriftFreeResults()
     {
-        var trigToggle = new AssetTRIG("trig_scale_toggle", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trigToggle = new EvilTriggerAsset
         {
-            MinimumX = -2.2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2.2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_scale_toggle")),
+            Name = "trig_scale_toggle",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2.2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2.2f, 2f, 2f)
         };
-        var trigRef = new AssetTRIG("trig_scale_ref", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trigRef = new EvilTriggerAsset
         {
-            MinimumX = -2.2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2.2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_scale_ref")),
+            Name = "trig_scale_ref",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2.2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2.2f, 2f, 2f)
         };
 
-        var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(trigToggle, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
-        var refManager = new GizmoManager(() => [AssetHost.FromLegacy(trigRef, Platform.GameCube)], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
+        var trigToggleHost = AssetHost.FromEvilHop(trigToggle, GameVersion.BFBB, Platform.GameCube);
+        var trigRefHost = AssetHost.FromEvilHop(trigRef, GameVersion.BFBB, Platform.GameCube);
+        var toggleManager = new GizmoManager(() => [trigToggleHost], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
+        var refManager = new GizmoManager(() => [trigRefHost], Vector3.One) { CurrentGizmoMode = GizmoMode.Scale };
 
         var toggleGizmos = toggleManager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
         var refGizmos = refManager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
@@ -554,15 +623,15 @@ public class GizmoDecompositionTests
 
         refManager.MouseMoveGizmos(Matrix.Identity, deltaX: 14, deltaY: 0, grid: false);
 
-        Assert.Equal((float)trigRef.MaximumX, (float)trigToggle.MaximumX, 3);
-        Assert.Equal((float)trigRef.MinimumX, (float)trigToggle.MinimumX, 3);
-        Assert.Equal(3.6f, (float)trigToggle.MaximumX, 3);
-        Assert.Equal(-3.6f, (float)trigToggle.MinimumX, 3);
+        Assert.Equal(trigRef.TriggerPosition1.X, trigToggle.TriggerPosition1.X, 3);
+        Assert.Equal(trigRef.TriggerPosition0.X, trigToggle.TriggerPosition0.X, 3);
+        Assert.Equal(3.6f, trigToggle.TriggerPosition1.X, 3);
+        Assert.Equal(-3.6f, trigToggle.TriggerPosition0.X, 3);
 
         // Toggling grid back on snaps 3.6 -> 4.0 and -3.6 -> -4.0
         toggleManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
-        Assert.Equal(4f, (float)trigToggle.MaximumX, 3);
-        Assert.Equal(-4f, (float)trigToggle.MinimumX, 3);
+        Assert.Equal(4f, trigToggle.TriggerPosition1.X, 3);
+        Assert.Equal(-4f, trigToggle.TriggerPosition0.X, 3);
     }
 
     // -------------------------------------------------------------------------
@@ -574,12 +643,19 @@ public class GizmoDecompositionTests
     {
         var calculator = new GizmoPlacementCalculator();
         var simp = new AssetSIMP("calc_simp", new Vector3(10f, 2f, 3f), AssetTemplate.Null) { Yaw = 90f };
-        var cam = new AssetCAM("calc_cam", new Vector3(1f, 2f, 3f), AssetTemplate.Null);
-        var volu = new AssetVOLU("calc_volu", new Vector3(5f, 0f, 0f), AssetTemplate.Volume_Box);
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
+        var camHost = WaveCTestFixtures.CreateCameraHost("calc_cam", new Vector3(1f, 2f, 3f));
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("calc_volu")),
+            Name = "calc_volu",
+            Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(4f, -1f, -1f), Upper = new NumVector3(6f, 1f, 1f) }
+        };
+        var voluHost = AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube);
 
-        calculator.RefreshSelectedAssets([simp, cam, volu]);
+        calculator.RefreshSelectedHosts([simpHost, camHost, voluHost]);
 
-        Assert.Equal(3, calculator.SelectedAssets.Count);
+        Assert.Equal(3, calculator.SelectedHosts.Count);
         Assert.Contains(calculator.SelectedMovableTargets, t => t.AssetID == simp.assetID);
         Assert.Contains(calculator.SelectedRotatableTargets, t => t.AssetID == simp.assetID);
         Assert.Contains(calculator.SelectedScalableTargets, t => t.AssetID == simp.assetID);
@@ -601,7 +677,7 @@ public class GizmoDecompositionTests
         // PositionLocal requires a single positionable asset
         Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _));
 
-        calculator.RefreshSelectedAssets([volu]);
+        calculator.RefreshSelectedHosts([voluHost]);
         var localBoxGizmos = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(5f, 0f, -10f), out _);
         Assert.NotNull(localBoxGizmos);
         Assert.Equal(6, localBoxGizmos.Length);
@@ -615,7 +691,7 @@ public class GizmoDecompositionTests
         var renderContext = new FakeRenderContext();
         var archiveSession = new FakeArchiveSession();
         var simp = new AssetSIMP("session_simp", new Vector3(3f, 4f, 5f), AssetTemplate.Null);
-        var depSfx = new AssetSFX("session_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        var depSfx = new AssetSIMP("session_dep_sfx", Vector3.Zero, AssetTemplate.Null);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -659,25 +735,32 @@ public class GizmoDecompositionTests
         Assert.Equal(3.3f, GizmoTransformEngine.EvaluateAxisValue(1.1f, 2.2f, GizmoType.X, grid: false, grid), 3);
         Assert.Equal(4f, GizmoTransformEngine.EvaluateAxisValue(1.1f, 2.2f, GizmoType.X, grid: true, grid), 3);
 
-        var trig = new AssetTRIG("engine_bounds_trig", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = 0f, MinimumY = 0f, MinimumZ = 0f,
-            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("engine_bounds_trig")),
+            Name = "engine_bounds_trig",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(0f, 0f, 0f),
+            TriggerPosition1 = new NumVector3(2f, 2f, 2f)
         };
+        var trigHost = AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube);
+        var trigAdapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(trigHost);
+        Assert.NotNull(trigAdapter);
 
-        // Shift right completely past previous maximum (0..2 -> 5..7) without FixPosition swap corruption
-        GizmoTransformEngine.SetNormalizedAxisBounds(trig, GizmoType.X, 5f, 7f);
-        Assert.Equal(5f, (float)trig.MinimumX, 3);
-        Assert.Equal(7f, (float)trig.MaximumX, 3);
+        // Shift right completely past previous maximum (0..2 -> 5..7) without swap corruption
+        trigAdapter.SetBoxAxisBounds(GizmoType.X, 5f, 7f);
+        Assert.Equal(5f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(7f, trig.TriggerPosition1.X, 3);
 
         // Shift left completely past previous minimum (5..7 -> -4..-1) with reversed arguments
-        GizmoTransformEngine.SetNormalizedAxisBounds(trig, GizmoType.X, -1f, -4f);
-        Assert.Equal(-4f, (float)trig.MinimumX, 3);
-        Assert.Equal(-1f, (float)trig.MaximumX, 3);
+        trigAdapter.SetBoxAxisBounds(GizmoType.X, -1f, -4f);
+        Assert.Equal(-4f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(-1f, trig.TriggerPosition1.X, 3);
 
         // Direct ApplyMouseMove returns false on zero-delta before movement and true on non-zero delta
         var placement = new GizmoPlacementCalculator();
-        placement.RefreshSelectedAssets([trig]);
+        placement.RefreshSelectedHosts([trigHost]);
         var gizmos = placement.UpdateActiveGizmos(GizmoMode.Position, new Vector3(0f, 0f, -12f), out _);
         var session = new GizmoDragSession();
         session.Begin(GizmoMode.Position, gizmos[0], placement);
@@ -694,16 +777,16 @@ public class GizmoDecompositionTests
     public void GizmoPlacementCalculator_MultiSelectPositionLocal_ClearsActiveGizmosAndResetsIsTriggerGizmo()
     {
         var calculator = new GizmoPlacementCalculator();
-        var trig = new AssetTRIG("calc_local_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var simp = new AssetSIMP("calc_local_simp", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
+        var trigHost = WaveCTestFixtures.CreateTriggerHost("calc_local_trig", EvilTriggerAsset.Shape.Box, Vector3.Zero);
+        var simpHost = AssetHost.FromLegacy(new AssetSIMP("calc_local_simp", new Vector3(5f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
 
-        calculator.RefreshSelectedAssets([trig]);
+        calculator.RefreshSelectedHosts([trigHost]);
         var active = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _);
         Assert.NotNull(active);
         Assert.True(calculator.IsTriggerGizmo);
         Assert.Equal(6, calculator.GetSelectableGizmos(GizmoMode.PositionLocal).Length);
 
-        calculator.RefreshSelectedAssets([trig, simp]);
+        calculator.RefreshSelectedHosts([trigHost, simpHost]);
         Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _));
         Assert.False(calculator.IsTriggerGizmo);
         Assert.Empty(calculator.GetSelectableGizmos(GizmoMode.PositionLocal));
@@ -718,7 +801,7 @@ public class GizmoDecompositionTests
         {
             Yaw = 30f, Pitch = 15f, Roll = 45f
         };
-        var depSfx = new AssetSFX("rot_cache_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        var depSfx = new AssetSIMP("rot_cache_dep_sfx", Vector3.Zero, AssetTemplate.Null);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -751,7 +834,7 @@ public class GizmoDecompositionTests
         var renderContext = new FakeRenderContext();
         var archiveSession = new FakeArchiveSession();
         var simp = new AssetSIMP("skip_zero_simp", Vector3.Zero, AssetTemplate.Null);
-        var depSfx = new AssetSFX("skip_zero_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        var depSfx = new AssetSIMP("skip_zero_dep_sfx", Vector3.Zero, AssetTemplate.Null);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -1007,8 +1090,17 @@ public class GizmoDecompositionTests
         Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(manager.GetSelectableGizmos(), oldRay));
 
         // Camera target external position and orientation edits
-        var camAsset = new AssetCAM("ext_rot_cam", new Vector3(0f, 5f, 0f), AssetTemplate.Null);
-        var camManager = new GizmoManager(() => [AssetHost.FromLegacy(camAsset, Platform.GameCube)], Vector3.One)
+        var camAsset = new EvilCameraAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("ext_rot_cam")),
+            Name = "ext_rot_cam",
+            Position = new NumVector3(0f, 5f, 0f),
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
+        };
+        var camHost = AssetHost.FromEvilHop(camAsset, GameVersion.BFBB, Platform.GameCube);
+        var camManager = new GizmoManager(() => [camHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation
         };
@@ -1017,16 +1109,17 @@ public class GizmoDecompositionTests
         Assert.NotNull(initialCamGizmos);
         Matrix initialCamRot = initialCamGizmos[0].Rotation;
 
-        camAsset.SetPosition(new Vector3(12f, 8f, -4f));
-        camAsset.SetNormalizedForward(new Vector3(1f, 0f, 0f));
-        camAsset.SetNormalizedUp(new Vector3(0f, 1f, 0f));
-        camAsset.SetNormalizedLeft(new Vector3(0f, 0f, -1f));
+        camAsset.Position = new NumVector3(12f, 8f, -4f);
+        camAsset.Forward = new NumVector3(1f, 0f, 0f);
+        camAsset.Up = new NumVector3(0f, 1f, 0f);
+        camAsset.Left = new NumVector3(0f, 0f, -1f);
 
         var updatedCamGizmos = camManager.UpdateActiveGizmos(camPos, out _);
         Assert.NotNull(updatedCamGizmos);
         Assert.Equal(new Vector3(12f, 8f, -4f), updatedCamGizmos[0].Position);
         Assert.NotEqual(initialCamRot, updatedCamGizmos[0].Rotation);
-        AssertMatrixEqual(camAsset.GetCameraRotationMatrix(), updatedCamGizmos[0].Rotation);
+        var camAdapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(camHost);
+        AssertMatrixEqual(camAdapter.GetRotationMatrix(), updatedCamGizmos[0].Rotation);
     }
 
     [Fact]
@@ -1056,12 +1149,16 @@ public class GizmoDecompositionTests
 
         // 2. Box trigger external bounds edit + idle caching preserves zero extra GetFallbackBoundingBox calls
         var factory = new CountingTransformAdapterFactory();
-        var trig = new AssetTRIG("ext_local_trig", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = -2f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 2f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("ext_local_trig")),
+            Name = "ext_local_trig",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(2f, 1f, 1f)
         };
-        var trigHost = AssetHost.FromLegacy(trig, Platform.GameCube);
+        var trigHost = AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube);
         var boxManager = new GizmoManager(
             getSelectedHosts: () => [trigHost],
             grid: Vector3.One,
@@ -1082,9 +1179,9 @@ public class GizmoDecompositionTests
         Assert.Same(initialBoxGizmos, boxManager.UpdateActiveGizmos(camPos, out _));
         Assert.Equal(1, factory.FallbackBoundingBoxCalls);
 
-        // External box bounds edit (set MaximumX before MinimumX so FixPosition does not swap)
-        trig.MaximumX = 20f;
-        trig.MinimumX = 10f;
+        // External box bounds edit
+        trig.TriggerPosition1 = new NumVector3(20f, 1f, 1f);
+        trig.TriggerPosition0 = new NumVector3(10f, -1f, -1f);
 
         var updatedBoxGizmos = boxManager.UpdateActiveGizmos(camPos, out _);
         Assert.NotNull(updatedBoxGizmos);
@@ -1094,18 +1191,23 @@ public class GizmoDecompositionTests
         Assert.Same(updatedBoxGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(boxManager.GetSelectableGizmos(), CreatePickRay(updatedBoxGizmos[0])));
 
         // 3. CanMove transition from 2 movable targets to 1 movable target
-        var sfx = new AssetSFX("ext_local_sfx", new Vector3(0f, 0f, 0f), GameVersion.BFBB, AssetTemplate.Null)
+        var sfx = new EvilSfxAsset
         {
-            PlayIn3D = true
+            Id = new EvilAssetId(BKDRHash.Calculate("ext_local_sfx")),
+            Name = "ext_local_sfx",
+            Position = NumVector3.Zero,
+            Positional = true
         };
-        var canMoveManager = new GizmoManager(() => [AssetHost.FromLegacy(sfx, Platform.GameCube), AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
+        var canMoveManager = new GizmoManager(() => [sfxHost, simpHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
 
         Assert.Null(canMoveManager.UpdateActiveGizmos(camPos, out _));
 
-        sfx.PlayIn3D = false;
+        sfx.Positional = false;
         var singleMovableGizmos = canMoveManager.UpdateActiveGizmos(camPos, out _);
         Assert.NotNull(singleMovableGizmos);
         Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(14f, 0f, 0f), camPos, expectedRot), singleMovableGizmos[0].Position);
@@ -1142,12 +1244,16 @@ public class GizmoDecompositionTests
 
         // Box trigger in Scale mode: idle cache skips GetFallbackBoundingBox, bounds edit invalidates
         var factory = new CountingTransformAdapterFactory();
-        var trig = new AssetTRIG("ext_scale_trig", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("ext_scale_trig")),
+            Name = "ext_scale_trig",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2f, 2f, 2f)
         };
-        var trigHost = AssetHost.FromLegacy(trig, Platform.GameCube);
+        var trigHost = AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube);
         var boxScaleManager = new GizmoManager(
             getSelectedHosts: () => [trigHost],
             grid: Vector3.One,
@@ -1164,8 +1270,8 @@ public class GizmoDecompositionTests
         Assert.Same(initialBoxScale, boxScaleManager.UpdateActiveGizmos(camPos, out _));
         Assert.Equal(1, factory.FallbackBoundingBoxCalls);
 
-        trig.MaximumX = 12f;
-        trig.MinimumX = 8f;
+        trig.TriggerPosition1 = new NumVector3(12f, 2f, 2f);
+        trig.TriggerPosition0 = new NumVector3(8f, -2f, -2f);
 
         var updatedBoxScale = boxScaleManager.UpdateActiveGizmos(camPos, out _);
         Assert.NotNull(updatedBoxScale);
@@ -1176,14 +1282,19 @@ public class GizmoDecompositionTests
     [Fact]
     public void ScaleMode_EarlierTargetBecomesEligible_InvalidatesCacheAndSwitchesPrecedence()
     {
-        // Case 1: Earlier AssetSFX gains CanScale (PlayIn3D: false -> true)
-        var sfx = new AssetSFX("prec_sfx", new Vector3(-20f, 2f, 5f), GameVersion.BFBB, AssetTemplate.Null)
+        // Case 1: Earlier SoundFXAsset gains CanScale (Positional: false -> true)
+        var sfx = new EvilSfxAsset
         {
-            PlayIn3D = false
+            Id = new EvilAssetId(BKDRHash.Calculate("prec_sfx")),
+            Name = "prec_sfx",
+            Position = new NumVector3(-20f, 2f, 5f),
+            Positional = false
         };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
         var simp = new AssetSIMP("prec_simp", new Vector3(30f, 0f, 0f), AssetTemplate.Null);
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
 
-        var manager = new GizmoManager(() => [AssetHost.FromLegacy(sfx, Platform.GameCube), AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
+        var manager = new GizmoManager(() => [sfxHost, simpHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
         };
@@ -1193,7 +1304,7 @@ public class GizmoDecompositionTests
         Assert.NotNull(initialGizmos);
         Assert.Equal(new Vector3(30f, 0f, 0f), initialGizmos[3].Position);
 
-        sfx.PlayIn3D = true;
+        sfx.Positional = true;
 
         var switchedGizmos = manager.UpdateActiveGizmos(camPos, out _);
         Assert.NotNull(switchedGizmos);
@@ -1371,8 +1482,8 @@ public class GizmoDecompositionTests
         // 1. GizmoMode.Position with duplicate target host, shared linked marker, and selected marker
         var posHost1 = AssetHost.FromLegacy(new AssetSIMP("order_pos_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var posHost2 = AssetHost.FromLegacy(new AssetSIMP("order_pos_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
-        var sharedMarker = AssetHost.FromLegacy(new AssetMRKR("order_shared_mrkr", new Vector3(4f, 0f, 0f)), Platform.GameCube);
-        var marker2 = AssetHost.FromLegacy(new AssetMRKR("order_mrkr_2", new Vector3(6f, 0f, 0f)), Platform.GameCube);
+        var sharedMarker = WaveCTestFixtures.CreateMarkerHost("order_shared_mrkr", new Vector3(4f, 0f, 0f));
+        var marker2 = WaveCTestFixtures.CreateMarkerHost("order_mrkr_2", new Vector3(6f, 0f, 0f));
 
         var posAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
@@ -1422,7 +1533,7 @@ public class GizmoDecompositionTests
         Assert.Equal([posHost1, sharedMarker], localEntityArchive.RetainedHostCommits[0].ToList());
 
         // 3. GizmoMode.PositionLocal (BoxTrigPositionGizmo)
-        var boxHost = AssetHost.FromLegacy(new AssetTRIG("order_local_box", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var boxHost = WaveCTestFixtures.CreateTriggerHost("order_local_box", EvilTriggerAsset.Shape.Box, Vector3.Zero);
         var boxAdapter = new MutableTransformAdapter
         {
             Host = boxHost, AssetID = boxHost.AssetID, CanMove = true, HasBoxBounds = true,
@@ -1445,7 +1556,7 @@ public class GizmoDecompositionTests
 
         // 4. GizmoMode.Rotation (rotatable entities followed by cameras, deduplicated)
         var rotHost = AssetHost.FromLegacy(new AssetSIMP("order_rot_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var camHost = AssetHost.FromLegacy(new AssetCAM("order_rot_cam", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var camHost = WaveCTestFixtures.CreateCameraHost("order_rot_cam", Vector3.Zero);
         var rotAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
             [rotHost] = new MutableTransformAdapter { Host = rotHost, AssetID = rotHost.AssetID, CanRotate = true },
@@ -1487,10 +1598,10 @@ public class GizmoDecompositionTests
         var camPos = new Vector3(0f, 0f, -15f);
         var target1 = AssetHost.FromLegacy(new AssetSIMP("dep_target_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var target2 = AssetHost.FromLegacy(new AssetSIMP("dep_target_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
-        var sharedMarker = AssetHost.FromLegacy(new AssetMRKR("dep_shared_mrkr", new Vector3(4f, 0f, 0f)), Platform.GameCube);
-        var depSfx1 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_1", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
-        var depSfx2 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_2", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
-        var depSfx3 = AssetHost.FromLegacy(new AssetSFX("dep_sfx_3", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var sharedMarker = AssetHost.FromLegacy(new AssetSIMP("dep_shared_mrkr", new Vector3(4f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var depSfx1 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var depSfx2 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_2", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var depSfx3 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_3", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
 
         var adapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
@@ -1555,9 +1666,7 @@ public class GizmoDecompositionTests
         var markers = new AssetHost[uniqueMarkerCount];
         for (int i = 0; i < uniqueMarkerCount; i++)
         {
-            markers[i] = AssetHost.FromLegacy(
-                new AssetMRKR($"large_mrkr_{i}", new Vector3(i, 0f, 0f)),
-                Platform.GameCube);
+            markers[i] = WaveCTestFixtures.CreateMarkerHost($"large_mrkr_{i}", new Vector3(i, 0f, 0f));
         }
 
         var targets = new AssetHost[targetCount];
@@ -1581,7 +1690,7 @@ public class GizmoDecompositionTests
             };
         }
 
-        var extraDep = AssetHost.FromLegacy(new AssetSFX("large_extra_dep", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var extraDep = WaveCTestFixtures.CreateSoundFxHost("large_extra_dep", Vector3.Zero);
         var archiveSession = new HostTrackingArchiveSession();
         archiveSession.DependentHostsToReturn.Add(markers[0]);
         archiveSession.DependentHostsToReturn.Add(extraDep);

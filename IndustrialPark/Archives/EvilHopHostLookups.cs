@@ -279,9 +279,9 @@ public static class EvilHopHostLookups
             }
         }
 
-        if (host.LegacyAsset is IClickableAsset clickable)
+        if (host.LegacyAsset is IPositionableAsset positionable)
         {
-            position = new Vector3(clickable.PositionX, clickable.PositionY, clickable.PositionZ);
+            position = new Vector3(positionable.PositionX, positionable.PositionY, positionable.PositionZ);
             return true;
         }
 
@@ -317,12 +317,6 @@ public static class EvilHopHostLookups
             return true;
         }
 
-        if (host.LegacyAsset is AssetMRKR legacyMarker)
-        {
-            position = new Vector3(legacyMarker.PositionX, legacyMarker.PositionY, legacyMarker.PositionZ);
-            return true;
-        }
-
         return false;
     }
 
@@ -339,97 +333,6 @@ public static class EvilHopHostLookups
             return true;
         }
 
-        if (host.LegacyAsset is AssetMRKR legacyMarker)
-        {
-            legacyMarker.PositionX = position.X;
-            legacyMarker.PositionY = position.Y;
-            legacyMarker.PositionZ = position.Z;
-            host.IsInvisible = true;
-            AssetServices.RenderInvalidator?.RecalculateTransformation(legacyMarker);
-            return true;
-        }
-
         return false;
-    }
-
-    public static IndustrialPark.Assets.Asset ResolveLegacyAttachAsset(AssetHost target)
-    {
-        if (target == null)
-            return null;
-
-        if (target.LegacyAsset != null)
-            return target.LegacyAsset;
-
-        if (target.IsEvilHopBacked && TryExtractWorldPosition(target, out Vector3 position))
-        {
-            return new AssetMRKR(target.AssetName ?? string.Empty, new SharpDX.Vector3(position.X, position.Y, position.Z))
-            {
-                assetID = target.AssetID
-            };
-        }
-
-        return null;
-    }
-
-    public static AssetMRKR ResolveLegacyMarker(AssetHost target)
-    {
-        if (target == null)
-            return null;
-
-        if (target.LegacyAsset is AssetMRKR legacyMarker)
-            return legacyMarker;
-
-        if (target.IsEvilHopBacked && TryExtractMarkerPosition(target, out Vector3 position))
-            return new EvilHopMarkerProxy(target, position);
-
-        return null;
-    }
-
-    private sealed class EvilHopMarkerProxy : AssetMRKR
-    {
-        private readonly AssetHost host;
-
-        public EvilHopMarkerProxy(AssetHost host, Vector3 initialPosition)
-            : base(host.AssetName ?? string.Empty, new SharpDX.Vector3(initialPosition.X, initialPosition.Y, initialPosition.Z))
-        {
-            this.host = host;
-            assetID = host.AssetID;
-        }
-
-        public override AssetSingle PositionX
-        {
-            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.X : base.PositionX;
-            set
-            {
-                base.PositionX = value;
-                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                if (TryWriteMarkerPosition(host, new Vector3(value, current.Y, current.Z)))
-                    host.NotifyAssetChanged(hard: false);
-            }
-        }
-
-        public override AssetSingle PositionY
-        {
-            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.Y : base.PositionY;
-            set
-            {
-                base.PositionY = value;
-                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                if (TryWriteMarkerPosition(host, new Vector3(current.X, value, current.Z)))
-                    host.NotifyAssetChanged(hard: false);
-            }
-        }
-
-        public override AssetSingle PositionZ
-        {
-            get => TryExtractMarkerPosition(host, out Vector3 pos) ? pos.Z : base.PositionZ;
-            set
-            {
-                base.PositionZ = value;
-                Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                if (TryWriteMarkerPosition(host, new Vector3(current.X, current.Y, value)))
-                    host.NotifyAssetChanged(hard: false);
-            }
-        }
     }
 }

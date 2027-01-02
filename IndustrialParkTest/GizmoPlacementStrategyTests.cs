@@ -244,7 +244,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void IdleFrames_CameraInRotationAndPositionLocalModes_ZeroGetRotationMatrixAndInvalidatesOnOrientationEdit()
     {
-        var camHost = AssetHost.FromLegacy(new AssetCAM("idle_cam", new Vector3(0f, 5f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var camHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(0x60000001u), Name = "idle_cam", Position = new NumVector3(0f, 5f, 0f) }, GameVersion.BFBB, Platform.GameCube);
         var camAdapter = new CountingFakeTransformAdapter
         {
             Host = camHost,
@@ -439,14 +439,16 @@ public class GizmoPlacementStrategyTests
     }
 
     [Fact]
-    public void LegacySelectionProjections_ReturnCachedInstancesUntilRefreshSelectedHosts()
+    public void SelectionProjections_ReturnCachedInstancesUntilRefreshSelectedHosts()
     {
         var simp = new AssetSIMP("proj_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Null);
-        var cam = new AssetCAM("proj_cam", new Vector3(4f, 5f, 6f), AssetTemplate.Null);
-        var volu = new AssetVOLU("proj_volu", new Vector3(7f, 8f, 9f), AssetTemplate.Volume_Box);
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
+        var camHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(0x60000010u), Name = "proj_cam", Position = new NumVector3(4f, 5f, 6f) }, GameVersion.BFBB, Platform.GameCube);
+        var volu = new VolumeAsset { Id = new AssetId(0x60000011u), Name = "proj_volu", Shape = new VolumeAsset.Bound.Box { Lower = new NumVector3(6f, 7f, 8f), Upper = new NumVector3(8f, 9f, 10f) } };
+        var voluHost = AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube);
 
         var calculator = new GizmoPlacementCalculator();
-        calculator.RefreshSelectedAssets([simp, cam, volu]);
+        calculator.RefreshSelectedHosts([simpHost, camHost, voluHost]);
 
         var assets1 = calculator.SelectedAssets;
         var movable1 = calculator.SelectedMovableTargets;
@@ -463,7 +465,7 @@ public class GizmoPlacementStrategyTests
         Assert.Same(cameras1, calculator.SelectedCameraTargets);
         Assert.Same(boxBounds1, calculator.SelectedBoxBoundTargets);
 
-        Assert.Equal(3, assets1.Count);
+        Assert.Single(assets1);
         Assert.Equal(3, movable1.Count);
         Assert.Single(rotatable1);
         Assert.Single(scalable1);
@@ -568,68 +570,12 @@ public class GizmoPlacementStrategyTests
     }
 
     [Fact]
-    public void InPlaceShapeChangeToBox_PositionScaleAndPositionLocalDrags_SucceedAndRefreshBucketsWithoutClearingLegacyProjections()
+    public void InPlaceShapeChangeToBox_PositionScaleAndPositionLocalDrags_SucceedAndRefreshBuckets()
     {
         var camPos = new Vector3(0f, 0f, -15f);
         var engine = new GizmoTransformEngine();
 
-        // 1. Legacy AssetTRIG: Sphere -> Box in place
-        var legacyTrig = new AssetTRIG("inplace_legacy_trig", Vector3.Zero, AssetTemplate.Sphere_Trigger);
-        var legacyCalculator = new GizmoPlacementCalculator();
-        legacyCalculator.RefreshSelectedAssets([legacyTrig]);
-        Assert.Empty(legacyCalculator.SelectedBoxBoundTargets);
-
-        var cachedAssets = legacyCalculator.SelectedAssets;
-
-        // Mutate shape to Box in place without reselection or InvalidatePlacementCache
-        legacyTrig.Shape = TriggerShape.Box;
-        legacyTrig.MinimumX = -2f;
-        legacyTrig.MinimumY = -2f;
-        legacyTrig.MinimumZ = -2f;
-        legacyTrig.MaximumX = 2f;
-        legacyTrig.MaximumY = 2f;
-        legacyTrig.MaximumZ = 2f;
-
-        // Position drag must not throw KeyNotFoundException and must shift box bounds
-        var posGizmos = legacyCalculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
-        Assert.NotNull(posGizmos);
-        var posSession = new GizmoDragSession();
-        posSession.Begin(GizmoMode.Position, posGizmos[0], legacyCalculator);
-        Assert.Single(posSession.CurrentlyMoving);
-        Assert.Single(posSession.CurrentlyMovingBoxes);
-        Assert.True(engine.ApplyMouseMove(posSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.Equal(1f, (float)legacyTrig.PositionX, 3);
-        Assert.Equal(-1f, (float)legacyTrig.MinimumX, 3);
-        Assert.Equal(3f, (float)legacyTrig.MaximumX, 3);
-
-        // Scale drag on newly boxed trigger must resize box bounds
-        var scaleGizmos = legacyCalculator.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
-        Assert.NotNull(scaleGizmos);
-        Assert.True(legacyCalculator.IsTriggerGizmo);
-        var scaleSession = new GizmoDragSession();
-        scaleSession.Begin(GizmoMode.Scale, scaleGizmos[0], legacyCalculator);
-        Assert.Single(scaleSession.CurrentlyMovingBoxes);
-        Assert.True(engine.ApplyMouseMove(scaleSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.NotEqual(3f, (float)legacyTrig.MaximumX);
-
-        // PositionLocal drag on newly boxed trigger must move MaxX handle
-        float maxBeforeLocal = legacyTrig.MaximumX;
-        var localGizmos = legacyCalculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
-        Assert.NotNull(localGizmos);
-        Assert.Equal(6, localGizmos.Length);
-        Assert.True(legacyCalculator.IsTriggerGizmo);
-        var localSession = new GizmoDragSession();
-        localSession.Begin(GizmoMode.PositionLocal, localGizmos[0], legacyCalculator);
-        Assert.Single(localSession.CurrentlyMovingBoxes);
-        Assert.True(engine.ApplyMouseMove(localSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.Equal(maxBeforeLocal + 1f, (float)legacyTrig.MaximumX, 3);
-
-        // InvalidatePlacementCache refreshes capability buckets while keeping SelectedAssets cache intact
-        legacyCalculator.InvalidatePlacementCache();
-        Assert.Single(legacyCalculator.SelectedBoxBoundTargets);
-        Assert.Same(cachedAssets, legacyCalculator.SelectedAssets);
-
-        // 2. EvilHop TriggerAsset: Sphere -> Box in place
+        // EvilHop TriggerAsset: Sphere -> Box in place
         var evilTrig = new TriggerAsset
         {
             Id = new AssetId(0x61000001u),
@@ -677,55 +623,12 @@ public class GizmoPlacementStrategyTests
     }
 
     [Fact]
-    public void InPlaceCanMoveAndCanScaleFlips_LegacyAndEvilHopAdapters_ShowGizmosAndDragWithoutReselection()
+    public void InPlaceCanMoveAndCanScaleFlips_EvilHopAdapters_ShowGizmosAndDragWithoutReselection()
     {
         var camPos = new Vector3(0f, 0f, -15f);
         var engine = new GizmoTransformEngine();
 
-        // 1. Legacy AssetSFX: PlayIn3D false -> true flips both CanMove and CanScale
-        var legacySfx = new AssetSFX("inplace_legacy_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            PlayIn3D = false,
-            UseAttach = false,
-            InnerRadius = 5f,
-            OuterRadius = 10f
-        };
-        var legacyCalc = new GizmoPlacementCalculator();
-        legacyCalc.RefreshSelectedAssets([legacySfx]);
-        Assert.Empty(legacyCalc.SelectedMovableTargets);
-        Assert.Empty(legacyCalc.SelectedScalableTargets);
-        Assert.Null(legacyCalc.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
-        Assert.Null(legacyCalc.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _));
-        Assert.Null(legacyCalc.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _));
-
-        legacySfx.PlayIn3D = true;
-
-        var legacyPosGizmos = legacyCalc.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
-        Assert.NotNull(legacyPosGizmos);
-        var legacyPosSession = new GizmoDragSession();
-        legacyPosSession.Begin(GizmoMode.Position, legacyPosGizmos[0], legacyCalc);
-        Assert.True(engine.ApplyMouseMove(legacyPosSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.Equal(1f, (float)legacySfx.PositionX, 3);
-
-        var legacyLocalGizmos = legacyCalc.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
-        Assert.NotNull(legacyLocalGizmos);
-        var legacyLocalSession = new GizmoDragSession();
-        legacyLocalSession.Begin(GizmoMode.PositionLocal, legacyLocalGizmos[0], legacyCalc);
-        Assert.True(engine.ApplyMouseMove(legacyLocalSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.Equal(2f, (float)legacySfx.PositionX, 3);
-
-        var legacyScaleGizmos = legacyCalc.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
-        Assert.NotNull(legacyScaleGizmos);
-        var legacyScaleSession = new GizmoDragSession();
-        legacyScaleSession.Begin(GizmoMode.Scale, legacyScaleGizmos[3], legacyCalc);
-        Assert.True(engine.ApplyMouseMove(legacyScaleSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
-        Assert.True(legacySfx.InnerRadius > 5f);
-
-        legacyCalc.InvalidatePlacementCache();
-        Assert.Single(legacyCalc.SelectedMovableTargets);
-        Assert.Single(legacyCalc.SelectedScalableTargets);
-
-        // 2. EvilHop SoundFXAsset: Positional false -> true flips both CanMove and CanScale
+        // 1. EvilHop SoundFXAsset: Positional false -> true flips both CanMove and CanScale
         var evilSfxHost = CreateEvilHopSfxHost(
             id: 0x62000001u,
             name: "INPLACE_EVIL_SFX",
@@ -770,11 +673,11 @@ public class GizmoPlacementStrategyTests
         Assert.Single(evilCalc.SelectedMovableTargets);
         Assert.Single(evilCalc.SelectedScalableTargets);
 
-        // 3. EvilHop MovePointAsset: ArenaRadius 0 -> 5 flips CanScale from false to true
-        bool previousDrawAllAsPoints = AssetMVPT.DrawAllAsPoints;
+        // 2. EvilHop MovePointAsset: ArenaRadius 0 -> 5 flips CanScale from false to true
+        bool previousDrawAllAsPoints = SceneStateService.Default.DrawMovePointsAsPoints;
         try
         {
-            AssetMVPT.DrawAllAsPoints = false;
+            SceneStateService.Default.DrawMovePointsAsPoints = false;
             var mvpt = new MovePointAsset
             {
                 Id = new AssetId(0x62000002u),
@@ -798,7 +701,7 @@ public class GizmoPlacementStrategyTests
         }
         finally
         {
-            AssetMVPT.DrawAllAsPoints = previousDrawAllAsPoints;
+            SceneStateService.Default.DrawMovePointsAsPoints = previousDrawAllAsPoints;
         }
     }
 
@@ -1061,7 +964,7 @@ public class GizmoPlacementStrategyTests
             RotationEulerDegrees = new Vector3(20f, 35f, 15f)
         };
 
-        var camHost = AssetHost.FromLegacy(new AssetCAM("cam_rot_cam", new Vector3(-2f, 6f, 1f), AssetTemplate.Null), Platform.GameCube);
+        var camHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(0x60000002u), Name = "cam_rot_cam", Position = new NumVector3(-2f, 6f, 1f) }, GameVersion.BFBB, Platform.GameCube);
         var camAdapter = new CountingFakeTransformAdapter
         {
             Host = camHost,
@@ -1156,7 +1059,7 @@ public class GizmoPlacementStrategyTests
         };
 
         // Box-bound target whose bounding box center (10, 20, 30) deliberately differs from Position (1, 2, 3)
-        var boxHost = AssetHost.FromLegacy(new AssetTRIG("cam_scale_box", new Vector3(1f, 2f, 3f), AssetTemplate.Box_Trigger), Platform.GameCube);
+        var boxHost = AssetHost.FromEvilHop(new TriggerAsset { Id = new AssetId(0x60000003u), Name = "cam_scale_box", Kind = TriggerAsset.Shape.Box, Position = new NumVector3(1f, 2f, 3f) }, GameVersion.BFBB, Platform.GameCube);
         var boxAdapter = new CountingFakeTransformAdapter
         {
             Host = boxHost,
@@ -1252,7 +1155,7 @@ public class GizmoPlacementStrategyTests
         };
 
         // Box-bound trigger whose bounding box center (15, -5, 8) deliberately differs from Position (0, 0, 0)
-        var boxHost = AssetHost.FromLegacy(new AssetTRIG("cam_local_box", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var boxHost = AssetHost.FromEvilHop(new TriggerAsset { Id = new AssetId(0x60000004u), Name = "cam_local_box", Kind = TriggerAsset.Shape.Box, Position = NumVector3.Zero }, GameVersion.BFBB, Platform.GameCube);
         var boxAdapter = new CountingFakeTransformAdapter
         {
             Host = boxHost,

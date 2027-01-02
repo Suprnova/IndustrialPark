@@ -447,15 +447,15 @@ public class ExportPathSanitizerTests
         string canaryToken = "canary_traversal_" + Guid.NewGuid().ToString("N");
         string traversalAssetName = $@"\..\..\{canaryToken}";
 
-        // Valid AssetFOG payload with trailing padding bytes so re-serialization mismatches.
-        var fog = new AssetFOG(traversalAssetName);
-        fog.SetGame(GameVersion.BFBB);
-        byte[] expectedBuiltData = AssetService.BuildAssetRecord(fog, Platform.PlayStation2).Data;
+        // Valid AssetSIMP payload with trailing padding bytes so re-serialization mismatches.
+        var simp = new AssetSIMP(traversalAssetName, SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        simp.SetGame(GameVersion.BFBB);
+        byte[] expectedBuiltData = AssetService.BuildAssetRecord(simp, Platform.PlayStation2).Data;
         byte[] mismatchedCounterData = [.. expectedBuiltData, 0xFF, 0xFF];
         var record = new AssetRecord
         {
             AssetID = AssetRecord.BKDRHash(traversalAssetName),
-            AssetType = AssetType.Fog,
+            AssetType = AssetType.SimpleObject,
             AssetName = traversalAssetName,
             Data = mismatchedCounterData,
             Game = GameVersion.BFBB,

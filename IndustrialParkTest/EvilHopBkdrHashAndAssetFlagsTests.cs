@@ -280,7 +280,7 @@ public class EvilHopBkdrHashAndAssetFlagsTests
     [Fact]
     public void AssetFlagsRoundTripThroughAssetServiceAndAssetRecord()
     {
-        var counterAsset = new AssetFOG("flags_roundtrip_cntr")
+        var counterAsset = new AssetSIMP("flags_roundtrip_cntr", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
             flags = AssetFlags.SourceFile | AssetFlags.ReadTransform | AssetFlags.WriteTransform
         };
@@ -289,7 +289,7 @@ public class EvilHopBkdrHashAndAssetFlagsTests
         var builtRecord = AssetService.BuildAssetRecord(counterAsset, Platform.PlayStation2);
         Assert.Equal(counterAsset.flags, builtRecord.Flags);
 
-        var restoredAsset = Assert.IsType<AssetFOG>(AssetService.ConvertRecordToAsset(builtRecord, testBuild: true, out AssetError error));
+        var restoredAsset = Assert.IsType<AssetSIMP>(AssetService.ConvertRecordToAsset(builtRecord, testBuild: true, out AssetError error));
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal(counterAsset.flags, restoredAsset.flags);
 

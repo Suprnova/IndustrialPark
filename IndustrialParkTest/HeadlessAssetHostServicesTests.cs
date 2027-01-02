@@ -235,7 +235,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         };
         var evilRefHost = AssetHost.FromEvilHop(evilReferencer, GameVersion.ROTU, Platform.GameCube);
 
-        var legacyMvpt = new AssetMVPT("LEGACY_MVPT", Vector3.Zero, GameVersion.ROTU, AssetTemplate.MovePoint) { NextMovePoints = [evilRefHost.AssetID] };
+        var legacyMvpt = new AssetSIMP("LEGACY_MVPT", Vector3.Zero, AssetTemplate.Simple_Object) { Model = evilRefHost.AssetID };
         legacyMvpt.SetGame(GameVersion.ROTU);
 
         archive.AddNewAssetHost(targetHost, layer);
@@ -282,7 +282,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(evilNotified);
         Assert.True(legacyNotified);
         Assert.Equal(0xCAFEBABEu, evilReferencer.CurveId1.Value);
-        Assert.Equal(0xDEADBEEFu, (uint)legacyMvpt.NextMovePoints[0]);
+        Assert.Equal(0xDEADBEEFu, (uint)legacyMvpt.Model);
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var sourceOnly = new CameraCurveAsset { Id = new AssetId(0x01000003), Name = "SRC_ONLY_CCRV" };
         var destOnly = new CameraCurveAsset { Id = new AssetId(0x01000004), Name = "DST_ONLY_CCRV" };
 
-        var legacyDestOnly = new AssetFOG("LEGACY_FOG") { StartDistance = 2.0f };
+        var legacyDestOnly = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
         legacyDestOnly.SetGame(GameVersion.ROTU);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
@@ -614,7 +614,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         });
         var evilBaseHost = AssetHost.FromEvilHop(evilBase, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyScript = new AssetFOG("LEGACY_LINKER_FOG")
+        var legacyScript = new AssetSIMP("LEGACY_LINKER_SIMP", Vector3.Zero, AssetTemplate.Simple_Object)
         {
             Links =
             [
@@ -659,7 +659,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         plat.Physical.PlatformType = EvilHop.Assets.PlatformType.ExtendRetract;
         var task = new TaskBoxDynamicAsset { Id = new AssetId(0x02000002), Name = "EVIL_TASK" };
         var curve = new CameraCurveAsset { Id = new AssetId(0x02000003), Name = "EVIL_CCRV" };
-        var legacyScript = new AssetFOG("LEGACY_FOG");
+        var legacyScript = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
         legacyScript.SetGame(GameVersion.BFBB);
 
         var hosts = new[]
@@ -830,7 +830,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             IsPersistent = false,
             MakesPersistent = true
         };
-        var legacyScript = new AssetFOG("LEGACY_FOG_PERSIST") { StateIsPersistent = true };
+        var legacyScript = new AssetSIMP("LEGACY_SIMP_PERSIST", Vector3.Zero, AssetTemplate.Simple_Object) { StateIsPersistent = true };
         legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPersistentTimer, GameVersion.BFBB, Platform.GameCube), layer);
@@ -896,7 +896,16 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         grup.Items.Add(new AssetId(timrId));
         grup.Links.Add(new EvilLink { DestinationAssetId = new AssetId(simpId) });
 
-        var legacyMvpt = new AssetMVPT("BATCH_LEGACY_MVPT_01", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [simpId, platId, timrId, grupId] };
+        var legacyMvpt = new AssetSIMP("BATCH_LEGACY_MVPT_01", Vector3.Zero, AssetTemplate.Simple_Object)
+        {
+            Links =
+            [
+                new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = simpId },
+                new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = platId },
+                new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = timrId },
+                new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = grupId },
+            ]
+        };
         legacyMvpt.SetGame(GameVersion.BFBB);
 
         AssetHost[] sourceHosts =
@@ -935,7 +944,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var dupPlat = Assert.IsType<PlatformAsset>(dupPlatHost.EvilHopAsset);
         var dupTimr = Assert.IsType<TimerAsset>(dupTimrHost.EvilHopAsset);
         var dupGrup = Assert.IsType<GroupAsset>(dupGrupHost.EvilHopAsset);
-        var dupLegacy = Assert.IsType<AssetMVPT>(dupLegacyHost.LegacyAsset);
+        var dupLegacy = Assert.IsType<AssetSIMP>(dupLegacyHost.LegacyAsset);
 
         Assert.NotEqual(simpId, dupSimpHost.AssetID);
         Assert.Equal(externalModelId, ((IHasModel)dupSimp).ModelId.Value);
@@ -946,7 +955,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Equal(dupSimpHost.AssetID, dupGrup.Links[0].DestinationAssetId.Value);
         Assert.Equal(
             [dupSimpHost.AssetID, dupPlatHost.AssetID, dupTimrHost.AssetID, dupGrupHost.AssetID],
-            dupLegacy.NextMovePoints.Select(i => (uint)i));
+            dupLegacy.Links.Select(l => (uint)l.TargetAsset));
 
         // 2. ClipboardToAssetHosts with colliding IDs remaps internal references across all pasted hosts.
         List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard(

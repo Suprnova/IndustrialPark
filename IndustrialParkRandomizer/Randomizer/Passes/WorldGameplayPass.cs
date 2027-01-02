@@ -119,22 +119,6 @@ namespace IndustrialPark.Randomizer
                     boul.OuterRadius *= NextRandomFloat(context.Random, min, max);
                     committed.Add(host);
                 }
-                else if (host.TryGetLegacyAsset(out AssetBOUL legacyBoul))
-                {
-                    legacyBoul.Gravity *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.Mass *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.BounceFactor *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.Friction *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.StartFriction *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.MaxLinearVelocity *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.MaxAngularVelocity *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.Stickiness *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.BounceDamp *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.KillTimer *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.InnerRadius *= NextRandomFloat(context.Random, min, max);
-                    legacyBoul.OuterRadius *= NextRandomFloat(context.Random, min, max);
-                    committed.Add(host);
-                }
             }
 
             context.CommitAssetHosts(committed);

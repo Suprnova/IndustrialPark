@@ -192,20 +192,16 @@ public class LegacyStaticDecouplingTests
             var transformAdapter = new EvilHopMovePointTransformAdapter(host, mvpt);
 
             SceneStateService.Default.DrawMovePointsAsPoints = false;
-            Assert.False(AssetMVPT.DrawAllAsPoints);
             Assert.True(renderAdapter.IsWidget);
             Assert.True(transformAdapter.CanScale);
             Assert.Equal(new Vector3(5f), transformAdapter.Scale);
 
             SceneStateService.Default.DrawMovePointsAsPoints = true;
-            Assert.True(AssetMVPT.DrawAllAsPoints);
             Assert.False(renderAdapter.IsWidget);
             Assert.False(transformAdapter.CanScale);
             Assert.Equal(Vector3.One, transformAdapter.Scale);
 
-            // Legacy forwarding shim writes through to SceneStateService.Default
-            AssetMVPT.DrawAllAsPoints = false;
-            Assert.False(SceneStateService.Default.DrawMovePointsAsPoints);
+            SceneStateService.Default.DrawMovePointsAsPoints = false;
             Assert.True(renderAdapter.IsWidget);
             Assert.True(transformAdapter.CanScale);
         }
@@ -230,7 +226,6 @@ public class LegacyStaticDecouplingTests
         try
         {
             AssetFactory.PersistentShinies = true;
-            Assert.True(AssetPKUP.persistentShinies);
 
             List<AssetHost> persistentHosts = AssetFactory.GenerateTemplateHosts(
                 game,
@@ -242,7 +237,6 @@ public class LegacyStaticDecouplingTests
             Assert.True(persistentPickup.Physical.BaseFlags.HasFlag(BaseAssetFlags.Persistent));
 
             AssetFactory.PersistentShinies = false;
-            Assert.False(AssetPKUP.persistentShinies);
 
             List<AssetHost> nonPersistentHosts = AssetFactory.GenerateTemplateHosts(
                 game,
@@ -252,10 +246,6 @@ public class LegacyStaticDecouplingTests
                 position: Vector3.Zero);
             var nonPersistentPickup = Assert.IsType<PickupAsset>(nonPersistentHosts.Single().EvilHopAsset);
             Assert.False(nonPersistentPickup.Physical.BaseFlags.HasFlag(BaseAssetFlags.Persistent));
-
-            // Legacy forwarding shim writes through to AssetFactory.PersistentShinies
-            AssetPKUP.persistentShinies = true;
-            Assert.True(AssetFactory.PersistentShinies);
         }
         finally
         {

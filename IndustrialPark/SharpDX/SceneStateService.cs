@@ -10,19 +10,7 @@ public readonly record struct SceneFogState(
     Vector4 FogColor,
     Vector4 BackgroundColor,
     float StartDistance,
-    float EndDistance)
-{
-    public static SceneFogState FromLegacy(AssetFOG fog)
-    {
-        ArgumentNullException.ThrowIfNull(fog);
-        return new SceneFogState(
-            fog.assetID,
-            fog.FogColor?.ToVector4() ?? Vector4.Zero,
-            fog.BackgroundColor?.ToVector4() ?? Vector4.Zero,
-            fog.StartDistance,
-            fog.EndDistance);
-    }
-}
+    float EndDistance);
 
 public readonly record struct SceneLightEntry(
     int Type,
@@ -32,28 +20,7 @@ public readonly record struct SceneLightEntry(
     float ColorAlpha,
     Vector3 Direction);
 
-public sealed record SceneLightKitState(uint AssetID, SceneLightEntry[] Lights)
-{
-    public static SceneLightKitState FromLegacy(AssetLKIT lkit)
-    {
-        ArgumentNullException.ThrowIfNull(lkit);
-        LightKitLight[] normalized = AssetRenderer.NormalizeLightKitLights(lkit.Lights);
-        SceneLightEntry[] entries = new SceneLightEntry[normalized.Length];
-        for (int i = 0; i < normalized.Length; i++)
-        {
-            LightKitLight light = normalized[i];
-            entries[i] = new SceneLightEntry(
-                light.Type,
-                light.ColorRed,
-                light.ColorGreen,
-                light.ColorBlue,
-                light.ColorAlpha,
-                light.DirectionVector);
-        }
-
-        return new SceneLightKitState(lkit.assetID, entries);
-    }
-}
+public sealed record SceneLightKitState(uint AssetID, SceneLightEntry[] Lights);
 
 public readonly record struct PickupTableEntry(uint PickupHash, uint ModelAssetId);
 
@@ -89,12 +56,6 @@ public sealed class SceneStateService : IPickupTableLookup
     private readonly object ringModelLock = new();
     private readonly List<(object Source, uint ModelAssetId)> ringModelSources = new();
     private uint? directRingModelAssetId;
-
-    public AssetLKIT SceneLightKit
-    {
-        get => lightKits.SceneLightKit;
-        set => lightKits.SceneLightKit = value;
-    }
 
     public SceneLightKitState ActiveLightKitState
     {
@@ -202,23 +163,15 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public int PickupTableVersion => pickupTables.PickupTableVersion;
 
-    public void AddLightKit(AssetLKIT lkit) => lightKits.AddLightKit(lkit);
-
     public void AddLightKit(SceneLightKitState state) => lightKits.AddLightKit(state);
-
-    public void RemoveLightKit(AssetLKIT lkit) => lightKits.RemoveLightKit(lkit);
 
     public void RemoveLightKit(uint assetId) => lightKits.RemoveLightKit(assetId);
 
     public void SetEnvironmentLightKit(object source, uint lightKitAssetId) => lightKits.SetEnvironmentLightKit(source, lightKitAssetId);
 
-    public void SetEnvironmentLightKit(object source, AssetLKIT lkit) => lightKits.SetEnvironmentLightKit(source, lkit);
-
     public void SetEnvironmentLightKit(object source, SceneLightKitState state) => lightKits.SetEnvironmentLightKit(source, state);
 
     public void RemoveEnvironmentLightKit(object source) => lightKits.RemoveEnvironmentLightKit(source);
-
-    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit) => lightKits.GetNormalizedLights(lkit);
 
     public void ClearActiveLightKit() => lightKits.ClearActiveLightKit();
 

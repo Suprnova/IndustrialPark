@@ -359,103 +359,6 @@ public class DynamicPickingBoundsTests
     }
 
     [Fact]
-    public void LegacyMovingPlatformAndDrivenEntity_PickedAtAnimatedPose_AndRejectedAtRestPose()
-    {
-        var context = new DictionaryArchiveContext();
-        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var renderer = CreateHeadlessRenderer(assetRenderer: assetRenderer);
-
-        // Moving platform at origin extending by (+20, 0, 0) over 1 second
-        var plat = new AssetPLAT("MOVING_PLAT", Vector3.Zero, AssetTemplate.Platform)
-        {
-            assetID = 0x52000001u,
-            Model = 0,
-            PlatformType = PlatType.ExtendRetract,
-            Motion = new Motion_ExtendRetract(GameVersion.BFBB)
-            {
-                RetractPositionX = 0f,
-                RetractPositionY = 0f,
-                RetractPositionZ = 0f,
-                ExtendDeltaPositionX = 20f,
-                ExtendDeltaPositionY = 0f,
-                ExtendDeltaPositionZ = 0f,
-                ExtendTime = 1f,
-                ExtendWaitTime = 10f,
-                RetractTime = 1f,
-                RetractWaitTime = 0f,
-            }
-        };
-
-        // Driven entity resting at (0, 3, 0), driven by plat
-        var driven = new AssetSIMP("DRIVEN_SIMP", new Vector3(0f, 3f, 0f), 0)
-        {
-            assetID = 0x52000002u,
-            Model = 0,
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventSendBFBB = BFBBEvent.Drivenby,
-                    TargetAsset = plat.assetID,
-                    FloatParameter1 = 1f
-                }
-            ]
-        };
-
-        context.Add(plat);
-        context.Add(driven);
-
-        var platAdapter = new PlatEntityRenderAdapter(plat, assetRenderer, context);
-        var drivenAdapter = new EntityRenderAdapter(driven, assetRenderer, context);
-        assetRenderer.AddRenderAdapter(platAdapter, platAdapter);
-        assetRenderer.AddRenderAdapter(drivenAdapter, drivenAdapter);
-
-        platAdapter.CalculateTransformation(renderer);
-        drivenAdapter.CalculateTransformation(renderer);
-
-        BoundingBox platRestBox = platAdapter.GetBoundingBox();
-        BoundingBox drivenRestBox = drivenAdapter.GetBoundingBox();
-
-        var platRestRay = new Ray(new Vector3(0f, 0f, 10f), -Vector3.UnitZ);
-        var platAnimRay = new Ray(new Vector3(20f, 0f, 10f), -Vector3.UnitZ);
-        var drivenRestRay = new Ray(new Vector3(0f, 3f, 10f), -Vector3.UnitZ);
-        var drivenAnimRay = new Ray(new Vector3(20f, 3f, 10f), -Vector3.UnitZ);
-
-        bool prev = EntityRenderAdapter.MovementPreview;
-        try
-        {
-            // Advance motion 65 frames (1+ second -> fully extended to x = 20 in EndWait)
-            AdvanceMotionPreview(platAdapter, renderer);
-            drivenAdapter.UpdateMovementPreview(65.0);
-
-            // Static editing mode (MovementPreview == false): rest pose selected, animated pose rejected
-            EntityRenderAdapter.MovementPreview = false;
-            Assert.Equal(platRestBox, platAdapter.GetPickingBoundingBox(renderer));
-            Assert.Equal(drivenRestBox, drivenAdapter.GetPickingBoundingBox(renderer));
-            Assert.Same(plat, ScenePickingService.GetClickedAsset(assetRenderer, renderer, platRestRay, null));
-            Assert.Null(ScenePickingService.GetClickedAsset(assetRenderer, renderer, platAnimRay, null));
-            Assert.Same(driven, ScenePickingService.GetClickedAsset(assetRenderer, renderer, drivenRestRay, null));
-            Assert.Null(ScenePickingService.GetClickedAsset(assetRenderer, renderer, drivenAnimRay, null));
-
-            // Movement preview mode (MovementPreview == true): animated pose selected, vacated rest pose rejected
-            EntityRenderAdapter.MovementPreview = true;
-            Assert.Equal(platRestBox, platAdapter.GetBoundingBox());
-            Assert.Equal(drivenRestBox, drivenAdapter.GetBoundingBox());
-            Assert.True(platAdapter.GetPickingBoundingBox(renderer).Minimum.X > 19f);
-            Assert.True(drivenAdapter.GetPickingBoundingBox(renderer).Minimum.X > 19f);
-
-            Assert.Same(plat, ScenePickingService.GetClickedAsset(assetRenderer, renderer, platAnimRay, null));
-            Assert.Null(ScenePickingService.GetClickedAsset(assetRenderer, renderer, platRestRay, null));
-            Assert.Same(driven, ScenePickingService.GetClickedAsset(assetRenderer, renderer, drivenAnimRay, null));
-            Assert.Null(ScenePickingService.GetClickedAsset(assetRenderer, renderer, drivenRestRay, null));
-        }
-        finally
-        {
-            EntityRenderAdapter.MovementPreview = prev;
-        }
-    }
-
-    [Fact]
     public void EvilHopMovingPlatformAndDrivenEntity_PickedAtAnimatedPose_AndRejectedAtRestPose()
     {
         var context = new DictionaryArchiveContext();
@@ -540,46 +443,33 @@ public class DynamicPickingBoundsTests
     }
 
     [Fact]
-    public void LegacyAndEvilHopPlayers_PickedAtAnimatedPoseWithPyramidFallback_AndRejectedAtRestPose()
+    public void EvilHopPlayers_PickedAtAnimatedPoseWithPyramidFallback_AndRejectedAtRestPose()
     {
         var context = new DictionaryArchiveContext();
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var renderer = CreateHeadlessRenderer(assetRenderer: assetRenderer);
 
         // Shared moving driver platform moving +15 along X
-        var driver = new AssetPLAT("PLYR_DRIVER", Vector3.Zero, AssetTemplate.Platform)
+        var driver = new PlatformAsset
         {
-            assetID = 0x54000001u,
-            Model = 0,
-            PlatformType = PlatType.ExtendRetract,
-            Motion = new Motion_ExtendRetract(GameVersion.BFBB)
+            Id = new AssetId(0x54000001u),
+            Name = "PLYR_DRIVER",
+            Position = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One,
+            Motion = new EntityMotion.ExtendRetract
             {
-                ExtendDeltaPositionX = 15f,
+                RetractPosition = System.Numerics.Vector3.Zero,
+                ExtendOffset = new System.Numerics.Vector3(15f, 0f, 0f),
                 ExtendTime = 1f,
                 ExtendWaitTime = 10f,
                 RetractTime = 1f,
             }
         };
-        context.Add(driver);
-        var driverAdapter = new PlatEntityRenderAdapter(driver, assetRenderer, context);
+        driver.Physical.PlatformType = PlatformType.ExtendRetract;
+        var driverHost = AssetHost.FromEvilHop(driver, GameVersion.BFBB, Platform.GameCube);
+        context.Add(driverHost);
+        var driverAdapter = new EvilHopPlatEntityRenderAdapter(driverHost, driver, assetRenderer, context);
         assetRenderer.AddRenderAdapter(driverAdapter, driverAdapter);
-
-        // Legacy player resting at (0, 5, 0)
-        var legacyPlyr = new AssetPLYR("LEGACY_PLYR", new Vector3(0f, 5f, 0f), GameVersion.BFBB)
-        {
-            assetID = 0x54000002u,
-            Model = 0,
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventSendBFBB = BFBBEvent.Drivenby,
-                    TargetAsset = driver.assetID
-                }
-            ]
-        };
-        var legacyPlyrAdapter = new PlyrEntityRenderAdapter(legacyPlyr, assetRenderer, context);
-        assetRenderer.AddRenderAdapter(legacyPlyrAdapter, legacyPlyrAdapter);
 
         // EvilHop player resting at (0, -5, 0)
         var evilPlyr = new PlayerAsset
@@ -592,14 +482,13 @@ public class DynamicPickingBoundsTests
         evilPlyr.Links.Add(new EvilHop.Assets.Link
         {
             DestinationEvent = unchecked((short)(ushort)BFBBEvent.Drivenby),
-            DestinationAssetId = new AssetId(driver.assetID)
+            DestinationAssetId = driver.Id
         });
         var evilPlyrHost = AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube);
         var evilPlyrAdapter = new EvilHopPlayerEntityRenderAdapter(evilPlyrHost, evilPlyr, assetRenderer, context);
         assetRenderer.AddRenderAdapter(evilPlyrAdapter, evilPlyrAdapter);
 
         driverAdapter.CalculateTransformation(renderer);
-        legacyPlyrAdapter.CalculateTransformation(renderer);
         evilPlyrAdapter.CalculateTransformation(renderer);
 
         bool prev = EntityRenderAdapter.MovementPreview;
@@ -607,11 +496,6 @@ public class DynamicPickingBoundsTests
         {
             AdvanceMotionPreview(driverAdapter, renderer);
             EntityRenderAdapter.MovementPreview = true;
-
-            var legacyRestRay = new Ray(new Vector3(0f, 5f, 10f), -Vector3.UnitZ);
-            var legacyAnimRay = new Ray(new Vector3(15f, 5f, 10f), -Vector3.UnitZ);
-            Assert.Equal(legacyPlyr.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, renderer, legacyAnimRay, null));
-            Assert.Null(ScenePickingService.GetClickedAssetID(assetRenderer, renderer, legacyRestRay, null));
 
             var evilRestRay = new Ray(new Vector3(0f, -5f, 10f), -Vector3.UnitZ);
             var evilAnimRay = new Ray(new Vector3(15f, -5f, 10f), -Vector3.UnitZ);
@@ -625,7 +509,7 @@ public class DynamicPickingBoundsTests
     }
 
     [Fact]
-    public void LegacyAndEvilHopDrivenRings_PickedAtAnimatedPose_AndShouldDrawWhenMovedOutsideRestFrustum()
+    public void EvilHopDrivenRings_PickedAtAnimatedPose_AndShouldDrawWhenMovedOutsideRestFrustum()
     {
         var context = new DictionaryArchiveContext();
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -639,22 +523,25 @@ public class DynamicPickingBoundsTests
         var tightFrustum = new BoundingFrustum(Matrix.OrthoLH(20f, 20f, -50f, 50f));
         var renderer = CreateHeadlessRenderer(assetRenderer: assetRenderer, sceneState: sceneState, frustum: tightFrustum);
 
-        var driver = new AssetPLAT("RING_DRIVER", new Vector3(-30f, 0f, 0f), AssetTemplate.Platform)
+        var driver = new PlatformAsset
         {
-            assetID = 0x55000001u,
-            Model = 0,
-            PlatformType = PlatType.ExtendRetract,
-            Motion = new Motion_ExtendRetract(GameVersion.BFBB)
+            Id = new AssetId(0x55000001u),
+            Name = "RING_DRIVER",
+            Position = new System.Numerics.Vector3(-30f, 0f, 0f),
+            Scale = System.Numerics.Vector3.One,
+            Motion = new EntityMotion.ExtendRetract
             {
-                RetractPositionX = -30f,
-                ExtendDeltaPositionX = 30f,
+                RetractPosition = new System.Numerics.Vector3(-30f, 0f, 0f),
+                ExtendOffset = new System.Numerics.Vector3(30f, 0f, 0f),
                 ExtendTime = 1f,
                 ExtendWaitTime = 10f,
                 RetractTime = 1f,
             }
         };
-        context.Add(driver);
-        var driverAdapter = new PlatEntityRenderAdapter(driver, assetRenderer, context);
+        driver.Physical.PlatformType = PlatformType.ExtendRetract;
+        var driverHost = AssetHost.FromEvilHop(driver, GameVersion.BFBB, Platform.GameCube);
+        context.Add(driverHost);
+        var driverAdapter = new EvilHopPlatEntityRenderAdapter(driverHost, driver, assetRenderer, context);
         assetRenderer.AddRenderAdapter(driverAdapter, driverAdapter);
 
         // EvilHop driven ring at (-30, -3, 0) -> animates to (0, -3, 0)
@@ -665,7 +552,7 @@ public class DynamicPickingBoundsTests
         };
         evilRing.Physical.Location = new System.Numerics.Vector3(-30f, -3f, 0f);
         evilRing.Physical.Scale = System.Numerics.Vector3.One;
-        evilRing.Physical.DrivenById = new AssetId(driver.assetID);
+        evilRing.Physical.DrivenById = driver.Id;
         var evilRingHost = AssetHost.FromEvilHop(evilRing, GameVersion.BFBB, Platform.GameCube);
         var evilRingAdapter = new EvilHopRingDynaRenderAdapter(evilRingHost, evilRing, context);
         assetRenderer.AddRenderAdapter(evilRingAdapter, evilRingAdapter);
@@ -703,33 +590,13 @@ public class DynamicPickingBoundsTests
     }
 
     [Fact]
-    public void LegacyAndEvilHopDupcWrappers_ForwardDynamicPickingBoundsAndPickAtAnimatedPose()
+    public void EvilHopDupcWrappers_ForwardDynamicPickingBoundsAndPickAtAnimatedPose()
     {
         var context = new DictionaryArchiveContext();
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var renderer = CreateHeadlessRenderer(assetRenderer: assetRenderer);
 
-        // MovePoint at (25, 0, 0) with ZoneRadius = 0 so orbiting VIL / DUPC template sits at (25, 0, 0)
-        var mvpt = new AssetMVPT("DUPC_MVPT", new Vector3(25f, 0f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint)
-        {
-            assetID = 0x56000001u,
-            ZoneRadius = 0f
-        };
-        context.Add(mvpt);
-
-        var legacyDupc = new AssetDUPC("LEGACY_DUPC", Vector3.Zero)
-        {
-            assetID = 0x56000002u,
-        };
-        legacyDupc.NPC.PositionX = 0f;
-        legacyDupc.NPC.PositionY = 0f;
-        legacyDupc.NPC.PositionZ = 0f;
-        legacyDupc.NPC.Model = 0;
-        legacyDupc.NPC.MovePoint = mvpt.assetID;
-        var legacyDupcAdapter = new DupcRenderAdapter(legacyDupc, assetRenderer, context);
-        assetRenderer.AddRenderAdapter(legacyDupcAdapter, legacyDupcAdapter);
-
-        // Second MovePoint at (-25, 0, 0) for EvilHop DUPC
+        // MovePoint at (-25, 0, 0) for EvilHop DUPC
         var evilMvpt = new MovePointAsset
         {
             Id = new AssetId(0x56000003u),
@@ -751,7 +618,6 @@ public class DynamicPickingBoundsTests
         var evilDupcAdapter = new EvilHopDupcRenderAdapter(evilDupcHost, evilDupc, assetRenderer, context);
         assetRenderer.AddRenderAdapter(evilDupcAdapter, evilDupcAdapter);
 
-        legacyDupcAdapter.CalculateTransformation(renderer);
         evilDupcAdapter.CalculateTransformation(renderer);
 
         bool prev = EntityRenderAdapter.MovementPreview;
@@ -760,15 +626,8 @@ public class DynamicPickingBoundsTests
             EntityRenderAdapter.MovementPreview = true;
 
             // Rest GetBoundingBox stays at rest pose, GetPickingBoundingBox moves to MovePoint
-            Assert.True(legacyDupcAdapter.GetBoundingBox().Maximum.X < 5f);
-            Assert.True(legacyDupcAdapter.GetPickingBoundingBox(renderer).Minimum.X > 24f);
             Assert.True(evilDupcAdapter.GetBoundingBox().Minimum.X > -5f);
             Assert.True(evilDupcAdapter.GetPickingBoundingBox(renderer).Maximum.X < -24f);
-
-            var legacyAnimRay = new Ray(new Vector3(25f, 0f, 10f), -Vector3.UnitZ);
-            var legacyRestRay = new Ray(new Vector3(0f, 0f, 10f), -Vector3.UnitZ);
-            Assert.Same(legacyDupc, ScenePickingService.GetClickedAsset(assetRenderer, renderer, legacyAnimRay, null));
-            Assert.Null(ScenePickingService.GetClickedAsset(assetRenderer, renderer, legacyRestRay, null));
 
             var evilAnimRay = new Ray(new Vector3(-25f, 0f, 10f), -Vector3.UnitZ);
             var evilRestRay = new Ray(new Vector3(0f, 5f, 10f), -Vector3.UnitZ);

@@ -10,14 +10,6 @@ namespace IndustrialPark;
 
 public partial class AssetRenderer
 {
-    public void AddToRenderableLightKits(AssetLKIT lkit)
-    {
-        if (lkit == null)
-            return;
-
-        SceneState.AddLightKit(lkit);
-    }
-
     public void AddToRenderableLightKits(SceneLightKitState lightKit)
     {
         if (lightKit == null)
@@ -26,69 +18,9 @@ public partial class AssetRenderer
         SceneState.AddLightKit(lightKit);
     }
 
-    public void RemoveFromRenderableLightKits(AssetLKIT lkit)
-    {
-        if (lkit == null)
-            return;
-
-        SceneState.RemoveLightKit(lkit);
-    }
-
     public void RemoveFromRenderableLightKits(uint assetId)
     {
         SceneState.RemoveLightKit(assetId);
-    }
-
-    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit) =>
-        SceneState.GetNormalizedLights(lkit);
-
-    internal static LightKitLight[] NormalizeLightKitLights(LightKitLight[] lights)
-    {
-        if (lights == null || lights.Length == 0)
-            return Array.Empty<LightKitLight>();
-
-        var copy = new LightKitLight[lights.Length];
-        for (int i = 0; i < lights.Length; i++)
-        {
-            LightKitLight source = lights[i];
-            if (source == null)
-                continue;
-
-            var (r, g, b) = RenderData.FrameLightingData.NormalizeLightColor(
-                source.ColorRed,
-                source.ColorGreen,
-                source.ColorBlue);
-
-            copy[i] = new LightKitLight
-            {
-                Type = source.Type,
-                ColorRed = r,
-                ColorGreen = g,
-                ColorBlue = b,
-                ColorAlpha = source.ColorAlpha,
-                Unknown02_X = source.Unknown02_X,
-                Unknown02_Y = source.Unknown02_Y,
-                Unknown02_Z = source.Unknown02_Z,
-                Unknown02_W = source.Unknown02_W,
-                Unknown03_X = source.Unknown03_X,
-                Unknown03_Y = source.Unknown03_Y,
-                Unknown03_Z = source.Unknown03_Z,
-                Unknown03_W = source.Unknown03_W,
-                Direction_X = source.Direction_X,
-                Direction_Y = source.Direction_Y,
-                Direction_Z = source.Direction_Z,
-                Direction_W = source.Direction_W,
-                Unknown05_X = source.Unknown05_X,
-                Unknown05_Y = source.Unknown05_Y,
-                Unknown05_Z = source.Unknown05_Z,
-                Unknown05_W = source.Unknown05_W,
-                Radius = source.Radius,
-                Angle = source.Angle,
-                PlatLight = source.PlatLight,
-            };
-        }
-
-        return copy;
     }
 
     public void AddToRenderableFOGs(SceneFogState fog)

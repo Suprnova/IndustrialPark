@@ -44,7 +44,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         repository.AssetRemoved += (asset, _) => removedLegacyIds.Add(asset.assetID);
 
         // 1. Add a transitional legacy-backed host: both views stay synchronized.
-        var legacyCounter = new AssetFOG("SYNC_FOG_1") { StartDistance = 4f };
+        var legacyCounter = new AssetSIMP("SYNC_SIMP_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 
@@ -52,8 +52,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         Assert.True(repository.Contains(legacyCounter.assetID));
         Assert.True(repository.Contains(legacyCounter));
-        Assert.True(repository.ContainsType(AssetType.Fog));
-        Assert.True(repository.ContainsKind(new AssetKind(AssetType.Fog)));
+        Assert.True(repository.ContainsType(AssetType.SimpleObject));
+        Assert.True(repository.ContainsKind(new AssetKind(AssetType.SimpleObject)));
         Assert.Same(legacyHost, repository.GetHost(legacyCounter.assetID));
         Assert.True(repository.TryGetHost(legacyCounter.assetID, out var fetchedLegacyHost));
         Assert.Same(legacyHost, fetchedLegacyHost);
@@ -90,7 +90,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         Assert.Equal([legacyCounter.assetID], removedLegacyIds);
 
         // 4. Add a second legacy asset via Add(Asset) and verify both Hosts and Assets reflect it.
-        var legacyFog = new AssetFOG("SYNC_FOG") { FogDensity = 7f };
+        var legacyFog = new AssetSIMP("SYNC_SIMP_2", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         legacyFog.SetGame(GameVersion.BFBB);
         repository.Add(legacyFog);
 
@@ -339,9 +339,9 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     public void DuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
     {
         // 1. DuplicateAssetHosts preserves data and remaps references via AssetRecord.
-        var counter = new AssetFOG("DUP_FOG_1") { StartDistance = 12f };
+        var counter = new AssetSIMP("DUP_SIMP_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { PositionX = 12f };
         counter.SetGame(GameVersion.BFBB);
-        var fog = new AssetFOG("DUP_FOG") { FogDensity = 42f };
+        var fog = new AssetSIMP("DUP_SIMP_2", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { PositionY = 42f };
         fog.SetGame(GameVersion.BFBB);
         fog.Links =
         [
@@ -363,10 +363,10 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             updateReferences: true).ToList();
 
         Assert.Equal(2, duplicated.Count);
-        var dupCounter = Assert.IsType<AssetFOG>(duplicated[0].host.LegacyAsset);
-        var dupFog = Assert.IsType<AssetFOG>(duplicated[1].host.LegacyAsset);
+        var dupCounter = Assert.IsType<AssetSIMP>(duplicated[0].host.LegacyAsset);
+        var dupFog = Assert.IsType<AssetSIMP>(duplicated[1].host.LegacyAsset);
         Assert.NotEqual(counter.assetID, dupCounter.assetID);
-        Assert.Equal(12f, (float)dupCounter.StartDistance);
+        Assert.Equal(12f, (float)dupCounter.PositionX);
         Assert.Equal(dupCounter.assetID, (uint)dupFog.Links[0].TargetAsset);
 
         // 2. DuplicateAssetHosts duplicates EvilHop-backed MorphTarget / SceneSettings / SlideProperty and exports raw bytes via ToAssetRecord().
@@ -412,8 +412,20 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         };
         surf.Uvfxs[0].TranslationSpeed = new Vector3(2.0f, 3.0f, 0f);
         var surfHost = AssetHost.FromEvilHop(surf, GameVersion.TSSM, platform);
-        var pickup1 = new AssetPKUP("ZERO_RT_PKUP_1", GameVersion.TSSM, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
-        var pickup2 = new AssetPKUP("ZERO_RT_PKUP_2", GameVersion.TSSM, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
+        var pickup1 = new PickupAsset
+        {
+            Id = new AssetId(new AssetID("ZERO_RT_PKUP_1")),
+            Name = "ZERO_RT_PKUP_1",
+            Position = new Vector3(10f, 20f, 30f),
+            PickupHash = 0x9A9F64A0u
+        };
+        var pickup2 = new PickupAsset
+        {
+            Id = new AssetId(new AssetID("ZERO_RT_PKUP_2")),
+            Name = "ZERO_RT_PKUP_2",
+            Position = new Vector3(40f, 50f, 60f),
+            PickupHash = 0x9A9F64A1u
+        };
         var ringAsset = new RingDynamicAsset
         {
             Id = new AssetId(new AssetID("ZERO_RT_RING")),
@@ -427,8 +439,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [
             AssetHost.FromEvilHop(timer, GameVersion.TSSM, platform),
             surfHost,
-            AssetHost.FromLegacy(pickup1, platform),
-            AssetHost.FromLegacy(pickup2, platform),
+            AssetHost.FromEvilHop(pickup1, GameVersion.TSSM, platform),
+            AssetHost.FromEvilHop(pickup2, GameVersion.TSSM, platform),
             ringHost
         ]);
 
@@ -461,7 +473,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         // All four EvilHop-backed passes must commit EvilHop hosts natively into AssetRepository
         // without converting back to legacy Asset models via AssetService.ConvertRecordToAsset.
-        foreach (var id in new[] { timer.Id.Value, surfHost.AssetID, pickup1.assetID, pickup2.assetID, ringHost.AssetID })
+        foreach (var id in new[] { timer.Id.Value, surfHost.AssetID, pickup1.Id.Value, pickup2.Id.Value, ringHost.AssetID })
         {
             var repoHost = archive.GetHost(id);
             Assert.True(repoHost.IsEvilHopBacked, $"Expected {repoHost.AssetName} to be EvilHop-backed after commit.");

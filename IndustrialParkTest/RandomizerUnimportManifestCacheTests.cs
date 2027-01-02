@@ -80,7 +80,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
             var subdir = level[..2];
             var relPath = Path.Combine(subdir, $"{level}.hip");
             var sourcePath = Path.Combine(backupDir, relPath);
-            var unrelated = new AssetFOG($"KEEP_{level.ToUpperInvariant()}") { StartDistance = 6 };
+            var unrelated = new AssetSIMP($"KEEP_{level.ToUpperInvariant()}", Vector3.Zero, AssetTemplate.Simple_Object);
             WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [.. patrickRemovable, .. preservedAssets, unrelated]);
             levelPaths.Add((level, sourcePath, relPath, unrelated));
         }
@@ -90,7 +90,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
             var subdir = level[..2];
             var relPath = Path.Combine(subdir, $"{level}.hip");
             var sourcePath = Path.Combine(backupDir, relPath);
-            var unrelated = new AssetFOG($"KEEP_{level.ToUpperInvariant()}") { StartDistance = 10 };
+            var unrelated = new AssetSIMP($"KEEP_{level.ToUpperInvariant()}", Vector3.Zero, AssetTemplate.Simple_Object);
             WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [.. sandyRemovable, .. preservedAssets, unrelated]);
             levelPaths.Add((level, sourcePath, relPath, unrelated));
         }
@@ -147,7 +147,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
 
         var removable = CreateRemovableTemplateAssets("EX_TEST");
         var preserved = CreateAllSixPreservedAssets("EX_TEST");
-        var keep = new AssetFOG("UNRELATED_KEEP") { StartDistance = 12 };
+        var keep = new AssetSIMP("UNRELATED_KEEP", Vector3.Zero, AssetTemplate.Simple_Object);
 
         WriteSyntheticHip(templatePath, GameVersion.BFBB, Platform.GameCube, [.. removable, .. preserved]);
         WriteSyntheticHip(level1Path, GameVersion.BFBB, Platform.GameCube, [.. removable, .. preserved, keep]);
@@ -184,10 +184,10 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         var level1Path = Path.Combine(tempRoot, "standalone_level1.hip");
         var level2Path = Path.Combine(tempRoot, "standalone_level2.hip");
 
-        var removable1 = new AssetFOG("STANDALONE_REM_1") { StartDistance = 4 };
-        var removable2 = new AssetFOG("STANDALONE_REM_2") { StartDistance = 8 };
+        var removable1 = new AssetSIMP("STANDALONE_REM_1", Vector3.Zero, AssetTemplate.Simple_Object);
+        var removable2 = new AssetSIMP("STANDALONE_REM_2", Vector3.Zero, AssetTemplate.Simple_Object);
         var preserved = CreateAllSixPreservedAssets("STANDALONE");
-        var keep = new AssetFOG("STANDALONE_KEEP") { StartDistance = 20 };
+        var keep = new AssetSIMP("STANDALONE_KEEP", Vector3.Zero, AssetTemplate.Simple_Object);
 
         WriteSyntheticHip(templatePath, GameVersion.BFBB, Platform.GameCube, [removable1, .. preserved]);
         WriteSyntheticHip(level1Path, GameVersion.BFBB, Platform.GameCube, [removable1, removable2, .. preserved, keep]);
@@ -229,9 +229,9 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         Directory.CreateDirectory(destRun1);
         Directory.CreateDirectory(destRun2);
 
-        var patrickBase = new AssetFOG("PATRICK_BASE_SCRP") { StartDistance = 4 };
-        var patrickExtra = new AssetFOG("PATRICK_EXTRA_SCRP") { StartDistance = 8 };
-        var keep = new AssetFOG("LEVEL_KEEP_SCRP") { StartDistance = 12 };
+        var patrickBase = new AssetSIMP("PATRICK_BASE_SCRP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var patrickExtra = new AssetSIMP("PATRICK_EXTRA_SCRP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var keep = new AssetSIMP("LEVEL_KEEP_SCRP", Vector3.Zero, AssetTemplate.Simple_Object);
 
         var patrickHipPath = Path.Combine(editorFilesDir, "BattleForBikiniBottom", "GameCube", "Utility", "patrick.hip");
         WriteSyntheticHip(patrickHipPath, GameVersion.BFBB, Platform.GameCube, [patrickBase]);
@@ -294,7 +294,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
         var nestedDir = Path.Combine(tempRoot, "norm_a", "norm_b");
         Directory.CreateDirectory(nestedDir);
         var realPath = Path.Combine(nestedDir, "Template.hip");
-        var removable = new AssetFOG("NORM_SCRP") { StartDistance = 4 };
+        var removable = new AssetSIMP("NORM_SCRP", Vector3.Zero, AssetTemplate.Simple_Object);
         WriteSyntheticHip(realPath, GameVersion.BFBB, Platform.GameCube, [removable]);
 
         int loadCount = 0;
@@ -471,7 +471,7 @@ public sealed class RandomizerUnimportManifestCacheTests : IDisposable
 
     private static Asset[] CreateRemovableTemplateAssets(string prefix) =>
     [
-        new AssetFOG($"{prefix}_SCRP_01") { StartDistance = 4 },
+        new AssetSIMP($"{prefix}_SCRP_01", Vector3.Zero, AssetTemplate.Simple_Object),
         WaveATestFixtures.CreateSyntheticMinf($"{prefix}_MINF_01"),
         new AssetSIMP($"{prefix}_SIMP_01", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
     ];

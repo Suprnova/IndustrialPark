@@ -1,6 +1,7 @@
 using DiscordRPC;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
@@ -354,11 +355,11 @@ public class MainFormHardeningTests
             var nonEditorPage = new TabPage("NonEditor");
             nonEditorPage.Controls.Add(new Panel());
 
-            var disposedEditor = new TestDockedInternalEditor(new AssetFOG("disposed_dock_test")) { TopLevel = false };
+            var disposedEditor = new TestDockedInternalEditor(new AssetSIMP("disposed_dock_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
             var disposedPage = new TabPage("DisposedEditor");
             disposedPage.Controls.Add(disposedEditor);
 
-            var liveEditor = new TestDockedInternalEditor(new AssetFOG("live_dock_test")) { TopLevel = false };
+            var liveEditor = new TestDockedInternalEditor(new AssetSIMP("live_dock_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
             var livePage = new TabPage("LiveEditor");
             livePage.Controls.Add(liveEditor);
 
@@ -416,11 +417,11 @@ public class MainFormHardeningTests
             var nonEditorPage = new TabPage("NonEditor");
             nonEditorPage.Controls.Add(new Panel());
 
-            var disposedEditor = new TestDockedInternalEditor(new AssetFOG("disposed_click_test")) { TopLevel = false };
+            var disposedEditor = new TestDockedInternalEditor(new AssetSIMP("disposed_click_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
             var disposedPage = new TabPage("DisposedEditor");
             disposedPage.Controls.Add(disposedEditor);
 
-            var liveEditor = new TestDockedInternalEditor(new AssetFOG("live_click_test"))
+            var liveEditor = new TestDockedInternalEditor(new AssetSIMP("live_click_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object))
             {
                 TopLevel = false,
                 CancelClose = true,
@@ -908,7 +909,7 @@ public class MainFormHardeningTests
         RunOnSta(() =>
         {
             var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
-            using var editor = new TestDockedInternalEditor(new AssetFOG("close_tab_guard_test")) { TopLevel = false };
+            using var editor = new TestDockedInternalEditor(new AssetSIMP("close_tab_guard_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
 
             // Null tabControlRight and null editor must no-op cleanly.
             mainForm.CloseTab(null);

@@ -69,26 +69,27 @@ public class SceneStateFogAndSettingsTests
         Assert.Null(renderer.ActiveFogState);
         Assert.Equal(SharpRenderer.defaultBackgroundColor, renderer.backgroundColor);
 
-        var legacyFog = new AssetFOG("LEGACY_FOG")
+        var firstFog = new FogAsset
         {
-            assetID = 0x71000001u,
+            Id = new AssetId(0x71000001u),
+            Name = "FIRST_FOG",
+            Color = new Rgba(0x11 / 255f, 0x22 / 255f, 0x33 / 255f, 1f),
+            BackgroundColor = new Rgba(0x40 / 255f, 0x80 / 255f, 0xC0 / 255f, 1f),
             StartDistance = 10f,
-            EndDistance = 200f,
-            FogColor = new AssetColor(0x11, 0x22, 0x33, 0xFF),
-            BackgroundColor = new AssetColor(0x40, 0x80, 0xC0, 0xFF),
-            Links = [new LegacyLink(GameVersion.BFBB) { EventSendBFBB = BFBBEvent.On }]
+            StopDistance = 200f
         };
-        var legacyDescriptor = SceneDescriptorFactory.Create(legacyFog);
-        Assert.NotNull(legacyDescriptor);
+        firstFog.Links.Add(new EvilLink { DestinationEvent = (short)BFBBEvent.On });
+        var firstHost = AssetHost.FromEvilHop(firstFog, GameVersion.BFBB, Platform.GameCube);
+        var firstDescriptor = SceneDescriptorFactory.Create(firstHost);
+        Assert.NotNull(firstDescriptor);
 
-        // FogSceneDescriptor converts legacy AssetFOG at descriptor boundary.
-        legacyDescriptor.OnAdded(renderer.Assets, archive: null);
-        SceneFogState expectedLegacy = SceneFogState.FromLegacy(legacyFog);
-        Assert.Equal(expectedLegacy, sceneState.ActiveFogState);
-        Assert.Equal(expectedLegacy, renderer.ActiveFogState);
-        Assert.Equal(new Color4(expectedLegacy.BackgroundColor), renderer.backgroundColor);
+        firstDescriptor.OnAdded(renderer.Assets, archive: null);
+        SceneFogState expectedFirst = EvilHopFogSceneDescriptor.CreateState(firstHost.AssetID, firstFog);
+        Assert.Equal(expectedFirst, sceneState.ActiveFogState);
+        Assert.Equal(expectedFirst, renderer.ActiveFogState);
+        Assert.Equal(new Color4(expectedFirst.BackgroundColor), renderer.backgroundColor);
 
-        // Adding an EvilHop FogAsset switches active fog to the new SceneFogState.
+        // Adding a second EvilHop FogAsset switches active fog to the new SceneFogState.
         var evilFog = new FogAsset
         {
             Id = new AssetId(0x71000002u),
@@ -109,34 +110,29 @@ public class SceneStateFogAndSettingsTests
         Assert.Equal(expectedEvil, renderer.ActiveFogState);
         Assert.Equal(new Color4(expectedEvil.BackgroundColor), renderer.backgroundColor);
 
-        // Removing the top EvilHop fog restores the legacy fog SceneFogState.
+        // Removing the top EvilHop fog restores the first fog SceneFogState.
         evilDescriptor.OnRemoved(renderer.Assets, isDisposing: false);
-        Assert.Equal(expectedLegacy, sceneState.ActiveFogState);
-        Assert.Equal(expectedLegacy, renderer.ActiveFogState);
-        Assert.Equal(new Color4(expectedLegacy.BackgroundColor), renderer.backgroundColor);
+        Assert.Equal(expectedFirst, sceneState.ActiveFogState);
+        Assert.Equal(expectedFirst, renderer.ActiveFogState);
+        Assert.Equal(new Color4(expectedFirst.BackgroundColor), renderer.backgroundColor);
 
         // Removing the last fog clears ActiveFogState and restores defaultBackgroundColor.
-        legacyDescriptor.OnRemoved(renderer.Assets, isDisposing: false);
+        firstDescriptor.OnRemoved(renderer.Assets, isDisposing: false);
         Assert.Null(sceneState.ActiveFogState);
         Assert.Null(renderer.ActiveFogState);
         Assert.Equal(SharpRenderer.defaultBackgroundColor, renderer.backgroundColor);
 
-        // Previewing both legacy AssetFOG and EvilHop FogAsset updates renderer.ActiveFogState and backgroundColor.
-        var legacyHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyHost, out var legacyPreview));
-        Assert.Equal(expectedLegacy, legacyPreview);
+        // Previewing EvilHop FogAsset hosts updates renderer.ActiveFogState and backgroundColor.
+        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(firstHost, out var firstPreview));
+        Assert.Equal(expectedFirst, firstPreview);
 
-        Assert.True(AssetEditorToolHelper.TryPreviewFog(legacyHost, legacyFog, renderer));
-        Assert.Equal(expectedLegacy, renderer.ActiveFogState);
-        Assert.Equal(new Color4(expectedLegacy.BackgroundColor), renderer.backgroundColor);
+        Assert.True(AssetEditorToolHelper.TryPreviewFog(firstHost, null, renderer));
+        Assert.Equal(expectedFirst, renderer.ActiveFogState);
+        Assert.Equal(new Color4(expectedFirst.BackgroundColor), renderer.backgroundColor);
 
         Assert.True(AssetEditorToolHelper.TryPreviewFog(evilHost, null, renderer));
         Assert.Equal(expectedEvil, renderer.ActiveFogState);
         Assert.Equal(new Color4(expectedEvil.BackgroundColor), renderer.backgroundColor);
-
-        // Direct legacy asset fallback without host also previews via SceneFogState.
-        Assert.True(AssetEditorToolHelper.TryPreviewFog(null, legacyFog, renderer));
-        Assert.Equal(expectedLegacy, renderer.ActiveFogState);
 
         // Clearing ActiveFogState restores defaultBackgroundColor.
         renderer.ActiveFogState = null;
@@ -185,7 +181,7 @@ public class SceneStateFogAndSettingsTests
     }
 
     [Fact]
-    public void CameraWidgetDrawMinDistance_PropagatesThroughSceneStateService_ToLegacyAndEvilHopCamAdapters()
+    public void CameraWidgetDrawMinDistance_PropagatesThroughSceneStateService_ToEvilHopCamAdapter()
     {
         var sceneState = new SceneStateService();
         var otherSceneState = new SceneStateService();
@@ -194,14 +190,6 @@ public class SceneStateFogAndSettingsTests
 
         using var renderer = CreateIsolatedRenderer(sceneState);
         renderer.Camera.SetPosition(new Vector3(0f, 0f, 2f));
-
-        // Legacy AssetCAM at origin (distance 2.0 from camera)
-        var legacyCam = new AssetCAM("LEGACY_CAM", Vector3.Zero, AssetTemplate.Camera)
-        {
-            assetID = 0x73000001u,
-            isSelected = true
-        };
-        var legacyAdapter = new CamRenderAdapter(legacyCam);
 
         // EvilHop FollowCameraAsset at origin (distance 2.0 from camera)
         var evilCam = new FollowCameraAsset
@@ -214,42 +202,30 @@ public class SceneStateFogAndSettingsTests
         evilHost.IsSelected = true;
         var evilAdapter = new EvilHopCamRenderAdapter(evilHost, evilCam);
 
-        // Default threshold 0.5f < 2.0f -> both draw.
-        Assert.True(legacyAdapter.ShouldDraw(renderer));
+        // Default threshold 0.5f < 2.0f -> draws.
         Assert.True(evilAdapter.ShouldDraw(renderer));
 
-        // Raising threshold above 2.0f culls both widgets without affecting other SceneStateService instances.
+        // Raising threshold above 2.0f culls widget without affecting other SceneStateService instances.
         sceneState.CameraWidgetDrawMinDistance = 3.0f;
         Assert.Equal(0.5f, otherSceneState.CameraWidgetDrawMinDistance);
-        Assert.False(legacyAdapter.ShouldDraw(renderer));
         Assert.False(evilAdapter.ShouldDraw(renderer));
 
-        // Lowering threshold below 2.0f draws both again.
+        // Lowering threshold below 2.0f draws again.
         sceneState.CameraWidgetDrawMinDistance = 1.5f;
-        Assert.True(legacyAdapter.ShouldDraw(renderer));
         Assert.True(evilAdapter.ShouldDraw(renderer));
     }
 
     [Fact]
-    public void ReflectionAudit_NoOrphanedDontRenderFieldsOrLegacyRendererFogOverloadsRemain()
+    public void ReflectionAudit_NoOrphanedDontRenderFieldsOrRetiredWaveCLegacyCodecsRemain()
     {
         const BindingFlags AllStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         const BindingFlags AllMembers = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-        // 1. EntityAsset and all 10 legacy placeable subclasses have no static dontRender fields or DontRender properties.
+        // 1. Surviving EntityAsset and AssetSIMP have no static dontRender fields or DontRender properties.
         Type[] placeableTypes =
         [
             typeof(LegacyEntityAsset),
-            typeof(AssetBOUL),
-            typeof(AssetNPC),
-            typeof(AssetPKUP),
-            typeof(AssetPLAT),
-            typeof(AssetPLYR),
             typeof(AssetSIMP),
-            typeof(AssetTRIG),
-            typeof(AssetUI),
-            typeof(AssetUIFT),
-            typeof(AssetVIL),
         ];
 
         foreach (Type type in placeableTypes)
@@ -264,40 +240,21 @@ public class SceneStateFogAndSettingsTests
             Assert.Null(dontRenderProp);
         }
 
-        // 2. Legacy AssetMINF retired and legacy static settings removed from AssetCAM.
-        Assert.Null(typeof(SceneStateService).Assembly.GetType("IndustrialPark.Assets.AssetMINF"));
-        Assert.Null(typeof(AssetCAM).GetField("CameraWidgetDrawMinDistance", AllStatic));
-        Assert.Null(typeof(AssetCAM).GetProperty("CameraWidgetDrawMinDistance", AllStatic));
-
-        // 3. Renderer and helper types hold no AssetFOG fields, properties, or method parameters.
-        Type[] fogFreeTypes =
-        [
-            typeof(IRenderContext),
-            typeof(SharpRenderer),
-            typeof(FogSceneStore),
-            typeof(SceneStateService),
-            typeof(AssetRenderer),
-            typeof(FrameLightingData),
-            typeof(AssetEditorToolHelper),
-        ];
-
-        foreach (Type type in fogFreeTypes)
-        {
-            Assert.DoesNotContain(type.GetFields(AllMembers), f => f.FieldType == typeof(AssetFOG));
-            Assert.DoesNotContain(type.GetProperties(AllMembers), p => p.PropertyType == typeof(AssetFOG));
-            Assert.DoesNotContain(
-                type.GetMethods(AllMembers),
-                m => m.ReturnType == typeof(AssetFOG) || m.GetParameters().Any(p => p.ParameterType == typeof(AssetFOG)));
-        }
-
-        // 4. SceneFogState.FromLegacy(AssetFOG) is preserved for legacy boundary conversion.
-        MethodInfo fromLegacy = typeof(SceneFogState).GetMethod(
-            nameof(SceneFogState.FromLegacy),
-            BindingFlags.Static | BindingFlags.Public,
-            binder: null,
-            types: [typeof(AssetFOG)],
-            modifiers: null);
-        Assert.NotNull(fromLegacy);
+        // 2. Retired legacy codecs are removed from IndustrialPark assembly.
+        var assembly = typeof(SceneStateService).Assembly;
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMINF"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetCAM"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetFOG"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetLKIT"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetBOUL"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetNPC"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetPKUP"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetPLAT"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetPLYR"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetTRIG"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetUI"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetUIFT"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetVIL"));
     }
 }
 

@@ -37,8 +37,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "hb01.hip");
         var outputPath = Path.Combine(tempRoot, "hb01_out.hip");
 
-        var pickup1 = new AssetPKUP("PKUP_01", GameVersion.BFBB, new SharpDX.Vector3(10f, 10f, 10f), AssetTemplate.Shiny_Red);
-        var pickup2 = new AssetPKUP("PKUP_02", GameVersion.BFBB, new SharpDX.Vector3(20f, 20f, 20f), AssetTemplate.Shiny_Blue);
+        var pickup1 = CreatePickupRaw("PKUP_01", new Vector3(10f, 10f, 10f), BKDRHash.Calculate("pickup_shiny_red"), GameVersion.BFBB);
+        var pickup2 = CreatePickupRaw("PKUP_02", new Vector3(20f, 20f, 20f), BKDRHash.Calculate("pickup_shiny_blue"), GameVersion.BFBB);
         var volumeGroup = CreateRawAssetFromEvilHop(
             new GroupAsset
             {
@@ -50,11 +50,16 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             Platform.GameCube,
             AssetType.Group);
 
-        var bubbleBuddy = new AssetVIL("BUBBLEBUDDY_NPC_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Wooden_Tiki, 0u)
+        var bubbleBuddyModel = new VillainAsset
         {
-            TaskBox1 = 0x11112222,
-            TaskBox2 = 0x33334444
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUBBLEBUDDY_NPC_01")),
+            Name = "BUBBLEBUDDY_NPC_01",
+            Position = Vector3.Zero,
+            Scale = Vector3.One,
+            TaskWidgetPrimeId = new EvilHop.Common.AssetId(0x11112222u),
+            TaskWidgetSecondId = new EvilHop.Common.AssetId(0x33334444u)
         };
+        var bubbleBuddy = CreateRawAssetFromEvilHop(bubbleBuddyModel, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
         var busStop = CreateRawAssetFromEvilHop(
             new BusStopDynamicAsset
             {
@@ -65,10 +70,28 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             Platform.GameCube,
             AssetType.Dynamic);
 
-        var teleMarker1 = new AssetMRKR("TELE_MK_01", new SharpDX.Vector3(100f, 1f, 0f));
-        var teleMarker2 = new AssetMRKR("TELE_MK_02", new SharpDX.Vector3(200f, 2f, 0f));
-        var tele1 = new DynaGObjectTeleport("TELE_BOX_01", teleMarker1.assetID) { PositionX = 100f };
-        var tele2 = new DynaGObjectTeleport("TELE_BOX_02", teleMarker2.assetID) { PositionX = 200f };
+        var teleMarker1 = CreateMarkerRaw("TELE_MK_01", new Vector3(100f, 1f, 0f), GameVersion.BFBB);
+        var teleMarker2 = CreateMarkerRaw("TELE_MK_02", new Vector3(200f, 2f, 0f), GameVersion.BFBB);
+        var tele1 = CreateRawAssetFromEvilHop(
+            new TeleportDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TELE_BOX_01")),
+                Name = "TELE_BOX_01",
+                MarkerId = new EvilHop.Common.AssetId(teleMarker1.assetID)
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
+        var tele2 = CreateRawAssetFromEvilHop(
+            new TeleportDynamicAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TELE_BOX_02")),
+                Name = "TELE_BOX_02",
+                MarkerId = new EvilHop.Common.AssetId(teleMarker2.assetID)
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Dynamic);
 
         WriteSyntheticHip(
             sourcePath,
@@ -113,8 +136,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // RemoveFromVolume clears pickup IDs from volume groups on TSSM/Incredibles.
         var tssmVolPath = Path.Combine(tempRoot, "am01_vol.hip");
         var tssmVolOut = Path.Combine(tempRoot, "am01_vol_out.hip");
-        var tssmPickup1 = new AssetPKUP("TSSM_PKUP_01", GameVersion.TSSM, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
-        var tssmPickup2 = new AssetPKUP("TSSM_PKUP_02", GameVersion.TSSM, new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Manliness_Blue);
+        var tssmPickup1 = CreatePickupRaw("TSSM_PKUP_01", new Vector3(1f, 2f, 3f), BKDRHash.Calculate("pickup_manliness_red"), GameVersion.TSSM);
+        var tssmPickup2 = CreatePickupRaw("TSSM_PKUP_02", new Vector3(4f, 5f, 6f), BKDRHash.Calculate("pickup_manliness_blue"), GameVersion.TSSM);
         var tssmVolumeGroup = CreateRawAssetFromEvilHop(
             new GroupAsset
             {
@@ -144,39 +167,33 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bc01.hip");
         var outputPath = Path.Combine(tempRoot, "bc01_out.hip");
 
-        var arf = new AssetVIL("ARF_NPC_01", new SharpDX.Vector3(10f, 2f, 3f), AssetTemplate.Arf, 0u)
+        var dog1 = CreateVilRaw("ARFDOG_NPC_01", new Vector3(10f, 2f, 3f), NpcType_BFBB.robot_arf_dog_bind, "robot_arf_dog_bind.MINF");
+        var dog2 = CreateVilRaw("ARFDOG_NPC_010", new Vector3(10f, 2f, 3f), NpcType_BFBB.robot_arf_dog_bind, "robot_arf_dog_bind.MINF");
+        var dog3 = CreateVilRaw("ARFDOG_NPC_011", new Vector3(10f, 2f, 3f), NpcType_BFBB.robot_arf_dog_bind, "robot_arf_dog_bind.MINF");
+        var arfModel = new VillainAsset
         {
-            NpcType_BFBB = NpcType_BFBB.robot_arf_bind,
-            Model = "robot_arf_bind.MINF"
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("ARF_NPC_01")),
+            Name = "ARF_NPC_01",
+            Position = new Vector3(10f, 2f, 3f),
+            Scale = Vector3.One,
+            NpcModelId = new EvilHop.Common.AssetId((uint)NpcType_BFBB.robot_arf_bind)
         };
-        var dog1 = new AssetVIL("ARFDOG_NPC_01", new SharpDX.Vector3(10f, 2f, 3f), AssetTemplate.ArfDog, 0u);
-        var dog2 = new AssetVIL("ARFDOG_NPC_010", new SharpDX.Vector3(10f, 2f, 3f), AssetTemplate.ArfDog, 0u);
-        var dog3 = new AssetVIL("ARFDOG_NPC_011", new SharpDX.Vector3(10f, 2f, 3f), AssetTemplate.ArfDog, 0u);
-        arf.Links =
-        [
-            new IndustrialPark.Assets.Link(GameVersion.BFBB)
-            {
-                EventReceiveBFBB = BFBBEvent.SceneBegin,
-                EventSendBFBB = BFBBEvent.ConnectToChild,
-                TargetAsset = dog1.assetID
-            }
-        ];
+        arfModel.Physical.ModelId = new EvilHop.Common.AssetId(BKDRHash.Calculate("robot_arf_bind.MINF"));
+        arfModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.ConnectToChild,
+            DestinationAssetId = new EvilHop.Common.AssetId(dog1.assetID)
+        });
+        var arf = CreateRawAssetFromEvilHop(arfModel, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
 
-        var fodder = new AssetVIL("FODDER_NPC_01", new SharpDX.Vector3(20f, 2f, 3f), AssetTemplate.Fodder, 0u)
-        {
-            NpcType_BFBB = NpcType_BFBB.robot_0a_fodder_bind,
-            Model = "robot_0a_fodder_bind.MINF"
-        };
+        var fodder = CreateVilRaw("FODDER_NPC_01", new Vector3(20f, 2f, 3f), NpcType_BFBB.robot_0a_fodder_bind, "robot_0a_fodder_bind.MINF");
 
         // Pre-populate MINF markers so ImportNpcFile does not require external EditorFiles.
         var arfMinf = WaveATestFixtures.CreateSyntheticMinf("robot_arf_bind.MINF");
         var fodderMinf = WaveATestFixtures.CreateSyntheticMinf("robot_0a_fodder_bind.MINF");
         // Intentionally leave ham_bind.MINF absent to test GetEnemyTypes().
-        var hammer = new AssetVIL("HAM_NPC_01", new SharpDX.Vector3(30f, 2f, 3f), AssetTemplate.Hammer, 0u)
-        {
-            NpcType_BFBB = NpcType_BFBB.ham_bind,
-            Model = "ham_bind.MINF"
-        };
+        var hammer = CreateVilRaw("HAM_NPC_01", new Vector3(30f, 2f, 3f), NpcType_BFBB.ham_bind, "ham_bind.MINF");
 
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [arf, dog1, dog2, dog3, fodder, hammer, arfMinf, fodderMinf]);
 
@@ -257,18 +274,20 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Dispatcher);
-        var musicCaller = new AssetTRIG("MUSIC_CALLER", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var musicCallerModel = new TriggerAsset
         {
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.EnterPlayer,
-                    EventSendBFBB = BFBBEvent.PlayMusic,
-                    TargetAsset = musicDisp.assetID
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("MUSIC_CALLER")),
+            Name = "MUSIC_CALLER",
+            Kind = TriggerAsset.Shape.Box,
+            Position = Vector3.Zero
         };
+        musicCallerModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.EnterPlayer,
+            DestinationEvent = (short)BFBBEvent.PlayMusic,
+            DestinationAssetId = new EvilHop.Common.AssetId(musicDisp.assetID)
+        });
+        var musicCaller = CreateRawAssetFromEvilHop(musicCallerModel, GameVersion.BFBB, Platform.GameCube, AssetType.Trigger);
 
         WriteSyntheticHip(hb01Path, GameVersion.BFBB, Platform.GameCube, [talkbox, exitText, musicDisp, musicCaller]);
         var hb01 = OpenRandomizable(hb01Path, GameVersion.BFBB, Platform.GameCube, 5);
@@ -305,18 +324,20 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Dispatcher);
-        var bossNpc = new AssetVIL("BOSS_NPC", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Fodder, 0u)
+        var bossNpcModel = new VillainAsset
         {
-            Links =
-            [
-                new IndustrialPark.Assets.Link(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.Death,
-                    EventSendBFBB = BFBBEvent.Preload,
-                    TargetAsset = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER")
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS_NPC")),
+            Name = "BOSS_NPC",
+            Position = Vector3.Zero,
+            Scale = Vector3.One
         };
+        bossNpcModel.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)BFBBEvent.Death,
+            DestinationEvent = (short)BFBBEvent.Preload,
+            DestinationAssetId = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER"))
+        });
+        var bossNpc = CreateRawAssetFromEvilHop(bossNpcModel, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
         var transCutEvil = new CutsceneManagerAsset
         {
             Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER")),
@@ -401,8 +422,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Conditional);
-        var num5 = new AssetPLAT("NUMBER_5_MECH_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
-        var num7 = new AssetPLAT("NUMBER_7_MECH_01", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
+        var num5 = CreatePlatformRaw("NUMBER_5_MECH_01", Vector3.Zero, GameVersion.BFBB);
+        var num7 = CreatePlatformRaw("NUMBER_7_MECH_01", new Vector3(1f, 0f, 0f), GameVersion.BFBB);
         var denialText = CreateRawAssetFromEvilHop(
             new TextAsset
             {
@@ -464,8 +485,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         };
         soCondModel.Links.Add(soLink);
         var soCond = CreateRawAssetFromEvilHop(soCondModel, GameVersion.BFBB, Platform.GameCube, AssetType.Conditional);
-        var mech4 = new AssetPLAT("SHINY_OBJ_MECH_04", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform);
-        var mech3 = new AssetPLAT("SHINY_OBJ_MECH_03", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Platform);
+        var mech4 = CreatePlatformRaw("SHINY_OBJ_MECH_04", Vector3.Zero, GameVersion.BFBB);
+        var mech3 = CreatePlatformRaw("SHINY_OBJ_MECH_03", new Vector3(1f, 0f, 0f), GameVersion.BFBB);
         var gateText = CreateRawAssetFromEvilHop(
             new TextAsset
             {
@@ -528,10 +549,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             GameVersion.N100F,
             Platform.GameCube,
             AssetType.PickupTable);
-        var shovel = new AssetPKUP("SHOVEL", GameVersion.N100F, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Null)
-        {
-            PickReferenceID = (uint)PickupReference.Shovel
-        };
+        var shovel = CreatePickupRaw("SHOVEL", new Vector3(1f, 2f, 3f), (uint)PickupReference.Shovel, GameVersion.N100F);
         var checkShovelCond = CreateRawAssetFromEvilHop(
             new ConditionalAsset
             {
@@ -574,8 +592,18 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
 
         // 2. w020: Wreck1_Softlock
         var w020Path = Path.Combine(tempRoot, "w020.hip");
-        var scooby = new AssetPLYR("SCOOBY", new SharpDX.Vector3(0f, 0f, 0f), GameVersion.N100F);
-        var fromLighthouse = new AssetMRKR("FROMLIGHTHOUSE", new SharpDX.Vector3(11f, 22f, 33f));
+        var scooby = CreateRawAssetFromEvilHop(
+            new PlayerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SCOOBY")),
+                Name = "SCOOBY",
+                Position = Vector3.Zero,
+                Scale = Vector3.One
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Player);
+        var fromLighthouse = CreateMarkerRaw("FROMLIGHTHOUSE", new Vector3(11f, 22f, 33f), GameVersion.N100F);
         WriteSyntheticHip(w020Path, GameVersion.N100F, Platform.GameCube, [scooby, fromLighthouse]);
         var w020 = OpenRandomizable(w020Path, GameVersion.N100F, Platform.GameCube, 20);
         Assert.True(w020.Wreck1_Softlock());
@@ -601,11 +629,18 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
 
         // 4. e001: Hedge1_UnlockGate
         var e001Path = Path.Combine(tempRoot, "e001.hip");
-        var hedgeTrig = new AssetTRIG("HEDGE_TRIG", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger)
-        {
-            assetID = 0xC91CA497,
-            EnabledOnStart = false
-        };
+        var hedgeTrig = CreateRawAssetFromEvilHop(
+            new TriggerAsset
+            {
+                Id = new EvilHop.Common.AssetId(0xC91CA497u),
+                Name = "HEDGE_TRIG",
+                Kind = TriggerAsset.Shape.Box,
+                Position = Vector3.Zero,
+                IsEnabled = false
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Trigger);
         WriteSyntheticHip(e001Path, GameVersion.N100F, Platform.GameCube, [hedgeTrig]);
         var e001 = OpenRandomizable(e001Path, GameVersion.N100F, Platform.GameCube, 24);
         Assert.True(e001.Hedge1_UnlockGate());
@@ -638,6 +673,59 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             var warpGate = Assert.Single(assets.OfType<PickupAsset>());
             Assert.Equal(EntityFlags.None, warpGate.EntityFlags);
         }
+    }
+
+    private static AssetGeneric CreatePickupRaw(string name, Vector3 position, uint pickupHash, GameVersion game) =>
+        CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                Position = position,
+                Scale = Vector3.One,
+                PickupHash = pickupHash
+            },
+            game,
+            Platform.GameCube,
+            AssetType.Pickup);
+
+    private static AssetGeneric CreateMarkerRaw(string name, Vector3 position, GameVersion game) =>
+        CreateRawAssetFromEvilHop(
+            new MarkerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                Position = position
+            },
+            game,
+            Platform.GameCube,
+            AssetType.Marker);
+
+    private static AssetGeneric CreatePlatformRaw(string name, Vector3 position, GameVersion game) =>
+        CreateRawAssetFromEvilHop(
+            new PlatformAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                Position = position,
+                Scale = Vector3.One
+            },
+            game,
+            Platform.GameCube,
+            AssetType.Platform);
+
+    private static AssetGeneric CreateVilRaw(string name, Vector3 position, NpcType_BFBB npcType, string modelName)
+    {
+        var vil = new VillainAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = position,
+            Scale = Vector3.One,
+            NpcModelId = new EvilHop.Common.AssetId((uint)npcType)
+        };
+        vil.Physical.ModelId = new EvilHop.Common.AssetId(BKDRHash.Calculate(modelName));
+        return CreateRawAssetFromEvilHop(vil, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
     }
 
     private static AssetGeneric CreateRawAssetFromEvilHop(

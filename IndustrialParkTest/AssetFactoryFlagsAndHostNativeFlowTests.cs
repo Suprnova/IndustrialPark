@@ -297,16 +297,16 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
         int defaultLayer = archive.AddLayer(LayerType.Default);
 
-        var fog = new AssetFOG("promoted_fog");
-        fog.SetGame(GameVersion.BFBB);
+        var simp = new AssetSIMP("promoted_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        simp.SetGame(GameVersion.BFBB);
 
-        Asset returned = archive.AddNewAsset(fog, defaultLayer);
+        Asset returned = archive.AddNewAsset(simp, defaultLayer);
 
-        Assert.Same(fog, returned);
-        Assert.True(archive.TryGetHost(fog.assetID, out var storedHost));
+        Assert.Same(simp, returned);
+        Assert.True(archive.TryGetHost(simp.assetID, out var storedHost));
         Assert.True(storedHost.IsEvilHopBacked);
-        Assert.Equal(fog.assetID, storedHost.AssetID);
-        Assert.Equal(AssetType.Fog, storedHost.AssetType);
+        Assert.Equal(simp.assetID, storedHost.AssetID);
+        Assert.Equal(AssetType.SimpleObject, storedHost.AssetType);
         Assert.Null(storedHost.LegacyAsset);
     }
 

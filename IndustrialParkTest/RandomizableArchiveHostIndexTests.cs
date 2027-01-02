@@ -148,53 +148,72 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
     public void HostIndex_InvalidatesAcrossAllMutationPaths()
     {
         var sourcePath = Path.Combine(tempRoot, "bb01_mutations.hip");
-        var plat = new AssetPLAT("PLAT_BASE", new SharpVector3(1f, 2f, 3f), AssetTemplate.Platform);
-        var simp = new AssetSIMP("SIMP_BASE", new SharpVector3(4f, 5f, 6f), AssetTemplate.Simple_Object);
-        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [plat, simp]);
+        var plat = CreateRawAssetFromEvilHop(
+            new PlatformAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PLAT_BASE")),
+                Name = "PLAT_BASE",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Platform);
+        var timr = CreateRawAssetFromEvilHop(
+            new TimerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("TIMR_BASE")),
+                Name = "TIMR_BASE",
+                Seconds = 1f,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Timer);
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [plat, timr]);
 
         var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, seed: 42);
         var context = new RandomizableArchiveContextAdapter(archive);
 
         // Warm index
         Assert.True(archive.ContainsAssetWithType(AssetType.Platform));
-        Assert.False(archive.ContainsAssetWithType(AssetType.Fog));
+        Assert.False(archive.ContainsAssetWithType(AssetType.SimpleObject));
         Assert.False(archive.ContainsAssetWithType(AssetType.Villain));
         Assert.False(archive.ContainsAssetWithType(AssetType.Boulder));
 
         // 1. AddNewAssetHost
-        var legacyFog = new AssetFOG("FOG_ADDED") { StartDistance = 1.5f };
-        legacyFog.SetGame(GameVersion.BFBB);
-        var addedLegacyHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube, legacyFog.alignment);
+        var legacySimp = new AssetSIMP("SIMP_ADDED", new SharpVector3(1.5f, 0f, 0f), AssetTemplate.Simple_Object);
+        legacySimp.SetGame(GameVersion.BFBB);
+        var addedLegacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube, legacySimp.alignment);
         archive.AddNewAssetHost(addedLegacyHost, -1);
 
-        Assert.False(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
-        Assert.True(archive.ContainsAssetWithType(AssetType.Fog));
+        Assert.False(archive.GetHost(legacySimp.assetID).IsEvilHopBacked);
+        Assert.True(archive.ContainsAssetWithType(AssetType.SimpleObject));
         Assert.Equal(
-            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.Fog).Select(h => h.AssetID).ToArray(),
-            archive.GetHostsByType(AssetType.Fog).Select(h => h.AssetID).ToArray());
+            archive.RawHostsInternal.Where(h => h.AssetType == AssetType.SimpleObject).Select(h => h.AssetID).ToArray(),
+            archive.GetHostsByType(AssetType.SimpleObject).Select(h => h.AssetID).ToArray());
 
         // 2. GetHostsByType promotes and caches the opted-in legacy host, and CommitAssetHost keeps it indexed
-        Assert.True(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
-        var promotedFogHost = archive.GetAssetHost(legacyFog.assetID);
-        Assert.True(promotedFogHost.IsEvilHopBacked);
-        archive.CommitAssetHost(promotedFogHost);
+        Assert.True(archive.GetHost(legacySimp.assetID).IsEvilHopBacked);
+        var promotedSimpHost = archive.GetAssetHost(legacySimp.assetID);
+        Assert.True(promotedSimpHost.IsEvilHopBacked);
+        archive.CommitAssetHost(promotedSimpHost);
 
-        Assert.True(archive.GetHost(legacyFog.assetID).IsEvilHopBacked);
-        var evilFogs = archive.GetEvilHopHostsByTypeInternal<FogAsset>(AssetType.Fog);
-        Assert.Single(evilFogs);
-        Assert.Equal(legacyFog.assetID, evilFogs[0].Host.AssetID);
+        Assert.True(archive.GetHost(legacySimp.assetID).IsEvilHopBacked);
+        var evilSimps = archive.GetEvilHopHostsByTypeInternal<SimpleObjectAsset>(AssetType.SimpleObject);
+        Assert.Single(evilSimps);
+        Assert.Equal(legacySimp.assetID, evilSimps[0].Host.AssetID);
 
         // 3. CommitAssetHost (in-place EvilHop commit)
-        evilFogs[0].Asset.StartDistance = 9.25f;
-        archive.CommitAssetHost(evilFogs[0].Host);
-        var updatedFogs = archive.GetEvilHopHostsByTypeInternal<FogAsset>(AssetType.Fog);
-        Assert.Single(updatedFogs);
-        Assert.Equal(9.25f, updatedFogs[0].Asset.StartDistance);
+        evilSimps[0].Asset.Position = new Vector3(9.25f, 0f, 0f);
+        archive.CommitAssetHost(evilSimps[0].Host);
+        var updatedSimps = archive.GetEvilHopHostsByTypeInternal<SimpleObjectAsset>(AssetType.SimpleObject);
+        Assert.Single(updatedSimps);
+        Assert.Equal(9.25f, updatedSimps[0].Asset.Position.X);
 
         // 4. RemoveAsset
-        archive.RemoveAsset(legacyFog.assetID);
-        Assert.False(archive.ContainsAssetWithType(AssetType.Fog));
-        Assert.Empty(archive.GetHostsByType(AssetType.Fog));
+        archive.RemoveAsset(legacySimp.assetID);
+        Assert.False(archive.ContainsAssetWithType(AssetType.SimpleObject));
+        Assert.Empty(archive.GetHostsByType(AssetType.SimpleObject));
 
         // 5. PlaceTemplateHost
         var placedVillain = archive.PlaceTemplateHost(AssetTemplate.ArfDog, "PLACED_ARFDOG", new Vector3(10f, 20f, 30f));
@@ -212,7 +231,17 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
 
         // 7. ImportHipFile
         var importPath = Path.Combine(tempRoot, "import_boulder.hip");
-        var importedBoulder = new AssetBOUL("IMPORTED_BOUL", new SharpVector3(7f, 8f, 9f));
+        var importedBoulder = CreateRawAssetFromEvilHop(
+            new BoulderAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("IMPORTED_BOUL")),
+                Name = "IMPORTED_BOUL",
+                Position = new Vector3(7f, 8f, 9f),
+                Scale = Vector3.One,
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Boulder);
         WriteSyntheticHip(importPath, GameVersion.BFBB, Platform.GameCube, [importedBoulder]);
 
         Assert.False(archive.ContainsAssetWithType(AssetType.Boulder));
@@ -425,14 +454,23 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
         var assets = new List<Asset>(totalHosts);
 
         // Seed a BusStop + Camera pair so DynamicKind.BusStop is present.
-        var busCam = new AssetCAM("BUS_CAM_00", new SharpVector3(100f, 50f, 25f), AssetTemplate.Camera);
-        assets.Add(busCam);
+        uint busCamId = BKDRHash.Calculate("BUS_CAM_00");
+        assets.Add(CreateRawAssetFromEvilHop(
+            new StaticCameraAsset
+            {
+                Id = new EvilHop.Common.AssetId(busCamId),
+                Name = "BUS_CAM_00",
+                Position = new Vector3(100f, 50f, 25f),
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Camera));
         assets.Add(CreateRawAssetFromEvilHop(
             new BusStopDynamicAsset
             {
                 Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_STOP_00")),
                 Name = "BUS_STOP_00",
-                CameraId = new EvilHop.Common.AssetId(busCam.assetID),
+                CameraId = new EvilHop.Common.AssetId(busCamId),
             },
             GameVersion.BFBB,
             Platform.GameCube,
@@ -444,7 +482,17 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
             switch (i % 10)
             {
                 case 0:
-                    assets.Add(new AssetPLAT($"PLAT_{i:D4}", new SharpVector3(i, 0f, 0f), AssetTemplate.Platform));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new PlatformAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"PLAT_{i:D4}")),
+                            Name = $"PLAT_{i:D4}",
+                            Position = new Vector3(i, 0f, 0f),
+                            Scale = Vector3.One,
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Platform));
                     break;
                 case 1:
                     assets.Add(CreateRawAssetFromEvilHop(
@@ -460,10 +508,30 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                         AssetType.Pendulum));
                     break;
                 case 2:
-                    assets.Add(new AssetPKUP($"PKUP_{i:D4}", GameVersion.BFBB, new SharpVector3(i, 2f, 0f), AssetTemplate.Shiny_Red));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new PickupAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"PKUP_{i:D4}")),
+                            Name = $"PKUP_{i:D4}",
+                            Position = new Vector3(i, 2f, 0f),
+                            Scale = Vector3.One,
+                            PickupHash = 0x9A9F64A0u,
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Pickup));
                     break;
                 case 3:
-                    assets.Add(new AssetCAM($"CAM_{i:D4}", new SharpVector3(i, 3f, 0f), AssetTemplate.Camera));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new StaticCameraAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"CAM_{i:D4}")),
+                            Name = $"CAM_{i:D4}",
+                            Position = new Vector3(i, 3f, 0f),
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Camera));
                     break;
                 case 4:
                     assets.Add(CreateRawAssetFromEvilHop(
@@ -478,10 +546,29 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                         AssetType.Timer));
                     break;
                 case 5:
-                    assets.Add(new AssetMVPT($"MVPT_{i:D4}", new SharpVector3(i, 4f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new MovePointAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"MVPT_{i:D4}")),
+                            Name = $"MVPT_{i:D4}",
+                            Position = new Vector3(i, 4f, 0f),
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.MovePoint));
                     break;
                 case 6:
-                    assets.Add(new AssetBOUL($"BOUL_{i:D4}", new SharpVector3(i, 5f, 0f)));
+                    assets.Add(CreateRawAssetFromEvilHop(
+                        new BoulderAsset
+                        {
+                            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate($"BOUL_{i:D4}")),
+                            Name = $"BOUL_{i:D4}",
+                            Position = new Vector3(i, 5f, 0f),
+                            Scale = Vector3.One,
+                        },
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        AssetType.Boulder));
                     break;
                 case 7:
                     assets.Add(CreateRawAssetFromEvilHop(

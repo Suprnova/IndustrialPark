@@ -173,15 +173,11 @@ public class AssetReferenceDisplayTests
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
     public void ModelReferenceDisplayRespectsRequiredAndIgnoredProperties(bool trigger, bool dynamicDescriptor)
     {
         RunOnSta(() =>
         {
-            EntityAsset asset = trigger
-                ? new AssetTRIG("trigger", new SharpDX.Vector3(), AssetTemplate.Sphere_Trigger)
-                : new AssetSIMP("simple", new SharpDX.Vector3(), AssetTemplate.Null);
+            var asset = new AssetSIMP("simple", new SharpDX.Vector3(), AssetTemplate.Null);
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
             form.Controls.Add(grid);

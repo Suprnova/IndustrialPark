@@ -71,12 +71,9 @@ public class Phase2NonEntityDecouplingTests
         Assert.True(state.LightKitHidden);
 
         // IsHidden(Asset)
-        var fog = Uninitialized<AssetFOG>(0x10);
-        fog.assetType = AssetType.Fog;
-        var lkit = Uninitialized<AssetLKIT>(0x11);
-        lkit.assetType = AssetType.LightKit;
-        var cam = Uninitialized<AssetCAM>(0x12);
-        cam.assetType = AssetType.Camera;
+        var fog = new AssetGeneric("FOG", AssetType.Fog, []) { assetID = 0x10u };
+        var lkit = new AssetGeneric("LKIT", AssetType.LightKit, []) { assetID = 0x11u };
+        var cam = new AssetGeneric("CAM", AssetType.Camera, []) { assetID = 0x12u };
         var compass = Uninitialized<DynaGeneric>(0x13);
         compass.assetType = AssetType.Dynamic;
         typeof(AssetDYNA).GetProperty("Type")!.SetValue(compass, DynamicKind.HUDCompassObject);
@@ -136,7 +133,7 @@ public class Phase2NonEntityDecouplingTests
     {
         var scene = new SceneStateService();
 
-        Assert.Null(scene.SceneLightKit);
+        Assert.Null(scene.ActiveLightKitState);
         Assert.Null(scene.ActiveFogState);
         Assert.False(scene.RenderBasedOnLodt);
         Assert.True(scene.RenderBasedOnPipt);
@@ -145,20 +142,20 @@ public class Phase2NonEntityDecouplingTests
         Assert.Equal(SharpRenderer.DefaultLODTDistance, scene.GetMaxDistance(0xDEADu));
 
         // LightKit stack
-        var lkit1 = Uninitialized<AssetLKIT>(0x101);
-        var lkit2 = Uninitialized<AssetLKIT>(0x102);
+        var lkit1 = new SceneLightKitState(0x101u, []);
+        var lkit2 = new SceneLightKitState(0x102u, []);
         scene.AddLightKit(lkit1);
-        Assert.Same(lkit1, scene.SceneLightKit);
+        Assert.Equal(lkit1, scene.ActiveLightKitState);
         scene.AddLightKit(lkit2);
-        Assert.Same(lkit2, scene.SceneLightKit);
-        scene.RemoveLightKit(lkit2);
-        Assert.Same(lkit1, scene.SceneLightKit);
+        Assert.Equal(lkit2, scene.ActiveLightKitState);
+        scene.RemoveLightKit(lkit2.AssetID);
+        Assert.Equal(lkit1, scene.ActiveLightKitState);
         scene.ClearActiveLightKit();
-        Assert.Null(scene.SceneLightKit);
+        Assert.Null(scene.ActiveLightKitState);
 
         // Fog stack
-        var fog1 = SceneFogState.FromLegacy(Uninitialized<AssetFOG>(0x201));
-        var fog2 = SceneFogState.FromLegacy(Uninitialized<AssetFOG>(0x202));
+        var fog1 = new SceneFogState(0x201u, Vector4.One, Vector4.One, 10f, 100f);
+        var fog2 = new SceneFogState(0x202u, Vector4.One, Vector4.One, 20f, 200f);
         scene.AddFog(fog1);
         scene.AddFog(fog2);
         Assert.Equal(fog2, scene.ActiveFogState);
@@ -266,41 +263,37 @@ public class Phase2NonEntityDecouplingTests
         var layer = archive.AddLayer(LayerType.Default);
         renderer.RegisterSubscriptions(archive);
 
-        var lkit = Uninitialized<AssetLKIT>(0x3001u);
-        lkit.assetType = AssetType.LightKit;
-        var fog = new AssetFOG("TEST_FOG")
-        {
-            assetID = 0x3002u,
-            Links = [new Link(GameVersion.BFBB) { EventSendBFBB = BFBBEvent.On }]
-        };
+        var lkit = new EvilHop.Assets.LightKitAsset { Id = new EvilHop.Common.AssetId(0x3001u), Name = "TEST_LKIT" };
+        var fog = new EvilHop.Assets.FogAsset { Id = new EvilHop.Common.AssetId(0x3002u), Name = "TEST_FOG", StartDistance = 10f, StopDistance = 100f };
+        fog.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.On });
         var pick = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x3003u), Name = "TEST_PICK" };
         pick.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = 0x5555u, ModelId = new EvilHop.Common.AssetId(0x6666u) });
         var lodt = new EvilHop.Assets.LODTableAsset { Id = new EvilHop.Common.AssetId(0x3004u), Name = "TEST_LODT" };
         lodt.Entries.Add(new EvilHop.Assets.LODTableAsset.Entry { BaseModelId = new EvilHop.Common.AssetId(0x6666u), NoRenderDistance = 123.0f });
-        var cam = new AssetCAM("TEST_CAM", Vector3.Zero, AssetTemplate.Camera) { assetID = 0x3005u };
+        var camHost = WaveCTestFixtures.CreateCameraHost("TEST_CAM", Vector3.Zero, id: 0x3005u);
         var gpuHandle = new TrackingDisposable();
-        renderer.GpuResources.SetResource(cam.assetID, gpuHandle);
+        renderer.GpuResources.SetResource(camHost.AssetID, gpuHandle);
 
-        archive.AddNewAssetHost(AssetHost.FromLegacy(lkit, archive.Platform), layer);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(fog, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(lkit, archive.Game, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(fog, archive.Game, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(pick, archive.Game, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(lodt, archive.Game, archive.Platform), layer);
-        archive.AddNewAsset(cam, layer);
+        archive.AddNewAssetHost(camHost, layer);
 
-        Assert.Same(lkit, renderer.SceneState.SceneLightKit);
-        Assert.Equal(SceneFogState.FromLegacy(fog), renderer.SceneState.ActiveFogState);
+        Assert.Equal(lkit.Id.Value, renderer.SceneState.ActiveLightKitState?.AssetID);
+        Assert.Equal(fog.Id.Value, renderer.SceneState.ActiveFogState?.AssetID);
         Assert.True(renderer.SceneState.TryGetPickupModel(0x5555u, out uint resolvedPickupModel));
         Assert.Equal(0x6666u, resolvedPickupModel);
         Assert.Equal(123.0f, renderer.SceneState.GetMaxDistance(0x6666u));
 
         // Removing assets unregisters scene state and disposes GPU resources
-        archive.RemoveAsset(lkit.assetID);
-        archive.RemoveAsset(fog.assetID);
+        archive.RemoveAsset(lkit.Id.Value);
+        archive.RemoveAsset(fog.Id.Value);
         archive.RemoveAsset(pick.Id.Value);
         archive.RemoveAsset(lodt.Id.Value);
-        archive.RemoveAsset(cam.assetID);
+        archive.RemoveAsset(camHost.AssetID);
 
-        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
         Assert.Null(renderer.SceneState.ActiveFogState);
         Assert.False(renderer.SceneState.TryGetPickupModel(0x5555u, out _));
         Assert.Equal(SharpRenderer.DefaultLODTDistance, renderer.SceneState.GetMaxDistance(0x6666u));
@@ -327,14 +320,10 @@ public class Phase2NonEntityDecouplingTests
         Assert.Equal("EXPORT_SIMP", simpName);
         Assert.Null(simpSkipped);
 
-        // 2) AssetPKUP via SceneState PICK table
+        // 2) EvilHop PickupAsset via SceneState PICK table
         renderer.SceneState.RegisterPickEntries([new PickupTableEntry(0x7777u, modl.assetID)]);
-        var pkup = new AssetPKUP("EXPORT_PKUP", GameVersion.BFBB, Vector3.Zero, AssetTemplate.Shiny_Red)
-        {
-            assetID = 0x4011u,
-            PickReferenceID = 0x7777u
-        };
-        Assert.True(renderer.TryResolveExportableModel(pkup, out var pkupModl, out var pkupName, out _, out var pkupSkipped));
+        var pkupHost = WaveCTestFixtures.CreatePickupHost("EXPORT_PKUP", Vector3.Zero, pickupHash: 0x7777u, id: 0x4011u);
+        Assert.True(renderer.TryResolveExportableModel(pkupHost, out var pkupModl, out var pkupName, out _, out var pkupSkipped));
         Assert.Same(modl, pkupModl);
         Assert.Equal("EXPORT_PKUP", pkupName);
         Assert.Null(pkupSkipped);
@@ -350,13 +339,9 @@ public class Phase2NonEntityDecouplingTests
         Assert.Equal("EXPORT_ENEMY", enemyName);
         Assert.Null(enemySkipped);
 
-        // 4) AssetTRIG is never exportable
-        var trig = new AssetTRIG("EXPORT_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger)
-        {
-            assetID = 0x4013u,
-            Model = modl.assetID
-        };
-        Assert.False(renderer.TryResolveExportableModel(trig, out _, out _, out _, out var trigSkipped));
+        // 4) TriggerAsset is never exportable
+        var trigHost = WaveCTestFixtures.CreateTriggerHost("EXPORT_TRIG", id: 0x4013u);
+        Assert.False(renderer.TryResolveExportableModel(trigHost, out _, out _, out _, out var trigSkipped));
         Assert.Null(trigSkipped);
 
         // 5) Hidden type is skipped without error
@@ -385,33 +370,33 @@ public class Phase2NonEntityDecouplingTests
         Assert.Null(assembly.GetType("IndustrialPark.MinfModelResourceAdapter"));
         Assert.Null(assembly.GetType("IndustrialPark.PiptSceneDescriptor"));
         Assert.Null(assembly.GetType("IndustrialPark.LodtSceneDescriptor"));
+        Assert.Null(assembly.GetType("IndustrialPark.CamRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.MvptRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.MrkrRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.ZlinRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.VoluRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.SfxRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.LiteRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.SdfxRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DupcRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.PlatEntityRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.MotionEntityRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.TrigEntityRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.PickupEntityRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.VilEntityRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.UiEntityRenderAdapter"));
 
         var factory = new DefaultAssetAdapterFactory();
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
 
-        // Render adapters for all non-Entity renderables
+        // Render adapters for surviving legacy non-Entity renderables
         Assert.IsType<JspRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetJSP>(1), renderer, null));
-        Assert.IsType<CamRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetCAM>(2), renderer, null));
-        Assert.IsType<MvptRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetMVPT>(8), renderer, null));
-        Assert.IsType<MrkrRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetMRKR>(9), renderer, null));
-        Assert.IsType<ZlinRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetZLIN>(10), renderer, null));
-        Assert.IsType<VoluRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetVOLU>(11), renderer, null));
-        Assert.IsType<SfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSFX>(12), renderer, null));
-        Assert.IsType<LiteRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetLITE>(13), renderer, null));
-        Assert.IsType<SdfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSDFX>(14), renderer, null));
         Assert.IsType<DynaEnemyRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEnemyIN2Rat>(15), renderer, null));
-
-        // RenderableDynaRenderAdapter.Create fallback routing for RenderableDynaBase
-        var untypedDyna = Uninitialized<DynaGObjectTeleport>(16);
-        Assert.IsType<RenderableDynaRenderAdapter>(RenderableDynaRenderAdapter.Create(untypedDyna));
-        Assert.IsType<RenderableDynaRenderAdapter>(factory.CreateRenderAdapter(untypedDyna, renderer, null));
 
         // Model adapters
         Assert.IsType<ModlModelResourceAdapter>(factory.CreateModelAdapter(Uninitialized<AssetMODL>(21)));
 
         // Scene descriptors
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetFOG>(32)));
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLKIT>(33)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetJSP_INFO>(34)));
 
         // Non-renderable asset returns null
@@ -432,14 +417,6 @@ public class Phase2NonEntityDecouplingTests
             typeof(AssetRenderWareModel),
             typeof(AssetMODL),
             typeof(AssetJSP),
-            typeof(AssetCAM),
-            typeof(AssetMVPT),
-            typeof(AssetMRKR),
-            typeof(AssetZLIN),
-            typeof(AssetVOLU),
-            typeof(AssetSFX),
-            typeof(AssetLITE),
-            typeof(AssetSDFX),
             typeof(DynaEnemy),
             typeof(RenderableDynaBase),
         ];
@@ -458,10 +435,6 @@ public class Phase2NonEntityDecouplingTests
         }
 
         // Verify removed static rendering/scene flags
-        Assert.Null(typeof(AssetCAM).GetField("CamVertexBuffer", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.Null(typeof(AssetFOG).GetField("DontRender", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.Null(typeof(AssetLKIT).GetField("DontRender", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.Null(typeof(AssetLKIT).GetField("SceneLightKit", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
         Assert.Null(typeof(AssetMODL).GetField("renderBasedOnLodt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
         Assert.Null(typeof(AssetMODL).GetField("renderBasedOnPipt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
     }
@@ -516,18 +489,21 @@ public class Phase2NonEntityDecouplingTests
     public void SdfxRenderAdapter_CachesSoundGroupRadiiInCalculateTransformation()
     {
         int callbackCount = 0;
-        var sdfx = Uninitialized<AssetSDFX>(0x5101u);
-        sdfx.PositionX = 10f;
-        sdfx.PositionY = 0f;
-        sdfx.PositionZ = 0f;
-        sdfx.SoundGroup = 0x5102u;
-        sdfx.GetSGRP = _ =>
+        var sdfx = new EvilHop.Assets.SoundEffectAsset
+        {
+            Id = new EvilHop.Common.AssetId(0x5101u),
+            Name = "TEST_SDFX",
+            Position = new System.Numerics.Vector3(10f, 0f, 0f),
+            SoundGroupId = new EvilHop.Common.AssetId(0x5102u),
+        };
+        var sdfxHost = AssetHost.FromEvilHop(sdfx, GameVersion.Incredibles, Platform.GameCube);
+        EvilHopHostLookups.SetSoundGroupRadiiLookup(sdfxHost, _ =>
         {
             callbackCount++;
             return (4f, 12f);
-        };
+        });
 
-        var adapter = new SdfxRenderAdapter(sdfx);
+        var adapter = new EvilHopSdfxRenderAdapter(sdfxHost, sdfx);
         adapter.CalculateTransformation(null);
 
         Assert.Equal(1, callbackCount);
@@ -547,7 +523,7 @@ public class Phase2NonEntityDecouplingTests
     [Fact]
     public void DynaRingRenderAdapter_LocalWorld_CachesDriverLookupAndInvalidatesOnAddRemove()
     {
-        var driver = new AssetPLAT("RING_DRIVER", new Vector3(1f, 2f, 3f), AssetTemplate.Platform)
+        var driver = new AssetSIMP("RING_DRIVER", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
         {
             assetID = 0x5201u,
         };
@@ -581,7 +557,7 @@ public class Phase2NonEntityDecouplingTests
             Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
 
             // Adding driver invalidates cache and resolves once across repeated frames.
-            var driverAdapter = new PlatEntityRenderAdapter(driver, assetRenderer, context);
+            var driverAdapter = new EntityRenderAdapter(driver, assetRenderer, context);
             driverAdapter.CalculateTransformation(null);
             assetRenderer.AddRenderAdapter(driverAdapter);
 
@@ -815,12 +791,13 @@ public class Phase2NonEntityDecouplingTests
         Assert.Equal(1, replacementAdapter.ReleaseCalls);
         Assert.False(assetRenderer.TryGetRenderAdapter(0x7001u, out _));
 
-        // UiEntityRenderAdapter also implements IGpuResourceOwner and releases safely on removal.
-        var ui = Uninitialized<AssetUIFT>(0x7002u);
-        var uiAdapter = new UiEntityRenderAdapter(ui, assetRenderer);
+        // EvilHopUiEntityRenderAdapter also implements IGpuResourceOwner and releases safely on removal.
+        var uiFont = new EvilHop.Assets.UIFontAsset { Id = new EvilHop.Common.AssetId(0x7002u), Name = "TEST_UIFT" };
+        var uiHost = AssetHost.FromEvilHop(uiFont, GameVersion.BFBB, Platform.GameCube);
+        var uiAdapter = new EvilHopUiEntityRenderAdapter(uiHost, uiFont, assetRenderer);
         Assert.IsAssignableFrom<IGpuResourceOwner>(uiAdapter);
         assetRenderer.AddRenderAdapter(uiAdapter);
-        assetRenderer.RemoveRenderAdapter(ui.assetID);
-        Assert.False(assetRenderer.TryGetRenderAdapter(ui.assetID, out _));
+        assetRenderer.RemoveRenderAdapter(uiHost.AssetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(uiHost.AssetID, out _));
     }
 }

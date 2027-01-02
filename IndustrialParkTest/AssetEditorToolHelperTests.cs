@@ -134,8 +134,8 @@ public sealed class AssetEditorToolHelperTests
     [Fact]
     public void TrySelectAndAddSelectedItems_GuardsNullsAndMutatesHost()
     {
-        var legacyMvpt = new AssetMVPT("HELPER_MVPT", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [0x11110001u] };
-        var mvptHost = AssetHost.FromLegacy(legacyMvpt, Platform.GameCube);
+        var mvptHost = WaveCTestFixtures.CreateMovePointHost("HELPER_MVPT");
+        ((MovePointAsset)mvptHost.EvilHopAsset).SiblingIds.Add(new AssetId(0x11110001u));
 
         Assert.False(AssetEditorToolHelper.TrySelectHostItems(null, (_, _) => { }));
         Assert.False(AssetEditorToolHelper.TrySelectHostItems(mvptHost, null));
@@ -153,19 +153,13 @@ public sealed class AssetEditorToolHelperTests
         Assert.False(AssetEditorToolHelper.TryAddSelectedItemsToHost(null, [0x22220002u]));
         Assert.False(AssetEditorToolHelper.TryAddSelectedItemsToHost(mvptHost, null));
         Assert.True(AssetEditorToolHelper.TryAddSelectedItemsToHost(mvptHost, [0x22220002u]));
-        Assert.Contains(0x22220002u, legacyMvpt.NextMovePoints.Select(i => (uint)i));
+        Assert.Contains(0x22220002u, ((EvilHop.Assets.MovePointAsset)mvptHost.EvilHopAsset).SiblingIds.Select(i => i.Value));
     }
 
     [Fact]
     public void TryPreviewFog_GuardsNullRendererAndHandlesLegacyAndEvilHopFog()
     {
-        var legacyFog = new AssetFOG("HELPER_LEGACY_FOG");
-        var legacyFogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
-
-        Assert.False(AssetEditorToolHelper.TryPreviewFog(legacyFogHost, legacyFog, null));
-        Assert.True(AssetEditorToolHelper.TryPreviewFog(legacyFogHost, legacyFog, renderer));
-        Assert.Equal(SceneFogState.FromLegacy(legacyFog), renderer.ActiveFogState);
 
         var evilFog = new FogAsset
         {

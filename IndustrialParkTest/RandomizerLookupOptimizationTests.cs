@@ -143,12 +143,12 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "fb01.hip");
         uint fbModelHash = BKDRHash.Calculate("fb_platform");
 
-        var plat0 = new AssetPLAT("BLOCK_0", new SharpVector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat1 = new AssetPLAT("BLOCK_1", new SharpVector3(50f, 10f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat2 = new AssetPLAT("BLOCK_2", new SharpVector3(90f, 20f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat3 = new AssetPLAT("BLOCK_3", new SharpVector3(130f, 30f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var dizzyPlat = new AssetPLAT("DIZZY_BLOCK", new SharpVector3(500f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var fbPlat = new AssetPLAT("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), AssetTemplate.Platform) { Model = fbModelHash };
+        var plat0 = CreatePlatform("BLOCK_0", new SharpVector3(10f, 0f, 0f), GameVersion.TSSM, "block_model");
+        var plat1 = CreatePlatform("BLOCK_1", new SharpVector3(50f, 10f, 0f), GameVersion.TSSM, "block_model");
+        var plat2 = CreatePlatform("BLOCK_2", new SharpVector3(90f, 20f, 0f), GameVersion.TSSM, "block_model");
+        var plat3 = CreatePlatform("BLOCK_3", new SharpVector3(130f, 30f, 0f), GameVersion.TSSM, "block_model");
+        var dizzyPlat = CreatePlatform("DIZZY_BLOCK", new SharpVector3(500f, 0f, 0f), GameVersion.TSSM, "block_model");
+        var fbPlat = CreatePlatform("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), GameVersion.TSSM, modelId: fbModelHash);
 
         // Single Drivenby link (EvilHop-backed).
         var singleDriven = new AssetSIMP("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), AssetTemplate.Simple_Object)
@@ -250,20 +250,16 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, $"{levelName}.hip");
         uint fbModelHash = BKDRHash.Calculate("fb_platform");
 
-        var plat0 = new AssetPLAT("BLOCK_0", new SharpVector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat1 = new AssetPLAT("BLOCK_1", new SharpVector3(50f, 10f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat2 = new AssetPLAT("BLOCK_2", new SharpVector3(90f, 20f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var plat3 = new AssetPLAT("BLOCK_3", new SharpVector3(130f, 30f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var springPlat = new AssetPLAT("SPRING_SPRING_06", new SharpVector3(170f, 40f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var springMechPlat = new AssetPLAT("SPRING_DRIVE_MECH_06", new SharpVector3(210f, 50f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var plat0 = CreatePlatform("BLOCK_0", new SharpVector3(10f, 0f, 0f), GameVersion.TSSM, "block_model");
+        var plat1 = CreatePlatform("BLOCK_1", new SharpVector3(50f, 10f, 0f), GameVersion.TSSM, "block_model");
+        var plat2 = CreatePlatform("BLOCK_2", new SharpVector3(90f, 20f, 0f), GameVersion.TSSM, "block_model");
+        var plat3 = CreatePlatform("BLOCK_3", new SharpVector3(130f, 30f, 0f), GameVersion.TSSM, "block_model");
+        var springPlat = CreatePlatform("SPRING_SPRING_06", new SharpVector3(170f, 40f, 0f), GameVersion.TSSM, "block_model");
+        var springMechPlat = CreatePlatform("SPRING_DRIVE_MECH_06", new SharpVector3(210f, 50f, 0f), GameVersion.TSSM, "block_model");
 
-        var dizzyPlat = new AssetPLAT("DiZzY_BLOCK", new SharpVector3(500f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var fbPlat = new AssetPLAT("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), AssetTemplate.Platform) { Model = fbModelHash };
-        var drivenPlat = new AssetPLAT("DRIVEN_PLAT", new SharpVector3(700f, 0f, 0f), AssetTemplate.Platform)
-        {
-            Model = "block_model",
-            Links = [CreateDrivenByLink(plat0.assetID)]
-        };
+        var dizzyPlat = CreatePlatform("DiZzY_BLOCK", new SharpVector3(500f, 0f, 0f), GameVersion.TSSM, "block_model");
+        var fbPlat = CreatePlatform("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), GameVersion.TSSM, modelId: fbModelHash);
+        var drivenPlat = CreatePlatform("DRIVEN_PLAT", new SharpVector3(700f, 0f, 0f), GameVersion.TSSM, "block_model", drivenById: plat0.assetID);
 
         var singleDriven = new AssetSIMP("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), AssetTemplate.Simple_Object)
         {
@@ -419,10 +415,10 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         // All platforms excluded on fb03: returns true and still issues exactly one batched commit with 0 hosts.
         var allExcludedPath = Path.Combine(tempRoot, "fb03.hip");
-        var dizzyOnly = new AssetPLAT("DIZZY_ONLY", new SharpVector3(10f, 20f, 30f), AssetTemplate.Platform) { Model = "block_model" };
-        var fbOnly = new AssetPLAT("FB_ONLY", new SharpVector3(40f, 50f, 60f), AssetTemplate.Platform) { Model = fbModelHash };
-        var springOnly = new AssetPLAT("SPRING_SPRING_06", new SharpVector3(70f, 80f, 90f), AssetTemplate.Platform) { Model = "block_model" };
-        var springMechOnly = new AssetPLAT("SPRING_DRIVE_MECH_06", new SharpVector3(100f, 110f, 120f), AssetTemplate.Platform) { Model = "block_model" };
+        var dizzyOnly = CreatePlatform("DIZZY_ONLY", new SharpVector3(10f, 20f, 30f), GameVersion.TSSM, "block_model");
+        var fbOnly = CreatePlatform("FB_ONLY", new SharpVector3(40f, 50f, 60f), GameVersion.TSSM, modelId: fbModelHash);
+        var springOnly = CreatePlatform("SPRING_SPRING_06", new SharpVector3(70f, 80f, 90f), GameVersion.TSSM, "block_model");
+        var springMechOnly = CreatePlatform("SPRING_DRIVE_MECH_06", new SharpVector3(100f, 110f, 120f), GameVersion.TSSM, "block_model");
         WriteSyntheticHip(allExcludedPath, GameVersion.TSSM, Platform.GameCube, [dizzyOnly, fbOnly, springOnly, springMechOnly]);
 
         var excludedArchive = OpenRandomizable(allExcludedPath, GameVersion.TSSM, Platform.GameCube, 1234);
@@ -437,8 +433,8 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         // Non-floating-block level (bb01): returns false and issues zero commits.
         var nonFbPath = Path.Combine(tempRoot, "bb01.hip");
-        var normalPlat0 = new AssetPLAT("NORMAL_0", new SharpVector3(1f, 2f, 3f), AssetTemplate.Platform) { Model = "block_model" };
-        var normalPlat1 = new AssetPLAT("NORMAL_1", new SharpVector3(4f, 5f, 6f), AssetTemplate.Platform) { Model = "block_model" };
+        var normalPlat0 = CreatePlatform("NORMAL_0", new SharpVector3(1f, 2f, 3f), GameVersion.TSSM, "block_model");
+        var normalPlat1 = CreatePlatform("NORMAL_1", new SharpVector3(4f, 5f, 6f), GameVersion.TSSM, "block_model");
         WriteSyntheticHip(nonFbPath, GameVersion.TSSM, Platform.GameCube, [normalPlat0, normalPlat1]);
 
         var nonFbArchive = OpenRandomizable(nonFbPath, GameVersion.TSSM, Platform.GameCube, 1234);
@@ -636,8 +632,8 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             CreateCamera("CAM_A", new SharpVector3(10f, 20f, 30f), 1),
             CreateCamera("CAM_B", new SharpVector3(40f, 50f, 60f), 2),
             CreateCamera("CAM_C", new SharpVector3(70f, 80f, 90f), 3),
-            new AssetPLAT("FB_PLAT_1", new SharpVector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" },
-            new AssetPLAT("FB_PLAT_2", new SharpVector3(60f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" }
+            CreatePlatform("FB_PLAT_1", new SharpVector3(10f, 0f, 0f), GameVersion.TSSM, "block_model"),
+            CreatePlatform("FB_PLAT_2", new SharpVector3(60f, 0f, 0f), GameVersion.TSSM, "block_model")
         };
         var driven = new AssetSIMP("FB_DRIVEN", new SharpVector3(15f, 3f, 0f), AssetTemplate.Simple_Object)
         {
@@ -757,10 +753,10 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     {
         var sourcePath = Path.Combine(tempRoot, $"pickup_vol_{game}.hip");
 
-        var pickup1 = new AssetPKUP("PKUP_01", game, new SharpVector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
-        var pickup2 = new AssetPKUP("PKUP_02", game, new SharpVector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
-        var pickup3 = new AssetPKUP("PKUP_03", game, new SharpVector3(70f, 80f, 90f), AssetTemplate.Manliness_Yellow);
-        var pickup4 = new AssetPKUP("PKUP_04", game, new SharpVector3(100f, 110f, 120f), AssetTemplate.Manliness_Purple);
+        var pickup1 = CreatePickup("PKUP_01", game, new SharpVector3(10f, 20f, 30f));
+        var pickup2 = CreatePickup("PKUP_02", game, new SharpVector3(40f, 50f, 60f));
+        var pickup3 = CreatePickup("PKUP_03", game, new SharpVector3(70f, 80f, 90f));
+        var pickup4 = CreatePickup("PKUP_04", game, new SharpVector3(100f, 110f, 120f));
 
         var simpA = new AssetSIMP("SIMP_KEEP_A", new SharpVector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
         var simpB = new AssetSIMP("SIMP_KEEP_B", new SharpVector3(2f, 0f, 0f), AssetTemplate.Simple_Object);
@@ -826,8 +822,6 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         {
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
                 return evilPickup.Position;
-            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
-                return new Vector3(legacyPickup.PositionX, legacyPickup.PositionY, legacyPickup.PositionZ);
             throw new InvalidOperationException($"Unsupported pickup host {host.AssetName}.");
         }
 
@@ -909,7 +903,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     {
         // Case 1: Fewer than 2 pickups in TSSM archive (returns false, volume group untouched).
         var singlePath = Path.Combine(tempRoot, "single_pkup.hip");
-        var onlyPickup = new AssetPKUP("SOLO_PKUP", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
+        var onlyPickup = CreatePickup("SOLO_PKUP", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f));
         var singleVolume = CreateGroupAsset("SOLO_VOLUME_GRUP", GameVersion.TSSM, [onlyPickup.assetID]);
         WriteSyntheticHip(singlePath, GameVersion.TSSM, Platform.GameCube, [onlyPickup, singleVolume]);
 
@@ -942,14 +936,8 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         // Case 3: TSSM am04 where VerifyPickupsMovie filters out all pickups (hash 0x60F808B7),
         // leaving pickups empty so RemoveFromVolumes is skipped and volume groups are untouched.
         var am04Path = Path.Combine(tempRoot, "am04.hip");
-        var filtered1 = new AssetPKUP("AM04_FILTERED_01", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), AssetTemplate.Manliness_Red)
-        {
-            PickReferenceID = 0x60F808B7u
-        };
-        var filtered2 = new AssetPKUP("AM04_FILTERED_02", GameVersion.TSSM, new SharpVector3(4f, 5f, 6f), AssetTemplate.Manliness_Blue)
-        {
-            PickReferenceID = 0x60F808B7u
-        };
+        var filtered1 = CreatePickup("AM04_FILTERED_01", GameVersion.TSSM, new SharpVector3(1f, 2f, 3f), pickRefId: 0x60F808B7u);
+        var filtered2 = CreatePickup("AM04_FILTERED_02", GameVersion.TSSM, new SharpVector3(4f, 5f, 6f), pickRefId: 0x60F808B7u);
         var am04Volume = CreateGroupAsset("AM04_VOLUME_GRUP", GameVersion.TSSM, [filtered1.assetID, filtered2.assetID]);
         WriteSyntheticHip(am04Path, GameVersion.TSSM, Platform.GameCube, [filtered1, filtered2, am04Volume]);
 
@@ -968,8 +956,8 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     public void RandomizePickupPositions_Bfbb_DoesNotModifyVolumeGroups()
     {
         var bfbbPath = Path.Combine(tempRoot, "bfbb_vol.hip");
-        var p1 = new AssetPKUP("BFBB_PKUP_01", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red);
-        var p2 = new AssetPKUP("BFBB_PKUP_02", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f), AssetTemplate.Shiny_Blue);
+        var p1 = CreatePickup("BFBB_PKUP_01", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f));
+        var p2 = CreatePickup("BFBB_PKUP_02", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f));
         var vol = CreateGroupAsset("BFBB_VOLUME_GRUP", GameVersion.BFBB, [p1.assetID, p2.assetID]);
         WriteSyntheticHip(bfbbPath, GameVersion.BFBB, Platform.GameCube, [p1, p2, vol]);
 
@@ -1010,12 +998,12 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         const int fillerCount = 1500;
 
         var assets = new List<Asset>(pickupCount + volumeGroupCount + nonVolumeGroupCount + fillerCount);
-        var pickups = new List<AssetPKUP>(pickupCount);
+        var pickups = new List<Asset>(pickupCount);
         var fillers = new List<AssetSIMP>(fillerCount);
 
         for (int i = 0; i < pickupCount; i++)
         {
-            var pkup = new AssetPKUP($"BENCH_PKUP_{i:D4}", GameVersion.TSSM, new SharpVector3(i * 2f, i, i * 0.5f), AssetTemplate.Manliness_Red);
+            var pkup = CreatePickup($"BENCH_PKUP_{i:D4}", GameVersion.TSSM, new SharpVector3(i * 2f, i, i * 0.5f));
             pickups.Add(pkup);
             assets.Add(pkup);
         }
@@ -1136,14 +1124,11 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
     {
         var assets = new List<Asset>(totalHosts);
         int platformCount = totalHosts / 4;
-        var platforms = new List<AssetPLAT>(platformCount);
+        var platforms = new List<Asset>(platformCount);
 
         for (int i = 0; i < platformCount; i++)
         {
-            var plat = new AssetPLAT($"PLAT_{i:D4}", new SharpVector3(i * 10f, i, 0f), AssetTemplate.Platform)
-            {
-                Model = "block_model"
-            };
+            var plat = CreatePlatform($"PLAT_{i:D4}", new SharpVector3(i * 10f, i, 0f), GameVersion.TSSM, "block_model");
             platforms.Add(plat);
             assets.Add(plat);
         }
@@ -1288,23 +1273,61 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         return assets;
     }
 
-    private static AssetCAM CreateCamera(string name, SharpVector3 position, int seedOffset)
+    private static Asset CreateCamera(string name, SharpVector3 position, int seedOffset)
     {
-        return new AssetCAM(name, position, AssetTemplate.Camera)
+        var cam = new FollowCameraAsset
         {
-            NormalizedForwardX = 0f,
-            NormalizedForwardY = 0f,
-            NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f,
-            NormalizedUpY = 1f,
-            NormalizedUpZ = 0f,
-            NormalizedLeftX = 1f,
-            NormalizedLeftY = 0f,
-            NormalizedLeftZ = 0f,
-            ViewOffsetX = seedOffset * 0.1f,
-            ViewOffsetY = seedOffset * 0.2f,
-            ViewOffsetZ = seedOffset * 0.3f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new Vector3(position.X, position.Y, position.Z),
+            Forward = new Vector3(0f, 0f, 1f),
+            Up = new Vector3(0f, 1f, 0f),
+            Left = new Vector3(1f, 0f, 0f),
+            ViewOffset = new Vector3(seedOffset * 0.1f, seedOffset * 0.2f, seedOffset * 0.3f)
         };
+        return CreateRawAssetFromEvilHop(cam, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+    }
+
+    private static Asset CreatePlatform(
+        string name,
+        SharpVector3 position,
+        GameVersion game,
+        string modelName = null,
+        uint? modelId = null,
+        uint? drivenById = null)
+    {
+        var plat = new PlatformAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new Vector3(position.X, position.Y, position.Z),
+            Scale = Vector3.One
+        };
+        uint resolvedModel = modelId ?? (modelName != null ? BKDRHash.Calculate(modelName) : 0u);
+        if (resolvedModel != 0u)
+            plat.Physical.ModelId = new EvilHop.Common.AssetId(resolvedModel);
+        if (drivenById.HasValue)
+        {
+            plat.Links.Add(new EvilHop.Assets.Link
+            {
+                DestinationEvent = (short)BFBBEvent.Drivenby,
+                DestinationAssetId = new EvilHop.Common.AssetId(drivenById.Value)
+            });
+        }
+        return CreateRawAssetFromEvilHop(plat, game, Platform.GameCube, AssetType.Platform);
+    }
+
+    private static Asset CreatePickup(string name, GameVersion game, SharpVector3 position, uint? pickRefId = null)
+    {
+        var pkup = new PickupAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new Vector3(position.X, position.Y, position.Z),
+            Scale = Vector3.One,
+            PickupHash = pickRefId ?? 0x11111111u
+        };
+        return CreateRawAssetFromEvilHop(pkup, game, Platform.GameCube, AssetType.Pickup);
     }
 
     private static AssetDYNA CreateDynaTaxi(string name, uint cameraAssetId)

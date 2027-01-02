@@ -61,32 +61,6 @@ public static class GizmoTransformMath
         return float.IsFinite(result) ? result : 0f;
     }
 
-    public static void CollectReferencedTransformAssets(
-        IEnumerable<Asset> assets,
-        IReadOnlySet<uint> movedAssetIDs,
-        IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<Asset> destination)
-    {
-        if (assets == null || destination == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
-            return;
-
-        bool hasMovedMarkers = movedMarkerIDs != null && movedMarkerIDs.Count > 0;
-
-        foreach (var asset in assets)
-        {
-            if (asset is AssetSFX sfx)
-            {
-                if (sfx.UseAttach && movedAssetIDs.Contains(sfx.Attach))
-                    destination.Add(sfx);
-            }
-            else if (hasMovedMarkers && asset is DynaGObjectTeleport teleport)
-            {
-                if (movedMarkerIDs.Contains(teleport.Marker))
-                    destination.Add(teleport);
-            }
-        }
-    }
-
     public static void CollectReferencedTransformHosts(
         IEnumerable<AssetHost> hosts,
         IReadOnlySet<uint> movedAssetIDs,
@@ -111,30 +85,17 @@ public static class GizmoTransformMath
 
         foreach (var host in hosts)
         {
-            if (host == null)
+            if (host == null || !host.IsEvilHopBacked)
                 continue;
 
-            if (host.IsEvilHopBacked)
+            if (host.EvilHopAsset is SoundFXAsset evilSfx)
             {
-                if (host.EvilHopAsset is SoundFXAsset evilSfx)
-                {
-                    if (evilSfx.Positional && evilSfx.PlayFromEntity && movedAssetIDs.Contains(evilSfx.AttachId.Value))
-                        AddUnique(host);
-                }
-                else if (hasMovedMarkers && host.EvilHopAsset is TeleportDynamicAsset evilTeleport)
-                {
-                    if (movedMarkerIDs.Contains(evilTeleport.MarkerId.Value))
-                        AddUnique(host);
-                }
-            }
-            else if (host.LegacyAsset is AssetSFX sfx)
-            {
-                if (sfx.UseAttach && movedAssetIDs.Contains(sfx.Attach))
+                if (evilSfx.Positional && evilSfx.PlayFromEntity && movedAssetIDs.Contains(evilSfx.AttachId.Value))
                     AddUnique(host);
             }
-            else if (hasMovedMarkers && host.LegacyAsset is DynaGObjectTeleport teleport)
+            else if (hasMovedMarkers && host.EvilHopAsset is TeleportDynamicAsset evilTeleport)
             {
-                if (movedMarkerIDs.Contains(teleport.Marker))
+                if (movedMarkerIDs.Contains(evilTeleport.MarkerId.Value))
                     AddUnique(host);
             }
         }

@@ -401,80 +401,16 @@ public class EntityRenderAdapterTransformCacheTests
     public void SkyDomeOrder_IsTheFirstParameterOfASetSkyDomeLinkToItself(uint targetId, float order, int? expected)
     {
         var renderer = CreateHeadlessRenderer();
-        var legacy = new AssetPLAT("LEGACY_DOME", Vector3.Zero, AssetTemplate.Platform)
-        {
-            assetID = PlatId,
-            Links = [CreateLegacySetSkyDomeLink(targetId, useY: false, order)]
-        };
         var evil = new PlatformAsset { Id = new AssetId(PlatId), Name = "EVIL_DOME" };
         evil.Links.Add(CreateEvilHopSetSkyDomeLink(targetId, useY: false, order));
-        var legacyAdapter = new PlatEntityRenderAdapter(legacy);
         var evilAdapter = new EvilHopPlatEntityRenderAdapter(AssetHost.FromEvilHop(evil, GameVersion.BFBB, Platform.GameCube), evil);
 
-        legacyAdapter.CalculateTransformation(renderer);
         evilAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(expected, legacyAdapter.SkyDomeOrder);
         Assert.Equal(expected, evilAdapter.SkyDomeOrder);
     }
 
     private const uint PlatId = 0x94000071u;
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void PlatEntityRenderAdapter_SkyboxDriver_UpdatesDrivenEntityLocalWorldWhenCameraMoves(bool skyBoxUseY)
-    {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
-        try
-        {
-            EntityRenderAdapter.MovementPreview = true;
-            var renderer = CreateHeadlessRenderer(cameraPosition: new Vector3(10f, 20f, 30f));
-            var context = new DictionaryArchiveContext();
-
-            const uint platId = 0x94000021u;
-            const uint childId = 0x94000022u;
-
-            var skyPlat = new AssetPLAT("LEGACY_SKYBOX_PLAT", new Vector3(1f, 5f, 2f), AssetTemplate.Platform)
-            {
-                assetID = platId,
-                Links = [CreateLegacySetSkyDomeLink(platId, skyBoxUseY)]
-            };
-            var childSimp = new AssetSIMP("LEGACY_SKYBOX_CHILD", new Vector3(4f, 7f, 6f), AssetTemplate.Simple_Object)
-            {
-                assetID = childId,
-                Links = [CreateLegacyDrivenByLink(platId)]
-            };
-            context.Add(skyPlat);
-            context.Add(childSimp);
-
-            var platAdapter = (PlatEntityRenderAdapter)EntityRenderAdapter.Create(skyPlat, renderer.Assets, context);
-            var childAdapter = EntityRenderAdapter.Create(childSimp, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(platAdapter);
-            renderer.Assets.AddRenderAdapter(childAdapter);
-
-            platAdapter.CalculateTransformation(renderer);
-            childAdapter.CalculateTransformation(renderer);
-
-            Assert.False(platAdapter.IsTransformCacheValid(renderer));
-
-            // Offset from plat rest position: (4-1, 7-5, 6-2) = (3, 2, 4)
-            Matrix first = childAdapter.LocalWorld(renderer);
-            float expectedY1 = skyBoxUseY ? 20f + 2f : 5f + 2f;
-            Assert.Equal(new Vector3(10f + 3f, expectedY1, 30f + 4f), first.TranslationVector);
-
-            // Move camera without bumping previewGeneration -> driven child must update
-            renderer.Camera.SetPosition(new Vector3(50f, 80f, -10f));
-            Matrix second = childAdapter.LocalWorld(renderer);
-            float expectedY2 = skyBoxUseY ? 80f + 2f : 5f + 2f;
-            Assert.Equal(new Vector3(50f + 3f, expectedY2, -10f + 4f), second.TranslationVector);
-            Assert.NotEqual(first.TranslationVector, second.TranslationVector);
-        }
-        finally
-        {
-            EntityRenderAdapter.MovementPreview = previousPreview;
-        }
-    }
 
     [Theory]
     [InlineData(false)]
@@ -531,78 +467,6 @@ public class EntityRenderAdapterTransformCacheTests
             float expectedY2 = skyBoxUseY ? 80f + 2f : 5f + 2f;
             Assert.Equal(new Vector3(50f + 3f, expectedY2, -10f + 4f), second.TranslationVector);
             Assert.NotEqual(first.TranslationVector, second.TranslationVector);
-        }
-        finally
-        {
-            EntityRenderAdapter.MovementPreview = previousPreview;
-        }
-    }
-
-    [Fact]
-    public void PickupEntityRenderAdapter_ResetMovementPreview_ClearsPickupCache_AndModelChangeInvalidatesIsTransformCacheValid()
-    {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
-        try
-        {
-            EntityRenderAdapter.MovementPreview = true;
-            var sceneState = new SceneStateService();
-            var renderer = CreateHeadlessRenderer(sceneState: sceneState);
-            var context = new DictionaryArchiveContext();
-
-            const uint pickupId = 0x94000041u;
-            const uint pickupHash = 0x94000042u;
-            const uint modelIdA = 0x94000043u;
-            const uint modelIdB = 0x94000044u;
-
-            var modelA = new StubModelAdapter(modelIdA, Matrix.Translation(2f, 0f, 0f));
-            var modelB = new StubModelAdapter(modelIdB, Matrix.Translation(9f, 0f, 0f));
-            renderer.Assets.AddModelAdapter(modelA);
-            renderer.Assets.AddModelAdapter(modelB);
-            sceneState.SetPickEntry(pickupHash, modelIdA);
-
-            var pkup = new AssetPKUP("LEGACY_PKUP_CACHE", GameVersion.BFBB, new Vector3(1f, 0f, 0f), AssetTemplate.Shiny_Red)
-            {
-                assetID = pickupId,
-                PositionY = 0f,
-                PickReferenceID = pickupHash
-            };
-            context.Add(pkup);
-
-            var adapter = new PickupEntityRenderAdapter(pkup, renderer.Assets, context);
-            adapter.CalculateTransformation(renderer);
-
-            Assert.Equal(0u, adapter.CachedPickupModelId);
-            Assert.Null(adapter.CachedPickupModelAdapter);
-            Assert.Equal(0, adapter.CachedPickupModelAdaptersVersion);
-            Assert.False(adapter.IsTransformCacheValid(renderer));
-
-            Matrix worldA = adapter.LocalWorld(renderer);
-            Assert.Equal(modelIdA, adapter.CachedPickupModelId);
-            Assert.Same(modelA, adapter.CachedPickupModelAdapter);
-            Assert.Equal(renderer.Assets.ModelAdaptersVersion, adapter.CachedPickupModelAdaptersVersion);
-            Assert.True(adapter.IsTransformCacheValid(renderer));
-
-            // Changing PICK table mapping invalidates IsTransformCacheValid
-            sceneState.SetPickEntry(pickupHash, modelIdB);
-            Assert.False(adapter.IsTransformCacheValid(renderer));
-
-            Matrix worldB = adapter.LocalWorld(renderer);
-            Assert.NotEqual(worldA, worldB);
-            Assert.Equal(modelIdB, adapter.CachedPickupModelId);
-            Assert.Same(modelB, adapter.CachedPickupModelAdapter);
-            Assert.True(adapter.IsTransformCacheValid(renderer));
-
-            // Replacing model adapter bumps ModelAdaptersVersion and invalidates IsTransformCacheValid
-            var modelB2 = new StubModelAdapter(modelIdB, Matrix.Translation(15f, 0f, 0f));
-            renderer.Assets.AddModelAdapter(modelB2);
-            Assert.False(adapter.IsTransformCacheValid(renderer));
-
-            // ResetMovementPreview clears all pickup cache fields
-            adapter.ResetMovementPreview();
-            Assert.Equal(0u, adapter.CachedPickupModelId);
-            Assert.Null(adapter.CachedPickupModelAdapter);
-            Assert.Equal(0, adapter.CachedPickupModelAdaptersVersion);
-            Assert.False(adapter.IsTransformCacheValid(renderer));
         }
         finally
         {
@@ -686,7 +550,7 @@ public class EntityRenderAdapterTransformCacheTests
     }
 
     [Fact]
-    public void VilEntityRenderAdapter_LocalWorld_WhenMovementPreviewIsFalse_PreservesCachedMovePointState()
+    public void EvilHopVillainEntityRenderAdapter_LocalWorld_WhenMovementPreviewIsFalse_PreservesCachedMovePointState()
     {
         bool previousPreview = EntityRenderAdapter.MovementPreview;
         try
@@ -695,20 +559,27 @@ public class EntityRenderAdapterTransformCacheTests
             var context = new DictionaryArchiveContext();
 
             const uint mvptId = 0x94000061u;
-            var mvpt = new AssetMVPT("TEST_VIL_MVPT", new Vector3(12f, 3f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint)
+            var mvpt = new MovePointAsset
             {
-                assetID = mvptId,
+                Id = new AssetId(mvptId),
+                Name = "TEST_VIL_MVPT",
+                Position = new System.Numerics.Vector3(12f, 3f, 4f),
                 ZoneRadius = 5f
             };
-            context.Add(mvpt);
+            context.Add(AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube));
 
-            var vil = new AssetVIL("TEST_VIL", new Vector3(1f, 2f, 3f), AssetTemplate.Fodder, mvptId)
+            var vil = new VillainAsset
             {
-                assetID = 0x94000062u
+                Id = new AssetId(0x94000062u),
+                Name = "TEST_VIL",
+                Position = new System.Numerics.Vector3(1f, 2f, 3f),
+                Scale = System.Numerics.Vector3.One,
+                MovePointId = new AssetId(mvptId)
             };
-            context.Add(vil);
+            var vilHost = AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube);
+            context.Add(vilHost);
 
-            var adapter = (VilEntityRenderAdapter)EntityRenderAdapter.Create(vil, renderer.Assets, context);
+            var adapter = (EvilHopVillainEntityRenderAdapter)EvilHopEntityRenderAdapter.Create(vilHost, vil, renderer.Assets, context);
             adapter.CalculateTransformation(renderer);
 
             Assert.Equal(mvptId, adapter.CachedMovePointId);
@@ -728,7 +599,7 @@ public class EntityRenderAdapterTransformCacheTests
 
             // Clearing MovePoint while MovementPreview is true should clear cached MovePoint state
             EntityRenderAdapter.MovementPreview = true;
-            vil.MovePoint = 0;
+            vil.MovePointId = new AssetId(0u);
             Matrix previewClearedWorld = adapter.LocalWorld(renderer);
             Assert.Equal(adapter.World, previewClearedWorld);
             Assert.Equal(0u, adapter.CachedMovePointId);

@@ -265,8 +265,7 @@ namespace IndustrialPark.Randomizer
         }
 
         public static bool IsSupportedPickupHost(AssetHost host) =>
-            (host.IsEvilHopBacked && host.TryGetEvilHopAsset<PickupAsset>(out _)) ||
-            host.TryGetLegacyAsset<AssetPKUP>(out _);
+            host.IsEvilHopBacked && host.TryGetEvilHopAsset<PickupAsset>(out _);
 
         public static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
         {
@@ -317,12 +316,6 @@ namespace IndustrialPark.Randomizer
                 return true;
             }
 
-            if (host.TryGetLegacyAsset(out AssetPKUP legacyPkup))
-            {
-                position = new Vector3(legacyPkup.PositionX, legacyPkup.PositionY, legacyPkup.PositionZ);
-                return true;
-            }
-
             position = default;
             return false;
         }
@@ -332,12 +325,6 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPkup))
             {
                 evilPkup.Position = position;
-            }
-            else if (host.TryGetLegacyAsset(out AssetPKUP legacyPkup))
-            {
-                legacyPkup.PositionX = position.X;
-                legacyPkup.PositionY = position.Y;
-                legacyPkup.PositionZ = position.Z;
             }
         }
 
@@ -371,12 +358,6 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPkup))
             {
                 pickupHash = evilPkup.PickupHash;
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out AssetPKUP legacyPkup))
-            {
-                pickupHash = (uint)legacyPkup.PickReferenceID;
                 return true;
             }
 

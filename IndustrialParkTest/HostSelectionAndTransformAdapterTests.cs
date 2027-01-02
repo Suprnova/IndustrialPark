@@ -696,67 +696,6 @@ public class HostSelectionAndTransformAdapterTests
         AssertFiniteVector(evilLeft);
         Assert.InRange(MathF.Abs(evilForward.Z), 0f, 1e-3f);
         Assert.InRange(MathF.Abs(MathF.Abs(evilForward.X) - 1f), 0f, 1e-3f);
-
-        // Legacy AssetCAM via LegacyAssetTransformAdapter
-        var legacyCam = new AssetCAM("LEGACY_GUARD_CAM", Vector3.Zero, AssetTemplate.Null);
-        var legacyCamHost = AssetHost.FromLegacy(legacyCam, Platform.GameCube);
-        var legacyAdapter = factory.CreateTransformAdapter(legacyCamHost);
-        Assert.NotNull(legacyAdapter);
-
-        // Zero-length forward -> Identity & unchanged
-        legacyCam.NormalizedForwardX = 0f;
-        legacyCam.NormalizedForwardY = 0f;
-        legacyCam.NormalizedForwardZ = 0f;
-        legacyCam.NormalizedUpX = 0f;
-        legacyCam.NormalizedUpY = 1f;
-        legacyCam.NormalizedUpZ = 0f;
-        legacyCam.NormalizedLeftX = 1f;
-        legacyCam.NormalizedLeftY = 0f;
-        legacyCam.NormalizedLeftZ = 0f;
-        Assert.Equal(Matrix.Identity, legacyAdapter.GetRotationMatrix());
-        legacyAdapter.ApplyCameraRotation(Vector3.Zero, Vector3.UnitY, Vector3.UnitY, 45f);
-        Assert.Equal((Vector3.Zero, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
-
-        // Collinear forward and up -> Identity & unchanged
-        legacyCam.NormalizedForwardX = 0f;
-        legacyCam.NormalizedForwardY = 1f;
-        legacyCam.NormalizedForwardZ = 0f;
-        legacyCam.NormalizedUpX = 0f;
-        legacyCam.NormalizedUpY = 1f;
-        legacyCam.NormalizedUpZ = 0f;
-        Assert.Equal(Matrix.Identity, legacyAdapter.GetRotationMatrix());
-        legacyAdapter.ApplyCameraRotation(Vector3.UnitY, Vector3.UnitY, Vector3.UnitX, 30f);
-        Assert.Equal((Vector3.UnitY, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
-
-        // Valid legacy camera with zero axis or NaN angle -> unchanged
-        legacyCam.NormalizedForwardX = 0f;
-        legacyCam.NormalizedForwardY = 0f;
-        legacyCam.NormalizedForwardZ = 1f;
-        legacyCam.NormalizedUpX = 0f;
-        legacyCam.NormalizedUpY = 1f;
-        legacyCam.NormalizedUpZ = 0f;
-        legacyCam.NormalizedLeftX = 1f;
-        legacyCam.NormalizedLeftY = 0f;
-        legacyCam.NormalizedLeftZ = 0f;
-        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.Zero, 90f);
-        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, float.NaN);
-        Assert.Equal((Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
-
-        // Valid rotation still works and matches EvilHop
-        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
-        var (legacyForward, legacyUp, legacyLeft) = legacyAdapter.GetCameraOrientation();
-        AssertFiniteVector(legacyForward);
-        AssertFiniteVector(legacyUp);
-        AssertFiniteVector(legacyLeft);
-        Assert.Equal(evilForward.X, legacyForward.X, 4);
-        Assert.Equal(evilForward.Y, legacyForward.Y, 4);
-        Assert.Equal(evilForward.Z, legacyForward.Z, 4);
-        Assert.Equal(evilUp.X, legacyUp.X, 4);
-        Assert.Equal(evilUp.Y, legacyUp.Y, 4);
-        Assert.Equal(evilUp.Z, legacyUp.Z, 4);
-        Assert.Equal(evilLeft.X, legacyLeft.X, 4);
-        Assert.Equal(evilLeft.Y, legacyLeft.Y, 4);
-        Assert.Equal(evilLeft.Z, legacyLeft.Z, 4);
     }
 
     [Fact]
@@ -833,10 +772,10 @@ public class HostSelectionAndTransformAdapterTests
         Assert.Equal(0f, cylTrig.TriggerPosition1.Y, 4);
 
         // 4. MovePointAsset: ArenaRadius clamps to small positive floor (0.001f) and stays scalable
-        bool previousDrawAllAsPoints = AssetMVPT.DrawAllAsPoints;
+        bool previousDrawAllAsPoints = SceneStateService.Default.DrawMovePointsAsPoints;
         try
         {
-            AssetMVPT.DrawAllAsPoints = false;
+            SceneStateService.Default.DrawMovePointsAsPoints = false;
             var mvptHost = CreateEvilHopHost(AssetType.MovePoint, 0x60000006u, "EVIL_MVPT_CLAMP");
             var mvpt = (MovePointAsset)mvptHost.EvilHopAsset;
             mvpt.ArenaRadius = 3f;
@@ -850,14 +789,14 @@ public class HostSelectionAndTransformAdapterTests
         }
         finally
         {
-            AssetMVPT.DrawAllAsPoints = previousDrawAllAsPoints;
+            SceneStateService.Default.DrawMovePointsAsPoints = previousDrawAllAsPoints;
         }
     }
 
     [Fact]
     public void EvilHopAssetTransformAdapter_MovePointCanScale_ReflectsArenaRadiusAndDrawAllAsPoints()
     {
-        bool previousDrawAllAsPoints = AssetMVPT.DrawAllAsPoints;
+        bool previousDrawAllAsPoints = SceneStateService.Default.DrawMovePointsAsPoints;
         try
         {
             var mvptHost = CreateEvilHopHost(AssetType.MovePoint, 0x60000007u, "EVIL_MVPT_CANSCALE");
@@ -865,7 +804,7 @@ public class HostSelectionAndTransformAdapterTests
             var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(mvptHost);
             Assert.NotNull(adapter);
 
-            AssetMVPT.DrawAllAsPoints = false;
+            SceneStateService.Default.DrawMovePointsAsPoints = false;
             mvpt.ArenaRadius = 2.5f;
             Assert.True(adapter.CanScale);
 
@@ -876,12 +815,12 @@ public class HostSelectionAndTransformAdapterTests
             Assert.False(adapter.CanScale);
 
             mvpt.ArenaRadius = 2.5f;
-            AssetMVPT.DrawAllAsPoints = true;
+            SceneStateService.Default.DrawMovePointsAsPoints = true;
             Assert.False(adapter.CanScale);
         }
         finally
         {
-            AssetMVPT.DrawAllAsPoints = previousDrawAllAsPoints;
+            SceneStateService.Default.DrawMovePointsAsPoints = previousDrawAllAsPoints;
         }
     }
 }

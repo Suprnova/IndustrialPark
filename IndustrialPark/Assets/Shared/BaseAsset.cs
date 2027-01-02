@@ -85,7 +85,7 @@ namespace IndustrialPark.Assets
         }
 
         protected virtual int linkStartPosition(long streamLength, int linkCount) =>
-            (int)(streamLength - linkCount * Link.sizeOfStruct - (this is AssetPLYR && game != GameVersion.N100F ? 4 : 0));
+            (int)(streamLength - linkCount * Link.sizeOfStruct);
 
         public BaseAsset(string assetName, AssetType assetType, BaseAssetType baseAssetType) : base(assetName, assetType)
         {

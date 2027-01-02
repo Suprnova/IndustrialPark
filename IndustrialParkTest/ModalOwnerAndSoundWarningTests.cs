@@ -184,7 +184,7 @@ public class ModalOwnerAndSoundWarningTests
             using var hostForm = new Form();
             var tabControl = new TabControl();
             var tabPage = new TabPage("DockedEditor");
-            using var dockedEditor = new TestModalInternalEditor(new AssetFOG("modal_owner_test"))
+            using var dockedEditor = new TestModalInternalEditor(new AssetSIMP("modal_owner_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object))
             {
                 TopLevel = false,
                 FormBorderStyle = FormBorderStyle.None,

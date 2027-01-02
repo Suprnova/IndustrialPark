@@ -78,8 +78,7 @@ public static class AssetEditorToolHelper
         if (renderer == null)
             return false;
 
-        if (AssetEditorActionCoordinator.TryCreateFogPreviewState(host, out var fogState)
-            || AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyAsset, out fogState))
+        if (AssetEditorActionCoordinator.TryCreateFogPreviewState(host, out var fogState))
         {
             renderer.ActiveFogState = fogState;
             return true;

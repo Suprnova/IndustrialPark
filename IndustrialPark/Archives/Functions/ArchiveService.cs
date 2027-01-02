@@ -125,9 +125,7 @@ public static class ArchiveService
             {
                 var assetHost = archive.GetHost(u);
                 string line = assetHost.AssetType.ToString();
-                if (assetHost.LegacyAsset is AssetPLAT plat)
-                    line += " " + plat.PlatformType.ToString();
-                else if (assetHost.LegacyAsset is AssetDYNA dyna)
+                if (assetHost.LegacyAsset is AssetDYNA dyna)
                     line += " " + dyna.Type.ToString();
                 else if (assetHost.EvilHopAsset is EvilHop.Assets.PlatformAsset evilPlat)
                     line += " " + evilPlat.Physical.PlatformType.ToString();

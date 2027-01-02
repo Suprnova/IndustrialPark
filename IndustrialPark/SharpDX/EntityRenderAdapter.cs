@@ -32,19 +32,7 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     }
 
     public static EntityRenderAdapter Create(EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null) =>
-        entity switch
-        {
-            AssetPLAT plat => new PlatEntityRenderAdapter(plat, assetRenderer, archiveContext),
-            AssetWithMotion motion => new MotionEntityRenderAdapter(motion, assetRenderer, archiveContext),
-            AssetPKUP pkup => new PickupEntityRenderAdapter(pkup, assetRenderer, archiveContext),
-            AssetNPC npc => new NpcEntityRenderAdapter(npc, assetRenderer, archiveContext),
-            AssetVIL vil => new VilEntityRenderAdapter(vil, assetRenderer, archiveContext),
-            AssetPLYR plyr => new PlyrEntityRenderAdapter(plyr, assetRenderer, archiveContext),
-            AssetTRIG trig => new TrigEntityRenderAdapter(trig, assetRenderer, archiveContext),
-            AssetBOUL boul => new BoulEntityRenderAdapter(boul, assetRenderer, archiveContext),
-            AssetUI ui => new UiEntityRenderAdapter(ui, assetRenderer, archiveContext),
-            _ => new EntityRenderAdapter(entity, assetRenderer, archiveContext)
-        };
+        new EntityRenderAdapter(entity, assetRenderer, archiveContext);
 
     protected IArchiveContext ResolveArchiveContext() => archiveContext ?? AssetServices.ArchiveContext;
 
@@ -429,9 +417,6 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
             {
                 case BFBBEvent.Drivenby:
                     platID = link.TargetAsset;
-                    break;
-                case BFBBEvent.Mount when entity is AssetPKUP:
-                    platID = link.ArgumentAsset;
                     break;
                 default:
                     continue;

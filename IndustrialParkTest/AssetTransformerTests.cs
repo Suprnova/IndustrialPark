@@ -47,15 +47,20 @@ public class AssetTransformerTests
         });
         var undoHost = new FakeUndoTransactionHost(_ => new object());
 
-        var trigger = new AssetTRIG("trigger", new Vector3(0f, 10f, 0f), AssetTemplate.Sphere_Trigger);
-        var volume = new AssetVOLU("volume", new Vector3(0f, -2f, 0f), AssetTemplate.Volume_Sphere);
+        var triggerHost = WaveCTestFixtures.CreateTriggerHost("trigger", EvilHop.Assets.TriggerAsset.Shape.Sphere, new Vector3(0f, 10f, 0f));
+        var volumeHost = WaveCTestFixtures.CreateVolumeHost("volume");
+        ((EvilHop.Assets.VolumeAsset)volumeHost.EvilHopAsset).Shape = new EvilHop.Assets.VolumeAsset.Bound.Box
+        {
+            Lower = new System.Numerics.Vector3(-1f, -2f, -1f),
+            Upper = new System.Numerics.Vector3(1f, 2f, 1f)
+        };
 
-        AssetTransformer.DropAssets(raycast, undoHost, [trigger, volume]);
+        AssetTransformer.DropAssets(raycast, undoHost, [triggerHost, volumeHost]);
 
         Assert.Equal(0, raycastCalls);
         Assert.Empty(undoHost.Events);
-        Assert.Equal(10f, (float)trigger.PositionY);
-        Assert.Equal(-2f, (float)volume.PositionY);
+        Assert.Equal(10f, ((EvilHop.Assets.TriggerAsset)triggerHost.EvilHopAsset).Position.Y);
+        Assert.Equal(-2f, ((EvilHop.Assets.VolumeAsset.Bound.Box)((EvilHop.Assets.VolumeAsset)volumeHost.EvilHopAsset).Shape).Lower.Y);
     }
 
     [Fact]
@@ -71,9 +76,9 @@ public class AssetTransformerTests
         var ownerA = new object();
         var ownerB = new object();
 
-        var assetHighA = new AssetMVPT("HIGH_A", new Vector3(1f, 20f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint);
-        var assetLowA = new AssetMVPT("LOW_A", new Vector3(1f, 4f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint);
-        var assetMidB = new AssetMVPT("MID_B", new Vector3(2f, 10f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint);
+        var assetHighA = new AssetSIMP("HIGH_A", new Vector3(1f, 20f, 3f), AssetTemplate.Simple_Object);
+        var assetLowA = new AssetSIMP("LOW_A", new Vector3(1f, 4f, 3f), AssetTemplate.Simple_Object);
+        var assetMidB = new AssetSIMP("MID_B", new Vector3(2f, 10f, 4f), AssetTemplate.Simple_Object);
 
         var owners = new Dictionary<Asset, object>
         {

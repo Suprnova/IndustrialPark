@@ -124,7 +124,7 @@ public class RendererAndGizmoBoundaryTests
     {
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
-        var trigger = new AssetTRIG("gizmo_boundary_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var trigger = new AssetSIMP("gizmo_boundary_simp", Vector3.Zero, AssetTemplate.Simple_Object);
         var triggerHost = AssetHost.FromLegacy(trigger, session.Platform, trigger.alignment);
         session.SelectedHostList.Add(triggerHost);
         session.RegisterAssetId(trigger.assetID);
@@ -209,7 +209,7 @@ public class RendererAndGizmoBoundaryTests
         var renderContext = new FakeRenderContext();
         var assetRenderer = new AssetRenderer(renderContext);
 
-        var trigger = new AssetTRIG("renderer_boundary_trig", new Vector3(1f, 2f, 3f), AssetTemplate.Box_Trigger);
+        var trigger = new AssetSIMP("renderer_boundary_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object);
         assetRenderer.AddAssetToRenderable(trigger);
 
         Assert.Contains(renderContext.CalculatedTransformAdapters, a => ReferenceEquals(a.TargetAsset, trigger));
@@ -218,12 +218,12 @@ public class RendererAndGizmoBoundaryTests
         assetRenderer.RemoveAssetFromRenderable(trigger);
         Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
 
-        var fog = new AssetFOG("boundary_fog");
-        var fogState = SceneFogState.FromLegacy(fog);
+        var fogHost = WaveCTestFixtures.CreateFogHost("boundary_fog");
+        var fogState = EvilHopFogSceneDescriptor.CreateState(fogHost.AssetID, (EvilHop.Assets.FogAsset)fogHost.EvilHopAsset);
         assetRenderer.AddToRenderableFOGs(fogState);
         Assert.Equal(fogState, renderContext.ActiveFogState);
 
-        assetRenderer.RemoveFromRenderableFOGs(fog.assetID);
+        assetRenderer.RemoveFromRenderableFOGs(fogHost.AssetID);
         Assert.Null(renderContext.ActiveFogState);
     }
 }

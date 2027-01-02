@@ -170,7 +170,7 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < crdtCount; i++)
         {
-            var cntr = new AssetFOG($"CNTR_{i:D4}")
+            var cntr = new AssetSIMP($"CNTR_{i:D4}", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
             {
                 Links =
                 [
@@ -277,8 +277,8 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.False(jsp.HasReference(oldId));
         Assert.True(jsp.HasReference(newId));
 
-        // AssetFOG (nested GenericAssetDataContainer array via Links)
-        var cntr = new AssetFOG("CNTR_TEST")
+        // AssetSIMP (nested GenericAssetDataContainer array via Links)
+        var cntr = new AssetSIMP("CNTR_TEST", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
             Links =
             [

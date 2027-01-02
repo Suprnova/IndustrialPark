@@ -12,7 +12,7 @@ using System.Runtime.CompilerServices;
 using Xunit;
 using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 using LegacyLink = IndustrialPark.Assets.Link;
-using LegacyMotion = IndustrialPark.Assets.Motion;
+using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
@@ -80,38 +80,6 @@ public class MovementPreviewTransformCacheTests
         {
             LocalWorldCallCount++;
             return CurrentWorld;
-        }
-    }
-
-    private sealed class CountingMotion : LegacyMotion
-    {
-        private double frameCounter = -1;
-        public int TranslationCallCount { get; private set; }
-        public int RotationCallCount { get; private set; }
-
-        public CountingMotion() : base(GameVersion.BFBB, MotionType.Mechanism) { }
-
-        public override void Reset()
-        {
-            frameCounter = -1;
-            base.Reset();
-        }
-
-        public override void Update(double frames)
-        {
-            frameCounter += frames;
-        }
-
-        public override Matrix PlatLocalTranslation()
-        {
-            TranslationCallCount++;
-            return Matrix.Translation((float)frameCounter, 0f, 0f);
-        }
-
-        public override Matrix PlatLocalRotation()
-        {
-            RotationCallCount++;
-            return Matrix.RotationY((float)frameCounter * 0.05f);
         }
     }
 
@@ -194,6 +162,18 @@ public class MovementPreviewTransformCacheTests
                 new FloatParameter(0f))
         };
 
+    private static EvilHop.Assets.Link CreateEvilHopSkyDomeLink(uint targetId, bool trackY) =>
+        new()
+        {
+            DestinationEvent = (short)BFBBEvent.SetSkyDome,
+            DestinationAssetId = new AssetId(targetId),
+            Params = ImmutableArray.Create<Parameter>(
+                new FloatParameter(0f),
+                new FloatParameter(trackY ? 1f : 0f),
+                new FloatParameter(0f),
+                new FloatParameter(0f))
+        };
+
     private static void AssertMatrixBitIdentical(Matrix expected, Matrix actual)
     {
         Assert.Equal(BitConverter.SingleToInt32Bits(expected.M11), BitConverter.SingleToInt32Bits(actual.M11));
@@ -214,26 +194,28 @@ public class MovementPreviewTransformCacheTests
         Assert.Equal(BitConverter.SingleToInt32Bits(expected.M44), BitConverter.SingleToInt32Bits(actual.M44));
     }
 
-    private static Matrix ReferenceUncachedOrbit(AssetPLAT plat, double frameCounter)
+    private static Vector3 ToSharp(NumVector3 v) => new(v.X, v.Y, v.Z);
+
+    private static Matrix ReferenceUncachedOrbit(PlatformAsset plat, double frameCounter)
     {
-        var orbit = (Motion_Orbit)plat.Motion;
+        var orbit = (EntityMotion.Orbit)plat.Motion;
         double periodFrames = orbit.Period * 60.0;
         double param = MathUtil.Pi + frameCounter * MathUtil.TwoPi / periodFrames;
         float x = orbit.Width + orbit.Width * (float)Math.Cos(param);
         float z = orbit.Height * (float)Math.Sin(param);
         Matrix platLocalTrans = Matrix.Translation(x, 0f, z);
-        return Matrix.Scaling(plat.ScaleVector)
+        return Matrix.Scaling(ToSharp(plat.Scale))
             * Matrix.Identity * platLocalTrans
-            * Matrix.RotationYawPitchRoll(plat.YawRadians, plat.PitchRadians, plat.RollRadians)
-            * Matrix.Translation(plat.PositionVector);
+            * Matrix.RotationYawPitchRoll(plat.Angle.X, plat.Angle.Y, plat.Angle.Z)
+            * Matrix.Translation(ToSharp(plat.Position));
     }
 
-    private static Matrix ReferenceUncachedMotion(AssetWithMotion entity, IMotionModeEvaluator evaluator)
+    private static Matrix ReferenceUncachedMotion(PlatformAsset entity, IMotionModeEvaluator evaluator)
     {
-        return Matrix.Scaling(entity.ScaleVector)
+        return Matrix.Scaling(ToSharp(entity.Scale))
             * evaluator.PlatLocalRotation() * evaluator.PlatLocalTranslation()
-            * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
-            * Matrix.Translation(entity.PositionVector);
+            * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+            * Matrix.Translation(ToSharp(entity.Position));
     }
 
     private static Matrix ReferenceUncachedDriven(
@@ -262,46 +244,52 @@ public class MovementPreviewTransformCacheTests
             var context = new DictionaryArchiveContext();
 
             // 1. Orbit platform + reference
-            var orbitPlat = new AssetPLAT("ORBIT_PLAT", new Vector3(10f, 2f, -4f), AssetTemplate.Null)
+            var orbitPlat = new PlatformAsset
             {
-                assetID = 0x94000001u,
-                PlatformType = PlatType.Orbit,
-                ScaleX = 1.5f, ScaleY = 0.8f, ScaleZ = 1.2f,
-                Yaw = 25f, Pitch = 10f, Roll = -5f,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 7f, Height = 4f, Period = 2.5f }
+                Id = new AssetId(0x94000001u),
+                Name = "ORBIT_PLAT",
+                Position = new NumVector3(10f, 2f, -4f),
+                Scale = new NumVector3(1.5f, 0.8f, 1.2f),
+                Angle = new NumVector3(MathUtil.DegreesToRadians(25f), MathUtil.DegreesToRadians(10f), MathUtil.DegreesToRadians(-5f)),
+                Motion = new EntityMotion.Orbit { Width = 7f, Height = 4f, Period = 2.5f }
             };
-            context.Add(orbitPlat);
-            var orbitAdapter = new PlatEntityRenderAdapter(orbitPlat, renderer.Assets, context);
+            orbitPlat.Physical.PlatformType = PlatformType.Orbit;
+            var orbitHost = AssetHost.FromEvilHop(orbitPlat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(orbitHost);
+            var orbitAdapter = new EvilHopPlatEntityRenderAdapter(orbitHost, orbitPlat, renderer.Assets, context);
             orbitAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(orbitAdapter);
 
             // 2. Mechanism platform + independent reference evaluator
-            var mechPlat = new AssetPLAT("MECH_PLAT", new Vector3(-5f, 3f, 8f), AssetTemplate.Null)
+            var mechPlat = new PlatformAsset
             {
-                assetID = 0x94000002u,
-                PlatformType = PlatType.Mechanism,
-                ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f,
-                Yaw = 15f, Pitch = 0f, Roll = 0f,
-                Motion = new Motion_Mechanism(GameVersion.BFBB)
+                Id = new AssetId(0x94000002u),
+                Name = "MECH_PLAT",
+                Position = new NumVector3(-5f, 3f, 8f),
+                Scale = NumVector3.One,
+                Angle = new NumVector3(MathUtil.DegreesToRadians(15f), 0f, 0f),
+                Motion = new EntityMotion.Mechanism
                 {
-                    MovementType = EMovementType.SlideAndRotate,
-                    MovementLoopMode = EMechanismFlags.ReturnToStart,
-                    SlideAxis = Axis.X,
+                    Movement = EntityMotion.Mechanism.Sequence.SlideAndRotate,
+                    Loop = EntityMotion.Mechanism.LoopBehavior.ReturnToStart,
+                    SlideAxis = EntityMotion.Mechanism.Axis.X,
                     SlideDistance = 6f,
                     SlideTime = 1.5f,
                     SlideAccelTime = 0.2f,
                     SlideDecelTime = 0.2f,
-                    RotateAxis = Axis.Y,
+                    RotateAxis = EntityMotion.Mechanism.Axis.Y,
                     RotateDistance = 90f,
                     RotateTime = 1.5f,
                     RotateAccelTime = 0.2f,
                     RotateDecelTime = 0.2f,
-                    RetractDelay = 0.1f,
-                    PostRetractDelay = 0.1f
+                    ReturnDelay = 0.1f,
+                    PostReturnDelay = 0.1f
                 }
             };
-            context.Add(mechPlat);
-            var mechAdapter = new PlatEntityRenderAdapter(mechPlat, renderer.Assets, context);
+            mechPlat.Physical.PlatformType = PlatformType.Mechanism;
+            var mechHost = AssetHost.FromEvilHop(mechPlat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(mechHost);
+            var mechAdapter = new EvilHopPlatEntityRenderAdapter(mechHost, mechPlat, renderer.Assets, context);
             mechAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(mechAdapter);
 
@@ -314,16 +302,19 @@ public class MovementPreviewTransformCacheTests
             refMechEval.Reset();
 
             // 3. Pendulum platform + independent reference evaluator
-            var pendPlat = new AssetPLAT("PEND_PLAT", new Vector3(0f, 12f, 2f), AssetTemplate.Null)
+            var pendPlat = new PlatformAsset
             {
-                assetID = 0x94000003u,
-                PlatformType = PlatType.Pendulum,
-                ScaleX = 1.1f, ScaleY = 1.1f, ScaleZ = 1.1f,
-                Yaw = 30f, Pitch = 5f, Roll = 10f,
-                Motion = new Motion_Pendulum(GameVersion.BFBB) { Length = 5f, Range = 45f, Period = 2f }
+                Id = new AssetId(0x94000003u),
+                Name = "PEND_PLAT",
+                Position = new NumVector3(0f, 12f, 2f),
+                Scale = new NumVector3(1.1f, 1.1f, 1.1f),
+                Angle = new NumVector3(MathUtil.DegreesToRadians(30f), MathUtil.DegreesToRadians(5f), MathUtil.DegreesToRadians(10f)),
+                Motion = new EntityMotion.Pendulum { Length = 5f, Range = MathUtil.DegreesToRadians(45f), Period = 2f }
             };
-            context.Add(pendPlat);
-            var pendAdapter = new PlatEntityRenderAdapter(pendPlat, renderer.Assets, context);
+            pendPlat.Physical.PlatformType = PlatformType.Pendulum;
+            var pendHost = AssetHost.FromEvilHop(pendPlat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(pendHost);
+            var pendAdapter = new EvilHopPlatEntityRenderAdapter(pendHost, pendPlat, renderer.Assets, context);
             pendAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(pendAdapter);
 
@@ -337,7 +328,7 @@ public class MovementPreviewTransformCacheTests
                 assetID = 0x94000004u,
                 ScaleX = 1.2f, ScaleY = 0.9f, ScaleZ = 1.3f,
                 Yaw = 12f, Pitch = 4f, Roll = 8f,
-                Links = [CreateDrivenByLink(mechPlat.assetID, useRotation: true)]
+                Links = [CreateDrivenByLink(mechPlat.Id.Value, useRotation: true)]
             };
             context.Add(singleChild);
             var singleChildAdapter = new EntityRenderAdapter(singleChild, renderer.Assets, context);
@@ -350,7 +341,7 @@ public class MovementPreviewTransformCacheTests
                 assetID = 0x94000005u,
                 ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f,
                 Yaw = 5f, Pitch = 0f, Roll = 0f,
-                Links = [CreateDrivenByLink(pendPlat.assetID, useRotation: true)]
+                Links = [CreateDrivenByLink(pendPlat.Id.Value, useRotation: true)]
             };
             context.Add(chainMid);
             var chainMidAdapter = new EntityRenderAdapter(chainMid, renderer.Assets, context);
@@ -389,24 +380,20 @@ public class MovementPreviewTransformCacheTests
             renderer.Assets.AddRenderAdapter(cycleAdapterA);
             renderer.Assets.AddRenderAdapter(cycleAdapterB);
 
-            // 7. Skybox platform (SetSkyDome with FloatParameter2 = 0 -> Y locked to plat.PositionY)
-            var skyPlat = new AssetPLAT("SKY_PLAT", new Vector3(0f, 5f, 0f), AssetTemplate.Null)
+            // 7. Skybox platform (SetSkyDome with FloatParameter2 = 0 -> Y locked to plat.Position.Y)
+            var skyPlat = new PlatformAsset
             {
-                assetID = 0x94000009u,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 2f, Height = 1f, Period = 4f },
-                Links =
-                [
-                    new LegacyLink(GameVersion.BFBB)
-                    {
-                        EventSendBFBB = BFBBEvent.SetSkyDome,
-                        TargetAsset = 0x94000009u,
-                        FloatParameter2 = 0f
-                    }
-                ]
+                Id = new AssetId(0x94000009u),
+                Name = "SKY_PLAT",
+                Position = new NumVector3(0f, 5f, 0f),
+                Scale = NumVector3.One,
+                Motion = new EntityMotion.Orbit { Width = 2f, Height = 1f, Period = 4f }
             };
-            context.Add(skyPlat);
-            var skyAdapter = new PlatEntityRenderAdapter(skyPlat, renderer.Assets, context);
+            skyPlat.Physical.PlatformType = PlatformType.Orbit;
+            skyPlat.Links.Add(CreateEvilHopSkyDomeLink(0x94000009u, trackY: false));
+            var skyHost = AssetHost.FromEvilHop(skyPlat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(skyHost);
+            var skyAdapter = new EvilHopPlatEntityRenderAdapter(skyHost, skyPlat, renderer.Assets, context);
             skyAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(skyAdapter);
 
@@ -417,37 +404,45 @@ public class MovementPreviewTransformCacheTests
             renderer.Assets.AddModelAdapter(new StubModelAdapter(pickModelId, pickModelTransform));
             sceneState.SetPickEntry(pickupHash, pickModelId);
 
-            var pickup = new AssetPKUP("PKUP_PARITY", GameVersion.BFBB, new Vector3(3f, 2f, 1f), AssetTemplate.Shiny_Red)
+            var pickup = new PickupAsset
             {
-                assetID = 0x9400000Au,
-                PositionY = 2f,
-                PickReferenceID = pickupHash,
-                ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
+                Id = new AssetId(0x9400000Au),
+                Name = "PKUP_PARITY",
+                Position = new NumVector3(3f, 2f, 1f),
+                Scale = NumVector3.One,
+                PickupHash = pickupHash
             };
-            var pickupAdapter = new PickupEntityRenderAdapter(pickup, renderer.Assets, context);
+            var pickupHost = AssetHost.FromEvilHop(pickup, GameVersion.BFBB, Platform.GameCube);
+            var pickupAdapter = new EvilHopPickupEntityRenderAdapter(pickupHost, pickup, renderer.Assets, context);
             pickupAdapter.CalculateTransformation(renderer);
 
             // 9. Villain with MovePoint
-            var mvpt = new AssetMVPT("VIL_MVPT", new Vector3(15f, 4f, -6f), GameVersion.BFBB, AssetTemplate.Null)
+            var mvpt = new MovePointAsset
             {
-                assetID = 0x9400000Bu,
+                Id = new AssetId(0x9400000Bu),
+                Name = "VIL_MVPT",
+                Position = new NumVector3(15f, 4f, -6f),
                 ZoneRadius = 3.5f
             };
-            context.Add(mvpt);
-            var vil = new AssetVIL("VIL_PARITY", new Vector3(15f, 4f, -6f), AssetTemplate.Null, mvpt.assetID)
+            context.Add(AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube));
+            var vil = new VillainAsset
             {
-                assetID = 0x9400000Cu,
-                ScaleX = 1.2f, ScaleY = 1.2f, ScaleZ = 1.2f
+                Id = new AssetId(0x9400000Cu),
+                Name = "VIL_PARITY",
+                Position = new NumVector3(15f, 4f, -6f),
+                Scale = new NumVector3(1.2f, 1.2f, 1.2f),
+                MovePointId = new AssetId(mvpt.Id.Value)
             };
-            var vilAdapter = new VilEntityRenderAdapter(vil, renderer.Assets, context);
+            var vilHost = AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube);
+            var vilAdapter = new EvilHopVillainEntityRenderAdapter(vilHost, vil, renderer.Assets, context);
             vilAdapter.CalculateTransformation(renderer);
 
             // 10. EvilHopRingDynaRenderAdapter driven by mechPlat
             var ring = new RingDynamicAsset { Id = new AssetId(0x9400000Du), Name = "RING_PARITY" };
-            ring.Physical.Location = new System.Numerics.Vector3(-3f, 5f, 10f);
-            ring.Physical.Scale = new System.Numerics.Vector3(1f, 1f, 1f);
-            ring.Physical.Direction = new System.Numerics.Vector3(0.2f, 0.1f, 0f);
-            ring.Physical.DrivenById = new AssetId(mechPlat.assetID);
+            ring.Physical.Location = new NumVector3(-3f, 5f, 10f);
+            ring.Physical.Scale = NumVector3.One;
+            ring.Physical.Direction = new NumVector3(0.2f, 0.1f, 0f);
+            ring.Physical.DrivenById = new AssetId(mechPlat.Id.Value);
             var ringAdapter = new EvilHopRingDynaRenderAdapter(
                 AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube),
                 ring,
@@ -490,19 +485,18 @@ public class MovementPreviewTransformCacheTests
                 AssertMatrixBitIdentical(refPend, pendAdapter.LocalWorld(renderer));
 
                 Matrix refSingle = ReferenceUncachedDriven(
-                    singleChild, mechPlat.PositionVector, true, refMechEval.PlatLocalRotation(), refMech);
+                    singleChild, ToSharp(mechPlat.Position), true, refMechEval.PlatLocalRotation(), refMech);
                 AssertMatrixBitIdentical(refSingle, singleChildAdapter.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refSingle, singleChildAdapter.LocalWorld(renderer));
 
                 Matrix refMid = ReferenceUncachedDriven(
-                    chainMid, pendPlat.PositionVector, true, refPendEval.PlatLocalRotation(), refPend);
+                    chainMid, ToSharp(pendPlat.Position), true, refPendEval.PlatLocalRotation(), refPend);
                 Matrix refLeaf = ReferenceUncachedDriven(
                     chainLeaf, chainMid.PositionVector, false, Matrix.Identity, refMid);
                 AssertMatrixBitIdentical(refLeaf, chainLeafAdapter.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refLeaf, chainLeafAdapter.LocalWorld(renderer));
 
                 // Cyclic pair: A->B breaks at B (falls back to worldB at 20), B->A breaks at A (falls back to worldA at 10)
-                // A: (10 - 20) + 20 = 10; B: (20 - 10) + 10 = 20
                 Matrix refCycleA = ReferenceUncachedDriven(cycleA, cycleB.PositionVector, false, Matrix.Identity, cycleAdapterB.World);
                 Matrix refCycleB = ReferenceUncachedDriven(cycleB, cycleA.PositionVector, false, Matrix.Identity, cycleAdapterA.World);
                 AssertMatrixBitIdentical(refCycleA, cycleAdapterA.LocalWorld(renderer));
@@ -513,29 +507,29 @@ public class MovementPreviewTransformCacheTests
                 var camPos1 = new Vector3(frame * 2f, 50f + frame, -frame * 1.5f);
                 renderer.Camera.SetPosition(camPos1);
                 Matrix refSkyBase = ReferenceUncachedOrbit(skyPlat, frameCounter);
-                Matrix refSky1 = refSkyBase * Matrix.Translation(-skyPlat.PositionVector) * Matrix.Translation(camPos1.X, skyPlat.PositionY, camPos1.Z);
+                Matrix refSky1 = refSkyBase * Matrix.Translation(-ToSharp(skyPlat.Position)) * Matrix.Translation(camPos1.X, skyPlat.Position.Y, camPos1.Z);
                 AssertMatrixBitIdentical(refSky1, skyAdapter.LocalWorld(renderer));
 
                 var camPos2 = new Vector3(frame * 2f + 100f, 99f, -frame * 1.5f - 40f);
                 renderer.Camera.SetPosition(camPos2);
-                Matrix refSky2 = refSkyBase * Matrix.Translation(-skyPlat.PositionVector) * Matrix.Translation(camPos2.X, skyPlat.PositionY, camPos2.Z);
+                Matrix refSky2 = refSkyBase * Matrix.Translation(-ToSharp(skyPlat.Position)) * Matrix.Translation(camPos2.X, skyPlat.Position.Y, camPos2.Z);
                 AssertMatrixBitIdentical(refSky2, skyAdapter.LocalWorld(renderer));
 
                 // Pickup
                 Matrix refPickup = EntityRenderAdapterHelpers.ComputePickupLocalWorld(
                     renderer.Assets.GetModelAdapter(pickModelId),
                     Matrix.RotationY((float)frameCounter * MathUtil.Pi / 60f),
-                    pickup.ScaleVector,
-                    pickup.YawRadians,
-                    pickup.PitchRadians,
-                    pickup.RollRadians,
-                    pickup.PositionVector);
+                    ToSharp(pickup.Scale),
+                    pickup.Angle.X,
+                    pickup.Angle.Y,
+                    pickup.Angle.Z,
+                    ToSharp(pickup.Position));
                 AssertMatrixBitIdentical(refPickup, pickupAdapter.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refPickup, pickupAdapter.LocalWorld(renderer));
 
                 // Villain
-                Matrix refVil = Matrix.Scaling(vil.ScaleVector)
-                    * Matrix.Translation(new Vector3(mvpt.PositionX, mvpt.PositionY, mvpt.PositionZ))
+                Matrix refVil = Matrix.Scaling(ToSharp(vil.Scale))
+                    * Matrix.Translation(ToSharp(mvpt.Position))
                     * Matrix.Translation(
                         (float)(mvpt.ZoneRadius * Math.Cos(frameCounter * Math.PI / 180f)),
                         0f,
@@ -546,7 +540,7 @@ public class MovementPreviewTransformCacheTests
                 // EvilHopRingDynaRenderAdapter
                 Matrix ringLocal = Matrix.Scaling(1f, 1f, 1f) * Matrix.RotationYawPitchRoll(0.2f, 0.1f, 0f);
                 Matrix refRing = ringLocal
-                    * Matrix.Translation(new Vector3(-3f, 5f, 10f) - mechPlat.PositionVector)
+                    * Matrix.Translation(new Vector3(-3f, 5f, 10f) - ToSharp(mechPlat.Position))
                     * refMechEval.PlatLocalRotation()
                     * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, refMech));
                 AssertMatrixBitIdentical(refRing, ringAdapter.LocalWorld(renderer));
@@ -568,10 +562,10 @@ public class MovementPreviewTransformCacheTests
             var renderer = CreateHeadlessRenderer();
             var context = new DictionaryArchiveContext();
 
-            // 1. Counting IDriverEntityRenderAdapter stub driving C children across K repeated queries
+            // Counting IDriverEntityRenderAdapter stub driving C children across K repeated queries
             const uint stubDriverId = 0x94000100u;
-            var stubDriverPlat = new AssetPLAT("STUB_DRIVER_PLAT", Vector3.Zero, AssetTemplate.Null) { assetID = stubDriverId };
-            context.Add(stubDriverPlat);
+            var stubDriverPlat = new PlatformAsset { Id = new AssetId(stubDriverId), Name = "STUB_DRIVER_PLAT" };
+            context.Add(AssetHost.FromEvilHop(stubDriverPlat, GameVersion.BFBB, Platform.GameCube));
 
             var countingStub = new CountingDriverStub(stubDriverId);
             renderer.Assets.AddRenderAdapter(countingStub);
@@ -591,34 +585,6 @@ public class MovementPreviewTransformCacheTests
                 stubChildren.Add(adapter);
             }
 
-            // 2. Real MotionEntityRenderAdapter with CountingMotion driving C children
-            const uint realDriverId = 0x94000200u;
-            var countingMotion = new CountingMotion();
-            var realDriverPlat = new AssetPLAT("REAL_DRIVER_PLAT", Vector3.Zero, AssetTemplate.Null)
-            {
-                assetID = realDriverId,
-                PlatformType = PlatType.Mechanism,
-                Motion = countingMotion
-            };
-            context.Add(realDriverPlat);
-            var realDriverAdapter = new PlatEntityRenderAdapter(realDriverPlat, renderer.Assets, context);
-            realDriverAdapter.CalculateTransformation(renderer);
-            renderer.Assets.AddRenderAdapter(realDriverAdapter);
-
-            var realChildren = new List<EntityRenderAdapter>(childCount);
-            for (int i = 0; i < childCount; i++)
-            {
-                var child = new AssetSIMP($"REAL_CHILD_{i}", new Vector3(i + 1f, 2f, 0f), AssetTemplate.Null)
-                {
-                    assetID = 0x94000201u + (uint)i,
-                    Links = [CreateDrivenByLink(realDriverId, useRotation: true)]
-                };
-                context.Add(child);
-                var adapter = new EntityRenderAdapter(child, renderer.Assets, context);
-                adapter.CalculateTransformation(renderer);
-                realChildren.Add(adapter);
-            }
-
             EntityRenderAdapter.MovementPreview = true;
 
             const int frames = 10;
@@ -626,32 +592,19 @@ public class MovementPreviewTransformCacheTests
             for (int f = 0; f < frames; f++)
             {
                 countingStub.Advance(Matrix.Translation(f * 2f, 0f, 0f), Matrix.RotationY(f * 0.1f));
-                realDriverAdapter.UpdateMovementPreview(1.0);
                 for (int i = 0; i < childCount; i++)
-                {
                     stubChildren[i].UpdateMovementPreview(1.0);
-                    realChildren[i].UpdateMovementPreview(1.0);
-                }
 
                 for (int q = 0; q < queriesPerFrame; q++)
                 {
-                    _ = realDriverAdapter.LocalWorld(renderer);
                     for (int i = 0; i < childCount; i++)
-                    {
                         _ = stubChildren[i].LocalWorld(renderer);
-                        _ = realChildren[i].LocalWorld(renderer);
-                    }
                 }
             }
 
             // Each stub child queries stubDriver once per frame (NOT queriesPerFrame times)
             Assert.Equal(frames * childCount, countingStub.LocalWorldCallCount);
             Assert.Equal(frames * childCount, countingStub.PlatLocalRotationCallCount);
-
-            // Real motion driver computes PlatLocalTranslation and PlatLocalRotation ONCE per frame
-            // across all C children and K repeated queries (NOT O(C) or O(C * K) times)
-            Assert.Equal(frames, countingMotion.TranslationCallCount);
-            Assert.Equal(frames, countingMotion.RotationCallCount);
         }
         finally
         {
@@ -670,22 +623,26 @@ public class MovementPreviewTransformCacheTests
             var context = new DictionaryArchiveContext();
 
             // 1. Orbit parameter change invalidates both platform and driven child immediately
-            var orbit = new Motion_Orbit(GameVersion.BFBB) { Width = 5f, Height = 3f, Period = 2f };
-            var plat = new AssetPLAT("INV_ORBIT", Vector3.Zero, AssetTemplate.Null)
+            var orbit = new EntityMotion.Orbit { Width = 5f, Height = 3f, Period = 2f };
+            var plat = new PlatformAsset
             {
-                assetID = 0x94000301u,
-                PlatformType = PlatType.Orbit,
+                Id = new AssetId(0x94000301u),
+                Name = "INV_ORBIT",
+                Position = NumVector3.Zero,
+                Scale = NumVector3.One,
                 Motion = orbit
             };
-            context.Add(plat);
-            var platAdapter = new PlatEntityRenderAdapter(plat, renderer.Assets, context);
+            plat.Physical.PlatformType = PlatformType.Orbit;
+            var platHost = AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(platHost);
+            var platAdapter = new EvilHopPlatEntityRenderAdapter(platHost, plat, renderer.Assets, context);
             platAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(platAdapter);
 
             var child = new AssetSIMP("INV_CHILD", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
             {
                 assetID = 0x94000302u,
-                Links = [CreateDrivenByLink(plat.assetID, useRotation: false)]
+                Links = [CreateDrivenByLink(plat.Id.Value, useRotation: false)]
             };
             context.Add(child);
             var childAdapter = new EntityRenderAdapter(child, renderer.Assets, context);
@@ -711,7 +668,7 @@ public class MovementPreviewTransformCacheTests
             Matrix childBefore = childAdapter.LocalWorld(renderer);
             Matrix grandChildBefore = grandChildAdapter.LocalWorld(renderer);
 
-            // Direct Motion_Orbit parameter edit without calling Update/Reset/CalculateTransformation
+            // Direct Orbit parameter edit without calling Update/Reset/CalculateTransformation
             orbit.Width = 20f;
             Matrix platAfterEdit = platAdapter.LocalWorld(renderer);
             Matrix childAfterEdit = childAdapter.LocalWorld(renderer);
@@ -732,7 +689,7 @@ public class MovementPreviewTransformCacheTests
             // CalculateTransformation invalidates cached LocalWorld and updates ScaleRotationCache
             platAdapter.UpdateMovementPreview(20.0);
             Matrix beforeCalc = platAdapter.LocalWorld(renderer);
-            plat.ScaleX = 3f;
+            plat.Scale = new NumVector3(3f, 1f, 1f);
             platAdapter.CalculateTransformation(renderer);
             platAdapter.UpdateMovementPreview(20.0);
             Assert.NotEqual(beforeCalc, platAdapter.LocalWorld(renderer));
@@ -745,13 +702,16 @@ public class MovementPreviewTransformCacheTests
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelB, Matrix.Translation(50f, 0f, 0f)));
             sceneState.SetPickEntry(pickHash, modelA);
 
-            var pkup = new AssetPKUP("INV_PKUP", GameVersion.BFBB, Vector3.Zero, AssetTemplate.Shiny_Red)
+            var pkup = new PickupAsset
             {
-                assetID = 0x94000313u,
-                PositionY = 0f,
-                PickReferenceID = pickHash
+                Id = new AssetId(0x94000313u),
+                Name = "INV_PKUP",
+                Position = NumVector3.Zero,
+                Scale = NumVector3.One,
+                PickupHash = pickHash
             };
-            var pkupAdapter = new PickupEntityRenderAdapter(pkup, renderer.Assets, context);
+            var pkupHost = AssetHost.FromEvilHop(pkup, GameVersion.BFBB, Platform.GameCube);
+            var pkupAdapter = new EvilHopPickupEntityRenderAdapter(pkupHost, pkup, renderer.Assets, context);
             pkupAdapter.CalculateTransformation(renderer);
             pkupAdapter.UpdateMovementPreview(5.0);
 
@@ -762,28 +722,24 @@ public class MovementPreviewTransformCacheTests
             Matrix expectedPkupAfter = EntityRenderAdapterHelpers.ComputePickupLocalWorld(
                 renderer.Assets.GetModelAdapter(modelB),
                 pkupAdapter.PlatLocalRotation(),
-                pkup.ScaleVector,
-                pkup.YawRadians,
-                pkup.PitchRadians,
-                pkup.RollRadians,
-                pkup.PositionVector);
+                ToSharp(pkup.Scale),
+                pkup.Angle.X,
+                pkup.Angle.Y,
+                pkup.Angle.Z,
+                ToSharp(pkup.Position));
             AssertMatrixBitIdentical(expectedPkupAfter, pkupAfter);
 
             // 3. Skybox camera movement invalidates immediately without UpdateMovementPreview
-            var sky = new AssetPLAT("INV_SKY", new Vector3(0f, 7f, 0f), AssetTemplate.Null)
+            var sky = new PlatformAsset
             {
-                assetID = 0x94000320u,
-                Links =
-                [
-                    new LegacyLink(GameVersion.BFBB)
-                    {
-                        EventSendBFBB = BFBBEvent.SetSkyDome,
-                        TargetAsset = 0x94000320u,
-                        FloatParameter2 = 1f
-                    }
-                ]
+                Id = new AssetId(0x94000320u),
+                Name = "INV_SKY",
+                Position = new NumVector3(0f, 7f, 0f),
+                Scale = NumVector3.One
             };
-            var skyAdapter = new PlatEntityRenderAdapter(sky, renderer.Assets, context);
+            sky.Links.Add(CreateEvilHopSkyDomeLink(0x94000320u, trackY: true));
+            var skyHost = AssetHost.FromEvilHop(sky, GameVersion.BFBB, Platform.GameCube);
+            var skyAdapter = new EvilHopPlatEntityRenderAdapter(skyHost, sky, renderer.Assets, context);
             skyAdapter.CalculateTransformation(renderer);
             renderer.Camera.SetPosition(new Vector3(10f, 20f, 30f));
             Matrix sky1 = skyAdapter.LocalWorld(renderer);
@@ -807,33 +763,12 @@ public class MovementPreviewTransformCacheTests
             var renderer = CreateHeadlessRenderer();
             var context = new DictionaryArchiveContext();
 
-            var plat = new AssetPLAT("ALLOC_PLAT", new Vector3(5f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = 0x94000401u,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 6f, Height = 4f, Period = 2f }
-            };
-            context.Add(plat);
-            var platAdapter = new PlatEntityRenderAdapter(plat, renderer.Assets, context);
-            platAdapter.CalculateTransformation(renderer);
-            renderer.Assets.AddRenderAdapter(platAdapter);
-
-            var child = new AssetSIMP("ALLOC_CHILD", new Vector3(7f, 1f, 0f), AssetTemplate.Null)
-            {
-                assetID = 0x94000402u,
-                Links = [CreateDrivenByLink(plat.assetID, useRotation: true)]
-            };
-            context.Add(child);
-            var childAdapter = new EntityRenderAdapter(child, renderer.Assets, context);
-            childAdapter.CalculateTransformation(renderer);
-            renderer.Assets.AddRenderAdapter(childAdapter);
-
             var evilPlat = new PlatformAsset
             {
                 Id = new AssetId(0x94000403u),
                 Name = "ALLOC_EVIL_PLAT",
-                Position = new System.Numerics.Vector3(10f, 0f, 0f),
-                Scale = System.Numerics.Vector3.One,
+                Position = new NumVector3(10f, 0f, 0f),
+                Scale = NumVector3.One,
                 Motion = new EntityMotion.Orbit { Width = 5f, Height = 3f, Period = 2f }
             };
             var evilPlatHost = AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube);
@@ -842,12 +777,22 @@ public class MovementPreviewTransformCacheTests
             evilPlatAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(evilPlatAdapter);
 
+            var child = new AssetSIMP("ALLOC_CHILD", new Vector3(12f, 1f, 0f), AssetTemplate.Null)
+            {
+                assetID = 0x94000402u,
+                Links = [CreateDrivenByLink(evilPlat.Id.Value, useRotation: true)]
+            };
+            context.Add(child);
+            var childAdapter = new EntityRenderAdapter(child, renderer.Assets, context);
+            childAdapter.CalculateTransformation(renderer);
+            renderer.Assets.AddRenderAdapter(childAdapter);
+
             var evilChild = new SimpleObjectAsset
             {
                 Id = new AssetId(0x94000404u),
                 Name = "ALLOC_EVIL_CHILD",
-                Position = new System.Numerics.Vector3(12f, 1f, 0f),
-                Scale = System.Numerics.Vector3.One
+                Position = new NumVector3(12f, 1f, 0f),
+                Scale = NumVector3.One
             };
             evilChild.Links.Add(CreateEvilHopDrivenByLink(evilPlat.Id.Value, useRotation: true));
             var evilChildHost = AssetHost.FromEvilHop(evilChild, GameVersion.BFBB, Platform.GameCube);
@@ -857,8 +802,8 @@ public class MovementPreviewTransformCacheTests
             renderer.Assets.AddRenderAdapter(evilChildAdapter);
 
             var ring = new RingDynamicAsset { Id = new AssetId(0x94000405u), Name = "ALLOC_RING" };
-            ring.Physical.Location = new System.Numerics.Vector3(11f, 2f, 0f);
-            ring.Physical.Scale = System.Numerics.Vector3.One;
+            ring.Physical.Location = new NumVector3(11f, 2f, 0f);
+            ring.Physical.Scale = NumVector3.One;
             ring.Physical.DrivenById = new AssetId(evilPlat.Id.Value);
             var ringAdapter = new EvilHopRingDynaRenderAdapter(
                 AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube),
@@ -871,12 +816,10 @@ public class MovementPreviewTransformCacheTests
             // Warm up JIT and caches
             for (int w = 0; w < 3; w++)
             {
-                platAdapter.UpdateMovementPreview(1.0);
                 childAdapter.UpdateMovementPreview(1.0);
                 evilPlatAdapter.UpdateMovementPreview(1.0);
                 evilChildAdapter.UpdateMovementPreview(1.0);
                 ringAdapter.UpdateMovementPreview(1.0);
-                _ = platAdapter.LocalWorld(renderer);
                 _ = childAdapter.LocalWorld(renderer);
                 _ = evilPlatAdapter.LocalWorld(renderer);
                 _ = evilChildAdapter.LocalWorld(renderer);
@@ -886,7 +829,6 @@ public class MovementPreviewTransformCacheTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int f = 0; f < 50; f++)
             {
-                platAdapter.UpdateMovementPreview(1.0);
                 childAdapter.UpdateMovementPreview(1.0);
                 evilPlatAdapter.UpdateMovementPreview(1.0);
                 evilChildAdapter.UpdateMovementPreview(1.0);
@@ -894,7 +836,6 @@ public class MovementPreviewTransformCacheTests
 
                 for (int q = 0; q < 4; q++)
                 {
-                    _ = platAdapter.LocalWorld(renderer);
                     _ = childAdapter.LocalWorld(renderer);
                     _ = evilPlatAdapter.LocalWorld(renderer);
                     _ = evilChildAdapter.LocalWorld(renderer);

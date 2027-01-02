@@ -15,39 +15,6 @@ public class LegacyAssetCountTests
 {
     private const long MaxAllowedCraftedAllocationBytes = 1 << 20;
 
-    /// <summary>
-    /// Bytes that give every 32-bit count the value 16,843,009, in either byte order.
-    /// </summary>
-    private static readonly byte[] GarbageCounts = [.. Enumerable.Repeat((byte)1, 256)];
-
-    public delegate Asset AssetReader(AssetRecord record, EndianReader reader);
-
-    public static TheoryData<string, AssetReader> Readers => new()
-    {
-        { nameof(AssetLKIT), (record, reader) => new AssetLKIT(record, reader) },
-    };
-
-    [Theory]
-    [MemberData(nameof(Readers))]
-    public void Read_WhenTheDataCannotHoldItsCount_ThrowsBeforeAllocating(string name, AssetReader read)
-    {
-        var record = new AssetRecord
-        {
-            AssetID = 0x1234,
-            AssetName = name,
-            AssetFileName = "",
-            Data = GarbageCounts,
-            Game = GameVersion.BFBB,
-            Platform = Platform.GameCube
-        };
-        using var reader = EndianIO.CreateReader(GarbageCounts, Platform.GameCube);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-
-        Assert.Throws<InvalidDataException>(() => read(record, reader));
-
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, MaxAllowedCraftedAllocationBytes);
-    }
-
     [Theory]
     [InlineData(3, 4)]
     [InlineData(0, 100)]

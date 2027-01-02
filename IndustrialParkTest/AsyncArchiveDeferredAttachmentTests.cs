@@ -277,19 +277,16 @@ public class AsyncArchiveDeferredAttachmentTests
         if (includeEvilHopAssets)
         {
             var defaultLayer = source.AddLayer(LayerType.Default);
-            var marker = new AssetMRKR("ATTACH_MARKER", new Vector3(12f, 34f, 56f));
-            var sfx = new AssetSFX("TEST_SFX", new Vector3(1f, 2f, 3f), GameVersion.BFBB, 0)
-            {
-                Attach = marker.assetID
-            };
+            var marker = WaveCTestFixtures.CreateMarkerHost("ATTACH_MARKER", new Vector3(12f, 34f, 56f));
+            var sfx = WaveCTestFixtures.CreateSoundFxHost("TEST_SFX", new Vector3(1f, 2f, 3f), attachId: marker.AssetID);
             var lodt = new LODTableAsset
             {
                 Id = new AssetId(BKDRHash.Calculate("TEST_LODT")),
                 Name = "TEST_LODT"
             };
             lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(0x99AABBCC), NoRenderDistance = 250f });
-            source.AddNewAsset(marker, defaultLayer);
-            source.AddNewAsset(sfx, defaultLayer);
+            source.AddNewAssetHost(marker, defaultLayer);
+            source.AddNewAssetHost(sfx, defaultLayer);
             source.AddNewAssetHost(AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube), defaultLayer);
         }
 

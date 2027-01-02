@@ -1,4 +1,3 @@
-using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Runtime.CompilerServices;
@@ -9,6 +8,7 @@ namespace IndustrialPark.RenderData;
 [StructLayout(LayoutKind.Explicit, Size = 0x210)]
 public struct FogLightRenderData
 {
+    public const int MAX_DIRECTIONAL_LIGHTS = 8;
     [FieldOffset(0)]
     public Matrix worldViewProjection;
 
@@ -82,7 +82,7 @@ public struct FogLightRenderData
     public float AlphaDiscard;
 }
 
-[InlineArray(AssetLKIT.MAX_DIRECTIONAL_LIGHTS)]
+[InlineArray(FogLightRenderData.MAX_DIRECTIONAL_LIGHTS)]
 public struct DirectionalLightArray
 {
     private DirectionalLight _element0;
@@ -152,7 +152,7 @@ public struct FrameLightingData
 
                 if (light.Type == 2)
                 {
-                    if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
+                    if (directionalLightCount < FogLightRenderData.MAX_DIRECTIONAL_LIGHTS)
                     {
                         Vector3 dir = light.Direction;
                         float lengthSquared = dir.LengthSquared();

@@ -431,7 +431,6 @@ public class DeviceLossRecoveryTests
         jsp.assetID = 0x4006u;
         var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
         modl.assetID = 0x4007u;
-        var uift = (AssetUIFT)RuntimeHelpers.GetUninitializedObject(typeof(AssetUIFT));
 
         var ngmsAdapter = new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(ngms, GameVersion.Incredibles, Platform.GameCube), ngms, registry);
         var dtrkAdapter = new EvilHopDtrkRenderAdapter(AssetHost.FromEvilHop(dtrk, GameVersion.Incredibles, Platform.GameCube), dtrk, registry);
@@ -448,7 +447,6 @@ public class DeviceLossRecoveryTests
         Assert.IsAssignableFrom<IGpuResourceOwner>(splnAdapter);
         Assert.IsAssignableFrom<IGpuResourceOwner>(jspAdapter);
         Assert.IsAssignableFrom<IGpuResourceOwner>(modlAdapter);
-        Assert.IsAssignableFrom<IGpuResourceOwner>(uift);
 
         // Releasing with null/uninitialized GPU resources must not throw.
         ngmsAdapter.ReleaseGpuResources();
@@ -458,7 +456,6 @@ public class DeviceLossRecoveryTests
         splnAdapter.ReleaseGpuResources();
         jspAdapter.ReleaseGpuResources();
         modlAdapter.ReleaseGpuResources();
-        uift.ReleaseGpuResources();
     }
 
     [Fact]
@@ -472,7 +469,7 @@ public class DeviceLossRecoveryTests
         var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
 
         var rwtxAsset = CreateStubRwtxAsset(0x2001u, "crate_diff");
-        var nonRwtxAsset = (AssetUIFT)RuntimeHelpers.GetUninitializedObject(typeof(AssetUIFT));
+        var nonRwtxAsset = (AssetSIMP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSIMP));
         nonRwtxAsset.assetID = 0x2002u;
 
         var openSession = new FakeArchiveSession { HasArchive = true };

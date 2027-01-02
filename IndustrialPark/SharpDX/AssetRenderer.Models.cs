@@ -193,12 +193,7 @@ public partial class AssetRenderer
         public void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
         {
             uint modelId = 0;
-            if (renderable is AssetPKUP pkup)
-            {
-                IPickupTableLookup lookup = renderer?.SceneState ?? SceneStateService.Default;
-                lookup.TryGetPickupModel(pkup.PickReferenceID, out modelId);
-            }
-            else if (renderable is EntityAsset entity && entity is not AssetTRIG)
+            if (renderable is EntityAsset entity)
             {
                 modelId = entity.Model;
             }

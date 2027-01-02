@@ -1156,9 +1156,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         int reentrantCallbacksCompleted = 0;
 
         var hostOnly = CreateEvilHopSimpleHost("KEY_HOST_ONLY_SIMP", 0x67000001u);
-        var fogAsset = new AssetFOG("KEY_DESCRIPTOR_ONLY_FOG");
-        fogAsset.SetGame(GameVersion.BFBB);
-        var descriptorOnly = AssetHost.FromLegacy(fogAsset, Platform.GameCube);
+        var descriptorOnly = WaveCTestFixtures.CreateFogHost("KEY_DESCRIPTOR_ONLY_FOG");
         var combined = CreateEvilHopSimpleHost("KEY_COMBINED_SIMP", 0x67000002u);
 
         var factory = new DescriptorInjectingAdapterFactory(host =>
@@ -1253,9 +1251,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             }
             for (int i = 0; i < fogCount; i++)
             {
-                var fog = new AssetFOG($"{prefix}_FOG_{i}");
-                fog.SetGame(GameVersion.BFBB);
-                archive.AddNewAssetHost(AssetHost.FromLegacy(fog, Platform.GameCube), 0);
+                archive.AddNewAssetHost(WaveCTestFixtures.CreateFogHost($"{prefix}_FOG_{i}"), 0);
             }
             return archive;
         }

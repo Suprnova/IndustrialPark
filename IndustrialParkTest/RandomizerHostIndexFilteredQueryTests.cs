@@ -69,12 +69,12 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializePlatformAsset : AssetPLAT
+    private sealed class CountingSerializeSimpAsset : AssetSIMP
     {
         public int SerializeCallCount { get; private set; }
 
-        public CountingSerializePlatformAsset(string assetName, SharpVector3 position)
-            : base(assetName, position, AssetTemplate.Platform)
+        public CountingSerializeSimpAsset(string assetName, SharpVector3 position)
+            : base(assetName, position, AssetTemplate.Simple_Object)
         {
         }
 
@@ -501,10 +501,10 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         Assert.Equal(0, nonMatchingTex1.SerializeCallCount);
         Assert.Equal(0, nonMatchingTex2.SerializeCallCount);
 
-        // Also verify pre-materialization filtering on an EvilHop-opted-in type (Platform):
-        // "TRACK_PLAT_01" is excluded by ShuffleScales and must not be promoted by EnsurePreferredHost.
-        var trackPlat = new CountingSerializePlatformAsset("TRACK_PLAT_01", new SharpVector3(1f, 2f, 3f));
-        var normalPlat = new CountingSerializePlatformAsset("NORMAL_PLAT_01", new SharpVector3(4f, 5f, 6f));
+        // Also verify pre-materialization filtering on an EvilHop-opted-in type (SimpleObject):
+        // "TRACK_SIMP_01" is excluded by ShuffleScales and must not be promoted by EnsurePreferredHost.
+        var trackPlat = new CountingSerializeSimpAsset("TRACK_SIMP_01", new SharpVector3(1f, 2f, 3f));
+        var normalPlat = new CountingSerializeSimpAsset("NORMAL_SIMP_01", new SharpVector3(4f, 5f, 6f));
         trackPlat.SetGame(GameVersion.BFBB);
         normalPlat.SetGame(GameVersion.BFBB);
 
@@ -536,15 +536,15 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
     {
         var tex1 = new AssetWithData("HUD_RW3_01", AssetType.Texture, [1, 2]);
         var tex2 = new AssetWithData("WORLD_01", AssetType.Texture, [3, 4]);
-        var plat = new AssetPLAT("PLAT_01", new SharpVector3(0f, 0f, 0f), AssetTemplate.Platform);
-        var trackPlat = new AssetPLAT("TRACK_01", new SharpVector3(1f, 0f, 0f), AssetTemplate.Platform);
+        var plat = WaveCTestFixtures.CreatePlatformHost("PLAT_01");
+        var trackPlat = WaveCTestFixtures.CreatePlatformHost("TRACK_01", new SharpVector3(1f, 0f, 0f));
 
         var hosts = new List<AssetHost>
         {
             AssetHost.FromLegacy(tex1, Platform.GameCube),
             AssetHost.FromLegacy(tex2, Platform.GameCube),
-            AssetHost.FromLegacy(plat, Platform.GameCube),
-            AssetHost.FromLegacy(trackPlat, Platform.GameCube),
+            plat,
+            trackPlat,
         };
 
         var stub = new DefaultFallbackOnlyContext(hosts);
@@ -555,7 +555,7 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         Assert.Equal(1, stub.GetHostsWhereCalls);
 
         var scaled = iface.GetHostsByTypesWhere(ScaleTypes, h => !h.AssetName.Contains("track", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal([plat.assetID], scaled.Select(h => h.AssetID).ToArray());
+        Assert.Equal([plat.AssetID], scaled.Select(h => h.AssetID).ToArray());
         Assert.Equal(2, stub.GetHostsWhereCalls);
 
         Assert.Empty(iface.GetHostsByTypesWhere([], _ => true));
@@ -575,9 +575,15 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         // Interleave scale entity types + "track" exclusions
         var simp1 = new AssetSIMP("SIMP_01", new SharpVector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
         assets.Add(simp1);
-        assets.Add(new AssetPLAT("PLAT_01", new SharpVector3(2f, 0f, 0f), AssetTemplate.Platform));
-        assets.Add(new AssetPLAT("TRACK_PLAT_02", new SharpVector3(3f, 0f, 0f), AssetTemplate.Platform));
-        assets.Add(new AssetBOUL("BOUL_01", new SharpVector3(4f, 0f, 0f)));
+        assets.Add(CreateRawAssetFromEvilHop(
+            new PlatformAsset { Id = new AssetId(BKDRHash.Calculate("PLAT_01")), Name = "PLAT_01", Position = new Vector3(2f, 0f, 0f), Scale = Vector3.One },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Platform));
+        assets.Add(CreateRawAssetFromEvilHop(
+            new PlatformAsset { Id = new AssetId(BKDRHash.Calculate("TRACK_PLAT_02")), Name = "TRACK_PLAT_02", Position = new Vector3(3f, 0f, 0f), Scale = Vector3.One },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Platform));
+        assets.Add(CreateRawAssetFromEvilHop(
+            new BoulderAsset { Id = new AssetId(BKDRHash.Calculate("BOUL_01")), Name = "BOUL_01", Position = new Vector3(4f, 0f, 0f), Scale = Vector3.One },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Boulder));
         assets.Add(CreateRawAssetFromEvilHop(
             new ButtonAsset
             {
@@ -625,11 +631,11 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
             AssetType.Group));
 
         // Cameras + BusStop + Taxi dynamics
-        var startCam = new AssetCAM("STARTCAM", new SharpVector3(0f, 0f, 0f), AssetTemplate.Camera);
-        var busCam = new AssetCAM("BUS_CAM_01", new SharpVector3(10f, 0f, 0f), AssetTemplate.Camera);
-        var taxiCam = new AssetCAM("TAXI_CAM_01", new SharpVector3(20f, 0f, 0f), AssetTemplate.Camera);
-        var freeCam1 = new AssetCAM("FREE_CAM_01", new SharpVector3(30f, 0f, 0f), AssetTemplate.Camera);
-        var freeCam2 = new AssetCAM("FREE_CAM_02", new SharpVector3(40f, 0f, 0f), AssetTemplate.Camera);
+        var startCam = CreateRawAssetFromEvilHop(new FollowCameraAsset { Id = new AssetId(BKDRHash.Calculate("STARTCAM")), Name = "STARTCAM", Position = new Vector3(0f, 0f, 0f) }, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var busCam = CreateRawAssetFromEvilHop(new FollowCameraAsset { Id = new AssetId(BKDRHash.Calculate("BUS_CAM_01")), Name = "BUS_CAM_01", Position = new Vector3(10f, 0f, 0f) }, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var taxiCam = CreateRawAssetFromEvilHop(new FollowCameraAsset { Id = new AssetId(BKDRHash.Calculate("TAXI_CAM_01")), Name = "TAXI_CAM_01", Position = new Vector3(20f, 0f, 0f) }, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var freeCam1 = CreateRawAssetFromEvilHop(new FollowCameraAsset { Id = new AssetId(BKDRHash.Calculate("FREE_CAM_01")), Name = "FREE_CAM_01", Position = new Vector3(30f, 0f, 0f) }, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var freeCam2 = CreateRawAssetFromEvilHop(new FollowCameraAsset { Id = new AssetId(BKDRHash.Calculate("FREE_CAM_02")), Name = "FREE_CAM_02", Position = new Vector3(40f, 0f, 0f) }, GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
         assets.Add(startCam);
         assets.Add(busCam);
         assets.Add(taxiCam);

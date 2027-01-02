@@ -119,45 +119,6 @@ public static partial class EntityRenderAdapterHelpers
                 }
                 return false;
             }
-
-            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetMVPT legacyFromHost)
-            {
-                if (legacyFromHost.ZoneRadius != -1f)
-                {
-                    position = new Vector3(legacyFromHost.PositionX, legacyFromHost.PositionY, legacyFromHost.PositionZ);
-                    zoneRadius = legacyFromHost.ZoneRadius;
-                    return true;
-                }
-
-                if (legacyFromHost.NextMovePoints != null)
-                {
-                    foreach (AssetID nextId in legacyFromHost.NextMovePoints)
-                    {
-                        if (TryResolveMovePointWithRadiusCore(context, nextId, visited, out position, out zoneRadius))
-                            return true;
-                    }
-                }
-                return false;
-            }
-        }
-
-        if (context.TryGetAsset<AssetMVPT>(movePointId, out var legacyMvpt) && legacyMvpt != null)
-        {
-            if (legacyMvpt.ZoneRadius != -1f)
-            {
-                position = new Vector3(legacyMvpt.PositionX, legacyMvpt.PositionY, legacyMvpt.PositionZ);
-                zoneRadius = legacyMvpt.ZoneRadius;
-                return true;
-            }
-
-            if (legacyMvpt.NextMovePoints != null)
-            {
-                foreach (AssetID nextId in legacyMvpt.NextMovePoints)
-                {
-                    if (TryResolveMovePointWithRadiusCore(context, nextId, visited, out position, out zoneRadius))
-                        return true;
-                }
-            }
         }
 
         return false;

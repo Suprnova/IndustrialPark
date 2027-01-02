@@ -52,21 +52,10 @@ public static class ArchiveModelBakeService
             return false;
         }
 
-        if (assetHost.LegacyAsset is LegacyEntityAsset legacyPlaceable && legacyPlaceable is not (AssetPLYR or AssetUI or AssetUIFT))
+        if (assetHost.LegacyAsset is LegacyEntityAsset legacyPlaceable && isUnproportional && bakeEntityUnproportionalScales)
         {
-            if (legacyPlaceable is AssetNPC or AssetVIL)
-            {
-                if (bakeNpcsVilScales)
-                {
-                    modelAssetId = legacyPlaceable.Model;
-                    return true;
-                }
-            }
-            else if (isUnproportional && bakeEntityUnproportionalScales)
-            {
-                modelAssetId = legacyPlaceable.Model;
-                return true;
-            }
+            modelAssetId = legacyPlaceable.Model;
+            return true;
         }
 
         return false;

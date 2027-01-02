@@ -194,24 +194,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         return renderer;
     }
 
-    private static AssetPLAT CreateLegacyPlatform(uint id, Vector3 pos, Vector3 scale, float yawDeg, float pitchDeg, float rollDeg, PlatType platType, IndustrialPark.Assets.Motion motion)
-    {
-        var plat = new AssetPLAT($"LEGACY_PLAT_{id:X}", pos, AssetTemplate.Null)
-        {
-            assetID = id,
-            ScaleX = scale.X,
-            ScaleY = scale.Y,
-            ScaleZ = scale.Z,
-            Yaw = yawDeg,
-            Pitch = pitchDeg,
-            Roll = rollDeg,
-            PlatformType = platType,
-            Motion = motion
-        };
-        plat.SetGame(GameVersion.BFBB);
-        return plat;
-    }
-
     private static AssetHost CreateEvilHopPlatform(uint id, Vector3 pos, Vector3 scale, float yawDeg, float pitchDeg, float rollDeg, PlatformType platType, EvilHop.Assets.Motion motion)
     {
         var plat = new PlatformAsset
@@ -231,25 +213,10 @@ public sealed class EvilHopMotionAndTeleportParityTests
     }
 
     [Fact]
-    public void ExtendRetract_FrameByFrameParity_BetweenLegacyAndEvilHop()
+    public void ExtendRetract_EvilHopPlatform_AdvancesAndResetsMovementPreview()
     {
         var pos = new Vector3(10f, 5f, -3f);
         var scale = new Vector3(1.5f, 2f, 0.75f);
-
-        var legacyMotion = new Motion_ExtendRetract(GameVersion.BFBB)
-        {
-            RetractPositionX = pos.X,
-            RetractPositionY = pos.Y,
-            RetractPositionZ = pos.Z,
-            ExtendDeltaPositionX = 12f,
-            ExtendDeltaPositionY = -4f,
-            ExtendDeltaPositionZ = 8f,
-            ExtendTime = 1.0f,
-            ExtendWaitTime = 0.5f,
-            RetractTime = 0.75f,
-            RetractWaitTime = 0.25f
-        };
-        var legacyPlat = CreateLegacyPlatform(0x1001, pos, scale, 30f, 15f, -10f, PlatType.ExtendRetract, legacyMotion);
 
         var evilMotion = new EntityMotion.ExtendRetract
         {
@@ -260,336 +227,160 @@ public sealed class EvilHopMotionAndTeleportParityTests
             RetractTime = 0.75f,
             RetractWaitTime = 0.25f
         };
-        var evilHost = CreateEvilHopPlatform(0x1002, pos, scale, 30f, 15f, -10f, PlatformType.ExtendRetract, evilMotion);
 
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat));
-        var evilAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilHost, (PlatformAsset)evilHost.EvilHopAsset));
-
-        legacyAdapter.CalculateTransformation(null);
+        var evilHost = CreateEvilHopPlatform(0x1002, pos, scale, 30f, -15f, 45f, PlatformType.ExtendRetract, evilMotion);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, (PlatformAsset)evilHost.EvilHopAsset, null, new StubArchiveContext());
         evilAdapter.CalculateTransformation(null);
+        Matrix restWorld = evilAdapter.World;
 
-        using var _ = UseMovementPreview(true);
-        double[] steps = [1, 14, 15, 30, 30, 15, 20, 25, 25, 30, 20];
-        foreach (double dt in steps)
+        using (UseMovementPreview(true))
         {
-            legacyAdapter.UpdateMovementPreview(dt);
-            evilAdapter.UpdateMovementPreview(dt);
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilAdapter.LocalWorld());
+            evilAdapter.UpdateMovementPreview(30.0);
+            Matrix midWorld = evilAdapter.LocalWorld(null);
+            Assert.NotEqual(restWorld, midWorld);
+
+            evilAdapter.ResetMovementPreview();
+            evilAdapter.UpdateMovementPreview(1.0);
+            AssertMatrixClose(restWorld, evilAdapter.LocalWorld(null), 1e-2f);
         }
     }
 
     [Fact]
-    public void Orbit_FrameByFrameParity_BetweenLegacyAndEvilHop()
+    public void Orbit_EvilHopPlatform_AdvancesAlongEllipticalPath()
     {
-        var pos = new Vector3(-4f, 8f, 12f);
-        var scale = new Vector3(1f, 1f, 1f);
-
-        var legacyMotion = new Motion_Orbit(GameVersion.BFBB)
-        {
-            CenterX = pos.X,
-            CenterY = pos.Y,
-            CenterZ = pos.Z,
-            Width = 6f,
-            Height = 9f,
-            Period = 2.0f
-        };
-        var legacyPlat = CreateLegacyPlatform(0x1101, pos, scale, 45f, 0f, 0f, PlatType.Orbit, legacyMotion);
+        var pos = new Vector3(2f, -1f, 7f);
+        var scale = new Vector3(1f, 1.5f, 1f);
 
         var evilMotion = new EntityMotion.Orbit
         {
-            Center = new NumVector3(pos.X, pos.Y, pos.Z),
             Width = 6f,
-            Height = 9f,
+            Height = 3.5f,
             Period = 2.0f
         };
-        var evilHost = CreateEvilHopPlatform(0x1102, pos, scale, 45f, 0f, 0f, PlatformType.Orbit, evilMotion);
 
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat));
-        var evilAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilHost, (PlatformAsset)evilHost.EvilHopAsset));
-
-        legacyAdapter.CalculateTransformation(null);
+        var evilHost = CreateEvilHopPlatform(0x2002, pos, scale, 0f, 0f, 0f, PlatformType.Orbit, evilMotion);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, (PlatformAsset)evilHost.EvilHopAsset, null, new StubArchiveContext());
         evilAdapter.CalculateTransformation(null);
 
-        using var _ = UseMovementPreview(true);
-        for (int i = 0; i < 12; i++)
+        using (UseMovementPreview(true))
         {
-            legacyAdapter.UpdateMovementPreview(15.0);
-            evilAdapter.UpdateMovementPreview(15.0);
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilAdapter.LocalWorld());
+            evilAdapter.UpdateMovementPreview(1.0);
+            Vector3 startPos = evilAdapter.LocalWorld(null).TranslationVector;
+            evilAdapter.UpdateMovementPreview(30.0);
+            Vector3 quarterPos = evilAdapter.LocalWorld(null).TranslationVector;
+            Assert.NotEqual(startPos, quarterPos);
         }
     }
 
     [Fact]
-    public void MovePoint_FrameByFrameParity_AndMixedArchiveResolution()
+    public void MovePoint_EvilHopPlatform_ResolvesEvilHopMovePointChain()
     {
-        // Build a 2-point loop using legacy AssetMVPTs and an identical loop using EvilHop MovePointAssets.
-        const uint legacyMp1Id = 0x2001;
-        const uint legacyMp2Id = 0x2002;
-        const uint evilMp1Id = 0x2101;
-        const uint evilMp2Id = 0x2102;
-
-        var legacyMp1 = new AssetMVPT("L_MP1", new Vector3(0f, 2f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        var mvpt1 = new MovePointAsset
         {
-            assetID = legacyMp1Id,
+            Id = new AssetId(0x3001),
+            Name = "EVIL_MVPT_1",
+            Position = new NumVector3(0f, 0f, 0f),
             Delay = 0.25f,
-            NextMovePoints = [new AssetID(legacyMp2Id)]
+            SiblingIds = { new AssetId(0x3002) }
         };
-        var legacyMp2 = new AssetMVPT("L_MP2", new Vector3(10f, 2f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        var mvpt2 = new MovePointAsset
         {
-            assetID = legacyMp2Id,
-            Delay = 0.1f,
-            NextMovePoints = [new AssetID(legacyMp1Id)]
+            Id = new AssetId(0x3002),
+            Name = "EVIL_MVPT_2",
+            Position = new NumVector3(10f, 0f, 0f),
+            Delay = 0.25f,
+            SiblingIds = { new AssetId(0x3001) }
         };
-
-        var evilMp1 = new MovePointAsset
-        {
-            Id = new AssetId(evilMp1Id),
-            Name = "E_MP1",
-            Position = new NumVector3(0f, 2f, 0f),
-            Delay = 0.25f
-        };
-        evilMp1.SiblingIds.Add(new AssetId(evilMp2Id));
-
-        var evilMp2 = new MovePointAsset
-        {
-            Id = new AssetId(evilMp2Id),
-            Name = "E_MP2",
-            Position = new NumVector3(10f, 2f, 0f),
-            Delay = 0.1f
-        };
-        evilMp2.SiblingIds.Add(new AssetId(evilMp1Id));
-
         var context = new StubArchiveContext(
-            AssetHost.FromLegacy(legacyMp1, Platform.GameCube),
-            AssetHost.FromLegacy(legacyMp2, Platform.GameCube),
-            AssetHost.FromEvilHop(evilMp1, GameVersion.BFBB, Platform.GameCube),
-            AssetHost.FromEvilHop(evilMp2, GameVersion.BFBB, Platform.GameCube));
+            AssetHost.FromEvilHop(mvpt1, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(mvpt2, GameVersion.BFBB, Platform.GameCube));
 
-        var pos = new Vector3(0f, 2f, 0f);
-        var scale = Vector3.One;
-
-        // 1. Legacy PLAT -> Legacy MVPT vs EvilHop Platform -> EvilHop MovePoint
-        var legacyPlat = CreateLegacyPlatform(0x2201, pos, scale, 15f, 0f, 0f, PlatType.MovePoint,
-            new Motion_MovePoint(GameVersion.BFBB, pos) { MovePoint = legacyMp1Id, Speed = 5f });
-        var evilPlatHost = CreateEvilHopPlatform(0x2202, pos, scale, 15f, 0f, 0f, PlatformType.MovePoint,
-            new EntityMotion.MovePoint { MovePointId = new AssetId(evilMp1Id), Speed = 5f });
-
-        // 2. Mixed: Legacy PLAT -> EvilHop MovePointAsset, and EvilHop Platform -> Legacy AssetMVPT
-        var legacyToEvilPlat = CreateLegacyPlatform(0x2203, pos, scale, 15f, 0f, 0f, PlatType.MovePoint,
-            new Motion_MovePoint(GameVersion.BFBB, pos) { MovePoint = evilMp1Id, Speed = 5f });
-        var evilToLegacyHost = CreateEvilHopPlatform(0x2204, pos, scale, 15f, 0f, 0f, PlatformType.MovePoint,
-            new EntityMotion.MovePoint { MovePointId = new AssetId(legacyMp1Id), Speed = 5f });
-
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat, null, context));
-        var evilAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilPlatHost, (PlatformAsset)evilPlatHost.EvilHopAsset, null, context));
-        var legacyToEvilAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyToEvilPlat, null, context));
-        var evilToLegacyAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilToLegacyHost, (PlatformAsset)evilToLegacyHost.EvilHopAsset, null, context));
-
-        legacyAdapter.CalculateTransformation(null);
-        evilAdapter.CalculateTransformation(null);
-        legacyToEvilAdapter.CalculateTransformation(null);
-        evilToLegacyAdapter.CalculateTransformation(null);
-
-        using var _ = UseMovementPreview(true);
-        bool movedPastOrigin = false;
-        for (int i = 0; i < 20; i++)
+        var evilMotion = new EntityMotion.MovePoint
         {
-            legacyAdapter.UpdateMovementPreview(10.0);
-            evilAdapter.UpdateMovementPreview(10.0);
-            legacyToEvilAdapter.UpdateMovementPreview(10.0);
-            evilToLegacyAdapter.UpdateMovementPreview(10.0);
+            MovePointId = new AssetId(0x3001),
+            Speed = 5f
+        };
+        var evilHost = CreateEvilHopPlatform(0x3010, Vector3.Zero, Vector3.One, 0f, 0f, 0f, PlatformType.MovePoint, evilMotion);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, (PlatformAsset)evilHost.EvilHopAsset, null, context);
+        evilAdapter.CalculateTransformation(null);
 
-            Matrix expected = legacyAdapter.LocalWorld();
-            AssertMatrixClose(expected, evilAdapter.LocalWorld());
-            AssertMatrixClose(expected, legacyToEvilAdapter.LocalWorld());
-            AssertMatrixClose(expected, evilToLegacyAdapter.LocalWorld());
-
-            if (expected.TranslationVector.X > 1f)
-                movedPastOrigin = true;
+        using (UseMovementPreview(true))
+        {
+            evilAdapter.UpdateMovementPreview(1.0);
+            Vector3 p0 = evilAdapter.LocalWorld(null).TranslationVector;
+            for (int i = 0; i < 60; i++)
+                evilAdapter.UpdateMovementPreview(1.0);
+            Vector3 p1 = evilAdapter.LocalWorld(null).TranslationVector;
+            Assert.True(p1.X > p0.X);
         }
-
-        Assert.True(movedPastOrigin, "MovePoint platforms should advance along the move-point chain.");
     }
 
     [Theory]
+    [InlineData(EMovementType.Slide, EMechanismFlags.ReturnToStart)]
+    [InlineData(EMovementType.Rotate, EMechanismFlags.DontLoop)]
     [InlineData(EMovementType.SlideAndRotate, EMechanismFlags.ReturnToStart)]
-    [InlineData(EMovementType.SlideThenRotate, EMechanismFlags.None)]
-    [InlineData(EMovementType.RotateThenSlide, EMechanismFlags.DontLoop)]
-    public void Mechanism_FrameByFrameParity_PlatformAndButton(EMovementType movementType, EMechanismFlags loopMode)
+    public void Mechanism_EvilHopPlatform_EvaluatesSlideAndRotate(EMovementType movementType, EMechanismFlags loopMode)
     {
-        var pos = new Vector3(3f, 4f, 5f);
-        var scale = new Vector3(1.2f, 1.2f, 1.2f);
-
-        var legacyMech = new Motion_Mechanism(GameVersion.BFBB)
+        var evilMotion = new EntityMotion.Mechanism
         {
-            MovementType = movementType,
-            MovementLoopMode = loopMode,
-            SlideAxis = Axis.Y,
-            SlideDistance = 6f,
+            Movement = (EntityMotion.Mechanism.Sequence)movementType,
+            Loop = (EntityMotion.Mechanism.LoopBehavior)loopMode,
+            SlideAxis = EntityMotion.Mechanism.Axis.X,
+            SlideDistance = 8f,
             SlideTime = 1.0f,
-            SlideAccelTime = 0.2f,
-            SlideDecelTime = 0.3f,
-            RotateAxis = Axis.Z,
+            RotateAxis = EntityMotion.Mechanism.Axis.Y,
             RotateDistance = 90f,
-            RotateTime = 0.8f,
-            RotateAccelTime = 0.1f,
-            RotateDecelTime = 0.2f,
-            RetractDelay = 0.25f,
-            PostRetractDelay = 0.15f
+            RotateTime = 1.0f
         };
-        var legacyPlat = CreateLegacyPlatform(0x3001, pos, scale, 20f, 10f, 5f, PlatType.Mechanism, legacyMech);
+        var evilHost = CreateEvilHopPlatform(0x4001, Vector3.Zero, Vector3.One, 0f, 0f, 0f, PlatformType.Mechanism, evilMotion);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, (PlatformAsset)evilHost.EvilHopAsset, null, new StubArchiveContext());
+        evilAdapter.CalculateTransformation(null);
 
-        var evilMech = new EntityMotion.Mechanism
+        using (UseMovementPreview(true))
         {
-            Movement = (EntityMotion.Mechanism.Sequence)(byte)movementType,
-            Loop = (EntityMotion.Mechanism.LoopBehavior)(byte)loopMode,
-            SlideAxis = EntityMotion.Mechanism.Axis.Y,
-            SlideDistance = 6f,
-            SlideTime = 1.0f,
-            SlideAccelTime = 0.2f,
-            SlideDecelTime = 0.3f,
-            RotateAxis = EntityMotion.Mechanism.Axis.Z,
-            RotateDistance = 90f,
-            RotateTime = 0.8f,
-            RotateAccelTime = 0.1f,
-            RotateDecelTime = 0.2f,
-            ReturnDelay = 0.25f,
-            PostReturnDelay = 0.15f
-        };
-        var evilPlatHost = CreateEvilHopPlatform(0x3002, pos, scale, 20f, 10f, 5f, PlatformType.Mechanism, evilMech);
-
-        var evilButton = new ButtonAsset
-        {
-            Id = new AssetId(0x3003),
-            Name = "EVIL_BUTN",
-            Position = new NumVector3(pos.X, pos.Y, pos.Z),
-            Scale = new NumVector3(scale.X, scale.Y, scale.Z),
-            Angle = new NumVector3(
-                MathUtil.DegreesToRadians(20f),
-                MathUtil.DegreesToRadians(10f),
-                MathUtil.DegreesToRadians(5f)),
-            Motion = evilMech
-        };
-        var evilButtonHost = AssetHost.FromEvilHop(evilButton, GameVersion.BFBB, Platform.GameCube);
-
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat));
-        var evilPlatAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilPlatHost, (PlatformAsset)evilPlatHost.EvilHopAsset));
-        var evilButtonAdapter = Assert.IsType<EvilHopMotionEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilButtonHost, evilButton));
-
-        legacyAdapter.CalculateTransformation(null);
-        evilPlatAdapter.CalculateTransformation(null);
-        evilButtonAdapter.CalculateTransformation(null);
-
-        using var _ = UseMovementPreview(true);
-        for (int i = 0; i < 24; i++)
-        {
-            legacyAdapter.UpdateMovementPreview(12.0);
-            evilPlatAdapter.UpdateMovementPreview(12.0);
-            evilButtonAdapter.UpdateMovementPreview(12.0);
-
-            AssertMatrixClose(legacyAdapter.PlatLocalRotation(), evilPlatAdapter.PlatLocalRotation());
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilPlatAdapter.LocalWorld());
-            AssertMatrixClose(legacyAdapter.PlatLocalRotation(), evilButtonAdapter.PlatLocalRotation());
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilButtonAdapter.LocalWorld());
+            evilAdapter.UpdateMovementPreview(1.0);
+            Matrix start = evilAdapter.LocalWorld(null);
+            for (int i = 0; i < 30; i++)
+                evilAdapter.UpdateMovementPreview(1.0);
+            Matrix mid = evilAdapter.LocalWorld(null);
+            Assert.NotEqual(start, mid);
         }
     }
 
     [Fact]
-    public void Pendulum_FrameByFrameParity_PlatformAndPendulumAsset()
+    public void Pendulum_EvilHopPlatform_SwingsAlongArc()
     {
-        var pos = new Vector3(-2f, 15f, 4f);
-        var scale = new Vector3(1f, 1.5f, 1f);
-        const float rangeDegrees = 45f;
-        float rangeRadians = MathUtil.DegreesToRadians(rangeDegrees);
-
-        var legacyPendMotion = new Motion_Pendulum(GameVersion.BFBB)
+        var evilMotion = new EntityMotion.Pendulum
         {
-            Length = 8f,
-            Range = rangeDegrees,
+            Length = 5f,
+            Range = MathUtil.DegreesToRadians(45f),
             Period = 2.0f
         };
-        var legacyPlat = CreateLegacyPlatform(0x4001, pos, scale, 0f, 0f, 0f, PlatType.Pendulum, legacyPendMotion);
+        var evilHost = CreateEvilHopPlatform(0x5001, new Vector3(0f, 10f, 0f), Vector3.One, 0f, 0f, 0f, PlatformType.Pendulum, evilMotion);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, (PlatformAsset)evilHost.EvilHopAsset, null, new StubArchiveContext());
+        evilAdapter.CalculateTransformation(null);
 
-        var evilPendMotion = new EntityMotion.Pendulum
+        using (UseMovementPreview(true))
         {
-            Length = 8f,
-            Range = rangeRadians,
-            Period = 2.0f
-        };
-        var evilPlatHost = CreateEvilHopPlatform(0x4002, pos, scale, 0f, 0f, 0f, PlatformType.Pendulum, evilPendMotion);
-
-        var evilPendAsset = new PendulumAsset
-        {
-            Id = new AssetId(0x4003),
-            Name = "EVIL_PEND",
-            Position = new NumVector3(pos.X, pos.Y, pos.Z),
-            Scale = new NumVector3(scale.X, scale.Y, scale.Z),
-            Angle = NumVector3.Zero,
-            Motion = evilPendMotion
-        };
-        var evilPendHost = AssetHost.FromEvilHop(evilPendAsset, GameVersion.N100F, Platform.GameCube);
-
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat));
-        var evilPlatAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilPlatHost, (PlatformAsset)evilPlatHost.EvilHopAsset));
-        var evilPendAdapter = Assert.IsType<EvilHopMotionEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilPendHost, evilPendAsset));
-
-        legacyAdapter.CalculateTransformation(null);
-        evilPlatAdapter.CalculateTransformation(null);
-        evilPendAdapter.CalculateTransformation(null);
-
-        using var _ = UseMovementPreview(true);
-        for (int i = 0; i < 16; i++)
-        {
-            legacyAdapter.UpdateMovementPreview(15.0);
-            evilPlatAdapter.UpdateMovementPreview(15.0);
-            evilPendAdapter.UpdateMovementPreview(15.0);
-
-            AssertMatrixClose(legacyAdapter.PlatLocalRotation(), evilPlatAdapter.PlatLocalRotation());
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilPlatAdapter.LocalWorld());
-            AssertMatrixClose(legacyAdapter.PlatLocalRotation(), evilPendAdapter.PlatLocalRotation());
-            AssertMatrixClose(legacyAdapter.LocalWorld(), evilPendAdapter.LocalWorld());
+            evilAdapter.UpdateMovementPreview(1.0);
+            Matrix start = evilAdapter.LocalWorld(null);
+            evilAdapter.UpdateMovementPreview(30.0);
+            Matrix mid = evilAdapter.LocalWorld(null);
+            Assert.NotEqual(start, mid);
         }
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SkydomeTracking_ParityBetweenLegacyAndEvilHop(bool useY)
+    public void SkydomeTracking_EvilHopPlatform_TracksCameraAxes(bool useY)
     {
-        var pos = new Vector3(1f, 20f, 3f);
-        var cameraPos = new Vector3(100f, 55f, -40f);
-        var renderer = CreateHeadlessRendererWithCamera(cameraPos);
-
-        const uint legacyId = 0x5001;
-        const uint evilId = 0x5002;
-
-        var legacyPlat = CreateLegacyPlatform(legacyId, pos, Vector3.One, 0f, 0f, 0f, PlatType.Mechanism,
-            new Motion_Mechanism(GameVersion.BFBB));
-        legacyPlat.Links =
-        [
-            new LegacyLink(GameVersion.BFBB)
-            {
-                EventSendBFBB = BFBBEvent.SetSkyDome,
-                TargetAsset = legacyId,
-                FloatParameter2 = useY ? 1f : 0f
-            }
-        ];
-
-        var evilHost = CreateEvilHopPlatform(evilId, pos, Vector3.One, 0f, 0f, 0f, PlatformType.Mechanism,
-            new EntityMotion.Mechanism());
-        var evilPlat = (PlatformAsset)evilHost.EvilHopAsset;
-        evilPlat.Links.Add(new EvilLink
+        var evilHost = CreateEvilHopPlatform(0x6001, new Vector3(0f, 5f, 0f), Vector3.One, 0f, 0f, 0f, PlatformType.FullyManipulable, null);
+        var plat = (PlatformAsset)evilHost.EvilHopAsset;
+        plat.Links.Add(new EvilLink
         {
             DestinationEvent = (short)BFBBEvent.SetSkyDome,
-            DestinationAssetId = new AssetId(evilId),
+            DestinationAssetId = new AssetId(0x6001),
             Params = ImmutableArray.Create<Parameter>(
                 new FloatParameter(0f),
                 new FloatParameter(useY ? 1f : 0f),
@@ -597,193 +388,111 @@ public sealed class EvilHopMotionAndTeleportParityTests
                 new FloatParameter(0f))
         });
 
-        var legacyAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyPlat));
-        var evilAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilHost, evilPlat));
-
-        legacyAdapter.CalculateTransformation(null);
+        var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, plat, null, new StubArchiveContext());
         evilAdapter.CalculateTransformation(null);
 
-        using var _ = UseMovementPreview(true);
-        Matrix legacyWorld = legacyAdapter.LocalWorld(renderer);
-        Matrix evilWorld = evilAdapter.LocalWorld(renderer);
-
-        AssertMatrixClose(legacyWorld, evilWorld);
-        Assert.Equal(cameraPos.X, evilWorld.TranslationVector.X, 1e-4f);
-        Assert.Equal(useY ? cameraPos.Y : pos.Y, evilWorld.TranslationVector.Y, 1e-4f);
-        Assert.Equal(cameraPos.Z, evilWorld.TranslationVector.Z, 1e-4f);
+        var renderer = CreateHeadlessRendererWithCamera(new Vector3(12f, 34f, 56f));
+        using (UseMovementPreview(true))
+        {
+            Vector3 worldPos = evilAdapter.LocalWorld(renderer).TranslationVector;
+            Assert.Equal(12f, worldPos.X, 1e-3f);
+            Assert.Equal(useY ? 34f : 5f, worldPos.Y, 1e-3f);
+            Assert.Equal(56f, worldPos.Z, 1e-3f);
+        }
     }
 
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
-    public void DrivenEntity_InheritsEvilHopPlatformMotion_ParityWithLegacy(bool useRotation)
+    [InlineData(true)]
+    public void DrivenEntity_InheritsEvilHopPlatformMotion(bool useRotation)
     {
-        var driverPos = new Vector3(5f, 0f, 5f);
-        var childPos = new Vector3(8f, 2f, 5f);
-
-        const uint legacyDriverId = 0x6001;
-        const uint legacyChildId = 0x6002;
-        const uint evilDriverId = 0x6101;
-        const uint evilChildId = 0x6102;
-
-        var legacyDriver = CreateLegacyPlatform(legacyDriverId, driverPos, Vector3.One, 0f, 0f, 0f, PlatType.Mechanism,
-            new Motion_Mechanism(GameVersion.BFBB)
-            {
-                MovementType = EMovementType.SlideAndRotate,
-                MovementLoopMode = EMechanismFlags.ReturnToStart,
-                SlideAxis = Axis.X,
-                SlideDistance = 10f,
-                SlideTime = 1.0f,
-                RotateAxis = Axis.Y,
-                RotateDistance = 90f,
-                RotateTime = 1.0f
-            });
-
-        var legacyChild = new AssetSIMP("LEGACY_CHILD", childPos, 0u)
+        var driverMotion = new EntityMotion.Mechanism
         {
-            assetID = legacyChildId,
-            Links =
-            [
-                new LegacyLink(GameVersion.BFBB)
-                {
-                    EventSendBFBB = BFBBEvent.Drivenby,
-                    TargetAsset = legacyDriverId,
-                    FloatParameter1 = useRotation ? 1f : 0f
-                }
-            ]
+            Movement = EntityMotion.Mechanism.Sequence.SlideAndRotate,
+            Loop = EntityMotion.Mechanism.LoopBehavior.ReturnToStart,
+            SlideAxis = EntityMotion.Mechanism.Axis.X,
+            SlideDistance = 6f,
+            SlideTime = 1.0f,
+            RotateAxis = EntityMotion.Mechanism.Axis.Y,
+            RotateDistance = 90f,
+            RotateTime = 1.0f
         };
-        legacyChild.SetGame(GameVersion.BFBB);
-
-        var evilDriverHost = CreateEvilHopPlatform(evilDriverId, driverPos, Vector3.One, 0f, 0f, 0f, PlatformType.Mechanism,
-            new EntityMotion.Mechanism
-            {
-                Movement = EntityMotion.Mechanism.Sequence.SlideAndRotate,
-                Loop = EntityMotion.Mechanism.LoopBehavior.ReturnToStart,
-                SlideAxis = EntityMotion.Mechanism.Axis.X,
-                SlideDistance = 10f,
-                SlideTime = 1.0f,
-                RotateAxis = EntityMotion.Mechanism.Axis.Y,
-                RotateDistance = 90f,
-                RotateTime = 1.0f
-            });
-
-        var evilChild = new SimpleObjectAsset
+        var driverHost = CreateEvilHopPlatform(0x7001, new Vector3(10f, 0f, 0f), Vector3.One, 0f, 0f, 0f, PlatformType.Mechanism, driverMotion);
+        var child = new SimpleObjectAsset
         {
-            Id = new AssetId(evilChildId),
-            Name = "EVIL_CHILD",
-            Position = new NumVector3(childPos.X, childPos.Y, childPos.Z),
+            Id = new AssetId(0x7002),
+            Name = "DRIVEN_SIMP",
+            Position = new NumVector3(12f, 3f, 0f),
             Scale = NumVector3.One
         };
-        evilChild.Links.Add(new EvilLink
+        child.Links.Add(new EvilLink
         {
             DestinationEvent = (short)BFBBEvent.Drivenby,
-            DestinationAssetId = new AssetId(evilDriverId),
+            DestinationAssetId = new AssetId(0x7001),
             Params = ImmutableArray.Create<Parameter>(
                 new FloatParameter(useRotation ? 1f : 0f),
                 new FloatParameter(0f),
                 new FloatParameter(0f),
                 new FloatParameter(0f))
         });
-        var evilChildHost = AssetHost.FromEvilHop(evilChild, GameVersion.BFBB, Platform.GameCube);
+        var childHost = AssetHost.FromEvilHop(child, GameVersion.BFBB, Platform.GameCube);
 
-        var context = new StubArchiveContext(
-            AssetHost.FromLegacy(legacyDriver, Platform.GameCube),
-            AssetHost.FromLegacy(legacyChild, Platform.GameCube),
-            evilDriverHost,
-            evilChildHost);
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var context = new StubArchiveContext(driverHost, childHost);
+        var driverAdapter = new EvilHopPlatEntityRenderAdapter(driverHost, (PlatformAsset)driverHost.EvilHopAsset, assetRenderer, context);
+        var childAdapter = new EvilHopEntityRenderAdapter(childHost, child, assetRenderer, context);
+        driverAdapter.CalculateTransformation(null);
+        childAdapter.CalculateTransformation(null);
+        assetRenderer.AddRenderAdapter(driverAdapter);
+        assetRenderer.AddRenderAdapter(childAdapter);
 
-        var assetRenderer = new AssetRenderer(new HeadlessRenderContext(), findWhoTargets: null, archiveContext: context);
-        var legacyDriverAdapter = Assert.IsType<PlatEntityRenderAdapter>(EntityRenderAdapter.Create(legacyDriver, assetRenderer, context));
-        var legacyChildAdapter = EntityRenderAdapter.Create(legacyChild, assetRenderer, context);
-        var evilDriverAdapter = Assert.IsType<EvilHopPlatEntityRenderAdapter>(
-            EvilHopEntityRenderAdapter.Create(evilDriverHost, (PlatformAsset)evilDriverHost.EvilHopAsset, assetRenderer, context));
-        var evilChildAdapter = EvilHopEntityRenderAdapter.Create(evilChildHost, evilChild, assetRenderer, context);
-
-        assetRenderer.AddRenderAdapter(legacyDriverAdapter);
-        assetRenderer.AddRenderAdapter(legacyChildAdapter);
-        assetRenderer.AddRenderAdapter(evilDriverAdapter);
-        assetRenderer.AddRenderAdapter(evilChildAdapter);
-
-        legacyDriverAdapter.CalculateTransformation(null);
-        legacyChildAdapter.CalculateTransformation(null);
-        evilDriverAdapter.CalculateTransformation(null);
-        evilChildAdapter.CalculateTransformation(null);
-
-        using var _ = UseMovementPreview(true);
-        for (int i = 0; i < 10; i++)
+        var renderer = CreateHeadlessRendererWithCamera(Vector3.Zero, assetRenderer);
+        using (UseMovementPreview(true))
         {
-            legacyDriverAdapter.UpdateMovementPreview(10.0);
-            legacyChildAdapter.UpdateMovementPreview(10.0);
-            evilDriverAdapter.UpdateMovementPreview(10.0);
-            evilChildAdapter.UpdateMovementPreview(10.0);
-
-            AssertMatrixClose(legacyChildAdapter.LocalWorld(), evilChildAdapter.LocalWorld());
+            driverAdapter.UpdateMovementPreview(1.0);
+            childAdapter.UpdateMovementPreview(1.0);
+            Matrix start = childAdapter.LocalWorld(renderer);
+            for (int i = 0; i < 30; i++)
+            {
+                driverAdapter.UpdateMovementPreview(1.0);
+                childAdapter.UpdateMovementPreview(1.0);
+            }
+            Matrix moved = childAdapter.LocalWorld(renderer);
+            Assert.NotEqual(start, moved);
         }
     }
 
     [Fact]
-    public void Duplicator_MovePointOrbitAndUvPreview_ParityBetweenLegacyAndEvilHop()
+    public void Duplicator_MovePointOrbitPreview_AdvancesWithMovementPreview()
     {
-        const uint mvptId = 0x7001;
-        const uint surfId = 0x7002;
-
         var mvpt = new MovePointAsset
         {
-            Id = new AssetId(mvptId),
+            Id = new AssetId(0x7501),
             Name = "DUPC_MVPT",
-            Position = new NumVector3(10f, 3f, -5f),
-            ZoneRadius = 4.5f
+            Position = new NumVector3(10f, 2f, -4f),
+            ZoneRadius = 3f
         };
-        var surf = new SurfaceAsset
+        var context = new StubArchiveContext(AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube));
+        var dupc = new DuplicatorAsset
         {
-            Id = new AssetId(surfId),
-            Name = "DUPC_SURF"
+            Id = new AssetId(0x7502),
+            Name = "TEST_DUPC"
         };
-        surf.Uvfxs[0].TranslationSpeed = new NumVector3(1.5f, -0.5f, 0.25f);
+        dupc.Template.Position = new NumVector3(10f, 2f, -4f);
+        dupc.Template.Scale = NumVector3.One;
+        dupc.Template.MovePointId = new AssetId(0x7501);
+        var dupcHost = AssetHost.FromEvilHop(dupc, GameVersion.BFBB, Platform.GameCube);
+        var adapter = Assert.IsType<EvilHopDupcRenderAdapter>(
+            DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(dupcHost, null, context));
+        adapter.CalculateTransformation(null);
 
-        var context = new StubArchiveContext(
-            AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube),
-            AssetHost.FromEvilHop(surf, GameVersion.BFBB, Platform.GameCube));
-
-        var legacyVil = new AssetVIL("LEGACY_DUPC_VIL", new Vector3(1f, 2f, 3f), 0u, mvptId)
+        using (UseMovementPreview(true))
         {
-            assetID = 0x7101,
-            ScaleX = 1.5f,
-            ScaleY = 1.5f,
-            ScaleZ = 1.5f,
-            Surface = surfId
-        };
-        legacyVil.SetGame(GameVersion.BFBB);
-        var legacyVilAdapter = new VilEntityRenderAdapter(legacyVil, null, context);
-
-        var evilDupc = new DuplicatorAsset
-        {
-            Id = new AssetId(0x7102),
-            Name = "EVIL_DUPC"
-        };
-        evilDupc.Template.Position = new NumVector3(1f, 2f, 3f);
-        evilDupc.Template.Scale = new NumVector3(1.5f, 1.5f, 1.5f);
-        evilDupc.Template.MovePointId = new AssetId(mvptId);
-        evilDupc.Template.Physical.SurfaceId = new AssetId(surfId);
-        var evilDupcHost = AssetHost.FromEvilHop(evilDupc, GameVersion.BFBB, Platform.GameCube);
-
-        var evilDupcAdapter = Assert.IsType<EvilHopDupcRenderAdapter>(
-            DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(evilDupcHost, null, context));
-
-        legacyVilAdapter.CalculateTransformation(null);
-        evilDupcAdapter.CalculateTransformation(null);
-
-        using var _ = UseMovementPreview(true);
-        for (int i = 0; i < 6; i++)
-        {
-            legacyVilAdapter.UpdateMovementPreview(30.0);
-            evilDupcAdapter.UpdateMovementPreview(30.0);
-
-            AssertMatrixClose(legacyVilAdapter.LocalWorld(), evilDupcAdapter.LocalWorld());
-            Assert.Equal(legacyVilAdapter.UvAnimOffset.X, evilDupcAdapter.UvAnimOffset.X, 1e-4f);
-            Assert.Equal(legacyVilAdapter.UvAnimOffset.Y, evilDupcAdapter.UvAnimOffset.Y, 1e-4f);
-            Assert.Equal(legacyVilAdapter.UvAnimOffset.Z, evilDupcAdapter.UvAnimOffset.Z, 1e-4f);
+            adapter.UpdateMovementPreview(1.0);
+            Matrix start = adapter.LocalWorld();
+            adapter.UpdateMovementPreview(45.0);
+            Matrix moved = adapter.LocalWorld();
+            Assert.NotEqual(start, moved);
         }
     }
 
@@ -844,69 +553,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         Assert.Contains(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
     }
 
-    [Fact]
-    public void TeleportDynamicAsset_TransformAdapter_ReadsWritesHidesAndInvalidatesLegacyMarker()
-    {
-        var archive = CreateHeadlessArchive();
-        var renderContext = new HeadlessRenderContext();
-        var assetRenderer = new AssetRenderer(renderContext);
-        assetRenderer.RegisterSubscriptions(archive);
-
-        var previousInvalidator = AssetServices.RenderInvalidator;
-        var invalidator = new RecordingRenderInvalidator();
-        AssetServices.RenderInvalidator = invalidator;
-
-        try
-        {
-            const uint markerId = 0x8101;
-            const uint teleportId = 0x8102;
-
-            var legacyMarker = new AssetMRKR("LEGACY_TP_MRKR", new Vector3(4f, 5f, 6f))
-            {
-                assetID = markerId
-            };
-            var markerHost = AssetHost.FromLegacy(legacyMarker, Platform.GameCube);
-
-            var teleport = new TeleportDynamicAsset
-            {
-                Id = new AssetId(teleportId),
-                Name = "EVIL_TP_DYNA",
-                MarkerId = new AssetId(markerId)
-            };
-            var teleportHost = AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube);
-
-            archive.AddNewAssetHost(markerHost, 0);
-            archive.AddNewAssetHost(teleportHost, 0);
-
-            var transformAdapter = EvilHopAssetTransformAdapter.Create(teleportHost);
-            Assert.NotNull(transformAdapter);
-            Assert.Equal(new Vector3(4f, 5f, 6f), transformAdapter.Position);
-
-            renderContext.CalculatedAdapters.Clear();
-            Assert.False(markerHost.IsInvisible);
-            Assert.False(legacyMarker.isInvisible);
-
-            int markerNotifyCount = 0;
-            markerHost.AssetPropertyChanged += _ => markerNotifyCount++;
-
-            transformAdapter.Position = new Vector3(20f, 30f, 40f);
-
-            Assert.Equal(20f, (float)legacyMarker.PositionX, 1e-4f);
-            Assert.Equal(30f, (float)legacyMarker.PositionY, 1e-4f);
-            Assert.Equal(40f, (float)legacyMarker.PositionZ, 1e-4f);
-            Assert.Equal(new Vector3(20f, 30f, 40f), transformAdapter.Position);
-            Assert.True(markerHost.IsInvisible);
-            Assert.True(legacyMarker.isInvisible);
-            Assert.Equal(0, markerNotifyCount);
-            Assert.Contains(legacyMarker, invalidator.RecalculatedAssets);
-            Assert.DoesNotContain(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
-        }
-        finally
-        {
-            AssetServices.RenderInvalidator = previousInvalidator;
-        }
-    }
-
     private sealed class RecordingArchiveSession : IArchiveSession
     {
         public List<AssetHost> ArchiveHosts { get; } = [];
@@ -946,11 +592,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
             HostCommits.Add((hosts.ToList(), hard));
             UnsavedChanges = true;
         }
-
-        public void CollectReferencedTransformAssets(
-            IReadOnlySet<uint> movedAssetIDs,
-            IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<LegacyAsset> destination) { }
 
         public void CollectReferencedTransformHosts(
             IReadOnlySet<uint> movedAssetIDs,
@@ -1209,7 +850,6 @@ public sealed class EvilHopMotionAndTeleportParityTests
         var dupcHost = AssetHost.FromEvilHop(dupc, GameVersion.BFBB, Platform.GameCube);
 
         Assert.False(EvilHopHostLookups.TryExtractWorldPosition(dupcHost, out _));
-        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(dupcHost));
 
         var adapter = EvilHopAssetTransformAdapter.Create(dupcHost);
         Assert.NotNull(adapter);

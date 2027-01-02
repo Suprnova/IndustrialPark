@@ -237,12 +237,7 @@ public static class AssetHostDisplayMetadata
         };
     }
 
-    internal static string GetIconSubtype(LegacyAsset asset) => asset switch
-    {
-        AssetPLAT plat => plat.PlatformType.ToString(),
-        AssetTRIG trig => trig.Shape.ToString(),
-        _ => null
-    };
+    internal static string GetIconSubtype(LegacyAsset asset) => null;
 
     public static bool TryGetModelFileNameWithoutExtension(AssetHost host, out string alias)
     {

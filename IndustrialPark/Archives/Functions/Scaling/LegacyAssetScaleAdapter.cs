@@ -37,63 +37,13 @@ public sealed class LegacyAssetScaleAdapter
         {
             volume.ApplyScale(factor, singleFactor);
         }
-        else if (a is AssetVOLU volu)
-        {
-            volu.ApplyScale(factor, singleFactor);
-        }
-        else if (a is AssetMVPT MVPT)
-        {
-            MVPT.PositionX *= factor.X;
-            MVPT.PositionY *= factor.Y;
-            MVPT.PositionZ *= factor.Z;
-
-            if (MVPT.ZoneRadius != -1)
-                MVPT.ZoneRadius *= singleFactor;
-            if (MVPT.ArenaRadius != -1)
-                MVPT.ArenaRadius *= singleFactor;
-        }
-        else if (a is AssetSFX SFX)
-        {
-            SFX.PositionX *= factor.X;
-            SFX.PositionY *= factor.Y;
-            SFX.PositionZ *= factor.Z;
-
-            SFX.OuterRadius *= singleFactor;
-            SFX.InnerRadius *= singleFactor;
-        }
-        else if (a is AssetBOUL BOUL)
-        {
-            BOUL.PositionX *= factor.X;
-            BOUL.PositionY *= factor.Y;
-            BOUL.PositionZ *= factor.Z;
-
-            BOUL.ScaleX *= factor.X;
-            BOUL.ScaleY *= factor.Y;
-            BOUL.ScaleZ *= factor.Z;
-
-            BOUL.OuterRadius *= singleFactor;
-            BOUL.InnerRadius *= singleFactor;
-        }
-        else if (a is AssetPKUP PKUP)
-        {
-            PKUP.PositionX *= factor.X;
-            PKUP.PositionY *= factor.Y;
-            PKUP.PositionZ *= factor.Z;
-        }
-        else if (a is LegacyEntityAsset placeable && !(a is AssetPLYR || a is AssetUI || a is AssetUIFT))
+        else if (a is LegacyEntityAsset placeable)
         {
             placeable.PositionX *= factor.X;
             placeable.PositionY *= factor.Y;
             placeable.PositionZ *= factor.Z;
 
-            if (placeable is AssetNPC || placeable is AssetVIL)
-            {
-                if (bakeNpcsVilScales)
-                    placeable.Model = resolveBakedModelId != null
-                        ? resolveBakedModelId(placeable.assetID, placeable.Model)
-                        : ArchiveModelBakeService.ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
-            }
-            else if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
+            if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
             {
                 if (bakeEntityUnproportionalScales)
                     placeable.Model = resolveBakedModelId != null
@@ -113,7 +63,7 @@ public sealed class LegacyAssetScaleAdapter
             enemysb.PositionY *= factor.Y;
             enemysb.PositionZ *= factor.Z;
         }
-        else if (a is IPositionableAsset ica && a is not DynaGObjectTeleport)
+        else if (a is IPositionableAsset ica)
         {
             ica.PositionX *= factor.X;
             ica.PositionY *= factor.Y;

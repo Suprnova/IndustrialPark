@@ -679,21 +679,13 @@ public class EvilHopRenderAndSceneAdapterTests
     }
 
     [Fact]
-    public void SceneStateService_AndFrameLightingData_EvilHopFogAndLightKitMatchLegacyParity()
+    public void SceneStateService_AndFrameLightingData_EvilHopFogAndLightKitPopulateLightingSnapshot()
     {
-        // Legacy FOG
-        var legacyFog = new AssetFOG("PARITY_FOG")
-        {
-            FogColor = new(64, 128, 192, 255),
-            BackgroundColor = new(10, 20, 30, 255),
-            StartDistance = 25f,
-            EndDistance = 250f
-        };
-
         // EvilHop FOG
+        const uint fogId = 0x30000000u;
         var evilFog = new FogAsset
         {
-            Id = new AssetId(legacyFog.assetID),
+            Id = new AssetId(fogId),
             Name = "PARITY_FOG",
             Color = new Rgba(64 / 255f, 128 / 255f, 192 / 255f, 1f),
             BackgroundColor = new Rgba(10 / 255f, 20 / 255f, 30 / 255f, 1f),
@@ -701,38 +693,10 @@ public class EvilHopRenderAndSceneAdapterTests
             StopDistance = 250f
         };
 
-        SceneFogState legacyFogState = SceneFogState.FromLegacy(legacyFog);
-        SceneFogState evilFogState = EvilHopFogSceneDescriptor.CreateState(legacyFog.assetID, evilFog);
-        Assert.Equal(legacyFogState, evilFogState);
-
-        // Legacy LKIT
-        var legacyLkit = (AssetLKIT)RuntimeHelpers.GetUninitializedObject(typeof(AssetLKIT));
-        legacyLkit.assetID = 0x30000001u;
-        legacyLkit.Lights =
-        [
-            new LightKitLight
-            {
-                Type = 1,
-                ColorRed = 0.25f,
-                ColorGreen = 0.5f,
-                ColorBlue = 0.75f,
-                ColorAlpha = 1f,
-                Direction_X = 0f,
-                Direction_Y = 0f,
-                Direction_Z = 0f
-            },
-            new LightKitLight
-            {
-                Type = 2,
-                ColorRed = 1.0f,
-                ColorGreen = 0.8f,
-                ColorBlue = 0.6f,
-                ColorAlpha = 1f,
-                Direction_X = 0f,
-                Direction_Y = -1f,
-                Direction_Z = 0.5f
-            }
-        ];
+        SceneFogState evilFogState = EvilHopFogSceneDescriptor.CreateState(fogId, evilFog);
+        Assert.Equal(fogId, evilFogState.AssetID);
+        Assert.Equal(25f, evilFogState.StartDistance);
+        Assert.Equal(250f, evilFogState.EndDistance);
 
         // EvilHop LKIT
         var evilLkit = new LightKitAsset
@@ -753,19 +717,9 @@ public class EvilHopRenderAndSceneAdapterTests
             At = new System.Numerics.Vector3(0f, -1f, 0.5f)
         });
 
-        var legacyStateService = new SceneStateService();
-        legacyStateService.AddFog(SceneFogState.FromLegacy(legacyFog));
-        legacyStateService.AddLightKit(legacyLkit);
-
         var evilStateService = new SceneStateService();
         evilStateService.AddFog(evilFogState);
         evilStateService.AddLightKit(EvilHopLkitSceneDescriptor.CreateState(0x30000001u, evilLkit));
-
-        FrameLightingData legacyLighting = FrameLightingData.Create(
-            legacyStateService.ActiveFogState,
-            fogDontRender: false,
-            legacyStateService.ActiveLightKitState,
-            lightKitDontRender: false);
 
         FrameLightingData evilLighting = FrameLightingData.Create(
             evilStateService.ActiveFogState,
@@ -773,14 +727,14 @@ public class EvilHopRenderAndSceneAdapterTests
             evilStateService.ActiveLightKitState,
             lightKitDontRender: false);
 
-        Assert.Equal(legacyLighting.FogColor, evilLighting.FogColor);
-        Assert.Equal(legacyLighting.FogStart, evilLighting.FogStart);
-        Assert.Equal(legacyLighting.FogEnd, evilLighting.FogEnd);
-        Assert.Equal(legacyLighting.FogEnable, evilLighting.FogEnable);
-        Assert.Equal(legacyLighting.AmbientColor, evilLighting.AmbientColor);
-        Assert.Equal(legacyLighting.DirectionalLightCount, evilLighting.DirectionalLightCount);
-        Assert.Equal(legacyLighting.DirectionalLights[0].Direction, evilLighting.DirectionalLights[0].Direction);
-        Assert.Equal(legacyLighting.DirectionalLights[0].Color, evilLighting.DirectionalLights[0].Color);
+        Assert.True(evilLighting.FogEnable);
+        Assert.Equal(25f, evilLighting.FogStart);
+        Assert.Equal(250f, evilLighting.FogEnd);
+        Assert.True(evilLighting.HasSceneLightKit);
+        Assert.Equal(1, evilLighting.DirectionalLightCount);
+        Assert.Equal(0.25f, evilLighting.AmbientColor.X, 4);
+        Assert.Equal(0.5f, evilLighting.AmbientColor.Y, 4);
+        Assert.Equal(0.75f, evilLighting.AmbientColor.Z, 4);
     }
 
     [Fact]
@@ -1368,7 +1322,6 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Equal(new System.Numerics.Vector3(9f, -2f, 4f), cylPos);
 
         Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, unsupportedVoluHost.AssetID, out _));
-        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(unsupportedVoluHost));
 
         Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, zipLineHost.AssetID, out var zlinPos));
         Assert.Equal(new System.Numerics.Vector3(15f, 25f, 35f), zlinPos);
@@ -1378,12 +1331,6 @@ public class EvilHopRenderAndSceneAdapterTests
 
         Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, zeroTeleportHost.AssetID, out _));
         Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, missingMarkerTeleportHost.AssetID, out _));
-
-        // Verify legacy attach resolution also works for VOLU, ZLIN, and TeleportDynamicAsset
-        var legacyAttach = Assert.IsType<AssetMRKR>(EvilHopHostLookups.ResolveLegacyAttachAsset(validTeleportHost));
-        Assert.Equal(-8f, (float)legacyAttach.PositionX, 1e-4f);
-        Assert.Equal(16f, (float)legacyAttach.PositionY, 1e-4f);
-        Assert.Equal(-24f, (float)legacyAttach.PositionZ, 1e-4f);
     }
 
     [Fact]

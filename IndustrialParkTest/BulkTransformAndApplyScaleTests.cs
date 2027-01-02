@@ -392,9 +392,9 @@ public class BulkTransformAndApplyScaleTests
             var hosts = new List<AssetHost>();
             for (int i = 0; i < 5; i++)
             {
-                var mvpt = new AssetMVPT($"MVPT_BATCH_{i}", new Vector3(i + 1, 1f, 1f), GameVersion.BFBB, AssetTemplate.MovePoint);
-                archive.AddNewAsset(mvpt, 0);
-                hosts.Add(archive.GetHost(mvpt.assetID));
+                var mvpt = WaveCTestFixtures.CreateMovePointHost($"MVPT_BATCH_{i}", new Vector3(i + 1, 1f, 1f));
+                archive.AddNewAssetHost(mvpt, 0);
+                hosts.Add(archive.GetHost(mvpt.AssetID));
             }
 
             int perHostCallbacks = 0;
@@ -433,7 +433,7 @@ public class BulkTransformAndApplyScaleTests
         try
         {
             for (int i = 0; i < 4; i++)
-                archive.AddNewAsset(new AssetMVPT($"MVPT_COORD_{i}", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint), 0);
+                archive.AddNewAssetHost(WaveCTestFixtures.CreateMovePointHost($"MVPT_COORD_{i}", new Vector3(1f, 2f, 3f)), 0);
 
             var uiTransitions = new List<bool>();
             var events = new List<string>();
@@ -509,7 +509,7 @@ public class BulkTransformAndApplyScaleTests
         var archive = CreateHeadlessArchive();
         try
         {
-            archive.AddNewAsset(new AssetMVPT("MVPT_SKIP", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint), 0);
+            archive.AddNewAssetHost(WaveCTestFixtures.CreateMovePointHost("MVPT_SKIP", new Vector3(1f, 2f, 3f)), 0);
 
             var (runner, teardown, ioCoordinator, host) = CreateWiredCoordinators();
             using (runner)
@@ -987,8 +987,8 @@ public class BulkTransformAndApplyScaleTests
             {
                 for (int i = 0; i < 5; i++)
                 {
-                    var mvpt = new AssetMVPT($"MVPT_UI_{i}", new Vector3(i + 1, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint);
-                    archiveEditor.archive.AddNewAsset(mvpt, 0);
+                    var mvpt = WaveCTestFixtures.CreateMovePointHost($"MVPT_UI_{i}", new Vector3(i + 1, 2f, 3f));
+                    archiveEditor.archive.AddNewAssetHost(mvpt, 0);
                 }
 
                 int stateChangedCount = 0;
@@ -1025,7 +1025,7 @@ public class BulkTransformAndApplyScaleTests
             var archive = CreateHeadlessArchive();
             try
             {
-                archive.AddNewAsset(new AssetMVPT("MVPT_BG", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint), 0);
+                archive.AddNewAssetHost(WaveCTestFixtures.CreateMovePointHost("MVPT_BG", new Vector3(1f, 2f, 3f)), 0);
 
                 var stepThreads = new List<(string Step, int ThreadId)>();
                 FakeBulkProgressBar createdBar = null;

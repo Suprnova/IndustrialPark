@@ -60,9 +60,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor((AssetHost)null));
 
         var legacySound = new AssetSound("LEGACY_SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []);
-        var legacyFog = new AssetFOG("LEGACY_FOG");
-        var legacySfx3d = new AssetSFX("LEGACY_SFX_3D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = true };
-        var legacySfx2d = new AssetSFX("LEGACY_SFX_2D", SharpDX.Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null) { PlayIn3D = false };
+        var legacyFog = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         var legacyJspInfo = new AssetJSP_INFO("LEGACY_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
 
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor(legacySound));
@@ -80,8 +78,6 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.True(InternalEditorActionHelper.CanDockAssetEditor(evilTextHost));
 
         Assert.False(InternalEditorActionHelper.CanViewAssetHost(null));
-        Assert.True(InternalEditorActionHelper.CanViewAssetHost(AssetHost.FromLegacy(legacySfx3d, Platform.GameCube)));
-        Assert.False(InternalEditorActionHelper.CanViewAssetHost(AssetHost.FromLegacy(legacySfx2d, Platform.GameCube)));
         Assert.True(InternalEditorActionHelper.CanViewAssetHost(evilMarkerHost));
         Assert.True(InternalEditorActionHelper.CanViewAssetHost(evilPositionalSfx));
         Assert.False(InternalEditorActionHelper.CanViewAssetHost(evilNonPositionalSfx));
@@ -397,10 +393,10 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     [Fact]
     public void AssetEditorFactory_ResolvesAndMatchesEvilHopAndLegacyHosts()
     {
-        var legacyFog = new AssetFOG("LEGACY_FOG");
+        var legacyFog = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         var legacyHost1 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacyHost2 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
-        var otherLegacyHost = AssetHost.FromLegacy(new AssetFOG("OTHER_FOG"), Platform.GameCube);
+        var otherLegacyHost = AssetHost.FromLegacy(new AssetSIMP("OTHER_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
 
         var evilText = new TextAsset { Id = new AssetId(0x92000001u), Name = "EVIL_TEXT" };
         var evilHost1 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
@@ -429,7 +425,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     {
         var evilA = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x93000001u), Name = "EVIL_A" }, GameVersion.BFBB, Platform.GameCube);
         var evilADup = AssetHost.FromEvilHop(evilA.EvilHopAsset, GameVersion.BFBB, Platform.GameCube);
-        var legacyFog = new AssetFOG("LEGACY_B");
+        var legacyFog = new AssetSIMP("LEGACY_B", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         var legacyB = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacyBDup = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacySound = AssetHost.FromLegacy(new AssetSound("SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []), Platform.GameCube);

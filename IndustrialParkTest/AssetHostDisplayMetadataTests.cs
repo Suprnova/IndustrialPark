@@ -112,8 +112,8 @@ public sealed class AssetHostDisplayMetadataTests
     {
         var coordinator = new SettingsAndProjectCoordinator();
 
-        var legacyHidden = new AssetFOG("HIDDEN_LEGACY_FOG") { isInvisible = true };
-        var legacyVisible = new AssetFOG("VISIBLE_LEGACY_FOG") { isInvisible = false };
+        var legacyHidden = new AssetSIMP("HIDDEN_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = true };
+        var legacyVisible = new AssetSIMP("VISIBLE_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = false };
         var legacyHiddenHost = AssetHost.FromLegacy(legacyHidden, Platform.GameCube);
         var legacyVisibleHost = AssetHost.FromLegacy(legacyVisible, Platform.GameCube);
 
@@ -139,7 +139,7 @@ public sealed class AssetHostDisplayMetadataTests
         };
         hostSession.HostList.AddRange([legacyHiddenHost, legacyVisibleHost, evilHiddenHost, evilVisibleHost]);
 
-        var legacyOnlyHidden = new AssetFOG("LEGACY_ONLY_HIDDEN_FOG") { isInvisible = true };
+        var legacyOnlyHidden = new AssetSIMP("LEGACY_ONLY_HIDDEN_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = true };
         var legacyOnlySession = new LegacyBackedHostSession
         {
             CurrentFilePath = "/levels/legacy_only.hip",
@@ -289,7 +289,7 @@ public sealed class AssetHostDisplayMetadataTests
             AssetHost.FromEvilHop(vilp, GameVersion.BFBB, Platform.GameCube), FormatId));
 
         // Legacy host preserves exact AssetInfo, null host returns empty string.
-        var legacyFog = new AssetFOG("LEGACY_FOG");
+        var legacyFog = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
         Assert.Equal(legacyFog.AssetInfo, AssetHostDisplayMetadata.FormatInfo(
             AssetHost.FromLegacy(legacyFog, Platform.GameCube), FormatId));
         Assert.Equal(string.Empty, AssetHostDisplayMetadata.FormatInfo(null, FormatId));
@@ -298,7 +298,7 @@ public sealed class AssetHostDisplayMetadataTests
     [Fact]
     public void FormatLinkCount_HandlesLegacyEvilHopAndNullHosts()
     {
-        var legacyBase = new AssetFOG("FOG_WITH_LINKS")
+        var legacyBase = new AssetSIMP("SIMP_WITH_LINKS", Vector3.Zero, AssetTemplate.Simple_Object)
         {
             Links = [new LegacyLink(GameVersion.BFBB), new LegacyLink(GameVersion.BFBB)]
         };
@@ -322,16 +322,6 @@ public sealed class AssetHostDisplayMetadataTests
     [Fact]
     public void GetIconSubtype_ResolvesLegacyAndEvilHopSubtypes()
     {
-        // Legacy PLAT / TRIG
-        var legacyPlat = new AssetPLAT("LEGACY_PLAT", Vector3.Zero, AssetTemplate.Hovering_Platform)
-        {
-            PlatformType = PlatType.FallingPlatform
-        };
-        Assert.Equal("FallingPlatform", AssetHostDisplayMetadata.GetIconSubtype(AssetHost.FromLegacy(legacyPlat, Platform.GameCube)));
-
-        var legacyTrig = new AssetTRIG("LEGACY_TRIG", Vector3.Zero, AssetTemplate.Sphere_Trigger);
-        Assert.Equal("Sphere", AssetHostDisplayMetadata.GetIconSubtype(AssetHost.FromLegacy(legacyTrig, Platform.GameCube)));
-
         // EvilHop PlatformAsset (including enum name parity for Falling, ForwardReturn, Breakaway)
         var evilPlatFalling = new PlatformAsset { Id = new AssetId(201), Name = "EVIL_PLAT_FALL" };
         evilPlatFalling.Physical.PlatformType = PlatformType.Falling;

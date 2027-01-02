@@ -137,7 +137,7 @@ public class AutoDockAndEditorLifecycleTests
         var evilHost1 = AssetHost.FromEvilHop(textAsset, GameVersion.BFBB, Platform.GameCube);
         var evilHost2 = AssetHost.FromEvilHop(textAsset, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyAsset = new AssetTRIG("SHARED_LEGACY", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var legacyAsset = new AssetSIMP("SHARED_LEGACY", Vector3.Zero, AssetTemplate.Simple_Object);
         var legacyHost1 = AssetHost.FromLegacy(legacyAsset, Platform.GameCube, 0);
         var legacyHost2 = AssetHost.FromLegacy(legacyAsset, Platform.GameCube, 0);
 
@@ -769,8 +769,8 @@ public class AutoDockAndEditorLifecycleTests
             hostForm.Controls.Add(splitContainer2);
 
             var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
-            var legacy1 = new AssetTRIG("THROW_LEGACY", Vector3.Zero, AssetTemplate.Box_Trigger);
-            var legacy2 = new AssetTRIG("NORMAL_LEGACY", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var legacy1 = new AssetSIMP("THROW_LEGACY", Vector3.Zero, AssetTemplate.Simple_Object);
+            var legacy2 = new AssetSIMP("NORMAL_LEGACY", Vector3.Zero, AssetTemplate.Simple_Object);
             var throwingEditor = new ThrowingCloseInternalEditor(AssetHost.FromLegacy(legacy1, Platform.GameCube, 0))
             {
                 ThrowOnClose = true

@@ -286,7 +286,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetFOG("cancel_close_fog");
+            var asset = new AssetSIMP("cancel_close_fog", Vector3.Zero, AssetTemplate.Simple_Object);
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new CancelableTestEditor(asset, archiveEditor);
 
@@ -315,7 +315,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTRIG("trig_guard", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var asset = new AssetSIMP("trig_guard", Vector3.Zero, AssetTemplate.Simple_Object);
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             var editor = new InternalAssetEditor(asset, archiveEditor);
 
@@ -338,8 +338,8 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset1 = new AssetTRIG("multi_trig_1", Vector3.Zero, AssetTemplate.Box_Trigger);
-            var asset2 = new AssetTRIG("multi_trig_2", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+            var asset1 = new AssetSIMP("multi_trig_1", Vector3.Zero, AssetTemplate.Simple_Object);
+            var asset2 = new AssetSIMP("multi_trig_2", new Vector3(1, 0, 0), AssetTemplate.Simple_Object);
 
             var editor = new InternalMultiAssetEditor([asset1, asset2]);
             Assert.False(editor.IsHandleCreated);
@@ -379,9 +379,9 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var initialAsset = new AssetFOG("header_guard_fog");
-            var reboundAsset = new AssetFOG("header_guard_fog");
-            var editedHost = AssetHost.FromLegacy(new AssetFOG("header_guard_fog_edited"), Platform.GameCube);
+            var initialAsset = new AssetSIMP("header_guard_fog", Vector3.Zero, AssetTemplate.Simple_Object);
+            var reboundAsset = new AssetSIMP("header_guard_fog", Vector3.Zero, AssetTemplate.Simple_Object);
+            var editedHost = AssetHost.FromLegacy(new AssetSIMP("header_guard_fog_edited", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new BusyGuardTestEditor(initialAsset, archiveEditor);
@@ -561,7 +561,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetFOG("clipboard_guard_fog");
+            var asset = new AssetSIMP("clipboard_guard_fog", Vector3.Zero, AssetTemplate.Simple_Object);
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new BusyGuardTestEditor(asset, archiveEditor);
 
@@ -608,7 +608,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTRIG("busy_tool_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var asset = new AssetSIMP("busy_tool_trig", Vector3.Zero, AssetTemplate.Simple_Object);
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new InternalAssetEditor(asset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
 
@@ -641,7 +641,7 @@ public class InternalEditorsAndWrappersTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetTRIG("bake_guard_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var asset = new AssetSIMP("bake_guard_trig", Vector3.Zero, AssetTemplate.Simple_Object);
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new InternalAssetEditor(asset, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
 

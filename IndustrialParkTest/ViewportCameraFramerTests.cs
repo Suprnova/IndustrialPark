@@ -116,35 +116,6 @@ public class ViewportCameraFramerTests
     }
 
     [Fact]
-    public void SetPositionCamera_LegacyAssetCam_SetsBasisAndValidatesNulls()
-    {
-        var framer = new ViewportCameraFramer(new FakeTransformAdapterFactory());
-        var camera = new SharpCamera();
-        var cam = new AssetCAM("LEGACY_CAM", new Vector3(12f, 34f, 56f), AssetTemplate.Null)
-        {
-            NormalizedForwardX = 0f,
-            NormalizedForwardY = 0f,
-            NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f,
-            NormalizedUpY = 1f,
-            NormalizedUpZ = 0f,
-        };
-
-        Assert.Throws<ArgumentNullException>(() => framer.SetPositionCamera(null, cam));
-        Assert.Throws<ArgumentNullException>(() => framer.SetPositionCamera(camera, null));
-
-        int eventCount = 0;
-        camera.CameraChangedEvent += _ => eventCount++;
-
-        framer.SetPositionCamera(camera, cam);
-
-        Assert.Equal(1, eventCount);
-        Assert.Equal(new Vector3(12f, 34f, 56f), camera.Position);
-        Assert.Equal(Vector3.UnitZ, camera.Forward);
-        Assert.Equal(Vector3.UnitY, camera.Up);
-    }
-
-    [Fact]
     public void SetPositionFlyEntry_SetsBasisFromNegatedBackwardAndClearsRotationDirty()
     {
         var framer = new ViewportCameraFramer(new FakeTransformAdapterFactory());
@@ -207,21 +178,6 @@ public class ViewportCameraFramerTests
         framer.ShowAssetOnViewport(camera, (IPositionableAsset)null, provider);
         Assert.Equal(0, provider.LookupCount);
 
-        // AssetCAM routes directly to SetPositionCamera without consulting provider.
-        var cam = new AssetCAM("POS_CAM", new Vector3(7f, 8f, 9f), AssetTemplate.Null)
-        {
-            NormalizedForwardX = 1f,
-            NormalizedForwardY = 0f,
-            NormalizedForwardZ = 0f,
-            NormalizedUpX = 0f,
-            NormalizedUpY = 1f,
-            NormalizedUpZ = 0f,
-        };
-        framer.ShowAssetOnViewport(camera, (IPositionableAsset)cam);
-        Assert.Equal(0, provider.LookupCount);
-        Assert.Equal(new Vector3(7f, 8f, 9f), camera.Position);
-        Assert.Equal(Vector3.UnitX, camera.Forward);
-
         // Provider hit frames provider box and does not invoke IClickableAsset.GetBoundingBox().
         var clickableHit = new FakeClickableAsset(42, new BoundingBox(new Vector3(-1f), new Vector3(1f)));
         framer.ShowAssetOnViewport(camera, (IPositionableAsset)clickableHit);
@@ -251,20 +207,6 @@ public class ViewportCameraFramerTests
         var provider = new FakeBoundingBoxProvider();
         var framer = new ViewportCameraFramer(factory, provider);
         var camera = new SharpCamera();
-
-        // Legacy AssetCAM host
-        var legacyCam = new AssetCAM("HOST_LEGACY_CAM", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
-        {
-            NormalizedForwardX = 0f,
-            NormalizedForwardY = 0f,
-            NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f,
-            NormalizedUpY = 1f,
-            NormalizedUpZ = 0f,
-        };
-        framer.ShowAssetOnViewport(camera, AssetHost.FromLegacy(legacyCam, Platform.GameCube));
-        Assert.Equal(new Vector3(1f, 2f, 3f), camera.Position);
-        Assert.Equal(Vector3.UnitZ, camera.Forward);
 
         // EvilHop CameraAsset host
         var evilCam = new FollowCameraAsset

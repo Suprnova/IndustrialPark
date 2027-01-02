@@ -1066,7 +1066,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         try
         {
             // Legacy asset added via Archive.AddNewAsset
-            var legacyCounter = new AssetFOG("PROTO_FOG");
+            var legacyCounter = new AssetSIMP("PROTO_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
             legacyCounter.SetGame(GameVersion.N100F);
             archive.AddNewAsset(legacyCounter, 0);
 
@@ -1268,7 +1268,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(AssetCodec.Write(retailPlayer, protoProfile), pastedHost.ToAssetRecord().Data);
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
-            var legacyCounter = new AssetFOG("PASTED_LEGACY_FOG");
+            var legacyCounter = new AssetSIMP("PASTED_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
             legacyCounter.SetGame(GameVersion.N100F);
             archive.AddMultipleAssets([legacyCounter], 0, overwrite: true);
             Assert.True(archive.TryGetHost(legacyCounter.assetID, out var pastedCounterHost));
@@ -1389,7 +1389,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(protoProfile, hostContainer.FormatProfile);
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
-        var legacyCounter = new AssetFOG("BUILD_LEGACY_FOG");
+        var legacyCounter = new AssetSIMP("BUILD_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         legacyCounter.SetGame(GameVersion.N100F);
         var legacyContainer = ArchiveService.BuildContainer(session, [legacyCounter], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
@@ -1637,7 +1637,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(platProtoBytes, placedPlat.ToAssetRecord().Data);
 
             // 2. CreateAssetHost (exercised via GetAssetHost -> EnsurePreferredHost on a legacy-backed host) preserves FormatProfile.
-            var legacyFog = new AssetFOG("RANDO_LEGACY_FOG");
+            var legacyFog = new AssetSIMP("RANDO_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
             legacyFog.SetGame(GameVersion.N100F);
             var legacyHost = AssetHost.FromLegacy(legacyFog, Platform.PlayStation2, legacyFog.alignment);
             randomizable.AddNewAssetHost(legacyHost, -1);

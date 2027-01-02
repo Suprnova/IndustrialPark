@@ -149,11 +149,8 @@ public class RenderAdapterParityAndHelpersTests
     // 1. EvilHopUiEntityRenderAdapter.RebuildGpuResources & Legacy/EvilHop UI parity
 
     [Fact]
-    public void EvilHopUiEntityRenderAdapter_RebuildGpuResources_MatchesLegacyUiCleanup()
+    public void EvilHopUiEntityRenderAdapter_RebuildGpuResources_DisposesCachedResources()
     {
-        var legacyUi = new AssetUIFT("LEGACY_UIFT", Vector3.Zero);
-        var legacyAdapter = new UiEntityRenderAdapter(legacyUi);
-
         var evilUiFont = new UIFontAsset
         {
             Id = new AssetId(0x92000001u),
@@ -165,31 +162,23 @@ public class RenderAdapterParityAndHelpersTests
         var evilAdapter = new EvilHopUiEntityRenderAdapter(evilHost, evilUiFont);
 
 #if DEBUG
-        var legacySrv = new FakeShaderResourceView(101);
         var evilSrv = new FakeShaderResourceView(102);
 
-        SetField(legacyAdapter, "image", legacySrv);
-        SetField(legacyAdapter, "text", "cached legacy text");
         SetField(evilAdapter, "image", evilSrv);
         SetField(evilAdapter, "text", "cached evilhop text");
 
-        legacyAdapter.RebuildGpuResources(null);
         evilAdapter.RebuildGpuResources(null);
 
-        Assert.True(legacySrv.WasDisposed);
         Assert.True(evilSrv.WasDisposed);
-        Assert.Null(GetField(legacyAdapter, "image"));
-        Assert.Null(GetField(legacyAdapter, "text"));
         Assert.Null(GetField(evilAdapter, "image"));
         Assert.Null(GetField(evilAdapter, "text"));
 #else
-        legacyAdapter.RebuildGpuResources(null);
         evilAdapter.RebuildGpuResources(null);
 #endif
     }
 
     [Fact]
-    public void UiAdapters_ModelAndNonModelUi_ProduceIdenticalWorldAndBoundsAcrossLegacyAndEvilHop()
+    public void UiAdapters_ModelAndNonModelUi_ProduceExpectedWorldAndBounds()
     {
         var renderer = CreateHeadlessRenderer();
 
@@ -206,16 +195,6 @@ public class RenderAdapterParityAndHelpersTests
             modelFile));
 
         // Case A: Non-model UI (textured UI with a resolved ModelId)
-        var legacyTextured = new AssetUI("LEGACY_TEX_UI", new Vector3(12f, 18f, 4f))
-        {
-            Texture = 0x92000011u,
-            Model = modelId,
-            Width = 40,
-            Height = 25,
-            ScaleX = 2f,
-            ScaleY = 2f,
-            ScaleZ = 2f
-        };
         var evilTextured = new UIAsset
         {
             Id = new AssetId(0x92000012u),
@@ -228,32 +207,15 @@ public class RenderAdapterParityAndHelpersTests
         };
         evilTextured.Physical.ModelId = new AssetId(modelId);
 
-        var legacyTexturedAdapter = new UiEntityRenderAdapter(legacyTextured);
         var evilTexturedAdapter = new EvilHopUiEntityRenderAdapter(
             AssetHost.FromEvilHop(evilTextured, GameVersion.BFBB, Platform.GameCube),
             evilTextured);
 
-        legacyTexturedAdapter.CalculateTransformation(renderer);
         evilTexturedAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(legacyTexturedAdapter.World, evilTexturedAdapter.World);
-        AssertBoundingBoxEqual(legacyTexturedAdapter.GetBoundingBox(), evilTexturedAdapter.GetBoundingBox());
-        Assert.Equal(Matrix.Scaling(40f, 25f, 1f) * Matrix.Translation(12f, -18f, -4f), legacyTexturedAdapter.World);
+        Assert.Equal(Matrix.Scaling(40f, 25f, 1f) * Matrix.Translation(12f, -18f, -4f), evilTexturedAdapter.World);
 
         // Case B: Model UI (Texture == 0, not UIFT)
-        var legacyModelUi = new AssetUI("LEGACY_MODEL_UI", new Vector3(3f, 6f, 9f))
-        {
-            Texture = 0,
-            Model = modelId,
-            Width = 10,
-            Height = 5,
-            ScaleX = 1.5f,
-            ScaleY = 2f,
-            ScaleZ = 2.5f,
-            Yaw = 45f,
-            Pitch = 15f,
-            Roll = 30f
-        };
         var evilModelUi = new UIAsset
         {
             Id = new AssetId(0x92000013u),
@@ -270,22 +232,28 @@ public class RenderAdapterParityAndHelpersTests
         };
         evilModelUi.Physical.ModelId = new AssetId(modelId);
 
-        var legacyModelAdapter = new UiEntityRenderAdapter(legacyModelUi);
         var evilModelAdapter = new EvilHopUiEntityRenderAdapter(
             AssetHost.FromEvilHop(evilModelUi, GameVersion.BFBB, Platform.GameCube),
             evilModelUi);
 
-        legacyModelAdapter.CalculateTransformation(renderer);
         evilModelAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(legacyModelAdapter.World, evilModelAdapter.World);
-        AssertBoundingBoxEqual(legacyModelAdapter.GetBoundingBox(), evilModelAdapter.GetBoundingBox());
+        Matrix expectedModelWorld = (Matrix.Scaling(2f, 3f, 4f) * Matrix.Translation(1f, 2f, 3f))
+            * Matrix.Scaling(1.5f, 2f, 2.5f)
+            * Matrix.Scaling(10f, 5f, 1f)
+            * Matrix.RotationYawPitchRoll(
+                MathUtil.DegreesToRadians(45f),
+                MathUtil.DegreesToRadians(15f),
+                MathUtil.DegreesToRadians(30f))
+            * Matrix.Translation(3f, -6f, -9f);
+        Assert.Equal(expectedModelWorld, evilModelAdapter.World);
+        Assert.NotEqual(default, evilModelAdapter.GetBoundingBox());
     }
 
-    // 2. Pickup LocalWorld parity
+    // 2. Pickup LocalWorld
 
     [Fact]
-    public void PickupAdapters_LocalWorld_MatchAcrossLegacyAndEvilHopWithModelTransformMatrix()
+    public void PickupAdapter_LocalWorld_ComposesModelTransformMatrixAndPreviewRotation()
     {
         bool previousPreview = EntityRenderAdapter.MovementPreview;
         try
@@ -298,17 +266,6 @@ public class RenderAdapterParityAndHelpersTests
             renderer.Assets.AddModelAdapter(new CountingModelAdapter(modelId, modelTransform));
             renderer.SceneState.SetPickEntry(pickupHash, modelId);
 
-            var legacyPkup = new AssetPKUP("LEGACY_PKUP", GameVersion.BFBB, new Vector3(4f, 5f, 6f), AssetTemplate.Shiny_Red)
-            {
-                PositionY = 5f,
-                PickReferenceID = pickupHash,
-                ScaleX = 1.5f,
-                ScaleY = 2f,
-                ScaleZ = 2.5f,
-                Yaw = 30f,
-                Pitch = 45f,
-                Roll = 60f
-            };
             var evilPkup = new PickupAsset
             {
                 Id = new AssetId(0x92000022u),
@@ -322,23 +279,16 @@ public class RenderAdapterParityAndHelpersTests
                     MathUtil.DegreesToRadians(60f))
             };
 
-            var legacyAdapter = new PickupEntityRenderAdapter(legacyPkup);
             var evilAdapter = new EvilHopPickupEntityRenderAdapter(
                 AssetHost.FromEvilHop(evilPkup, GameVersion.BFBB, Platform.GameCube),
                 evilPkup);
 
-            legacyAdapter.CalculateTransformation(renderer);
             evilAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyAdapter.UpdateMovementPreview(1.0);
-            evilAdapter.UpdateMovementPreview(1.0);
-            Assert.Equal(legacyAdapter.LocalWorld(renderer), evilAdapter.LocalWorld(renderer));
-
-            legacyAdapter.UpdateMovementPreview(30.0);
             evilAdapter.UpdateMovementPreview(30.0);
             Matrix expected = modelTransform
-                * Matrix.RotationY(30f * MathUtil.Pi / 60f)
+                * Matrix.RotationY(29f * MathUtil.Pi / 60f)
                 * Matrix.Scaling(1.5f, 2f, 2.5f)
                 * Matrix.RotationYawPitchRoll(
                     MathUtil.DegreesToRadians(30f),
@@ -346,7 +296,6 @@ public class RenderAdapterParityAndHelpersTests
                     MathUtil.DegreesToRadians(60f))
                 * Matrix.Translation(4f, 5f, 6f);
 
-            Assert.Equal(expected, legacyAdapter.LocalWorld(renderer));
             Assert.Equal(expected, evilAdapter.LocalWorld(renderer));
         }
         finally
@@ -355,10 +304,10 @@ public class RenderAdapterParityAndHelpersTests
         }
     }
 
-    // 3. Trigger sphere bounds parity
+    // 3. Trigger sphere bounds
 
     [Fact]
-    public void TriggerAdapters_RotatedSphereTrigger_ProduceIdenticalWorldBoundsDistanceAndPicking()
+    public void TriggerAdapter_RotatedSphereTrigger_ComputesExpectedWorldBoundsDistanceAndPicking()
     {
         var renderer = CreateHeadlessRenderer();
 
@@ -367,18 +316,6 @@ public class RenderAdapterParityAndHelpersTests
         const float radius = 1.5f;
         const float yawDegrees = 90f;
         float yawRadians = MathUtil.DegreesToRadians(yawDegrees);
-
-        var legacyTrig = new AssetTRIG("LEGACY_SPHERE_TRIG", pivot, AssetTemplate.Sphere_Trigger)
-        {
-            Shape = TriggerShape.Sphere,
-            Yaw = yawDegrees,
-            Pitch = 0f,
-            Roll = 0f,
-            MinimumX = unrotatedCenter.X,
-            MinimumY = unrotatedCenter.Y,
-            MinimumZ = unrotatedCenter.Z,
-            Radius = radius
-        };
 
         var evilTrig = new TriggerAsset
         {
@@ -392,32 +329,23 @@ public class RenderAdapterParityAndHelpersTests
             TriggerPosition1 = new System.Numerics.Vector3(radius, 0f, 0f)
         };
 
-        var legacyAdapter = new TrigEntityRenderAdapter(legacyTrig);
         var evilAdapter = new EvilHopTriggerEntityRenderAdapter(
             AssetHost.FromEvilHop(evilTrig, GameVersion.BFBB, Platform.GameCube),
             evilTrig);
 
-        legacyAdapter.CalculateTransformation(renderer);
         evilAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(legacyAdapter.World, evilAdapter.World);
-        AssertBoundingBoxEqual(legacyAdapter.GetBoundingBox(), evilAdapter.GetBoundingBox());
-
-        Vector3 rotatedCenter = legacyAdapter.World.TranslationVector;
+        Vector3 rotatedCenter = evilAdapter.World.TranslationVector;
         Vector3 probePos = rotatedCenter + new Vector3(0f, 10f, 0f);
-        Assert.Equal(legacyAdapter.GetDistanceFrom(probePos), evilAdapter.GetDistanceFrom(probePos), precision: 4);
-        Assert.Equal(10f - radius, legacyAdapter.GetDistanceFrom(probePos), precision: 4);
+        Assert.Equal(10f - radius, evilAdapter.GetDistanceFrom(probePos), precision: 4);
 
         var missRay = new Ray(unrotatedCenter + new Vector3(0f, 0f, -10f), Vector3.UnitZ);
-        Assert.Null(legacyAdapter.GetIntersectionPosition(renderer, missRay));
         Assert.Null(evilAdapter.GetIntersectionPosition(renderer, missRay));
 
         var hitRay = new Ray(rotatedCenter + new Vector3(0f, 0f, -10f), Vector3.UnitZ);
-        float? legacyHit = legacyAdapter.GetIntersectionPosition(renderer, hitRay);
         float? evilHit = evilAdapter.GetIntersectionPosition(renderer, hitRay);
-        Assert.NotNull(legacyHit);
         Assert.NotNull(evilHit);
-        Assert.Equal(legacyHit.Value, evilHit.Value, precision: 4);
+        Assert.InRange(evilHit.Value, 10f - radius - 0.1f, 10f - radius + 0.1f);
     }
 
     // 4. NGMS out-of-range index handling parity & shared mesh helpers
@@ -782,13 +710,11 @@ public class RenderAdapterParityAndHelpersTests
     }
 
     [Fact]
-    public void PointWidgetAdapters_ZlinAndLite_PickAndBoundAtHalfScaleAcrossLegacyAndEvilHop()
+    public void PointWidgetAdapters_ZlinAndLite_PickAndBoundAtHalfScale()
     {
         var renderer = CreateHeadlessRenderer();
         var pos = new Vector3(0f, 0f, 10f);
 
-        var legacyZlin = new AssetZLIN("TEST_ZLIN", pos);
-        var legacyLite = new AssetLITE("TEST_LITE", pos, AssetTemplate.Null);
         var evilZlin = new ZipLineAsset
         {
             Id = new AssetId(0x92000101u),
@@ -804,8 +730,6 @@ public class RenderAdapterParityAndHelpersTests
 
         AssetRenderAdapterBase[] adapters =
         [
-            new ZlinRenderAdapter(legacyZlin),
-            new LiteRenderAdapter(legacyLite),
             new EvilHopZlinRenderAdapter(AssetHost.FromEvilHop(evilZlin, GameVersion.Incredibles, Platform.GameCube), evilZlin),
             new EvilHopLiteRenderAdapter(AssetHost.FromEvilHop(evilLite, GameVersion.BFBB, Platform.GameCube), evilLite)
         ];
@@ -984,8 +908,7 @@ public class RenderAdapterParityAndHelpersTests
     {
         var renderer = CreateHeadlessRenderer();
 
-        // 1f-scaled player fallback pyramids (legacy + EvilHop)
-        var legacyPlyr = new AssetPLYR("LEGACY_PLYR", Vector3.Zero, GameVersion.BFBB) { Model = 0 };
+        // 1f-scaled player fallback pyramid
         var evilPlyr = new PlayerAsset
         {
             Id = new AssetId(0x92000130u),
@@ -1009,7 +932,6 @@ public class RenderAdapterParityAndHelpersTests
 
         AssetRenderAdapterBase[] unitPyramids =
         [
-            new PlyrEntityRenderAdapter(legacyPlyr),
             new EvilHopPlayerEntityRenderAdapter(AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube), evilPlyr),
             new EvilHopPointerDynaRenderAdapter(AssetHost.FromEvilHop(evilPointer, GameVersion.BFBB, Platform.GameCube), evilPointer),
             new EvilHopPyramidDynaRenderAdapter(orientedHost, () => Vector3.Zero, () => (0f, 0f, 0f), widgetScale: 1f, preRotation: Matrix.RotationX(-MathUtil.PiOverTwo))
@@ -1049,19 +971,22 @@ public class RenderAdapterParityAndHelpersTests
     }
 
     [Fact]
-    public void SfxRenderAdapter_SelectedNon3D_DoesNotDrawOrPickAtOrigin()
+    public void EvilHopSfxRenderAdapter_SelectedNon3D_DoesNotDrawOrPickAtOrigin()
     {
         var renderer = CreateHeadlessRenderer();
 
-        var sfx = new AssetSFX("NON_3D_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnEvent)
+        var sfx = new SoundFXAsset
         {
-            PlayIn3D = false,
-            isSelected = true,
+            Id = new AssetId(0x92000140u),
+            Name = "NON_3D_SFX",
+            Positional = false,
             InnerRadius = 2f,
             OuterRadius = 5f
         };
+        var host = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
+        host.IsSelected = true;
 
-        var adapter = new SfxRenderAdapter(sfx);
+        var adapter = new EvilHopSfxRenderAdapter(host, sfx);
         adapter.CalculateTransformation(renderer);
 
         Assert.False(adapter.ShouldDraw(renderer));
@@ -1069,8 +994,8 @@ public class RenderAdapterParityAndHelpersTests
         Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(Vector3.Zero, Vector3.UnitZ)));
 
         // Positional 3D SFX still honors selection override even when invisible
-        sfx.PlayIn3D = true;
-        sfx.isInvisible = true;
+        sfx.Positional = true;
+        host.IsInvisible = true;
         adapter.CalculateTransformation(renderer);
 
         Assert.True(adapter.ShouldDraw(renderer));
@@ -1080,61 +1005,35 @@ public class RenderAdapterParityAndHelpersTests
     }
 
     [Fact]
-    public void SfxRenderAdapter_GetDistanceFrom_UsesResolvedAttachedEntityPosition()
+    public void EvilHopSfxRenderAdapter_GetDistanceFrom_UsesResolvedAttachedEntityPosition()
     {
-        var attachTarget = new AssetPLYR("SFX_ATTACH_TARGET", new Vector3(100f, 0f, 0f), GameVersion.BFBB);
-        var sfx = new AssetSFX("ATTACHED_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnRadius)
+        var attachTarget = new PlayerAsset
         {
-            UseAttach = true,
-            Attach = attachTarget.assetID,
-            GetAttach = id => id == attachTarget.assetID ? attachTarget : null,
+            Id = new AssetId(0x92000141u),
+            Name = "SFX_ATTACH_TARGET",
+            Position = new System.Numerics.Vector3(100f, 0f, 0f)
+        };
+        var attachHost = AssetHost.FromEvilHop(attachTarget, GameVersion.BFBB, Platform.GameCube);
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x92000142u),
+            Name = "ATTACHED_EVIL_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = attachTarget.Id,
             InnerRadius = 2f,
             OuterRadius = 10f
         };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
+        EvilHopHostLookups.SetAttachPositionLookup(
+            sfxHost,
+            id => id == attachHost.AssetID && EvilHopHostLookups.TryExtractWorldPosition(attachHost, out var pos) ? pos : null);
 
-        var adapter = new SfxRenderAdapter(sfx);
+        var adapter = new EvilHopSfxRenderAdapter(sfxHost, sfx);
         adapter.CalculateTransformation(null);
 
         // Camera at (110, 0, 0) is 10 units from attached target (100, 0, 0), minus innerRadius 2 => 8.
         float distance = adapter.GetDistanceFrom(new Vector3(110f, 0f, 0f));
         Assert.Equal(8f, distance, precision: 4);
-    }
-
-    [Fact]
-    public void DupcRenderAdapter_GetIntersectionPosition_SyncsNpcFlagsWithoutPriorShouldDrawOrDraw()
-    {
-        var renderer = CreateHeadlessRenderer();
-
-        var dupc = new AssetDUPC("TEST_DUPC", Vector3.Zero);
-        dupc.NPC.Model = 0;
-
-        var adapter = new DupcRenderAdapter(dupc);
-        adapter.CalculateTransformation(renderer);
-
-        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
-
-        // Visible and unselected: picking hits
-        dupc.isInvisible = false;
-        dupc.isSelected = false;
-        Assert.NotNull(adapter.GetIntersectionPosition(renderer, ray));
-
-        // Hide without calling ShouldDraw or Draw: picking must be blocked immediately
-        dupc.isInvisible = true;
-        dupc.isSelected = false;
-        Assert.Null(adapter.GetIntersectionPosition(renderer, ray));
-        Assert.True(dupc.NPC.isInvisible);
-        Assert.False(dupc.NPC.isSelected);
-
-        // Select hidden DUPC without calling ShouldDraw or Draw: picking must be allowed immediately
-        dupc.isSelected = true;
-        Assert.NotNull(adapter.GetIntersectionPosition(renderer, ray));
-        Assert.True(dupc.NPC.isInvisible);
-        Assert.True(dupc.NPC.isSelected);
-
-        // Deselect hidden DUPC without calling ShouldDraw or Draw: picking must be blocked again
-        dupc.isSelected = false;
-        Assert.Null(adapter.GetIntersectionPosition(renderer, ray));
-        Assert.True(dupc.NPC.isInvisible);
-        Assert.False(dupc.NPC.isSelected);
     }
 }

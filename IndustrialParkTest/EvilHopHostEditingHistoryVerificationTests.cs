@@ -338,7 +338,7 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
 
         // Legacy asset (also acts as existing target for the EvilHop portal's CameraId)
-        var legacyCounter = new AssetFOG("LEGACY_CNTR")
+        var legacyCounter = new AssetSIMP("LEGACY_CNTR", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
             assetID = existingTargetId,
             Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingLegacyRefId }]

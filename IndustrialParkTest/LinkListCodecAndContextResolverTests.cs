@@ -399,16 +399,16 @@ public sealed class LinkListCodecAndContextResolverTests
         Assert.Equal(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0x50000005u, IsBigEndian: false), directEvilBase);
 
         // Direct legacy assets (without AssetHost)
-        var legacyFog = new AssetFOG("LEGACY_FOG") { assetID = 0x50000007u };
-        legacyFog.SetGame(GameVersion.Incredibles);
+        var legacySimp = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x50000007u };
+        legacySimp.SetGame(GameVersion.Incredibles);
         LinkEditContext directLegacyBase = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(legacyFog, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
+            new StubTypeDescriptorContext(legacySimp, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Normal, 0x50000007u, IsBigEndian: false), directLegacyBase);
 
         // Multi-target array unwrapping
         LinkEditContext multiTargetContext = LinkEditContextResolver.ResolveLinkContext(
-            new StubTypeDescriptorContext(new object[] { legacyFog, portal }, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
+            new StubTypeDescriptorContext(new object[] { legacySimp, portal }, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),
             null);
         Assert.Equal(new LinkEditContext(GameVersion.Incredibles, LinkType.Normal, 0x50000007u, IsBigEndian: false), multiTargetContext);
 

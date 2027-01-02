@@ -178,17 +178,20 @@ namespace IndustrialParkTest
         [Fact]
         public void FrameLightingData_NormalizesDirectionalLightsAndSkipsZeroVectors()
         {
-            var lkit = new AssetLKIT("test_lkit", new byte[20], Endianness.Little)
+            var lkit = new EvilHop.Assets.LightKitAsset
             {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("test_lkit")),
+                Name = "test_lkit",
                 Lights =
-                [
-                    new LightKitLight { Type = 1, ColorRed = 0.2f, ColorGreen = 0.4f, ColorBlue = 0.6f, ColorAlpha = 0.5f },
-                    new LightKitLight { Type = 2, Direction_X = 0f, Direction_Y = 0f, Direction_Z = 0f, ColorRed = 1f, ColorGreen = 1f, ColorBlue = 1f, ColorAlpha = 1f },
-                    new LightKitLight { Type = 2, Direction_X = 3f, Direction_Y = 4f, Direction_Z = 0f, ColorRed = 0.5f, ColorGreen = 0.25f, ColorBlue = 0.75f, ColorAlpha = 1f }
-                ]
+                {
+                    new EvilHop.Assets.LightKitAsset.Light { Type = EvilHop.Assets.LightKitAsset.Light.Shape.Ambient, Color = new EvilHop.Primitives.Rgba(0.2f, 0.4f, 0.6f, 0.5f) },
+                    new EvilHop.Assets.LightKitAsset.Light { Type = EvilHop.Assets.LightKitAsset.Light.Shape.Directional, At = System.Numerics.Vector3.Zero, Color = new EvilHop.Primitives.Rgba(1f, 1f, 1f, 1f) },
+                    new EvilHop.Assets.LightKitAsset.Light { Type = EvilHop.Assets.LightKitAsset.Light.Shape.Directional, At = new System.Numerics.Vector3(3f, 4f, 0f), Color = new EvilHop.Primitives.Rgba(0.5f, 0.25f, 0.75f, 1f) }
+                }
             };
 
-            var snapshot = FrameLightingData.Create(null, false, SceneLightKitState.FromLegacy(lkit), false);
+            var state = EvilHopLkitSceneDescriptor.CreateState(lkit.Id.Value, lkit);
+            var snapshot = FrameLightingData.Create(null, false, state, false);
 
             Assert.False(snapshot.FogEnable);
             Assert.True(snapshot.HasSceneLightKit);
@@ -214,7 +217,7 @@ namespace IndustrialParkTest
             Assert.Equal(snapshot.DirectionalLights[0].Direction, frameData.DirectionalLights[0].Direction);
             Assert.Equal(snapshot.AmbientColor, frameData.AmbientColor);
 
-            var disabledSnapshot = FrameLightingData.Create(null, true, SceneLightKitState.FromLegacy(lkit), true);
+            var disabledSnapshot = FrameLightingData.Create(null, true, state, true);
             Assert.False(disabledSnapshot.FogEnable);
             Assert.True(disabledSnapshot.HasSceneLightKit);
             Assert.False(disabledSnapshot.LightingAllowed);
@@ -223,15 +226,18 @@ namespace IndustrialParkTest
         [Fact]
         public void FrameLightingData_CapsDirectionalLightsAtMax()
         {
-            var lights = Enumerable.Range(0, AssetLKIT.MAX_DIRECTIONAL_LIGHTS + 3)
-                .Select(i => new LightKitLight { Type = 2, Direction_X = 0f, Direction_Y = 0f, Direction_Z = i + 1f, ColorRed = 1f, ColorGreen = 1f, ColorBlue = 1f, ColorAlpha = 1f })
-                .ToArray();
-            var lkit = new AssetLKIT("test_lkit_max", new byte[20], Endianness.Little) { Lights = lights };
+            var lkit = new EvilHop.Assets.LightKitAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("test_lkit_max")),
+                Name = "test_lkit_max"
+            };
+            for (int i = 0; i < FogLightRenderData.MAX_DIRECTIONAL_LIGHTS + 3; i++)
+                lkit.Lights.Add(new EvilHop.Assets.LightKitAsset.Light { Type = EvilHop.Assets.LightKitAsset.Light.Shape.Directional, At = new System.Numerics.Vector3(0f, 0f, i + 1f), Color = new EvilHop.Primitives.Rgba(1f, 1f, 1f, 1f) });
 
-            var snapshot = FrameLightingData.Create(null, false, SceneLightKitState.FromLegacy(lkit), false);
+            var snapshot = FrameLightingData.Create(null, false, EvilHopLkitSceneDescriptor.CreateState(lkit.Id.Value, lkit), false);
 
-            Assert.Equal(AssetLKIT.MAX_DIRECTIONAL_LIGHTS, snapshot.DirectionalLightCount);
-            for (int i = 0; i < AssetLKIT.MAX_DIRECTIONAL_LIGHTS; i++)
+            Assert.Equal(FogLightRenderData.MAX_DIRECTIONAL_LIGHTS, snapshot.DirectionalLightCount);
+            for (int i = 0; i < FogLightRenderData.MAX_DIRECTIONAL_LIGHTS; i++)
                 Assert.Equal(1f, snapshot.DirectionalLights[i].Direction.Z, 4);
         }
 
