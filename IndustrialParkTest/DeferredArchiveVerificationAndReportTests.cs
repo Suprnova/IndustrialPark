@@ -84,7 +84,7 @@ public sealed class DeferredArchiveVerificationAndReportTests
         public bool ContainsAssetInOpenArchives(uint assetID) => existing.Contains(assetID);
     }
 
-    private sealed class CountingReferenceAsset : AssetFOG
+    private sealed class CountingReferenceAsset : AssetSIMP
     {
         private readonly uint[] extraReferences;
         private readonly Action onGetHierarchy;
@@ -92,7 +92,7 @@ public sealed class DeferredArchiveVerificationAndReportTests
         public int GetHierarchyCallCount { get; private set; }
 
         public CountingReferenceAsset(string assetName, uint[] extraReferences = null, Action onGetHierarchy = null)
-            : base(assetName)
+            : base(assetName, SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
             this.extraReferences = extraReferences ?? [];
             this.onGetHierarchy = onGetHierarchy;

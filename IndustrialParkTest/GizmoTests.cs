@@ -1,3 +1,4 @@
+using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
@@ -5,6 +6,15 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using Xunit;
+using EvilAssetId = EvilHop.Common.AssetId;
+using EvilCameraAsset = EvilHop.Assets.FollowCameraAsset;
+using EvilMarkerAsset = EvilHop.Assets.MarkerAsset;
+using EvilSfxAsset = EvilHop.Assets.SoundFXAsset;
+using EvilTeleportDynamicAsset = EvilHop.Assets.TeleportDynamicAsset;
+using EvilTriggerAsset = EvilHop.Assets.TriggerAsset;
+using EvilUiAsset = EvilHop.Assets.UIAsset;
+using EvilVolumeAsset = EvilHop.Assets.VolumeAsset;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -180,17 +190,25 @@ public class GizmoTests
     [Fact]
     public void PositionLocalBoxesMode_MultiBoxGridSnap_AccumulatesDistanceOncePerMove()
     {
-        var trig1 = new AssetTRIG("trig_local_1", new Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trig1 = new EvilTriggerAsset
         {
-            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_local_1")),
+            Name = "trig_local_1",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-1f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1f, 1f, 1f)
         };
-        var trig2 = new AssetTRIG("trig_local_2", new Vector3(10f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trig2 = new EvilTriggerAsset
         {
-            MinimumX = 9f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 11f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_local_2")),
+            Name = "trig_local_2",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(10f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(9f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(11f, 1f, 1f)
         };
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig1, Platform.GameCube) };
+        var selected = new List<AssetHost> { AssetHost.FromEvilHop(trig1, GameVersion.BFBB, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -202,7 +220,7 @@ public class GizmoTests
         Assert.Equal(6, gizmos.Length);
 
         // Add second box so SaveOriginalPositionsBoxes captures both boxes
-        selected.Add(AssetHost.FromLegacy(trig2, Platform.GameCube));
+        selected.Add(AssetHost.FromEvilHop(trig2, GameVersion.BFBB, Platform.GameCube));
         manager.RefreshSelectedAssets();
 
         var xMaxGizmo = gizmos[0];
@@ -212,8 +230,8 @@ public class GizmoTests
 
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: true);
 
-        Assert.Equal(2f, (float)trig1.MaximumX, 3);
-        Assert.Equal(12f, (float)trig2.MaximumX, 3);
+        Assert.Equal(2f, trig1.TriggerPosition1.X, 3);
+        Assert.Equal(12f, trig2.TriggerPosition1.X, 3);
     }
 
     [Fact]
@@ -252,17 +270,28 @@ public class GizmoTests
     [InlineData(GizmoType.ScaleZ, 2)]
     public void ScaleBoxesMode_SingleAxisGridSnap_ResizesTrigAndVoluOncePerMove(GizmoType axis, int gizmoIndex)
     {
-        var trig = new AssetTRIG("trig_scale_box", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_scale_box")),
+            Name = "trig_scale_box",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2f, 2f, 2f)
         };
-        var volu = new AssetVOLU("volu_scale_box", Vector3.Zero, AssetTemplate.Volume_Box);
-        var vbox = (VolumeBox)volu.VolumeShape;
-        vbox.MinimumX = -4f; vbox.MinimumY = -4f; vbox.MinimumZ = -4f;
-        vbox.MaximumX = 4f; vbox.MaximumY = 4f; vbox.MaximumZ = 4f;
+        var vbox = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(-4f, -4f, -4f), Upper = new NumVector3(4f, 4f, 4f) };
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_scale_box")),
+            Name = "volu_scale_box",
+            Shape = vbox
+        };
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
+        var selected = new List<AssetHost>
+        {
+            AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube)
+        };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -298,22 +327,22 @@ public class GizmoTests
         switch (axis)
         {
             case GizmoType.ScaleX:
-                Assert.Equal(3f, (float)trig.MaximumX, 3);
-                Assert.Equal(-3f, (float)trig.MinimumX, 3);
-                Assert.Equal(5f, (float)vbox.MaximumX, 3);
-                Assert.Equal(-5f, (float)vbox.MinimumX, 3);
+                Assert.Equal(3f, trig.TriggerPosition1.X, 3);
+                Assert.Equal(-3f, trig.TriggerPosition0.X, 3);
+                Assert.Equal(5f, vbox.Upper.X, 3);
+                Assert.Equal(-5f, vbox.Lower.X, 3);
                 break;
             case GizmoType.ScaleY:
-                Assert.Equal(3f, (float)trig.MaximumY, 3);
-                Assert.Equal(-3f, (float)trig.MinimumY, 3);
-                Assert.Equal(5f, (float)vbox.MaximumY, 3);
-                Assert.Equal(-5f, (float)vbox.MinimumY, 3);
+                Assert.Equal(3f, trig.TriggerPosition1.Y, 3);
+                Assert.Equal(-3f, trig.TriggerPosition0.Y, 3);
+                Assert.Equal(5f, vbox.Upper.Y, 3);
+                Assert.Equal(-5f, vbox.Lower.Y, 3);
                 break;
             case GizmoType.ScaleZ:
-                Assert.Equal(3f, (float)trig.MaximumZ, 3);
-                Assert.Equal(-3f, (float)trig.MinimumZ, 3);
-                Assert.Equal(5f, (float)vbox.MaximumZ, 3);
-                Assert.Equal(-5f, (float)vbox.MinimumZ, 3);
+                Assert.Equal(3f, trig.TriggerPosition1.Z, 3);
+                Assert.Equal(-3f, trig.TriggerPosition0.Z, 3);
+                Assert.Equal(5f, vbox.Upper.Z, 3);
+                Assert.Equal(-5f, vbox.Lower.Z, 3);
                 break;
         }
     }
@@ -324,10 +353,14 @@ public class GizmoTests
         var cameraPos = new Vector3(10f, 0f, -16f);
 
         // Case 1: Box -> Sphere -> Box without calling RefreshSelectedAssets
-        var boxVolu = new AssetVOLU("volu_box_to_sphere", new Vector3(10f, 0f, 0f), AssetTemplate.Volume_Box);
-        boxVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(5f, -5f, -5f), new Vector3(15f, 5f, 5f));
+        var boxVolu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_box_to_sphere")),
+            Name = "volu_box_to_sphere",
+            Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(5f, -5f, -5f), Upper = new NumVector3(15f, 5f, 5f) }
+        };
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(boxVolu, Platform.GameCube) };
+        var selected = new List<AssetHost> { AssetHost.FromEvilHop(boxVolu, GameVersion.BFBB, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -338,20 +371,24 @@ public class GizmoTests
         Assert.Equal(10f, gizmos[3].Position.X, 3);
 
         // Box -> Sphere: scale gizmo should disappear immediately
-        boxVolu.Shape = VolumeType.Sphere;
+        boxVolu.Shape = new EvilVolumeAsset.Bound.Sphere { Center = new NumVector3(10f, 0f, 0f), Radius = 5f };
         Assert.Null(manager.UpdateActiveGizmos(cameraPos, out _));
 
         // Sphere -> Box: scale gizmo should reappear at the new VolumeBox center
-        boxVolu.Shape = VolumeType.Box;
-        boxVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(20f, -5f, -5f), new Vector3(30f, 5f, 5f));
+        boxVolu.Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(20f, -5f, -5f), Upper = new NumVector3(30f, 5f, 5f) };
 
         gizmos = manager.UpdateActiveGizmos(cameraPos, out _);
         Assert.NotNull(gizmos);
         Assert.Equal(25f, gizmos[3].Position.X, 3);
 
         // Case 2: Initially selected as Sphere -> changed to Box without calling RefreshSelectedAssets
-        var sphereVolu = new AssetVOLU("volu_sphere_to_box", new Vector3(40f, 0f, 0f), AssetTemplate.Volume_Sphere);
-        var selectedSphere = new List<AssetHost> { AssetHost.FromLegacy(sphereVolu, Platform.GameCube) };
+        var sphereVolu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_sphere_to_box")),
+            Name = "volu_sphere_to_box",
+            Shape = new EvilVolumeAsset.Bound.Sphere { Center = new NumVector3(40f, 0f, 0f), Radius = 5f }
+        };
+        var selectedSphere = new List<AssetHost> { AssetHost.FromEvilHop(sphereVolu, GameVersion.BFBB, Platform.GameCube) };
         var sphereManager = new GizmoManager(() => selectedSphere, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -359,8 +396,7 @@ public class GizmoTests
 
         Assert.Null(sphereManager.UpdateActiveGizmos(cameraPos, out _));
 
-        sphereVolu.Shape = VolumeType.Box;
-        sphereVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(35f, -5f, -5f), new Vector3(45f, 5f, 5f));
+        sphereVolu.Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(35f, -5f, -5f), Upper = new NumVector3(45f, 5f, 5f) };
 
         gizmos = sphereManager.UpdateActiveGizmos(cameraPos, out _);
         Assert.NotNull(gizmos);
@@ -541,13 +577,16 @@ public class GizmoTests
     [InlineData(false)]
     public void RotationCameraMode_LocalAndWorldAxis_RotatesCameraOrientation(bool localAxis)
     {
-        var cam = new AssetCAM("cam_rot_only", Vector3.Zero, AssetTemplate.Null)
+        var cam = new EvilCameraAsset
         {
-            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
-            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+            Id = new EvilAssetId(BKDRHash.Calculate("cam_rot_only")),
+            Name = "cam_rot_only",
+            Position = NumVector3.Zero,
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
         };
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(cam, Platform.GameCube) };
+        var selected = new List<AssetHost> { AssetHost.FromEvilHop(cam, GameVersion.BFBB, Platform.GameCube) };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
@@ -565,13 +604,22 @@ public class GizmoTests
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 45, deltaY: 0, grid: false);
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 45, deltaY: 0, grid: true);
 
-        // Rotating +Z by +90 deg around +Y maps Forward to +X (or -X depending on handedness, matching ApplyRotation)
-        var referenceCam = new AssetCAM("cam_ref", Vector3.Zero, AssetTemplate.Null);
-        referenceCam.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+        var referenceCam = new EvilCameraAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("cam_ref")),
+            Name = "cam_ref",
+            Position = NumVector3.Zero,
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
+        };
+        var refAdapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(
+            AssetHost.FromEvilHop(referenceCam, GameVersion.BFBB, Platform.GameCube));
+        refAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
 
-        Assert.Equal((float)referenceCam.NormalizedForwardX, (float)cam.NormalizedForwardX, 3);
-        Assert.Equal((float)referenceCam.NormalizedForwardY, (float)cam.NormalizedForwardY, 3);
-        Assert.Equal((float)referenceCam.NormalizedForwardZ, (float)cam.NormalizedForwardZ, 3);
+        Assert.Equal(referenceCam.Forward.X, cam.Forward.X, 3);
+        Assert.Equal(referenceCam.Forward.Y, cam.Forward.Y, 3);
+        Assert.Equal(referenceCam.Forward.Z, cam.Forward.Z, 3);
     }
 
     [Theory]
@@ -585,13 +633,20 @@ public class GizmoTests
         {
             Yaw = 0f, Pitch = 0f, Roll = 0f
         };
-        var cam = new AssetCAM("cam_mixed_rot", Vector3.Zero, AssetTemplate.Null)
+        var cam = new EvilCameraAsset
         {
-            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
-            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+            Id = new EvilAssetId(BKDRHash.Calculate("cam_mixed_rot")),
+            Name = "cam_mixed_rot",
+            Position = NumVector3.Zero,
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
         };
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(cam, Platform.GameCube) };
+        var selected = new List<AssetHost>
+        {
+            AssetHost.FromLegacy(simp, Platform.GameCube),
+            AssetHost.FromEvilHop(cam, GameVersion.BFBB, Platform.GameCube)
+        };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Rotation,
@@ -611,12 +666,22 @@ public class GizmoTests
 
         Assert.Equal(30f, (float)simp.Yaw, 2);
 
-        var expectedCam = new AssetCAM("cam_expected", Vector3.Zero, AssetTemplate.Null);
-        expectedCam.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 30f);
+        var expectedCam = new EvilCameraAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("cam_expected")),
+            Name = "cam_expected",
+            Position = NumVector3.Zero,
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
+        };
+        var expectedAdapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(
+            AssetHost.FromEvilHop(expectedCam, GameVersion.BFBB, Platform.GameCube));
+        expectedAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 30f);
 
-        Assert.Equal((float)expectedCam.NormalizedForwardX, (float)cam.NormalizedForwardX, 3);
-        Assert.Equal((float)expectedCam.NormalizedForwardY, (float)cam.NormalizedForwardY, 3);
-        Assert.Equal((float)expectedCam.NormalizedForwardZ, (float)cam.NormalizedForwardZ, 3);
+        Assert.Equal(expectedCam.Forward.X, cam.Forward.X, 3);
+        Assert.Equal(expectedCam.Forward.Y, cam.Forward.Y, 3);
+        Assert.Equal(expectedCam.Forward.Z, cam.Forward.Z, 3);
     }
 
     [Theory]
@@ -628,17 +693,29 @@ public class GizmoTests
         {
             ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
         };
-        var trig = new AssetTRIG("trig_mixed_scale", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_mixed_scale")),
+            Name = "trig_mixed_scale",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2f, 2f, 2f)
         };
-        var volu = new AssetVOLU("volu_mixed_scale", Vector3.Zero, AssetTemplate.Volume_Box);
-        var vbox = (VolumeBox)volu.VolumeShape;
-        vbox.MinimumX = -4f; vbox.MinimumY = -4f; vbox.MinimumZ = -4f;
-        vbox.MaximumX = 4f; vbox.MaximumY = 4f; vbox.MaximumZ = 4f;
+        var vbox = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(-4f, -4f, -4f), Upper = new NumVector3(4f, 4f, 4f) };
+        var volu = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_mixed_scale")),
+            Name = "volu_mixed_scale",
+            Shape = vbox
+        };
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube), AssetHost.FromLegacy(volu, Platform.GameCube) };
+        var selected = new List<AssetHost>
+        {
+            AssetHost.FromLegacy(simp, Platform.GameCube),
+            AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(volu, GameVersion.BFBB, Platform.GameCube)
+        };
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
@@ -659,23 +736,37 @@ public class GizmoTests
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 20, deltaY: 0, grid: grid);
 
         Assert.Equal(2f, (float)simp.ScaleX, 3);
-        Assert.Equal(6f, (float)trig.MaximumX, 3);
-        Assert.Equal(-6f, (float)trig.MinimumX, 3);
-        Assert.Equal(8f, (float)vbox.MaximumX, 3);
-        Assert.Equal(-8f, (float)vbox.MinimumX, 3);
+        Assert.Equal(6f, trig.TriggerPosition1.X, 3);
+        Assert.Equal(-6f, trig.TriggerPosition0.X, 3);
+        Assert.Equal(8f, vbox.Upper.X, 3);
+        Assert.Equal(-8f, vbox.Lower.X, 3);
     }
 
     [Fact]
     public void PositionMode_AssetUI_YAxisInversionMatchesBetweenFreeAndGridSnapped()
     {
-        var uiFree = new AssetUI("ui_y_free", new Vector3(10f, 100f, 0f));
-        var uiSnapped = new AssetUI("ui_y_snapped", new Vector3(10f, 100f, 0f));
+        var uiFree = new EvilUiAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("ui_y_free")),
+            Name = "ui_y_free",
+            Position = new NumVector3(10f, 100f, 0f),
+            Scale = NumVector3.One
+        };
+        var uiSnapped = new EvilUiAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("ui_y_snapped")),
+            Name = "ui_y_snapped",
+            Position = new NumVector3(10f, 100f, 0f),
+            Scale = NumVector3.One
+        };
 
-        var freeManager = new GizmoManager(() => [AssetHost.FromLegacy(uiFree, Platform.GameCube)], Vector3.One)
+        var uiFreeHost = AssetHost.FromEvilHop(uiFree, GameVersion.BFBB, Platform.GameCube);
+        var uiSnappedHost = AssetHost.FromEvilHop(uiSnapped, GameVersion.BFBB, Platform.GameCube);
+        var freeManager = new GizmoManager(() => [uiFreeHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
-        var snappedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiSnapped, Platform.GameCube)], Vector3.One)
+        var snappedManager = new GizmoManager(() => [uiSnappedHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
         };
@@ -696,12 +787,12 @@ public class GizmoTests
         Assert.True(snappedManager.IsMovingGizmo);
 
         // Identity viewProjection maps +Y to +NDC Y => deltaY = -10 gives positive projection (+10 * 0.1 = +1.0)
-        // AssetUI inverts Y so both free and snapped must move from 100 -> 99
+        // UIAsset inverts Y so both free and snapped must move from 100 -> 99
         freeManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: false);
         snappedManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: true);
 
-        Assert.Equal(99f, (float)uiFree.PositionY, 3);
-        Assert.Equal(99f, (float)uiSnapped.PositionY, 3);
+        Assert.Equal(99f, uiFree.Position.Y, 3);
+        Assert.Equal(99f, uiSnapped.Position.Y, 3);
     }
 
     [Fact]
@@ -753,47 +844,32 @@ public class GizmoTests
     [Fact]
     public void DragScopedDependentCollection_CapturesAttachedSfxAndMarkerTeleportsOncePerDrag()
     {
-        var simp = new AssetSIMP("simp_attach_target", Vector3.Zero, AssetTemplate.Null);
-        var marker = new AssetMRKR("mrkr_teleport_target", new Vector3(5f, 0f, 0f));
-        var unrelated = new AssetSIMP("simp_unrelated", new Vector3(20f, 0f, 0f), AssetTemplate.Null);
+        var simpHost = AssetHost.FromLegacy(new AssetSIMP("simp_attach_target", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var markerHost = WaveCTestFixtures.CreateMarkerHost("mrkr_teleport_target", new Vector3(5f, 0f, 0f));
+        var unrelatedHost = AssetHost.FromLegacy(new AssetSIMP("simp_unrelated", new Vector3(20f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
 
-        var attachedSfx = new AssetSFX("sfx_attached", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            UseAttach = true,
-            Attach = simp.assetID
-        };
-        var detachedSfx = new AssetSFX("sfx_detached", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            UseAttach = false,
-            Attach = simp.assetID
-        };
-        var otherAttachedSfx = new AssetSFX("sfx_other", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            UseAttach = true,
-            Attach = unrelated.assetID
-        };
-        var markerTeleport = new DynaGObjectTeleport("tele_marker", marker.assetID);
-        var nonMarkerTeleport = new DynaGObjectTeleport("tele_non_marker", simp.assetID);
+        var attachedSfxHost = WaveCTestFixtures.CreateSoundFxHost("sfx_attached", Vector3.Zero, playFromEntity: true, attachId: simpHost.AssetID);
+        var detachedSfxHost = WaveCTestFixtures.CreateSoundFxHost("sfx_detached", Vector3.Zero, playFromEntity: false, attachId: simpHost.AssetID);
+        var otherAttachedSfxHost = WaveCTestFixtures.CreateSoundFxHost("sfx_other", Vector3.Zero, playFromEntity: true, attachId: unrelatedHost.AssetID);
+        var markerTeleportHost = WaveCTestFixtures.CreateTeleportHost("tele_marker", markerHost.AssetID);
+        var nonMarkerTeleportHost = WaveCTestFixtures.CreateTeleportHost("tele_non_marker", simpHost.AssetID);
 
-        var archiveAssets = new List<Asset>
+        var archiveHosts = new List<AssetHost>
         {
-            simp, marker, unrelated, attachedSfx, detachedSfx, otherAttachedSfx, markerTeleport, nonMarkerTeleport
+            simpHost, markerHost, unrelatedHost, attachedSfxHost, detachedSfxHost, otherAttachedSfxHost, markerTeleportHost, nonMarkerTeleportHost
         };
 
         int collectCalls = 0;
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(marker, Platform.GameCube) };
+        var selected = new List<AssetHost> { simpHost, markerHost };
         var manager = new GizmoManager(
             () => selected,
             Vector3.One,
             (movedIDs, movedMarkerIDs, destination) =>
             {
                 collectCalls++;
-                var legacyDest = new List<Asset>();
-                // Also verify null archive asset sequence is safely ignored
-                GizmoTransformMath.CollectReferencedTransformAssets(null, movedIDs, movedMarkerIDs, legacyDest);
-                GizmoTransformMath.CollectReferencedTransformAssets(archiveAssets, movedIDs, movedMarkerIDs, legacyDest);
-                foreach (var dep in legacyDest)
-                    destination.Add(AssetHost.FromLegacy(dep, Platform.GameCube, dep.alignment));
+                // Also verify null archive host sequence is safely ignored
+                GizmoTransformMath.CollectReferencedTransformHosts(null, movedIDs, movedMarkerIDs, destination);
+                GizmoTransformMath.CollectReferencedTransformHosts(archiveHosts, movedIDs, movedMarkerIDs, destination);
             })
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -806,11 +882,11 @@ public class GizmoTests
         Assert.True(manager.IsMovingGizmo);
         Assert.Equal(1, collectCalls);
         Assert.Equal(2, manager.DragDependentHosts.Count);
-        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, attachedSfx));
-        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, markerTeleport));
-        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, detachedSfx));
-        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, otherAttachedSfx));
-        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h.LegacyAsset, nonMarkerTeleport));
+        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h, attachedSfxHost));
+        Assert.Contains(manager.DragDependentHosts, h => ReferenceEquals(h, markerTeleportHost));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h, detachedSfxHost));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h, otherAttachedSfxHost));
+        Assert.DoesNotContain(manager.DragDependentHosts, h => ReferenceEquals(h, nonMarkerTeleportHost));
 
         // Multiple mouse moves must not re-scan archive assets
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 5, deltaY: 0, grid: false);
@@ -826,13 +902,9 @@ public class GizmoTests
     [Fact]
     public void HiddenAndMultiSelectPositionLocal_GetSelectableGizmosEmptyAndTrySelectIgnored()
     {
-        var trig = new AssetTRIG("trig_vis_1", Vector3.Zero, AssetTemplate.Box_Trigger)
-        {
-            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
-        };
+        var trigHost = WaveCTestFixtures.CreateTriggerHost("trig_vis_1", EvilTriggerAsset.Shape.Box, Vector3.Zero);
         var simp = new AssetSIMP("simp_vis_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(trig, Platform.GameCube) };
+        var selected = new List<AssetHost> { trigHost };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
         {
@@ -905,13 +977,19 @@ public class GizmoTests
         {
             ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
         };
-        var trig = new AssetTRIG("trig_scale_all_parity", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trig = new EvilTriggerAsset
         {
-            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
-            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_scale_all_parity")),
+            Name = "trig_scale_all_parity",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-2f, -2f, -2f),
+            TriggerPosition1 = new NumVector3(2f, 2f, 2f)
         };
 
-        var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube)], Vector3.One)
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
+        var trigHost = AssetHost.FromEvilHop(trig, GameVersion.BFBB, Platform.GameCube);
+        var manager = new GizmoManager(() => [simpHost, trigHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Scale
         };
@@ -931,23 +1009,23 @@ public class GizmoTests
         Assert.Equal(expected, (float)simp.ScaleX, 3);
         Assert.Equal(expected, (float)simp.ScaleY, 3);
         Assert.Equal(expected, (float)simp.ScaleZ, 3);
-        Assert.Equal(expected, (float)trig.MaximumX, 3);
-        Assert.Equal(-expected, (float)trig.MinimumX, 3);
-        Assert.Equal(expected, (float)trig.MaximumY, 3);
-        Assert.Equal(-expected, (float)trig.MinimumY, 3);
-        Assert.Equal(expected, (float)trig.MaximumZ, 3);
-        Assert.Equal(-expected, (float)trig.MinimumZ, 3);
+        Assert.Equal(expected, trig.TriggerPosition1.X, 3);
+        Assert.Equal(-expected, trig.TriggerPosition0.X, 3);
+        Assert.Equal(expected, trig.TriggerPosition1.Y, 3);
+        Assert.Equal(-expected, trig.TriggerPosition0.Y, 3);
+        Assert.Equal(expected, trig.TriggerPosition1.Z, 3);
+        Assert.Equal(-expected, trig.TriggerPosition0.Z, 3);
 
         // Extreme positive drag must remain finite and positive (no Infinity/NaN)
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10_000_000, deltaY: 0, grid: false);
         Assert.True(float.IsFinite((float)simp.ScaleX) && (float)simp.ScaleX > 0f);
-        Assert.True(float.IsFinite((float)trig.MaximumX) && (float)trig.MaximumX > 0f);
-        Assert.True(float.IsFinite((float)trig.MinimumX) && (float)trig.MinimumX < 0f);
+        Assert.True(float.IsFinite(trig.TriggerPosition1.X) && trig.TriggerPosition1.X > 0f);
+        Assert.True(float.IsFinite(trig.TriggerPosition0.X) && trig.TriggerPosition0.X < 0f);
 
         // Extreme negative drag must remain finite and strictly positive (no underflow to 0 or NaN)
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: -20_000_000, deltaY: 0, grid: false);
         Assert.True(float.IsFinite((float)simp.ScaleX) && (float)simp.ScaleX > 0f);
-        Assert.True(float.IsFinite((float)trig.MaximumX) && (float)trig.MaximumX > (float)trig.MinimumX);
+        Assert.True(float.IsFinite(trig.TriggerPosition1.X) && trig.TriggerPosition1.X > trig.TriggerPosition0.X);
 
         // Direct ComputeScaleAllFactor NaN guard
         Assert.Equal(1f, GizmoTransformEngine.ComputeScaleAllFactor(float.NaN));
@@ -1006,20 +1084,26 @@ public class GizmoTests
         posManager.FinishGizmoMovement();
 
         // 2. Box scale drag on two distinct Box trigger hosts sharing the same AssetID
-        var trigA = new AssetTRIG("dup_trig_a", Vector3.Zero, AssetTemplate.Box_Trigger)
+        var trigA = new EvilTriggerAsset
         {
-            assetID = sharedId,
-            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(sharedId),
+            Name = "dup_trig_a",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = NumVector3.Zero,
+            TriggerPosition0 = new NumVector3(-1f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(1f, 1f, 1f)
         };
-        var trigB = new AssetTRIG("dup_trig_b", new Vector3(100f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trigB = new EvilTriggerAsset
         {
-            assetID = sharedId,
-            MinimumX = 99f, MinimumY = -1f, MinimumZ = -1f,
-            MaximumX = 101f, MaximumY = 1f, MaximumZ = 1f
+            Id = new EvilAssetId(sharedId),
+            Name = "dup_trig_b",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(100f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(99f, -1f, -1f),
+            TriggerPosition1 = new NumVector3(101f, 1f, 1f)
         };
-        var trigHostA = AssetHost.FromLegacy(trigA, Platform.GameCube);
-        var trigHostB = AssetHost.FromLegacy(trigB, Platform.GameCube);
+        var trigHostA = AssetHost.FromEvilHop(trigA, GameVersion.BFBB, Platform.GameCube);
+        var trigHostB = AssetHost.FromEvilHop(trigB, GameVersion.BFBB, Platform.GameCube);
 
         var scaleManager = new GizmoManager(() => [trigHostA, trigHostB], Vector3.One)
         {
@@ -1032,29 +1116,33 @@ public class GizmoTests
 
         scaleManager.MouseMoveGizmos(Matrix.Identity, deltaX: 400, deltaY: 0, grid: false);
         float expectedHalf = MathF.Exp(1f);
-        Assert.Equal(expectedHalf, (float)trigA.MaximumX, 3);
-        Assert.Equal(-expectedHalf, (float)trigA.MinimumX, 3);
-        Assert.Equal(100f + expectedHalf, (float)trigB.MaximumX, 3);
-        Assert.Equal(100f - expectedHalf, (float)trigB.MinimumX, 3);
+        Assert.Equal(expectedHalf, trigA.TriggerPosition1.X, 3);
+        Assert.Equal(-expectedHalf, trigA.TriggerPosition0.X, 3);
+        Assert.Equal(100f + expectedHalf, trigB.TriggerPosition1.X, 3);
+        Assert.Equal(100f - expectedHalf, trigB.TriggerPosition0.X, 3);
         scaleManager.FinishGizmoMovement();
 
         // 3. Camera rotation drag on two distinct Camera hosts sharing the same AssetID
-        var camA = new AssetCAM("dup_cam_a", Vector3.Zero, AssetTemplate.Null)
+        var camA = new EvilCameraAsset
         {
-            assetID = sharedId,
-            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
-            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
-            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+            Id = new EvilAssetId(sharedId),
+            Name = "dup_cam_a",
+            Position = NumVector3.Zero,
+            Forward = NumVector3.UnitZ,
+            Up = NumVector3.UnitY,
+            Left = NumVector3.UnitX
         };
-        var camB = new AssetCAM("dup_cam_b", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
+        var camB = new EvilCameraAsset
         {
-            assetID = sharedId,
-            NormalizedForwardX = 1f, NormalizedForwardY = 0f, NormalizedForwardZ = 0f,
-            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
-            NormalizedLeftX = 0f, NormalizedLeftY = 0f, NormalizedLeftZ = -1f
+            Id = new EvilAssetId(sharedId),
+            Name = "dup_cam_b",
+            Position = new NumVector3(10f, 0f, 0f),
+            Forward = NumVector3.UnitX,
+            Up = NumVector3.UnitY,
+            Left = -NumVector3.UnitZ
         };
-        var camHostA = AssetHost.FromLegacy(camA, Platform.GameCube);
-        var camHostB = AssetHost.FromLegacy(camB, Platform.GameCube);
+        var camHostA = AssetHost.FromEvilHop(camA, GameVersion.BFBB, Platform.GameCube);
+        var camHostB = AssetHost.FromEvilHop(camB, GameVersion.BFBB, Platform.GameCube);
 
         var rotManager = new GizmoManager(() => [camHostA, camHostB], Vector3.One)
         {
@@ -1069,41 +1157,60 @@ public class GizmoTests
 
         rotManager.MouseMoveGizmos(Matrix.Identity, deltaX: 90, deltaY: 0, grid: false);
 
-        var expectedCamA = new AssetCAM("ref_cam_a", Vector3.Zero, AssetTemplate.Null);
-        expectedCamA.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
-        var expectedCamB = new AssetCAM("ref_cam_b", Vector3.Zero, AssetTemplate.Null);
-        expectedCamB.ApplyRotation(Vector3.UnitX, Vector3.UnitY, Vector3.UnitY, 90f);
+        var expectedCamA = new EvilCameraAsset { Id = new EvilAssetId(BKDRHash.Calculate("ref_cam_a")), Name = "ref_cam_a", Forward = NumVector3.UnitZ, Up = NumVector3.UnitY, Left = NumVector3.UnitX };
+        DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(AssetHost.FromEvilHop(expectedCamA, GameVersion.BFBB, Platform.GameCube))
+            .ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+        var expectedCamB = new EvilCameraAsset { Id = new EvilAssetId(BKDRHash.Calculate("ref_cam_b")), Name = "ref_cam_b", Forward = NumVector3.UnitX, Up = NumVector3.UnitY, Left = -NumVector3.UnitZ };
+        DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(AssetHost.FromEvilHop(expectedCamB, GameVersion.BFBB, Platform.GameCube))
+            .ApplyCameraRotation(Vector3.UnitX, Vector3.UnitY, Vector3.UnitY, 90f);
 
-        Assert.Equal((float)expectedCamA.NormalizedForwardX, (float)camA.NormalizedForwardX, 3);
-        Assert.Equal((float)expectedCamA.NormalizedForwardZ, (float)camA.NormalizedForwardZ, 3);
-        Assert.Equal((float)expectedCamB.NormalizedForwardX, (float)camB.NormalizedForwardX, 3);
-        Assert.Equal((float)expectedCamB.NormalizedForwardZ, (float)camB.NormalizedForwardZ, 3);
+        Assert.Equal(expectedCamA.Forward.X, camA.Forward.X, 3);
+        Assert.Equal(expectedCamA.Forward.Z, camA.Forward.Z, 3);
+        Assert.Equal(expectedCamB.Forward.X, camB.Forward.X, 3);
+        Assert.Equal(expectedCamB.Forward.Z, camB.Forward.Z, 3);
         rotManager.FinishGizmoMovement();
     }
 
     [Fact]
     public void PositionMode_BoxAssets_GridSnapPreservesThicknessAndMidpointAlignment()
     {
-        var trigThin = new AssetTRIG("trig_snap_thin", new Vector3(0.1f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trigThin = new EvilTriggerAsset
         {
-            MinimumX = -0.1f, MinimumY = -0.2f, MinimumZ = -0.2f,
-            MaximumX = 0.3f, MaximumY = 0.2f, MaximumZ = 0.2f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_snap_thin")),
+            Name = "trig_snap_thin",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(0.1f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(-0.1f, -0.2f, -0.2f),
+            TriggerPosition1 = new NumVector3(0.3f, 0.2f, 0.2f)
         };
-        var trigOffset = new AssetTRIG("trig_snap_offset", new Vector3(0.3f, 0f, 0f), AssetTemplate.Box_Trigger)
+        var trigOffset = new EvilTriggerAsset
         {
-            MinimumX = 0f, MinimumY = -0.5f, MinimumZ = -0.5f,
-            MaximumX = 1.0f, MaximumY = 0.5f, MaximumZ = 0.5f
+            Id = new EvilAssetId(BKDRHash.Calculate("trig_snap_offset")),
+            Name = "trig_snap_offset",
+            Kind = EvilTriggerAsset.Shape.Box,
+            Position = new NumVector3(0.3f, 0f, 0f),
+            TriggerPosition0 = new NumVector3(0f, -0.5f, -0.5f),
+            TriggerPosition1 = new NumVector3(1.0f, 0.5f, 0.5f)
         };
-        var voluThin = new AssetVOLU("volu_snap_thin", new Vector3(5.2f, 0f, 0f), AssetTemplate.Volume_Box);
-        var vbox = (VolumeBox)voluThin.VolumeShape;
-        vbox.SetPositions(5.0f, -0.2f, -0.2f, 5.4f, 0.2f, 0.2f);
+        var vbox = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(5.0f, -0.2f, -0.2f), Upper = new NumVector3(5.4f, 0.2f, 0.2f) };
+        var voluThin = new EvilVolumeAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("volu_snap_thin")),
+            Name = "volu_snap_thin",
+            Shape = vbox
+        };
 
         const float trigThinWidth = 0.4f;
         const float trigOffsetWidth = 1.0f;
         const float trigOffsetMidpointDelta = 0.2f; // midpoint (0.5) - position (0.3)
         const float voluThinWidth = 0.4f;
 
-        var selected = new List<AssetHost> { AssetHost.FromLegacy(trigThin, Platform.GameCube), AssetHost.FromLegacy(trigOffset, Platform.GameCube), AssetHost.FromLegacy(voluThin, Platform.GameCube) };
+        var selected = new List<AssetHost>
+        {
+            AssetHost.FromEvilHop(trigThin, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(trigOffset, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(voluThin, GameVersion.BFBB, Platform.GameCube)
+        };
         var manager = new GizmoManager(() => selected, new Vector3(2f, 2f, 2f))
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -1123,23 +1230,22 @@ public class GizmoTests
         // voluThin: 5.2 + 1.0 = 6.2 -> snaps to 6.0 (delta +0.8) => [5.8, 6.2]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: true);
 
-        Assert.Equal(2.0f, (float)trigThin.PositionX, 3);
-        Assert.Equal(1.8f, (float)trigThin.MinimumX, 3);
-        Assert.Equal(2.2f, (float)trigThin.MaximumX, 3);
-        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
-        Assert.Equal((float)trigThin.PositionX, ((float)trigThin.MinimumX + (float)trigThin.MaximumX) * 0.5f, 3);
+        Assert.Equal(2.0f, trigThin.Position.X, 3);
+        Assert.Equal(1.8f, trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(2.2f, trigThin.TriggerPosition1.X, 3);
+        Assert.Equal(trigThinWidth, trigThin.TriggerPosition1.X - trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(trigThin.Position.X, (trigThin.TriggerPosition0.X + trigThin.TriggerPosition1.X) * 0.5f, 3);
 
-        Assert.Equal(2.0f, (float)trigOffset.PositionX, 3);
-        Assert.Equal(1.7f, (float)trigOffset.MinimumX, 3);
-        Assert.Equal(2.7f, (float)trigOffset.MaximumX, 3);
-        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
-        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+        Assert.Equal(2.0f, trigOffset.Position.X, 3);
+        Assert.Equal(1.7f, trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(2.7f, trigOffset.TriggerPosition1.X, 3);
+        Assert.Equal(trigOffsetWidth, trigOffset.TriggerPosition1.X - trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(trigOffsetMidpointDelta, (trigOffset.TriggerPosition0.X + trigOffset.TriggerPosition1.X) * 0.5f - trigOffset.Position.X, 3);
 
-        Assert.Equal(6.0f, (float)voluThin.PositionX, 3);
-        Assert.Equal(5.8f, (float)vbox.MinimumX, 3);
-        Assert.Equal(6.2f, (float)vbox.MaximumX, 3);
-        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
-        Assert.Equal((float)voluThin.PositionX, ((float)vbox.MinimumX + (float)vbox.MaximumX) * 0.5f, 3);
+        Assert.Equal(6.0f, (vbox.Lower.X + vbox.Upper.X) * 0.5f, 3);
+        Assert.Equal(5.8f, vbox.Lower.X, 3);
+        Assert.Equal(6.2f, vbox.Upper.X, 3);
+        Assert.Equal(voluThinWidth, vbox.Upper.X - vbox.Lower.X, 3);
 
         // Move 2 (repeated move, grid: true): deltaX = 20 => total +3.0
         // trigThin: 0.1 + 3.0 = 3.1 -> snaps to 4.0 (delta +3.9) => [3.8, 4.2]
@@ -1147,55 +1253,54 @@ public class GizmoTests
         // voluThin: 5.2 + 3.0 = 8.2 -> snaps to 8.0 (delta +2.8) => [7.8, 8.2]
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 20, deltaY: 0, grid: true);
 
-        Assert.Equal(4.0f, (float)trigThin.PositionX, 3);
-        Assert.Equal(3.8f, (float)trigThin.MinimumX, 3);
-        Assert.Equal(4.2f, (float)trigThin.MaximumX, 3);
-        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
-        Assert.Equal((float)trigThin.PositionX, ((float)trigThin.MinimumX + (float)trigThin.MaximumX) * 0.5f, 3);
+        Assert.Equal(4.0f, trigThin.Position.X, 3);
+        Assert.Equal(3.8f, trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(4.2f, trigThin.TriggerPosition1.X, 3);
+        Assert.Equal(trigThinWidth, trigThin.TriggerPosition1.X - trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(trigThin.Position.X, (trigThin.TriggerPosition0.X + trigThin.TriggerPosition1.X) * 0.5f, 3);
 
-        Assert.Equal(4.0f, (float)trigOffset.PositionX, 3);
-        Assert.Equal(3.7f, (float)trigOffset.MinimumX, 3);
-        Assert.Equal(4.7f, (float)trigOffset.MaximumX, 3);
-        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
-        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+        Assert.Equal(4.0f, trigOffset.Position.X, 3);
+        Assert.Equal(3.7f, trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(4.7f, trigOffset.TriggerPosition1.X, 3);
+        Assert.Equal(trigOffsetWidth, trigOffset.TriggerPosition1.X - trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(trigOffsetMidpointDelta, (trigOffset.TriggerPosition0.X + trigOffset.TriggerPosition1.X) * 0.5f - trigOffset.Position.X, 3);
 
-        Assert.Equal(8.0f, (float)voluThin.PositionX, 3);
-        Assert.Equal(7.8f, (float)vbox.MinimumX, 3);
-        Assert.Equal(8.2f, (float)vbox.MaximumX, 3);
-        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
-        Assert.Equal((float)voluThin.PositionX, ((float)vbox.MinimumX + (float)vbox.MaximumX) * 0.5f, 3);
+        Assert.Equal(8.0f, (vbox.Lower.X + vbox.Upper.X) * 0.5f, 3);
+        Assert.Equal(7.8f, vbox.Lower.X, 3);
+        Assert.Equal(8.2f, vbox.Upper.X, 3);
+        Assert.Equal(voluThinWidth, vbox.Upper.X - vbox.Lower.X, 3);
 
         // Move 3 (mid-drag toggle grid off): evaluates exact unsnapped +3.0 offset from originals
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: false);
 
-        Assert.Equal(3.1f, (float)trigThin.PositionX, 3);
-        Assert.Equal(2.9f, (float)trigThin.MinimumX, 3);
-        Assert.Equal(3.3f, (float)trigThin.MaximumX, 3);
-        Assert.Equal(trigThinWidth, (float)trigThin.MaximumX - (float)trigThin.MinimumX, 3);
+        Assert.Equal(3.1f, trigThin.Position.X, 3);
+        Assert.Equal(2.9f, trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(3.3f, trigThin.TriggerPosition1.X, 3);
+        Assert.Equal(trigThinWidth, trigThin.TriggerPosition1.X - trigThin.TriggerPosition0.X, 3);
 
-        Assert.Equal(3.3f, (float)trigOffset.PositionX, 3);
-        Assert.Equal(3.0f, (float)trigOffset.MinimumX, 3);
-        Assert.Equal(4.0f, (float)trigOffset.MaximumX, 3);
-        Assert.Equal(trigOffsetWidth, (float)trigOffset.MaximumX - (float)trigOffset.MinimumX, 3);
-        Assert.Equal(trigOffsetMidpointDelta, ((float)trigOffset.MinimumX + (float)trigOffset.MaximumX) * 0.5f - (float)trigOffset.PositionX, 3);
+        Assert.Equal(3.3f, trigOffset.Position.X, 3);
+        Assert.Equal(3.0f, trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(4.0f, trigOffset.TriggerPosition1.X, 3);
+        Assert.Equal(trigOffsetWidth, trigOffset.TriggerPosition1.X - trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(trigOffsetMidpointDelta, (trigOffset.TriggerPosition0.X + trigOffset.TriggerPosition1.X) * 0.5f - trigOffset.Position.X, 3);
 
-        Assert.Equal(8.2f, (float)voluThin.PositionX, 3);
-        Assert.Equal(8.0f, (float)vbox.MinimumX, 3);
-        Assert.Equal(8.4f, (float)vbox.MaximumX, 3);
-        Assert.Equal(voluThinWidth, (float)vbox.MaximumX - (float)vbox.MinimumX, 3);
+        Assert.Equal(8.2f, (vbox.Lower.X + vbox.Upper.X) * 0.5f, 3);
+        Assert.Equal(8.0f, vbox.Lower.X, 3);
+        Assert.Equal(8.4f, vbox.Upper.X, 3);
+        Assert.Equal(voluThinWidth, vbox.Upper.X - vbox.Lower.X, 3);
 
         // Move 4 (mid-drag toggle grid back on): returns to exact snapped bounds without drift
         manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
 
-        Assert.Equal(4.0f, (float)trigThin.PositionX, 3);
-        Assert.Equal(3.8f, (float)trigThin.MinimumX, 3);
-        Assert.Equal(4.2f, (float)trigThin.MaximumX, 3);
-        Assert.Equal(4.0f, (float)trigOffset.PositionX, 3);
-        Assert.Equal(3.7f, (float)trigOffset.MinimumX, 3);
-        Assert.Equal(4.7f, (float)trigOffset.MaximumX, 3);
-        Assert.Equal(8.0f, (float)voluThin.PositionX, 3);
-        Assert.Equal(7.8f, (float)vbox.MinimumX, 3);
-        Assert.Equal(8.2f, (float)vbox.MaximumX, 3);
+        Assert.Equal(4.0f, trigThin.Position.X, 3);
+        Assert.Equal(3.8f, trigThin.TriggerPosition0.X, 3);
+        Assert.Equal(4.2f, trigThin.TriggerPosition1.X, 3);
+        Assert.Equal(4.0f, trigOffset.Position.X, 3);
+        Assert.Equal(3.7f, trigOffset.TriggerPosition0.X, 3);
+        Assert.Equal(4.7f, trigOffset.TriggerPosition1.X, 3);
+        Assert.Equal(8.0f, (vbox.Lower.X + vbox.Upper.X) * 0.5f, 3);
+        Assert.Equal(7.8f, vbox.Lower.X, 3);
+        Assert.Equal(8.2f, vbox.Upper.X, 3);
 
         manager.FinishGizmoMovement();
     }
@@ -1203,15 +1308,29 @@ public class GizmoTests
     [Fact]
     public void PositionLocalMode_AssetUI_InvertsYDisplacementAcrossFreeGridAndRotatedCases()
     {
-        // Case 1 & 2: Unrotated AssetUI in PositionLocal mode for both grid: false and grid: true
-        var uiFree = new AssetUI("ui_local_y_free", new Vector3(10f, 100f, 0f));
-        var uiSnapped = new AssetUI("ui_local_y_snapped", new Vector3(10f, 100f, 0f));
+        // Case 1 & 2: Unrotated UIAsset in PositionLocal mode for both grid: false and grid: true
+        var uiFree = new EvilUiAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("ui_local_y_free")),
+            Name = "ui_local_y_free",
+            Position = new NumVector3(10f, 100f, 0f),
+            Scale = NumVector3.One
+        };
+        var uiSnapped = new EvilUiAsset
+        {
+            Id = new EvilAssetId(BKDRHash.Calculate("ui_local_y_snapped")),
+            Name = "ui_local_y_snapped",
+            Position = new NumVector3(10f, 100f, 0f),
+            Scale = NumVector3.One
+        };
 
-        var freeManager = new GizmoManager(() => [AssetHost.FromLegacy(uiFree, Platform.GameCube)], Vector3.One)
+        var uiFreeHost = AssetHost.FromEvilHop(uiFree, GameVersion.BFBB, Platform.GameCube);
+        var uiSnappedHost = AssetHost.FromEvilHop(uiSnapped, GameVersion.BFBB, Platform.GameCube);
+        var freeManager = new GizmoManager(() => [uiFreeHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
-        var snappedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiSnapped, Platform.GameCube)], Vector3.One)
+        var snappedManager = new GizmoManager(() => [uiSnappedHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -1232,26 +1351,31 @@ public class GizmoTests
         Assert.True(snappedManager.IsMovingGizmo);
 
         // Identity viewProjection maps +Y to +NDC Y => deltaY = -10 gives positive projection (+10 * 0.1 = +1.0)
-        // AssetUI inverts Y so both free and snapped must move from 100 -> 99 while X and Z stay unchanged
+        // UIAsset inverts Y so both free and snapped must move from 100 -> 99 while X and Z stay unchanged
         freeManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: false);
         snappedManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: true);
 
-        Assert.Equal(10f, (float)uiFree.PositionX, 3);
-        Assert.Equal(99f, (float)uiFree.PositionY, 3);
-        Assert.Equal(0f, (float)uiFree.PositionZ, 3);
-        Assert.Equal(10f, (float)uiSnapped.PositionX, 3);
-        Assert.Equal(99f, (float)uiSnapped.PositionY, 3);
-        Assert.Equal(0f, (float)uiSnapped.PositionZ, 3);
+        Assert.Equal(10f, uiFree.Position.X, 3);
+        Assert.Equal(99f, uiFree.Position.Y, 3);
+        Assert.Equal(0f, uiFree.Position.Z, 3);
+        Assert.Equal(10f, uiSnapped.Position.X, 3);
+        Assert.Equal(99f, uiSnapped.Position.Y, 3);
+        Assert.Equal(0f, uiSnapped.Position.Z, 3);
 
         freeManager.FinishGizmoMovement();
         snappedManager.FinishGizmoMovement();
 
-        // Case 3: Rotated AssetUI (Roll = 45 deg) so local Y has both X and Y world components
-        var uiRotated = new AssetUI("ui_local_y_rotated", new Vector3(10f, 100f, 5f))
+        // Case 3: Rotated UIAsset (Roll = 45 deg) so local Y has both X and Y world components
+        var uiRotated = new EvilUiAsset
         {
-            Roll = 45f
+            Id = new EvilAssetId(BKDRHash.Calculate("ui_local_y_rotated")),
+            Name = "ui_local_y_rotated",
+            Position = new NumVector3(10f, 100f, 5f),
+            Angle = new NumVector3(0f, 0f, MathUtil.DegreesToRadians(45f)),
+            Scale = NumVector3.One
         };
-        var rotatedManager = new GizmoManager(() => [AssetHost.FromLegacy(uiRotated, Platform.GameCube)], Vector3.One)
+        var uiRotatedHost = AssetHost.FromEvilHop(uiRotated, GameVersion.BFBB, Platform.GameCube);
+        var rotatedManager = new GizmoManager(() => [uiRotatedHost], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
         };
@@ -1273,15 +1397,15 @@ public class GizmoTests
 
         // Free move: offset = +1.0 => X and Z follow +localYAxis, Y moves opposite to world +Y (-localYAxis.Y)
         rotatedManager.MouseMoveGizmos(rotatedViewProjection, deltaX: 0, deltaY: -10, grid: false);
-        Assert.Equal(10f + localYAxis.X, (float)uiRotated.PositionX, 3);
-        Assert.Equal(100f - localYAxis.Y, (float)uiRotated.PositionY, 3);
-        Assert.Equal(5f + localYAxis.Z, (float)uiRotated.PositionZ, 3);
+        Assert.Equal(10f + localYAxis.X, uiRotated.Position.X, 3);
+        Assert.Equal(100f - localYAxis.Y, uiRotated.Position.Y, 3);
+        Assert.Equal(5f + localYAxis.Z, uiRotated.Position.Z, 3);
 
         // Snapped move: additional deltaY = -10 => total offset = +2.0 (snapped)
         rotatedManager.MouseMoveGizmos(rotatedViewProjection, deltaX: 0, deltaY: -10, grid: true);
-        Assert.Equal(10f + localYAxis.X * 2f, (float)uiRotated.PositionX, 3);
-        Assert.Equal(100f - localYAxis.Y * 2f, (float)uiRotated.PositionY, 3);
-        Assert.Equal(5f + localYAxis.Z * 2f, (float)uiRotated.PositionZ, 3);
+        Assert.Equal(10f + localYAxis.X * 2f, uiRotated.Position.X, 3);
+        Assert.Equal(100f - localYAxis.Y * 2f, uiRotated.Position.Y, 3);
+        Assert.Equal(5f + localYAxis.Z * 2f, uiRotated.Position.Z, 3);
 
         rotatedManager.FinishGizmoMovement();
     }

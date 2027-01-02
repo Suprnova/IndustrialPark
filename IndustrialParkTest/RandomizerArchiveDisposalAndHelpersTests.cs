@@ -832,18 +832,6 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(pointerHost, out var nonEntityPointerPos));
         Assert.Equal(default, nonEntityPointerPos);
 
-        var legacyPlatHost = AssetHost.FromLegacy(
-            new AssetPLAT("LEGACY_PLAT_POS", new Vector3(1f, 2f, 3f), AssetTemplate.Null),
-            Platform.GameCube);
-        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacyPlatHost, out var legacyPlatPos));
-        Assert.Equal(default, legacyPlatPos);
-
-        var legacyVilHost = AssetHost.FromLegacy(
-            new AssetVIL("LEGACY_VIL_POS", new Vector3(4f, 5f, 6f), 0u, 0u),
-            Platform.GameCube);
-        Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacyVilHost, out var legacyVilPos));
-        Assert.Equal(default, legacyVilPos);
-
         var legacySimpHost = AssetHost.FromLegacy(
             new AssetSIMP("LEGACY_SIMP_POS", new Vector3(7f, 8f, 9f), AssetTemplate.Null),
             Platform.GameCube);
@@ -922,23 +910,11 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(timerHost, out var timerPos));
         Assert.Equal(default, timerPos);
 
-        var legacyMarkerHost = AssetHost.FromLegacy(
-            new AssetMRKR("LEGACY_POS_MRKR", new Vector3(13f, 14f, 15f)),
+        var legacySimpHost = AssetHost.FromLegacy(
+            new AssetSIMP("LEGACY_POS_SIMP", new Vector3(13f, 14f, 15f), AssetTemplate.Null),
             Platform.GameCube);
-        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyMarkerHost, out var legacyMarkerPos));
-        Assert.Equal(default, legacyMarkerPos);
-
-        var legacyPlatHost = AssetHost.FromLegacy(
-            new AssetPLAT("LEGACY_POS_PLAT", new Vector3(16f, 17f, 18f), AssetTemplate.Null),
-            Platform.GameCube);
-        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyPlatHost, out var legacyPlatPos));
-        Assert.Equal(default, legacyPlatPos);
-
-        var legacyVilHost = AssetHost.FromLegacy(
-            new AssetVIL("LEGACY_POS_VIL", new Vector3(19f, 20f, 21f), 0u, 0u),
-            Platform.GameCube);
-        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacyVilHost, out var legacyVilPos));
-        Assert.Equal(default, legacyVilPos);
+        Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacySimpHost, out var legacySimpPos));
+        Assert.Equal(default, legacySimpPos);
     }
 
     private static OpenedArchiveSnapshot CaptureOpenSnapshot(RandomizableArchive archive) =>

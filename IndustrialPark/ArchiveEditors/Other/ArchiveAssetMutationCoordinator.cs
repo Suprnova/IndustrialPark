@@ -17,8 +17,6 @@ public static class ArchiveAssetMutationCoordinator
     {
         if (host == null)
             return false;
-        if (host.LegacyAsset is AssetSFX { PlayIn3D: false })
-            return false;
         if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
             return false;
 

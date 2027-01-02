@@ -43,36 +43,101 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bb01_scale.hip");
         var outputPath = Path.Combine(tempRoot, "bb01_scale_out.hip");
 
-        var volu = new AssetVOLU("VOLU_BOX", new SharpVector3(10f, 20f, 30f), AssetTemplate.Volume_Box);
-        var mvpt = new AssetMVPT("MVPT_01", new SharpVector3(4f, 6f, 8f), GameVersion.BFBB, AssetTemplate.MovePoint)
-        {
-            ZoneRadius = 5f,
-            ArenaRadius = 10f
-        };
-        var sfx = new AssetSFX("SFX_01", new SharpVector3(2f, 4f, 6f), GameVersion.BFBB, AssetTemplate.SFX_OnRadius)
-        {
-            InnerRadius = 3f,
-            OuterRadius = 12f
-        };
-        var boul = new AssetBOUL("BOUL_01", new SharpVector3(1f, 2f, 3f))
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f,
-            InnerRadius = 2f,
-            OuterRadius = 8f
-        };
+        var volu = CreateRawAssetFromEvilHop(
+            new VolumeAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("VOLU_BOX")),
+                Name = "VOLU_BOX",
+                Shape = new VolumeAsset.Bound.Box
+                {
+                    Lower = new Vector3(10f, 20f, 30f),
+                    Upper = new Vector3(12f, 22f, 32f)
+                }
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Volume);
+        var mvpt = CreateRawAssetFromEvilHop(
+            new MovePointAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("MVPT_01")),
+                Name = "MVPT_01",
+                Position = new Vector3(4f, 6f, 8f),
+                ZoneRadius = 5f,
+                ArenaRadius = 10f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.MovePoint);
+        var sfx = CreateRawAssetFromEvilHop(
+            new SoundFXAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SFX_01")),
+                Name = "SFX_01",
+                Position = new Vector3(2f, 4f, 6f),
+                InnerRadius = 3f,
+                OuterRadius = 12f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.SoundFX);
+        var boul = CreateRawAssetFromEvilHop(
+            new BoulderAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOUL_01")),
+                Name = "BOUL_01",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+                InnerRadius = 2f,
+                OuterRadius = 8f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Boulder);
         var sgrpHost = WaveBTestFixtures.CreateSoundGroupHost("SGRP_01", 4f, 16f, game: GameVersion.Incredibles, platform: Platform.GameCube);
         var sgrp = new AssetGeneric(sgrpHost.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube));
-        var pkup = new AssetPKUP("PKUP_01", GameVersion.BFBB, new SharpVector3(5f, 10f, 15f), AssetTemplate.Shiny_Red);
+        var pkup = CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PKUP_01")),
+                Name = "PKUP_01",
+                Position = new Vector3(5f, 10f, 15f),
+                Scale = Vector3.One,
+                PickupHash = BKDRHash.Calculate("pickup_shiny_red")
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Pickup);
         var simp = new AssetSIMP("SIMP_01", new SharpVector3(3f, 6f, 9f), AssetTemplate.Simple_Object)
         {
             ScaleX = 1f,
             ScaleY = 1f,
             ScaleZ = 1f
         };
-        var plyr = new AssetPLYR("PLYR_01", new SharpVector3(7f, 8f, 9f), GameVersion.BFBB);
-        var cam = new AssetCAM("CAM_01", new SharpVector3(10f, 20f, 30f), AssetTemplate.Camera);
+        var plyr = CreateRawAssetFromEvilHop(
+            new PlayerAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PLYR_01")),
+                Name = "PLYR_01",
+                Position = new Vector3(7f, 8f, 9f),
+                Scale = Vector3.One
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Player);
+        var cam = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("CAM_01")),
+                Name = "CAM_01",
+                Position = new Vector3(10f, 20f, 30f),
+                Forward = Vector3.UnitZ,
+                Up = Vector3.UnitY,
+                Left = Vector3.UnitX
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Camera);
         var lodt = WaveATestFixtures.CreateSyntheticLodt(
             "LODT_01",
             [
@@ -128,12 +193,12 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         // Verify ScalableAssetTypesOnArchive discovers EvilHop hosts AND legacy JSP_INFO.
         var scalableTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(archive).ToHashSet();
-        Assert.Contains(AssetType.Volume, scalableTypes);
+        // Volume and SoundGroup are Untyped in BFBB and raw-preserved as AssetGeneric after AssetVOLU/AssetSGRP retirement;
+        // EvilHop VolumeAsset/SoundGroupAsset scaling for supported games is verified in AssetTransformerTests/EvilHopScaleHandlerTests.
+        Assert.DoesNotContain(AssetType.Volume, scalableTypes);
         Assert.Contains(AssetType.MovePoint, scalableTypes);
         Assert.Contains(AssetType.SoundFX, scalableTypes);
         Assert.Contains(AssetType.Boulder, scalableTypes);
-        // SoundGroup is Untyped in BFBB and raw-preserved as AssetGeneric after AssetSGRP retirement;
-        // EvilHop SoundGroupAsset scaling for supported games (TSSM/Incredibles) is verified in EvilHopScaleHandlerTests.
         Assert.DoesNotContain(AssetType.SoundGroup, scalableTypes);
         Assert.Contains(AssetType.Pickup, scalableTypes);
         Assert.Contains(AssetType.SimpleObject, scalableTypes);
@@ -174,7 +239,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.Equal(16f, savedBoul.OuterRadius);
 
         var savedPkup = saved.OfType<PickupAsset>().Single(a => a.Id.Value == pkup.assetID);
-        Assert.Equal(new Vector3(pkup.PositionX * 2f, pkup.PositionY * 2f, pkup.PositionZ * 2f), savedPkup.Position);
+        Assert.Equal(new Vector3(10f, 20f, 30f), savedPkup.Position);
 
         var savedSimp = saved.OfType<SimpleObjectAsset>().Single(a => a.Id.Value == simp.assetID);
         Assert.Equal(new Vector3(6f, 12f, 18f), savedSimp.Position);
@@ -197,12 +262,10 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var savedFly = saved.OfType<FlyAsset>().Single(a => a.Id.Value == fly.assetID);
         Assert.Equal(new Vector3(2f, 4f, 6f), savedFly.Keys[0].Position);
 
-        // Verify Volume scaled and SoundGroup (Untyped in BFBB, raw-preserved after AssetSGRP retirement) round-tripped too.
+        // Verify Volume and SoundGroup (both Untyped in BFBB, raw-preserved after AssetVOLU/AssetSGRP retirement) round-tripped intact.
         var reopened = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 101);
-        var savedVolu = Assert.IsType<AssetVOLU>(reopened.GetHost(volu.assetID).LegacyAsset);
-        Assert.Equal(20f, (float)savedVolu.PositionX);
-        Assert.Equal(40f, (float)savedVolu.PositionY);
-        Assert.Equal(60f, (float)savedVolu.PositionZ);
+        var savedVolu = Assert.IsType<AssetGeneric>(reopened.GetHost(volu.assetID).LegacyAsset);
+        Assert.Equal(volu.Data, savedVolu.Data);
         var savedSgrp = Assert.IsType<AssetGeneric>(reopened.GetHost(sgrp.assetID).LegacyAsset);
         Assert.Equal(sgrp.Data, savedSgrp.Data);
 
@@ -226,10 +289,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         {
             Model = modl.assetID
         };
-        var vil = new AssetVIL("VIL_BAKE", new SharpVector3(4f, 5f, 6f), AssetTemplate.Fodder, 0)
+        var vilModel = new VillainAsset
         {
-            Model = minf.assetID
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("VIL_BAKE")),
+            Name = "VIL_BAKE",
+            Position = new Vector3(4f, 5f, 6f),
+            Scale = Vector3.One
         };
+        vilModel.Physical.ModelId = new EvilHop.Common.AssetId(minf.assetID);
+        var vil = CreateRawAssetFromEvilHop(vilModel, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
 
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [modl, minf, simp, vil]);
         var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 102);
@@ -266,8 +334,12 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
     public void Randomize_And_RandomizePoliceStation_WithSetScale_ScaleEvilHopCommittedHosts()
     {
         var path1 = Path.Combine(tempRoot, "bb01_rando_scale.hip");
-        var pkup1 = new AssetPKUP("PKUP_A", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red);
-        var pkup2 = new AssetPKUP("PKUP_B", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f), AssetTemplate.Shiny_Yellow);
+        var pkup1 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PKUP_A")), Name = "PKUP_A", Position = new Vector3(1f, 2f, 3f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_shiny_red") },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
+        var pkup2 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PKUP_B")), Name = "PKUP_B", Position = new Vector3(4f, 5f, 6f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_shiny_yellow") },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
         var simp = new AssetSIMP("SIMP_A", new SharpVector3(10f, 10f, 10f), AssetTemplate.Simple_Object);
         WriteSyntheticHip(path1, GameVersion.BFBB, Platform.GameCube, [pkup1, pkup2, simp]);
 
@@ -363,8 +435,12 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         // 2. TSSM ShuffleFloatingBlocks -> SetDeltaToDriven moves driven entity without promoting unrelated legacy hosts.
         var tssmPath = Path.Combine(tempRoot, "fb01.hip");
         uint fbModelId = BKDRHash.Calculate("fb_platform");
-        var plat1 = new AssetPLAT("PLAT_1", new SharpVector3(0f, 0f, 0f), AssetTemplate.Platform) { Model = fbModelId };
-        var plat2 = new AssetPLAT("PLAT_2", new SharpVector3(100f, 0f, 0f), AssetTemplate.Platform) { Model = fbModelId };
+        var plat1Model = new PlatformAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PLAT_1")), Name = "PLAT_1", Position = Vector3.Zero, Scale = Vector3.One };
+        plat1Model.Physical.ModelId = new EvilHop.Common.AssetId(fbModelId);
+        var plat1 = CreateRawAssetFromEvilHop(plat1Model, GameVersion.TSSM, Platform.GameCube, AssetType.Platform);
+        var plat2Model = new PlatformAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PLAT_2")), Name = "PLAT_2", Position = new Vector3(100f, 0f, 0f), Scale = Vector3.One };
+        plat2Model.Physical.ModelId = new EvilHop.Common.AssetId(fbModelId);
+        var plat2 = CreateRawAssetFromEvilHop(plat2Model, GameVersion.TSSM, Platform.GameCube, AssetType.Platform);
         var drivenSimp = new AssetSIMP("DRIVEN_SIMP", new SharpVector3(10f, 5f, 0f), AssetTemplate.Simple_Object)
         {
             Links =
@@ -459,18 +535,20 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Dispatcher);
-        var b302Vil = new AssetVIL("BOSS_NPC", new SharpVector3(), AssetTemplate.Fodder, 0)
+        var b302VilModel = new VillainAsset
         {
-            Links =
-            [
-                new LegacyLink(GameVersion.BFBB)
-                {
-                    EventReceiveBFBB = BFBBEvent.SceneBegin,
-                    EventSendBFBB = BFBBEvent.Preload,
-                    TargetAsset = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER")
-                }
-            ]
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS_NPC")),
+            Name = "BOSS_NPC",
+            Position = Vector3.Zero,
+            Scale = Vector3.One
         };
+        b302VilModel.Links.Add(new EvilLink
+        {
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Preload,
+            DestinationAssetId = new EvilHop.Common.AssetId(BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER"))
+        });
+        var b302Vil = CreateRawAssetFromEvilHop(b302VilModel, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
         var b302Csnm = CreateCsnm("BOSS3_TRANSITION_CSNMANAGER", GameVersion.BFBB,
             new LegacyLink(GameVersion.BFBB)
             {
@@ -765,11 +843,12 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             DestinationAssetId = new EvilHop.Common.AssetId(0xF70F6FEEu),
         });
         var gl03Dyna = CreateRawAssetFromEvilHop(gl03DynaModel, GameVersion.BFBB, Platform.GameCube, AssetType.Dynamic);
-        var gl03Pkup1 = new AssetPKUP("GL03_PKUP_TARGET", GameVersion.BFBB, new SharpVector3(1f, 2f, 3f), AssetTemplate.Shiny_Red)
-        {
-            assetID = 0xF70F6FEEu
-        };
-        var gl03Pkup2 = new AssetPKUP("GL03_PKUP_OTHER", GameVersion.BFBB, new SharpVector3(4f, 5f, 6f), AssetTemplate.Shiny_Yellow);
+        var gl03Pkup1 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(0xF70F6FEEu), Name = "GL03_PKUP_TARGET", Position = new Vector3(1f, 2f, 3f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_shiny_red") },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
+        var gl03Pkup2 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("GL03_PKUP_OTHER")), Name = "GL03_PKUP_OTHER", Position = new Vector3(4f, 5f, 6f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_shiny_yellow") },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
         WriteSyntheticHip(gl03Path, GameVersion.BFBB, Platform.GameCube, [gl03Dyna, gl03Pkup1, gl03Pkup2]);
         var gl03 = OpenRandomizable(gl03Path, GameVersion.BFBB, Platform.GameCube, 91);
         gl03.CommitAssetHost(gl03.GetAssetHost(0x0B48E8ACu));
@@ -785,9 +864,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         // 5. ShuffleCameras skipping EvilHop BusStop-targeted camera
         var camPath = Path.Combine(tempRoot, "cams.hip");
-        var busCam = new AssetCAM("BUS_CAM", new SharpVector3(999f, 999f, 999f), AssetTemplate.Camera);
-        var freeCam1 = new AssetCAM("FREE_CAM_1", new SharpVector3(1f, 2f, 3f), AssetTemplate.Camera);
-        var freeCam2 = new AssetCAM("FREE_CAM_2", new SharpVector3(10f, 20f, 30f), AssetTemplate.Camera);
+        var busCam = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("BUS_CAM")), Name = "BUS_CAM", Position = new Vector3(999f, 999f, 999f), Forward = Vector3.UnitZ, Up = Vector3.UnitY, Left = Vector3.UnitX },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var freeCam1 = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("FREE_CAM_1")), Name = "FREE_CAM_1", Position = new Vector3(1f, 2f, 3f), Forward = Vector3.UnitZ, Up = Vector3.UnitY, Left = Vector3.UnitX },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
+        var freeCam2 = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("FREE_CAM_2")), Name = "FREE_CAM_2", Position = new Vector3(10f, 20f, 30f), Forward = Vector3.UnitZ, Up = Vector3.UnitY, Left = Vector3.UnitX },
+            GameVersion.BFBB, Platform.GameCube, AssetType.Camera);
         var busStop = CreateRawAssetFromEvilHop(
             new BusStopDynamicAsset
             {

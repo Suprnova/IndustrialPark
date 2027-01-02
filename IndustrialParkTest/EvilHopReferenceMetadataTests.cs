@@ -402,14 +402,6 @@ public sealed class EvilHopReferenceMetadataTests
             AssetReferencePropertyGrid.ReferenceState.RequiredZero,
             AssetReferencePropertyGrid.ResolveReferenceState(tpikModelProp, tpikEntry.ModelId, [nameof(PickupTypesAsset.Entry.ModelId)], [tpikEntry]));
 
-        // Legacy AssetTRIG.Model == 0 -> Normal (must never inherit EntityAsset.Model's [ValidReferenceRequired])
-        PropertyDescriptor legacyTrigModelProp = TypeDescriptor.GetProperties(typeof(AssetTRIG))[nameof(AssetTRIG.Model)];
-        Assert.NotNull(legacyTrigModelProp);
-        Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(legacyTrigModelProp, legacyTrigModelProp.Attributes));
-        Assert.Equal(
-            AssetReferencePropertyGrid.ReferenceState.Normal,
-            AssetReferencePropertyGrid.ResolveReferenceState(legacyTrigModelProp, new AssetID(0u), [nameof(AssetTRIG.Model)], []));
-
         // AssetReferenceStateCache matches ResolveReferenceState
         var cache = new AssetReferenceStateCache((id, required) =>
             required && id == 0 ? AssetReferencePropertyGrid.ReferenceState.RequiredZero :
@@ -572,18 +564,6 @@ public sealed class EvilHopReferenceMetadataTests
         Assert.Equal(
             AssetReferencePropertyGrid.ReferenceState.RequiredZero,
             AssetReferencePropertyGrid.ResolveReferenceState(wrappedModelProp, tpikEntry.ModelId, [nameof(PickupTypesAsset.Entry.ModelId)], [tpikEntry]));
-
-        // Preserved legacy AssetTRIG.Model behavior when wrapped with DynamicTypeDescriptor.Create
-        var legacyTrig = new AssetTRIG("WRAP_LEGACY_TRIG", new SharpDX.Vector3(), AssetTemplate.Box_Trigger);
-        PropertyDescriptor wrappedLegacyTrigModelProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(legacyTrig))[nameof(AssetTRIG.Model)];
-        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedLegacyTrigModelProp);
-        Assert.Equal(typeof(AssetTRIG), AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedLegacyTrigModelProp));
-        Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(wrappedLegacyTrigModelProp, wrappedLegacyTrigModelProp.Attributes));
-        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedLegacyTrigModelProp));
-        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedLegacyTrigModelProp));
-        Assert.Equal(
-            AssetReferencePropertyGrid.ReferenceState.Normal,
-            AssetReferencePropertyGrid.ResolveReferenceState(wrappedLegacyTrigModelProp, new AssetID(0u), [nameof(AssetTRIG.Model)], [legacyTrig]));
     }
 
     [Fact]

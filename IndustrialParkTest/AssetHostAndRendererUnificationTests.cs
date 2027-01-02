@@ -265,7 +265,7 @@ public sealed class AssetHostAndRendererUnificationTests
         var evilHost = AssetHost.FromEvilHop(evilTimer, GameVersion.BFBB, Platform.GameCube);
         archive.AddNewAssetHost(evilHost, 0);
 
-        var legacyMrkr = new AssetMRKR("CTX_LEGACY_MRKR", Vector3.Zero);
+        var legacyMrkr = new AssetSIMP("CTX_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
         legacyMrkr.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyMrkr, Platform.GameCube);
         archive.AddNewAssetHost(legacyHost, 0);
@@ -356,10 +356,6 @@ public sealed class AssetHostAndRendererUnificationTests
 
         var context = new StubArchiveContext(mvptEntryHost, mvptRadiusHost);
 
-        var legacyVil = new AssetVIL("LEGACY_VIL", Vector3.Zero, 0u, mvptEntryHost.AssetID);
-        legacyVil.SetGame(GameVersion.BFBB);
-        var legacyVilAdapter = new VilEntityRenderAdapter(legacyVil, archiveContext: context);
-
         var evilVil = new VillainAsset
         {
             Id = new AssetId(BKDRHash.Calculate("EVIL_VIL")),
@@ -371,12 +367,6 @@ public sealed class AssetHostAndRendererUnificationTests
         var evilVilAdapter = EvilHopEntityRenderAdapter.Create(evilVilHost, evilVil, archiveContext: context);
 
         using var _ = UseMovementPreview(true);
-        legacyVilAdapter.CalculateTransformation(null);
-        legacyVilAdapter.UpdateMovementPreview(1.0); // frame counter -> 0 => cos(0)=1, sin(0)=0
-        var legacyPos = legacyVilAdapter.LocalWorld().TranslationVector;
-        Assert.Equal(110f, legacyPos.X, precision: 3);
-        Assert.Equal(5f, legacyPos.Y, precision: 3);
-        Assert.Equal(200f, legacyPos.Z, precision: 3);
 
         evilVilAdapter.CalculateTransformation(null);
         evilVilAdapter.UpdateMovementPreview(1.0);
@@ -532,9 +522,7 @@ public sealed class AssetHostAndRendererUnificationTests
         };
         var evilHostB = AssetHost.FromEvilHop(evilMarkerB, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyMarkerA = new AssetMRKR("MRKR_A", new Vector3(1f, 2f, 3f));
-        legacyMarkerA.SetGame(GameVersion.BFBB);
-        var legacyHostA = AssetHost.FromLegacy(legacyMarkerA, Platform.GameCube);
+        var legacyHostA = WaveCTestFixtures.CreateMarkerHost("MRKR_A", new Vector3(1f, 2f, 3f));
 
         var nonMarker = AssetHost.FromEvilHop(
             new TimerAsset { Id = new AssetId(BKDRHash.Calculate("NOT_A_MARKER")), Name = "NOT_A_MARKER" },
@@ -559,7 +547,7 @@ public sealed class AssetHostAndRendererUnificationTests
             new MarkerAsset { Id = new AssetId(BKDRHash.Calculate("DEL_EVIL_MRKR")), Name = "DEL_EVIL_MRKR" },
             GameVersion.BFBB,
             Platform.GameCube);
-        var legacyMarker = new AssetMRKR("DEL_LEGACY_MRKR", Vector3.Zero);
+        var legacyMarker = new AssetSIMP("DEL_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
         legacyMarker.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyMarker, Platform.GameCube);
 

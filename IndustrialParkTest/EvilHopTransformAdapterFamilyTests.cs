@@ -129,42 +129,6 @@ public class EvilHopTransformAdapterFamilyTests
             return true;
         });
 
-        // 2. Legacy AssetMRKR
-        const uint legacyMarkerId = 0x71000021u;
-        var legacyMarker = new AssetMRKR("CACHED_WRITE_LEGACY_MRKR", new Vector3(4f, 5f, 6f))
-        {
-            assetID = legacyMarkerId
-        };
-        var legacyMarkerHost = AssetHost.FromLegacy(legacyMarker, Platform.GameCube);
-
-        var legacyTeleport = new TeleportDynamicAsset
-        {
-            Id = new AssetId(0x71000022u),
-            Name = "CACHED_WRITE_LEGACY_TELE",
-            MarkerId = new AssetId(legacyMarkerId)
-        };
-        var legacyTeleportHost = CreateEvilHopHost(legacyTeleport);
-
-        int legacyHostLookups = 0;
-        int legacyPosLookups = 0;
-        int legacyPosWrites = 0;
-
-        EvilHopHostLookups.SetMarkerHostLookup(legacyTeleportHost, id =>
-        {
-            legacyHostLookups++;
-            return id == legacyMarkerId ? legacyMarkerHost : null;
-        });
-        EvilHopHostLookups.SetMarkerPositionLookup(legacyTeleportHost, _ =>
-        {
-            legacyPosLookups++;
-            return new NumVector3(legacyMarker.PositionX, legacyMarker.PositionY, legacyMarker.PositionZ);
-        });
-        EvilHopHostLookups.SetMarkerPositionWriter(legacyTeleportHost, (_, _) =>
-        {
-            legacyPosWrites++;
-            return true;
-        });
-
         try
         {
             var evilAdapter = EvilHopAssetTransformAdapter.Create(evilTeleportHost);
@@ -179,28 +143,10 @@ public class EvilHopTransformAdapterFamilyTests
             Assert.Equal(1, evilHostLookups);
             Assert.Equal(0, evilPosLookups);
             Assert.Equal(0, evilPosWrites);
-
-            var legacyAdapter = EvilHopAssetTransformAdapter.Create(legacyTeleportHost);
-            Assert.NotNull(legacyAdapter);
-            Assert.Equal(new Vector3(4f, 5f, 6f), legacyAdapter.Position);
-            Assert.False(legacyMarkerHost.IsInvisible);
-            Assert.False(legacyMarker.isInvisible);
-
-            legacyAdapter.Position = new Vector3(40f, 50f, 60f);
-            Assert.Equal(40f, (float)legacyMarker.PositionX, 4);
-            Assert.Equal(50f, (float)legacyMarker.PositionY, 4);
-            Assert.Equal(60f, (float)legacyMarker.PositionZ, 4);
-            Assert.Equal(new Vector3(40f, 50f, 60f), legacyAdapter.Position);
-            Assert.True(legacyMarkerHost.IsInvisible);
-            Assert.True(legacyMarker.isInvisible);
-            Assert.Equal(1, legacyHostLookups);
-            Assert.Equal(0, legacyPosLookups);
-            Assert.Equal(0, legacyPosWrites);
         }
         finally
         {
             EvilHopHostLookups.Clear(evilTeleportHost);
-            EvilHopHostLookups.Clear(legacyTeleportHost);
         }
     }
 
@@ -528,7 +474,7 @@ public class EvilHopTransformAdapterFamilyTests
     {
         // Unsupported and non-EvilHop hosts return null
         Assert.Null(EvilHopAssetTransformAdapter.Create(null));
-        Assert.Null(EvilHopAssetTransformAdapter.Create(AssetHost.FromLegacy(new AssetMRKR("LEGACY", Vector3.Zero), Platform.GameCube)));
+        Assert.Null(EvilHopAssetTransformAdapter.Create(AssetHost.FromLegacy(new AssetSIMP("LEGACY", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube)));
         Assert.Null(EvilHopAssetTransformAdapter.Create(CreateEvilHopHost(new SoundGroupAsset { Id = new AssetId(0x73000099u), Name = "UNSUPPORTED_SGRP" })));
 
         // 1. EntityAsset (SimpleObjectAsset) + UIAsset + UIFontAsset + TriggerAsset

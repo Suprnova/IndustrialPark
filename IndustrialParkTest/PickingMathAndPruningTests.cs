@@ -226,61 +226,85 @@ public class PickingMathAndPruningTests
         // Orthographic UI pick ray matching SharpRenderer.OrthoOffCenterRH(0, 640, -480, 0, -FarPlane, FarPlane)
         var pickRay = new Ray(new Vector3(150f, -150f, farPlane), new Vector3(0f, 0f, -1f));
 
-        // 1. AssetUI at PositionZ = 10f (ray distance = 110f, previously rejected by FarPlane + 1f = 101f)
-        var uiFar = new AssetUI("ui_z10", new Vector3(100f, 100f, 10f))
+        // 1. UIAsset at PositionZ = 10f (ray distance = 110f, previously rejected by FarPlane + 1f = 101f)
+        var uiFar = new EvilHop.Assets.UIAsset
         {
-            assetID = 10,
-            Texture = 1,
+            Id = new EvilHop.Common.AssetId(10),
+            Name = "ui_z10",
+            Position = new System.Numerics.Vector3(100f, 100f, 10f),
+            Scale = System.Numerics.Vector3.One,
+            TextureId = new EvilHop.Common.AssetId(1),
             Width = 100,
             Height = 100,
         };
-        var uiFarAdapter = new UiEntityRenderAdapter(uiFar, assetRenderer);
+        var uiFarHost = AssetHost.FromEvilHop(uiFar, GameVersion.BFBB, Platform.GameCube);
+        var uiFarAdapter = new EvilHopUiEntityRenderAdapter(uiFarHost, uiFar, assetRenderer);
         uiFarAdapter.CalculateTransformation(sharpRenderer);
         assetRenderer.AddRenderAdapter(uiFarAdapter, uiFarAdapter);
 
-        Assert.Same(uiFar, assetRenderer.GetClickedAsset(sharpRenderer, pickRay, selectionFilter: null));
+        Assert.True(assetRenderer.TryGetClickedHost(sharpRenderer, pickRay, selectionFilter: null, out uint clickedId1, out AssetHost clickedHost1, out _));
+        Assert.Equal(10u, clickedId1);
+        Assert.Same(uiFarHost, clickedHost1);
 
-        // 2. Overlapping AssetUI at PositionZ = 1f (ray distance = 101f, previously rejected by < 101f)
-        var uiNear = new AssetUI("ui_z1", new Vector3(100f, 100f, 1f))
+        // 2. Overlapping UIAsset at PositionZ = 1f (ray distance = 101f, previously rejected by < 101f)
+        var uiNear = new EvilHop.Assets.UIAsset
         {
-            assetID = 11,
-            Texture = 1,
+            Id = new EvilHop.Common.AssetId(11),
+            Name = "ui_z1",
+            Position = new System.Numerics.Vector3(100f, 100f, 1f),
+            Scale = System.Numerics.Vector3.One,
+            TextureId = new EvilHop.Common.AssetId(1),
             Width = 100,
             Height = 100,
         };
-        var uiNearAdapter = new UiEntityRenderAdapter(uiNear, assetRenderer);
+        var uiNearHost = AssetHost.FromEvilHop(uiNear, GameVersion.BFBB, Platform.GameCube);
+        var uiNearAdapter = new EvilHopUiEntityRenderAdapter(uiNearHost, uiNear, assetRenderer);
         uiNearAdapter.CalculateTransformation(sharpRenderer);
         assetRenderer.AddRenderAdapter(uiNearAdapter, uiNearAdapter);
 
-        Assert.Same(uiNear, assetRenderer.GetClickedAsset(sharpRenderer, pickRay, selectionFilter: null));
+        Assert.True(assetRenderer.TryGetClickedHost(sharpRenderer, pickRay, selectionFilter: null, out uint clickedId2, out AssetHost clickedHost2, out _));
+        Assert.Equal(11u, clickedId2);
+        Assert.Same(uiNearHost, clickedHost2);
 
-        // 3. AssetUIFT at PositionZ = 10f and PositionZ = 1f
+        // 3. UIFontAsset at PositionZ = 10f and PositionZ = 1f
         var uiftRenderer = new AssetRenderer();
         var uiftSharpRenderer = CreateHeadlessSharpRenderer(farPlane: farPlane, isDrawingUI: true, assets: uiftRenderer);
 
-        var uiftFar = new AssetUIFT("uift_z10", new Vector3(100f, 100f, 10f))
+        var uiftFar = new EvilHop.Assets.UIFontAsset
         {
-            assetID = 20,
+            Id = new EvilHop.Common.AssetId(20),
+            Name = "uift_z10",
+            Position = new System.Numerics.Vector3(100f, 100f, 10f),
+            Scale = System.Numerics.Vector3.One,
             Width = 100,
             Height = 100,
         };
-        var uiftFarAdapter = new UiEntityRenderAdapter(uiftFar, uiftRenderer);
+        var uiftFarHost = AssetHost.FromEvilHop(uiftFar, GameVersion.BFBB, Platform.GameCube);
+        var uiftFarAdapter = new EvilHopUiEntityRenderAdapter(uiftFarHost, uiftFar, uiftRenderer);
         uiftFarAdapter.CalculateTransformation(uiftSharpRenderer);
         uiftRenderer.AddRenderAdapter(uiftFarAdapter, uiftFarAdapter);
 
-        Assert.Same(uiftFar, uiftRenderer.GetClickedAsset(uiftSharpRenderer, pickRay, selectionFilter: null));
+        Assert.True(uiftRenderer.TryGetClickedHost(uiftSharpRenderer, pickRay, selectionFilter: null, out uint clickedId3, out AssetHost clickedHost3, out _));
+        Assert.Equal(20u, clickedId3);
+        Assert.Same(uiftFarHost, clickedHost3);
 
-        var uiftNear = new AssetUIFT("uift_z1", new Vector3(100f, 100f, 1f))
+        var uiftNear = new EvilHop.Assets.UIFontAsset
         {
-            assetID = 21,
+            Id = new EvilHop.Common.AssetId(21),
+            Name = "uift_z1",
+            Position = new System.Numerics.Vector3(100f, 100f, 1f),
+            Scale = System.Numerics.Vector3.One,
             Width = 100,
             Height = 100,
         };
-        var uiftNearAdapter = new UiEntityRenderAdapter(uiftNear, uiftRenderer);
+        var uiftNearHost = AssetHost.FromEvilHop(uiftNear, GameVersion.BFBB, Platform.GameCube);
+        var uiftNearAdapter = new EvilHopUiEntityRenderAdapter(uiftNearHost, uiftNear, uiftRenderer);
         uiftNearAdapter.CalculateTransformation(uiftSharpRenderer);
         uiftRenderer.AddRenderAdapter(uiftNearAdapter, uiftNearAdapter);
 
-        Assert.Same(uiftNear, uiftRenderer.GetClickedAsset(uiftSharpRenderer, pickRay, selectionFilter: null));
+        Assert.True(uiftRenderer.TryGetClickedHost(uiftSharpRenderer, pickRay, selectionFilter: null, out uint clickedId4, out AssetHost clickedHost4, out _));
+        Assert.Equal(21u, clickedId4);
+        Assert.Same(uiftNearHost, clickedHost4);
     }
 
     [Fact]

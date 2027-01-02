@@ -26,17 +26,6 @@ public sealed class ViewportCameraFramer
         defaultBoundingBoxProvider = boundingBoxProvider;
     }
 
-    public void SetPositionCamera(SharpCamera camera, AssetCAM cam)
-    {
-        ArgumentNullException.ThrowIfNull(camera);
-        ArgumentNullException.ThrowIfNull(cam);
-
-        camera.SetCameraBasis(
-            new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ),
-            new Vector3(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ),
-            new Vector3(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ));
-    }
-
     public void SetPositionFlyEntry(SharpCamera camera, FlyFrame cam)
     {
         ArgumentNullException.ThrowIfNull(camera);
@@ -52,9 +41,7 @@ public sealed class ViewportCameraFramer
     {
         ArgumentNullException.ThrowIfNull(camera);
 
-        if (asset is AssetCAM cam)
-            SetPositionCamera(camera, cam);
-        else if (asset != null)
+        if (asset != null)
             camera.FrameBoundingBox(asset.GetBoundingBox());
     }
 
@@ -67,12 +54,6 @@ public sealed class ViewportCameraFramer
 
         if (asset == null)
             return;
-
-        if (asset is AssetCAM cam)
-        {
-            SetPositionCamera(camera, cam);
-            return;
-        }
 
         var bboxProvider = boundingBoxProvider ?? defaultBoundingBoxProvider;
         if (bboxProvider != null && bboxProvider.TryGetBoundingBox(asset.assetID, out BoundingBox box))
@@ -99,12 +80,6 @@ public sealed class ViewportCameraFramer
 
         if (host == null)
             return;
-
-        if (host.LegacyAsset is AssetCAM legacyCam)
-        {
-            SetPositionCamera(camera, legacyCam);
-            return;
-        }
 
         if (host.EvilHopAsset is EvilHop.Assets.CameraAsset evilCam)
         {

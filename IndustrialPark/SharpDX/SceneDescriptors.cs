@@ -14,51 +14,6 @@ public interface ISceneDescriptor
     void OnRemoved(AssetRenderer renderer, bool isDisposing);
 }
 
-internal sealed class FogSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetFOG fog;
-
-    public FogSceneDescriptor(AssetFOG fog)
-    {
-        this.fog = fog ?? throw new ArgumentNullException(nameof(fog));
-    }
-
-    public uint AssetID => fog.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        if (fog.Links.Any(l => l.EventSendBFBB == BFBBEvent.On))
-            renderer.AddToRenderableFOGs(SceneFogState.FromLegacy(fog));
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        renderer.RemoveFromRenderableFOGs(fog.assetID);
-    }
-}
-
-internal sealed class LkitSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetLKIT lkit;
-
-    public LkitSceneDescriptor(AssetLKIT lkit)
-    {
-        this.lkit = lkit ?? throw new ArgumentNullException(nameof(lkit));
-    }
-
-    public uint AssetID => lkit.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        renderer.AddToRenderableLightKits(lkit);
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        renderer.RemoveFromRenderableLightKits(lkit);
-    }
-}
-
 internal sealed class JspInfoSceneDescriptor : ISceneDescriptor
 {
     private readonly AssetJSP_INFO jspInfo;
@@ -85,8 +40,6 @@ public static class SceneDescriptorFactory
     public static ISceneDescriptor Create(Asset asset) =>
         asset switch
         {
-            AssetFOG fog => new FogSceneDescriptor(fog),
-            AssetLKIT lkit => new LkitSceneDescriptor(lkit),
             AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
             _ => null
         };

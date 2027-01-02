@@ -609,10 +609,18 @@ public sealed class RandomizerHeadlessTests : IDisposable
         var targetPickups = new List<Asset>();
         for (int i = 0; i < 15; i++)
         {
-            targetPickups.Add(new AssetPKUP($"SCOOBY_PWR_{i:D2}", GameVersion.N100F, new Vector3(i * 2f, 1f, 3f), AssetTemplate.Null)
-            {
-                PickReferenceID = (uint)PickupReference.Shovel
-            });
+            targetPickups.Add(WaveCTestFixtures.CreateRawAssetFromEvilHop(
+                new EvilHop.Assets.PickupAsset
+                {
+                    Id = new EvilHop.Common.AssetId(new AssetID($"SCOOBY_PWR_{i:D2}")),
+                    Name = $"SCOOBY_PWR_{i:D2}",
+                    Position = new System.Numerics.Vector3(i * 2f, 1f, 3f),
+                    Scale = System.Numerics.Vector3.One,
+                    PickupHash = (uint)PickupReference.Shovel
+                },
+                GameVersion.N100F,
+                Platform.GameCube,
+                AssetType.Pickup));
         }
         WriteSyntheticHip(Path.Combine(backupDir, "w0", "w028.hip"), GameVersion.N100F, Platform.GameCube, targetPickups);
 
@@ -825,10 +833,53 @@ public sealed class RandomizerHeadlessTests : IDisposable
         [
             CreateTimerRawAsset("TEST_TIMR_01", 5.0f),
             CreateTimerRawAsset("TEST_TIMR_02", 12.0f),
-            new AssetPKUP("TEST_PKUP_01", GameVersion.BFBB, new Vector3(1f, 2f, 3f), AssetTemplate.Shiny_Red),
-            new AssetPKUP("TEST_PKUP_02", GameVersion.BFBB, new Vector3(10f, 20f, 30f), AssetTemplate.Shiny_Yellow),
-            new AssetPKUP("TEST_PKUP_03", GameVersion.BFBB, new Vector3(-5f, 4f, 15f), AssetTemplate.Shiny_Red),
-            new AssetMVPT("TEST_MVPT_01", new Vector3(0f, 1f, 0f), GameVersion.BFBB, AssetTemplate.MovePoint) { ZoneRadius = 4.0f },
+            WaveCTestFixtures.CreateRawAssetFromEvilHop(
+                new EvilHop.Assets.PickupAsset
+                {
+                    Id = new EvilHop.Common.AssetId(new AssetID("TEST_PKUP_01")),
+                    Name = "TEST_PKUP_01",
+                    Position = new System.Numerics.Vector3(1f, 2f, 3f),
+                    Scale = System.Numerics.Vector3.One,
+                    PickupHash = 0x57B279B4u
+                },
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.Pickup),
+            WaveCTestFixtures.CreateRawAssetFromEvilHop(
+                new EvilHop.Assets.PickupAsset
+                {
+                    Id = new EvilHop.Common.AssetId(new AssetID("TEST_PKUP_02")),
+                    Name = "TEST_PKUP_02",
+                    Position = new System.Numerics.Vector3(10f, 20f, 30f),
+                    Scale = System.Numerics.Vector3.One,
+                    PickupHash = 0x58B27B47u
+                },
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.Pickup),
+            WaveCTestFixtures.CreateRawAssetFromEvilHop(
+                new EvilHop.Assets.PickupAsset
+                {
+                    Id = new EvilHop.Common.AssetId(new AssetID("TEST_PKUP_03")),
+                    Name = "TEST_PKUP_03",
+                    Position = new System.Numerics.Vector3(-5f, 4f, 15f),
+                    Scale = System.Numerics.Vector3.One,
+                    PickupHash = 0x57B279B4u
+                },
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.Pickup),
+            WaveCTestFixtures.CreateRawAssetFromEvilHop(
+                new EvilHop.Assets.MovePointAsset
+                {
+                    Id = new EvilHop.Common.AssetId(new AssetID("TEST_MVPT_01")),
+                    Name = "TEST_MVPT_01",
+                    Position = new System.Numerics.Vector3(0f, 1f, 0f),
+                    ZoneRadius = 4.0f
+                },
+                GameVersion.BFBB,
+                Platform.GameCube,
+                AssetType.MovePoint),
             CreatePortalRawAsset("TEST_PORT_01", warpDestinationLevel)
         ];
     }

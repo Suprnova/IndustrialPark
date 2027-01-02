@@ -277,15 +277,7 @@ public class EntityBoundingBoxPerformanceTests
         };
         var legacyEntityAdapter = new EntityRenderAdapter(legacySimp, assetRenderer);
 
-        // 3. PlyrEntityRenderAdapter
-        var legacyPlyr = new AssetPLYR("LEGACY_PLYR", new Vector3(2f, 3f, 4f), GameVersion.BFBB)
-        {
-            assetID = 0x92000003u,
-            Model = legacyPlyrModelId
-        };
-        var legacyPlyrAdapter = new PlyrEntityRenderAdapter(legacyPlyr, assetRenderer);
-
-        // 4. EvilHopPlayerEntityRenderAdapter
+        // 3. EvilHopPlayerEntityRenderAdapter
         var evilPlyr = new PlayerAsset
         {
             Id = new AssetId(0x92000004u),
@@ -326,9 +318,6 @@ public class EntityBoundingBoxPerformanceTests
                 legacySimp.PositionX = i;
                 legacyEntityAdapter.CalculateTransformation(renderer);
 
-                legacyPlyr.PositionX = i;
-                legacyPlyrAdapter.CalculateTransformation(renderer);
-
                 evilPlyr.Position = new NumVector3(i, 3f, 4f);
                 evilPlyrAdapter.CalculateTransformation(renderer);
 
@@ -341,7 +330,6 @@ public class EntityBoundingBoxPerformanceTests
 
             Assert.Equal(1, evilEntityModel.LocalBoundsComputeCount);
             Assert.Equal(1, legacyEntityModel.LocalBoundsComputeCount);
-            Assert.Equal(1, legacyPlyrModel.LocalBoundsComputeCount);
             Assert.Equal(1, evilPlyrModel.LocalBoundsComputeCount);
             Assert.Equal(1, ringModel.LocalBoundsComputeCount);
             Assert.Equal(1, pickupPrimaryModel.LocalBoundsComputeCount);

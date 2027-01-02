@@ -260,8 +260,8 @@ public class DialogValidationTests
     [Fact]
     public void ArchiveEditorManager_BuildClipboardForHosts_SkipsHostsWithMissingArchive()
     {
-        var host1 = AssetHost.FromLegacy(new AssetTRIG("trig_1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
-        var host2 = AssetHost.FromLegacy(new AssetTRIG("trig_2", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var host1 = WaveCTestFixtures.CreateTriggerHost("trig_1");
+        var host2 = WaveCTestFixtures.CreateTriggerHost("trig_2");
         var fakeArchive = new object();
 
         // host1 resolves to null (e.g., ArchiveEditorContainingAsset returned null); host2 resolves to fakeArchive.

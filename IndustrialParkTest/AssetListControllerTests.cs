@@ -11,17 +11,11 @@ namespace IndustrialParkTest;
 
 public class AssetListControllerTests
 {
-    private static AssetTRIG CreateTrigger(string name) =>
-        new(name, Vector3.Zero, AssetTemplate.Box_Trigger);
-
-    private static AssetMRKR CreateMarker(string name) =>
-        new(name, Vector3.Zero);
-
     private static AssetHost CreateTriggerHost(string name) =>
-        AssetHost.FromLegacy(CreateTrigger(name), Platform.GameCube, 0);
+        WaveCTestFixtures.CreateTriggerHost(name);
 
     private static AssetHost CreateMarkerHost(string name) =>
-        AssetHost.FromLegacy(CreateMarker(name), Platform.GameCube, 0);
+        WaveCTestFixtures.CreateMarkerHost(name);
 
     [Fact]
     public void FilterHosts_MatchesByNameTypeAndHexIdWithoutDuplicates()
@@ -415,8 +409,8 @@ public class AssetListControllerTests
     [Fact]
     public void FilterHosts_UsesOrdinalIgnoreCaseUnderTurkishCulture()
     {
-        AssetHost triggerHost = AssetHost.FromLegacy(CreateTrigger("ITEM_TRIGGER_01"), Platform.GameCube, 0);
-        AssetHost markerHost = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER"), Platform.GameCube, 0);
+        AssetHost triggerHost = CreateTriggerHost("ITEM_TRIGGER_01");
+        AssetHost markerHost = CreateMarkerHost("SPAWN_MARKER");
         AssetHost[] all = [triggerHost, markerHost];
         var byId = all.ToDictionary(h => h.AssetID);
 
@@ -454,8 +448,8 @@ public class AssetListControllerTests
     [Fact]
     public void MatchesListedAssetIds_DetectsUnchangedAndChangedFilterSets()
     {
-        AssetHost trig = AssetHost.FromLegacy(CreateTrigger("TRIG_1"), Platform.GameCube, 0);
-        AssetHost mrkr = AssetHost.FromLegacy(CreateMarker("MRKR_1"), Platform.GameCube, 0);
+        AssetHost trig = CreateTriggerHost("TRIG_1");
+        AssetHost mrkr = CreateMarkerHost("MRKR_1");
 
         var listed = new Dictionary<uint, int>
         {
@@ -571,11 +565,11 @@ public class AssetListControllerTests
     [Fact]
     public void ComputeHostMutationDiff_AutoLayers_RespectsActiveSearchFilter()
     {
-        AssetHost listedMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER_01"), Platform.GameCube, 0);
-        AssetHost addedNameMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER_02"), Platform.GameCube, 0);
-        AssetHost addedNonMatch = AssetHost.FromLegacy(CreateTrigger("BOX_TRIGGER_01"), Platform.GameCube, 0);
-        AssetHost removedListed = AssetHost.FromLegacy(CreateMarker("SPAWN_OLD"), Platform.GameCube, 0);
-        AssetHost removedUnlisted = AssetHost.FromLegacy(CreateTrigger("UNLISTED_OLD"), Platform.GameCube, 0);
+        AssetHost listedMatch = CreateMarkerHost("SPAWN_MARKER_01");
+        AssetHost addedNameMatch = CreateMarkerHost("SPAWN_MARKER_02");
+        AssetHost addedNonMatch = CreateTriggerHost("BOX_TRIGGER_01");
+        AssetHost removedListed = CreateMarkerHost("SPAWN_OLD");
+        AssetHost removedUnlisted = CreateTriggerHost("UNLISTED_OLD");
 
         var hostsById = new Dictionary<uint, AssetHost>
         {
@@ -647,10 +641,10 @@ public class AssetListControllerTests
     [Fact]
     public void ComputeHostMutationDiff_ManualLayers_IncludesMatchingAdditionsAcrossLayersDuringSearch()
     {
-        AssetHost layer0Match = AssetHost.FromLegacy(CreateTrigger("TRIG_LAYER_0"), Platform.GameCube, 0);
-        AssetHost layer2Match = AssetHost.FromLegacy(CreateTrigger("TRIG_LAYER_2"), Platform.GameCube, 0);
-        AssetHost layer0NonMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_LAYER_0"), Platform.GameCube, 0);
-        AssetHost removedListed = AssetHost.FromLegacy(CreateTrigger("TRIG_REMOVED"), Platform.GameCube, 0);
+        AssetHost layer0Match = CreateTriggerHost("TRIG_LAYER_0");
+        AssetHost layer2Match = CreateTriggerHost("TRIG_LAYER_2");
+        AssetHost layer0NonMatch = CreateMarkerHost("SPAWN_LAYER_0");
+        AssetHost removedListed = CreateTriggerHost("TRIG_REMOVED");
 
         var hostsById = new Dictionary<uint, AssetHost>
         {
@@ -710,9 +704,9 @@ public class AssetListControllerTests
     [Fact]
     public void ResolveHostSelectionTarget_DuringActiveSearch_PreservesSearchForListedHostsAndExitsForOffListHosts()
     {
-        AssetHost trigLayer0 = AssetHost.FromLegacy(CreateTrigger("TRIG_0"), Platform.GameCube, 0);
-        AssetHost mrkrLayer2 = AssetHost.FromLegacy(CreateMarker("MRKR_2"), Platform.GameCube, 0);
-        AssetHost offListTrigLayer1 = AssetHost.FromLegacy(CreateTrigger("OFFLIST_TRIG_1"), Platform.GameCube, 0);
+        AssetHost trigLayer0 = CreateTriggerHost("TRIG_0");
+        AssetHost mrkrLayer2 = CreateMarkerHost("MRKR_2");
+        AssetHost offListTrigLayer1 = CreateTriggerHost("OFFLIST_TRIG_1");
 
         var archiveIds = new HashSet<uint> { trigLayer0.AssetID, mrkrLayer2.AssetID, offListTrigLayer1.AssetID };
         var layers = new Dictionary<uint, int>
@@ -984,9 +978,9 @@ public class AssetListControllerTests
     [Fact]
     public void ResolveHostSelectionTarget_EnforcesHostOwnershipAndNullGuards_RegardlessOfClearIfEmpty()
     {
-        AssetHost localHost = AssetHost.FromLegacy(CreateTrigger("LOCAL_OWNERSHIP_TRIG"), Platform.GameCube, 0);
-        AssetHost collidingForeignHost = AssetHost.FromLegacy(CreateTrigger("LOCAL_OWNERSHIP_TRIG"), Platform.GameCube, 0);
-        AssetHost foreignHost = AssetHost.FromLegacy(CreateMarker("FOREIGN_OWNERSHIP_MRKR"), Platform.GameCube, 0);
+        AssetHost localHost = CreateTriggerHost("LOCAL_OWNERSHIP_TRIG");
+        AssetHost collidingForeignHost = CreateTriggerHost("LOCAL_OWNERSHIP_TRIG");
+        AssetHost foreignHost = CreateMarkerHost("FOREIGN_OWNERSHIP_MRKR");
 
         Assert.Equal(localHost.AssetID, collidingForeignHost.AssetID);
         Assert.NotSame(localHost, collidingForeignHost);

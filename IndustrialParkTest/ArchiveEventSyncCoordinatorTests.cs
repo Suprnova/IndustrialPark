@@ -701,13 +701,16 @@ public class ArchiveEventSyncCoordinatorTests
             int layer = archive.AddLayer(LayerType.Default);
 
             // Initial host already present before WireArchiveSubscriptions
-            var initialLegacySfx = new AssetSFX("INIT_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var initialSfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(initialLegacySfx, layer);
-            AssetHost initialLegacySfxHost = archive.GetHost(initialLegacySfx.assetID);
+                Id = new AssetId(0x81000009u),
+                Name = "INIT_EVIL_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost initialSfxHost = archive.ImportAssetHosts([initialSfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var initialSfx = (SoundFXAsset)initialSfxHost.EvilHopAsset;
 
             var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
             var autocompleteTracker = new AssetAutocompleteTracker();
@@ -740,9 +743,9 @@ public class ArchiveEventSyncCoordinatorTests
             // 1. Initial load populated the index
             var found = new List<AssetHost>();
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
-            Assert.Equal([initialLegacySfxHost], found);
+            Assert.Equal([initialSfxHost], found);
 
-            // 2. Host added updates the index (EvilHop SoundFX + Legacy Teleport + EvilHop Teleport)
+            // 2. Host added updates the index (EvilHop SoundFX + two EvilHop Teleports)
             var evilSfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
                 Id = new AssetId(0x81000010u),
@@ -754,9 +757,16 @@ public class ArchiveEventSyncCoordinatorTests
             AssetHost evilSfxHost = archive.ImportAssetHosts([evilSfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
             var evilSfx = (SoundFXAsset)evilSfxHost.EvilHopAsset;
 
-            var legacyTeleport = new DynaGObjectTeleport("ADDED_LEGACY_TELEPORT", markerA);
-            archive.AddNewAsset(legacyTeleport, layer);
-            AssetHost legacyTeleportHost = archive.GetHost(legacyTeleport.assetID);
+            var firstTeleportAsset = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+                DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+            firstTeleportAsset.Id = new AssetId(0x81000012u);
+            firstTeleportAsset.Name = "ADDED_FIRST_TELEPORT";
+            firstTeleportAsset.MarkerId = new AssetId(markerA);
+            AssetHost firstTeleportHost = archive.ImportAssetHosts(
+                [AssetHost.FromEvilHop(firstTeleportAsset, GameVersion.BFBB, Platform.GameCube).ToAssetRecord()],
+                layer,
+                overwrite: true)[0];
+            var firstTeleport = (TeleportDynamicAsset)firstTeleportHost.EvilHopAsset;
 
             var evilTeleportAsset = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
                 DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
@@ -772,18 +782,15 @@ public class ArchiveEventSyncCoordinatorTests
             found.Clear();
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetA, markerA }, new HashSet<uint> { markerA }, found);
             Assert.Equal(4, found.Count);
-            Assert.Contains(initialLegacySfxHost, found);
+            Assert.Contains(initialSfxHost, found);
             Assert.Contains(evilSfxHost, found);
-            Assert.Contains(legacyTeleportHost, found);
+            Assert.Contains(firstTeleportHost, found);
             Assert.Contains(evilTeleportHost, found);
 
             // 3. Reference property edits re-index cleanly with no stale entries
-            // 3a. Initial SFX host: change Attach/AttachId targetA -> targetB, then detach
-            if (initialLegacySfxHost.IsEvilHopBacked && initialLegacySfxHost.EvilHopAsset is SoundFXAsset initialEvilSfx)
-                initialEvilSfx.AttachId = new AssetId(targetB);
-            else
-                initialLegacySfx.Attach = targetB;
-            initialLegacySfxHost.NotifyAssetChanged(false);
+            // 3a. Initial SFX host: change AttachId targetA -> targetB, then detach
+            initialSfx.AttachId = new AssetId(targetB);
+            initialSfxHost.NotifyAssetChanged(false);
 
             found.Clear();
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
@@ -791,13 +798,10 @@ public class ArchiveEventSyncCoordinatorTests
 
             found.Clear();
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
-            Assert.Equal([initialLegacySfxHost], found);
+            Assert.Equal([initialSfxHost], found);
 
-            if (initialLegacySfxHost.IsEvilHopBacked && initialLegacySfxHost.EvilHopAsset is SoundFXAsset initialEvilSfx2)
-                initialEvilSfx2.PlayFromEntity = false;
-            else
-                initialLegacySfx.UseAttach = false;
-            initialLegacySfxHost.NotifyAssetChanged(false);
+            initialSfx.PlayFromEntity = false;
+            initialSfxHost.NotifyAssetChanged(false);
             found.Clear();
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
             Assert.Empty(found);
@@ -830,12 +834,9 @@ public class ArchiveEventSyncCoordinatorTests
             index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
             Assert.Equal([evilSfxHost], found);
 
-            // 3c. Marker and MarkerId edits on both teleports
-            if (legacyTeleportHost.IsEvilHopBacked && legacyTeleportHost.EvilHopAsset is TeleportDynamicAsset legacyBackedTeleport)
-                legacyBackedTeleport.MarkerId = new AssetId(markerB);
-            else
-                legacyTeleport.Marker = markerB;
-            legacyTeleportHost.NotifyAssetChanged(false);
+            // 3c. MarkerId edits on both teleports
+            firstTeleport.MarkerId = new AssetId(markerB);
+            firstTeleportHost.NotifyAssetChanged(false);
             evilTeleport.MarkerId = new AssetId(markerB);
             evilTeleportHost.NotifyAssetChanged(false);
 
@@ -844,7 +845,7 @@ public class ArchiveEventSyncCoordinatorTests
             Assert.Empty(found);
             index.CollectReferencedTransformHosts(new HashSet<uint> { markerB }, new HashSet<uint> { markerB }, found);
             Assert.Equal(2, found.Count);
-            Assert.Contains(legacyTeleportHost, found);
+            Assert.Contains(firstTeleportHost, found);
             Assert.Contains(evilTeleportHost, found);
 
             // 4. Undo/redo data swap (remove old host + add new host with same AssetID and different AttachId)
@@ -909,24 +910,24 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("COMMIT_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x82000010u),
+                Name = "COMMIT_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
 
             var index = new ReferencedTransformIndex();
             index.Reset(archive.Hosts);
 
             var coordinator = new AssetPropertyChangeCoordinator();
 
-            // Mutate Attach/AttachId and commit through CommitAssetPropertyChanges (which suppresses HandleAssetPropertyChanged)
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            // Mutate AttachId and commit through CommitAssetPropertyChanges (which suppresses HandleAssetPropertyChanged)
+            backedSfx.AttachId = new AssetId(targetB);
             var refreshedIds = new List<uint>();
 
             coordinator.CommitAssetPropertyChanges(
@@ -968,26 +969,33 @@ public class ArchiveEventSyncCoordinatorTests
         const uint markerA = 0x83000003u;
         const uint markerB = 0x83000004u;
 
-        var legacySfx = new AssetSFX("LEGACY_ONLY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var evilSfx = new SoundFXAsset
         {
-            UseAttach = true,
-            Attach = targetA,
+            Id = new AssetId(0x83000010u),
+            Name = "EVIL_ONLY_SFX",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(targetA),
         };
-        var legacySfxHost = AssetHost.FromLegacy(legacySfx, Platform.GameCube, 0);
+        var sfxHost = AssetHost.FromEvilHop(evilSfx, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyTeleport = new DynaGObjectTeleport("LEGACY_ONLY_TELEPORT", markerA);
-        var legacyTeleportHost = AssetHost.FromLegacy(legacyTeleport, Platform.GameCube, 0);
+        var evilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport.Id = new AssetId(0x83000011u);
+        evilTeleport.Name = "EVIL_ONLY_TELEPORT";
+        evilTeleport.MarkerId = new AssetId(markerA);
+        var teleportHost = AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube);
 
         var index = new ReferencedTransformIndex();
-        index.Reset([legacySfxHost, legacyTeleportHost]);
+        index.Reset([sfxHost, teleportHost]);
 
         var coordinator = new AssetPropertyChangeCoordinator();
         var found = new List<AssetHost>();
 
-        // Change legacy AssetSFX.Attach targetA -> targetB
-        legacySfx.Attach = targetB;
+        // Change SoundFXAsset.AttachId targetA -> targetB
+        evilSfx.AttachId = new AssetId(targetB);
         coordinator.HandleAssetPropertyChanged(
-            legacySfxHost,
+            sfxHost,
             hard: false,
             flushHistory: null,
             enableTextureDisplay: null,
@@ -999,12 +1007,12 @@ public class ArchiveEventSyncCoordinatorTests
         index.CollectReferencedTransformHosts(new HashSet<uint> { targetA }, new HashSet<uint>(), found);
         Assert.Empty(found);
         index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
-        Assert.Equal([legacySfxHost], found);
+        Assert.Equal([sfxHost], found);
 
-        // Toggle legacy AssetSFX.UseAttach -> false
-        legacySfx.UseAttach = false;
+        // Toggle SoundFXAsset.PlayFromEntity -> false
+        evilSfx.PlayFromEntity = false;
         coordinator.HandleAssetPropertyChanged(
-            legacySfxHost,
+            sfxHost,
             hard: false,
             flushHistory: null,
             enableTextureDisplay: null,
@@ -1017,10 +1025,10 @@ public class ArchiveEventSyncCoordinatorTests
         index.CollectReferencedTransformHosts(new HashSet<uint> { targetB }, new HashSet<uint>(), found);
         Assert.Empty(found);
 
-        // Change legacy DynaGObjectTeleport.Marker markerA -> markerB
-        legacyTeleport.Marker = markerB;
+        // Change TeleportDynamicAsset.MarkerId markerA -> markerB
+        evilTeleport.MarkerId = new AssetId(markerB);
         coordinator.HandleAssetPropertyChanged(
-            legacyTeleportHost,
+            teleportHost,
             hard: false,
             flushHistory: null,
             enableTextureDisplay: null,
@@ -1033,7 +1041,7 @@ public class ArchiveEventSyncCoordinatorTests
         index.CollectReferencedTransformHosts(new HashSet<uint> { markerA }, new HashSet<uint> { markerA }, found);
         Assert.Empty(found);
         index.CollectReferencedTransformHosts(new HashSet<uint> { markerB }, new HashSet<uint> { markerB }, found);
-        Assert.Equal([legacyTeleportHost], found);
+        Assert.Equal([teleportHost], found);
     }
 
     [Fact]
@@ -1046,13 +1054,16 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("SINGLE_UPDATE_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x84000010u),
+                Name = "SINGLE_UPDATE_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
 
             var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
             var autocompleteTracker = new AssetAutocompleteTracker();
@@ -1092,10 +1103,7 @@ public class ArchiveEventSyncCoordinatorTests
 
             Assert.Empty(uiQueue);
 
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            backedSfx.AttachId = new AssetId(targetB);
 
             sfxHost.NotifyAssetChanged(false);
 
@@ -1135,13 +1143,16 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("NO_WRAPPER_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x84100010u),
+                Name = "NO_WRAPPER_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
 
             var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
             var autocompleteTracker = new AssetAutocompleteTracker();
@@ -1164,10 +1175,7 @@ public class ArchiveEventSyncCoordinatorTests
                 },
                 index);
 
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            backedSfx.AttachId = new AssetId(targetB);
 
             sfxHost.NotifyAssetChanged(false);
 
@@ -1198,13 +1206,16 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("COMMIT_NO_REENTRANT_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x85000010u),
+                Name = "COMMIT_NO_REENTRANT_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
 
             var subscriptions = new Dictionary<AssetHost, Action>(ReferenceEqualityComparer.Instance);
             var autocompleteTracker = new AssetAutocompleteTracker();
@@ -1241,10 +1252,7 @@ public class ArchiveEventSyncCoordinatorTests
                 },
                 index);
 
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            backedSfx.AttachId = new AssetId(targetB);
 
             propertyCoordinator.CommitAssetPropertyChanges(
                 archive,
@@ -1284,13 +1292,16 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("GUARD_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x86000010u),
+                Name = "GUARD_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
             AssetHost texHost = AddTestTextureHost(archive, "tex_guard");
 
             var index = new ReferencedTransformIndex();
@@ -1304,10 +1315,7 @@ public class ArchiveEventSyncCoordinatorTests
             int listViewCalls = 0;
             int notifyStateCalls = 0;
 
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            backedSfx.AttachId = new AssetId(targetB);
 
             // Case 1: canContinue is false before marshaling -> nothing queued and no callbacks invoked.
             coordinator.HandleAssetPropertyChanged(
@@ -1391,13 +1399,16 @@ public class ArchiveEventSyncCoordinatorTests
         try
         {
             int layer = archive.AddLayer(LayerType.Default);
-            var sfx = new AssetSFX("COMMIT_GUARD_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+            var sfxSeed = AssetHost.FromEvilHop(new SoundFXAsset
             {
-                UseAttach = true,
-                Attach = targetA,
-            };
-            archive.AddNewAsset(sfx, layer);
-            AssetHost sfxHost = archive.GetHost(sfx.assetID);
+                Id = new AssetId(0x87000010u),
+                Name = "COMMIT_GUARD_SFX",
+                Positional = true,
+                PlayFromEntity = true,
+                AttachId = new AssetId(targetA),
+            }, GameVersion.BFBB, Platform.GameCube);
+            AssetHost sfxHost = archive.ImportAssetHosts([sfxSeed.ToAssetRecord()], layer, overwrite: true)[0];
+            var backedSfx = (SoundFXAsset)sfxHost.EvilHopAsset;
 
             var index = new ReferencedTransformIndex();
             index.Reset(archive.Hosts);
@@ -1407,10 +1418,7 @@ public class ArchiveEventSyncCoordinatorTests
             int enableTextureCalls = 0;
             int flushCoalescedCalls = 0;
 
-            if (sfxHost.IsEvilHopBacked && sfxHost.EvilHopAsset is SoundFXAsset backedSfx)
-                backedSfx.AttachId = new AssetId(targetB);
-            else
-                sfx.Attach = targetB;
+            backedSfx.AttachId = new AssetId(targetB);
 
             coordinator.CommitAssetPropertyChanges(
                 archive,
@@ -1454,10 +1462,12 @@ public class ArchiveEventSyncCoordinatorTests
             AttachId = new AssetId(targetAssetId),
         }, GameVersion.BFBB, Platform.GameCube);
 
-        var teleportHost = AssetHost.FromLegacy(
-            new DynaGObjectTeleport("ZERO_ALLOC_TELEPORT", targetMarkerId),
-            Platform.GameCube,
-            0);
+        var teleportAsset = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        teleportAsset.Id = new AssetId(0x88000011u);
+        teleportAsset.Name = "ZERO_ALLOC_TELEPORT";
+        teleportAsset.MarkerId = new AssetId(targetMarkerId);
+        var teleportHost = AssetHost.FromEvilHop(teleportAsset, GameVersion.BFBB, Platform.GameCube);
 
         var index = new ReferencedTransformIndex();
         index.Reset([sfxHost, teleportHost]);
@@ -1495,12 +1505,12 @@ public class ArchiveEventSyncCoordinatorTests
             evilVisible.IsInvisible = false;
 
             // Legacy-backed hosts (hidden and visible)
-            var legacyHiddenAsset = new DynaGObjectTeleport("TELEPORT_HIDDEN", 0x10000001u);
+            var legacyHiddenAsset = new AssetSIMP("SIMP_HIDDEN", Vector3.Zero, AssetTemplate.Simple_Object);
             archive.AddNewAsset(legacyHiddenAsset, layer);
             AssetHost legacyHidden = archive.GetHost(legacyHiddenAsset.assetID);
             legacyHidden.IsInvisible = true;
 
-            var legacyVisibleAsset = new DynaGObjectTeleport("TELEPORT_VISIBLE", 0x10000002u);
+            var legacyVisibleAsset = new AssetSIMP("SIMP_VISIBLE", Vector3.Zero, AssetTemplate.Simple_Object);
             archive.AddNewAsset(legacyVisibleAsset, layer);
             AssetHost legacyVisible = archive.GetHost(legacyVisibleAsset.assetID);
             legacyVisible.IsInvisible = false;

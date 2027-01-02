@@ -480,22 +480,20 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(null));
         Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(null));
 
-        // Legacy hosts
-        var legacyCamHost = AssetHost.FromLegacy(new AssetCAM("L_CAM", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        // Legacy & EvilHop hosts
         var evilScrpHost = WaveBTestFixtures.CreateScriptHost("E_SCRP");
-        var legacyFogHost = AssetHost.FromLegacy(new AssetFOG("L_FOG"), Platform.GameCube);
-        var legacyMvptHost = AssetHost.FromLegacy(new AssetMVPT("L_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint), Platform.GameCube);
+        var evilFogHost = AssetHost.FromEvilHop(new FogAsset { Id = new AssetId(10u), Name = "E_FOG" }, GameVersion.BFBB, Platform.GameCube);
+        var evilMvptHost = AssetHost.FromEvilHop(new MovePointAsset { Id = new AssetId(11u), Name = "E_MVPT" }, GameVersion.BFBB, Platform.GameCube);
         var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var legacyTrigHost = AssetHost.FromLegacy(new AssetTRIG("L_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var evilTrigHost = AssetHost.FromEvilHop(new TriggerAsset { Id = new AssetId(12u), Name = "E_TRIG" }, GameVersion.BFBB, Platform.GameCube);
 
-        Assert.True(AssetEditorActionCoordinator.CanSetupCam(legacyCamHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupScrp(evilScrpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupFog(legacyFogHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyMvptHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupFog(evilFogHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(evilMvptHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacySimpHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupBakeScaleRot(legacySimpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacyTrigHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(legacyTrigHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilTrigHost));
+        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilTrigHost));
 
         // EvilHop hosts & exclusions
         var evilCamHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(1u), Name = "E_CAM" }, GameVersion.BFBB, Platform.GameCube);
@@ -534,19 +532,6 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal(new NumVector3(-1f, 0f, 0f), evilCam.Left);
         Assert.Equal(2, evilNotifies);
 
-        var legacyCam = new AssetCAM("L_CAM", Vector3.Zero, AssetTemplate.Null);
-        var legacyCamHost = AssetHost.FromLegacy(legacyCam, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewPosition(legacyCamHost, new Vector3(7f, 8f, 9f)));
-        Assert.Equal(7f, (float)legacyCam.PositionX);
-        Assert.Equal(8f, (float)legacyCam.PositionY);
-        Assert.Equal(9f, (float)legacyCam.PositionZ);
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewDirection(
-            legacyCamHost,
-            new Vector3(0f, 0f, 1f),
-            new Vector3(0f, 1f, 0f),
-            new Vector3(1f, 0f, 0f)));
-        Assert.Equal(1f, (float)legacyCam.NormalizedForwardZ, precision: 4);
-
         var nonCamHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000002u), Name = "TIMR" }, GameVersion.BFBB, Platform.GameCube);
         Assert.False(AssetEditorActionCoordinator.ApplyCameraViewPosition(nonCamHost, Vector3.Zero));
         Assert.False(AssetEditorActionCoordinator.ApplyCameraViewDirection(nonCamHost, Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX));
@@ -570,18 +555,9 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal(25f, state.StartDistance);
         Assert.Equal(250f, state.EndDistance);
 
-        var legacyFog = new AssetFOG("L_FOG")
-        {
-            StartDistance = 12f,
-            EndDistance = 120f
-        };
-        var legacyFogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyFogHost, out var legacyState));
-        Assert.Equal(SceneFogState.FromLegacy(legacyFog), legacyState);
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(legacyFog, out var directLegacyState));
-        Assert.Equal(SceneFogState.FromLegacy(legacyFog), directLegacyState);
         Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState((AssetHost)null, out _));
-        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState((IndustrialPark.Assets.Asset)null, out _));
+        var nonFogHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000011u), Name = "NOT_FOG" }, GameVersion.BFBB, Platform.GameCube);
+        Assert.False(AssetEditorActionCoordinator.TryCreateFogPreviewState(nonFogHost, out _));
     }
 
     [Fact]
@@ -797,8 +773,9 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(camHost, null));
         Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(null, null));
 
-        var legacyMvpt = new AssetMVPT("GUARD_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint) { NextMovePoints = [0x11110001u] };
-        var mvptHost = AssetHost.FromLegacy(legacyMvpt, Platform.GameCube);
+        var evilMvpt = new MovePointAsset { Id = new AssetId(0x84000003u), Name = "GUARD_MVPT" };
+        evilMvpt.SiblingIds.Add(new AssetId(0x11110001u));
+        var mvptHost = AssetHost.FromEvilHop(evilMvpt, GameVersion.BFBB, Platform.GameCube);
         Assert.False(InternalAssetEditor.TrySelectHostItems(mvptHost, null));
         Assert.False(InternalAssetEditor.TrySelectHostItems(null, (_, _) => { }));
 
@@ -815,11 +792,10 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(mvptHost, null));
         Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(null, [0x22220002u]));
         Assert.True(InternalAssetEditor.TryAddSelectedItemsToHost(mvptHost, [0x22220002u]));
-        Assert.Contains(0x22220002u, legacyMvpt.NextMovePoints.Select(i => (uint)i));
+        Assert.Contains(0x22220002u, evilMvpt.SiblingIds.Select(i => i.Value));
 
-        var legacyFog = new AssetFOG("GUARD_FOG");
-        var fogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
-        Assert.False(InternalAssetEditor.TryPreviewFog(fogHost, legacyFog, null));
+        var fogHost = AssetHost.FromEvilHop(new FogAsset { Id = new AssetId(0x84000004u), Name = "GUARD_FOG" }, GameVersion.BFBB, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TryPreviewFog(fogHost, null, null));
 
         var scriptHost = AssetHost.FromEvilHop(new ScriptAsset { Id = new AssetId(0x84000002u), Name = "GUARD_SCRP" }, GameVersion.BFBB, Platform.GameCube);
         Action<IReadOnlyList<AssetHost>> selectHosts = _ => { };

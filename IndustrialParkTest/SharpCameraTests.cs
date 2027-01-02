@@ -236,17 +236,8 @@ public class SharpCameraTests
     public void SetPositionCamera_ZeroLengthVectors_ProducesFiniteOrthonormalBasis()
     {
         var camera = new SharpCamera();
-        var cam = new AssetCAM("ZERO_CAM", new Vector3(1f, 2f, 3f), IndustrialPark.Archives.AssetTemplate.Null)
-        {
-            NormalizedForwardX = 0f,
-            NormalizedForwardY = 0f,
-            NormalizedForwardZ = 0f,
-            NormalizedUpX = 0f,
-            NormalizedUpY = 0f,
-            NormalizedUpZ = 0f,
-        };
 
-        camera.SetPositionCamera(cam);
+        camera.SetCameraBasis(new Vector3(1f, 2f, 3f), Vector3.Zero, Vector3.Zero);
 
         AssertFiniteOrthonormalCamera(camera);
         Assert.Equal(new Vector3(1f, 2f, 3f), camera.Position);
@@ -262,17 +253,8 @@ public class SharpCameraTests
         float ux, float uy, float uz)
     {
         var camera = new SharpCamera();
-        var cam = new AssetCAM("COLLINEAR_CAM", new Vector3(4f, 5f, 6f), IndustrialPark.Archives.AssetTemplate.Null)
-        {
-            NormalizedForwardX = fx,
-            NormalizedForwardY = fy,
-            NormalizedForwardZ = fz,
-            NormalizedUpX = ux,
-            NormalizedUpY = uy,
-            NormalizedUpZ = uz,
-        };
 
-        camera.SetPositionCamera(cam);
+        camera.SetCameraBasis(new Vector3(4f, 5f, 6f), new Vector3(fx, fy, fz), new Vector3(ux, uy, uz));
 
         AssertFiniteOrthonormalCamera(camera);
     }
@@ -281,17 +263,11 @@ public class SharpCameraTests
     public void SetPositionCamera_NonFiniteVectors_ProducesFiniteOrthonormalBasis()
     {
         var camera = new SharpCamera();
-        var cam = new AssetCAM("NAN_CAM", new Vector3(float.NaN, float.PositiveInfinity, float.NegativeInfinity), IndustrialPark.Archives.AssetTemplate.Null)
-        {
-            NormalizedForwardX = float.NaN,
-            NormalizedForwardY = float.PositiveInfinity,
-            NormalizedForwardZ = 0f,
-            NormalizedUpX = float.NegativeInfinity,
-            NormalizedUpY = float.NaN,
-            NormalizedUpZ = 1f,
-        };
 
-        camera.SetPositionCamera(cam);
+        camera.SetCameraBasis(
+            new Vector3(float.NaN, float.PositiveInfinity, float.NegativeInfinity),
+            new Vector3(float.NaN, float.PositiveInfinity, 0f),
+            new Vector3(float.NegativeInfinity, float.NaN, 1f));
 
         AssertFiniteOrthonormalCamera(camera);
         Assert.Equal(Vector3.Zero, camera.Position);

@@ -163,7 +163,7 @@ public class GizmoDragSessionLifecycleTests
     public void Begin_UnsupportedModeWhileActive_PreservesActiveSessionAndCaches(GizmoMode invalidMode)
     {
         var (placement, _, host) = CreateSingleSimpPlacement("invalid_mode_simp", new Vector3(4f, 5f, 6f));
-        var depHost = AssetHost.FromLegacy(new AssetSFX("invalid_mode_dep", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null), Platform.GameCube);
+        var depHost = WaveCTestFixtures.CreateSoundFxHost("invalid_mode_dep");
 
         var posGizmos = placement.UpdateActiveGizmos(GizmoMode.Position, new Vector3(4f, 5f, -10f), out _);
         Assert.NotNull(posGizmos);

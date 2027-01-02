@@ -53,12 +53,12 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializeFogAsset : AssetFOG
+    private sealed class CountingSerializeSimpAsset : AssetSIMP
     {
         public int SerializeCallCount { get; private set; }
 
-        public CountingSerializeFogAsset(string assetName)
-            : base(assetName)
+        public CountingSerializeSimpAsset(string assetName)
+            : base(assetName, SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
         {
         }
 
@@ -164,9 +164,9 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         var seed = new AssetWithData("SEED_TEX", AssetType.Texture, [0x01, 0x02, 0x03, 0x04]);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [seed]);
 
-        var counterById = new CountingSerializeFogAsset("FOG_BY_ID") { StartDistance = 3.5f };
-        var counterByAll = new CountingSerializeFogAsset("FOG_BY_ALL") { StartDistance = 4.5f };
-        var counterByWhere = new CountingSerializeFogAsset("FOG_BY_WHERE") { StartDistance = 5.5f };
+        var counterById = new CountingSerializeSimpAsset("SIMP_BY_ID") { PositionX = 3.5f };
+        var counterByAll = new CountingSerializeSimpAsset("SIMP_BY_ALL") { PositionX = 4.5f };
+        var counterByWhere = new CountingSerializeSimpAsset("SIMP_BY_WHERE") { PositionX = 5.5f };
 
         using (var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 303))
         {
@@ -186,8 +186,8 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
             Assert.Equal(1, counterById.SerializeCallCount);
 
             // Mutating the promoted host without an explicit CommitAssetHost still persists because it is cached in assetRepository.
-            var evilFog1 = Assert.IsType<FogAsset>(promoted1.EvilHopAsset);
-            evilFog1.StartDistance = 12.25f;
+            var evilSimp1 = Assert.IsType<SimpleObjectAsset>(promoted1.EvilHopAsset);
+            evilSimp1.Position = new System.Numerics.Vector3(12.25f, 0f, 0f);
 
             // 2. GetHostsWhere promotes and caches without throwing InvalidOperationException during enumeration.
             var whereHosts = archive.GetHostsWhere(h => h.AssetID == counterByWhere.assetID);
@@ -204,7 +204,7 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
             Assert.Equal(1, counterByAll.SerializeCallCount);
 
             // Repeated GetHostsByType returns the exact cached instances with zero extra serialization.
-            var countersByType = archive.GetHostsByType(AssetType.Fog);
+            var countersByType = archive.GetHostsByType(AssetType.SimpleObject);
             Assert.Contains(countersByType, h => ReferenceEquals(h, promoted1));
             Assert.Contains(countersByType, h => ReferenceEquals(h, promotedAll));
             Assert.Contains(countersByType, h => ReferenceEquals(h, promotedWhere));
@@ -217,8 +217,8 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
 
         // Verify the mutation made to the cached promoted host persisted on save.
         using var reloaded = OpenRandomizable(outputPath, GameVersion.BFBB, Platform.GameCube, 303);
-        var reloadedFog = Assert.IsType<FogAsset>(reloaded.GetAssetHost(counterById.assetID).EvilHopAsset);
-        Assert.Equal(12.25f, reloadedFog.StartDistance);
+        var reloadedSimp = Assert.IsType<SimpleObjectAsset>(reloaded.GetAssetHost(counterById.assetID).EvilHopAsset);
+        Assert.Equal(12.25f, reloadedSimp.Position.X);
     }
 
     private static void WriteSyntheticHip(

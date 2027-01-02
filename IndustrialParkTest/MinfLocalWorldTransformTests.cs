@@ -97,14 +97,6 @@ public class MinfLocalWorldTransformTests
         return renderer;
     }
 
-    private static LegacyLink CreateLegacyDrivenByLink(uint driverId, bool useRotation = false) =>
-        new(GameVersion.BFBB)
-        {
-            EventSendBFBB = BFBBEvent.Drivenby,
-            TargetAsset = driverId,
-            FloatParameter1 = useRotation ? 1f : 0f
-        };
-
     private static EvilHop.Assets.Link CreateEvilHopDrivenByLink(uint driverId, bool useRotation = false) =>
         new()
         {
@@ -115,14 +107,6 @@ public class MinfLocalWorldTransformTests
                 new FloatParameter(0f),
                 new FloatParameter(0f),
                 new FloatParameter(0f))
-        };
-
-    private static LegacyLink CreateLegacySetSkyDomeLink(uint targetAssetId, bool useY) =>
-        new(GameVersion.BFBB)
-        {
-            EventSendBFBB = BFBBEvent.SetSkyDome,
-            TargetAsset = targetAssetId,
-            FloatParameter2 = useY ? 1f : 0f
         };
 
     private static EvilHop.Assets.Link CreateEvilHopSetSkyDomeLink(uint targetAssetId, bool useY) =>
@@ -150,40 +134,16 @@ public class MinfLocalWorldTransformTests
             Matrix minfTransform = Matrix.Scaling(2.5f, 3f, 4f) * Matrix.Translation(1f, -2f, 0.5f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(childModelId, minfTransform));
 
-            // Legacy driver + driven child
-            const uint legacyDriverId = 0x95000002u;
-            var legacyDriver = new AssetPLAT("MINF_LEGACY_DRV", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = legacyDriverId,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 6f, Height = 4f, Period = 2f }
-            };
-            var legacyChild = new AssetSIMP("MINF_LEGACY_CHILD", new Vector3(13f, 2f, 1f), AssetTemplate.Null)
-            {
-                assetID = 0x95000003u,
-                Model = childModelId,
-                ScaleX = 1.5f,
-                ScaleY = 1.5f,
-                ScaleZ = 1.5f,
-                Links = [CreateLegacyDrivenByLink(legacyDriverId, useRotation: false)]
-            };
+            // Surviving legacy static AssetSIMP
             var legacyStatic = new AssetSIMP("MINF_LEGACY_STATIC", new Vector3(5f, 6f, 7f), AssetTemplate.Null)
             {
                 assetID = 0x95000004u,
                 Model = childModelId
             };
-            context.Add(legacyDriver);
-            context.Add(legacyChild);
             context.Add(legacyStatic);
 
-            var legacyDriverAdapter = new PlatEntityRenderAdapter(legacyDriver, renderer.Assets, context);
-            var legacyChildAdapter = new EntityRenderAdapter(legacyChild, renderer.Assets, context);
             var legacyStaticAdapter = new EntityRenderAdapter(legacyStatic, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(legacyDriverAdapter);
-            renderer.Assets.AddRenderAdapter(legacyChildAdapter);
             renderer.Assets.AddRenderAdapter(legacyStaticAdapter);
-            legacyDriverAdapter.CalculateTransformation(renderer);
-            legacyChildAdapter.CalculateTransformation(renderer);
             legacyStaticAdapter.CalculateTransformation(renderer);
 
             // EvilHop driver + driven child
@@ -233,26 +193,16 @@ public class MinfLocalWorldTransformTests
 
             // When MovementPreview is false, LocalWorld must equal static World (single premultiply)
             EntityRenderAdapter.MovementPreview = false;
-            Assert.Equal(legacyChildAdapter.World, legacyChildAdapter.LocalWorld(renderer));
             Assert.Equal(evilChildAdapter.World, evilChildAdapter.LocalWorld(renderer));
 
             // Enable MovementPreview and advance 15 frames
             EntityRenderAdapter.MovementPreview = true;
-            legacyDriverAdapter.UpdateMovementPreview(15.0);
-            legacyChildAdapter.UpdateMovementPreview(15.0);
             evilDriverAdapter.UpdateMovementPreview(15.0);
             evilChildAdapter.UpdateMovementPreview(15.0);
 
             // Non-driven static fallback must NOT double-premultiply TransformMatrix
             Assert.Equal(legacyStaticAdapter.World, legacyStaticAdapter.LocalWorld(renderer));
             Assert.Equal(evilStaticAdapter.World, evilStaticAdapter.LocalWorld(renderer));
-
-            Matrix expectedLegacyDriverOrigin = Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, legacyDriverAdapter.LocalWorld(renderer)));
-            Matrix expectedLegacyDriven = minfTransform
-                * (Matrix.Scaling(1.5f)
-                    * Matrix.Translation(legacyChild.PositionVector - legacyDriver.PositionVector)
-                    * expectedLegacyDriverOrigin);
-            Assert.Equal(expectedLegacyDriven, legacyChildAdapter.LocalWorld(renderer));
 
             Matrix expectedEvilDriverOrigin = Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, evilDriverAdapter.LocalWorld(renderer)));
             Matrix expectedEvilDriven = minfTransform
@@ -279,39 +229,6 @@ public class MinfLocalWorldTransformTests
             const uint modelId = 0x95000021u;
             Matrix minfTransform = Matrix.Scaling(2f, 0.5f, 3f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, minfTransform));
-
-            // Legacy Orbit + ExtendRetract
-            var legacyOrbit = new AssetPLAT("MINF_LEGACY_ORBIT", new Vector3(4f, 5f, 6f), AssetTemplate.Null)
-            {
-                assetID = 0x95000022u,
-                Model = modelId,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 3f, Height = 2f, Period = 4f }
-            };
-            var legacyEr = new AssetPLAT("MINF_LEGACY_ER", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
-            {
-                assetID = 0x95000023u,
-                Model = modelId,
-                PlatformType = PlatType.ExtendRetract,
-                Motion = new Motion_ExtendRetract(GameVersion.BFBB)
-                {
-                    RetractPositionX = 1f,
-                    RetractPositionY = 2f,
-                    RetractPositionZ = 3f,
-                    ExtendDeltaPositionX = 10f,
-                    ExtendDeltaPositionY = 0f,
-                    ExtendDeltaPositionZ = 0f,
-                    ExtendTime = 1f,
-                    RetractTime = 1f
-                }
-            };
-            context.Add(legacyOrbit);
-            context.Add(legacyEr);
-
-            var legacyOrbitAdapter = new MotionEntityRenderAdapter(legacyOrbit, renderer.Assets, context);
-            var legacyErAdapter = new MotionEntityRenderAdapter(legacyEr, renderer.Assets, context);
-            legacyOrbitAdapter.CalculateTransformation(renderer);
-            legacyErAdapter.CalculateTransformation(renderer);
 
             // EvilHop Orbit + ExtendRetract
             var evilOrbit = new PlatformAsset
@@ -354,8 +271,6 @@ public class MinfLocalWorldTransformTests
             evilErAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyOrbitAdapter.UpdateMovementPreview(20.0);
-            legacyErAdapter.UpdateMovementPreview(20.0);
             evilOrbitAdapter.UpdateMovementPreview(20.0);
             evilErAdapter.UpdateMovementPreview(20.0);
 
@@ -364,14 +279,6 @@ public class MinfLocalWorldTransformTests
             refEr.Reset(context);
             refEr.Update(20.0);
             Matrix expectedEr = minfTransform * refEr.PlatLocalTranslation();
-
-            Matrix expectedLegacyOrbit = minfTransform
-                * (Matrix.Scaling(legacyOrbit.ScaleVector)
-                    * legacyOrbitAdapter.PlatLocalRotation()
-                    * legacyOrbitAdapter.PlatLocalTranslation()
-                    * Matrix.Translation(legacyOrbit.PositionVector));
-            Assert.Equal(expectedLegacyOrbit, legacyOrbitAdapter.LocalWorld(renderer));
-            Assert.Equal(expectedEr, legacyErAdapter.LocalWorld(renderer));
 
             Matrix expectedEvilOrbit = minfTransform
                 * (evilOrbitAdapter.PlatLocalRotation()
@@ -398,29 +305,6 @@ public class MinfLocalWorldTransformTests
             const uint modelId = 0x95000031u;
             Matrix minfTransform = Matrix.Scaling(3f, 2f, 5f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, minfTransform));
-
-            // Legacy MovePoint platform
-            const uint legacyMvptId = 0x95000032u;
-            var legacyMvpt = new AssetMVPT("MINF_LEGACY_MVPT", new Vector3(20f, 3f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint)
-            {
-                assetID = legacyMvptId
-            };
-            var legacyPlat = new AssetPLAT("MINF_LEGACY_MP_PLAT", new Vector3(0f, 3f, 4f), AssetTemplate.Null)
-            {
-                assetID = 0x95000033u,
-                Model = modelId,
-                PlatformType = PlatType.MovePoint,
-                Motion = new Motion_MovePoint(GameVersion.BFBB, new Vector3(0f, 3f, 4f))
-                {
-                    MovePoint = legacyMvptId,
-                    Speed = 6f
-                }
-            };
-            context.Add(legacyMvpt);
-            context.Add(legacyPlat);
-
-            var legacyPlatAdapter = new PlatEntityRenderAdapter(legacyPlat, renderer.Assets, context);
-            legacyPlatAdapter.CalculateTransformation(renderer);
 
             // EvilHop MovePoint platform
             const uint evilMvptId = 0x95000034u;
@@ -454,12 +338,9 @@ public class MinfLocalWorldTransformTests
             evilPlatAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyPlatAdapter.UpdateMovementPreview(10.0);
             evilPlatAdapter.UpdateMovementPreview(10.0);
 
-            Matrix expectedLegacy = minfTransform * legacyPlatAdapter.PlatLocalTranslation();
             Matrix expectedEvil = minfTransform * evilPlatAdapter.PlatLocalTranslation();
-            Assert.Equal(expectedLegacy, legacyPlatAdapter.LocalWorld(renderer));
             Assert.Equal(expectedEvil, evilPlatAdapter.LocalWorld(renderer));
         }
         finally
@@ -483,17 +364,6 @@ public class MinfLocalWorldTransformTests
             Matrix minfTransform = Matrix.Scaling(2f, 4f, 6f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, minfTransform));
 
-            const uint legacyId = 0x95000042u;
-            var legacySky = new AssetPLAT("MINF_LEGACY_SKY", new Vector3(1f, 5f, 2f), AssetTemplate.Null)
-            {
-                assetID = legacyId,
-                Model = modelId,
-                Links = [CreateLegacySetSkyDomeLink(legacyId, skyBoxUseY)]
-            };
-            context.Add(legacySky);
-            var legacyAdapter = new PlatEntityRenderAdapter(legacySky, renderer.Assets, context);
-            legacyAdapter.CalculateTransformation(renderer);
-
             const uint evilId = 0x95000043u;
             var evilSky = new PlatformAsset
             {
@@ -511,22 +381,18 @@ public class MinfLocalWorldTransformTests
 
             EntityRenderAdapter.MovementPreview = true;
 
-            Assert.False(legacyAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilAdapter.IsTransformCacheValid(renderer));
 
             float expectedY1 = skyBoxUseY ? 25f : 5f;
             Matrix expected1 = minfTransform * Matrix.Translation(12f, expectedY1, 30f);
-            Assert.Equal(expected1, legacyAdapter.LocalWorld(renderer));
             Assert.Equal(expected1, evilAdapter.LocalWorld(renderer));
 
             // Still non-cacheable after LocalWorld; moving camera updates immediately with MINF scale intact
-            Assert.False(legacyAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilAdapter.IsTransformCacheValid(renderer));
 
             renderer.Camera.SetPosition(new Vector3(-18f, 90f, 4f));
             float expectedY2 = skyBoxUseY ? 90f : 5f;
             Matrix expected2 = minfTransform * Matrix.Translation(-18f, expectedY2, 4f);
-            Assert.Equal(expected2, legacyAdapter.LocalWorld(renderer));
             Assert.Equal(expected2, evilAdapter.LocalWorld(renderer));
         }
         finally
@@ -547,23 +413,6 @@ public class MinfLocalWorldTransformTests
             const uint modelId = 0x95000051u;
             Matrix minfTransform = Matrix.Scaling(1.5f, 2.5f, 3.5f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, minfTransform));
-
-            const uint legacyMvptId = 0x95000052u;
-            var legacyMvpt = new AssetMVPT("MINF_VIL_MVPT", new Vector3(8f, 2f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint)
-            {
-                assetID = legacyMvptId,
-                ZoneRadius = 5f
-            };
-            var legacyVil = new AssetVIL("MINF_LEGACY_VIL", new Vector3(1f, 2f, 3f), AssetTemplate.Fodder, legacyMvptId)
-            {
-                assetID = 0x95000053u,
-                Model = modelId
-            };
-            context.Add(legacyMvpt);
-            context.Add(legacyVil);
-
-            var legacyAdapter = (VilEntityRenderAdapter)EntityRenderAdapter.Create(legacyVil, renderer.Assets, context);
-            legacyAdapter.CalculateTransformation(renderer);
 
             const uint evilMvptId = 0x95000054u;
             var evilMvpt = new MovePointAsset
@@ -590,7 +439,6 @@ public class MinfLocalWorldTransformTests
             evilAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyAdapter.UpdateMovementPreview(31.0); // localFrameCounter = 30
             evilAdapter.UpdateMovementPreview(31.0);
 
             Matrix expected = minfTransform
@@ -599,13 +447,10 @@ public class MinfLocalWorldTransformTests
                         (float)(5f * Math.Cos(30.0 * Math.PI / 180f)),
                         0f,
                         (float)(5f * Math.Sin(30.0 * Math.PI / 180f))));
-            Assert.Equal(expected, legacyAdapter.LocalWorld(renderer));
             Assert.Equal(expected, evilAdapter.LocalWorld(renderer));
 
             // Clearing MovePoint falls back to static World without double-premultiplication
-            legacyVil.MovePoint = 0;
             evilVil.MovePointId = new AssetId(0);
-            Assert.Equal(legacyAdapter.World, legacyAdapter.LocalWorld(renderer));
             Assert.Equal(evilAdapter.World, evilAdapter.LocalWorld(renderer));
         }
         finally
@@ -629,39 +474,6 @@ public class MinfLocalWorldTransformTests
             Matrix minfTransform = Matrix.Scaling(2f, 3f, 4f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, minfTransform));
             sceneState.SetPickEntry(pickupHash, modelId);
-
-            // Legacy driver + driven pickup + non-driven pickup
-            const uint legacyDriverId = 0x95000063u;
-            var legacyDriver = new AssetPLAT("MINF_PKUP_DRV", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = legacyDriverId,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 4f, Height = 2f, Period = 2f }
-            };
-            var legacyDrivenPkup = new AssetPKUP("MINF_LEGACY_DRV_PKUP", GameVersion.BFBB, new Vector3(12f, 1f, 0f), AssetTemplate.Shiny_Red)
-            {
-                assetID = 0x95000064u,
-                PositionY = 1f,
-                PickReferenceID = pickupHash,
-                Links = [CreateLegacyDrivenByLink(legacyDriverId, useRotation: false)]
-            };
-            var legacyFreePkup = new AssetPKUP("MINF_LEGACY_FREE_PKUP", GameVersion.BFBB, new Vector3(2f, 1f, 0f), AssetTemplate.Shiny_Red)
-            {
-                assetID = 0x95000065u,
-                PositionY = 1f,
-                PickReferenceID = pickupHash
-            };
-            context.Add(legacyDriver);
-            context.Add(legacyDrivenPkup);
-            context.Add(legacyFreePkup);
-
-            var legacyDriverAdapter = new PlatEntityRenderAdapter(legacyDriver, renderer.Assets, context);
-            var legacyDrivenAdapter = new PickupEntityRenderAdapter(legacyDrivenPkup, renderer.Assets, context);
-            var legacyFreeAdapter = new PickupEntityRenderAdapter(legacyFreePkup, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(legacyDriverAdapter);
-            legacyDriverAdapter.CalculateTransformation(renderer);
-            legacyDrivenAdapter.CalculateTransformation(renderer);
-            legacyFreeAdapter.CalculateTransformation(renderer);
 
             // EvilHop driver + driven pickup + non-driven pickup
             const uint evilDriverId = 0x95000066u;
@@ -706,9 +518,6 @@ public class MinfLocalWorldTransformTests
             evilFreeAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyDriverAdapter.UpdateMovementPreview(16.0);
-            legacyDrivenAdapter.UpdateMovementPreview(16.0);
-            legacyFreeAdapter.UpdateMovementPreview(16.0);
             evilDriverAdapter.UpdateMovementPreview(16.0);
             evilDrivenAdapter.UpdateMovementPreview(16.0);
             evilFreeAdapter.UpdateMovementPreview(16.0);
@@ -717,14 +526,9 @@ public class MinfLocalWorldTransformTests
 
             // Non-driven pickups
             Matrix expectedFree = minfTransform * (rot * Matrix.Translation(2f, 1f, 0f));
-            Assert.Equal(expectedFree, legacyFreeAdapter.LocalWorld(renderer));
             Assert.Equal(expectedFree, evilFreeAdapter.LocalWorld(renderer));
 
             // Driven pickups
-            Matrix legacyDriverOrigin = Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, legacyDriverAdapter.LocalWorld(renderer)));
-            Matrix expectedLegacyDriven = minfTransform * (rot * Matrix.Translation(new Vector3(2f, 1f, 0f)) * legacyDriverOrigin);
-            Assert.Equal(expectedLegacyDriven, legacyDrivenAdapter.LocalWorld(renderer));
-
             Matrix evilDriverOrigin = Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, evilDriverAdapter.LocalWorld(renderer)));
             Matrix expectedEvilDriven = minfTransform * (rot * Matrix.Translation(new Vector3(2f, 1f, 0f)) * evilDriverOrigin);
             Assert.Equal(expectedEvilDriven, evilDrivenAdapter.LocalWorld(renderer));
@@ -812,19 +616,7 @@ public class MinfLocalWorldTransformTests
             // Fallback cube vertices span [-0.5, 0.5] * fallbackScale(0.5) = [-0.25, 0.25]
             var localBox = new BoundingBox(new Vector3(-0.25f, -0.25f, -0.25f), new Vector3(0.25f, 0.25f, 0.25f));
 
-            // 1. Legacy moving platform
-            var legacyPlat = new AssetPLAT("PICK_LEGACY_PLAT", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = 0x95000082u,
-                Model = modelId,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 4f, Height = 2f, Period = 2f }
-            };
-            context.Add(legacyPlat);
-            var legacyAdapter = new PlatEntityRenderAdapter(legacyPlat, renderer.Assets, context);
-            legacyAdapter.CalculateTransformation(renderer);
-
-            // 2. EvilHop moving platform
+            // 1. EvilHop moving platform
             var evilPlat = new PlatformAsset
             {
                 Id = new AssetId(0x95000083u),
@@ -840,7 +632,7 @@ public class MinfLocalWorldTransformTests
             renderer.Assets.AddRenderAdapter(evilAdapter);
             evilAdapter.CalculateTransformation(renderer);
 
-            // 3. Driven EvilHop ring
+            // 2. Driven EvilHop ring
             var ring = new RingDynamicAsset { Id = new AssetId(0x95000084u), Name = "PICK_RING" };
             ring.Physical.Location = new System.Numerics.Vector3(12f, 0f, 0f);
             ring.Physical.Scale = System.Numerics.Vector3.One;
@@ -852,15 +644,8 @@ public class MinfLocalWorldTransformTests
             ringAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyAdapter.UpdateMovementPreview(15.0);
             evilAdapter.UpdateMovementPreview(15.0);
             ringAdapter.UpdateMovementPreview(15.0);
-
-            Matrix legacyWorld = legacyAdapter.LocalWorld(renderer);
-            BoundingBox expectedLegacyBox = BoundingBoxMath.TransformBoundingBox(in localBox, in legacyWorld);
-            BoundingBox actualLegacyBox = legacyAdapter.GetPickingBoundingBox(renderer);
-            Assert.Equal(expectedLegacyBox, actualLegacyBox);
-            Assert.Equal(new Vector3(1.5f, 1f, 2f), actualLegacyBox.Size);
 
             Matrix evilWorld = evilAdapter.LocalWorld(renderer);
             BoundingBox expectedEvilBox = BoundingBoxMath.TransformBoundingBox(in localBox, in evilWorld);
@@ -902,40 +687,6 @@ public class MinfLocalWorldTransformTests
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelIdB, transformB));
             sceneState.SetPickEntry(pickupHash, modelIdA);
             sceneState.RingModelAssetId = modelIdA;
-
-            // Legacy motion platform + driven child + driven pickup
-            const uint legacyPlatId = 0x95000094u;
-            var legacyPlat = new AssetPLAT("INV_MINF_PLAT", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = legacyPlatId,
-                Model = modelIdA,
-                PlatformType = PlatType.Orbit,
-                Motion = new Motion_Orbit(GameVersion.BFBB) { Width = 2f, Height = 1f, Period = 2f }
-            };
-            var legacyChild = new AssetSIMP("INV_MINF_CHILD", new Vector3(3f, 0f, 0f), AssetTemplate.Null)
-            {
-                assetID = 0x95000095u,
-                Model = modelIdA,
-                Links = [CreateLegacyDrivenByLink(legacyPlatId)]
-            };
-            var legacyDrivenPkup = new AssetPKUP("INV_MINF_PKUP", GameVersion.BFBB, new Vector3(4f, 0f, 0f), AssetTemplate.Shiny_Red)
-            {
-                assetID = 0x95000096u,
-                PositionY = 0f,
-                PickReferenceID = pickupHash,
-                Links = [CreateLegacyDrivenByLink(legacyPlatId)]
-            };
-            context.Add(legacyPlat);
-            context.Add(legacyChild);
-            context.Add(legacyDrivenPkup);
-
-            var legacyPlatAdapter = new PlatEntityRenderAdapter(legacyPlat, renderer.Assets, context);
-            var legacyChildAdapter = new EntityRenderAdapter(legacyChild, renderer.Assets, context);
-            var legacyDrivenPkupAdapter = new PickupEntityRenderAdapter(legacyDrivenPkup, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(legacyPlatAdapter);
-            legacyPlatAdapter.CalculateTransformation(renderer);
-            legacyChildAdapter.CalculateTransformation(renderer);
-            legacyDrivenPkupAdapter.CalculateTransformation(renderer);
 
             // EvilHop motion platform + driven child + driven ring + driven pickup
             const uint evilPlatId = 0x95000097u;
@@ -992,26 +743,17 @@ public class MinfLocalWorldTransformTests
             ringAdapter.CalculateTransformation(renderer);
 
             EntityRenderAdapter.MovementPreview = true;
-            legacyPlatAdapter.UpdateMovementPreview(5.0);
-            legacyChildAdapter.UpdateMovementPreview(5.0);
-            legacyDrivenPkupAdapter.UpdateMovementPreview(5.0);
             evilPlatAdapter.UpdateMovementPreview(5.0);
             evilChildAdapter.UpdateMovementPreview(5.0);
             evilDrivenPkupAdapter.UpdateMovementPreview(5.0);
             ringAdapter.UpdateMovementPreview(5.0);
 
             // Populate caches
-            Matrix legacyPlatW1 = legacyPlatAdapter.LocalWorld(renderer);
-            Matrix legacyChildW1 = legacyChildAdapter.LocalWorld(renderer);
-            Matrix legacyPkupW1 = legacyDrivenPkupAdapter.LocalWorld(renderer);
             Matrix evilPlatW1 = evilPlatAdapter.LocalWorld(renderer);
             Matrix evilChildW1 = evilChildAdapter.LocalWorld(renderer);
             Matrix evilPkupW1 = evilDrivenPkupAdapter.LocalWorld(renderer);
             Matrix ringW1 = ringAdapter.LocalWorld(renderer);
 
-            Assert.True(legacyPlatAdapter.IsTransformCacheValid(renderer));
-            Assert.True(legacyChildAdapter.IsTransformCacheValid(renderer));
-            Assert.True(legacyDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilPlatAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilChildAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilDrivenPkupAdapter.IsTransformCacheValid(renderer));
@@ -1020,37 +762,24 @@ public class MinfLocalWorldTransformTests
             // Replace modelIdA adapter -> bumps ModelAdaptersVersion and invalidates every adapter
             renderer.Assets.AddModelAdapter(new StubModelAdapter(modelIdA, transform2));
 
-            Assert.False(legacyPlatAdapter.IsTransformCacheValid(renderer));
-            Assert.False(legacyChildAdapter.IsTransformCacheValid(renderer));
-            Assert.False(legacyDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilPlatAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilChildAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.False(ringAdapter.IsTransformCacheValid(renderer));
 
             // Next LocalWorld updates to transform2 and re-validates cache
-            Matrix legacyPlatW2 = legacyPlatAdapter.LocalWorld(renderer);
-            Matrix legacyChildW2 = legacyChildAdapter.LocalWorld(renderer);
-            Matrix legacyPkupW2 = legacyDrivenPkupAdapter.LocalWorld(renderer);
             Matrix evilPlatW2 = evilPlatAdapter.LocalWorld(renderer);
             Matrix evilChildW2 = evilChildAdapter.LocalWorld(renderer);
             Matrix evilPkupW2 = evilDrivenPkupAdapter.LocalWorld(renderer);
             Matrix ringW2 = ringAdapter.LocalWorld(renderer);
 
-            Assert.NotEqual(legacyPlatW1, legacyPlatW2);
-            Assert.NotEqual(legacyChildW1, legacyChildW2);
-            Assert.NotEqual(legacyPkupW1, legacyPkupW2);
             Assert.NotEqual(evilPlatW1, evilPlatW2);
             Assert.NotEqual(evilChildW1, evilChildW2);
             Assert.NotEqual(evilPkupW1, evilPkupW2);
             Assert.NotEqual(ringW1, ringW2);
-            Assert.Equal(5f, legacyPlatW2.M11);
             Assert.Equal(5f, evilPlatW2.M11);
             Assert.Equal(5f, ringW2.M11);
 
-            Assert.True(legacyPlatAdapter.IsTransformCacheValid(renderer));
-            Assert.True(legacyChildAdapter.IsTransformCacheValid(renderer));
-            Assert.True(legacyDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilPlatAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilChildAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilDrivenPkupAdapter.IsTransformCacheValid(renderer));
@@ -1058,16 +787,11 @@ public class MinfLocalWorldTransformTests
 
             // Changing PICK mapping invalidates driven pickups and updates them to modelIdB
             sceneState.SetPickEntry(pickupHash, modelIdB);
-            Assert.False(legacyDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.False(evilDrivenPkupAdapter.IsTransformCacheValid(renderer));
 
-            Matrix legacyPkupW3 = legacyDrivenPkupAdapter.LocalWorld(renderer);
             Matrix evilPkupW3 = evilDrivenPkupAdapter.LocalWorld(renderer);
-            Assert.NotEqual(legacyPkupW2, legacyPkupW3);
             Assert.NotEqual(evilPkupW2, evilPkupW3);
-            Assert.Equal(modelIdB, legacyDrivenPkupAdapter.CachedPickupModelId);
             Assert.Equal(modelIdB, evilDrivenPkupAdapter.CachedPickupModelId);
-            Assert.True(legacyDrivenPkupAdapter.IsTransformCacheValid(renderer));
             Assert.True(evilDrivenPkupAdapter.IsTransformCacheValid(renderer));
         }
         finally

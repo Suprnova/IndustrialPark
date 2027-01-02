@@ -30,54 +30,51 @@ public class LegacyPromotionFormatProfileTests
         return archive;
     }
 
-    private static AssetTRIG CreateLegacyTrigger(string name, GameVersion game)
+    private static AssetGeneric CreateLegacyTrigger(string name, GameVersion game)
     {
-        var trig = new AssetTRIG(name, new SharpDX.Vector3(20f, 35f, 50f), AssetTemplate.Box_Trigger)
+        var platform = game == GameVersion.N100F ? Platform.PlayStation2 : Platform.GameCube;
+        var retailProfile = Serializer.Create(game, platform).Profile;
+        var trig = new TriggerAsset
         {
-            Model = 0x11223344u,
-            MinimumX = 10f,
-            MinimumY = 20f,
-            MinimumZ = 30f,
-            MaximumX = 30f,
-            MaximumY = 50f,
-            MaximumZ = 70f,
-            DirectionX = 0f,
-            DirectionY = 1f,
-            DirectionZ = 0f,
+            Id = new EvilHop.Common.AssetId(AssetRecord.BKDRHash(name)),
+            Name = name,
+            Position = new Vector3(20f, 35f, 50f),
+            TriggerPosition0 = new Vector3(10f, 20f, 30f),
+            TriggerPosition1 = new Vector3(30f, 50f, 70f),
+            Direction = new Vector3(0f, 1f, 0f),
         };
-        trig.TriggerFlags.FlagValueInt = 1u;
-        trig.SetGame(game);
-        return trig;
+        trig.Physical.ModelId = new EvilHop.Common.AssetId(0x11223344u);
+        byte[] retailBytes = AssetCodec.Write(trig, retailProfile);
+        var asset = new AssetGeneric(name, AssetType.Trigger, retailBytes);
+        asset.SetGame(game);
+        return asset;
     }
 
-    private static AssetBOUL CreateLegacyBoulder(string name, GameVersion game)
+    private static AssetGeneric CreateLegacyBoulder(string name, GameVersion game)
     {
-        var boul = new AssetBOUL(name, new SharpDX.Vector3(12.5f, 24.25f, -8.75f))
+        var retailProfile = Serializer.Create(game, Platform.GameCube).Profile;
+        var boul = new BoulderAsset
         {
-            Model = 0xAABBCCDDu,
-            ScaleX = 1.5f,
-            ScaleY = 2.0f,
-            ScaleZ = 2.5f,
+            Id = new EvilHop.Common.AssetId(AssetRecord.BKDRHash(name)),
+            Name = name,
+            Position = new Vector3(12.5f, 24.25f, -8.75f),
+            Scale = new Vector3(1.5f, 2.0f, 2.5f),
             Gravity = 9.8f,
             Mass = 42.5f,
-            BounceFactor = 0.65f,
             Friction = 0.35f,
-            StartFriction = 0.25f,
-            MaxLinearVelocity = 55f,
             MaxAngularVelocity = 12f,
             Stickiness = 0.1f,
-            BounceDamp = 0.2f,
             KillTimer = 15f,
-            Hitpoints = 7,
-            Sound = 0x55667788u,
+            Hitpoints = 7u,
             Volume = 0.8f,
-            MinSoundVel = 2.5f,
-            MaxSoundVel = 18.5f,
             InnerRadius = 3f,
             OuterRadius = 12f,
         };
-        boul.SetGame(game);
-        return boul;
+        boul.Physical.ModelId = new EvilHop.Common.AssetId(0xAABBCCDDu);
+        byte[] retailBytes = AssetCodec.Write(boul, retailProfile);
+        var asset = new AssetGeneric(name, AssetType.Boulder, retailBytes);
+        asset.SetGame(game);
+        return asset;
     }
 
     private static DynaGeneric CreateLegacyRetailDyna<TEvilAsset>(

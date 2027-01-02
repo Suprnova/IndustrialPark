@@ -165,36 +165,26 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
         markerHost.AssetPropertyChanged += _ => markerNotified++;
         bfbbArchive.AddNewAssetHost(markerHost, bfbbLayer);
 
-        var legacySfx = new AssetSFX("LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            Attach = evilSimp.Id.Value
-        };
-        bfbbArchive.AddNewAssetHost(AssetHost.FromLegacy(legacySfx, Platform.GameCube), bfbbLayer);
+        var sfxHost = WaveCTestFixtures.CreateSoundFxHost("EVIL_SFX", Vector3.Zero);
+        ((SoundFXAsset)sfxHost.EvilHopAsset).AttachId = evilSimp.Id;
+        bfbbArchive.AddNewAssetHost(sfxHost, bfbbLayer);
 
-        var legacyTele = new DynaGObjectTeleport("LEGACY_TELE", evilMarker.Id.Value);
-        bfbbArchive.AddNewAssetHost(AssetHost.FromLegacy(legacyTele, Platform.GameCube), bfbbLayer);
+        var teleHost = WaveCTestFixtures.CreateTeleportHost("EVIL_TELE", evilMarker.Id.Value);
+        bfbbArchive.AddNewAssetHost(teleHost, bfbbLayer);
 
-        Assert.NotNull(legacySfx.GetAttach);
-        var resolvedAttach = Assert.IsType<AssetMRKR>(legacySfx.GetAttach(evilSimp.Id.Value));
-        Assert.Equal(11f, (float)resolvedAttach.PositionX);
-        Assert.Equal(22f, (float)resolvedAttach.PositionY);
-        Assert.Equal(33f, (float)resolvedAttach.PositionZ);
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, evilSimp.Id.Value, out var resolvedAttachPos));
+        Assert.Equal(new NumVector3(11f, 22f, 33f), resolvedAttachPos);
 
-        Assert.NotNull(legacyTele.GetMRKR);
-        var resolvedMarker = legacyTele.GetMRKR(evilMarker.Id.Value);
-        Assert.NotNull(resolvedMarker);
-        Assert.Equal(4f, (float)resolvedMarker.PositionX);
-        Assert.Equal(5f, (float)resolvedMarker.PositionY);
-        Assert.Equal(6f, (float)resolvedMarker.PositionZ);
+        Assert.True(EvilHopHostLookups.TryGetMarkerPosition(teleHost, evilMarker.Id.Value, out var resolvedMarkerPos));
+        Assert.Equal(new NumVector3(4f, 5f, 6f), resolvedMarkerPos);
 
-        // Mutating the proxy marker writes through to the underlying EvilHop MarkerAsset.
-        resolvedMarker.PositionX = 100f;
-        resolvedMarker.PositionY = 200f;
-        resolvedMarker.PositionZ = 300f;
+        // Mutating via EvilHopHostLookups writes through to the underlying EvilHop MarkerAsset without firing AssetPropertyChanged.
+        Assert.True(EvilHopHostLookups.TrySetMarkerPosition(teleHost, evilMarker.Id.Value, new NumVector3(100f, 200f, 300f)));
         Assert.Equal(new NumVector3(100f, 200f, 300f), evilMarker.Position);
-        Assert.True(markerNotified >= 3);
+        Assert.True(markerHost.IsInvisible);
+        Assert.Equal(0, markerNotified);
 
-        // Incredibles: AssetSDFX.GetSGRP -> EvilHop SoundGroupAsset.
+        // Incredibles: SoundEffectDynamicAsset -> EvilHop SoundGroupAsset.
         var incArchive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube, subscriptions: true);
         int incLayer = incArchive.AddLayer(LayerType.Default);
 
@@ -207,17 +197,18 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
         };
         incArchive.AddNewAssetHost(AssetHost.FromEvilHop(evilSgrp, GameVersion.Incredibles, Platform.GameCube), incLayer);
 
-        var legacySdfx = new AssetSDFX("LEGACY_SDFX", Vector3.Zero)
+        var sdfx = new SoundEffectAsset
         {
-            SoundGroup = evilSgrp.Id.Value
+            Id = new AssetId(new AssetID("EVIL_SDFX")),
+            Name = "EVIL_SDFX",
+            SoundGroupId = evilSgrp.Id
         };
-        incArchive.AddNewAssetHost(AssetHost.FromLegacy(legacySdfx, Platform.GameCube), incLayer);
+        var sdfxHost = AssetHost.FromEvilHop(sdfx, GameVersion.Incredibles, Platform.GameCube);
+        incArchive.AddNewAssetHost(sdfxHost, incLayer);
 
-        Assert.NotNull(legacySdfx.GetSGRP);
-        var resolvedSgrp = legacySdfx.GetSGRP(evilSgrp.Id.Value);
-        Assert.True(resolvedSgrp.HasValue);
-        Assert.Equal(7.5f, resolvedSgrp.Value.InnerRadius);
-        Assert.Equal(42.25f, resolvedSgrp.Value.OuterRadius);
+        Assert.True(EvilHopHostLookups.TryGetSoundGroupRadii(sdfxHost, evilSgrp.Id.Value, out var resolvedInner, out var resolvedOuter));
+        Assert.Equal(7.5f, resolvedInner);
+        Assert.Equal(42.25f, resolvedOuter);
     }
 
     // -------------------------------------------------------------------------

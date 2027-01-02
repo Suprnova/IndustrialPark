@@ -11,6 +11,11 @@ namespace IndustrialPark;
 public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
 {
     private readonly MotionPreviewEvaluator motionEvaluator = new();
+    private EvilHop.Assets.Motion lastObservedMotion;
+    private bool hasObservedOrbitParameters;
+    private int lastOrbitWidthBits;
+    private int lastOrbitHeightBits;
+    private int lastOrbitPeriodBits;
 
     public EvilHopMotionEntityRenderAdapter(
         AssetHost host,
@@ -19,6 +24,46 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
         IArchiveContext archiveContext = null)
         : base(host, entity, assetRenderer, archiveContext)
     {
+    }
+
+    private protected override int LocalPreviewGeneration
+    {
+        get
+        {
+            SyncOrbitMotionParameters();
+            return previewGeneration;
+        }
+    }
+
+    private void SyncOrbitMotionParameters()
+    {
+        EvilHop.Assets.Motion currentMotion = ResolveMotion();
+        if (!ReferenceEquals(lastObservedMotion, currentMotion))
+        {
+            lastObservedMotion = currentMotion;
+            hasObservedOrbitParameters = false;
+            ConfigureMotionEvaluator();
+            previewGeneration++;
+        }
+
+        if (currentMotion is EntityMotion.Orbit orbit)
+        {
+            int widthBits = BitConverter.SingleToInt32Bits(orbit.Width);
+            int heightBits = BitConverter.SingleToInt32Bits(orbit.Height);
+            int periodBits = BitConverter.SingleToInt32Bits(orbit.Period);
+            if (!hasObservedOrbitParameters ||
+                lastOrbitWidthBits != widthBits ||
+                lastOrbitHeightBits != heightBits ||
+                lastOrbitPeriodBits != periodBits)
+            {
+                lastOrbitWidthBits = widthBits;
+                lastOrbitHeightBits = heightBits;
+                lastOrbitPeriodBits = periodBits;
+                hasObservedOrbitParameters = true;
+                motionEvaluator.ConfigureOrbit(orbit.Width, orbit.Height, orbit.Period);
+                previewGeneration++;
+            }
+        }
     }
 
     protected EvilHop.Assets.Motion ResolveMotion() =>
@@ -85,6 +130,7 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
         base.ResetMovementPreview();
         ConfigureMotionEvaluator();
         motionEvaluator.Reset(ResolveArchiveContext());
+        SyncOrbitMotionParameters();
     }
 
     public override void UpdateMovementPreview(double frames)

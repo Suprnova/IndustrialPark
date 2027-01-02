@@ -40,7 +40,7 @@ public readonly record struct CutsceneExportInput(
 public static class AssetEditorActionCoordinator
 {
     public static bool CanSetupCam(AssetHost host) =>
-        host?.LegacyAsset is AssetCAM || host?.EvilHopAsset is EvilCameraAsset;
+        host?.EvilHopAsset is EvilCameraAsset;
 
     public static bool CanSetupAddSelected(AssetHost host) =>
         EvilHopAddSelectedAdapter.CanSetupAddSelected(host);
@@ -52,7 +52,7 @@ public static class AssetEditorActionCoordinator
         host?.EvilHopAsset is EvilWireframeAsset;
 
     public static bool CanSetupFog(AssetHost host) =>
-        host?.LegacyAsset is AssetFOG || host?.EvilHopAsset is EvilFogAsset;
+        host?.EvilHopAsset is EvilFogAsset;
 
     public static bool CanSetupCopyPasteTransformation(AssetHost host)
     {
@@ -87,13 +87,6 @@ public static class AssetEditorActionCoordinator
 
     public static bool ApplyCameraViewPosition(AssetHost host, Vector3 position)
     {
-        if (host?.LegacyAsset is AssetCAM legacyCam)
-        {
-            legacyCam.SetPosition(position);
-            legacyCam.InvokePropertyChanged(true);
-            return true;
-        }
-
         if (host?.EvilHopAsset is EvilCameraAsset evilCam)
         {
             evilCam.Position = new NumVector3(position.X, position.Y, position.Z);
@@ -106,15 +99,6 @@ public static class AssetEditorActionCoordinator
 
     public static bool ApplyCameraViewDirection(AssetHost host, Vector3 forward, Vector3 up, Vector3 right)
     {
-        if (host?.LegacyAsset is AssetCAM legacyCam)
-        {
-            legacyCam.SetNormalizedForward(forward);
-            legacyCam.SetNormalizedUp(up);
-            legacyCam.SetNormalizedLeft(right);
-            legacyCam.InvokePropertyChanged(true);
-            return true;
-        }
-
         if (host?.EvilHopAsset is EvilCameraAsset evilCam)
         {
             evilCam.Forward = new NumVector3(forward.X, forward.Y, forward.Z);
@@ -424,24 +408,6 @@ public static class AssetEditorActionCoordinator
         if (host?.EvilHopAsset is EvilFogAsset evilFog)
         {
             state = EvilHopFogSceneDescriptor.CreateState(host.AssetID, evilFog);
-            return true;
-        }
-
-        if (host?.LegacyAsset is AssetFOG legacyFog)
-        {
-            state = SceneFogState.FromLegacy(legacyFog);
-            return true;
-        }
-
-        state = default;
-        return false;
-    }
-
-    public static bool TryCreateFogPreviewState(Asset legacyAsset, out SceneFogState state)
-    {
-        if (legacyAsset is AssetFOG legacyFog)
-        {
-            state = SceneFogState.FromLegacy(legacyFog);
             return true;
         }
 

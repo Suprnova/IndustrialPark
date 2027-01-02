@@ -903,12 +903,6 @@ public sealed class EvilHopSpatialDynamicsAdaptersTests : IDisposable
         {
             Assert.True(EvilHopHostLookups.TryExtractWorldPosition(host, out NumVector3 extracted));
             Assert.Equal(expectedPos, extracted);
-
-            var legacyAttach = Assert.IsType<AssetMRKR>(EvilHopHostLookups.ResolveLegacyAttachAsset(host));
-            Assert.Equal(host.AssetID, legacyAttach.assetID);
-            Assert.Equal(expectedPos.X, (float)legacyAttach.PositionX, 4);
-            Assert.Equal(expectedPos.Y, (float)legacyAttach.PositionY, 4);
-            Assert.Equal(expectedPos.Z, (float)legacyAttach.PositionZ, 4);
         }
 
         // 2. ArchiveSubscriber-wired SFX attachment lookup and EvilHopSoundTransformAdapter behavior
@@ -963,7 +957,6 @@ public sealed class EvilHopSpatialDynamicsAdaptersTests : IDisposable
 
         // 3. Non-spatial dynamic and missing attach ID remain unresolved and leave SFX movable at raw coordinates
         Assert.False(EvilHopHostLookups.TryExtractWorldPosition(nonSpatialHost, out _));
-        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(nonSpatialHost));
         Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, nonSpatialHost.AssetID, out _));
 
         sfx.AttachId = new AssetId(nonSpatialHost.AssetID);

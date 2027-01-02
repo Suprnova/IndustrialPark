@@ -18,7 +18,7 @@ public class AssetClipboardAndTemplateCoordinatorTests : IDisposable
     public void Dispose() => AssetFactory.TemplateCase = originalTemplateCase;
     private static string BuildValidClipboardJson(string assetName = "TEST_TRIG")
     {
-        var trig = AssetHost.FromLegacy(new AssetTRIG(assetName, Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var trig = WaveCTestFixtures.CreateTriggerHost(assetName);
         List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard([trig], Platform.GameCube, (_, d) => d);
         return JsonConvert.SerializeObject(clipboard, Formatting.None);
     }
@@ -208,7 +208,7 @@ public class AssetClipboardAndTemplateCoordinatorTests : IDisposable
             getClipboardText: () => captured,
             setClipboardText: text => captured = text);
 
-        var trig = AssetHost.FromLegacy(new AssetTRIG("COPY_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var trig = WaveCTestFixtures.CreateTriggerHost("COPY_TRIG");
         string json = coordinator.CopyAssetHostsToClipboard([trig], includeHierarchy: false, Platform.GameCube, (_, d) => d);
 
         Assert.NotNull(json);
@@ -269,23 +269,19 @@ public class AssetClipboardAndTemplateCoordinatorTests : IDisposable
     [Fact]
     public void PrepareTemplatePlacementHostsBatch_MultiAssetClipboardTemplate_PreservesUniqueIdsAndInternalLinks()
     {
-        var marker = new AssetMRKR("LINKED_MRKR", new Vector3(1f, 2f, 3f));
-        var trig = new AssetTRIG("LINKED_TRIG", new Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger);
-        marker.SetGame(GameVersion.BFBB);
-        trig.SetGame(GameVersion.BFBB);
-        trig.Links =
-        [
-            new Link(GameVersion.BFBB)
+        var markerHost = WaveCTestFixtures.CreateMarkerHost("LINKED_MRKR", new Vector3(1f, 2f, 3f));
+        var trigHost = WaveCTestFixtures.CreateTriggerHost("LINKED_TRIG", position: new Vector3(0f, 0f, 0f));
+        ((EvilHop.Assets.TriggerAsset)trigHost.EvilHopAsset).Links.Add(
+            new EvilHop.Assets.Link
             {
-                EventReceiveID = 1,
-                EventSendID = 2,
-                TargetAsset = marker.assetID,
-            }
-        ];
+                SourceEvent = 1,
+                DestinationEvent = 2,
+                DestinationAssetId = new EvilHop.Common.AssetId(markerHost.AssetID),
+            });
 
         string json = JsonConvert.SerializeObject(
             AssetService.AssetHostsToClipboard(
-                [AssetHost.FromLegacy(marker, Platform.GameCube), AssetHost.FromLegacy(trig, Platform.GameCube)],
+                [markerHost, trigHost],
                 Platform.GameCube,
                 (_, d) => d),
             Formatting.None);
@@ -299,7 +295,7 @@ public class AssetClipboardAndTemplateCoordinatorTests : IDisposable
             },
             setClipboardText: _ => { });
 
-        var existingArchiveIds = new HashSet<uint> { marker.assetID };
+        var existingArchiveIds = new HashSet<uint> { markerHost.AssetID };
         var positions = new List<Vector3>();
         for (int i = 0; i < 20; i++)
             positions.Add(new Vector3(i * 10f, 0f, 0f));

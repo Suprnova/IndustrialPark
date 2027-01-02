@@ -42,13 +42,11 @@ public class FlagBitmaskAndDescriptorTests
     [Fact]
     public void FlagBitmask_AssetCreationDoesNotMaterializeFlagDescriptors()
     {
-        var plat = new AssetPLAT("LAZY_PLAT", Vector3.Zero, AssetTemplate.Platform);
+        var plat = new AssetSIMP("LAZY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
 
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.VisibilityFlags));
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.Flag0A));
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.SolidityFlags));
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.PlatformFlags));
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.Motion.MotionFlags));
         Assert.False(typeof(DynamicTypeDescriptor).IsAssignableFrom(typeof(FlagBitmask)));
     }
 
@@ -191,65 +189,6 @@ public class FlagBitmaskAndDescriptorTests
         Assert.Equal(4, fresh.Properties.Count);
         Assert.NotNull(fresh.Properties[nameof(CategorizedHost.Alpha1)]);
         Assert.NotNull(fresh.Properties[nameof(CategorizedHost.Beta1)]);
-    }
-
-    [Fact]
-    public void DynamicTypeDescriptor_PreservesAssetVoluPropertyReplacement()
-    {
-        var volu = new AssetVOLU("TEST_VOLU", Vector3.Zero, AssetTemplate.Volume_Box);
-        volu.SetGame(GameVersion.N100F);
-        volu.UnknownInt34 = 1234;
-
-        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(volu);
-        Assert.Same(volu, descriptor.Component);
-        Assert.Null(descriptor.Properties[nameof(AssetVOLU.QuickCullData)]);
-        Assert.Null(descriptor.Properties[nameof(AssetVOLU.BoundMatrix)]);
-
-        PropertyDescriptor ptrProp = descriptor.Properties[nameof(AssetVOLU.UnknownInt34)];
-        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(ptrProp);
-        Assert.Equal("Bound Matrix Pointer", ptrProp.DisplayName);
-        Assert.Equal("Stored pointer to the bound's transformation matrix.", ptrProp.Description);
-        Assert.Equal(1234, ptrProp.GetValue(volu));
-
-        ptrProp.SetValue(volu, 5678);
-        Assert.Equal(5678, volu.UnknownInt34);
-    }
-
-    [Fact]
-    public void AssetPlatAndMotion_CacheDescriptorsAndRefreshOnReassignment()
-    {
-        var plat = new AssetPLAT("CACHED_PLAT", Vector3.Zero, AssetTemplate.Platform);
-
-        DynamicTypeDescriptor firstSpecific = plat.PlatformSpecificDescriptor;
-        DynamicTypeDescriptor secondSpecific = plat.PlatformSpecificDescriptor;
-        Assert.NotNull(firstSpecific);
-        Assert.Same(firstSpecific, secondSpecific);
-        Assert.Same(plat.PlatformSpecific, firstSpecific.Component);
-
-        var newSpecific = new PlatSpecific_Springboard(plat.game);
-        plat.PlatformSpecific = newSpecific;
-        DynamicTypeDescriptor refreshedSpecific = plat.PlatformSpecificDescriptor;
-        Assert.NotSame(firstSpecific, refreshedSpecific);
-        Assert.Same(newSpecific, refreshedSpecific.Component);
-        Assert.Same(refreshedSpecific, plat.PlatformSpecificDescriptor);
-
-        DynamicTypeDescriptor firstMotion = plat.MotionDescriptor;
-        DynamicTypeDescriptor secondMotion = plat.MotionDescriptor;
-        Assert.NotNull(firstMotion);
-        Assert.Same(firstMotion, secondMotion);
-        Assert.Same(plat.Motion, firstMotion.Component);
-
-        var newMotion = new Motion_Mechanism(plat.game);
-        plat.Motion = newMotion;
-        DynamicTypeDescriptor refreshedMotion = plat.MotionDescriptor;
-        Assert.NotSame(firstMotion, refreshedMotion);
-        Assert.Same(newMotion, refreshedMotion.Component);
-        Assert.Same(refreshedMotion, plat.MotionDescriptor);
-
-        plat.PlatformSpecific = null;
-        plat.Motion = null;
-        Assert.Null(plat.PlatformSpecificDescriptor);
-        Assert.Null(plat.MotionDescriptor);
     }
 
     [Fact]

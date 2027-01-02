@@ -306,7 +306,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         {
             renderer.RegisterSubscriptions(archive);
 
-            var cam = Uninitialized<AssetCAM>(sharedId);
+            var cam = Uninitialized<AssetSIMP>(sharedId);
             var host = AssetHost.FromLegacy(cam, Platform.GameCube);
             archive.AddNewAssetHost(host, 0);
 
@@ -345,8 +345,8 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             renderer.RegisterSubscriptions(archive1);
             renderer.RegisterSubscriptions(archive2);
 
-            var host1 = AssetHost.FromLegacy(Uninitialized<AssetCAM>(sharedId), Platform.GameCube);
-            var host2 = AssetHost.FromLegacy(Uninitialized<AssetCAM>(sharedId), Platform.GameCube);
+            var host1 = AssetHost.FromLegacy(Uninitialized<AssetSIMP>(sharedId), Platform.GameCube);
+            var host2 = AssetHost.FromLegacy(Uninitialized<AssetSIMP>(sharedId), Platform.GameCube);
             archive1.AddNewAssetHost(host1, 0);
             archive2.AddNewAssetHost(host2, 0);
 
@@ -635,7 +635,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             PauseMatrixRecalculation = true
         };
 
-        var asset = Uninitialized<AssetFOG>(0xEE000001u);
+        var asset = Uninitialized<AssetSIMP>(0xEE000001u);
         renderer.SetupAssetById(asset);
 
         Assert.Equal(1, factory.FallbackSetupCalls);

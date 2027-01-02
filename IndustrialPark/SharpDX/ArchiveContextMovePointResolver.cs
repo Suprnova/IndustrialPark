@@ -49,30 +49,6 @@ public sealed class ArchiveContextMovePointResolver : IMovePointResolver
                     hasNext);
                 return true;
             }
-
-            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetMVPT legacyFromHost)
-            {
-                bool hasNext = legacyFromHost.NextMovePoints != null && legacyFromHost.NextMovePoints.Length > 0;
-                uint nextId = hasNext ? (uint)legacyFromHost.NextMovePoints[0] : 0u;
-                movePoint = new ResolvedMovePoint(
-                    new Vector3(legacyFromHost.PositionX, legacyFromHost.PositionY, legacyFromHost.PositionZ),
-                    legacyFromHost.Delay,
-                    nextId,
-                    hasNext);
-                return true;
-            }
-        }
-
-        if (context.TryGetAsset(assetId, out var asset) && asset is AssetMVPT legacyMvpt)
-        {
-            bool hasNext = legacyMvpt.NextMovePoints != null && legacyMvpt.NextMovePoints.Length > 0;
-            uint nextId = hasNext ? (uint)legacyMvpt.NextMovePoints[0] : 0u;
-            movePoint = new ResolvedMovePoint(
-                new Vector3(legacyMvpt.PositionX, legacyMvpt.PositionY, legacyMvpt.PositionZ),
-                legacyMvpt.Delay,
-                nextId,
-                hasNext);
-            return true;
         }
 
         return false;

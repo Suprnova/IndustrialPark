@@ -404,9 +404,6 @@ public class SharpCamera
         SetPosition(center - distance * Forward);
     }
 
-    public void SetPositionCamera(AssetCAM cam) =>
-        ViewportCameraFramer.Default.SetPositionCamera(this, cam);
-
     public void SetPositionFlyEntry(FlyFrame cam) =>
         ViewportCameraFramer.Default.SetPositionFlyEntry(this, cam);
 

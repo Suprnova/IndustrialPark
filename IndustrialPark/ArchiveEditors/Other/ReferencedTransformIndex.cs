@@ -371,21 +371,6 @@ public sealed class ReferencedTransformIndex
                 return true;
             }
         }
-        else if (host.LegacyAsset is AssetSFX sfx)
-        {
-            if (sfx.UseAttach)
-            {
-                kind = ReferenceKind.Asset;
-                targetId = sfx.Attach;
-                return true;
-            }
-        }
-        else if (host.LegacyAsset is DynaGObjectTeleport teleport)
-        {
-            kind = ReferenceKind.Marker;
-            targetId = teleport.Marker;
-            return true;
-        }
 
         kind = default;
         targetId = 0;

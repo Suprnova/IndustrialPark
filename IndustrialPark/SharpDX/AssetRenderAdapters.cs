@@ -139,16 +139,7 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         {
             null => null,
             IndustrialPark.Assets.EntityAsset entity => EntityRenderAdapter.Create(entity, assetRenderer, archiveContext),
-            AssetDUPC dupc => new DupcRenderAdapter(dupc, assetRenderer, archiveContext),
             AssetJSP jsp => new JspRenderAdapter(jsp, assetRenderer?.GpuResources),
-            AssetCAM cam => new CamRenderAdapter(cam),
-            AssetMVPT mvpt => new MvptRenderAdapter(mvpt),
-            AssetMRKR mrkr => new MrkrRenderAdapter(mrkr),
-            AssetZLIN zlin => new ZlinRenderAdapter(zlin),
-            AssetVOLU volu => new VoluRenderAdapter(volu),
-            AssetSFX sfx => new SfxRenderAdapter(sfx),
-            AssetLITE lite => new LiteRenderAdapter(lite),
-            AssetSDFX sdfx => new SdfxRenderAdapter(sdfx),
             DynaEnemy enemy => new DynaEnemyRenderAdapter(enemy),
             RenderableDynaBase dyna => RenderableDynaRenderAdapter.Create(dyna),
             _ => null

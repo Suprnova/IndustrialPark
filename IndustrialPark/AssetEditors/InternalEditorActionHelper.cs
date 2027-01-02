@@ -97,7 +97,7 @@ public static class InternalEditorActionHelper
             return false;
 
         if (host.LegacyAsset != null)
-            return host.LegacyAsset is IPositionableAsset && host.LegacyAsset is not AssetSFX { PlayIn3D: false };
+            return host.LegacyAsset is IPositionableAsset;
 
         if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
             return false;

@@ -32,38 +32,6 @@ public static class AssetTransformer
             ca.PositionX = position.X + groupDelta.X;
             ca.PositionY = position.Y + groupDelta.Y;
             ca.PositionZ = position.Z + groupDelta.Z;
-
-            if (ca is AssetTRIG trig)
-            {
-                Vector3 trigDelta = position - new Vector3(ca.PositionX, ca.PositionY, ca.PositionZ);
-                if (trig.Shape == TriggerShape.Box)
-                {
-                    trig.SetPositions(
-                        trig.MinimumX + trigDelta.X + groupDelta.X,
-                        trig.MinimumY + trigDelta.Y + groupDelta.Y,
-                        trig.MinimumZ + trigDelta.Z + groupDelta.Z,
-                        trig.MaximumX + trigDelta.X + groupDelta.X,
-                        trig.MaximumY + trigDelta.Y + groupDelta.Y,
-                        trig.MaximumZ + trigDelta.Z + groupDelta.Z);
-                }
-                else
-                {
-                    trig.MinimumX = position.X + groupDelta.X;
-                    trig.MinimumY = position.Y + groupDelta.Y;
-                    trig.MinimumZ = position.Z + groupDelta.Z;
-                }
-            }
-            else if (ca is AssetVOLU volu && volu.VolumeShape is VolumeBox box)
-            {
-                Vector3 trigDelta = position - new Vector3(ca.PositionX, ca.PositionY, ca.PositionZ);
-                box.SetPositions(
-                    box.MinimumX + trigDelta.X + groupDelta.X,
-                    box.MinimumY + trigDelta.Y + groupDelta.Y,
-                    box.MinimumZ + trigDelta.Z + groupDelta.Z,
-                    box.MaximumX + trigDelta.X + groupDelta.X,
-                    box.MaximumY + trigDelta.Y + groupDelta.Y,
-                    box.MaximumZ + trigDelta.Z + groupDelta.Z);
-            }
         }
     }
 
@@ -145,7 +113,6 @@ public static class AssetTransformer
             foreach (var (host, adapter) in candidates.OrderBy(item => item.Adapter.Position.Y))
             {
                 if (host.AssetType is AssetType.Trigger or AssetType.Volume ||
-                    host.LegacyAsset is AssetTRIG or AssetVOLU ||
                     host.EvilHopAsset is EvilHop.Assets.TriggerAsset or EvilHop.Assets.VolumeAsset)
                 {
                     continue;
@@ -192,9 +159,6 @@ public static class AssetTransformer
         {
             foreach (var asset in assets.OrderBy(a => (float)a.PositionY))
             {
-                if (asset is AssetTRIG || asset is AssetVOLU)
-                    continue;
-
                 var position = raycastProvider.GetRayIntersectionPosition(
                     new Ray(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ), new Vector3(0f, -1f, 0f)),
                     asset.assetID);

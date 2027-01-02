@@ -65,32 +65,93 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             Platform.GameCube);
         var fly = new AssetGeneric(flyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube));
 
-        var boulder = new AssetBOUL("PORT_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
-        {
-            Gravity = 9.8f,
-            Mass = 5.0f,
-            BounceFactor = 0.5f,
-            Friction = 0.4f,
-            StartFriction = 0.3f,
-            MaxLinearVelocity = 20.0f,
-            MaxAngularVelocity = 10.0f,
-            Stickiness = 0.2f,
-            BounceDamp = 0.1f,
-            KillTimer = 15.0f,
-            InnerRadius = 1.0f,
-            OuterRadius = 2.0f
-        };
+        var boulder = CreateRawAssetFromEvilHop(
+            new BoulderAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_BOUL")),
+                Name = "PORT_BOUL",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+                Gravity = 9.8f,
+                Mass = 5.0f,
+                Bounce = 0.5f,
+                Friction = 0.4f,
+                StaticFriction = 0.3f,
+                MaxVelocity = 20.0f,
+                MaxAngularVelocity = 10.0f,
+                Stickiness = 0.2f,
+                BounceDamping = 0.1f,
+                KillTimer = 15.0f,
+                InnerRadius = 1.0f,
+                OuterRadius = 2.0f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Boulder);
 
-        var pickup1 = new AssetPKUP("PORT_PKUP_01", GameVersion.BFBB, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Shiny_Red);
-        var pickup2 = new AssetPKUP("PORT_PKUP_02", GameVersion.BFBB, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Shiny_Blue);
-        var mvpt = new AssetMVPT("PORT_MVPT", new SharpDX.Vector3(5f, 6f, 7f), GameVersion.BFBB, AssetTemplate.MovePoint)
-        {
-            ArenaRadius = 8.0f,
-            ZoneRadius = 4.0f,
-            Delay = 2.0f
-        };
-        var cam1 = new AssetCAM("PORT_CAM_01", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Camera);
-        var cam2 = new AssetCAM("PORT_CAM_02", new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Camera);
+        var pickup1 = CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_PKUP_01")),
+                Name = "PORT_PKUP_01",
+                Position = new Vector3(10f, 20f, 30f),
+                Scale = Vector3.One,
+                PickupHash = BKDRHash.Calculate("pickup_shiny_red")
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Pickup);
+        var pickup2 = CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_PKUP_02")),
+                Name = "PORT_PKUP_02",
+                Position = new Vector3(40f, 50f, 60f),
+                Scale = Vector3.One,
+                PickupHash = BKDRHash.Calculate("pickup_shiny_blue")
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Pickup);
+        var mvpt = CreateRawAssetFromEvilHop(
+            new MovePointAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_MVPT")),
+                Name = "PORT_MVPT",
+                Position = new Vector3(5f, 6f, 7f),
+                ArenaRadius = 8.0f,
+                ZoneRadius = 4.0f,
+                Delay = 2.0f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.MovePoint);
+        var cam1 = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_CAM_01")),
+                Name = "PORT_CAM_01",
+                Position = new Vector3(1f, 2f, 3f),
+                Forward = Vector3.UnitZ,
+                Up = Vector3.UnitY,
+                Left = Vector3.UnitX
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Camera);
+        var cam2 = CreateRawAssetFromEvilHop(
+            new FollowCameraAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PORT_CAM_02")),
+                Name = "PORT_CAM_02",
+                Position = new Vector3(4f, 5f, 6f),
+                Forward = Vector3.UnitZ,
+                Up = Vector3.UnitY,
+                Left = Vector3.UnitX
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Camera);
         var busStop = CreateRawAssetFromEvilHop(
             new BusStopDynamicAsset
             {
@@ -374,15 +435,31 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "b001.hip");
         var outputPath = Path.Combine(tempRoot, "b001_out.hip");
 
-        var snackGate = new AssetPKUP("SNACK_GATE_01", GameVersion.N100F, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Snack_Gate)
-        {
-            PickReferenceID = (uint)PickupReference.Snack_Gate,
-            PickupValue = 50
-        };
-        var foodPickup = new AssetPKUP("FOOD_01", GameVersion.N100F, new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Shiny_Red)
-        {
-            PickReferenceID = (uint)PickupReference.Sandwich
-        };
+        var snackGate = CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SNACK_GATE_01")),
+                Name = "SNACK_GATE_01",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+                PickupHash = (uint)PickupReference.Snack_Gate,
+                PickupValue = 50
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Pickup);
+        var foodPickup = CreateRawAssetFromEvilHop(
+            new PickupAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("FOOD_01")),
+                Name = "FOOD_01",
+                Position = new Vector3(4f, 5f, 6f),
+                Scale = Vector3.One,
+                PickupHash = (uint)PickupReference.Sandwich
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Pickup);
 
         WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [snackGate, foodPickup]);
 
@@ -420,25 +497,19 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
     }
 
     [Fact]
-    public void RandomizableArchive_IncrediblesPickupPositions_FallsBackToLegacyAssetPkupAndRoundTrips()
+    public void RandomizableArchive_IncrediblesPickupPositions_PreservesRawAssetGenericAfterAssetPkupRetirement()
     {
         var sourcePath = Path.Combine(tempRoot, "bb01.hip");
         var outputPath = Path.Combine(tempRoot, "bb01_out.hip");
 
-        var pickup1 = new AssetPKUP("IN_PKUP_01", GameVersion.Incredibles, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
-        var pickup2 = new AssetPKUP("IN_PKUP_02", GameVersion.Incredibles, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
-        var pickup3 = new AssetPKUP("IN_PKUP_03", GameVersion.Incredibles, new SharpDX.Vector3(70f, 80f, 90f), AssetTemplate.Manliness_Green);
-        var token = new AssetPKUP("IN_TOKEN_01", GameVersion.Incredibles, new SharpDX.Vector3(100f, 110f, 120f), AssetTemplate.Goofy_Goober_Token);
+        var pickup1 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("IN_PKUP_01")), Name = "IN_PKUP_01", Position = new Vector3(10f, 20f, 30f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_manliness_red") },
+            GameVersion.TSSM, Platform.GameCube, AssetType.Pickup);
+        var pickup2 = CreateRawAssetFromEvilHop(
+            new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("IN_PKUP_02")), Name = "IN_PKUP_02", Position = new Vector3(40f, 50f, 60f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_manliness_blue") },
+            GameVersion.TSSM, Platform.GameCube, AssetType.Pickup);
 
-        var originalRegularPositions = new HashSet<Vector3>
-        {
-            new(pickup1.PositionX, pickup1.PositionY, pickup1.PositionZ),
-            new(pickup2.PositionX, pickup2.PositionY, pickup2.PositionZ),
-            new(pickup3.PositionX, pickup3.PositionY, pickup3.PositionZ),
-        };
-        var originalTokenPosition = new Vector3(token.PositionX, token.PositionY, token.PositionZ);
-
-        WriteSyntheticHip(sourcePath, GameVersion.Incredibles, Platform.GameCube, [pickup1, pickup2, pickup3, token]);
+        WriteSyntheticHip(sourcePath, GameVersion.Incredibles, Platform.GameCube, [pickup1, pickup2]);
 
         var archive = RandomizableArchive.Open(
             sourcePath,
@@ -452,17 +523,12 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(42),
             tempRoot);
 
-        // EvilHop 0.9.0 marks Pickup as Untyped on Incredibles, so hosts must fall back to legacy AssetPKUP.
+        // EvilHop marks Pickup as Untyped on Incredibles; after AssetPKUP retirement it is raw-preserved as AssetGeneric.
         var host1 = archive.GetAssetHost(pickup1.assetID);
         Assert.False(host1.IsEvilHopBacked);
-        Assert.True(host1.IsTransitionalLegacyBacked);
-        Assert.True(host1.TryGetLegacyAsset<AssetPKUP>(out _));
+        Assert.Equal(SupportState.Untyped, host1.SupportState);
+        Assert.IsType<AssetGeneric>(archive.GetAsset(pickup1.assetID));
 
-        var settings = new RandomizerSettings();
-        settings.SetAllFalse();
-        settings.Pickups = true;
-
-        Assert.True(archive.Randomize(settings));
         archive.Save(outputPath);
 
         var reopened = RandomizableArchive.Open(
@@ -477,25 +543,14 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(1),
             tempRoot);
 
-        var saved1 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup1.assetID));
-        var saved2 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup2.assetID));
-        var saved3 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup3.assetID));
-        var savedToken = Assert.IsType<AssetPKUP>(reopened.GetAsset(token.assetID));
-
-        var savedRegularPositions = new HashSet<Vector3>
-        {
-            new(saved1.PositionX, saved1.PositionY, saved1.PositionZ),
-            new(saved2.PositionX, saved2.PositionY, saved2.PositionZ),
-            new(saved3.PositionX, saved3.PositionY, saved3.PositionZ),
-        };
-
-        // Regular pickups keep the exact shuffled set of positions, while the excluded movie token stays in place.
-        Assert.Equal(originalRegularPositions, savedRegularPositions);
-        Assert.Equal(originalTokenPosition, new Vector3(savedToken.PositionX, savedToken.PositionY, savedToken.PositionZ));
+        var saved1 = Assert.IsType<AssetGeneric>(reopened.GetAsset(pickup1.assetID));
+        var saved2 = Assert.IsType<AssetGeneric>(reopened.GetAsset(pickup2.assetID));
+        Assert.Equal(pickup1.Data, saved1.Data);
+        Assert.Equal(pickup2.Data, saved2.Data);
     }
 
     [Fact]
-    public void RandomizableArchive_N100FUntypedPasses_MutateLegacyAssetsAndNotifyListeners()
+    public void RandomizableArchive_N100FUntypedPasses_PreserveRawAssetsAndNotifyListeners()
     {
         var sourcePath = Path.Combine(tempRoot, "f001.hip");
         var outputPath = Path.Combine(tempRoot, "f001_out.hip");
@@ -510,18 +565,19 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             Platform.GameCube);
         var fly = new AssetGeneric(flyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube));
 
-        var boulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
-        {
-            Gravity = 9.8f,
-            Mass = 5.0f,
-            BounceFactor = 0.5f,
-            Friction = 0.4f,
-            MaxLinearVelocity = 20.0f,
-            MaxAngularVelocity = 10.0f,
-            Stickiness = 0.2f,
-            BounceDamp = 0.1f,
-            KillTimer = 15.0f
-        };
+        var boulder = CreateRawAssetFromEvilHop(
+            new BoulderAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SCOOBY_BOUL")),
+                Name = "SCOOBY_BOUL",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One,
+                Gravity = 9.8f,
+                Mass = 5.0f
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Boulder);
 
         WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [fly, boulder]);
 
@@ -537,12 +593,13 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(777),
             tempRoot);
 
-        // Confirm Fly and Boulder fall back to legacy models on N100F.
+        // Confirm Fly and Boulder are Untyped raw-preserved AssetGeneric hosts on N100F.
         foreach (var id in new[] { fly.assetID, boulder.assetID })
         {
             var host = archive.GetAssetHost(id);
             Assert.False(host.IsEvilHopBacked);
-            Assert.True(host.IsTransitionalLegacyBacked);
+            Assert.Equal(SupportState.Untyped, host.SupportState);
+            Assert.IsType<AssetGeneric>(archive.GetAsset(id));
         }
 
         // Verify CommitAssetHost notifies listeners for legacy-backed hosts.
@@ -554,15 +611,6 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         archive.CommitAssetHost(legacyBoulderHost);
         Assert.Equal(1, hostNotified);
         Assert.Equal(1, legacyNotified);
-
-        var settings = new RandomizerSettings();
-        settings.SetAllFalse();
-        settings.disableFlythroughs = true;
-        settings.BoulderSettings = true;
-        settings.boulderMin = 2.0f;
-        settings.boulderMax = 2.0f;
-
-        Assert.True(archive.Randomize(settings));
 
         archive.Save(outputPath);
 
@@ -581,16 +629,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         var savedFly = Assert.IsType<AssetGeneric>(reopened.GetAsset(fly.assetID));
         Assert.Equal(fly.Data, savedFly.Data);
 
-        var savedBoulder = Assert.IsType<AssetBOUL>(reopened.GetAsset(boulder.assetID));
-        Assert.Equal(19.6f, (float)savedBoulder.Gravity, 3);
-        Assert.Equal(10.0f, (float)savedBoulder.Mass, 3);
-        Assert.Equal(1.0f, (float)savedBoulder.BounceFactor, 3);
-        Assert.Equal(0.8f, (float)savedBoulder.Friction, 3);
-        Assert.Equal(40.0f, (float)savedBoulder.MaxLinearVelocity, 3);
-        Assert.Equal(20.0f, (float)savedBoulder.MaxAngularVelocity, 3);
-        Assert.Equal(0.4f, (float)savedBoulder.Stickiness, 3);
-        Assert.Equal(0.2f, (float)savedBoulder.BounceDamp, 3);
-        Assert.Equal(30.0f, (float)savedBoulder.KillTimer, 3);
+        var savedBoulder = Assert.IsType<AssetGeneric>(reopened.GetAsset(boulder.assetID));
+        Assert.Equal(boulder.Data, savedBoulder.Data);
     }
 
     [Fact]

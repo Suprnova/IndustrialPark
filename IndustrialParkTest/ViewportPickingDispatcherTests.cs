@@ -175,10 +175,10 @@ public class ViewportPickingDispatcherTests
     [Fact]
     public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetFOG_And_AssetCSN()
     {
-        var fog = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        var fog = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
         fog.assetID = 0x20000001u;
-        fog.assetType = AssetType.Fog;
-        fog.assetName = "TEST_FOG";
+        fog.assetType = AssetType.Animation;
+        fog.assetName = "TEST_ANIM";
         var csn = (AssetCSN)RuntimeHelpers.GetUninitializedObject(typeof(AssetCSN));
         csn.assetID = 0x20000002u;
         csn.assetType = AssetType.Cutscene;
@@ -235,14 +235,14 @@ public class ViewportPickingDispatcherTests
     public void DispatchClickSelection_LegacyNonHostFallback_PrefersAssetOverId_AndFallsBackToIdWhenLegacyAssetNull()
     {
         const uint sharedId = 0x30000001u;
-        var fog1 = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        var fog1 = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
         fog1.assetID = sharedId;
-        fog1.assetType = AssetType.Fog;
-        fog1.assetName = "DUP_FOG_1";
-        var fog2 = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        fog1.assetType = AssetType.Animation;
+        fog1.assetName = "DUP_ANIM_1";
+        var fog2 = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
         fog2.assetID = sharedId;
-        fog2.assetType = AssetType.Fog;
-        fog2.assetName = "DUP_FOG_2";
+        fog2.assetType = AssetType.Animation;
+        fog2.assetName = "DUP_ANIM_2";
 
         AssetHost host1 = AssetHost.FromLegacy(fog1, Platform.GameCube);
         AssetHost host2 = AssetHost.FromLegacy(fog2, Platform.GameCube);

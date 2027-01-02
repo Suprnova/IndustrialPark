@@ -120,7 +120,7 @@ public class EvilHopEditorVerificationWarningTests
 
         public NestedVerificationPoco Nested { get; set; }
         public List<NestedVerificationPoco> NestedList { get; set; }
-        public AssetFOG NestedContainer { get; set; }
+        public AssetSIMP NestedContainer { get; set; }
 
         public string WriteOnly { set { } }
         public AssetId this[int index] => new((uint)(0xDEAD0000u + index));
@@ -309,7 +309,7 @@ public class EvilHopEditorVerificationWarningTests
     public void AssetPropertyCollectionEditor_Helpers_SupportEvilHopPocosAndAssetIdArrays()
     {
         // ResolveGameVersion handles GenericAssetDataContainer, DynamicTypeDescriptor, EvilHop POCOs, and null
-        var legacy = new AssetFOG("test_cntr");
+        var legacy = new AssetSIMP("test_cntr", Vector3.Zero, AssetTemplate.Simple_Object);
         legacy.SetGame(GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));
@@ -437,7 +437,7 @@ public class EvilHopEditorVerificationWarningTests
             RequiredLegacyList = [existingId, 0u],
             Nested = new NestedVerificationPoco { ChildRef = new AssetId(missing5), RequiredChildRef = AssetId.None },
             NestedList = [new NestedVerificationPoco { ChildRef = new AssetId(missing6), RequiredChildRef = new AssetId(existingId) }],
-            NestedContainer = new AssetFOG("NESTED_CNTR") { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
+            NestedContainer = new AssetSIMP("NESTED_CNTR", Vector3.Zero, AssetTemplate.Simple_Object) { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
         };
 
         var results = new List<string>();
@@ -638,15 +638,15 @@ public class EvilHopEditorVerificationWarningTests
         var warnings = new List<string>();
         WithWarningNotifier(warnings.Add, () =>
         {
-            // 1 & 2: AssetTRIG GetTransformation / SetTransformation for Box shape
-            var boxTrigger = new AssetTRIG("BOX_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
-            Assert.Null(boxTrigger.GetTransformation());
-            boxTrigger.SetTransformation(new AssetTransformation());
+            // 1 & 2: EvilHop TriggerAsset GetHostTransformation / SetHostTransformation for Box shape
+            var boxTrigger = WaveCTestFixtures.CreateTriggerHost("BOX_TRIG", shape: TriggerAsset.Shape.Box);
+            Assert.Null(AssetEditorActionCoordinator.GetHostTransformation(boxTrigger));
+            AssetEditorActionCoordinator.SetHostTransformation(boxTrigger, new AssetTransformation());
 
             // Non-box trigger does NOT warn
-            var sphereTrigger = new AssetTRIG("SPHERE_TRIG", Vector3.Zero, AssetTemplate.Sphere_Trigger);
-            Assert.NotNull(sphereTrigger.GetTransformation());
-            sphereTrigger.SetTransformation(new AssetTransformation());
+            var sphereTrigger = WaveCTestFixtures.CreateTriggerHost("SPHERE_TRIG", shape: TriggerAsset.Shape.Sphere);
+            Assert.NotNull(AssetEditorActionCoordinator.GetHostTransformation(sphereTrigger));
+            AssetEditorActionCoordinator.SetHostTransformation(sphereTrigger, new AssetTransformation());
         });
 
         Assert.Equal(

@@ -746,22 +746,22 @@ public class AssetRendererAndTextureBatchTests
         var layer = archive.AddLayer(LayerType.Default);
         assetRenderer.RegisterSubscriptions(archive);
 
-        // 1. Render-only asset (AssetCAM): PropertyChanged recalculates transform once while active, zero after removal.
-        var cam = new AssetCAM("SUB_CAM", Vector3.Zero, AssetTemplate.Camera) { assetID = 0x8101u };
-        archive.AddNewAssetHost(AssetHost.FromLegacy(cam, archive.Platform), layer);
+        // 1. Render-only asset (Camera): PropertyChanged recalculates transform once while active, zero after removal.
+        var camHost = WaveCTestFixtures.CreateCameraHost("SUB_CAM", Vector3.Zero, id: 0x8101u);
+        archive.AddNewAssetHost(camHost, layer);
         Assert.Single(renderContext.CalculatedTransformAdapters);
-        Assert.True(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+        Assert.True(assetRenderer.TryGetRenderAdapter(camHost.AssetID, out _));
 
-        cam.InvokePropertyChanged(false);
+        camHost.NotifyAssetChanged(false);
         Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
 
-        archive.RemoveAsset(cam.assetID);
-        Assert.False(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+        archive.RemoveAsset(camHost.AssetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(camHost.AssetID, out _));
 
         // Firing PropertyChanged on the removed asset must be completely silent (no transform run, no zombie re-add).
-        cam.InvokePropertyChanged(false);
+        camHost.NotifyAssetChanged(false);
         Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
-        Assert.False(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+        Assert.False(assetRenderer.TryGetRenderAdapter(camHost.AssetID, out _));
 
         // 2. Setupable render asset (EvilHop WireframeAsset): PropertyChanged must not run duplicate CalculateTransformation calls,
         //    and after removal must neither run Setup nor zombie re-register the adapter.

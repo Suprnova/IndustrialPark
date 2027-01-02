@@ -181,12 +181,6 @@ public class RenderAdapterParityAndDriverTrackerTests
         sceneState.SetLodMaxDistance(rawModelId, 500f);
         sceneState.SetLodMaxDistance(pickModelId, 5f);
 
-        var legacyPkup = new AssetPKUP("LEGACY_PICKUP_PARITY", GameVersion.BFBB, new Vector3(0f, 0f, 10f), AssetTemplate.Shiny_Red)
-        {
-            PositionY = 0f,
-            Model = rawModelId,
-            PickReferenceID = pickupHash
-        };
         var evilPkup = new PickupAsset
         {
             Id = new AssetId(0x93000004u),
@@ -197,40 +191,31 @@ public class RenderAdapterParityAndDriverTrackerTests
         };
         evilPkup.Physical.ModelId = new AssetId(rawModelId);
 
-        var legacyAdapter = new PickupEntityRenderAdapter(legacyPkup);
         var evilAdapter = new EvilHopPickupEntityRenderAdapter(
             AssetHost.FromEvilHop(evilPkup, GameVersion.BFBB, Platform.GameCube),
             evilPkup);
 
         // 1. CalculateTransformation uses PICK-resolved model transform (not raw entity.Model)
-        legacyAdapter.CalculateTransformation(renderer);
         evilAdapter.CalculateTransformation(renderer);
 
-        Assert.Equal(evilAdapter.World, legacyAdapter.World);
-        Assert.Equal(pickTransform * Matrix.Translation(0f, 0f, 10f), legacyAdapter.World);
+        Assert.Equal(pickTransform * Matrix.Translation(0f, 0f, 10f), evilAdapter.World);
 
         // 2. ShouldDraw uses PICK-resolved model LODT max distance (5f, so at z=10 from origin it is culled)
-        Assert.False(legacyAdapter.ShouldDraw(renderer));
         Assert.False(evilAdapter.ShouldDraw(renderer));
 
-        // Move camera within 5 units of pickup (at x=3, z=10) -> both draw
+        // Move camera within 5 units of pickup (at x=3, z=10) -> draws
         renderer.Camera.SetPosition(new Vector3(3f, 0f, 8f));
-        Assert.True(legacyAdapter.ShouldDraw(renderer));
         Assert.True(evilAdapter.ShouldDraw(renderer));
 
         // 3. GetIntersectionPosition raycasts against the PICK-resolved model (centered at x=3, y=0, z=10, half-size 1 after 2x scale)
         var hitRay = new Ray(new Vector3(3f, 0f, 0f), Vector3.UnitZ);
-        float? legacyHit = legacyAdapter.GetIntersectionPosition(renderer, hitRay);
         float? evilHit = evilAdapter.GetIntersectionPosition(renderer, hitRay);
 
-        Assert.NotNull(legacyHit);
         Assert.NotNull(evilHit);
-        Assert.Equal(10f, legacyHit.Value, precision: 4);
-        Assert.Equal(evilHit.Value, legacyHit.Value, precision: 4);
+        Assert.Equal(10f, evilHit.Value, precision: 4);
 
-        // Ray aimed at rawModelId's transform (x=50) misses both
+        // Ray aimed at rawModelId's transform (x=50) misses
         var rawMissRay = new Ray(new Vector3(50f, 0f, 0f), Vector3.UnitZ);
-        Assert.Null(legacyAdapter.GetIntersectionPosition(renderer, rawMissRay));
         Assert.Null(evilAdapter.GetIntersectionPosition(renderer, rawMissRay));
     }
 
@@ -239,10 +224,6 @@ public class RenderAdapterParityAndDriverTrackerTests
     {
         var renderer = CreateHeadlessRenderer();
 
-        var legacyPlyr = new AssetPLYR("LEGACY_PLYR", Vector3.Zero, GameVersion.BFBB)
-        {
-            Model = 0
-        };
         var evilPlyr = new PlayerAsset
         {
             Id = new AssetId(0x93000010u),
@@ -252,31 +233,25 @@ public class RenderAdapterParityAndDriverTrackerTests
         };
         evilPlyr.Physical.ModelId = new AssetId(0);
 
-        var legacyAdapter = new PlyrEntityRenderAdapter(legacyPlyr);
         var evilAdapter = new EvilHopPlayerEntityRenderAdapter(
             AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube),
             evilPlyr);
 
-        legacyAdapter.CalculateTransformation(renderer);
         evilAdapter.CalculateTransformation(renderer);
 
-        // Ray through the center of the pyramid hits both at the exact same distance
+        // Ray through the center of the pyramid hits
         var centerHitRay = new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ);
-        float? legacyHit = legacyAdapter.GetIntersectionPosition(renderer, centerHitRay);
         float? evilHit = evilAdapter.GetIntersectionPosition(renderer, centerHitRay);
 
-        Assert.NotNull(legacyHit);
         Assert.NotNull(evilHit);
-        Assert.Equal(evilHit.Value, legacyHit.Value, precision: 4);
 
         // Pyramid base is at z = -0.5 and apex is at (0, 0, +0.5).
         // A ray at (x = 0.45, z = 0.45) traveling along +Y passes through the unit cube [-0.5, 0.5]^3
         // but misses the tapered pyramid near its apex.
         var cubeCornerOutsidePyramidRay = new Ray(new Vector3(0.45f, -5f, 0.45f), Vector3.UnitY);
-        var box = legacyAdapter.GetBoundingBox();
+        var box = evilAdapter.GetBoundingBox();
         Assert.NotNull(EntityRenderAdapterHelpers.RaycastModelOrCube(
-            renderer, cubeCornerOutsidePyramidRay, 0, legacyAdapter.World, ref box, shouldDraw: true, fallbackScale: 1f));
-        Assert.Null(legacyAdapter.GetIntersectionPosition(renderer, cubeCornerOutsidePyramidRay));
+            renderer, cubeCornerOutsidePyramidRay, 0, evilAdapter.World, ref box, shouldDraw: true, fallbackScale: 1f));
         Assert.Null(evilAdapter.GetIntersectionPosition(renderer, cubeCornerOutsidePyramidRay));
     }
 

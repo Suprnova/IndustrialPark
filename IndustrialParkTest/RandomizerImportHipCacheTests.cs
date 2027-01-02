@@ -134,8 +134,8 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
     public void ImportHipCache_RepeatedOverwriteAndNoOverwriteImports_PreserveTemplateAndMatchUncachedResults()
     {
         var sharedHipPath = Path.Combine(tempRoot, "shared_overwrite_test.hip");
-        var collidingAsset = new AssetFOG("SHARED_COLLIDE_SCRP") { StartDistance = 38 };
-        var uniqueAsset1 = new AssetFOG("SHARED_UNIQUE_SCRP_1") { StartDistance = 13 };
+        var collidingAsset = CreateFogRaw("SHARED_COLLIDE_SCRP", 38f);
+        var uniqueAsset1 = CreateFogRaw("SHARED_UNIQUE_SCRP_1", 13f);
         var uniqueAsset2 = new AssetSIMP("SHARED_UNIQUE_SIMP_2", new Vector3(4f, 5f, 6f), AssetTemplate.Simple_Object);
         var sharedLodt = WaveATestFixtures.CreateSyntheticLodt("SHARED_LODT", []);
 
@@ -179,9 +179,9 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         {
             bool overwrite = overwriteSequence[i];
             var targetPath = Path.Combine(tempRoot, $"target_ow_{i}.hip");
-            var existingCollide = new AssetFOG("SHARED_COLLIDE_SCRP") { StartDistance = 5 };
+            var existingCollide = CreateFogRaw("SHARED_COLLIDE_SCRP", 5f);
             var targetLodt = WaveATestFixtures.CreateSyntheticLodt("TARGET_LODT", []);
-            var targetKeep = new AssetFOG($"TARGET_KEEP_{i}") { StartDistance = 8 };
+            var targetKeep = CreateFogRaw($"TARGET_KEEP_{i}", 8f);
             WriteSyntheticHip(targetPath, GameVersion.BFBB, Platform.GameCube, [existingCollide, targetLodt, targetKeep]);
 
             var cachedSavePath = Path.Combine(tempRoot, $"target_ow_{i}_cached.hip");
@@ -221,7 +221,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         var nestedDir = Path.Combine(tempRoot, "norm_a", "norm_b");
         Directory.CreateDirectory(nestedDir);
         var realPath = Path.Combine(nestedDir, "Template.hip");
-        var sampleAsset = new AssetFOG("NORM_IMPORT_SCRP") { StartDistance = 4 };
+        var sampleAsset = CreateFogRaw("NORM_IMPORT_SCRP", 4f);
         WriteSyntheticHip(realPath, GameVersion.BFBB, Platform.GameCube, [sampleAsset]);
 
         int loadCount = 0;
@@ -276,7 +276,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
 
         // Context adapter falls back to path-based ImportHip for invalid extensions without hitting the cache.
         var targetPath = Path.Combine(tempRoot, "fallback_target.hip");
-        WriteSyntheticHip(targetPath, GameVersion.BFBB, Platform.GameCube, [new AssetFOG("TARGET_ONLY") { StartDistance = 4 }]);
+        WriteSyntheticHip(targetPath, GameVersion.BFBB, Platform.GameCube, [CreateFogRaw("TARGET_ONLY", 4f)]);
         int loadsBeforeFallback = loadCount;
         using (var target = OpenWithImportCache(targetPath, tempRoot, cache))
         {
@@ -298,19 +298,15 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         Directory.CreateDirectory(destRun2);
 
         var tikiMinf = WaveATestFixtures.CreateSyntheticMinf("tiki_wooden_bind.MINF");
-        var assetV1 = new AssetFOG("TIKI_WOOD_V1") { StartDistance = 4 };
-        var assetV2 = new AssetFOG("TIKI_WOOD_V2") { StartDistance = 8 };
+        var assetV1 = CreateFogRaw("TIKI_WOOD_V1", 4f);
+        var assetV2 = CreateFogRaw("TIKI_WOOD_V2", 8f);
 
         var woodenHipPath = Path.Combine(editorFilesDir, "BattleForBikiniBottom", "GameCube", "Utility", "tiki_wooden.HIP");
         WriteSyntheticHip(woodenHipPath, GameVersion.BFBB, Platform.GameCube, [tikiMinf, assetV1]);
 
         foreach (var level in new[] { "jf01", "jf02" })
         {
-            var vil = new AssetVIL($"VIL_TIKI_{level}", new Vector3(1f, 2f, 3f), AssetTemplate.Wooden_Tiki, 0)
-            {
-                NpcType_BFBB = NpcType_BFBB.tiki_wooden_bind,
-                Model = RandomizerHipImportService.GetBfbbNpcMinfHash(NpcType_BFBB.tiki_wooden_bind)
-            };
+            var vil = CreateVilRaw($"VIL_TIKI_{level}", new Vector3(1f, 2f, 3f), NpcType_BFBB.tiki_wooden_bind);
             WriteSyntheticHip(Path.Combine(backupDir, "jf", $"{level}.hip"), GameVersion.BFBB, Platform.GameCube, [vil]);
         }
 
@@ -370,9 +366,9 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         var level1Path = Path.Combine(tempRoot, "standalone_imp_1.hip");
         var level2Path = Path.Combine(tempRoot, "standalone_imp_2.hip");
 
-        var assetV1 = new AssetFOG("STANDALONE_IMP_V1") { StartDistance = 4 };
-        var assetV2 = new AssetFOG("STANDALONE_IMP_V2") { StartDistance = 8 };
-        var keep = new AssetFOG("STANDALONE_IMP_KEEP") { StartDistance = 12 };
+        var assetV1 = CreateFogRaw("STANDALONE_IMP_V1", 4f);
+        var assetV2 = CreateFogRaw("STANDALONE_IMP_V2", 8f);
+        var keep = CreateFogRaw("STANDALONE_IMP_KEEP", 12f);
 
         WriteSyntheticHip(sharedHipPath, GameVersion.BFBB, Platform.GameCube, [assetV1]);
         WriteSyntheticHip(level1Path, GameVersion.BFBB, Platform.GameCube, [keep]);
@@ -425,7 +421,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         for (int t = 0; t < targetPaths.Length; t++)
         {
             targetPaths[t] = Path.Combine(targetsDir, $"lvl{t:D2}.hip");
-            WriteSyntheticHip(targetPaths[t], GameVersion.BFBB, Platform.GameCube, [new AssetFOG($"LVL_{t:D2}_KEEP") { StartDistance = 4 }]);
+            WriteSyntheticHip(targetPaths[t], GameVersion.BFBB, Platform.GameCube, [CreateFogRaw($"LVL_{t:D2}_KEEP", 4f)]);
         }
 
         static (int ImportCount, int ParseCount) RunUncachedTrial(
@@ -568,7 +564,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         return
         [
             WaveATestFixtures.CreateSyntheticMinf(minfName),
-            new AssetFOG($"{prefix}_SCRP") { StartDistance = 8 },
+            CreateFogRaw($"{prefix}_SCRP", 8f),
             new AssetSIMP($"{prefix}_SIMP", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object),
             WaveATestFixtures.CreateSyntheticLodt($"{prefix}_LODT", [])
         ];
@@ -580,16 +576,39 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         for (int i = 0; i < SharedTikiArchives.Length; i++)
         {
             var npcType = SharedTikiArchives[i].NpcType;
-            var vil = new AssetVIL($"VIL_{levelName.ToUpperInvariant()}_{i}", new Vector3(i * 2f, 0f, 0f), AssetTemplate.Wooden_Tiki, 0)
-            {
-                NpcType_BFBB = npcType,
-                Model = RandomizerHipImportService.GetBfbbNpcMinfHash(npcType)
-            };
-            assets.Add(vil);
+            assets.Add(CreateVilRaw($"VIL_{levelName.ToUpperInvariant()}_{i}", new Vector3(i * 2f, 0f, 0f), npcType));
         }
 
-        assets.Add(new AssetFOG($"KEEP_{levelName.ToUpperInvariant()}") { StartDistance = 6 });
+        assets.Add(CreateFogRaw($"KEEP_{levelName.ToUpperInvariant()}", 6f));
         return assets;
+    }
+
+    private static AssetGeneric CreateFogRaw(string name, float startDistance)
+    {
+        return WaveCTestFixtures.CreateRawAssetFromEvilHop(
+            new EvilHop.Assets.FogAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                StartDistance = startDistance
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Fog);
+    }
+
+    private static AssetGeneric CreateVilRaw(string name, Vector3 pos, NpcType_BFBB npcType)
+    {
+        var vil = new EvilHop.Assets.VillainAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new System.Numerics.Vector3(pos.X, pos.Y, pos.Z),
+            Scale = System.Numerics.Vector3.One,
+            NpcModelId = new EvilHop.Common.AssetId((uint)npcType)
+        };
+        vil.Physical.ModelId = new EvilHop.Common.AssetId(RandomizerHipImportService.GetBfbbNpcMinfHash(npcType));
+        return WaveCTestFixtures.CreateRawAssetFromEvilHop(vil, GameVersion.BFBB, Platform.GameCube, AssetType.Villain);
     }
 
     private static List<Asset> BuildSyntheticSharedImportAssets(string prefix, int assetCount, int payloadSize)

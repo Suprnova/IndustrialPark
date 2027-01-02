@@ -6,6 +6,13 @@ using System.Collections.Generic;
 
 namespace IndustrialPark;
 
+public enum TriggerShape
+{
+    Box = 0,
+    Sphere = 1,
+    Cylinder = 2
+}
+
 /// <summary>
 /// Shared transform, bounding-box, picking, and fallback draw helpers used by both legacy
 /// and EvilHop entity render adapters.
@@ -292,7 +299,7 @@ public static partial class EntityRenderAdapterHelpers
         if (valid)
         {
             detectionFov = Math.Min(fov, 360f);
-            detectionWorld = AssetNPC.DetectionVolumeWorld(position, yawRadians, radius, height, offset);
+            detectionWorld = DetectionVolumeWorld(position, yawRadians, radius, height, offset);
             return true;
         }
 
@@ -300,6 +307,11 @@ public static partial class EntityRenderAdapterHelpers
         detectionWorld = Matrix.Identity;
         return false;
     }
+
+    internal static Matrix DetectionVolumeWorld(Vector3 position, float yaw, float radius, float height, float offset) =>
+        Matrix.Scaling(Math.Abs(radius), height, Math.Abs(radius))
+        * Matrix.RotationY(yaw)
+        * Matrix.Translation(position + new Vector3(0, offset, 0));
 
     public static Matrix ComputeTriggerWorld(
         TriggerShape shape,

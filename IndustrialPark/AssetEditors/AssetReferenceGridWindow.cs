@@ -391,12 +391,11 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
                 graphics.FillRectangle(GetBackgroundBrush(state), valueBounds);
                 valueBounds.X += 2;
                 valueBounds.Width -= 2;
-                GridItem parent = item.Parent;
-                while (parent?.GridItemType == GridItemType.Category)
-                    parent = parent.Parent;
-                object component = parent?.GridItemType == GridItemType.Root ? owner.SelectedObject : parent?.Value;
-                if (component is ICustomTypeDescriptor descriptor)
-                    component = descriptor.GetPropertyOwner(item.PropertyDescriptor);
+                object component = ResolveShouldSerializeComponent(
+                    item.PropertyDescriptor,
+                    owner.SelectedObject,
+                    owner.SelectedObjects,
+                    item.Parent);
                 bool bold = component != null && item.PropertyDescriptor?.ShouldSerializeValue(component) == true;
                 TextRenderer.DrawText(graphics, child.Value, bold ? GetBoldFont() : owner.Font, valueBounds,
                     state == AssetReferencePropertyGrid.ReferenceState.RequiredZero ? Color.White : AssetReferenceDisplay.MissingForeColor, format);
@@ -411,6 +410,36 @@ internal sealed class ReferenceGridWindow : NativeWindow, IDisposable
         bool boundsChanged = missingBoundsTracker.ReplaceIntersecting(paintClip, paintedMissingBounds);
         if (MissingReferenceBoundsTracker.ShouldUpdateToolTip(mouseLocation, boundsChanged))
             UpdateToolTip();
+    }
+
+    internal static object ResolveShouldSerializeComponent(
+        PropertyDescriptor propertyDescriptor,
+        object selectedObject,
+        object[] selectedObjects,
+        GridItem parent)
+    {
+        if (propertyDescriptor == null)
+            return null;
+
+        while (parent?.GridItemType == GridItemType.Category)
+            parent = parent.Parent;
+
+        object component;
+        if (parent?.GridItemType == GridItemType.Root)
+            component = selectedObjects is { Length: > 1 } ? selectedObjects : selectedObject;
+        else
+            component = parent?.Value;
+
+        if (component is ICustomTypeDescriptor descriptor)
+            component = descriptor.GetPropertyOwner(propertyDescriptor);
+
+        if (component == null)
+            return null;
+
+        if (propertyDescriptor.ComponentType != null && !propertyDescriptor.ComponentType.IsInstanceOfType(component))
+            return null;
+
+        return component;
     }
 
     private void UpdateEditControl(TextBox edit)

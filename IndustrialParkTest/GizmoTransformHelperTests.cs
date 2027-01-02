@@ -191,25 +191,33 @@ public class GizmoTransformHelperTests
         evilTeleportOther.MarkerId = new AssetId(unmovedMarker);
         var evilTeleportOtherHost = AssetHost.FromEvilHop(evilTeleportOther, GameVersion.BFBB, Platform.GameCube);
 
-        // Legacy AssetSFX attached to movedAssetB
-        var legacySfxAttached = new AssetSFX("LEGACY_SFX_ATTACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        // Second EvilHop SoundFXAsset attached to movedAssetB
+        var legacySfxAttachedHost = AssetHost.FromEvilHop(new SoundFXAsset
         {
-            UseAttach = true,
-            Attach = movedAssetB,
-        };
-        var legacySfxAttachedHost = AssetHost.FromLegacy(legacySfxAttached, Platform.GameCube, 0);
+            Id = new AssetId(0x51000014u),
+            Name = "EVIL_SFX_ATTACHED_B",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetB),
+        }, GameVersion.BFBB, Platform.GameCube);
 
-        // Legacy AssetSFX with UseAttach = false (must not match)
-        var legacySfxDetached = new AssetSFX("LEGACY_SFX_DETACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        // Second EvilHop SoundFXAsset with PlayFromEntity = false (must not match)
+        var legacySfxDetachedHost = AssetHost.FromEvilHop(new SoundFXAsset
         {
-            UseAttach = false,
-            Attach = movedAssetB,
-        };
-        var legacySfxDetachedHost = AssetHost.FromLegacy(legacySfxDetached, Platform.GameCube, 0);
+            Id = new AssetId(0x51000015u),
+            Name = "EVIL_SFX_DETACHED_B",
+            Positional = true,
+            PlayFromEntity = false,
+            AttachId = new AssetId(movedAssetB),
+        }, GameVersion.BFBB, Platform.GameCube);
 
-        // Legacy DynaGObjectTeleport referencing movedMarkerA
-        var legacyTeleport = new DynaGObjectTeleport("LEGACY_TELEPORT_MATCH", movedMarkerA);
-        var legacyTeleportHost = AssetHost.FromLegacy(legacyTeleport, Platform.GameCube, 0);
+        // Second EvilHop TeleportDynamicAsset referencing movedMarkerA
+        var secondTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        secondTeleport.Id = new AssetId(0x51000016u);
+        secondTeleport.Name = "EVIL_TELEPORT_MATCH_B";
+        secondTeleport.MarkerId = new AssetId(movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromEvilHop(secondTeleport, GameVersion.BFBB, Platform.GameCube);
 
         var allHosts = new[]
         {
@@ -262,15 +270,22 @@ public class GizmoTransformHelperTests
         evilTeleport.MarkerId = new AssetId(movedMarkerA);
         var evilTeleportHost = AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube);
 
-        var legacySfx = new AssetSFX("DEDUP_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var evilSfx2 = new SoundFXAsset
         {
-            UseAttach = true,
-            Attach = movedAssetA,
+            Id = new AssetId(0x52000012u),
+            Name = "DEDUP_EVIL_SFX_2",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
         };
-        var legacySfxHost = AssetHost.FromLegacy(legacySfx, Platform.GameCube, 0);
+        var legacySfxHost = AssetHost.FromEvilHop(evilSfx2, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyTeleport = new DynaGObjectTeleport("DEDUP_LEGACY_TELEPORT", movedMarkerA);
-        var legacyTeleportHost = AssetHost.FromLegacy(legacyTeleport, Platform.GameCube, 0);
+        var evilTeleport2 = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport2.Id = new AssetId(0x52000013u);
+        evilTeleport2.Name = "DEDUP_EVIL_TELEPORT_2";
+        evilTeleport2.MarkerId = new AssetId(movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromEvilHop(evilTeleport2, GameVersion.BFBB, Platform.GameCube);
 
         var hostsWithDuplicates = new AssetHost[]
         {
@@ -396,20 +411,30 @@ public class GizmoTransformHelperTests
         evilTeleportUnmoved.MarkerId = new AssetId(unmovedMarker);
         var evilTeleportUnmovedHost = AssetHost.FromEvilHop(evilTeleportUnmoved, GameVersion.BFBB, Platform.GameCube);
 
-        var legacySfxMatch = AssetHost.FromLegacy(new AssetSFX("IDX_LEGACY_SFX_MATCH", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var legacySfxMatch = AssetHost.FromEvilHop(new SoundFXAsset
         {
-            UseAttach = true,
-            Attach = movedAssetB,
-        }, Platform.GameCube, 0);
+            Id = new AssetId(0x61000015u),
+            Name = "IDX_EVIL_SFX_MATCH_B",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetB),
+        }, GameVersion.BFBB, Platform.GameCube);
 
-        var legacySfxDetached = AssetHost.FromLegacy(new AssetSFX("IDX_LEGACY_SFX_DETACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var legacySfxDetached = AssetHost.FromEvilHop(new SoundFXAsset
         {
-            UseAttach = false,
-            Attach = movedAssetB,
-        }, Platform.GameCube, 0);
+            Id = new AssetId(0x61000016u),
+            Name = "IDX_EVIL_SFX_DETACHED_B",
+            Positional = true,
+            PlayFromEntity = false,
+            AttachId = new AssetId(movedAssetB),
+        }, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyTeleportHost = AssetHost.FromLegacy(
-            new DynaGObjectTeleport("IDX_LEGACY_TELEPORT", movedMarkerA), Platform.GameCube, 0);
+        var evilTeleport2 = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport2.Id = new AssetId(0x61000017u);
+        evilTeleport2.Name = "IDX_EVIL_TELEPORT_2";
+        evilTeleport2.MarkerId = new AssetId(movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromEvilHop(evilTeleport2, GameVersion.BFBB, Platform.GameCube);
 
         var allHosts = new[]
         {
@@ -469,8 +494,12 @@ public class GizmoTransformHelperTests
             AttachId = new AssetId(movedAssetA),
         }, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyTeleportHost = AssetHost.FromLegacy(
-            new DynaGObjectTeleport("ALLOC_LEGACY_TELEPORT", movedMarkerA), Platform.GameCube, 0);
+        var evilTeleportAlloc = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleportAlloc.Id = new AssetId(0x62000011u);
+        evilTeleportAlloc.Name = "ALLOC_EVIL_TELEPORT";
+        evilTeleportAlloc.MarkerId = new AssetId(movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromEvilHop(evilTeleportAlloc, GameVersion.BFBB, Platform.GameCube);
 
         var index = new ReferencedTransformIndex();
         index.Reset([evilSfxHost, legacyTeleportHost]);
@@ -548,14 +577,17 @@ public class GizmoTransformHelperTests
         }, GameVersion.BFBB, Platform.GameCube);
         hosts.Add(hotEvilSfx);
 
-        var hotLegacySfx = AssetHost.FromLegacy(new AssetSFX("BENCH_HOT_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var hotLegacySfx = AssetHost.FromEvilHop(new SoundFXAsset
         {
-            UseAttach = true,
-            Attach = hotTargetAssetId,
-        }, Platform.GameCube, 0);
+            Id = new AssetId(0x71000002u),
+            Name = "BENCH_HOT_EVIL_SFX_2",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(hotTargetAssetId),
+        }, GameVersion.BFBB, Platform.GameCube);
         hosts.Add(hotLegacySfx);
 
-        // 2 dependents on hotTargetMarkerId (1 EvilHop Teleport + 1 Legacy Teleport)
+        // 2 dependents on hotTargetMarkerId
         var hotEvilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
             DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
         hotEvilTeleport.Id = new AssetId(0x71000003u);
@@ -563,8 +595,12 @@ public class GizmoTransformHelperTests
         hotEvilTeleport.MarkerId = new AssetId(hotTargetMarkerId);
         hosts.Add(AssetHost.FromEvilHop(hotEvilTeleport, GameVersion.BFBB, Platform.GameCube));
 
-        hosts.Add(AssetHost.FromLegacy(
-            new DynaGObjectTeleport("BENCH_HOT_LEGACY_TELEPORT", hotTargetMarkerId), Platform.GameCube, 0));
+        var hotEvilTeleport2 = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        hotEvilTeleport2.Id = new AssetId(0x71000004u);
+        hotEvilTeleport2.Name = "BENCH_HOT_EVIL_TELEPORT_2";
+        hotEvilTeleport2.MarkerId = new AssetId(hotTargetMarkerId);
+        hosts.Add(AssetHost.FromEvilHop(hotEvilTeleport2, GameVersion.BFBB, Platform.GameCube));
 
         // Remaining 46 dependent assets pointing to other targets
         for (int i = 4; i < dependentCount; i++)
@@ -583,8 +619,12 @@ public class GizmoTransformHelperTests
             }
             else
             {
-                hosts.Add(AssetHost.FromLegacy(
-                    new DynaGObjectTeleport($"BENCH_TELEPORT_{i}", targetId), Platform.GameCube, 0));
+                var tp = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+                    DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+                tp.Id = new AssetId(0x71000000u + (uint)i);
+                tp.Name = $"BENCH_TELEPORT_{i}";
+                tp.MarkerId = new AssetId(targetId);
+                hosts.Add(AssetHost.FromEvilHop(tp, GameVersion.BFBB, Platform.GameCube));
             }
         }
 

@@ -37,44 +37,48 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "mnu4.hip");
         var outputPath = Path.Combine(tempRoot, "mnu4_out.hip");
 
-        var conveyor = new AssetPLAT("W1_CONVEYOR", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Platform)
+        var conveyorModel = new PlatformAsset
         {
-            PlatformType = PlatType.ConveyorBelt,
-            PlatformSpecific = new PlatSpecific_ConveryorBelt(GameVersion.BFBB) { Speed = 5f },
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_CONVEYOR")),
+            Name = "W1_CONVEYOR",
+            Position = new Vector3(1f, 2f, 3f),
+            Scale = Vector3.One,
+            Motion = new PlatformMotion.ConveyorBelt { Speed = 5f }
         };
+        conveyorModel.Physical.PlatformType = PlatformType.ConveyorBelt;
+        var conveyor = CreateRawAssetFromEvilHop(conveyorModel, GameVersion.BFBB, Platform.GameCube, AssetType.Platform);
 
-        var springboard = new AssetPLAT("W1_SPRING", new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Springboard)
+        var springboardModel = new PlatformAsset
         {
-            PlatformType = PlatType.Springboard,
-            PlatformSpecific = new PlatSpecific_Springboard(GameVersion.BFBB)
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_SPRING")),
+            Name = "W1_SPRING",
+            Position = new Vector3(4f, 5f, 6f),
+            Scale = Vector3.One,
+            Motion = new PlatformMotion.Springboard
             {
-                Height1 = 10f,
-                Height2 = 20f,
-                Height3 = 30f,
-                HeightBubbleBounce = 40f
-            },
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
+                JumpHeights = [10f, 20f, 30f],
+                BounceHeight = 40f
+            }
         };
+        springboardModel.Physical.PlatformType = PlatformType.Springboard;
+        var springboard = CreateRawAssetFromEvilHop(springboardModel, GameVersion.BFBB, Platform.GameCube, AssetType.Platform);
 
-        var mechPlat = new AssetPLAT("W1_MECH", new SharpDX.Vector3(7f, 8f, 9f), AssetTemplate.Platform)
+        var mechPlatModel = new PlatformAsset
         {
-            PlatformType = PlatType.Mechanism,
-            Motion = new Motion_Mechanism(GameVersion.BFBB)
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_MECH")),
+            Name = "W1_MECH",
+            Position = new Vector3(7f, 8f, 9f),
+            Scale = Vector3.One,
+            Motion = new EntityMotion.Mechanism
             {
                 SlideTime = 4f,
                 RotateTime = 6f,
-                RetractDelay = 2f,
-                PostRetractDelay = 2f
-            },
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
+                ReturnDelay = 2f,
+                PostReturnDelay = 2f
+            }
         };
+        mechPlatModel.Physical.PlatformType = PlatformType.Mechanism;
+        var mechPlat = CreateRawAssetFromEvilHop(mechPlatModel, GameVersion.BFBB, Platform.GameCube, AssetType.Platform);
 
         var pend = CreateRawAssetFromEvilHop(
             new PendulumAsset
@@ -110,12 +114,14 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var button = CreateRawAssetFromEvilHop(buttonModel, GameVersion.BFBB, Platform.GameCube, AssetType.Button);
 
         // Track platform should be skipped by ShuffleScales.
-        var trackPlat = new AssetPLAT("W1_TRACK_PLAT", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform)
+        var trackPlatModel = new PlatformAsset
         {
-            ScaleX = 3f,
-            ScaleY = 3f,
-            ScaleZ = 3f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("W1_TRACK_PLAT")),
+            Name = "W1_TRACK_PLAT",
+            Position = Vector3.Zero,
+            Scale = new Vector3(3f, 3f, 3f)
         };
+        var trackPlat = CreateRawAssetFromEvilHop(trackPlatModel, GameVersion.BFBB, Platform.GameCube, AssetType.Platform);
 
         // Skydome SIMP should be skipped by ShuffleScales.
         var skydome = new AssetSIMP("W1_SKY", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Simple_Object)
@@ -155,13 +161,13 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         // WidescreenMenu UI assets.
         var uiAssets = new List<IndustrialPark.Assets.Asset>
         {
-            new AssetUI("AAA MNU4 CAUSTICS SURFACE UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
-            new AssetUI("BLUE ALPHA 1 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
-            new AssetUI("BLUE ALPHA 2 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
-            new AssetUI("BLUE ALPHA 3 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
-            new AssetUI("BLUE ALPHA 1 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
-            new AssetUI("BLUE ALPHA 2 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
-            new AssetUI("BLUE ALPHA 3 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
+            CreateUiRaw("AAA MNU4 CAUSTICS SURFACE UI", new Vector3(100f, 50f, 0f), scaleX: 3f),
+            CreateUiRaw("BLUE ALPHA 1 BAMBOO UI", new Vector3(100f, 50f, 0f), scaleX: 3f),
+            CreateUiRaw("BLUE ALPHA 2 BAMBOO UI", new Vector3(100f, 50f, 0f), scaleX: 3f),
+            CreateUiRaw("BLUE ALPHA 3 BAMBOO UI", new Vector3(100f, 50f, 0f), scaleX: 3f),
+            CreateUiRaw("BLUE ALPHA 1 UI", new Vector3(200f, 50f, 0f), width: 300),
+            CreateUiRaw("BLUE ALPHA 2 UI", new Vector3(200f, 50f, 0f), width: 300),
+            CreateUiRaw("BLUE ALPHA 3 UI", new Vector3(200f, 50f, 0f), width: 300),
         };
 
         var allInput = new List<IndustrialPark.Assets.Asset>
@@ -253,9 +259,9 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "fb01.hip");
         var outputPath = Path.Combine(tempRoot, "fb01_out.hip");
 
-        var platA = new AssetPLAT("BLOCK_A", new SharpDX.Vector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var platB = new AssetPLAT("BLOCK_B", new SharpDX.Vector3(50f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
-        var dizzyPlat = new AssetPLAT("DIZZY_BLOCK", new SharpDX.Vector3(99f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var platA = CreatePlatformRaw("BLOCK_A", new Vector3(10f, 0f, 0f), "block_model", GameVersion.TSSM);
+        var platB = CreatePlatformRaw("BLOCK_B", new Vector3(50f, 0f, 0f), "block_model", GameVersion.TSSM);
+        var dizzyPlat = CreatePlatformRaw("DIZZY_BLOCK", new Vector3(99f, 0f, 0f), "block_model", GameVersion.TSSM);
 
         var drivenSimp = new AssetSIMP("DRIVEN_PROP", new SharpDX.Vector3(12f, 5f, 0f), AssetTemplate.Simple_Object);
         drivenSimp.Links =
@@ -349,25 +355,23 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var mutatedIncEnemy = incArchive.GetAsset<DynaEnemyIN2Rat>(incEnemy.assetID);
         Assert.InRange((float)mutatedIncEnemy.ColorRed, 0.5f, 1.0f);
 
-        // 2. N100F Boulder (Untyped in EvilHop 0.9.0)
+        // 2. N100F Boulder (Untyped in EvilHop; preserved as raw AssetGeneric after legacy AssetBOUL retirement)
         var scoobyPath = Path.Combine(tempRoot, "b001.hip");
-        var scoobyBoulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
-        };
+        var scoobyBoulder = CreateRawAssetFromEvilHop(
+            new BoulderAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("SCOOBY_BOUL")),
+                Name = "SCOOBY_BOUL",
+                Position = new Vector3(1f, 2f, 3f),
+                Scale = Vector3.One
+            },
+            GameVersion.BFBB,
+            Platform.GameCube,
+            AssetType.Boulder);
         WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [scoobyBoulder]);
         var scoobyArchive = OpenRandomizable(scoobyPath, GameVersion.N100F, Platform.GameCube, 12);
         Assert.Equal(SupportState.Untyped, scoobyArchive.GetAssetHost(scoobyBoulder.assetID).SupportState);
-
-        var scaleSettings = new RandomizerSettings();
-        scaleSettings.SetAllFalse();
-        scaleSettings.Scale_Of_Things = true;
-        scaleSettings.scaleMin = 2.5f;
-        scaleSettings.scaleMax = 2.5f;
-        Assert.True(scoobyArchive.Randomize(scaleSettings));
-        Assert.Equal(2.5f, scoobyArchive.GetAsset<AssetBOUL>(scoobyBoulder.assetID).ScaleX, 3);
+        Assert.IsType<AssetGeneric>(scoobyArchive.GetAsset(scoobyBoulder.assetID));
 
         // 3. TSSM DestructibleObject (Untyped in EvilHop; preserved as raw AssetGeneric after legacy AssetDSTR retirement)
         var tssmPath = Path.Combine(tempRoot, "bb02.hip");
@@ -386,6 +390,32 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var tssmArchive = OpenRandomizable(tssmPath, GameVersion.TSSM, Platform.GameCube, 13);
         Assert.Equal(SupportState.Untyped, tssmArchive.GetAssetHost(tssmDstr.assetID).SupportState);
         Assert.IsType<AssetGeneric>(tssmArchive.GetAsset(tssmDstr.assetID));
+    }
+
+    private static AssetGeneric CreatePlatformRaw(string name, Vector3 position, string modelName, GameVersion game)
+    {
+        var plat = new PlatformAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = position,
+            Scale = Vector3.One
+        };
+        plat.Physical.ModelId = new EvilHop.Common.AssetId(BKDRHash.Calculate(modelName));
+        return CreateRawAssetFromEvilHop(plat, game, Platform.GameCube, AssetType.Platform);
+    }
+
+    private static AssetGeneric CreateUiRaw(string name, Vector3 position, float scaleX = 1f, ushort width = 0)
+    {
+        var ui = new UIAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = position,
+            Scale = new Vector3(scaleX, 1f, 1f),
+            Width = width
+        };
+        return CreateRawAssetFromEvilHop(ui, GameVersion.BFBB, Platform.GameCube, AssetType.UI);
     }
 
     private static AssetGeneric CreateRawAssetFromEvilHop(

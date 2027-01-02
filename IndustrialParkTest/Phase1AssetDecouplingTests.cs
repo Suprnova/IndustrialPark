@@ -54,9 +54,11 @@ public class Phase1AssetDecouplingTests
     private sealed class FakeArchiveContext : IArchiveContext
     {
         private readonly Dictionary<uint, Asset> _assets = new();
+        private readonly Dictionary<uint, AssetHost> _hosts = new();
         private readonly Dictionary<uint, string> _names = new();
 
         public int TryGetAssetCalls { get; private set; }
+        public int TryGetHostCalls { get; private set; }
 
         public void AddAsset(Asset asset, string name = null)
         {
@@ -65,17 +67,24 @@ public class Phase1AssetDecouplingTests
                 _names[asset.assetID] = name;
         }
 
-        public bool AssetExists(uint assetId) => _assets.ContainsKey(assetId);
+        public void AddHost(AssetHost host, string name = null)
+        {
+            _hosts[host.AssetID] = host;
+            if (name != null)
+                _names[host.AssetID] = name;
+        }
+
+        public bool AssetExists(uint assetId) => _hosts.ContainsKey(assetId) || _assets.ContainsKey(assetId);
 
         public string GetAssetName(uint assetId) =>
             _names.TryGetValue(assetId, out var name) ? name : $"0x{assetId:X8}";
 
-        public bool ContainsAssetInOpenArchives(uint assetId) => _assets.ContainsKey(assetId);
+        public bool ContainsAssetInOpenArchives(uint assetId) => AssetExists(assetId);
 
         public bool TryGetHost(uint assetId, out IndustrialPark.Archives.AssetHost host)
         {
-            host = null;
-            return false;
+            TryGetHostCalls++;
+            return _hosts.TryGetValue(assetId, out host);
         }
 
         public bool TryGetAsset(uint assetId, out Asset asset)
@@ -195,15 +204,11 @@ public class Phase1AssetDecouplingTests
     }
 
     [Fact]
-    public void EntityAssetAndDupc_DoNotImplementRenderableOrClickableInterfaces()
+    public void EntityAsset_DoesNotImplementRenderableOrClickableInterfaces()
     {
         Assert.False(typeof(IRenderableAsset).IsAssignableFrom(typeof(EntityAsset)));
         Assert.False(typeof(IClickableAsset).IsAssignableFrom(typeof(EntityAsset)));
         Assert.True(typeof(IPositionableAsset).IsAssignableFrom(typeof(EntityAsset)));
-
-        Assert.False(typeof(IRenderableAsset).IsAssignableFrom(typeof(AssetDUPC)));
-        Assert.False(typeof(IClickableAsset).IsAssignableFrom(typeof(AssetDUPC)));
-        Assert.True(typeof(IPositionableAsset).IsAssignableFrom(typeof(AssetDUPC)));
     }
 
     [Fact]
@@ -213,34 +218,41 @@ public class Phase1AssetDecouplingTests
         var assetRenderer = new AssetRenderer(renderContext);
         var sr = CreateUninitializedSharpRenderer(assetRenderer);
 
-        var plat = new AssetPLAT("TEST_PLAT", new Vector3(0f, 0f, 0f), AssetTemplate.Platform) { assetID = 0x1001u };
-        var dupc = new AssetDUPC("TEST_DUPC", new Vector3(10f, 0f, 0f)) { assetID = 0x1002u };
+        var simp = new AssetSIMP("TEST_SIMP", new Vector3(0f, 0f, 0f), AssetTemplate.Simple_Object) { assetID = 0x1001u };
+        var dupcAsset = new EvilHop.Assets.DuplicatorAsset
+        {
+            Id = new AssetId(0x1002u),
+            Name = "TEST_DUPC",
+        };
+        dupcAsset.Template.Position = new System.Numerics.Vector3(10f, 0f, 0f);
+        dupcAsset.Template.Scale = System.Numerics.Vector3.One;
+        var dupcHost = AssetHost.FromEvilHop(dupcAsset, GameVersion.BFBB, Platform.GameCube);
 
-        assetRenderer.AddAssetToRenderable(plat);
-        assetRenderer.AddAssetToRenderable(dupc);
+        assetRenderer.AddAssetToRenderable(simp);
+        assetRenderer.AddHostToRenderable(dupcHost);
 
-        Assert.True(assetRenderer.TryGetRenderAdapter(plat.assetID, out var platRender));
-        Assert.IsType<PlatEntityRenderAdapter>(platRender);
-        Assert.True(assetRenderer.TryGetPickAdapter(plat.assetID, out var platPick));
-        Assert.Same(platRender, platPick);
+        Assert.True(assetRenderer.TryGetRenderAdapter(simp.assetID, out var simpRender));
+        Assert.IsType<EntityRenderAdapter>(simpRender);
+        Assert.True(assetRenderer.TryGetPickAdapter(simp.assetID, out var simpPick));
+        Assert.Same(simpRender, simpPick);
 
-        Assert.True(assetRenderer.TryGetRenderAdapter(dupc.assetID, out var dupcRender));
-        Assert.IsType<DupcRenderAdapter>(dupcRender);
-        Assert.True(assetRenderer.TryGetPickAdapter(dupc.assetID, out _));
+        Assert.True(assetRenderer.TryGetRenderAdapter(dupcHost.AssetID, out var dupcRender));
+        Assert.IsType<EvilHopDupcRenderAdapter>(dupcRender);
+        Assert.True(assetRenderer.TryGetPickAdapter(dupcHost.AssetID, out _));
 
-        platRender.CalculateTransformation(sr);
+        simpRender.CalculateTransformation(sr);
         dupcRender.CalculateTransformation(sr);
 
-        Assert.True(assetRenderer.TryGetBoundingBox(plat.assetID, out var platBounds));
-        Assert.True(platBounds.Maximum.X > platBounds.Minimum.X);
+        Assert.True(assetRenderer.TryGetBoundingBox(simp.assetID, out var simpBounds));
+        Assert.True(simpBounds.Maximum.X > simpBounds.Minimum.X);
 
-        var rayAtPlat = new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ);
-        var clicked = assetRenderer.GetClickedAsset(sr, rayAtPlat, selectionFilter: null);
-        Assert.Same(plat, clicked);
+        var rayAtSimp = new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ);
+        var clicked = assetRenderer.GetClickedAsset(sr, rayAtSimp, selectionFilter: null);
+        Assert.Same(simp, clicked);
 
-        assetRenderer.RemoveAssetFromRenderable(plat);
-        Assert.False(assetRenderer.TryGetRenderAdapter(plat.assetID, out _));
-        Assert.False(assetRenderer.TryGetPickAdapter(plat.assetID, out _));
+        assetRenderer.RemoveAssetFromRenderable(simp);
+        Assert.False(assetRenderer.TryGetRenderAdapter(simp.assetID, out _));
+        Assert.False(assetRenderer.TryGetPickAdapter(simp.assetID, out _));
     }
 
     [Fact]
@@ -278,17 +290,12 @@ public class Phase1AssetDecouplingTests
     public void MovementPreview_UsesInjectedArchiveContextWithoutProgramGlobals()
     {
         var fakeContext = new FakeArchiveContext();
-        var mvpt = new AssetMVPT("PATROL_MVPT", new Vector3(12f, 3f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint)
-        {
-            assetID = 0x2001u,
-            ZoneRadius = 5f,
-            Delay = 0f,
-        };
-        fakeContext.AddAsset(mvpt, "PATROL_MVPT");
+        var mvptHost = WaveCTestFixtures.CreateMovePointHost("PATROL_MVPT", new Vector3(12f, 3f, 4f), zoneRadius: 5f, delay: 0f, id: 0x2001u);
+        fakeContext.AddHost(mvptHost, "PATROL_MVPT");
 
         var motion = new Motion_MovePoint(GameVersion.BFBB, Vector3.Zero)
         {
-            MovePoint = mvpt.assetID,
+            MovePoint = mvptHost.AssetID,
             Speed = 10f,
         };
         motion.Reset(fakeContext);
@@ -297,9 +304,17 @@ public class Phase1AssetDecouplingTests
         Assert.Equal(3f, translated.M42, 3);
         Assert.Equal(4f, translated.M43, 3);
 
-        var vil = new AssetVIL("TEST_VIL", Vector3.Zero, AssetTemplate.Fodder, mvpt.assetID) { assetID = 0x2002u };
+        var vil = new EvilHop.Assets.VillainAsset
+        {
+            Id = new AssetId(0x2002u),
+            Name = "TEST_VIL",
+            Position = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One,
+            MovePointId = new AssetId(mvptHost.AssetID),
+        };
+        var vilHost = AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube);
         var renderer = new AssetRenderer(null, null, null, fakeContext);
-        var vilAdapter = new VilEntityRenderAdapter(vil, renderer, fakeContext);
+        var vilAdapter = EvilHopEntityRenderAdapter.Create(vilHost, vil, renderer, fakeContext);
 
         bool prevPreview = EntityRenderAdapter.MovementPreview;
         try
@@ -322,7 +337,7 @@ public class Phase1AssetDecouplingTests
     public void VerificationService_VerifiesAssetsWithoutProgramGlobals()
     {
         var fakeContext = new FakeArchiveContext();
-        var existing = new AssetFOG("EXISTING_CNTR") { assetID = 0x3001u };
+        var existing = new AssetSIMP("EXISTING_CNTR", Vector3.Zero, AssetTemplate.Null) { assetID = 0x3001u };
         fakeContext.AddAsset(existing, "EXISTING_CNTR");
 
         var verificationService = new DefaultAssetVerificationService(fakeContext);
@@ -338,8 +353,8 @@ public class Phase1AssetDecouplingTests
         verificationService.VerifyAssetReference(existing.assetID, "Counter", validReferenceRequired: true, okResults);
         Assert.Empty(okResults);
 
-        // AssetFOG.Verify with injected service checks link references cleanly
-        var badCounter = new AssetFOG("BAD_CNTR")
+        // AssetSIMP.Verify with injected service checks link references cleanly
+        var badCounter = new AssetSIMP("BAD_CNTR", Vector3.Zero, AssetTemplate.Null)
         {
             assetID = 0x3002u,
             Links = [new Link(GameVersion.BFBB) { TargetAsset = 0xCAFE1234u }]
@@ -372,8 +387,8 @@ public class Phase1AssetDecouplingTests
         Assert.Equal(new AssetId(0x1234ABCDu), converted);
 
         // BaseAsset & EntityAsset externalized metadata flows through DynamicTypeDescriptor
-        var plat = new AssetPLAT("META_PLAT", Vector3.Zero, AssetTemplate.Platform) { assetID = 0x4001u };
-        var descriptor = DynamicTypeDescriptor.Create(plat);
+        var simp = new AssetSIMP("META_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x4001u };
+        var descriptor = DynamicTypeDescriptor.Create(simp);
         var props = TypeDescriptor.GetProperties(descriptor);
 
         var linksProp = props["Links"];
@@ -390,9 +405,9 @@ public class Phase1AssetDecouplingTests
         Assert.Equal("\t\tEntity Placement", posXProp.Category);
 
         // FlagBitmask still works through DynamicTypeDescriptor
-        var flagsProp = props["PlatformFlags"];
+        var flagsProp = props["VisibilityFlags"];
         Assert.NotNull(flagsProp);
-        var bitmask = Assert.IsType<FlagBitmask>(flagsProp.GetValue(plat));
+        var bitmask = Assert.IsType<FlagBitmask>(flagsProp.GetValue(simp));
         var flagSubProps = TypeDescriptor.GetProperties(bitmask);
         Assert.True(flagSubProps.Count > 0);
     }
@@ -420,19 +435,19 @@ public class Phase1AssetDecouplingTests
         Assert.Contains(0xFEEDFACEu, fakeEditorService.OpenedAssetIds);
 
         // LinkListEditor with DynamicTypeDescriptor-wrapped BaseAsset (no static fields!)
-        var plat = new AssetPLAT("LINK_PLAT", Vector3.Zero, AssetTemplate.Platform) { assetID = 0x5001u };
-        var wrapped = DynamicTypeDescriptor.Create(plat);
+        var simp = new AssetSIMP("LINK_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x5001u };
+        var wrapped = DynamicTypeDescriptor.Create(simp);
         var newLinks = new[] { new Link(GameVersion.BFBB) };
         fakeLinkService.ReturnLinks = newLinks;
 
         var linkEditor = new LinkListEditor();
         var linkProp = TypeDescriptor.GetProperties(wrapped)["Links"];
-        var resultLinks = linkEditor.EditValue(new SimpleTypeDescriptorContext(wrapped, linkProp), provider, plat.Links);
+        var resultLinks = linkEditor.EditValue(new SimpleTypeDescriptorContext(wrapped, linkProp), provider, simp.Links);
 
         Assert.Same(newLinks, resultLinks);
         Assert.Equal(LinkType.Normal, fakeLinkService.LastContext.LinkType);
         Assert.Equal(0x5001u, fakeLinkService.LastContext.OwnerAssetID);
-        Assert.Equal(plat.game, fakeLinkService.LastContext.Game);
+        Assert.Equal(simp.game, fakeLinkService.LastContext.Game);
 
         // LinkListEditor with ScriptAsset resolves LinkType.Timed via EvilHop metadata
         var evilScrp = new EvilHop.Assets.ScriptAsset { Id = new AssetId(0x5002u), Name = "LINK_SCRP" };
@@ -473,21 +488,26 @@ public class Phase1AssetDecouplingTests
     [Fact]
     public void AssetSFX_AttachUsesIPositionableAssetForEntityAssets()
     {
-        var plat = new AssetPLAT("ATTACH_PLAT", new Vector3(12f, 24f, 36f), AssetTemplate.Platform)
+        var simp = new AssetSIMP("ATTACH_SIMP", new Vector3(12f, 24f, 36f), AssetTemplate.Simple_Object)
         {
             assetID = 0x6001u,
         };
-        var sfx = new AssetSFX("ATTACH_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnRadius)
+        var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
+        var sfx = new EvilHop.Assets.SoundFXAsset
         {
-            assetID = 0x6002u,
-            PlayIn3D = true,
-            UseAttach = true,
-            Attach = plat.assetID,
+            Id = new AssetId(0x6002u),
+            Name = "ATTACH_SFX",
+            Position = System.Numerics.Vector3.Zero,
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(simp.assetID),
             InnerRadius = 2f,
-            GetAttach = id => id == plat.assetID ? plat : null,
         };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
+        EvilHopHostLookups.SetAttachPositionLookup(sfxHost, id =>
+            id == simp.assetID && EvilHopHostLookups.TryExtractWorldPosition(simpHost, out var pos) ? pos : null);
 
-        var sfxAdapter = new SfxRenderAdapter(sfx);
+        var sfxAdapter = new EvilHopSfxRenderAdapter(sfxHost, sfx);
         sfxAdapter.CalculateTransformation(null);
         var box = sfxAdapter.GetBoundingBox();
         Assert.Equal(new Vector3(12f, 24f, 36f), box.Center);
@@ -580,31 +600,43 @@ public class Phase1AssetDecouplingTests
     public void VilEntityRenderAdapter_CachesMovePointParametersAcrossFramesWithoutContextChurn()
     {
         var fakeContext = new FakeArchiveContext();
-        var childMvpt = new AssetMVPT("CHILD_MVPT", new Vector3(10f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        var childMvpt = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x2102u,
+            Id = new AssetId(0x2102u),
+            Name = "CHILD_MVPT",
+            Position = new System.Numerics.Vector3(10f, 2f, 3f),
             ZoneRadius = 5f,
             Delay = 0f,
         };
-        var rootMvpt = new AssetMVPT("ROOT_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint)
+        var rootMvpt = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x2101u,
+            Id = new AssetId(0x2101u),
+            Name = "ROOT_MVPT",
+            Position = System.Numerics.Vector3.Zero,
             ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(childMvpt.assetID)],
         };
-        fakeContext.AddAsset(rootMvpt, "ROOT_MVPT");
-        fakeContext.AddAsset(childMvpt, "CHILD_MVPT");
+        rootMvpt.SiblingIds.Add(childMvpt.Id);
+        fakeContext.AddHost(AssetHost.FromEvilHop(rootMvpt, GameVersion.BFBB, Platform.GameCube), "ROOT_MVPT");
+        fakeContext.AddHost(AssetHost.FromEvilHop(childMvpt, GameVersion.BFBB, Platform.GameCube), "CHILD_MVPT");
 
-        var vil = new AssetVIL("CACHED_VIL", Vector3.Zero, AssetTemplate.Fodder, rootMvpt.assetID) { assetID = 0x2103u };
+        var vil = new EvilHop.Assets.VillainAsset
+        {
+            Id = new AssetId(0x2103u),
+            Name = "CACHED_VIL",
+            Position = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One,
+            MovePointId = rootMvpt.Id,
+        };
+        var vilHost = AssetHost.FromEvilHop(vil, GameVersion.BFBB, Platform.GameCube);
         var renderer = new AssetRenderer(null, null, null, fakeContext);
-        var vilAdapter = new VilEntityRenderAdapter(vil, renderer, fakeContext);
+        var vilAdapter = EvilHopEntityRenderAdapter.Create(vilHost, vil, renderer, fakeContext);
 
         bool prevPreview = EntityRenderAdapter.MovementPreview;
         try
         {
             EntityRenderAdapter.MovementPreview = true;
             vilAdapter.ResetMovementPreview();
-            int callsAfterReset = fakeContext.TryGetAssetCalls;
+            int callsAfterReset = fakeContext.TryGetHostCalls;
             Assert.True(callsAfterReset > 0);
 
             // Repeated frames must reuse cached MVPT parameters with zero IArchiveContext traversals.
@@ -615,12 +647,12 @@ public class Phase1AssetDecouplingTests
                 Assert.Equal(2f, m.M42, 3);
             }
 
-            Assert.Equal(callsAfterReset, fakeContext.TryGetAssetCalls);
+            Assert.Equal(callsAfterReset, fakeContext.TryGetHostCalls);
 
             // Updating MVPT and calling ResetMovementPreview refreshes the cache.
             childMvpt.ZoneRadius = 10f;
             vilAdapter.ResetMovementPreview();
-            Assert.True(fakeContext.TryGetAssetCalls > callsAfterReset);
+            Assert.True(fakeContext.TryGetHostCalls > callsAfterReset);
 
             vilAdapter.UpdateMovementPreview(1.0);
             Matrix updated = vilAdapter.LocalWorld(null);
@@ -637,7 +669,7 @@ public class Phase1AssetDecouplingTests
     public void EntityRenderAdapter_ResolveDriverAdapter_CachesRegisteredAndFallbackAndInvalidatesOnRegistryChange()
     {
         var fakeContext = new FakeArchiveContext();
-        var driverPlat = new AssetPLAT("DRIVER_PLAT", new Vector3(5f, 0f, 0f), AssetTemplate.Platform)
+        var driverSimp = new AssetSIMP("DRIVER_SIMP", new Vector3(5f, 0f, 0f), AssetTemplate.Simple_Object)
         {
             assetID = 0x2201u,
         };
@@ -649,11 +681,11 @@ public class Phase1AssetDecouplingTests
                 new Link(GameVersion.BFBB)
                 {
                     EventSendBFBB = BFBBEvent.Drivenby,
-                    TargetAsset = driverPlat.assetID,
+                    TargetAsset = driverSimp.assetID,
                 }
             ],
         };
-        fakeContext.AddAsset(driverPlat, "DRIVER_PLAT");
+        fakeContext.AddAsset(driverSimp, "DRIVER_SIMP");
         fakeContext.AddAsset(drivenSimp, "DRIVEN_SIMP");
 
         var assetRenderer = new AssetRenderer(null, null, null, fakeContext) { PauseMatrixRecalculation = true };
@@ -671,7 +703,7 @@ public class Phase1AssetDecouplingTests
         Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
 
         // 2. Register driver adapter: version bumps, cache invalidates, registered adapter is returned and cached.
-        var registeredDriverAdapter = new PlatEntityRenderAdapter(driverPlat, assetRenderer, fakeContext);
+        var registeredDriverAdapter = new EntityRenderAdapter(driverSimp, assetRenderer, fakeContext);
         assetRenderer.AddRenderAdapter(registeredDriverAdapter);
 
         var resolved2 = adapter.ResolveDriverForTest(null);
@@ -684,7 +716,7 @@ public class Phase1AssetDecouplingTests
         Assert.Equal(lookupsAfterRegister, assetRenderer.RenderAdapterLookupCount);
 
         // 3. Remove driver adapter: version bumps, cache invalidates, falls back again without returning stale adapter.
-        assetRenderer.RemoveRenderAdapter(driverPlat.assetID);
+        assetRenderer.RemoveRenderAdapter(driverSimp.assetID);
         var fallback3 = adapter.ResolveDriverForTest(null);
         Assert.NotNull(fallback3);
         Assert.NotSame(registeredDriverAdapter, fallback3);

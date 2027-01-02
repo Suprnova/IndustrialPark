@@ -396,13 +396,13 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         Assert.Null(triggerHost.LegacyAsset);
 
         // Passing legacy-wrapped opted-in assets directly to Archive.AddMultipleAssetHosts also upgrades them to EvilHop.
-        var legacyFog = new AssetFOG("UPGRADED_LEGACY_FOG") { StartDistance = 12f };
-        legacyFog.SetGame(GameVersion.BFBB);
-        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacyFog, Platform.GameCube)], layer, overwrite: false);
+        var legacySimp = new AssetSIMP("UPGRADED_LEGACY_SIMP", new SharpDX.Vector3(12f, 0f, 0f), AssetTemplate.Simple_Object);
+        legacySimp.SetGame(GameVersion.BFBB);
+        var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacySimp, Platform.GameCube)], layer, overwrite: false);
         AssetHost upgraded = Assert.Single(upgradedHosts);
         Assert.True(upgraded.IsEvilHopBacked);
         Assert.Null(upgraded.LegacyAsset);
-        Assert.Equal(12f, Assert.IsType<FogAsset>(upgraded.EvilHopAsset).StartDistance);
+        Assert.Equal(12f, Assert.IsType<SimpleObjectAsset>(upgraded.EvilHopAsset).Position.X);
 
         // Save and reload the entire template archive to verify clean round-trip.
         string savedPath = Path.Combine(tempRoot, "wave1_templates.hip");

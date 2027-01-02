@@ -108,21 +108,6 @@ public class ArchiveSubscriber
                         break;
                     TextureConverter.EnableTextureForDisplay(rwtx, host.Display, host.Prompts);
                     break;
-                case AssetSFX sfx:
-                    sfx.GetAttach = attachID => archive.TryGetHost(attachID, out AssetHost target)
-                        ? EvilHopHostLookups.ResolveLegacyAttachAsset(target)
-                        : null;
-                    break;
-                case AssetSDFX sdfx:
-                    sdfx.GetSGRP = sgrp => archive.TryGetHost(sgrp, out AssetHost target) && EvilHopHostLookups.TryExtractSoundGroupRadii(target, out float inner, out float outer)
-                        ? (inner, outer)
-                        : null;
-                    break;
-                case DynaGObjectTeleport teleport:
-                    teleport.GetMRKR = mrkr => archive.TryGetHost(mrkr, out AssetHost target)
-                        ? EvilHopHostLookups.ResolveLegacyMarker(target)
-                        : null;
-                    break;
             }
         });
 

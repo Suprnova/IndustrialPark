@@ -58,12 +58,10 @@ public class EditorUiStateSyncTests
             };
 
             int layer = loadedEditor.archive.AddLayer();
-            var hiddenAsset = new AssetTRIG("trig_hidden", Vector3.Zero, AssetTemplate.Box_Trigger);
-            var visibleAsset = new AssetTRIG("trig_visible", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
-            loadedEditor.archive.AddNewAsset(hiddenAsset, layer);
-            loadedEditor.archive.AddNewAsset(visibleAsset, layer);
-            var hiddenHost = loadedEditor.archive.GetHost(hiddenAsset.assetID);
-            var visibleHost = loadedEditor.archive.GetHost(visibleAsset.assetID);
+            var hiddenHost = WaveCTestFixtures.CreateTriggerHost("trig_hidden", position: Vector3.Zero);
+            var visibleHost = WaveCTestFixtures.CreateTriggerHost("trig_visible", position: new Vector3(1, 0, 0));
+            loadedEditor.archive.AddNewAssetHost(hiddenHost, layer);
+            loadedEditor.archive.AddNewAssetHost(visibleHost, layer);
 
             loadedEditor.PopulateLayerComboBox();
             loadedEditor.SelectedLayerIndex = layer;
@@ -127,8 +125,8 @@ public class EditorUiStateSyncTests
     [Fact]
     public void HideSelectedHosts_UnhidePassesHiddenSubsetToSetSelectedHosts_AndClosePrunesCache()
     {
-        var assetA = new AssetTRIG("trig_a", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var assetB = new AssetTRIG("trig_b", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+        var assetA = new AssetSIMP("simp_a", Vector3.Zero, AssetTemplate.Null);
+        var assetB = new AssetSIMP("simp_b", new Vector3(1, 0, 0), AssetTemplate.Null);
         var hostA = AssetHost.FromLegacy(assetA, Platform.GameCube);
         var hostB = AssetHost.FromLegacy(assetB, Platform.GameCube);
 
@@ -251,13 +249,13 @@ public class EditorUiStateSyncTests
             };
 
             int layer = editor.archive.AddLayer();
-            var keepSelected = new AssetTRIG("trig_keep_selected", Vector3.Zero, AssetTemplate.Box_Trigger);
-            var removeUnselected = new AssetTRIG("trig_remove_unselected", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
-            var keepUnselected = new AssetTRIG("trig_keep_unselected", new Vector3(2, 0, 0), AssetTemplate.Box_Trigger);
+            var keepSelected = WaveCTestFixtures.CreateTriggerHost("trig_keep_selected", position: Vector3.Zero);
+            var removeUnselected = WaveCTestFixtures.CreateTriggerHost("trig_remove_unselected", position: new Vector3(1, 0, 0));
+            var keepUnselected = WaveCTestFixtures.CreateTriggerHost("trig_keep_unselected", position: new Vector3(2, 0, 0));
 
-            editor.archive.AddNewAsset(keepSelected, layer);
-            editor.archive.AddNewAsset(removeUnselected, layer);
-            editor.archive.AddNewAsset(keepUnselected, layer);
+            editor.archive.AddNewAssetHost(keepSelected, layer);
+            editor.archive.AddNewAssetHost(removeUnselected, layer);
+            editor.archive.AddNewAssetHost(keepUnselected, layer);
 
             editor.PopulateLayerComboBox();
             editor.SelectedLayerIndex = layer;
@@ -267,21 +265,21 @@ public class EditorUiStateSyncTests
             Assert.Equal(3, listView.Rows.Count);
 
             // Select an unrelated row before calling RemoveAssets with a different asset ID.
-            listView.SelectRows([keepSelected.assetID]);
+            listView.SelectRows([keepSelected.AssetID]);
 
-            editor.RemoveAssets([(uint)removeUnselected.assetID]);
+            editor.RemoveAssets([removeUnselected.AssetID]);
 
             Assert.False(GetProgramIsChangingStuff(editor));
-            Assert.False(editor.archive.ContainsAsset(removeUnselected.assetID));
-            Assert.True(editor.archive.ContainsAsset(keepSelected.assetID));
-            Assert.True(editor.archive.ContainsAsset(keepUnselected.assetID));
+            Assert.False(editor.archive.ContainsAsset(removeUnselected.AssetID));
+            Assert.True(editor.archive.ContainsAsset(keepSelected.AssetID));
+            Assert.True(editor.archive.ContainsAsset(keepUnselected.AssetID));
 
             var remainingIDs = listView.Rows.Select(row => row.AssetID).ToHashSet();
             Assert.Equal(2, remainingIDs.Count);
-            Assert.Contains((uint)keepSelected.assetID, remainingIDs);
-            Assert.Contains((uint)keepUnselected.assetID, remainingIDs);
-            Assert.DoesNotContain((uint)removeUnselected.assetID, remainingIDs);
-            Assert.Equal((uint)keepSelected.assetID, Assert.Single(listView.SelectedRows).AssetID);
+            Assert.Contains(keepSelected.AssetID, remainingIDs);
+            Assert.Contains(keepUnselected.AssetID, remainingIDs);
+            Assert.DoesNotContain(removeUnselected.AssetID, remainingIDs);
+            Assert.Equal(keepSelected.AssetID, Assert.Single(listView.SelectedRows).AssetID);
         });
     }
 
@@ -378,10 +376,10 @@ public class EditorUiStateSyncTests
     [Fact]
     public void SetSelectedHosts_FiltersPerEditorByHostOwnership_HandlesCollidingIdsAndClearIfEmpty()
     {
-        var hostA1 = AssetHost.FromLegacy(new AssetTRIG("sel_host_a1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
-        var hostB1 = AssetHost.FromLegacy(new AssetTRIG("sel_host_b1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
-        var collidingHostA = AssetHost.FromLegacy(new AssetTRIG("sel_host_shared", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
-        var collidingHostB = AssetHost.FromLegacy(new AssetTRIG("sel_host_shared", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var hostA1 = WaveCTestFixtures.CreateTriggerHost("sel_host_a1", position: Vector3.Zero);
+        var hostB1 = WaveCTestFixtures.CreateTriggerHost("sel_host_b1", position: Vector3.Zero);
+        var collidingHostA = WaveCTestFixtures.CreateTriggerHost("sel_host_shared", position: Vector3.Zero);
+        var collidingHostB = WaveCTestFixtures.CreateTriggerHost("sel_host_shared", position: Vector3.Zero);
 
         Assert.Equal(collidingHostA.AssetID, collidingHostB.AssetID);
         Assert.NotSame(collidingHostA, collidingHostB);
@@ -466,11 +464,11 @@ public class EditorUiStateSyncTests
     [Fact]
     public void SetSelectedAssets_ResolvesOwnedHostsPerEditor_HandlesCollidingIdsAndClearIfEmpty()
     {
-        var assetA = new AssetTRIG("sel_legacy_a", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var assetB = new AssetTRIG("sel_legacy_b", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var collidingAssetA = new AssetTRIG("sel_legacy_shared", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var collidingAssetB = new AssetTRIG("sel_legacy_shared", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var foreignAsset = new AssetTRIG("sel_legacy_foreign", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var assetA = new AssetSIMP("sel_legacy_a", Vector3.Zero, AssetTemplate.Null);
+        var assetB = new AssetSIMP("sel_legacy_b", Vector3.Zero, AssetTemplate.Null);
+        var collidingAssetA = new AssetSIMP("sel_legacy_shared", Vector3.Zero, AssetTemplate.Null);
+        var collidingAssetB = new AssetSIMP("sel_legacy_shared", Vector3.Zero, AssetTemplate.Null);
+        var foreignAsset = new AssetSIMP("sel_legacy_foreign", Vector3.Zero, AssetTemplate.Null);
 
         Assert.Equal(collidingAssetA.assetID, collidingAssetB.assetID);
         Assert.NotSame(collidingAssetA, collidingAssetB);
@@ -571,9 +569,8 @@ public class EditorUiStateSyncTests
             try
             {
                 int layer = loadedEditor.archive.AddLayer();
-                var hiddenAsset = new AssetTRIG("trig_hidden_empty_guard", Vector3.Zero, AssetTemplate.Box_Trigger);
-                loadedEditor.archive.AddNewAsset(hiddenAsset, layer);
-                var hiddenHost = loadedEditor.archive.GetHost(hiddenAsset.assetID);
+                var hiddenHost = WaveCTestFixtures.CreateTriggerHost("trig_hidden_empty_guard", position: Vector3.Zero);
+                loadedEditor.archive.AddNewAssetHost(hiddenHost, layer);
                 hiddenHost.IsInvisible = true;
 
                 loadedEditor.PopulateLayerComboBox();

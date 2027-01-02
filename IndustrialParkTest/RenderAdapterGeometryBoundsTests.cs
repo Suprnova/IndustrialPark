@@ -22,19 +22,19 @@ public class RenderAdapterGeometryBoundsTests
     private sealed class DictionaryArchiveContext : IArchiveContext
     {
         private readonly Dictionary<uint, Asset> assets = new();
+        private readonly Dictionary<uint, IndustrialPark.Archives.AssetHost> hosts = new();
 
         public void Add(Asset asset) => assets[asset.assetID] = asset;
+        public void Add(IndustrialPark.Archives.AssetHost host) => hosts[host.AssetID] = host;
 
-        public bool AssetExists(uint assetID) => assets.ContainsKey(assetID);
+        public bool AssetExists(uint assetID) => hosts.ContainsKey(assetID) || assets.ContainsKey(assetID);
 
         public string GetAssetName(uint assetID) =>
+            hosts.TryGetValue(assetID, out var host) ? host.AssetName :
             assets.TryGetValue(assetID, out var asset) ? asset.assetName : $"0x{assetID:X8}";
 
-        public bool TryGetHost(uint assetID, out IndustrialPark.Archives.AssetHost host)
-        {
-            host = null;
-            return false;
-        }
+        public bool TryGetHost(uint assetID, out IndustrialPark.Archives.AssetHost host) =>
+            hosts.TryGetValue(assetID, out host);
 
         public bool TryGetAsset(uint assetID, out Asset asset) => assets.TryGetValue(assetID, out asset);
 
@@ -294,28 +294,14 @@ public class RenderAdapterGeometryBoundsTests
             simp.Links = [CreateDrivenByLink(simp.assetID)];
             context.Add(simp);
 
-            var plat = new AssetPLAT("SELF_PLAT", new Vector3(7f, 8f, 9f), AssetTemplate.Null) { assetID = 0x1003 };
-            plat.Links = [CreateDrivenByLink(plat.assetID)];
-            context.Add(plat);
-
-            var pkup = new AssetPKUP("SELF_PKUP", GameVersion.BFBB, new Vector3(10f, 11f, 12f), AssetTemplate.Null) { assetID = 0x1004 };
-            pkup.Links = [CreateDrivenByLink(pkup.assetID)];
-            context.Add(pkup);
-
             var entityAdapter = EntityRenderAdapter.Create(entity, archiveContext: context);
             var simpAdapter = EntityRenderAdapter.Create(simp, archiveContext: context);
-            var platAdapter = EntityRenderAdapter.Create(plat, archiveContext: context);
-            var pkupAdapter = EntityRenderAdapter.Create(pkup, archiveContext: context);
 
             entityAdapter.CalculateTransformation(null);
             simpAdapter.CalculateTransformation(null);
-            platAdapter.CalculateTransformation(null);
-            pkupAdapter.CalculateTransformation(null);
 
             Assert.True(float.IsFinite(entityAdapter.LocalWorld().M41));
             Assert.True(float.IsFinite(simpAdapter.LocalWorld().M41));
-            Assert.True(float.IsFinite(platAdapter.LocalWorld().M41));
-            Assert.True(float.IsFinite(pkupAdapter.LocalWorld().M41));
         }
         finally
         {
@@ -324,7 +310,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void LocalWorld_MultiNodeCycleAcrossEntityPlatAndSimp_TerminatesSafely()
+    public void LocalWorld_MultiNodeCycleAcrossEntityAndSimps_TerminatesSafely()
     {
         bool previousPreview = EntityRenderAdapter.MovementPreview;
         try
@@ -333,34 +319,34 @@ public class RenderAdapterGeometryBoundsTests
             var context = new DictionaryArchiveContext();
 
             var entity = new DummyEntityAsset("CYCLE_ENTITY", 0x2001, new Vector3(1f, 0f, 0f));
-            var plat = new AssetPLAT("CYCLE_PLAT", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2002 };
-            var simp = new AssetSIMP("CYCLE_SIMP", new Vector3(3f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2003 };
+            var simpA = new AssetSIMP("CYCLE_SIMP_A", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2002 };
+            var simpB = new AssetSIMP("CYCLE_SIMP_B", new Vector3(3f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2003 };
 
-            // Cycle: entity -> plat -> simp -> entity
-            entity.Links = [CreateDrivenByLink(plat.assetID)];
-            plat.Links = [CreateDrivenByLink(simp.assetID)];
-            simp.Links = [CreateDrivenByLink(entity.assetID)];
+            // Cycle: entity -> simpA -> simpB -> entity
+            entity.Links = [CreateDrivenByLink(simpA.assetID)];
+            simpA.Links = [CreateDrivenByLink(simpB.assetID)];
+            simpB.Links = [CreateDrivenByLink(entity.assetID)];
 
             context.Add(entity);
-            context.Add(plat);
-            context.Add(simp);
+            context.Add(simpA);
+            context.Add(simpB);
 
             var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
             var entityAdapter = EntityRenderAdapter.Create(entity, assetRenderer, context);
-            var platAdapter = EntityRenderAdapter.Create(plat, assetRenderer, context);
-            var simpAdapter = EntityRenderAdapter.Create(simp, assetRenderer, context);
+            var simpAAdapter = EntityRenderAdapter.Create(simpA, assetRenderer, context);
+            var simpBAdapter = EntityRenderAdapter.Create(simpB, assetRenderer, context);
 
             entityAdapter.CalculateTransformation(null);
-            platAdapter.CalculateTransformation(null);
-            simpAdapter.CalculateTransformation(null);
+            simpAAdapter.CalculateTransformation(null);
+            simpBAdapter.CalculateTransformation(null);
 
             Matrix entityWorld = entityAdapter.LocalWorld();
-            Matrix platWorld = platAdapter.LocalWorld();
-            Matrix simpWorld = simpAdapter.LocalWorld();
+            Matrix simpAWorld = simpAAdapter.LocalWorld();
+            Matrix simpBWorld = simpBAdapter.LocalWorld();
 
             Assert.True(float.IsFinite(entityWorld.M41) && float.IsFinite(entityWorld.M42) && float.IsFinite(entityWorld.M43));
-            Assert.True(float.IsFinite(platWorld.M41) && float.IsFinite(platWorld.M42) && float.IsFinite(platWorld.M43));
-            Assert.True(float.IsFinite(simpWorld.M41) && float.IsFinite(simpWorld.M42) && float.IsFinite(simpWorld.M43));
+            Assert.True(float.IsFinite(simpAWorld.M41) && float.IsFinite(simpAWorld.M42) && float.IsFinite(simpAWorld.M43));
+            Assert.True(float.IsFinite(simpBWorld.M41) && float.IsFinite(simpBWorld.M42) && float.IsFinite(simpBWorld.M43));
         }
         finally
         {
@@ -375,39 +361,50 @@ public class RenderAdapterGeometryBoundsTests
     {
         var context = new DictionaryArchiveContext();
 
-        var root = new AssetMVPT("MVPT_ROOT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var root = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x3001,
-            ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(0x3002), new AssetID(0x3003)]
+            Id = new EvilHop.Common.AssetId(0x3001),
+            Name = "MVPT_ROOT",
+            Position = System.Numerics.Vector3.Zero,
+            ZoneRadius = -1f
         };
-        var deadEndBranch = new AssetMVPT("MVPT_DEADEND", new Vector3(1f, 0f, 0f), GameVersion.BFBB, AssetTemplate.Null)
+        root.SiblingIds.Add(new EvilHop.Common.AssetId(0x3002));
+        root.SiblingIds.Add(new EvilHop.Common.AssetId(0x3003));
+
+        var deadEndBranch = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x3002,
-            ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(0x3004)]
+            Id = new EvilHop.Common.AssetId(0x3002),
+            Name = "MVPT_DEADEND",
+            Position = new System.Numerics.Vector3(1f, 0f, 0f),
+            ZoneRadius = -1f
         };
-        var deadEndLeaf = new AssetMVPT("MVPT_DEADEND_LEAF", new Vector3(2f, 0f, 0f), GameVersion.BFBB, AssetTemplate.Null)
+        deadEndBranch.SiblingIds.Add(new EvilHop.Common.AssetId(0x3004));
+
+        var deadEndLeaf = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x3004,
-            ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(0x3001)] // back-edge cycle to root
+            Id = new EvilHop.Common.AssetId(0x3004),
+            Name = "MVPT_DEADEND_LEAF",
+            Position = new System.Numerics.Vector3(2f, 0f, 0f),
+            ZoneRadius = -1f
         };
-        var matchingSibling = new AssetMVPT("MVPT_MATCH", new Vector3(5f, 0f, 0f), GameVersion.BFBB, AssetTemplate.Null)
+        deadEndLeaf.SiblingIds.Add(new EvilHop.Common.AssetId(0x3001)); // back-edge cycle to root
+
+        var matchingSibling = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x3003,
-            ZoneRadius = 4.5f,
-            NextMovePoints = []
+            Id = new EvilHop.Common.AssetId(0x3003),
+            Name = "MVPT_MATCH",
+            Position = new System.Numerics.Vector3(5f, 0f, 0f),
+            ZoneRadius = 4.5f
         };
 
-        context.Add(root);
-        context.Add(deadEndBranch);
-        context.Add(deadEndLeaf);
-        context.Add(matchingSibling);
+        context.Add(AssetHost.FromEvilHop(root, GameVersion.BFBB, Platform.GameCube));
+        context.Add(AssetHost.FromEvilHop(deadEndBranch, GameVersion.BFBB, Platform.GameCube));
+        context.Add(AssetHost.FromEvilHop(deadEndLeaf, GameVersion.BFBB, Platform.GameCube));
+        context.Add(AssetHost.FromEvilHop(matchingSibling, GameVersion.BFBB, Platform.GameCube));
 
         bool found = EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
             context,
-            root.assetID,
+            root.Id.Value,
             out Vector3 position,
             out float zoneRadius);
 
@@ -421,25 +418,30 @@ public class RenderAdapterGeometryBoundsTests
     {
         var context = new DictionaryArchiveContext();
 
-        var root = new AssetMVPT("MVPT_A", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        var root = new EvilHop.Assets.MovePointAsset
         {
-            assetID = 0x3101,
-            ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(0x3102)]
+            Id = new EvilHop.Common.AssetId(0x3101),
+            Name = "MVPT_A",
+            Position = System.Numerics.Vector3.Zero,
+            ZoneRadius = -1f
         };
-        var child = new AssetMVPT("MVPT_B", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
-        {
-            assetID = 0x3102,
-            ZoneRadius = -1f,
-            NextMovePoints = [new AssetID(0x3101)]
-        };
+        root.SiblingIds.Add(new EvilHop.Common.AssetId(0x3102));
 
-        context.Add(root);
-        context.Add(child);
+        var child = new EvilHop.Assets.MovePointAsset
+        {
+            Id = new EvilHop.Common.AssetId(0x3102),
+            Name = "MVPT_B",
+            Position = System.Numerics.Vector3.Zero,
+            ZoneRadius = -1f
+        };
+        child.SiblingIds.Add(new EvilHop.Common.AssetId(0x3101));
+
+        context.Add(AssetHost.FromEvilHop(root, GameVersion.BFBB, Platform.GameCube));
+        context.Add(AssetHost.FromEvilHop(child, GameVersion.BFBB, Platform.GameCube));
 
         bool found = EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
             context,
-            root.assetID,
+            root.Id.Value,
             out Vector3 position,
             out float zoneRadius);
 

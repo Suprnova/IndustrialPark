@@ -130,20 +130,20 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
         // so RandomizePickupPositions moves power-ups between high and low coordinates.
         var s002Assets = new List<Asset>
         {
-            new AssetPKUP("S002_P1", GameVersion.N100F, new Vector3(0f, 35f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel },
-            new AssetPKUP("S002_P2", GameVersion.N100F, new Vector3(2f, 36f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Springs },
-            new AssetPKUP("S002_P3", GameVersion.N100F, new Vector3(4f, 5f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Helmet },
-            new AssetPKUP("S002_P4", GameVersion.N100F, new Vector3(6f, 4f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Boots },
-            new AssetPKUP("S002_FOOD1", GameVersion.N100F, new Vector3(8f, 40f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Sandwich },
-            new AssetPKUP("S002_FOOD2", GameVersion.N100F, new Vector3(10f, 1f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Cake }
+            CreatePickupRaw("S002_P1", new Vector3(0f, 35f, 0f), PickupReference.Shovel),
+            CreatePickupRaw("S002_P2", new Vector3(2f, 36f, 0f), PickupReference.Springs),
+            CreatePickupRaw("S002_P3", new Vector3(4f, 5f, 0f), PickupReference.Helmet),
+            CreatePickupRaw("S002_P4", new Vector3(6f, 4f, 0f), PickupReference.Boots),
+            CreatePickupRaw("S002_FOOD1", new Vector3(8f, 40f, 0f), PickupReference.Sandwich),
+            CreatePickupRaw("S002_FOOD2", new Vector3(10f, 1f, 0f), PickupReference.Cake)
         };
 
         var w025Assets = new List<Asset>
         {
-            new AssetPKUP("W025_P1", GameVersion.N100F, new Vector3(0f, 10f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Umbrella },
-            new AssetPKUP("W025_P2", GameVersion.N100F, new Vector3(2f, -12f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Gum_Machine },
-            new AssetPKUP("W025_FOOD1", GameVersion.N100F, new Vector3(4f, 15f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Hamburger },
-            new AssetPKUP("W025_FOOD2", GameVersion.N100F, new Vector3(6f, -20f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Turkey }
+            CreatePickupRaw("W025_P1", new Vector3(0f, 10f, 0f), PickupReference.Umbrella),
+            CreatePickupRaw("W025_P2", new Vector3(2f, -12f, 0f), PickupReference.Gum_Machine),
+            CreatePickupRaw("W025_FOOD1", new Vector3(4f, 15f, 0f), PickupReference.Hamburger),
+            CreatePickupRaw("W025_FOOD2", new Vector3(6f, -20f, 0f), PickupReference.Turkey)
         };
 
         WriteSyntheticHip(Path.Combine(backupDir, "s0", "s002.hip"), GameVersion.N100F, Platform.GameCube, s002Assets);
@@ -272,7 +272,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
             Directory.CreateDirectory(destDir);
 
             WriteSyntheticHip(Path.Combine(backupDir, "boot.hip"), GameVersion.N100F, Platform.GameCube,
-                [new AssetFOG("BOOT_CNTR") { StartDistance = 1 }]);
+                [CreateFogRaw("BOOT_CNTR", 1f)]);
             WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
                 CreatePowerupPickups("H001_P", 1, _ => new Vector3(0f, 1f, 0f)));
             WriteSyntheticHip(Path.Combine(backupDir, "s0", "s002.hip"), GameVersion.N100F, Platform.GameCube,
@@ -463,7 +463,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
     {
         var s002Path = Path.Combine(tempRoot, "s002.hip");
         WriteSyntheticHip(s002Path, GameVersion.N100F, Platform.GameCube,
-            [new AssetPKUP("S002_HIGH", GameVersion.N100F, new Vector3(0f, 35f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel }]);
+            [CreatePickupRaw("S002_HIGH", new Vector3(0f, 35f, 0f), PickupReference.Shovel)]);
 
         var powerupsFrom = new HashSet<PickupReference> { PickupReference.Shovel };
         var tokens = new Dictionary<uint, List<AssetHost>>();
@@ -521,7 +521,7 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
         // 4. s005 is always skipped.
         var s005Path = Path.Combine(tempRoot, "s005.hip");
         WriteSyntheticHip(s005Path, GameVersion.N100F, Platform.GameCube,
-            [new AssetPKUP("S005_PWR", GameVersion.N100F, new Vector3(0f, 5f, 0f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel }]);
+            [CreatePickupRaw("S005_PWR", new Vector3(0f, 5f, 0f), PickupReference.Shovel)]);
         using (var archive = RandomizableArchive.Open(s005Path, new ArchiveOpenOptions
         {
             Subscriptions = false,
@@ -544,14 +544,14 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
 
         WriteSyntheticHip(Path.Combine(backupDir, "h0", "h001.hip"), GameVersion.N100F, Platform.GameCube,
             [
-                new AssetPKUP("H001_SHOVEL", GameVersion.N100F, new Vector3(1f, 2f, 3f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel },
-                new AssetFOG("H001_CNTR") { StartDistance = 1 },
-                new AssetFOG("H001_FOG")
+                CreatePickupRaw("H001_SHOVEL", new Vector3(1f, 2f, 3f), PickupReference.Shovel),
+                CreateFogRaw("H001_CNTR", 1f),
+                CreateFogRaw("H001_FOG")
             ]);
         WriteSyntheticHip(Path.Combine(backupDir, "s0", "s005.hip"), GameVersion.N100F, Platform.GameCube,
             [
-                new AssetPKUP("S005_SHOVEL", GameVersion.N100F, new Vector3(1f, 2f, 3f), AssetTemplate.Null) { PickReferenceID = (uint)PickupReference.Shovel },
-                new AssetFOG("S005_CNTR") { StartDistance = 1 }
+                CreatePickupRaw("S005_SHOVEL", new Vector3(1f, 2f, 3f), PickupReference.Shovel),
+                CreateFogRaw("S005_CNTR", 1f)
             ]);
 
         var randomizer = new RandomizerEngine(1);
@@ -636,12 +636,37 @@ public sealed class ScoobyPowerupConstraintSolverTests : IDisposable
         PickupReference initialReference = PickupReference.Shovel)
     {
         for (int i = 0; i < count; i++)
-        {
-            yield return new AssetPKUP($"{prefix}_{i:D2}", GameVersion.N100F, positionFactory(i), AssetTemplate.Null)
+            yield return CreatePickupRaw($"{prefix}_{i:D2}", positionFactory(i), initialReference);
+    }
+
+    private static AssetGeneric CreatePickupRaw(string name, Vector3 position, PickupReference pickupRef)
+    {
+        return WaveCTestFixtures.CreateRawAssetFromEvilHop(
+            new PickupAsset
             {
-                PickReferenceID = (uint)initialReference
-            };
-        }
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                Position = new NumericVector3(position.X, position.Y, position.Z),
+                Scale = NumericVector3.One,
+                PickupHash = (uint)pickupRef
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Pickup);
+    }
+
+    private static AssetGeneric CreateFogRaw(string name, float startDistance = 10f)
+    {
+        return WaveCTestFixtures.CreateRawAssetFromEvilHop(
+            new FogAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+                Name = name,
+                StartDistance = startDistance
+            },
+            GameVersion.N100F,
+            Platform.GameCube,
+            AssetType.Fog);
     }
 
     private static List<PickupAsset> ReadPickups(string hipPath)

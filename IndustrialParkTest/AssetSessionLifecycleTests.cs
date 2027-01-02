@@ -429,7 +429,7 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.AddNewAssetHost(evilHost, layer);
 
             // 2. Legacy-backed asset
-            var legacyCounter = new AssetFOG("legacy_blob") { StartDistance = 7 };
+            var legacyCounter = new AssetSIMP("legacy_blob", new SharpDX.Vector3(7f, 0f, 0f), AssetTemplate.Simple_Object);
             legacyCounter.SetGame(GameVersion.BFBB);
             byte[] legacyBytes = legacyCounter.Serialize(Endianness.Little);
             archive.AddNewAsset(legacyCounter, layer);
@@ -707,7 +707,7 @@ public class AssetSessionLifecycleTests : IDisposable
         var paddleHost = CreateEvilPlatform("plat_paddle", PlatformType.Paddle, new PlatformMotion.Paddle());
         var conveyorHost = CreateEvilPlatform("plat_conveyor", PlatformType.ConveyorBelt, new PlatformMotion.ConveyorBelt());
         var extendHost = CreateEvilPlatform("plat_extend", PlatformType.ExtendRetract, new EntityMotion.ExtendRetract());
-        var legacyCounter = new AssetFOG("legacy_order_cntr") { StartDistance = 3 };
+        var legacyCounter = new AssetSIMP("legacy_order_cntr", new SharpDX.Vector3(3f, 0f, 0f), AssetTemplate.Simple_Object);
         legacyCounter.SetGame(GameVersion.BFBB);
         byte[] expectedLegacyBytes = legacyCounter.Serialize(Endianness.Little);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.PlayStation2);
@@ -830,7 +830,7 @@ public class AssetSessionLifecycleTests : IDisposable
 
         // Second distinct AssetHost referencing the same EvilHop.Assets.Asset instance with a distinct AssetID/Name
         // (via a separate legacy backing identity) so SyncSessionLayersAndAssets hits the deferred else-branch fallback.
-        var secondaryLegacy = new AssetFOG("aliased_secondary");
+        var secondaryLegacy = new AssetSIMP("aliased_secondary", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
         var ctor = typeof(AssetHost).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Single();
         var aliasedHost = (AssetHost)ctor.Invoke([
             secondaryLegacy.assetID,

@@ -413,51 +413,53 @@ public sealed class MotionPreviewEvaluatorTests
     }
 
     [Fact]
-    public void ArchiveContextMovePointResolver_ResolvesBothLegacyAndEvilHopMovePoints()
+    public void ArchiveContextMovePointResolver_ResolvesEvilHopMovePoints()
     {
-        const uint legacyId = 0x5101u;
-        const uint evilId = 0x5102u;
+        const uint mp1Id = 0x5101u;
+        const uint mp2Id = 0x5102u;
 
-        var legacyMp = new AssetMVPT("LEG_MP", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        var mp1 = new MovePointAsset
         {
-            assetID = legacyId,
-            Delay = 0.5f,
-            NextMovePoints = [new AssetID(evilId)]
+            Id = new AssetId(mp1Id),
+            Name = "EVIL_MP_1",
+            Position = new NumVector3(1f, 2f, 3f),
+            Delay = 0.5f
         };
+        mp1.SiblingIds.Add(new AssetId(mp2Id));
 
-        var evilMp = new MovePointAsset
+        var mp2 = new MovePointAsset
         {
-            Id = new AssetId(evilId),
-            Name = "EVIL_MP",
+            Id = new AssetId(mp2Id),
+            Name = "EVIL_MP_2",
             Position = new NumVector3(4f, 5f, 6f),
             Delay = 0.25f
         };
-        evilMp.SiblingIds.Add(new AssetId(legacyId));
+        mp2.SiblingIds.Add(new AssetId(mp1Id));
 
         var context = new StubArchiveContext(
-            AssetHost.FromLegacy(legacyMp, Platform.GameCube),
-            AssetHost.FromEvilHop(evilMp, GameVersion.BFBB, Platform.GameCube));
+            AssetHost.FromEvilHop(mp1, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(mp2, GameVersion.BFBB, Platform.GameCube));
 
         var resolver = new ArchiveContextMovePointResolver(context);
 
-        Assert.True(resolver.TryResolveMovePoint(legacyId, out var resolvedLegacy));
-        Assert.Equal(new Vector3(1f, 2f, 3f), resolvedLegacy.Position);
-        Assert.Equal(0.5f, resolvedLegacy.Delay, 4);
-        Assert.True(resolvedLegacy.HasNextMovePoint);
-        Assert.Equal(evilId, resolvedLegacy.FirstNextMovePointId);
+        Assert.True(resolver.TryResolveMovePoint(mp1Id, out var resolved1));
+        Assert.Equal(new Vector3(1f, 2f, 3f), resolved1.Position);
+        Assert.Equal(0.5f, resolved1.Delay, 4);
+        Assert.True(resolved1.HasNextMovePoint);
+        Assert.Equal(mp2Id, resolved1.FirstNextMovePointId);
 
-        Assert.True(resolver.TryResolveMovePoint(evilId, out var resolvedEvil));
-        Assert.Equal(new Vector3(4f, 5f, 6f), resolvedEvil.Position);
-        Assert.Equal(0.25f, resolvedEvil.Delay, 4);
-        Assert.True(resolvedEvil.HasNextMovePoint);
-        Assert.Equal(legacyId, resolvedEvil.FirstNextMovePointId);
+        Assert.True(resolver.TryResolveMovePoint(mp2Id, out var resolved2));
+        Assert.Equal(new Vector3(4f, 5f, 6f), resolved2.Position);
+        Assert.Equal(0.25f, resolved2.Delay, 4);
+        Assert.True(resolved2.HasNextMovePoint);
+        Assert.Equal(mp1Id, resolved2.FirstNextMovePointId);
 
         Assert.False(resolver.TryResolveMovePoint(0u, out _));
         Assert.False(resolver.TryResolveMovePoint(0x9999u, out _));
 
         // Compatibility static helper still works
-        Assert.True(MotionPreviewEvaluator.TryResolveMovePoint(context, evilId, out var viaFacade));
-        Assert.Equal(resolvedEvil.Position, viaFacade.Position);
+        Assert.True(MotionPreviewEvaluator.TryResolveMovePoint(context, mp2Id, out var viaFacade));
+        Assert.Equal(resolved2.Position, viaFacade.Position);
     }
 
     [Fact]

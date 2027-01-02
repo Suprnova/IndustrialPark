@@ -560,13 +560,6 @@ public class RenderLoopOptimizationTests
         var evilEnemyHost = AssetHost.FromEvilHop(evilEnemy, GameVersion.Incredibles, Platform.GameCube);
         var evilEnemyAdapter = new EvilHopEnemySbRenderAdapter(evilEnemyHost, evilEnemy);
 
-        // Legacy PickupEntityRenderAdapter
-        var pkup = (AssetPKUP)RuntimeHelpers.GetUninitializedObject(typeof(AssetPKUP));
-        pkup.assetID = 0x6005u;
-        pkup.assetName = "LEGACY_PKUP";
-        pkup.PickReferenceID = pickupHash;
-        var legacyPickupAdapter = new PickupEntityRenderAdapter(pkup, assetRenderer);
-
         // EvilHopPickupEntityRenderAdapter
         var evilPickup = new EvilHop.Assets.PickupAsset { Id = new EvilHop.Common.AssetId(0x6006u), Name = "EVIL_PKUP", PickupHash = pickupHash };
         var evilPickupHost = AssetHost.FromEvilHop(evilPickup, GameVersion.BFBB, Platform.GameCube);
@@ -578,7 +571,6 @@ public class RenderLoopOptimizationTests
             evilEntityAdapter,
             dynaEnemyAdapter,
             evilEnemyAdapter,
-            legacyPickupAdapter,
             evilPickupAdapter,
         ];
 
@@ -609,7 +601,7 @@ public class RenderLoopOptimizationTests
         Assert.Equal(6, evilEntityModel.DrawCount);
         Assert.Equal(6, dynaEnemyModel.DrawCount);
         Assert.Equal(6, evilEnemyModel.DrawCount);
-        Assert.Equal(12, pickupModel.DrawCount);
+        Assert.Equal(6, pickupModel.DrawCount);
 
         // Replacing entityModel bumps ModelAdaptersVersion; next call refreshes to entityModelV2.
         assetRenderer.AddModelAdapter(entityModelV2);
@@ -714,12 +706,6 @@ public class RenderLoopOptimizationTests
             assetRenderer.AddModelAdapter(modelV2);
             lookup.Set(pickupHash, modelIdV1);
 
-            var legacyPkup = (AssetPKUP)RuntimeHelpers.GetUninitializedObject(typeof(AssetPKUP));
-            legacyPkup.assetID = 0x8201u;
-            legacyPkup.assetName = "LEGACY_PICKUP";
-            legacyPkup.PickReferenceID = pickupHash;
-            var legacyAdapter = new PickupEntityRenderAdapter(legacyPkup, assetRenderer, pickupTableLookup: lookup);
-
             var evilPkup = new EvilHop.Assets.PickupAsset
             {
                 Id = new EvilHop.Common.AssetId(0x8202u),
@@ -737,34 +723,26 @@ public class RenderLoopOptimizationTests
             // Multiple frames exercising ShouldDraw, SpecialBlendMode, Draw, and LocalWorld.
             for (int frame = 0; frame < 4; frame++)
             {
-                _ = legacyAdapter.ShouldDraw(renderer);
-                Assert.False(legacyAdapter.SpecialBlendMode(renderer));
-                _ = legacyAdapter.LocalWorld(renderer);
-                legacyAdapter.Draw(renderer);
-
                 _ = evilAdapter.ShouldDraw(renderer);
                 Assert.False(evilAdapter.SpecialBlendMode(renderer));
                 _ = evilAdapter.LocalWorld(renderer);
                 evilAdapter.Draw(renderer);
             }
 
-            // Exactly 1 pickup table lookup per adapter for this PickupTableVersion (2 total, not 3-4 per frame).
-            Assert.Equal(2, lookup.LookupCount);
-            // Exactly 1 model adapter lookup per adapter for this ModelAdaptersVersion.
-            Assert.Equal(modelLookupsBefore + 2, assetRenderer.ModelAdapterLookupCount);
+            // Exactly 1 pickup table lookup for this PickupTableVersion (not 3-4 per frame).
+            Assert.Equal(1, lookup.LookupCount);
+            // Exactly 1 model adapter lookup for this ModelAdaptersVersion.
+            Assert.Equal(modelLookupsBefore + 1, assetRenderer.ModelAdapterLookupCount);
 
-            // Mutating pickup table bumps PickupTableVersion and refreshes both adapters once.
+            // Mutating pickup table bumps PickupTableVersion and refreshes adapter once.
             lookup.Set(pickupHash, modelIdV2);
-            Assert.True(legacyAdapter.SpecialBlendMode(renderer));
-            legacyAdapter.Draw(renderer);
-            _ = legacyAdapter.LocalWorld(renderer);
             Assert.True(evilAdapter.SpecialBlendMode(renderer));
             evilAdapter.Draw(renderer);
             _ = evilAdapter.LocalWorld(renderer);
 
-            Assert.Equal(4, lookup.LookupCount);
-            Assert.Equal(modelLookupsBefore + 4, assetRenderer.ModelAdapterLookupCount);
-            Assert.Equal(2, modelV2.DrawCount);
+            Assert.Equal(2, lookup.LookupCount);
+            Assert.Equal(modelLookupsBefore + 2, assetRenderer.ModelAdapterLookupCount);
+            Assert.Equal(1, modelV2.DrawCount);
         }
         finally
         {

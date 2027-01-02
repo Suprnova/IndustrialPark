@@ -191,16 +191,26 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var incPath = Path.Combine(tempRoot, "inc_untyped.hip");
             var incOut = Path.Combine(tempRoot, "inc_untyped_out.hip");
 
-            var pkup1 = new AssetPKUP("INC_PKUP_01", GameVersion.Incredibles, new SharpVector3(10f, 20f, 30f), AssetTemplate.Shiny_Red)
+            var pkup1Model = new PickupAsset
             {
-                PickReferenceID = 0x11111111,
+                Id = new AssetId(new AssetID("INC_PKUP_01")),
+                Name = "INC_PKUP_01",
+                Position = new Vector3(10f, 20f, 30f),
+                Scale = Vector3.One,
+                PickupHash = 0x11111111,
                 PickupValue = 1
             };
-            var pkup2 = new AssetPKUP("INC_PKUP_02", GameVersion.Incredibles, new SharpVector3(40f, 50f, 60f), AssetTemplate.Shiny_Yellow)
+            var pkup1 = CreateRawAssetFromEvilHop(pkup1Model, GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
+            var pkup2Model = new PickupAsset
             {
-                PickReferenceID = 0x22222222,
+                Id = new AssetId(new AssetID("INC_PKUP_02")),
+                Name = "INC_PKUP_02",
+                Position = new Vector3(40f, 50f, 60f),
+                Scale = Vector3.One,
+                PickupHash = 0x22222222,
                 PickupValue = 2
             };
+            var pkup2 = CreateRawAssetFromEvilHop(pkup2Model, GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
             var enemy = new DynaEnemyIN2Rat("INC_ENEMY_01", new SharpVector3(5f, 6f, 7f));
 
             WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [pkup1, pkup2, enemy]);
@@ -214,13 +224,13 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             archive.Save(incOut);
 
             var reloaded = OpenRandomizable(incOut, GameVersion.Incredibles, Platform.GameCube, 99);
-            Assert.True(reloaded.GetAssetHost(pkup1.assetID).TryGetLegacyAsset<AssetPKUP>(out var reloadedPkup));
-            Assert.Equal(20f, reloadedPkup.PositionX, 3);
+            Assert.True(reloaded.GetAssetHost(pkup1.assetID).TryGetLegacyAsset<AssetGeneric>(out var reloadedPkup));
+            Assert.Equal(pkup1.Data, reloadedPkup.Data);
             Assert.True(reloaded.GetAssetHost(enemy.assetID).TryGetLegacyAsset<DynaEnemyIN2Rat>(out var reloadedEnemy));
             Assert.Equal(10f, reloadedEnemy.PositionX, 3);
         }
 
-        // 3, 4, 5. N100F (Scooby): Fly (untyped raw preservation after AssetFLY retirement), Boulder
+        // 3, 4, 5. N100F (Scooby): Fly and Boulder (untyped raw preservation after AssetFLY/AssetBOUL retirement)
         {
             var scoobyPath = Path.Combine(tempRoot, "scooby_untyped.hip");
             var scoobyOut = Path.Combine(tempRoot, "scooby_untyped_out.hip");
@@ -232,14 +242,16 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             };
             flyModel.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new Vector3(2f, 4f, 6f) });
             var fly = CreateRawAssetFromEvilHop(flyModel, GameVersion.BFBB, Platform.GameCube, AssetType.Fly);
-            var boul = new AssetBOUL("SCOOBY_BOUL_01", new SharpVector3(3f, 6f, 9f))
+            var boulModel = new BoulderAsset
             {
-                ScaleX = 1f,
-                ScaleY = 1f,
-                ScaleZ = 1f,
+                Id = new AssetId(new AssetID("SCOOBY_BOUL_01")),
+                Name = "SCOOBY_BOUL_01",
+                Position = new Vector3(3f, 6f, 9f),
+                Scale = Vector3.One,
                 InnerRadius = 2f,
                 OuterRadius = 8f
             };
+            var boul = CreateRawAssetFromEvilHop(boulModel, GameVersion.BFBB, Platform.GameCube, AssetType.Boulder);
             WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [fly, boul]);
             var archive = OpenRandomizable(scoobyPath, GameVersion.N100F, Platform.GameCube, 101);
 
@@ -253,9 +265,8 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var reloaded = OpenRandomizable(scoobyOut, GameVersion.N100F, Platform.GameCube, 101);
             Assert.True(reloaded.GetAssetHost(fly.assetID).TryGetLegacyAsset<AssetGeneric>(out var reloadedFly));
             Assert.Equal(fly.Data, reloadedFly.Data);
-            Assert.True(reloaded.GetAssetHost(boul.assetID).TryGetLegacyAsset<AssetBOUL>(out var reloadedBoul));
-            Assert.Equal(6f, reloadedBoul.PositionX, 3);
-            Assert.Equal(2f, reloadedBoul.ScaleX, 3);
+            Assert.True(reloaded.GetAssetHost(boul.assetID).TryGetLegacyAsset<AssetGeneric>(out var reloadedBoul));
+            Assert.Equal(boul.Data, reloadedBoul.Data);
         }
 
         // 6. TSSM: DestructibleObject (untyped raw preservation after legacy AssetDSTR retirement)
