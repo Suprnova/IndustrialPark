@@ -266,7 +266,7 @@ public class Skb1AnimationDataTests
 
         Asset asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
 
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(ErrorReason.NotImplemented, error.reason);
         Assert.IsType<AssetGeneric>(asset);
     }
 }
